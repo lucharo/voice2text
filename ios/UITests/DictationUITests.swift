@@ -69,7 +69,7 @@ import XCTest
     XCTAssertTrue(key("mic").waitForExistence(timeout: 10), app.debugDescription)
     shot("12b-keyboard-v2t-mic")
     key("mic").tap()
-    // recording covers the keys with the waveform panel; Done stops it and types the text
+    // The strip replaces the keys; Done stops the recording and types the text.
     let done = app.buttons["v2t.recording.done"]
     XCTAssertTrue(done.waitForExistence(timeout: 10), app.debugDescription)
     sleep(1)
@@ -86,6 +86,7 @@ import XCTest
     shot("14-dictated-text")
     XCTAssertTrue(((field.value as? String) ?? "").lowercased().contains("keyboard"), "field: \(field.value ?? "nil")")
     XCTAssertTrue(sawNotice, "no 'Done in' notice once the text was typed")
+    XCTAssertTrue(key("letters-q").isHittable, "the typing keyboard did not return after Done")
     XCTAssertTrue(((field.value as? String) ?? "").contains("iPhone Simulator"), "replacement not applied: \(field.value ?? "nil")")
 
     // the keyboard has now opened with Full Access, so both setup steps read done after a relaunch

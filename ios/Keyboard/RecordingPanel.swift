@@ -1,9 +1,11 @@
 import UIKit
 
-/// What the keyboard shows while it records and transcribes, in place of the keys: a live waveform of the
-/// microphone, then Cancel (drop the recording) and Done (type it) where the bottom row of keys was. Cancel
-/// stays while the app transcribes, so a slow transcription can always be ended.
+/// A recording strip on iPhone and a full keyboard panel on iPad. Cancel stays while the app transcribes.
 final class RecordingPanel: UIView {
+  private static let stripButtonHeight: CGFloat = 44
+  static let stripHeight = stripButtonHeight + 20  // room for the controls plus 10 pt above and below
+  let isCompact: Bool
+
   var onStop: (() -> Void)?
   var onCancel: (() -> Void)?
   /// Reads the dictation state now; checked once a second while the panel is up.
@@ -30,13 +32,14 @@ final class RecordingPanel: UIView {
   private var levels: [Float] = []
   private(set) var state: DictationState = .idle
   private var ticks = 0
-  /// The bottom row of keys, in this view's coordinates, so the controls sit where the keys were.
+  /// The iPad's bottom row of keys, in this view's coordinates.
   private var bottomRow: CGRect = .zero
   /// UI tests: a made-up waveform instead of the app's levels file.
   var preview = false
 
-  override init(frame: CGRect) {
-    super.init(frame: frame)
+  init(isCompact: Bool) {
+    self.isCompact = isCompact
+    super.init(frame: .zero)
     backgroundColor = .clear  // the keyboard's glass, as behind the keys (the controller hides the keys)
     wave.fillColor = UIColor.label.cgColor
     layer.addSublayer(wave)
@@ -65,6 +68,12 @@ final class RecordingPanel: UIView {
     c.cornerStyle = .large
     c.titleTextAttributesTransformer = .init { var a = $0; a.font = .systemFont(ofSize: 18, weight: .medium); return a }
     cancel.configuration = c
+    if isCompact {
+      for button in [cancel, done] {
+        button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+      }
+      done.configuration?.imagePadding = 4
+    }
     cancel.accessibilityIdentifier = "v2t.recording.cancel"
     cancel.addAction(UIAction { [weak self] _ in self?.onCancel?() }, for: .touchUpInside)
   }
@@ -83,7 +92,7 @@ final class RecordingPanel: UIView {
     return c
   }
 
-  /// Shows the panel for `state`, with its buttons laid over the keyboard's `bottomRow`.
+  /// On iPad, lay the buttons over the keyboard's `bottomRow`; on iPhone, put them in the strip.
   func show(_ state: DictationState, bottomRow: CGRect) {
     if isHidden || state != self.state { started = state == .listening ? Date() : started }
     // a new recording forgets the last wait; Done's own tap re-shows .listening and must keep its time
@@ -96,7 +105,7 @@ final class RecordingPanel: UIView {
     cancel.isHidden = ![.listening, .transcribing, .cleaningUp].contains(state)
     done.isHidden = !listening
     dot.isHidden = !listening
-    mic.isHidden = !listening
+    mic.isHidden = !listening || isCompact
     refreshMicrophone()
     if listening { spinner.stopAnimating() } else { spinner.startAnimating() }
     if timer == nil {
@@ -119,6 +128,7 @@ final class RecordingPanel: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    if isCompact { layoutStrip(); return }
     let side: CGFloat = 12
     status.sizeToFit()
     dot.frame = CGRect(x: side + 4, y: 18, width: 8, height: 8)
@@ -131,7 +141,27 @@ final class RecordingPanel: UIView {
     let cw = (row.width - 2 * side) * 0.32
     cancel.frame = CGRect(x: row.minX + side, y: row.minY - 3, width: cw, height: row.height + 6)
     done.frame = CGRect(x: cancel.frame.maxX + 10, y: row.minY - 3, width: row.maxX - side - cancel.frame.maxX - 10, height: row.height + 6)
-    drawWave()
+    let top: CGFloat = 40, bottom = (bottomRow.minY > 0 ? bottomRow.minY : bounds.maxY - 56) - 14
+    drawWave(in: CGRect(x: side, y: top, width: bounds.width - 2 * side, height: bottom - top))
+  }
+
+  private func layoutStrip() {
+    let side: CGFloat = 12, gap: CGFloat = 8, height = Self.stripButtonHeight
+    let y = bounds.midY - height / 2
+    done.frame = CGRect(x: bounds.maxX - side - 88, y: y, width: 88, height: height)
+    cancel.frame = CGRect(x: (done.isHidden ? bounds.maxX - side : done.frame.minX - gap) - 74,
+                          y: y, width: 74, height: height)
+    dot.frame = CGRect(x: side, y: bounds.midY - 4, width: 8, height: 8)
+    let statusX = dot.isHidden ? side : dot.frame.maxX + 6
+    status.sizeToFit()
+    let spinnerWidth = spinner.isAnimating ? spinner.bounds.width + gap : 0
+    status.frame = CGRect(x: statusX, y: bounds.midY - status.frame.height / 2,
+                          width: min(status.frame.width, max(0, cancel.frame.minX - gap - spinnerWidth - statusX)),
+                          height: status.frame.height)
+    spinner.center = CGPoint(x: status.frame.maxX + gap + spinner.bounds.width / 2, y: bounds.midY)
+    let waveX = status.frame.maxX + gap
+    let waveWidth = max(0, cancel.frame.minX - gap - waveX)
+    drawWave(in: done.isHidden ? .zero : CGRect(x: waveX, y: bounds.midY - 10, width: waveWidth, height: 20))
   }
 
   private func tick() {
@@ -159,6 +189,7 @@ final class RecordingPanel: UIView {
 
   /// Shows the app's microphone as a mic icon and its name; hidden when the app has not said which.
   private func refreshMicrophone() {
+    guard !mic.isHidden else { return }
     let now = preview ? Microphone(name: "iPhone Microphone") : DictationChannel.readMicrophone(from: Settings.shared.defaults)
     guard now != shownMicrophone else { return }
     shownMicrophone = now
@@ -175,19 +206,18 @@ final class RecordingPanel: UIView {
   }
 
   /// Bars 3 pt wide, newest on the right, scrolling left as Voice Memos does; flat while transcribing.
-  private func drawWave() {
-    let top: CGFloat = 40, bottom = (bottomRow.minY > 0 ? bottomRow.minY : bounds.maxY - 56) - 14
-    guard bottom > top else { wave.path = nil; return }
-    let mid = (top + bottom) / 2, maxH = bottom - top, bar: CGFloat = 3, pitch: CGFloat = 6
-    let n = Int((bounds.width - 24) / pitch)
+  private func drawWave(in rect: CGRect) {
+    let bar: CGFloat = 3, pitch: CGFloat = 6
+    guard rect.height > 0, rect.width >= pitch else { wave.path = nil; return }
+    let n = Int(rect.width / pitch)
     let recent = state == .listening ? Array(levels.suffix(n)) : []
     let path = UIBezierPath()
     for i in 0..<n {
       let j = i - (n - recent.count)
       let v = j >= 0 ? CGFloat(recent[j]) : 0
-      let h = max(bar, v * maxH)
-      let x = 12 + CGFloat(i) * pitch
-      path.append(UIBezierPath(roundedRect: CGRect(x: x, y: mid - h / 2, width: bar, height: h), cornerRadius: bar / 2))
+      let h = max(bar, v * rect.height)
+      let x = rect.minX + CGFloat(i) * pitch
+      path.append(UIBezierPath(roundedRect: CGRect(x: x, y: rect.midY - h / 2, width: bar, height: h), cornerRadius: bar / 2))
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)

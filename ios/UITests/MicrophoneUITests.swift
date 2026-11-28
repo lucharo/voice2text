@@ -1,9 +1,9 @@
 import XCTest
 
-/// While the keyboard records, its panel names the microphone the app records from. With the synthetic clip
-/// (V2T_FIXTURE_AUDIO) the app reports "Test clip", so the check does not depend on the Mac's own input.
+/// The app names the microphone and locks its picker while the keyboard records. The full iPad panel
+/// also names the input. The synthetic clip makes the reported name independent of the Mac's own input.
 @MainActor final class MicrophoneUITests: XCTestCase {
-  func testRecordingPanelNamesTheMicrophone() throws {
+  func testRecordingLocksTheMicrophoneChoice() throws {
     continueAfterFailure = false
     XCTAssertTrue(FileManager.default.fileExists(atPath: DictationUITests.fixture), "run ios/setup.sh to make \(DictationUITests.fixture)")
     let app = XCUIApplication.v2t()
@@ -49,9 +49,15 @@ import XCTest
     XCTAssertTrue(key("mic").waitForExistence(timeout: 10), app.debugDescription)
     key("mic").tap()
 
+    let cancel = app.buttons["v2t.recording.cancel"]
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
     let mic = app.staticTexts["v2t.recording.mic"]
-    XCTAssertTrue(mic.waitForExistence(timeout: 10), app.debugDescription)
-    XCTAssertEqual(mic.label, "Microphone: Test clip")
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertTrue(mic.waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertEqual(mic.label, "Microphone: Test clip")
+    } else {
+      XCTAssertFalse(mic.exists, "the compact recording strip leaves out the microphone name")
+    }
     // no microphone change mid-dictation: it could only apply by restarting the session. The list drops rows
     // scrolled out of view, so bring the picker back above the keyboard first.
     // drag in the visible part of the list, above the keyboard (a plain swipeUp lands on the keyboard)
@@ -64,7 +70,7 @@ import XCTest
     let hold = Double(ProcessInfo.processInfo.environment["V2T_HOLD_SECONDS"] ?? "") ?? 2
     RunLoop.current.run(until: Date().addingTimeInterval(hold))
     shot("21-keyboard-microphone")
-    app.buttons["v2t.recording.cancel"].tap()
+    cancel.tap()
     XCTAssertTrue(key("letters-q").waitForExistence(timeout: 10))
   }
 }

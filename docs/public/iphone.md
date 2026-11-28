@@ -98,9 +98,10 @@ sequenceDiagram
     Note over K,A: later mic taps record without leaving your app
 ```
 
-While you talk, a waveform, a timer and the name of the microphone in use cover the keys. Tap
-**Done** to finish: the keyboard shows "Transcribing…", then "Cleaning up…" if cleanup is on, then
-types the text. A dictation over about
+While you talk on iPhone, the keyboard shrinks to a strip with a timer, waveform, **Cancel** and
+**Done**, leaving more of your app visible. Tap **Done** to finish: the keyboard shows
+"Transcribing…", then "Cleaning up…" if cleanup is on, then
+types the text and brings the keys back. A dictation over about
 15 seconds is transcribed in pieces while you talk, so only the last piece is left after Done.
 **Cancel** stops without typing anything, though v2t still saves the dictation in History. Cancel
 stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
