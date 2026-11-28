@@ -107,16 +107,10 @@ types the text and brings the keys back. A dictation over about
 stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
 nothing of the dictation.
 
-<div style="display: flex; flex-wrap: wrap; gap: 1rem; justify-content: center" markdown>
 <figure markdown>
   ![The v2t keyboard: suggestion bar with the hide chevron at its right end, letter keys, and a bottom row of 123, globe, emoji, space with v2t in its corner, the red mic key with a white waveform, and return](images/iphone/keyboard.png){ width="320" }
   <figcaption>The red mic key, left of return. The Simulator draws no iOS globe below the keys, so v2t shows its own here.</figcaption>
 </figure>
-<figure markdown>
-  ![The v2t keyboard while recording: a waveform, a timer and the microphone's name cover the keys, with Cancel and Done buttons at the bottom](images/iphone/recording.png){ width="320" }
-  <figcaption>Recording: Cancel or Done. "Test clip" is the Simulator's stand-in for a microphone.</figcaption>
-</figure>
-</div>
 
 ### The microphone session
 
