@@ -47,6 +47,9 @@ import XCTest
       }
     }
     XCTAssertTrue(key("mic").waitForExistence(timeout: 10), app.debugDescription)
+    let letter = key("letters-q")
+    XCTAssertTrue(letter.isHittable)
+    let typingY = letter.frame.minY
     key("mic").tap()
 
     let cancel = app.buttons["v2t.recording.cancel"]
@@ -71,6 +74,8 @@ import XCTest
     RunLoop.current.run(until: Date().addingTimeInterval(hold))
     shot("21-keyboard-microphone")
     cancel.tap()
-    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 10))
+    XCTAssertTrue(letter.waitForExistence(timeout: 10))
+    XCTAssertTrue(letter.isHittable)
+    XCTAssertEqual(letter.frame.minY, typingY, accuracy: 1, "Cancel did not restore the typing keyboard's height")
   }
 }

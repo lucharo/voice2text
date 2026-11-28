@@ -66,12 +66,27 @@ import XCTest
         if app.buttons["Next keyboard"].exists { app.buttons["Next keyboard"].tap() }
       }
     }
-    XCTAssertTrue(key("mic").waitForExistence(timeout: 10), app.debugDescription)
+    let mic = key("mic")
+    XCTAssertTrue(mic.waitForExistence(timeout: 10), app.debugDescription)
+    let letter = key("letters-q")
+    XCTAssertTrue(letter.isHittable)
+    let typingRow = letter.frame
+    let micRow = mic.frame
     shot("12b-keyboard-v2t-mic")
-    key("mic").tap()
+    mic.tap()
     // The strip replaces the keys; Done stops the recording and types the text.
     let done = app.buttons["v2t.recording.done"]
     XCTAssertTrue(done.waitForExistence(timeout: 10), app.debugDescription)
+    let recordingStatus = app.staticTexts["v2t.recording.status"]
+    XCTAssertTrue(recordingStatus.waitForExistence(timeout: 5))
+    // A compact row centred in a full-height panel is still too high on screen.
+    // The iPhone timer belongs where the bottom row of typing keys was.
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      XCTAssertTrue((micRow.minY...micRow.maxY).contains(recordingStatus.frame.midY),
+                    "the recording strip did not move down to the old mic row")
+    } else {
+      XCTAssertLessThan(recordingStatus.frame.minY, typingRow.minY, "the iPad no longer shows its full panel")
+    }
     sleep(1)
     shot("13-listening")
     done.tap()
@@ -86,7 +101,8 @@ import XCTest
     shot("14-dictated-text")
     XCTAssertTrue(((field.value as? String) ?? "").lowercased().contains("keyboard"), "field: \(field.value ?? "nil")")
     XCTAssertTrue(sawNotice, "no 'Done in' notice once the text was typed")
-    XCTAssertTrue(key("letters-q").isHittable, "the typing keyboard did not return after Done")
+    XCTAssertTrue(letter.isHittable, "the typing keyboard did not return after Done")
+    XCTAssertEqual(letter.frame.minY, typingRow.minY, accuracy: 1, "Done did not restore the typing keyboard's height")
     XCTAssertTrue(((field.value as? String) ?? "").contains("iPhone Simulator"), "replacement not applied: \(field.value ?? "nil")")
 
     // the keyboard has now opened with Full Access, so both setup steps read done after a relaunch
