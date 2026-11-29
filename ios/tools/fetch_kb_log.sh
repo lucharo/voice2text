@@ -32,8 +32,16 @@ else
   fi
   dest="$root/$(echo "$device" | tr -c 'A-Za-z0-9-' '_')-$stamp"
   mkdir -p "$dest"
-  xcrun devicectl device copy from --device "$device" --domain-type appGroupDataContainer \
-    --domain-identifier "$group" --source KeyboardLog --destination "$dest" --quiet
+  # devicectl may not read the App Group on a phone, only the app's own container: the app copies the log into its
+  # Documents when launched with V2T_COPY_KEYBOARD_LOG (a build with that hook), then the copy comes off
+  if ! xcrun devicectl device copy from --device "$device" --domain-type appGroupDataContainer \
+    --domain-identifier "$group" --source KeyboardLog --destination "$dest" --quiet 2> /dev/null; then
+    xcrun devicectl device process launch --device "$device" --terminate-existing \
+      --environment-variables '{"V2T_COPY_KEYBOARD_LOG": "1"}' es.luischav.v2t > /dev/null
+    sleep 3
+    xcrun devicectl device copy from --device "$device" --domain-type appDataContainer \
+      --domain-identifier es.luischav.v2t --source Documents/KeyboardLog --destination "$dest" --quiet
+  fi
 fi
 echo "$dest"
 ls -l "$dest"

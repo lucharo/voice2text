@@ -26,6 +26,11 @@ import V2TKeyboardCore
     if env["V2T_KEYBOARD_LOG_OFF"] == "1" { Settings.shared.keyboardDebugLogUntil = nil }
     // UI tests start as after install ("1": About v2t opens by itself) or with it already seen ("0")
     if let first = env["V2T_FIRST_LAUNCH"] { Settings.shared.aboutShown = first != "1" }
+    // tools/fetch_kb_log.sh: devicectl may not read the App Group on a phone ("outside the directories the container
+    // access policy allows"), only the app's own container, so the app copies the log there first
+    if env["V2T_COPY_KEYBOARD_LOG"] == "1", let dir = KeyboardLogStore.groupDirectory {
+      KeyboardLogStore.copyForFetch(from: dir)
+    }
     if env["V2T_RESET_KEYBOARD_LOG"] == "1" {
       Settings.shared.keyboardDebugLogUntil = nil
       if let dir = KeyboardLogStore.groupDirectory { KeyboardDebugLog.clear(in: dir) }

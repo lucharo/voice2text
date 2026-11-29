@@ -27,7 +27,7 @@ if [ "${SKIP_BUILD:-}" != 1 ]; then
     || { echo "build failed: $out/build.log" >&2; exit 1; }
 fi
 # the products stay for test-without-building; the intermediates (hundreds of MB) go
-rm -rf "$dd/Build/Intermediates.noindex" "$dd/Index.noindex"
+rm -rf "$dd/Build/Intermediates.noindex" "$dd/Index.noindex" "$dd/ModuleCache.noindex" "$dd/SDKExplicitPrecompiledModules"
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 echo "$started" > "$out/started"
 TEST_RUNNER_V2T_TIMING_RUN=1 xcodebuild -project V2T.xcodeproj -scheme V2TPhoneTiming -configuration Release -destination "id=$udid" \
@@ -41,5 +41,8 @@ log=$(tools/fetch_kb_log.sh "$udid" | head -1)
 cp "$log"/*.jsonl "$out"/
 uv run --quiet tools/kb_log_report.py "$out" --after "$started" > "$out/report.txt"
 uv run --quiet tools/kb_log_report.py "$out" --after "$started" --json > "$out/report.json"
+# the screenshots out of the result bundle, then the bundle (tens of MB) goes
+xcrun xcresulttool export attachments --path "$out/test.xcresult" --output-path "$out/attachments" > /dev/null 2>&1 || true
+rm -rf "$out/test.xcresult"
 echo "$out"
 sed -n '/Edit time/,$p' "$out/report.txt"

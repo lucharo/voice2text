@@ -648,6 +648,13 @@ def since(events: list[dict], after: str) -> list[dict]:
     return [] if start is None else [e for e in events if e.get("t", 0) >= start]
 
 
+def until(events: list[dict], before: str) -> list[dict]:
+    """The events before the first keyboard session that opened at or after `before`."""
+    cut = epoch(before)
+    end = next((e.get("t", 0) for e in events if e.get("e") == "appear" and (epoch(e.get("wall")) or 0) >= cut), None)
+    return events if end is None else [e for e in events if e.get("t", 0) < end]
+
+
 def misreads(r: Report) -> list[Swipe]:
     """Swipes whose word was lost and that look like fast taps: right after a tap, or very short."""
     return [s for s in r.swipes if s.outcome in ("deleted", "replaced", "empty")
@@ -795,10 +802,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("log", type=Path, help="keyboard.jsonl, an export, or a folder from fetch_kb_log.sh")
     ap.add_argument("--json", action="store_true", help="print the numbers as JSON")
     ap.add_argument("--after", help="only the keyboard sessions opened at or after this time (ISO 8601, as an appear line's wall)")
+    ap.add_argument("--before", help="only the keyboard sessions opened before this time")
     a = ap.parse_args(argv)
     events = read_events(a.log)
     if a.after:
         events = since(events, a.after)
+    if a.before:
+        events = until(events, a.before)
     if not events:
         print(f"no events in {a.log}", file=sys.stderr)
         return 1

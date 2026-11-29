@@ -224,13 +224,22 @@ the keyboard's, and Clear log deletes them too.
   every word of it is not scored. A last word with nothing typed after it before Next was never finished, so it
   alone is not scored, and so is a word typed after a delete. Both tools match a
   sentence only with keyboard events from the same boot of the phone (the `wall` time less the uptime).
-- **Fetch.** `ios/tools/fetch_kb_log.sh` copies the log off a connected iPhone (`xcrun devicectl device copy from
-  --domain-type appGroupDataContainer --domain-identifier group.es.luischav.v2t --source KeyboardLog`, which
-  reads TestFlight builds too) or a Simulator (`--sim <udid>`) into `~/.v2t/eval/kb-logs/<device>-<time>/`. Then
+- **Fetch.** `ios/tools/fetch_kb_log.sh` copies the log off a connected iPhone or a Simulator (`--sim <udid>`) into
+  `~/.v2t/eval/kb-logs/<device>-<time>/`. On an iPhone (iOS 26.5, 29 Nov 2026) devicectl refuses the App Group
+  ("outside the directories the container access policy allows"), so the script launches v2t with
+  `V2T_COPY_KEYBOARD_LOG=1`, which copies the log into the app's own Documents, and copies that off. Then
   `uv run ios/tools/kb_log_report.py <that folder>` reports autocorrections kept and taken back, words deleted and
   retyped, swipes kept, bar taps by slot, taps read as swipes (#140), keys per second, how long after a touch the
-  keyboard acted on it (near a screen edge against elsewhere) and how long the bar took after a key; `--json` for
-  the numbers. It takes the app's Export file too.
+  keyboard acted on it (near a screen edge against elsewhere) and how long the bar took after a key, and from
+  builds with the timing lines (#226) each edit's time by part, lift to frame and mic key to recording panel;
+  `--json` for the numbers, `--after`/`--before <ISO time>` for the keyboard sessions opened in a window. It takes the app's Export
+  file too.
+- **Timing on a phone.** `ios/tools/phone_kb_timing.sh <udid> <label>` builds this checkout in Release, runs
+  `PhoneTimingUITests` (warms the mic session, starts and cancels three dictations, types the ten exercise
+  sentences, resetting nothing) and writes the report to `~/.v2t/eval/kb-timing/<label>-<time>/`. The phone needs
+  Settings › Developer › Enable UI Automation, and stays unlocked. It replaces a TestFlight v2t with a development
+  build (data kept); TestFlight's Install puts the TestFlight build back. `KeyLatencyBench` times the same work on
+  the Mac: `swift test -c release -Xswiftc -enable-testing --filter KeyLatencyBench 2>&1 | grep '^latency'`.
 - **Replay.** `V2T_KB_LOG=<file> swift test -c release -Xswiftc -enable-testing --filter LogReplayEval 2>&1 | grep '^replay'`
   (in `Packages/V2TKeyboardCore`) types the log again through the engine as it is now, touch points included, and
   prints for each finished word what the build that wrote the log did and what this one does. On an unchanged

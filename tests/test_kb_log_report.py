@@ -480,6 +480,8 @@ class ExerciseTests(unittest.TestCase):
               {"t": 35, "e": "exercise"}]
         self.assertEqual([e["t"] for e in rep.since(ev, "2026-11-29T17:00:00Z")], [30, 40, 35])
         self.assertEqual(rep.since(ev, "2026-11-30T00:00:00Z"), [])
+        self.assertEqual([e["t"] for e in rep.until(ev, "2026-11-29T17:00:00Z")], [10, 20])
+        self.assertEqual(len(rep.until(ev, "2026-11-30T00:00:00Z")), 5)
 
 
 if __name__ == "__main__":
