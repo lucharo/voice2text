@@ -270,6 +270,8 @@ import V2TSpeech
   /// finish publishes the session as off. Anything else ends the session as coolDown does.
   func audioLost() {  // internal for tests: the notifications that call it are system-wide
     guard state == .transcribing || state == .cleaningUp else { coolDown(); return }
+    // the active audio session was what kept v2t running in the background: hold on until the text is typed
+    if backgroundTask == .invalid { beginFinishBackgroundTask() }
     recorder.coolDown()
     publishMicrophone()
   }
