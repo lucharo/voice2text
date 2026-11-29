@@ -1,4 +1,5 @@
 import Foundation
+import V2TKeyboardCore
 
 /// Where the keyboard debug log lives (#162), for the keyboard that writes it and the app that exports and
 /// clears it. The writing itself is `KeyboardDebugLog` in V2TKeyboardCore.
