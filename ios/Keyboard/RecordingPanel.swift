@@ -70,7 +70,8 @@ final class RecordingPanel: UIView {
     cancel.configuration = c
     if isCompact {
       for button in [cancel, done] {
-        button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+        button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
+        button.configuration?.titleLineBreakMode = .byClipping  // one line, never a wrapped "Don / e"
       }
       done.configuration?.imagePadding = 4
     }
@@ -148,9 +149,12 @@ final class RecordingPanel: UIView {
   private func layoutStrip() {
     let side: CGFloat = 12, gap: CGFloat = 8, height = Self.stripButtonHeight
     let y = bounds.midY - height / 2
-    done.frame = CGRect(x: bounds.maxX - side - 88, y: y, width: 88, height: height)
-    cancel.frame = CGRect(x: (done.isHidden ? bounds.maxX - side : done.frame.minX - gap) - 74,
-                          y: y, width: 74, height: height)
+    // each button as wide as its title and icon need: a fixed 88 pt broke "Done" over two lines (19 pt type)
+    func width(_ b: UIButton) -> CGFloat { ceil(b.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: height)).width) }
+    let doneWidth = width(done), cancelWidth = width(cancel)
+    done.frame = CGRect(x: bounds.maxX - side - doneWidth, y: y, width: doneWidth, height: height)
+    cancel.frame = CGRect(x: (done.isHidden ? bounds.maxX - side : done.frame.minX - gap) - cancelWidth,
+                          y: y, width: cancelWidth, height: height)
     dot.frame = CGRect(x: side, y: bounds.midY - 4, width: 8, height: 8)
     let statusX = dot.isHidden ? side : dot.frame.maxX + 6
     status.sizeToFit()
