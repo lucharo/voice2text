@@ -52,6 +52,9 @@ final class KeyboardView: UIView {
     init(key: Key) { self.key = key }
   }
   private var tracks: [ObjectIdentifier: Track] = [:]
+  /// When the last finger to type lifted (a touch's timestamp, seconds of uptime): the debug log times the frame
+  /// that shows its key from here.
+  private(set) var lastLift: TimeInterval?
   private var arbiter: TouchArbiter<ObjectIdentifier>
   /// The finger whose balloon is showing, so another finger lifting does not hide it.
   private var previewOwner: ObjectIdentifier?
@@ -371,6 +374,7 @@ final class KeyboardView: UIView {
     }
     // older fingers still down type first (rollover), then this one
     let events = arbiter.ended(id, at: touch.location(in: self), time: touch.timestamp)
+    lastLift = touch.timestamp
     if logging { logLift(track, touch, mode: mode, path: path, events: events, id: id) }
     apply(events)
     if track.trackpad { setTrackpad(false); return }

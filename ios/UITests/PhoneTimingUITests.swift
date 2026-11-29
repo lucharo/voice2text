@@ -1,0 +1,59 @@
+import XCTest
+
+/// The keyboard's timing run on a phone (`ios/tools/phone_kb_timing.sh`): types the typing exercise's ten
+/// sentences with the v2t keyboard so the debug log records each key's `kt` and `frame` lines, after starting and
+/// cancelling three dictations for the `dictation-state` lines (their History goes to a file of the run's own). Unlike `TypingExerciseUITests` it resets nothing (not the
+/// dictionary, the learned words, the layout or the log), since it runs on the owner's own phone. Skipped unless
+/// the runner sets `TEST_RUNNER_V2T_TIMING_RUN=1`.
+@MainActor final class PhoneTimingUITests: XCTestCase {
+  let app = XCUIApplication.v2t()
+
+  func key(_ id: String) -> XCUIElement { app.descendants(matching: .any)["key.\(id)"] }
+  var sentence: String { app.staticTexts["v2t.exercise.sentence"].label.replacingOccurrences(of: "Type: ", with: "") }
+
+  func testTypingExerciseAndOneDictation() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["V2T_TIMING_RUN"] == "1", "a phone timing run only")
+    continueAfterFailure = false
+    app.launchEnvironment["V2T_EXERCISE_LANGUAGES"] = "en"  // the Spanish sentences need accents from a long press
+    app.launchEnvironment["V2T_HISTORY"] = "[]"  // the cancelled dictations go to a History file of the run's own
+    app.launch()
+    let link = app.buttons["settings.typingExercise"]
+    reveal(link, in: app)
+    XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)
+    link.tap()
+    XCTAssertTrue(app.staticTexts["v2t.exercise.sentence"].waitForExistence(timeout: 10))
+    for _ in 0..<5 where !key("letters-q").waitForExistence(timeout: 3) {
+      let globe = app.buttons["Next keyboard"]
+      if globe.exists { globe.tap() }
+    }
+    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 10), "the v2t keyboard did not come up")
+    // three dictations from the keyboard's mic key, each cancelled: the mic key to the recording panel
+    for _ in 0..<3 {
+      let mic = key("mic"), cancel = app.descendants(matching: .any)["v2t.recording.cancel"]
+      guard mic.waitForExistence(timeout: 10), mic.isHittable else { break }
+      mic.tap()
+      guard cancel.waitForExistence(timeout: 10) else { break }
+      sleep(1)
+      cancel.tap()
+      _ = key("letters-q").waitForExistence(timeout: 10)
+      sleep(2)
+    }
+    for _ in 1...10 {
+      for ch in sentence {
+        if ch == " " { key("space").tap(); continue }
+        if ch.isLetter {
+          if !key("letters-q").exists { key("page").tap() }
+          let k = key("letters-\(ch.lowercased())")
+          if ch.isUppercase, k.label == k.label.lowercased() { key("shift").tap() }
+          k.tap()
+        } else {
+          if !key("numbers-\(ch)").exists { key("page").tap() }
+          key("numbers-\(ch)").tap()
+        }
+      }
+      app.buttons["v2t.exercise.next"].tap()
+    }
+    XCTAssertTrue(app.descendants(matching: .any)["v2t.exercise.summary"].waitForExistence(timeout: 10))
+    sleep(2)  // the keyboard writes what it holds within a second
+  }
+}

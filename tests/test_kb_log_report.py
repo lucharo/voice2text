@@ -451,6 +451,36 @@ class ExerciseTests(unittest.TestCase):
             "hits": [{"meant": "h", "hit": "g", "n": 1}]})
         self.assertIsNone(rep.json_report(rep.analyse([APPEAR]))["exercises"])
 
+    def test_edit_frame_and_dictation_start_times(self):
+        ev = [{"t": 0, "e": "appear"},
+              {"t": 10, "e": "kt", "kind": "key", "engine": 1.0, "bar": 2.0, "bold": 0.5, "ms": 4.0},
+              {"t": 20, "e": "kt", "kind": "key", "engine": 3.0, "bar": 4.0, "bold": 1.5, "ms": 9.0},
+              {"t": 30, "e": "kt", "kind": "delete", "engine": 0.2, "bar": 0.3, "bold": 0.1, "ms": 0.8},
+              {"t": 25, "e": "frame", "kind": "key", "fromLift": 24.0, "fromEdit": 12.0},
+              {"t": 35, "e": "frame", "kind": "delete", "fromLift": None, "fromEdit": 6.0},
+              {"t": 1000, "e": "act", "a": "mic"}, {"t": 1000, "e": "dictation-state", "state": "idle"},
+              {"t": 1180, "e": "dictation-state", "state": "listening"},
+              {"t": 4000, "e": "dictation-state", "state": "transcribing"},
+              {"t": 5000, "e": "dictation-state", "state": "listening"}]  # no mic key before it: not a start
+        j = json.loads(json.dumps(rep.json_report(rep.analyse(ev))))
+        self.assertEqual((j["edit_ms"], j["frame_ms"], j["mic_to_panel_ms"]), (
+            {"key": {"ms": {"median": 6.5, "p95": 9.0, "n": 2}, "engine": {"median": 2.0, "p95": 3.0, "n": 2},
+                     "bar": {"median": 3.0, "p95": 4.0, "n": 2}, "bold": {"median": 1.0, "p95": 1.5, "n": 2}},
+             "delete": {"ms": {"median": 0.8, "p95": 0.8, "n": 1}, "engine": {"median": 0.2, "p95": 0.2, "n": 1},
+                        "bar": {"median": 0.3, "p95": 0.3, "n": 1}, "bold": {"median": 0.1, "p95": 0.1, "n": 1}}},
+            {"key": {"median": 24.0, "p95": 24.0, "n": 1}},
+            {"median": 180.0, "p95": 180.0, "n": 1}))
+        text = rep.text_report(rep.analyse(ev))
+        self.assertIn("  key (2): ms median 6.5 p95 9.0, engine median 2.0 p95 3.0", text)
+        self.assertIn("Dictation start (mic key to recording panel, ms; 1): median 180.0 p95 180.0", text)
+
+    def test_after_keeps_the_sessions_opened_since(self):
+        ev = [{"t": 10, "e": "appear", "wall": "2026-11-29T10:00:00Z"}, {"t": 20, "e": "key", "text": "a"},
+              {"t": 30, "e": "appear", "wall": "2026-11-29T18:00:00Z"}, {"t": 40, "e": "key", "text": "b"},
+              {"t": 35, "e": "exercise"}]
+        self.assertEqual([e["t"] for e in rep.since(ev, "2026-11-29T17:00:00Z")], [30, 40, 35])
+        self.assertEqual(rep.since(ev, "2026-11-30T00:00:00Z"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

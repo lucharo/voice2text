@@ -1,0 +1,41 @@
+#!/bin/bash
+# Times the v2t keyboard on a connected iPhone: installs a Release build of this checkout, types the typing
+# exercise through PhoneTimingUITests (which resets nothing on the phone), fetches the keyboard debug log and
+# prints its timing (edit time per key, lift to frame, mic key to recording panel).
+#   ios/tools/phone_kb_timing.sh <udid> <label>        # label names the result folder: before, after, ...
+# Builds into ios/build/dd-device; results in ~/.v2t/eval/kb-timing/<label>-<time>/ (report.json, report.txt, the log).
+# The phone must be unlocked. A development build replaces a TestFlight install of v2t (its data stays); open
+# TestFlight and tap Install on v2t to go back.
+set -euo pipefail
+udid=${1:?usage: phone_kb_timing.sh <udid> <label>}
+label=${2:?usage: phone_kb_timing.sh <udid> <label>}
+cd "$(dirname "$0")/.."
+export V2T_TEAM=${V2T_TEAM:-7V3HZUL435}
+dd=build/dd-device
+out="$HOME/.v2t/eval/kb-timing/$label-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$out"
+git rev-parse HEAD > "$out/commit"
+git diff --quiet HEAD -- . || echo "dirty" >> "$out/commit"
+
+xcodegen generate --quiet
+if [ "${SKIP_BUILD:-}" != 1 ]; then
+  # through the machine's build gate where there is one (build-slot), so it waits its turn behind other builds
+  $(command -v build-slot || true) xcodebuild -project V2T.xcodeproj -scheme V2T -configuration Release -destination "id=$udid" -derivedDataPath "$dd" \
+    -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -jobs 4 build-for-testing > "$out/build.log" 2>&1 \
+    || { echo "build failed: $out/build.log" >&2; exit 1; }
+fi
+started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+echo "$started" > "$out/started"
+TEST_RUNNER_V2T_TIMING_RUN=1 xcodebuild -project V2T.xcodeproj -scheme V2T -configuration Release -destination "id=$udid" \
+  -derivedDataPath "$dd" -skipMacroValidation -skipPackagePluginValidation -resultBundlePath "$out/test.xcresult" \
+  -only-testing:V2TUITests/PhoneTimingUITests test-without-building > "$out/test.log" 2>&1 \
+  || { echo "timing run failed: $out/test.log" >&2; exit 1; }
+# the exercise turned the debug log on for 24 hours: off again (its files stay for the fetch)
+xcrun devicectl device process launch --device "$udid" --terminate-existing \
+  --environment-variables '{"V2T_KEYBOARD_LOG_OFF": "1"}' es.luischav.v2t > /dev/null 2>&1 || true
+log=$(tools/fetch_kb_log.sh "$udid" | head -1)
+cp "$log"/*.jsonl "$out"/
+uv run --quiet tools/kb_log_report.py "$out" --after "$started" > "$out/report.txt"
+uv run --quiet tools/kb_log_report.py "$out" --after "$started" --json > "$out/report.json"
+echo "$out"
+sed -n '/Edit time/,$p' "$out/report.txt"
