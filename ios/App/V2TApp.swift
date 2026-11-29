@@ -30,7 +30,15 @@ import V2TKeyboardCore
       Settings.shared.keyboardDebugLogUntil = nil
       if let dir = KeyboardLogStore.groupDirectory { KeyboardDebugLog.clear(in: dir) }
     }
-    let h = History(), d = PersonalDictionary()
+    // UI tests show History with dictations of their own (V2T_HISTORY: a JSON array as History stores it), kept
+    // in a file of their own, so the Simulator's History is left as it was
+    var h = History()
+    if let seed = env["V2T_HISTORY"] {
+      let file = FileManager.default.temporaryDirectory.appending(path: "v2t-ui-test-history.json")
+      try? Data(seed.utf8).write(to: file)
+      h = History(file: file)
+    }
+    let d = PersonalDictionary()
     _history = StateObject(wrappedValue: h)
     _dictionary = StateObject(wrappedValue: d)
     _dictation = StateObject(wrappedValue: DictationService(recommendation: .current, history: h, dictionary: d))
@@ -63,6 +71,9 @@ struct HomeView: View {
   @State private var keyboardSeen = Settings.shared.keyboardFullAccessSeen
   /// About v2t over the setup list, once after install; dismissing it shows the setup list.
   @State private var showAbout = !Settings.shared.aboutShown
+  /// Which build this is: Debugging is for TestFlight, debug and Simulator builds. Known in part at launch (the
+  /// receipt's name), in full once StoreKit has answered.
+  @State private var build = DebuggingVisibility.buildAtLaunch
 
   var body: some View {
     NavigationStack {
@@ -98,6 +109,7 @@ struct HomeView: View {
         }
         Section("Dictation") {
           WarmRow()
+          WarmLengthRow()
           MicrophoneRow()
           CleanupRow()
           Picker("Speech language", selection: Binding(get: { Settings.shared.speechLanguage }, set: { Settings.shared.speechLanguage = $0 })) {
@@ -108,12 +120,15 @@ struct HomeView: View {
           NavigationLink("Dictionary") { DictionaryView() }
           NavigationLink("History (\(history.items.count))") { HistoryView() }
         }
+        KeyboardSection()
         Section("This \(dictation.recommendation.deviceName)") { RecommendationCard(rec: dictation.recommendation) }
         Section("Storage") { StorageRows() }
-        Section("Keyboard") { NavigationLink("Languages and typing") { KeyboardSettingsView() } }
+        if build.showsDebugging { KeyboardLogSection() }
         Section {
           NavigationLink("About v2t") { AboutView() }
             .accessibilityIdentifier("v2t.about.open")
+        } footer: {
+          Text(HomeView.versionLine(build: build)).accessibilityIdentifier("v2t.version")
         }
       }
       .navigationTitle("v2t")
@@ -129,12 +144,26 @@ struct HomeView: View {
       dictation.refreshModelStorage()
     }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
+    .task {
+      build = await DebuggingVisibility.settle(launch: build, install: DebuggingVisibility.install(of: Bundle.main.bundleURL),
+                                               settings: .shared)
+    }
     .fullScreenCover(isPresented: $dictation.cameFromKeyboard) { KeyboardHandoffView() }
     // the keyboard's mic opened v2t before it was ever opened: recording comes first, About waits for a later launch
     .sheet(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard }, set: { showAbout = $0 }),
            onDismiss: { if !dictation.cameFromKeyboard { Settings.shared.aboutShown = true } }) {
       AboutView { showAbout = false }
     }
+  }
+}
+
+extension HomeView {
+  /// The line under About v2t: the version, the build number and which kind of build this is, so a report can say
+  /// which build it is about and a phone where Debugging is missing shows what the app made of itself.
+  nonisolated static func versionLine(build: DebuggingVisibility.Build, info: [String: Any]? = Bundle.main.infoDictionary) -> String {
+    let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+    let number = info?["CFBundleVersion"] as? String ?? "?"
+    return "v2t \(version) (\(number)), \(build.label)"
   }
 }
 
@@ -233,7 +262,7 @@ struct WarmRow: View {
   }
   var subtitle: String {
     guard dictation.state != .needsApp else { return "Off: the keyboard's mic opens v2t once to turn it on." }
-    if let until = dictation.warmUntil { return "On: dictate from any app until \(until.formatted(date: .omitted, time: .shortened)), 15 minutes after your last dictation unless changed in Keyboard settings. The orange dot shows while it's on; only what you say between the mic taps is kept." }
+    if let until = dictation.warmUntil { return "On: dictate from any app until \(until.formatted(date: .omitted, time: .shortened)), 15 minutes after your last dictation unless changed below. The orange dot shows while it's on; only what you say between the mic taps is kept." }
     return "Dictate from any app until you turn this off. The orange dot shows while it's on."
   }
 }
@@ -541,69 +570,54 @@ struct DictionaryTextView: View {
   }
 }
 
-struct HistoryView: View {
-  @EnvironmentObject var history: History
+/// How long the mic stays ready after the last dictation, under the switch it applies to.
+struct WarmLengthRow: View {
+  @EnvironmentObject var dictation: DictationService
+  @State private var warm = Settings.shared.warmMinutes
   var body: some View {
-    List {
-      ForEach(history.items) { d in
-        VStack(alignment: .leading, spacing: 4) {
-          Text(d.text).textSelection(.enabled)
-          if let heard = d.heard { Text("Heard: \(heard)").font(.footnote).foregroundStyle(.secondary) }
-          if let t = d.timings { Text(t.summary).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
-          Text(d.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-        }
-        .swipeActions { Button("Delete", role: .destructive) { try? history.delete(d.id) } }
-      }
+    Picker("Keep the mic ready for", selection: $warm) {
+      Text("5 minutes").tag(5)
+      Text("15 minutes").tag(15)
+      Text("1 hour").tag(60)
+      Text("Until I turn it off").tag(0)
     }
-    .overlay { if history.items.isEmpty { Text("No dictations yet").foregroundStyle(.secondary) } }
-    .navigationTitle("History")
-    .toolbar { TimingsToolbar() }
+    .onChange(of: warm) {
+      Settings.shared.warmMinutes = warm
+      dictation.applyWarmSetting()  // a session already on takes the new length from now
+    }
   }
 }
 
-struct KeyboardSettingsView: View {
-  @EnvironmentObject var dictation: DictationService
+/// The keyboard's layout, its suggestion languages and the emoji skin tone, as a section of the home page.
+struct KeyboardSection: View {
   @State private var layout = Settings.shared.layoutLanguage
   @State private var bilingual = Settings.shared.suggestionLanguages.count > 1
-  @State private var warm = Settings.shared.warmMinutes
   /// 0 is yellow, 1 to 5 the skin tones.
   @State private var skinTone = Settings.shared.emojiSkinTone?.rawValue ?? 0
   var body: some View {
-    Form {
+    Section {
       Picker("Layout", selection: $layout) {
         Text("English (QWERTY)").tag(KeyboardLanguage.english)
         Text("Español (con ñ)").tag(KeyboardLanguage.spanish)
       }
       Toggle("Suggest English and Spanish together", isOn: $bilingual)
-      Picker("Keep the mic ready for", selection: $warm) {
-        Text("5 minutes").tag(5)
-        Text("15 minutes").tag(15)
-        Text("1 hour").tag(60)
-        Text("Until I turn it off").tag(0)
+      // written on every pick, the one already shown too: picking it again resets the tones picked for
+      // single emoji in the keyboard since
+      Picker("Emoji skin tone", selection: Binding(get: { skinTone }, set: {
+        skinTone = $0
+        Settings.shared.emojiSkinTone = SkinTone(rawValue: $0)
+      })) {
+        Text("👋 Yellow").tag(0)
+        ForEach(SkinTone.allCases, id: \.rawValue) { t in Text("👋" + t.modifier).tag(t.rawValue) }
       }
-      Section {
-        // written on every pick, the one already shown too: picking it again resets the tones picked for
-        // single emoji in the keyboard since
-        Picker("Emoji skin tone", selection: Binding(get: { skinTone }, set: {
-          skinTone = $0
-          Settings.shared.emojiSkinTone = SkinTone(rawValue: $0)
-        })) {
-          Text("👋 Yellow").tag(0)
-          ForEach(SkinTone.allCases, id: \.rawValue) { t in Text("👋" + t.modifier).tag(t.rawValue) }
-        }
-        .accessibilityIdentifier("settings.skinTone")
-      } footer: {
-        Text("Every emoji with skin tones shows this tone until you pick another for it: touch and hold an emoji in the v2t keyboard. iOS keeps the Apple keyboard's skin tones to itself, so v2t cannot follow them.")
-      }
-      KeyboardLogSection()
+      .accessibilityIdentifier("settings.skinTone")
+    } header: {
+      Text("Keyboard")
+    } footer: {
+      Text("Every emoji with skin tones shows this tone until you pick another for it: touch and hold an emoji in the v2t keyboard. iOS keeps the Apple keyboard's skin tones to itself, so v2t cannot follow them.")
     }
-    .navigationTitle("Keyboard")
     .onChange(of: layout) { Settings.shared.layoutLanguage = layout; saveLanguages() }
     .onChange(of: bilingual) { saveLanguages() }
-    .onChange(of: warm) {
-      Settings.shared.warmMinutes = warm
-      dictation.applyWarmSetting()  // a session already on takes the new length from now
-    }
   }
 
   private func saveLanguages() {
@@ -611,7 +625,8 @@ struct KeyboardSettingsView: View {
   }
 }
 
-/// The opt-in keyboard debug log (#162): the switch, when it turns itself off, Export and Clear log.
+/// The opt-in keyboard debug log (#162): the switch, when it turns itself off, Export and Clear log. A section of
+/// the home page, shown only where `DebuggingVisibility` says.
 struct KeyboardLogSection: View {
   @State private var until = KeyboardLogSection.activeUntil
   @State private var size = 0
@@ -647,6 +662,8 @@ struct KeyboardLogSection: View {
       }
       .disabled(size == 0)
       .accessibilityIdentifier("settings.debugLogClear")
+      NavigationLink("Typing exercise") { TypingExerciseView() }
+        .accessibilityIdentifier("settings.typingExercise")
     } header: {
       Text("Debugging")
     } footer: {

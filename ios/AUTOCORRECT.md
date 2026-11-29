@@ -226,6 +226,205 @@ edge took a median 18 ms from touch to deletion (2 presses) against 96 ms on bui
 and edge letters 29 ms from lift to key (5) against 38 ms (7); keys elsewhere stayed at 20 ms. The bar came up
 a median 4.5 ms after a key (95th percentile 8.8 ms) against 7.3 ms (19.9 ms).
 
+### After a third typing log (2026-11-12, builds 124 to 127)
+
+A longer log from the same phone (11,585 events, with the second log in it) had three kinds of wrong result. One is
+fixed; for the other two no rule held up on the evals, so the letters still become the same words.
+
+| Typed | Meant | Became | Now |
+| --- | --- | --- | --- |
+| a swipe from l to f | leaving | kirchhoff | leaving |
+| tye, thse (twice), ut | type, these, out | the, the, it | the, the, it |
+| thag'd | that'd | that's | that's |
+
+**The swipe** began while "E" was still being typed: the first letter of a mistyped "Eavin", left after deleting
+the rest. The keyboard passed the text before the cursor to the swipe decoder as it was, so "E" read as the word
+before, and "e" (Spanish for "and") made Spanish the likelier language by more than `LanguagePrior.cap`: every
+English word paid 6 nats, and the Spanish list's "kirchhoff" won at -9.05 against "leaving" at -10.41. The logged
+48 points of the trace give the same scores to 0.02. The keyboard now gives the decoder the engine's own words
+before the cursor (`TypingEngine.context`): they leave out the word being typed, which the swipe ends, and keep a
+swiped word, which has no space after it until the next word starts (`SwipeDecoderTests`: letters still being
+typed, a swiped word, a word picked from the bar). QualityEval's swipe rows do not move.
+
+A first version cut any letters with no space after them, and so also the word a swipe had just put in: Luis swipes
+words one after another, and the next swipe read the word before that one instead. Typed again through the log
+(the replay's text, each trace decoded as the keyboard would; all 20 come out as the phone logged them with the text
+as it was), that version read the wrong word before 7 of the 20 swipes and turned one "to" into "too"; the engine's
+words change 1 of the 20, "kirchhoff" to "leaving". 8 of the 20 were in fields whose text the log does not hold.
+
+Tried first, from the brief, and dropped (QualityEval, top-1):
+
+| Setting | Clean EN words | Sloppy EN words | Sloppy ES words | Sloppy EN sentences |
+| --- | --- | --- | --- | --- |
+| Now | 90.9% | 79.5% | 79.7% | 89.6% |
+| A word not starting with the key under the first point pays 1 nat | 91.0% | 76.6% | 77.5% | 88.5% |
+| ... 2 nats (the least that fixes this swipe) | 90.5% | 73.8% | 74.5% | 87.2% |
+| ... 3 nats | 90.1% | 71.6% | 72.9% | 85.2% |
+
+A lower language cap (3, 4 or 5 nats) moved no QualityEval row, and it would let more Spanish words into English
+sentences, so it stays at 6.
+
+**"the" for "tye", "thse" and "ut".** "the" beat "type" by 1.3 nats (-7.08 against -8.39, "rye" -7.75 between),
+reading the y, tapped 12 pt from its centre, as an h; "the" beat "these" by 3.7 nats by skipping an s tapped 2 pt
+from its centre; and "out" is never a candidate for "ut", since a missed first letter is not searched. Two rules
+were measured on `NoisyTypingEval`'s development split (real taps; the misspelling lists tap every key at its
+centre and cannot tell a clean tap from another), as fixed / wrong word of the mistapped words:
+
+| Setting | Dev, all | Dev, full-size with popups | RealTypo EN / ES fixed, wrong | Fixes |
+| --- | --- | --- | --- | --- |
+| Now | 74.2% / 5.5% | 79.9% / 2.9% | 87.7% 4.5%, 89.4% 4.6% | |
+| A tap within 0.5 key widths of its key's centre costs 2 nats more to read as a neighbour | 70.9% / 6.8% | 77.1% / 3.6% | | tye |
+| ... 3 nats | 68.5% / 8.2% | 74.7% / 4.9% | | tye |
+| ... 2 nats within 0.4 | 72.2% / 6.4% | 78.3% / 3.3% | | tye |
+| ... 2 nats within 0.6 | 69.7% / 7.2% | 76.3% / 3.7% | | tye |
+| ... 1 nat within 0.25 | 73.9% / 5.7% | 79.7% / 3.1% | | |
+| ... 0.5 nats within 0.5 | 73.5% / 5.9% | 79.3% / 2.9% | | |
+| Skipping such a tap, or reading it as a far letter, costs 4 nats more | 74.3% / 5.3% | 79.6% / 3.0% | 82.0% 5.7%, 87.8% 4.8% | thse left as typed |
+| ... 5 nats | 74.2% / 5.4% | 79.5% / 3.0% | 80.1% 5.9%, 86.9% 4.8% | thse left as typed ("these" 0.16 ahead of "those") |
+| Skipping it only, 2 or 4 nats | 74.1% / 5.4%, 74.0% / 5.5% | 79.7% / 2.9%, 79.5% / 2.9% | | |
+| A letter missed costs 4 rather than 5 (letters added only) | 74.0% / 5.7% | 79.7% / 3.2% | | |
+| ... 3 | 73.4% / 6.0% | 79.5% / 3.3% | | tye |
+| A missed first letter searched, at 5 | 74.1% / 5.6% | 79.8% / 2.8% | | ("out" -7.67, "it" -5.62) |
+
+On real taps a touch near a key's centre is often not the key meant, so making it dearer to read otherwise lost
+fixes; the variants that left the real-tap rows about level cost 5 to 8 points of RealTypo's English fixes, whose
+taps are all at the centres. Raising `runnerUpLead` instead leaves "fnd" and "som" from the first log as typed.
+
+**"that's" for "thag'd".** The d was tapped 1.2 pt on d's side of the s/d boundary, so the touch model reads s and
+d as equally likely, and "that's" is the commoner word (-5.44 against -6.77). A rule that the letters typed after an
+apostrophe stay as typed needs at least 1.9 nats to fix it. Neither misspelling list has an apostrophe and the
+noisy-typing references have none, so it was measured on the 305 contractions of the English correct text, each
+typed 20 times with real taps drawn per letter from the noisy-typing development split (6,080 typings, 2,901 with a
+letter tapped wrong; no contraction tapped right was changed in any setting):
+
+| Extra cost of changing a letter after an apostrophe | Fixed | Wrong word | Left as typed |
+| --- | --- | --- | --- |
+| 0 (now) | 2,238 | 336 | 327 |
+| 1 | 2,243 | 337 | 321 |
+| 2 | 2,223 | 342 | 336 |
+| 3 | 2,194 | 374 | 333 |
+
+On the full-size keyboards with popups alone (6,060 typings, 2,333 tapped wrong), 2 nats fixed 1,852 against 1,863
+and made 265 wrong words against 258. A tap on the boundary is as likely meant for either key, and 's is much the
+commoner ending, so the frequency is right more often than the letter typed.
+
+### After a fourth typing log (2026-11-12, builds 124 and 127)
+
+An afternoon's log from the same phone (239 words replayed, 25 autocorrections with their words) showed four
+kinds of wrong result besides the ones above. Each is now a rule with its own setting in `Suggester` (or
+`LanguagePrior`), tested on the log's touches in `FourthLogRulesTests`, with the old answer back when it is off,
+and chat abbreviations are English words (`ChatWordsTests`). Replayed (`LogReplayEval`), three of the log's
+autocorrections change and none of the earlier logs' do:
+
+| Typed | Meant | Builds 124 and 127 | Now | Rule |
+| --- | --- | --- | --- | --- |
+| needsme | needs me | needs | needs me | a space left out |
+| Weneed | We need | Weened in bold | We need in bold | a space left out |
+| changelog | changelog | changeling | left as typed | two words run together |
+| Gappy | Happy | left as typed | Happy | a touch on a key's edge |
+| Can u sho | show | ahora, hombres in the bar | show, short | one short Spanish word |
+| idk | idk | I'd in bold | idk, kept | chat abbreviations |
+
+**A space left out** (`missingSpacePenalty`). Letters that are two words of one list, the second among the words
+the next-word statistics have following the first, become the two words when the pair outscores the best
+correction: the pair scores as its first word typed exactly, plus ln P(second | first), less the penalty.
+`MissingSpaceEval` takes one space at a time out of the sentences (each pair typed at the key centres after the
+words before it). The Tatoeba sentences fed the statistics, so the Enron row is the fair one:
+
+| Space left out (pairs that are not words) | Split back | Another word | Penalty |
+| --- | --- | --- | --- |
+| Enron, 4,279, before | 0% | 41.0% | off |
+| Enron, now | 41.9% | 15.2% | 3 |
+| Enron, the space rule alone | 41.9% | 19.2% | 3 |
+| Enron, the space rule alone, other penalties | 37.3%, 28.6% | 22.8%, 29.6% | 5, 7 |
+| Tatoeba English, 5,379, now | 49.9% | 13.8% | 3 |
+| Tatoeba Spanish, 5,670, now | 43.5% (0% before) | 18.9% (41.0% before) | 3 |
+
+On RealTypoEval the rule costs 1 Spanish fix for 1 more wrong word at 3, and 1 English and 4 Spanish fixes for
+1 and 5 at 0. The second word must be two letters or more, and both must be lowercase words, not names or
+acronyms ("saaame" is not "SAA Ame"): with a single letter allowed, "Mary" became "Mar y" and RealTypoEval's
+Spanish correct text had 56 more words changed. Letting any pair win over the correction turned Spanish
+misspellings into two words ("haciendolo": haciendo lo, "estan": es tan); scored against it, they keep their
+accent fix. (Those two variants were measured before the rule was committed and not kept.)
+
+**Two words run together** (`compoundFloor`). Letters that are two words of three letters or more, not a pair
+the rule above takes as a pair (none, or one that scores under the correction), and whose best correction
+scores under -14 stay as typed. The measure is the 36,886 words of Webster's Second International (1934, public
+domain, `/usr/share/dict/web2` on a Mac) the English list lacks that are two English words of three letters or
+more, with the space rule on:
+
+| `compoundFloor` | Compounds made another word | RealTypo EN fixed / wrong | RealTypo ES fixed / wrong |
+| --- | --- | --- | --- |
+| off | 25.5% | 3,615 / 184 | 14,042 / 721 |
+| -16 | 17.4% (and "changelog", at -15.0, becomes "changeling") | 3,615 / 183 | 14,038 / 718 |
+| -14 (kept) | 10.5% | 3,610 / 183 | 14,030 / 710 |
+| -12 | 5.1% | 3,602 / 181 | 14,006 / 701 |
+| every such word, whatever its correction scored | 0% | 3,355 / 176 | 13,060 / 670 |
+
+A pair that loses to the correction does not lift the rule: "venirlos" (venir, los) is a stored pair at -14.55
+against "venirles" at -14.03, and stays as typed. Of the 47,952 stored pairs of words of three letters or more
+typed as one at a sentence's start, 5 were such losing pairs, all Spanish.
+
+**One short Spanish word** (`LanguagePrior.shortWordCap`, `followerLanguageGap`). The language of the context
+summed each word's evidence, and a word missing from a list cost that language 13 nats. The English list holds
+no single letters but "a" and "I", so after "Can u" Spanish led by 3.9 nats, and when English knew nothing that
+follows "u", "te", "o", "le" or "e", the bar took Spanish's (otros, gustaría, menos) whatever the prior. Now a
+single letter moves the languages by at most 1 nat ("Can u" is English by 3.6), and when the language of the
+last two words lacks the previous word of one or two letters, only that language's next words count, for the
+bar's predictions and its completions' bonus. Two Spanish words in a row ("I told her que te") still switch, and
+a Spanish sentence ("dame un", "quiero que me") stays Spanish. Holding a previous word of any length to it lost
+26 Spanish next words on the Tatoeba sentences ("tom tiene": English knows Tom, not tiene) for 3 gained. No row
+of QualityEval moves, nor of `LanguageEval` (next word and first letter on the 1,043 Tatoeba sentences a language
+and the Enron development sentences, both languages on: English 27.1% and 40.2% in the bar, Spanish 24.4% and
+31.9%, before and now).
+
+The typing path already leaves the word being typed out of the context (`TypingEngine.context`); the swipe path
+did not until #199.
+
+**A touch on a key's edge** (`ambiguousTapCost`, `ambiguousTapGap`). A word in the list was never corrected. Now
+one whose touch lands within 1 nat of a neighbouring key becomes the word that key makes when that word scores 2
+nats higher here, as the bar scores finished words. RealTypoEval's taps at the key centres never come within 3
+nats of a neighbour, so it does not move:
+
+| Setting (cost / gap) | Noisy dev fixed / wrong | Tapped right, changed |
+| --- | --- | --- |
+| off | 74.2% / 5.5% | 2 |
+| 0.5 / 4 | 75.0% / 5.6% | 2 |
+| 1 / 2 (kept) | 77.1% / 5.7% | 3 |
+| 1 / 0 | 77.7% / 5.9% | 31 |
+| 2 / 2 | 77.7% / 5.8% | 4 |
+
+On the test split it fixes 71.8% of the mistapped words against 69.4% without it and makes a wrong word of 7.8%
+against 7.6%: 478 more fixes for 36 more wrong words.
+
+| Set | Fixed | Wrong word |
+| --- | --- | --- |
+| RealTypo English, main | 87.7% | 4.5% |
+| RealTypo English, now | 87.6% | 4.4% |
+| RealTypo Spanish, main | 89.4% | 4.6% |
+| RealTypo Spanish, now | 89.4% | 4.5% |
+| Noisy test, main | 69.4% | 7.6% |
+| Noisy test, now | 71.8% | 7.8% |
+| Noisy test full-size with popups, main | 70.2% | 6.4% |
+| Noisy test full-size with popups, now | 72.6% | 6.5% |
+
+**Chat abbreviations** (`ios/tools/chat_words_en.txt`, added by `build_lexicons.py` at `CHAT_FREQUENCY`). The
+learned words only stop autocorrect changing a word; they are not a word list, so the bar never completes them and
+a swipe never makes them, and a word joins them only when a correction is taken back or the word is picked as
+typed ("idk" was, at line 5804; btw, pls and ofc were left as typed, so nothing was taken back). The English list
+now has 22 chat abbreviations from two places: btw, pls, ofc and idk, which the owner typed and kept in his logs,
+and the keywords of CLDR's English emoji annotations (already shipped for the emoji bar) that the list lacks and
+that stand for a phrase or a longer word (lol, omg, brb, thx and 14 more). They come in at 60, the frequency the
+list gives its one chat abbreviation, "BTW" (100, less 40 as an abbreviation). With them, "idk" and a space stay
+"idk" (I'd was in bold), and the swipe for "idk" in the log decodes to "idk" first (it was oak, irk, Isaak,
+outrank). RealTypoEval and QualityEval do not move; on NoisyTypingEval's test split the same words are fixed and
+one more becomes a wrong word (1,553 to 1,554 of 19,952).
+
+Not changed:
+
+- **"Leavn" at the start of a message** offered "Llevan": with no words before it, the language is the last one
+  written; with English last it is "Lean". **"clade"** still becomes "clad".
+
 ## Where Gboard and SwiftKey differ
 
 - **Space can insert a prediction.** SwiftKey's space bar inserts the middle prediction when autocorrect is on,

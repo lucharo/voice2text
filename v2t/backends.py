@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -407,7 +408,7 @@ class WhisperSTT:
             import mlx_whisper
         except ImportError as e:
             raise SystemExit(
-                "whisper backend needs: uv tool install --python 3.13 'voice2text[whisper]'"
+                "whisper backend needs: uv tool install --python 3.13 --compile-bytecode 'voice2text[whisper]'"
             ) from e
         from huggingface_hub import snapshot_download
 
@@ -428,6 +429,14 @@ class WhisperSTT:
         return self._mlx_whisper.transcribe(wav_path, path_or_hf_repo=self.model_path)[
             "text"
         ].strip()
+
+    def close(self) -> None:
+        """Let go of the weights, which mlx-whisper keeps on a class (ModelHolder), not
+        on this object: a settings change to another model frees them first."""
+        # the package's `transcribe` is the function; its module holds ModelHolder
+        holder = getattr(sys.modules.get("mlx_whisper.transcribe"), "ModelHolder", None)
+        if holder is not None and getattr(holder, "model_path", None) == self.model_path:
+            holder.model = holder.model_path = None
 
 
 class QwenASRSTT:
@@ -451,7 +460,7 @@ class QwenASRSTT:
             from mlx_audio.stt import load
         except ImportError as e:
             raise SystemExit(
-                "qwen3-asr backend needs: uv tool install --python 3.13 'voice2text[qwen]'"
+                "qwen3-asr backend needs: uv tool install --python 3.13 --compile-bytecode 'voice2text[qwen]'"
             ) from e
         repo = model or self.default_model
         self.model = load_cache_first(repo, lambda: load(repo))

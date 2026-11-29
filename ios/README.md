@@ -16,6 +16,7 @@ cd ios
 ./setup.sh                 # word lists (pinned AOSP commit) and next-word counts (pinned Tatoeba revision) via uv, then V2T.xcodeproj with xcodegen
 ./setup.sh test            # the app's unit and UI tests on an iPhone simulator (iPad UI tests skip there)
 (cd Packages/V2TKeyboardCore && swift test)   # keyboard engines and cleanup guard, on the Mac
+(cd Packages/V2TSpeech && swift test)         # the speech engine's model choice, files and progress, on the Mac
 ```
 
 Set `V2T_TEAM` to your Apple development team if it is not the default. `tools/ExportOptions.plist` exports an
@@ -23,7 +24,8 @@ archive to App Store Connect for TestFlight (`xcodebuild -exportArchive … -exp
 with another team, change its `teamID` too.
 
 Every push to `main` that touches `ios/` goes to TestFlight by itself ([testflight.yml](../.github/workflows/testflight.yml)):
-CI runs the keyboard engine tests, archives, uploads, and stays red unless Apple accepts the build. Each build is
+CI runs the keyboard engine tests, archives, uploads, and stays red unless Apple accepts the build. The wait for
+Apple is its own job: when it times out, "Re-run failed jobs" waits again without a new upload. Each build is
 numbered one above the last upload, so there is nothing to bump. To upload `main` without a change, run the workflow
 by hand from the Actions tab. `scripts/ci-testflight-secrets.sh` loads its secrets; run it again when the Apple Distribution
 certificate or the App Store Connect key is renewed. Profiles come from App Store Connect on each run, so a renewed
@@ -31,6 +33,8 @@ profile with the same name needs no change.
 
 Pushing an `ios-v<version>` tag submits that version's newest TestFlight build for App Store review
 ([appstore.yml](../.github/workflows/appstore.yml); [Maintainers](../docs/public/maintainers/index.md#iphone-app) has the details).
+An iOS pull request that changes what a person using the app or keyboard sees adds a line under `Unreleased` in
+[CHANGELOG.md](CHANGELOG.md), and the next version's "What's New" (the tag's message) is written from that section.
 
 To upload from a Mac with the Apple Distribution certificate but no account in Xcode, sign manually instead. Install the
 "v2t App Store" and "v2t keyboard App Store" profiles (App Store Connect API `GET /v1/profiles`, `profileContent`,
@@ -49,9 +53,10 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 | Part | Where | What it does |
 | --- | --- | --- |
 | Keyboard engines | `Packages/V2TKeyboardCore` (`V2TKeyboardCore`) | Layouts, word lists, autocorrect and suggestions, swipe decoding, the typing rules. No UIKit; tested on the Mac. |
+| Speech engine | `Packages/V2TSpeech` (`V2TSpeech`) | The model each device gets, its files on the device, downloading and loading it, and 16 kHz mono samples to text (FluidAudio on the Neural Engine, pinned in its `Package.swift`). No UIKit; other apps use it too (below). |
 | Cleanup guard | `Packages/V2TKeyboardCore` (`V2TCleanup`) | The Mac app's cleanup prompt and `keep_spoken_words` guard, ported to Swift and checked against the Python output (`tools/cleanup_golden.py`). |
 | Keyboard | `Keyboard/` | The keyboard extension: keys drawn with Core Animation, touch handling, previews, long-press accents, swipe trail, held delete, space-bar cursor, the suggestion bar and the mic. |
-| App | `App/` | About v2t (opens by itself on the first launch, then from its row), setup, the model download (only when you tap Download), the microphone session, transcription (FluidAudio on the Neural Engine), cleanup, dictionary and its iCloud sync, history. |
+| App | `App/` | About v2t (opens by itself on the first launch, then from its row), setup, the model download (only when you tap Download), the microphone session, transcription (through `V2TSpeech`), cleanup, dictionary and its iCloud sync, history. |
 | Shared | `Shared/` | Settings and the dictionary in the App Group, and the keyboard-to-app dictation channel. |
 
 ### Dictation from the keyboard
@@ -60,8 +65,8 @@ iOS gives keyboards no microphone, so the app records:
 
 1. With no microphone session running, the keyboard's mic opens v2t once. v2t starts recording at once and asks you
    to swipe back to the app you were typing in (iOS offers no way to send you back automatically).
-2. The session then stays on for 15 minutes after your last dictation (Keyboard settings: 5 min, 15 min, 1 hour or
-   until turned off). During that time the mic records from the keyboard without leaving your app. The orange
+2. The session then stays on for 15 minutes after your last dictation (Keep the mic ready for, under the switch:
+   5 min, 15 min, 1 hour or until turned off). During that time the mic records from the keyboard without leaving your app. The orange
    microphone dot shows while the session is on, and the app has a Stop microphone session button.
 3. Only what you say between tapping the mic and tapping it again is kept; nothing else is buffered or saved.
 4. The keyboard's recording view and the app name the microphone in use ("iPhone Microphone", a wired headset).
@@ -79,15 +84,27 @@ iOS gives keyboards no microphone, so the app records:
 7. The speech model's first load after its download compiles it for the device, and nobody has timed that on an
    older chip. Until it has loaded once, the keyboard's mic opens v2t on "Preparing the speech model" instead of
    recording audio that could not be transcribed until it ends. Later launches reload the compiled copy, and a
-   recording may start while they do. A file in the model's folder (`.v2t-loaded`) records the first load.
+   recording may start while they do. A file in the model's folder (`.v2t-loaded-<bundle id>`, one for each app
+   that loads the model) records the first load.
 
 ### What stays on the iPhone
 
 - The speech model downloads only when you tap Download in the app (size in the table below). Storage in the app
   shows the space it takes, with its Neural Engine copy, and deletes it. Without the model, the keyboard's mic
   opens v2t on its download screen instead of recording.
+- The model's files live in the App Group's container (`group.es.luischav.v2t`, under `FluidAudio/Models`), so
+  another app of the group can load the same download, and they are kept out of device backups: after a restore
+  the model downloads again on request. A download made in v2t's own Application Support by an earlier version
+  moves there at launch, by renames only; while that move fails, the old copy is used where it is. Deleting the
+  model in v2t deletes it for every app of the group.
 - History keeps each dictation as text only, in one file; Storage shows its size and clears it. Audio is never
   saved: the app holds it in memory while it transcribes, then drops it.
+- History shows each dictation as a card of one height: the cleaned text in three lines (tap for all of it), a
+  divider, then its figures (words, speech and cleanup time, spoken length; words only for dictations saved before
+  timings), the date, **Heard** (the words before cleanup, closed by default) and **Copy**. Export in its toolbar
+  shares every dictation as `v2t-history-<stamp>.jsonl`: one JSON object per line, oldest first, in History's own
+  format (`date`, `text`, `heard` when it differs, `language`, `timings`), written to a temporary file for the
+  share sheet only, replacing the last export.
 - The dictionary's entries and the keyboard's learned words sync between the user's iPhones and iPads through
   the user's private CloudKit database, with the words in encrypted fields (`App/ICloudSync.swift`,
   `App/DictionaryCloud.swift`), unless **Sync with iCloud** on the Dictionary screen is off. Only the user can
@@ -131,10 +148,32 @@ learned, lowercased with straight apostrophes. Devices take the union.
 ### Keyboard debug log
 
 An opt-in log of everything the keyboard does while you type, to find where it gets typing wrong (#162). Off by
-default; **Languages and typing** › Debugging turns it on for 24 hours, and a red dot in the suggestion bar shows
+default; the home page's Debugging section turns it on for 24 hours, and a red dot in the suggestion bar shows
 while it records. It is written by `KeyboardDebugLog` (V2TKeyboardCore) as JSON lines to `KeyboardLog/keyboard.jsonl`
 in the App Group, moving to `keyboard.1.jsonl` past 4 MB, so it never holds more than 8 MB. The app's Export
 shares both files joined; Clear log deletes them.
+
+Debugging shows in TestFlight builds, debug builds and the Simulator, and is hidden in App Store builds
+(`App/DebuggingVisibility+StoreKit.swift`). The App Store build is the TestFlight binary promoted, so only where
+the install came from tells them apart, and a release build reads that from two signals: `AppTransaction.environment`
+(`.sandbox` for TestFlight, `.production` for the App Store) and the file name of the App Store receipt
+(`sandboxReceipt` for TestFlight, `receipt` for the App Store). Either one naming the sandbox shows Debugging; with
+neither, it stays hidden. Build 130 read StoreKit alone, got no answer on a TestFlight install and hid the section.
+The line under About v2t on the home page gives the version, the build number and the build type the app settled
+on, and when the signals do not settle it, what each one read. Where the section is hidden, the app turns the log
+off. Where it shows, the app
+records which install it approved (the app bundle's path, which iOS changes when a build replaces another), and
+outside debug and Simulator builds the keyboard records only for that install (`Shared/DebuggingVisibility.swift`).
+So a log switched on in a TestFlight build stops as soon as an App Store build replaces it, even when the keyboard
+is used before v2t is opened, rather than recording out its 24 hours.
+
+**Typing exercise** (in Debugging) is a typing test for the log: it shows ten sentences one at a
+time (seven English and three Spanish when Spanish is among the suggestion languages, picked at random from 24 and
+8 written for v2t, `App/ExerciseSentences.swift`), the person types each with the v2t keyboard in a field with
+iOS's default traits, and a summary shows the words that came out different and characters per second. It turns
+the log on for its 24 hours if it is off. Each sentence is one `exercise` line in `KeyboardLog/exercises.jsonl`
+(moving to `exercises.1.jsonl` past 256 KB), written only while the log is on; Export appends these files after
+the keyboard's, and Clear log deletes them too.
 
 - **Privacy.** Local only. Never recorded: fields whose content type asks for a password, a new password, a
   one-time code or card details (iOS already swaps in its own keyboard for secure fields; `keyboardType` has no
@@ -156,6 +195,22 @@ shares both files joined; Clear log deletes them.
   8 ms budget: log off mean 0.95, p95 2.43, p99 3.48 ms; log on 0.97, 2.46 and 3.28 ms
   (`swift test -c release -Xswiftc -enable-testing --filter perKeyCost`). The difference is within the noise.
   Phone untested.
+- **Exercises.** `kb_log_report.py` reads the `exercise` lines from an export or a fetched folder and adds an
+  Exercises section: for the keyboard's events between each line's `t` and `end`, the sentence's words that
+  ended up different, how many autocorrections made the sentence's word and how many another word (or could not
+  be placed: after the host moved the cursor, or in a sentence whose text at Next has a different number of words,
+  where every word after the gap would meet the wrong target), keys per second, and, from taps in words typed with no delete
+  whose letter matches the sentence's at that place, the mean offset of the finger's landing point from its key's
+  centre per letter, in key widths, and for taps that typed another letter, which (meant, hit, count). Key
+  centres follow `KeyboardLayout.buildPhone`'s rules (`phone_letter_centres`, checked against the Swift layout
+  at 402 and 375 pt), from the `appear` line's width; iPad sessions get no offsets. The replay (below) prints
+  `replay-exercise` lines when the log has exercises: each sentence word typed while it was on screen as tapped
+  right, fixed by autocorrect, made a different wrong word or left as typed, whether the bar showed the
+  sentence's word, and a `replay-exercise-summary`. A sentence is scored only when its finished words, as the
+  logging build left them, are the field's words at Next one for one and as many as the sentence's; otherwise
+  every word of it is not scored. A last word with nothing typed after it before Next was never finished, so it
+  alone is not scored, and so is a word typed after a delete. Both tools match a
+  sentence only with keyboard events from the same boot of the phone (the `wall` time less the uptime).
 - **Fetch.** `ios/tools/fetch_kb_log.sh` copies the log off a connected iPhone (`xcrun devicectl device copy from
   --domain-type appGroupDataContainer --domain-identifier group.es.luischav.v2t --source KeyboardLog`, which
   reads TestFlight builds too) or a Simulator (`--sim <udid>`) into `~/.v2t/eval/kb-logs/<device>-<time>/`. Then
@@ -188,6 +243,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `host` | kind, chars (text before the cursor, up to 160) | the app changed the text or moved the cursor |
 | `page`, `emoji`, `dictation` | page, form, width; emoji, from; chars, words | |
 | `edge-gates` | recognisers (on the keyboard's window; -1 with no window), released (those told not to hold touches back) | the keyboard appeared |
+| `exercise` | end (uptime ms at Next), wall (ISO time the sentence appeared), id (`en-07`), target, typed (the field at Next); `t` is when the sentence appeared | written by the app, in `exercises.jsonl`, one a sentence |
 
 ### Which model this iPhone gets
 
@@ -205,7 +261,39 @@ generation), iPad Air (3rd and 4th generation), iPad (8th, 9th and 10th generati
 generation) and iPad Pro 12.9-inch (3rd and 4th generation). Identifiers come from Xcode's own device table
 (`device_traits.db`), chips from Apple's iPad comparison page; the sources are in `App/Recommendation.swift`.
 
-Model files come from Hugging Face at pinned revisions (`App/SpeechEngine.swift`).
+Model files come from Hugging Face at pinned revisions (`Packages/V2TSpeech/Sources/V2TSpeech/SpeechEngine.swift`).
+
+### The speech engine in another app
+
+Another iPhone app can transcribe with the same engine. SwiftPM reads a package only at a repository's root, so the
+repository's root `Package.swift` offers the `V2TSpeech` product, built from `Packages/V2TSpeech`'s sources. Depend
+on a commit or a branch, not a version: FluidAudio is pinned by revision, which SwiftPM refuses under a version
+requirement.
+
+```swift
+.package(url: "https://github.com/lucharo/voice2text", revision: "<commit>"),
+.product(name: "V2TSpeech", package: "voice2text"),
+```
+
+```swift
+import V2TSpeech
+
+let model = SpeechEngine.Model.forThisDevice              // .nemotron or .parakeet, as v2t chooses
+print(model.displayName, model.downloadMB)                // name and download size in MB
+let models = SpeechEngine.modelsDirectory(appGroup: "group.es.luischav.v2t")  // nil when not in the App Group
+let store = ModelStore.forDevice(model, modelsDirectory: models)  // store.isOnDevice: all of the model's files are there
+let engine = SpeechEngine(speech: model, modelsDirectory: models)
+try await engine.prepare(language: "en", allowDownload: true) { state in print(state) }  // .downloading(0.4), .loading, …
+let text = try await engine.transcribe(samples, language: "en")  // samples: [Float], 16 kHz mono
+```
+
+With `allowDownload: false`, `prepare` loads only files already on the device and never downloads; preparations
+must not overlap. `modelsDirectory` is the App Group's `FluidAudio/Models`, the folder v2t uses, so v2t and an app
+in the group `group.es.luischav.v2t` (its App ID and entitlements must list it) share one download, whichever of
+them made it. With `modelsDirectory` nil, the files stay under the app's own Application Support. Give
+`ModelStore` and `SpeechEngine` the same folder. To move a download made in the app's own folder, call
+`SpeechEngine.moveDownload(of: model, into: models)` before both and use the folder it returns. Each app keeps its
+own Neural Engine copy in its own Caches, so the first load in each app compiles the model.
 
 ## How close it is to Apple's keyboard
 
