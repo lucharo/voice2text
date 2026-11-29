@@ -22,16 +22,15 @@ git diff --quiet HEAD -- . || echo "dirty" >> "$out/commit"
 xcodegen generate --quiet
 if [ "${SKIP_BUILD:-}" != 1 ]; then
   # through the machine's build gate where there is one (build-slot), so it waits its turn behind other builds
-  $(command -v build-slot || true) xcodebuild -project V2T.xcodeproj -scheme V2T -configuration Release -destination "id=$udid" -derivedDataPath "$dd" \
-    -clonedSourcePackagesDirPath "$spm" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -jobs 4 \
-    -only-testing:V2TUITests/PhoneTimingUITests build-for-testing > "$out/build.log" 2>&1 \
+  $(command -v build-slot || true) xcodebuild -project V2T.xcodeproj -scheme V2TPhoneTiming -configuration Release -destination "id=$udid" -derivedDataPath "$dd" \
+    -clonedSourcePackagesDirPath "$spm" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -jobs 4 build-for-testing > "$out/build.log" 2>&1 \
     || { echo "build failed: $out/build.log" >&2; exit 1; }
 fi
 # the products stay for test-without-building; the intermediates (hundreds of MB) go
 rm -rf "$dd/Build/Intermediates.noindex" "$dd/Index.noindex"
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 echo "$started" > "$out/started"
-TEST_RUNNER_V2T_TIMING_RUN=1 xcodebuild -project V2T.xcodeproj -scheme V2T -configuration Release -destination "id=$udid" \
+TEST_RUNNER_V2T_TIMING_RUN=1 xcodebuild -project V2T.xcodeproj -scheme V2TPhoneTiming -configuration Release -destination "id=$udid" \
   -derivedDataPath "$dd" -clonedSourcePackagesDirPath "$spm" -skipMacroValidation -skipPackagePluginValidation -resultBundlePath "$out/test.xcresult" \
   -only-testing:V2TUITests/PhoneTimingUITests test-without-building > "$out/test.log" 2>&1 \
   || { echo "timing run failed: $out/test.log" >&2; exit 1; }
