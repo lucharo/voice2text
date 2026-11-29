@@ -17,6 +17,15 @@ import XCTest
     app.launchEnvironment["V2T_EXERCISE_LANGUAGES"] = "en"  // the Spanish sentences need accents from a long press
     app.launchEnvironment["V2T_HISTORY"] = "[]"  // the cancelled dictations go to a History file of the run's own
     app.launch()
+    // the mic session warm, so the keyboard's mic key records in place rather than opening the app
+    let warm = app.switches["v2t.warm"].firstMatch
+    reveal(warm, in: app)
+    func isOn() -> Bool { "\(warm.value ?? "")" == "1" }
+    for _ in 0..<3 where warm.exists && !isOn() {
+      warm.switches.firstMatch.exists ? warm.switches.firstMatch.tap() : warm.tap()
+      let until = Date().addingTimeInterval(3)
+      while !isOn(), Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+    }
     let link = app.buttons["settings.typingExercise"]
     reveal(link, in: app)
     XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)
@@ -32,7 +41,14 @@ import XCTest
       let mic = key("mic"), cancel = app.descendants(matching: .any)["v2t.recording.cancel"]
       guard mic.waitForExistence(timeout: 10), mic.isHittable else { break }
       mic.tap()
-      guard cancel.waitForExistence(timeout: 10) else { break }
+      guard cancel.waitForExistence(timeout: 10) else {
+        // the session was not warm after all: the app's hand-off screen; stop there and bring the keyboard back
+        let stay = app.buttons["Stop and stay here"]
+        if stay.exists { stay.tap() }
+        app.textFields["v2t.exercise.field"].tap()
+        _ = key("letters-q").waitForExistence(timeout: 10)
+        break
+      }
       sleep(1)
       shot("phone-recording")
       cancel.tap()
