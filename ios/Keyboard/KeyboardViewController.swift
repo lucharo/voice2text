@@ -847,10 +847,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   /// The display link holds its target strongly: this holds the probe weakly.
-  private final class Target: NSObject {
+  /// On the main actor like the probe: the link runs in the main run loop.
+  @MainActor private final class Target: NSObject {
     weak var probe: FrameProbe?
     init(_ p: FrameProbe) { probe = p }
-    @objc func tick(_ l: CADisplayLink) { MainActor.assumeIsolated { probe?.tick(l) } }
+    @objc func tick(_ l: CADisplayLink) { probe?.tick(l) }
   }
 }
 
