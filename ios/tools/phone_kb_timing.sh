@@ -23,7 +23,8 @@ xcodegen generate --quiet
 if [ "${SKIP_BUILD:-}" != 1 ]; then
   # through the machine's build gate where there is one (build-slot), so it waits its turn behind other builds
   $(command -v build-slot || true) xcodebuild -project V2T.xcodeproj -scheme V2T -configuration Release -destination "id=$udid" -derivedDataPath "$dd" \
-    -clonedSourcePackagesDirPath "$spm" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -jobs 4 build-for-testing > "$out/build.log" 2>&1 \
+    -clonedSourcePackagesDirPath "$spm" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -jobs 4 \
+    -only-testing:V2TUITests/PhoneTimingUITests build-for-testing > "$out/build.log" 2>&1 \
     || { echo "build failed: $out/build.log" >&2; exit 1; }
 fi
 # the products stay for test-without-building; the intermediates (hundreds of MB) go
