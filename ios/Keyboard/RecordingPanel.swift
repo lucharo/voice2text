@@ -229,8 +229,9 @@ final class RecordingPanel: UIView {
 
   /// Speech-like levels for UI-test screenshots: syllables of varied loudness with short pauses.
   static func fakeLevels(_ t: TimeInterval) -> [Float] {
-    (0..<96).map { i in
-      let x = t * 20 - Double(95 - i)
+    let n = DictationChannel.levelHistory
+    return (0..<n).map { i in
+      let x = t * 20 - Double(n - 1 - i)
       let syllable = abs(sin(x * 0.55)) * (0.55 + 0.45 * sin(x * 0.13 + 1))
       let pause = sin(x * 0.07) > 0.85 ? 0.08 : 1
       return Float(max(0.04, min(1, syllable * pause + 0.05 * sin(x * 3.1))))

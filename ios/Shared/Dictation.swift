@@ -76,6 +76,11 @@ enum DictationChannel {
   /// first time. The mic key then opens the app, which offers the download, Try again, or shows it preparing.
   static let modelMissingKey = "dictation.modelMissing"
 
+  /// How many levels the app keeps (12.8 s at 20 a second): one per bar of the keyboard's waveform, which draws a bar
+  /// every 6 pt. The widest keyboard, a 13-inch iPad in landscape (1,376 pt), draws 225; with fewer levels than bars
+  /// the left part of the waveform stayed flat (#227). 256 covers a keyboard up to 1,560 pt wide.
+  static let levelHistory = 256
+
   /// The microphone level while listening, newest last, each 0...1, written by the app 20 times a second for
   /// the keyboard's waveform. A file in the App Group rather than defaults, which are not meant for that rate.
   static var levelsFile: URL? {
