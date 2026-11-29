@@ -96,7 +96,7 @@ import V2TSpeech
     // a headset plugged in or AirPods connected mid-session can change the input
     (self.recorder as? Recorder)?.onUnexpectedStop = { [weak self] in
       guard let self, self.recorder.running || self.state != .needsApp else { return }
-      self.coolDown()
+      self.audioLost()
     }
     notificationObservers = [
       NotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] _ in
@@ -106,7 +106,7 @@ import V2TSpeech
         let typeValue = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         MainActor.assumeIsolated {
           guard let self, let typeValue, AVAudioSession.InterruptionType(rawValue: typeValue) == .began else { return }
-          if self.recorder.running || self.state != .needsApp { self.coolDown() }
+          if self.recorder.running || self.state != .needsApp { self.audioLost() }
         }
       },
     ]
@@ -265,6 +265,15 @@ import V2TSpeech
     publish(.needsApp)
   }
 
+  /// iOS took the microphone away (a call, Siri, an engine stopped by a route change). A dictation already stopped
+  /// keeps transcribing from the samples it has and still types its text; only the microphone is released, and the
+  /// finish publishes the session as off. Anything else ends the session as coolDown does.
+  func audioLost() {  // internal for tests: the notifications that call it are system-wide
+    guard state == .transcribing || state == .cleaningUp else { coolDown(); return }
+    recorder.coolDown()
+    publishMicrophone()
+  }
+
   /// Whether the picker may change the microphone now: only with no dictation under way (idle or no session),
   /// since a change applies by restarting the session, so never while listening, transcribing or cleaning up.
   static func allowsMicrophoneChange(_ state: DictationState) -> Bool { state == .idle || state == .needsApp }
@@ -286,9 +295,13 @@ import V2TSpeech
     defaults.object(forKey: "warmMinutes") as? Int ?? Settings.defaultWarmMinutes
   }
 
+  /// "Stop after each recording" turns the session off once a dictation ends; a session turned on and never used
+  /// still turns off after the shortest timed choice, rather than staying on until turned off.
+  static let stopAfterEachIdleMinutes = 5
+
   private func extendWarmth() {
-    let minutes = warmMinutes
-    warmUntil = minutes <= 0 ? nil : now().addingTimeInterval(TimeInterval(minutes * 60))
+    let minutes = warmMinutes < 0 ? Self.stopAfterEachIdleMinutes : warmMinutes
+    warmUntil = minutes == 0 ? nil : now().addingTimeInterval(TimeInterval(minutes * 60))
   }
 
   /// Every second while the session is warm (internal for tests). Stop sets the session's time from Done, so a
@@ -405,8 +418,9 @@ import V2TSpeech
 
   private func beginFinishBackgroundTask() {
     endFinishBackgroundTask()
+    // UIKit calls this on the main thread and expects the task ended before it returns, or it ends the app
     backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "v2t.finish") { [weak self] in
-      Task { @MainActor in
+      MainActor.assumeIsolated {
         self?.cancelTranscription()
         self?.endFinishBackgroundTask()
       }
