@@ -178,7 +178,7 @@ def check(
 
     `update` is true only when the commands bring something to `latest`:
     `commands` run in order while the app keeps running, then `restart` says
-    what to restart: `engine` (SIGHUP), or `app`, which quits and runs
+    what to restart: `engine` (SIGUSR2, or SIGHUP for an older engine), or `app`, which quits and runs
     `relaunch` once it has gone (it reopens or rebuilds the app).
     """
     release = latest_release(now, fetch)
@@ -193,7 +193,7 @@ def check(
         # the tool folder this engine lives in, which a bundle may have baked from a
         # custom UV_TOOL_DIR the app's environment no longer sets
         tools = str((prefix or Path(sys.prefix)).parent)
-        commands.append(["/usr/bin/env", f"UV_TOOL_DIR={tools}", uv, "tool", "upgrade", "voice2text"])
+        commands.append(["/usr/bin/env", f"UV_TOOL_DIR={tools}", uv, "tool", "upgrade", "--compile-bytecode", "voice2text"])
         if menu == "local" and app is not None:
             # compiled from the engine's package, so rebuilt from the new one; a failed
             # build leaves the old bundle in place (menubar.build swaps only on success),

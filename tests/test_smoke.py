@@ -317,6 +317,26 @@ class V2TSmokeTests(unittest.TestCase):
                 cli.cmd_run([])
             execve.assert_not_called()
 
+    def test_run_first_logs_the_version_pid_python_and_how_long_the_code_took_to_load(self):
+        logged: list[str] = []
+        sink = app.logger.add(lambda m: logged.append(str(m).strip()), format="{message}")
+        self.addCleanup(app.logger.remove, sink)
+        import v2t
+
+        with (
+            mock.patch.object(cli, "_which", return_value=None),
+            mock.patch.dict(os.environ, {"V2T_LAUNCH_CONTEXT": "menubar"}, clear=False),
+            mock.patch.object(app, "VoiceToText", return_value=mock.Mock()),
+            mock.patch.object(v2t, "LOADING_STARTED", 100.0),
+            mock.patch.object(cli.time, "perf_counter", return_value=121.44),
+        ):
+            cli.cmd_run([])
+
+        self.assertEqual(logged, [
+            f"v2t {v2t.__version__} starting (pid {os.getpid()}, {sys.executable}): "
+            "loading its code took 21.4s",
+        ])
+
     def test_permission_statuses_use_native_macos_checks(self):
         application_services = types.SimpleNamespace(
             AXIsProcessTrusted=lambda: True,
@@ -646,6 +666,42 @@ class V2TSmokeTests(unittest.TestCase):
 
         process.assert_called_once()
 
+    def test_run_logs_how_long_after_v2t_began_loading_it_was_ready(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        logged: list[str] = []
+        sink = app.logger.add(lambda m: logged.append(str(m).strip()), format="{message}")
+        self.addCleanup(app.logger.remove, sink)
+        import v2t
+
+        class Listener:
+            def __init__(self, **_callbacks):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def is_alive(self):
+                return True
+
+        def stop():
+            voice.stopping = True
+
+        with (
+            mock.patch.object(app, "_listener", return_value=Listener()),
+            mock.patch.object(app, "_resolve_hotkey", return_value=object()),
+            mock.patch.object(app.signal, "signal"),
+            mock.patch.object(voice, "warmup", side_effect=stop),
+            mock.patch.object(v2t, "LOADING_STARTED", time.perf_counter() - 30.0),
+        ):
+            voice.run()
+
+        ready = [line for line in logged if line.startswith("Ready ")]
+        self.assertEqual(len(ready), 1)
+        self.assertRegex(ready[0], r"^Ready 30\.\ds after v2t began loading$")
+
     def test_shutdown_blocks_late_recording_and_closes_a_racing_stream(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
         config.ensure_dirs()
@@ -832,14 +888,267 @@ class V2TSmokeTests(unittest.TestCase):
             mock.patch.object(app, "_resolve_hotkey", return_value=object()),
             mock.patch.object(app.signal, "signal", side_effect=lambda signum, handler: handlers.__setitem__(signum, handler)),
             mock.patch.object(voice, "warmup", side_effect=warmup),
-            mock.patch.object(voice, "_reload", side_effect=reload),
+            mock.patch.object(voice, "_apply_settings", side_effect=reload),
+            mock.patch.object(voice, "_reload") as restart,
             mock.patch.object(app.config, "write_status") as write_status,
             contextlib.suppress(RuntimeError),
         ):
             voice.run()
 
         self.assertEqual(reloads, [True])
+        restart.assert_not_called()
         self.assertTrue(write_status.call_args_list[0].args[0]["reload"])
+        self.assertEqual(write_status.call_args_list[0].args[0]["restart_signal"], "USR2")
+
+    def test_restart_v2t_sigusr2_replaces_the_process_even_with_no_setting_changed(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        deadline = app.time.perf_counter() + 5
+
+        class Listener:
+            def __init__(self, **_callbacks):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def is_alive(self):
+                return app.time.perf_counter() < deadline
+
+        handlers = {}
+
+        def restart():
+            voice.stopping = True  # what exec would end: leave the loop
+
+        with (
+            mock.patch.object(app, "_listener", return_value=Listener()),
+            mock.patch.object(app, "_resolve_hotkey", return_value=object()),
+            mock.patch.object(app.signal, "signal", side_effect=lambda signum, handler: handlers.__setitem__(signum, handler)),
+            mock.patch.object(voice, "warmup", side_effect=lambda: handlers[signal.SIGUSR2](signal.SIGUSR2, None)),
+            mock.patch.object(voice, "_apply_settings") as apply,
+            mock.patch.object(voice, "_reload", side_effect=restart) as reload,
+            mock.patch.object(app.config, "write_status"),
+            contextlib.suppress(RuntimeError),
+        ):
+            voice.run()
+
+        reload.assert_called_once_with()
+        apply.assert_not_called()
+
+    def _running_voice(self, **settings):
+        """An engine whose models loaded from config.toml written with `settings`,
+        the way warmup leaves it; the loaders are fakes that record each call."""
+        pairs = [(key, str(value).lower() if isinstance(value, bool) else str(value)) for key, value in settings.items()]
+        if pairs:
+            config.set_values(pairs)
+        voice = app.VoiceToText(config.load())
+        voice.startup_complete = True
+        events = []
+
+        class Model:
+            def __init__(self, kind, *args):
+                self.kind, self.args = kind, args
+                self.streaming, self.sample_rate = True, 16000
+                self.vocabulary = ()
+                events.append(("load", kind, args))
+
+            def decode(self, _audio):
+                return ""
+
+            def cleanup(self, text, _mode):
+                return text, None, 0.0
+
+        voice.stt = Model("stt", voice.cfg.backend, voice.cfg.stt_model)
+        voice.cleaner = Model("cleanup", voice.cfg.cleanup_model) if voice.cfg.cleanup_enabled else None
+        events.clear()
+        states = []
+        patches = [
+            mock.patch.object(app.backends, "make_stt", side_effect=lambda backend, model="": Model("stt", backend, model)),
+            mock.patch.object(app.backends, "make_cleanup", side_effect=lambda engine, model="", url="": Model("cleanup", model)),
+            mock.patch.object(voice, "_free_models", side_effect=lambda: events.append(("free",))),
+            mock.patch.object(voice, "_set_state", side_effect=lambda state, *a, **k: states.append(state)),
+            mock.patch.object(app, "_resolve_hotkey", side_effect=lambda name: f"key:{name}"),
+            mock.patch.object(app.os, "execv"),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return voice, events, states
+
+    def _apply(self, voice, **settings):
+        config.set_values([(key, str(value).lower() if isinstance(value, bool) else str(value)) for key, value in settings.items()])
+        voice.request_reload()
+        self.assertTrue(voice._begin_reload())
+        voice._apply_settings()
+
+    def test_a_new_cleanup_model_replaces_only_the_cleaner_freeing_the_old_one_first(self):
+        voice, events, states = self._running_voice(**{"cleanup.model": "mlx-community/Qwen3.5-2B-4bit"})
+        stt = voice.stt
+        voice.vocabulary = ["Claude"]
+
+        self._apply(voice, **{"cleanup.model": "mlx-community/Qwen3.5-0.8B-4bit"})
+
+        self.assertEqual(events, [("free",), ("load", "cleanup", ("mlx-community/Qwen3.5-0.8B-4bit",))])
+        self.assertIs(voice.stt, stt)
+        self.assertEqual(voice.cleaner.vocabulary, ("Claude",))
+        self.assertEqual(states, ["loading-cleanup", "idle"])
+        self.assertEqual(voice.status_details["cleanup"], "Qwen3.5-0.8B")
+        self.assertFalse(voice.reloading)
+        self.assertFalse(voice.reload_requested.is_set())
+        app.os.execv.assert_not_called()
+
+    def test_a_new_speech_model_replaces_only_speech(self):
+        voice, events, states = self._running_voice()
+        cleaner = voice.cleaner
+
+        self._apply(voice, **{"transcription.backend": "parakeet"})
+
+        self.assertEqual(events, [("free",), ("load", "stt", ("parakeet", ""))])
+        self.assertIs(voice.cleaner, cleaner)
+        self.assertEqual(states, ["loading-stt", "idle"])
+        self.assertEqual(voice.status_details["stt"], "parakeet-v3")
+        app.os.execv.assert_not_called()
+
+    def test_cleanup_turned_off_drops_the_cleaner_and_loads_nothing(self):
+        voice, events, states = self._running_voice()
+
+        self._apply(voice, **{"cleanup.enabled": False})
+
+        self.assertIsNone(voice.cleaner)
+        self.assertEqual(events, [("free",)])
+        self.assertEqual(states, ["idle"])
+        self.assertEqual(voice.status_details["cleanup"], "off")
+
+    def test_a_new_hotkey_or_mode_applies_without_touching_a_model(self):
+        voice, events, states = self._running_voice()
+
+        self._apply(voice, **{"hotkey.key": "cmd_r", "cleanup.mode": "strict", "transcription.live_transcript": True})
+
+        self.assertEqual(events, [])
+        self.assertEqual(voice.hotkey, "key:cmd_r")
+        self.assertEqual((voice.cfg.mode, voice.cfg.live_transcript), ("strict", True))
+        self.assertEqual(voice.status_details["mode"], "strict")
+        self.assertEqual(states, ["idle"])
+        app.os.execv.assert_not_called()
+
+    def test_a_nemotron_preview_survives_a_speech_change_and_goes_when_turned_off(self):
+        voice, events, _states = self._running_voice(**{"transcription.preview": "nemotron"})
+        preview = voice.preview = object()
+
+        with mock.patch.object(voice, "_load_preview") as load_preview:
+            self._apply(voice, **{"transcription.backend": "parakeet"})
+            kept = voice.preview
+            self._apply(voice, **{"transcription.preview": "backend"})
+
+        load_preview.assert_not_called()
+        self.assertIs(kept, preview)
+        self.assertIsNone(voice.preview)
+
+    def test_what_cannot_change_in_place_restarts_the_engine(self):
+        for name, write in (
+            ("a new capture rate", lambda: config.set_values([("audio.sample_rate", "48000")])),
+            ("a config that no longer validates", lambda: config.config_path().write_text('[cleanup]\nmode = "loud"\n')),
+            ("unreadable TOML", lambda: config.config_path().write_text("[cleanup\n")),
+        ):
+            with self.subTest(name):
+                config.config_path().unlink(missing_ok=True)
+                voice, events, _states = self._running_voice()
+                write()
+                voice.request_reload()
+                self.assertTrue(voice._begin_reload())
+                voice._apply_settings()
+                self.assertEqual(events, [])
+                app.os.execv.assert_called_once_with(sys.executable, sys.orig_argv)
+                app.os.execv.reset_mock()
+
+    def test_a_model_that_fails_to_load_restarts_the_engine(self):
+        voice, _events, _states = self._running_voice()
+        app.backends.make_cleanup.side_effect = OSError("no such model")
+
+        self._apply(voice, **{"cleanup.model": "mlx-community/missing"})
+
+        app.os.execv.assert_called_once_with(sys.executable, sys.orig_argv)
+
+    def test_an_engine_launched_with_overriding_flags_restarts_on_sighup_to_keep_them(self):
+        voice, events, _states = self._running_voice()
+        voice.reloadable = False
+
+        self._apply(voice, **{"cleanup.mode": "strict"})
+
+        self.assertEqual(events, [])
+        app.os.execv.assert_called_once_with(sys.executable, sys.orig_argv)
+
+    def test_turning_on_the_nemotron_preview_shows_loading_until_it_is_ready(self):
+        voice, _events, states = self._running_voice()
+
+        with mock.patch.object(voice, "_load_preview", side_effect=lambda: states.append("loaded") or "stream"):
+            self._apply(voice, **{"transcription.preview": "nemotron"})
+
+        self.assertEqual(states, ["loading-stt", "loaded", "idle"])
+        self.assertEqual(voice.preview, "stream")
+
+    def test_a_dropped_core_ml_model_keeps_its_inputs_until_core_ml_lets_go(self):
+        from v2t import coreml
+
+        model = coreml.CoreMLParakeet.__new__(coreml.CoreMLParakeet)
+        array = np.zeros(4, np.float32)  # `array` stands in for Core ML's own reference
+        address = id(array)
+        model._held = {address: array}
+        held = model._held
+        del model  # a settings change drops the model before Core ML lets go
+        coreml.release_orphaned()
+        handed_over = any(d is held for d in coreml._orphaned)  # the dict itself, no copy
+        while_core_ml_holds_it = address in held
+        del array  # Core ML releases it on its queue
+        coreml.release_orphaned()
+
+        self.assertTrue(handed_over)
+        self.assertTrue(while_core_ml_holds_it)
+        self.assertNotIn(address, held)
+        self.assertFalse(any(d is held for d in coreml._orphaned))
+
+    def test_switching_to_whisper_drops_the_nemotron_preview_before_loading(self):
+        voice, _events, _states = self._running_voice(**{"transcription.preview": "nemotron"})
+        voice.preview = object()
+        preview_at_load = []
+        app.backends.make_stt.side_effect = lambda backend, model="": preview_at_load.append(voice.preview) or types.SimpleNamespace(streaming=False, sample_rate=16000)
+
+        with mock.patch.object(voice, "_transcribe_whole"):
+            self._apply(voice, **{"transcription.backend": "whisper"})
+
+        self.assertEqual(preview_at_load, [None])
+        self.assertIsNone(voice.preview)
+
+    def test_leaving_whisper_frees_the_weights_mlx_whisper_keeps(self):
+        holder = type("ModelHolder", (), {"model": "weights", "model_path": "/models/whisper"})
+        module = types.SimpleNamespace(ModelHolder=holder)
+        stt = app.backends.WhisperSTT.__new__(app.backends.WhisperSTT)
+        stt.model_path = "/models/whisper"
+
+        with mock.patch.dict(sys.modules, {"mlx_whisper.transcribe": module}):
+            stt.close()
+
+        self.assertEqual((holder.model, holder.model_path), (None, None))
+
+    def test_a_hotkey_event_queued_before_a_hotkey_change_still_settles_its_count(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.hotkey = "fn"
+        voice._queue_key("up", "fn", app.time.perf_counter())  # queued as the hotkey
+        voice.hotkey = "cmd_r"  # a settings change lands before the hotkey thread runs
+
+        voice._handle_key_event(*voice.key_events.get_nowait())
+
+        self.assertEqual(voice.hotkey_pending, 0)
+
+    def test_a_stop_during_a_settings_change_exits_at_once(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.startup_complete = True
+        voice.reloading = True  # claimed: a model is loading
+
+        with self.assertRaises(SystemExit):
+            voice._handle_signal(signal.SIGTERM)
 
     def test_a_stop_during_a_reload_shuts_down_instead_of_restarting(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -1413,6 +1722,50 @@ class V2TSmokeTests(unittest.TestCase):
         model._release_held()
         self.assertEqual(model._held, {})
 
+    def _coreml_load_logs(self, clock: list[float]) -> list[str]:
+        """The lines CoreMLParakeet logs while loading, with `clock` as perf_counter's
+        readings: before and after `import coremltools`, then before and after each model."""
+        logged: list[str] = []
+        sink = app.logger.add(lambda m: logged.append(str(m).strip()), format="{message}")
+        self.addCleanup(app.logger.remove, sink)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir()
+            (folder / coreml.FILES[4]).write_text("{}")
+            with (
+                mock.patch.object(coreml, "_import_coremltools", return_value=mock.Mock()),
+                mock.patch.object(coreml.time, "perf_counter", side_effect=clock),
+            ):
+                coreml.CoreMLParakeet(folder)
+        return logged
+
+    def test_coreml_load_logs_the_import_and_each_model_and_names_one_prepared(self):
+        logged = self._coreml_load_logs([0.0, 25.4, 30.0, 30.1, 31.0, 43.6, 44.0, 44.1, 45.0, 45.2])
+
+        self.assertEqual(logged, [
+            "import coremltools 25.4s",
+            "Core ML models: Preprocessor 0.1s, Encoder_v2 12.6s, Decoder 0.1s, JointDecisionv3 0.2s",
+            "Core ML prepared Encoder_v2 for the Neural Engine instead of reading its cache: "
+            "a first load, or macOS had cleared that cache",
+        ])
+
+    def test_coreml_slow_cpu_only_preprocessor_is_not_called_neural_engine_preparation(self):
+        logged = self._coreml_load_logs([0.0, 1.7, 2.0, 6.0, 7.0, 7.1, 8.0, 8.1, 9.0, 9.2])
+
+        self.assertEqual(logged, [
+            "import coremltools 1.7s",
+            "Core ML models: Preprocessor 4.0s, Encoder_v2 0.1s, Decoder 0.1s, JointDecisionv3 0.2s",
+        ])
+
+    def test_coreml_load_with_its_cache_warm_says_nothing_was_prepared_again(self):
+        logged = self._coreml_load_logs([0.0, 1.7, 2.0, 2.1, 3.0, 3.09, 4.0, 4.1, 5.0, 5.2])
+
+        self.assertEqual(logged, [
+            "import coremltools 1.7s",
+            "Core ML models: Preprocessor 0.1s, Encoder_v2 0.1s, Decoder 0.1s, JointDecisionv3 0.2s",
+        ])
+
     def test_coreml_without_its_model_files_names_the_missing_ones(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -1458,7 +1811,7 @@ class V2TSmokeTests(unittest.TestCase):
             ):
                 coreml.CoreMLParakeet(folder)
 
-        self.assertIn("uv tool install --reinstall --python 3.13 voice2text", str(caught.exception))
+        self.assertIn("uv tool install --reinstall --python 3.13 --compile-bytecode voice2text", str(caught.exception))
 
     def test_parakeet_coreml_decodes_and_cuts_held_pieces_on_core_ml_without_mlx(self):
         windows: list[tuple[tuple, np.dtype]] = []
@@ -1843,7 +2196,7 @@ class V2TSmokeTests(unittest.TestCase):
         ):
             backends.make_stt("qwen3-asr")
 
-        self.assertIn("uv tool install --python 3.13 'voice2text[qwen]'", str(caught.exception))
+        self.assertIn("uv tool install --python 3.13 --compile-bytecode 'voice2text[qwen]'", str(caught.exception))
 
     def test_config_accepts_the_qwen3_asr_backend_and_its_template_names_it(self):
         config._validate(config.Config(backend="qwen3-asr"))  # no SystemExit
@@ -2716,6 +3069,8 @@ class V2TSmokeTests(unittest.TestCase):
                     "streaming": False,
                     "live_transcript": False,
                     "reload": True,
+                    "restart_signal": "USR2",
+                    "cleanup_loading": False,
                     "config": str(config.config_path()),
                     "error": "",
                     "warning": "",
@@ -2742,6 +3097,8 @@ class V2TSmokeTests(unittest.TestCase):
                 "streaming": False,
                 "live_transcript": False,
                 "reload": True,
+                "restart_signal": "USR2",
+                "cleanup_loading": False,
                 "config": str(config.config_path()),
                 "error": "",
                 "warning": "",
@@ -2774,6 +3131,8 @@ class V2TSmokeTests(unittest.TestCase):
                     "streaming": available,
                     "live_transcript": available and live,
                     "reload": True,
+                    "restart_signal": "USR2",
+                    "cleanup_loading": False,
                     "config": str(config.config_path()),
                     "error": "",
                     "warning": "",
@@ -3322,7 +3681,7 @@ class V2TSmokeTests(unittest.TestCase):
         ):
             cli.cmd_setup([])
 
-        self.assertIn("uv tool install --python 3.13 voice2text", output.getvalue())
+        self.assertIn("uv tool install --python 3.13 --compile-bytecode voice2text", output.getvalue())
         self.assertNotIn("voice2text[parakeet]", output.getvalue())
         self.assertEqual(stat.S_IMODE(config.config_path().stat().st_mode), 0o600)
 
@@ -3638,8 +3997,25 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual([r["current"] for r in rows], [False] * 6 + [True])
         self.assertEqual(rows[-1], {
             "id": "custom", "label": "whisper-small", "size_gb": None, "downloaded": None,
-            "available": False, "current": True, "note": "set in config.toml", "set": [],
+            "available": False, "current": True, "chosen": True, "note": "set in config.toml",
+            "download_dir": None, "set": [],
         })
+
+    def test_a_model_still_to_download_names_the_cache_folder_it_downloads_into(self):
+        # The menu app's window measures this folder to show how far a first download has got.
+        cache = Path(self.tempdir.name) / "hub"
+        # a stand-in module: CI's minimal smoke environment may not have huggingface_hub
+        constants = types.SimpleNamespace(HF_HUB_CACHE=str(cache))
+        hub = types.SimpleNamespace(constants=constants)
+        with mock.patch.dict(sys.modules, {"huggingface_hub": hub, "huggingface_hub.constants": constants}):
+            rows = {r["id"]: r for r in self._pickers(config.Config())["transcription"]}
+            cleanup = {r["id"]: r for r in self._pickers(config.Config())["cleanup"]}
+
+        self.assertEqual(rows["parakeet-coreml"]["download_dir"],
+                         str(cache / "models--FluidInference--parakeet-tdt-0.6b-v3-coreml"))
+        # Bark is compiled into the v2t home, Off and Ollama download nothing of v2t's
+        self.assertIsNone(rows["parakeet-coreml:ConwayResearch/Underdog-Bark-3.0-Pro"]["download_dir"])
+        self.assertEqual([cleanup["off"]["download_dir"], cleanup["ollama"]["download_dir"]], [None, None])
 
     def test_cleanup_picker_offers_off_the_mlx_sizes_and_ollama_once_pulled(self):
         for pulled, note in (((), "needs: ollama pull qwen3:4b-instruct-2507-q4_K_M"),
@@ -3666,6 +4042,22 @@ class V2TSmokeTests(unittest.TestCase):
             [["cleanup.enabled", "false"]],
             [["cleanup.enabled", "true"], ["cleanup.engine", "mlx"], ["cleanup.model", ""]],
         ])
+
+    def test_cleanup_picker_marks_the_model_cleanup_would_use_while_it_is_off(self):
+        """#215: the window names the configured model, an explicit default id included."""
+        cases = {
+            "": ("mlx", ""),
+            backends.MLX_CLEANUP_DEFAULT: ("mlx", ""),
+            "mlx-community/Qwen3.5-2B-4bit": ("mlx:mlx-community/Qwen3.5-2B-4bit", ""),
+            "llama3.2:3b": (None, "llama3.2:3b"),
+        }
+        for model, (row_id, custom) in cases.items():
+            engine = "ollama" if model == "llama3.2:3b" else "mlx"
+            with self.subTest(model=model):
+                picked = self._pickers(config.Config(cleanup_enabled=False, cleanup_engine=engine, cleanup_model=model))
+                self.assertEqual([r["id"] for r in picked["cleanup"] if r["chosen"]], [row_id] if row_id else [])
+                self.assertEqual(picked["cleanup_custom"], custom)
+                self.assertEqual([r["id"] for r in picked["cleanup"] if r["current"]], ["off"])
 
     def test_every_picker_row_names_a_backend_v2t_accepts_once(self):
         for picker, accepted in ((backends.STT_CHOICES, backends.STT),
@@ -3752,7 +4144,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(routes, ["cask", "other", "local", "other", None])
         self.assertEqual(beside_the_cask, "other")  # menubar install would refuse the rebuild
 
-    UV_UPGRADE = ["/usr/bin/env", "UV_TOOL_DIR=/tools", "/bin/uv", "tool", "upgrade", "voice2text"]
+    UV_UPGRADE = ["/usr/bin/env", "UV_TOOL_DIR=/tools", "/bin/uv", "tool", "upgrade", "--compile-bytecode", "voice2text"]
 
     def _update_check(self, *, engine_route, app_route, app_version="0.5.16", engine_version="0.5.16"):
         tools = {"uv": "/bin/uv", "brew": "/bin/brew"}
@@ -3842,7 +4234,7 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual(output.getvalue().splitlines(), [
             "v2t 0.5.17 is out (you have engine 0.5.17, menu app 0.5.16). Run:",
-            "  /usr/bin/env 'UV_TOOL_DIR=/Users/a/Voice Tools' /bin/uv tool upgrade voice2text",
+            "  /usr/bin/env 'UV_TOOL_DIR=/Users/a/Voice Tools' /bin/uv tool upgrade --compile-bytecode voice2text",
             f"then quit Voice2Text and run: {shlex.join([sys.executable, '-m', 'v2t', 'menubar', 'install'])}",
         ])
 
@@ -3929,7 +4321,7 @@ class V2TSmokeTests(unittest.TestCase):
         ):
             cli.cmd_setup([])
 
-        self.assertIn("uv tool install --python 3.13 'voice2text[whisper]'", output.getvalue())
+        self.assertIn("uv tool install --python 3.13 --compile-bytecode 'voice2text[whisper]'", output.getvalue())
 
     def test_setup_offers_qwen3_asr_and_names_its_extra(self):
         output = io.StringIO()
@@ -3940,7 +4332,7 @@ class V2TSmokeTests(unittest.TestCase):
             cli.cmd_setup([])
 
         self.assertEqual(config.load().backend, "qwen3-asr")
-        self.assertIn("uv tool install --python 3.13 'voice2text[qwen]'", output.getvalue())
+        self.assertIn("uv tool install --python 3.13 --compile-bytecode 'voice2text[qwen]'", output.getvalue())
 
     def test_menubar_install_builds_a_grantable_native_app(self):
         destination = Path(self.tempdir.name) / "Voice2Text.app"
@@ -5155,7 +5547,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(opened, [], "the tap only queues the key")
         self.assertEqual(
             [voice.key_events.get_nowait() for _ in range(2)],
-            [("down", "HOTKEY", 100.0), ("up", "HOTKEY", 100.2)],
+            [("down", "HOTKEY", 100.0, True), ("up", "HOTKEY", 100.2, True)],
         )
 
         app.time.perf_counter.return_value = 102.0  # the microphone took 1.8 s to open
@@ -6408,6 +6800,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertFalse(constants.HF_HUB_OFFLINE)
 
     def _warm(self, make_stt, make_cleanup):
+        """warmup, then the cleanup load run() makes once the hotkey is live."""
         config.ensure_dirs()
         voice = app.VoiceToText(config.Config())
         voice.cfg.preview = ""
@@ -6416,7 +6809,197 @@ class V2TSmokeTests(unittest.TestCase):
             mock.patch.object(backends, "make_cleanup", side_effect=make_cleanup),
         ):
             voice.warmup()
+            voice._load_deferred_cleanup()
         return voice
+
+    @staticmethod
+    def _cleaner(*_args):
+        return mock.Mock(model_id="cleaner", cleanup=mock.Mock(return_value=("Clean words.", 0.1, 0.2)))
+
+    def test_warmup_loads_the_speech_model_and_leaves_cleanup_for_after_the_hotkey(self):
+        config.ensure_dirs()
+        voice = app.VoiceToText(config.Config())
+        voice.cfg.preview = ""
+        make_cleanup = mock.Mock(side_effect=self._cleaner)
+        with (
+            mock.patch.object(backends, "make_stt", side_effect=self._stt),
+            mock.patch.object(backends, "make_cleanup", make_cleanup),
+        ):
+            voice.warmup()
+
+        self.assertIsNotNone(voice.stt)
+        make_cleanup.assert_not_called()
+        self.assertTrue(voice.cleanup_pending)
+
+    def test_warmup_with_cleanup_off_leaves_nothing_to_load(self):
+        config.ensure_dirs()
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.cfg.preview = ""
+        with mock.patch.object(backends, "make_stt", side_effect=self._stt):
+            voice.warmup()
+
+        self.assertFalse(voice.cleanup_pending)
+
+    def test_the_hotkey_goes_live_before_the_cleanup_model_loads(self):
+        """#212: the status says idle (with cleanup_loading) and the listener runs before
+        the cleanup model loads; a setting changed during that load applies after it."""
+        config.ensure_dirs()
+        voice = app.VoiceToText(config.Config())
+        voice.cfg.preview = ""
+        events = []
+        handlers = {}
+
+        class Listener:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def __enter__(self):
+                events.append("listener")
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def is_alive(self):
+                return True
+
+        def make_cleanup(*args):
+            status = config.read_status()
+            events.append(("cleanup", status["state"], status["cleanup_loading"]))
+            handlers[signal.SIGHUP](signal.SIGHUP, None)  # a setting changes meanwhile
+            return self._cleaner(*args)
+
+        def apply():
+            events.append(("apply", voice.cleaner is not None, config.read_status()["cleanup_loading"]))
+            voice.stopping = True  # leave the loop
+
+        with (
+            mock.patch.object(app, "_listener", Listener),
+            mock.patch.object(app, "_resolve_hotkey", return_value=object()),
+            mock.patch.object(app, "globe_key_warning", return_value=""),
+            mock.patch.object(app.signal, "signal", side_effect=lambda signum, handler: handlers.__setitem__(signum, handler)),
+            mock.patch.object(voice, "_start_hotkey_thread"),
+            mock.patch.object(backends, "make_stt", side_effect=self._stt),
+            mock.patch.object(backends, "make_cleanup", side_effect=make_cleanup),
+            mock.patch.object(voice, "_apply_settings", side_effect=apply),
+        ):
+            voice.run()
+
+        self.assertEqual(events, ["listener", ("cleanup", "idle", True), ("apply", True, False)])
+
+    def test_a_dictation_released_while_cleanup_loads_waits_for_it_then_pastes_it_cleaned(self):
+        voice = app.VoiceToText(config.Config(save_history=False))
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice.stt = mock.Mock(transcribe=mock.Mock(return_value="raw words"))
+        voice.cleanup_pending = True
+        voice.recording = True
+        voice.frames = [np.ones((8, 1), dtype=np.float32)]
+
+        voice.stop_recording()
+
+        self.assertEqual(config.read_status()["state"], "loading-cleanup")
+        with mock.patch.object(backends, "make_cleanup", side_effect=self._cleaner):
+            voice._load_deferred_cleanup()
+        self.assertEqual(config.read_status()["state"], "loading-cleanup")  # not Ready meanwhile
+        with mock.patch.object(voice, "paste_to_cursor") as paste:
+            voice.process_next(timeout=0)
+
+        paste.assert_called_once_with("Clean words.")
+        self.assertFalse(voice.processing)
+
+    def test_a_failed_cleanup_load_keeps_a_waiting_dictation_in_history_unpasted(self):
+        voice = app.VoiceToText(config.Config(save_history=True))
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice.stt = mock.Mock(transcribe=mock.Mock(return_value="raw words"))
+        voice.cleanup_pending = True
+        voice.recording = True
+        voice.frames = [np.full((8, 1), 0.1, dtype=np.float32)]
+        voice.stop_recording()
+
+        with (
+            mock.patch.object(backends, "make_cleanup", side_effect=SystemExit("cleanup needs mlx-lm")),
+            mock.patch.object(voice, "paste_to_cursor") as paste,
+            mock.patch.object(app.config, "append_history") as history,
+            self.assertRaises(SystemExit),
+        ):
+            voice._load_deferred_cleanup()
+
+        paste.assert_not_called()
+        row = history.call_args.args[0]
+        self.assertEqual((row["raw"], row["outcome"]),
+                         ("raw words", "error: cleanup model failed to load: cleanup needs mlx-lm"))
+        self.assertTrue(voice.jobs.empty())
+        self.assertTrue(voice.stopping)
+
+    def test_a_stop_during_the_cleanup_load_is_not_taken_for_a_failed_load(self):
+        voice = app.VoiceToText(config.Config(save_history=True))
+        voice.startup_complete = True
+        voice.cleanup_pending = True
+        voice.recording = True  # the hotkey still held: Stop drops it
+
+        with (
+            mock.patch.object(backends, "make_cleanup", side_effect=lambda *_: voice._handle_signal(signal.SIGTERM)),
+            mock.patch.object(app.config, "append_history") as history,
+            self.assertRaises(SystemExit),
+        ):
+            voice._load_deferred_cleanup()
+
+        history.assert_not_called()
+        self.assertEqual(voice.cleanup_failed, "")
+
+    def test_a_failed_cleanup_load_after_a_stop_still_keeps_the_waiting_dictation(self):
+        """A Stop with a released dictation waiting lets the load go on; if it then fails
+        with its own SystemExit, the dictation still goes to history."""
+        voice = app.VoiceToText(config.Config(save_history=True))
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice.startup_complete = True
+        voice.stt = mock.Mock(transcribe=mock.Mock(return_value="raw words"))
+        voice.cleanup_pending = True
+        voice.recording = True
+        voice.frames = [np.full((8, 1), 0.1, dtype=np.float32)]
+        voice.stop_recording()  # released: processing
+        voice._handle_signal(signal.SIGTERM)  # does not raise: a dictation waits
+
+        with (
+            mock.patch.object(backends, "make_cleanup", side_effect=SystemExit("cleanup needs mlx-lm")),
+            mock.patch.object(voice, "paste_to_cursor") as paste,
+            mock.patch.object(app.config, "append_history") as history,
+            self.assertRaises(SystemExit),
+        ):
+            voice._load_deferred_cleanup()
+
+        paste.assert_not_called()
+        self.assertEqual(history.call_args.args[0]["raw"], "raw words")
+
+    def test_the_cleanup_load_ending_keeps_an_undo_window_on_screen(self):
+        voice = app.VoiceToText(config.Config())
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice.cleanup_pending = True
+        voice._set_state("cancelled")
+
+        with mock.patch.object(backends, "make_cleanup", side_effect=self._cleaner):
+            voice._load_deferred_cleanup()
+
+        self.assertEqual(config.read_status()["state"], "cancelled")
+        self.assertFalse(voice.cleanup_pending)
+
+    def test_a_stop_while_cleanup_loads_exits_at_once_unless_a_dictation_waits(self):
+        voice = app.VoiceToText(config.Config())
+        voice.startup_complete = True
+        voice.cleanup_pending = True
+        with self.assertRaises(SystemExit):
+            voice._handle_signal(signal.SIGTERM)
+
+        waiting = app.VoiceToText(config.Config())
+        waiting.startup_complete = True
+        waiting.cleanup_pending = True
+        waiting.processing = True  # released: it is pasted before the engine stops
+        waiting._handle_signal(signal.SIGTERM)
+        self.assertTrue(waiting.stopping)
 
     @staticmethod
     def _stt(*_args):

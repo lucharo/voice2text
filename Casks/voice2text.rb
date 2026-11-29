@@ -8,8 +8,8 @@
 # `scripts/release-macos.sh --publish` rewrites version and sha256 on every
 # release.
 cask "voice2text" do
-  version "0.5.24"
-  sha256 "a4d03d5cffa4a4d80af10e579d1ed913423e2e5b883def153aad1f380cd34e04"
+  version "0.6.2"
+  sha256 "7ae7a7a627491025882fe82c3a762b29e2b168b3f5801f82f6b30458cd9f217d"
 
   url "https://github.com/lucharo/voice2text/releases/download/v#{version}/Voice2Text-#{version}.zip"
   name "Voice2Text"
@@ -23,7 +23,7 @@ cask "voice2text" do
 
   caveats <<~EOS
     Voice2Text.app is only the menu-bar shell. Install the engine once:
-      uv tool install --python 3.13 voice2text
+      uv tool install --python 3.13 --compile-bytecode voice2text
     then start it from the menu bar and grant Microphone and Accessibility.
   EOS
 end
