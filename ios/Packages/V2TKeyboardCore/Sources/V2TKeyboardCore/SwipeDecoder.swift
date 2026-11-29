@@ -39,6 +39,12 @@ public final class SwipeDecoder: @unchecked Sendable {
   private let radius: Double
   /// Lexicon entries bucketed by (first folded letter, last folded letter): 26 x 26 buckets.
   private var buckets: [[Int32]]
+  /// Key centres by folded letter (a-z), for the cheap checks made before a word is read.
+  private let keyCentres: [CGPoint?]
+  /// For each folded letter, how far a letter that folds to it but has a key of its own (ñ for n on the Spanish
+  /// layout) sits from it: an ideal trace through a word's own keys is then at most twice this per such letter
+  /// longer or shorter than the trace through its folded key's letters.
+  private let foldDrift: [Double]
 
   public init(lexicon: Lexicon, layout: KeyboardLayout) {
     self.lexicon = lexicon
@@ -48,6 +54,17 @@ public final class SwipeDecoder: @unchecked Sendable {
       if case .character(let c) = k.action, c.count == 1, let ch = c.first, ch.isLetter { centers[ch] = k.center }
     }
     self.centers = centers
+    var keyCentres = [CGPoint?](repeating: nil, count: 26), drift = [Double](repeating: 0, count: 26)
+    for (ch, c) in centers {
+      guard let b = Lexicon.fold(String(ch)).first else { continue }
+      if String(ch) == String(UnicodeScalar(b)) { keyCentres[Int(b - 97)] = c }
+    }
+    for (ch, c) in centers {
+      guard let b = Lexicon.fold(String(ch)).first, String(ch) != String(UnicodeScalar(b)), let base = keyCentres[Int(b - 97)] else { continue }
+      drift[Int(b - 97)] = max(drift[Int(b - 97)], Double(hypot(c.x - base.x, c.y - base.y)))
+    }
+    self.keyCentres = keyCentres
+    self.foldDrift = drift
     self.radius = Double(min(layout.unitWidth, layout.metrics.keyHeight))
     var b = [[Int32]](repeating: [], count: 26 * 26)
     for i in 0..<lexicon.count where lexicon.frequency(i) > 0 {
@@ -77,6 +94,18 @@ public final class SwipeDecoder: @unchecked Sendable {
       for e in ends {
         for id in buckets[Int(s - 97) * 26 + Int(e - 97)] {
           let i = Int(id)
+          // before reading the word: the trace through its folded letters' keys gives its length to within the
+          // drift of letters with keys of their own, and its first and last keys; the score can only fall from
+          // the part those give, so a word that cannot pass the length check or beat the last kept is skipped
+          guard let (keyLength, drift, first, last) = keyPath(i) else { continue }
+          if abs(keyLength - userLength) >= Self.lengthThreshold * radius + drift { continue }
+          let lFreq = frequencyWeight * (Double(lexicon.frequency(i)) / 255 - 1)
+          if best.count >= keep {
+            let d0 = max(0, Double(hypot(first.x - trace[0].x, first.y - trace[0].y)) - drift)
+            let d1 = max(0, Double(hypot(last.x - trace[trace.count - 1].x, last.y - trace[trace.count - 1].y)) - drift)
+            let bound = -0.5 * (pow(d0 / (endpointStd * radius), 2) + pow(d1 / (endpointStd * radius), 2)) + lFreq + (bonus[i] ?? 0)
+            if bound <= best[best.count - 1].score { continue }
+          }
           let word = lexicon.word(i)
           guard let ideal = idealPoints(word), abs(Self.length(ideal) - userLength) < Self.lengthThreshold * radius else { continue }
           let resampled = Self.resample(ideal, Self.samples)
@@ -88,7 +117,6 @@ public final class SwipeDecoder: @unchecked Sendable {
           let dStart = Double(hypot(ideal[0].x - trace[0].x, ideal[0].y - trace[0].y))
           let dEnd = Double(hypot(ideal[ideal.count - 1].x - trace[trace.count - 1].x, ideal[ideal.count - 1].y - trace[trace.count - 1].y))
           let lEnds = -0.5 * (pow(dStart / (endpointStd * radius), 2) + pow(dEnd / (endpointStd * radius), 2))
-          let lFreq = frequencyWeight * (Double(lexicon.frequency(i)) / 255 - 1)
           let score = lShape + lLoc + lEnds + lFreq - casePenalty(word) + (bonus[i] ?? 0)
           if best.count < keep || score > best[best.count - 1].score {
             let at = best.firstIndex { $0.score < score } ?? best.count
@@ -100,6 +128,26 @@ public final class SwipeDecoder: @unchecked Sendable {
     }
     var seen = Set<String>()
     return Array(best.filter { seen.insert($0.word.lowercased()).inserted }.prefix(limit))
+  }
+
+  /// The trace through entry `i`'s folded letters' keys, repeats collapsed: its length, how far a trace through the
+  /// word's own keys can differ from it (in length, and at each end), and its first and last key centres. Nil when a
+  /// letter has no key.
+  func keyPath(_ i: Int) -> (length: Double, drift: Double, first: CGPoint, last: CGPoint)? {
+    lexicon.withKey(i) { k -> (Double, Double, CGPoint, CGPoint)? in
+      var length = 0.0, drift = 0.0, endDrift = 0.0
+      var first: CGPoint?, prev: CGPoint?
+      for b in k {
+        guard (97...122).contains(b), let c = keyCentres[Int(b - 97)] else { return nil }
+        let d = foldDrift[Int(b - 97)]
+        drift += 2 * d
+        endDrift = max(endDrift, d)
+        if let p = prev { length += Double(hypot(c.x - p.x, c.y - p.y)) } else { first = c }
+        prev = c
+      }
+      guard let f = first, let l = prev else { return nil }
+      return (length, max(drift, endDrift), f, l)
+    }
   }
 
   func casePenalty(_ word: String) -> Double {
