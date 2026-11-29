@@ -34,6 +34,7 @@ import XCTest
       mic.tap()
       guard cancel.waitForExistence(timeout: 10) else { break }
       sleep(1)
+      shot("phone-recording")
       cancel.tap()
       _ = key("letters-q").waitForExistence(timeout: 10)
       sleep(2)
@@ -51,6 +52,7 @@ import XCTest
           key("numbers-\(ch)").tap()
         }
       }
+      if app.staticTexts["v2t.exercise.progress"].label == "Sentence 1 of 10" { shot("phone-typing") }
       app.buttons["v2t.exercise.next"].tap()
     }
     XCTAssertTrue(app.descendants(matching: .any)["v2t.exercise.summary"].waitForExistence(timeout: 10))
