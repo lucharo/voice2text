@@ -34,7 +34,7 @@ TEST_RUNNER_V2T_TIMING_RUN=1 xcodebuild -project V2T.xcodeproj -scheme V2TPhoneT
   -derivedDataPath "$dd" -clonedSourcePackagesDirPath "$spm" -skipMacroValidation -skipPackagePluginValidation -resultBundlePath "$out/test.xcresult" \
   -only-testing:V2TUITests/PhoneTimingUITests test-without-building > "$out/test.log" 2>&1 \
   || { echo "timing run failed: $out/test.log" >&2; exit 1; }
-# if the exercise turned the debug log on (it was off), off again; its files stay for the fetch
+# if this run's exercise turned the debug log on (it was off), off again; its files stay for the fetch
 xcrun devicectl device process launch --device "$udid" --terminate-existing \
   --environment-variables '{"V2T_EXERCISE_LOG_OFF": "1"}' es.luischav.v2t > /dev/null 2>&1 || true
 # the folder is the first line; sed reads to the end, so the script's later output never meets a closed pipe

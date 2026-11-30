@@ -42,17 +42,18 @@ else
     token="fetch-$stamp-$$"
     xcrun devicectl device process launch --device "$device" --terminate-existing \
       --environment-variables "{\"V2T_COPY_KEYBOARD_LOG\": \"$token\"}" es.luischav.v2t > /dev/null
+    # a copy counts only when the transfer itself succeeded and the token matches
+    got=0
     for try in 1 2 3 4 5; do
       sleep 3
       rm -f "$dest"/*
-      xcrun devicectl device copy from --device "$device" --domain-type appDataContainer \
-        --domain-identifier es.luischav.v2t --source Documents/KeyboardLog --destination "$dest" --quiet 2> /dev/null || true
-      [ "$(cat "$dest/copied" 2> /dev/null)" = "$token" ] && break
+      if xcrun devicectl device copy from --device "$device" --domain-type appDataContainer \
+        --domain-identifier es.luischav.v2t --source Documents/KeyboardLog --destination "$dest" --quiet 2> /dev/null \
+        && [ "$(cat "$dest/copied" 2> /dev/null)" = "$token" ]; then got=1; break; fi
     done
     # the copy holds typed text: a plain launch deletes it from the phone
     xcrun devicectl device process launch --device "$device" --terminate-existing es.luischav.v2t > /dev/null 2>&1 || true
-    [ "$(cat "$dest/copied" 2> /dev/null)" = "$token" ] \
-      || { echo "the app made no copy of the log (a build without V2T_COPY_KEYBOARD_LOG?)" >&2; exit 1; }
+    [ "$got" = 1 ] || { rm -f "$dest"/*; echo "no whole copy of the log came off (a build without V2T_COPY_KEYBOARD_LOG?)" >&2; exit 1; }
     rm -f "$dest/copied"
   fi
 fi

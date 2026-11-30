@@ -221,6 +221,17 @@ public final class KeyboardDebugLog: @unchecked Sendable {
     return try result.get()
   }
 
+  /// Copies the log's files into `destination` with writers held off, as `merged` reads them; throws if any fails.
+  public static func copy(in directory: URL, to destination: URL) throws {
+    var result: Result<Void, Error> = .success(())
+    coordinate(directory, writing: false) {
+      result = Result {
+        for f in files(in: directory) { try FileManager.default.copyItem(at: f, to: destination.appending(path: f.lastPathComponent)) }
+      }
+    }
+    try result.get()
+  }
+
   /// Runs `body` with the folder to itself across processes (NSFileCoordinator, as PersonalDictionary does for the
   /// dictionary): writers one at a time, readers apart from writers. Without a coordinator it runs anyway.
   static func coordinate(_ directory: URL, writing: Bool, _ body: () -> Void) {

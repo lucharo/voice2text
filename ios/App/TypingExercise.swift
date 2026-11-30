@@ -184,7 +184,8 @@ struct TypingExerciseView: View {
       logNote = "The keyboard debug log is on until \(until.formatted(date: .abbreviated, time: .shortened)) and records this exercise."
     } else {
       Settings.shared.keyboardDebugLogUntil = Date().addingTimeInterval(KeyboardLogStore.lifetime)
-      Settings.shared.keyboardDebugLogByExercise = true
+      // tools/phone_kb_timing.sh turns it off again only when its own run turned it on
+      Settings.shared.keyboardDebugLogByTimingRun = ProcessInfo.processInfo.environment["V2T_TIMING_RUN"] == "1"
       logNote = "The keyboard debug log is now on for 24 hours, to record this exercise."
     }
   }

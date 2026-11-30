@@ -118,11 +118,11 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "iCloudSync") }
   }
 
-  /// The typing exercise turned the debug log on (it was off); the app's switch clears it. A timing run turns the
-  /// log off afterwards only then, so a log the owner turned on stays on.
-  var keyboardDebugLogByExercise: Bool {
-    get { defaults.bool(forKey: "keyboardDebugLogByExercise") }
-    set { defaults.set(newValue, forKey: "keyboardDebugLogByExercise") }
+  /// A timing run's typing exercise turned the debug log on (it was off); the app's switch clears it. The run turns
+  /// the log off afterwards only then, so a log that was already on stays on with its deadline.
+  var keyboardDebugLogByTimingRun: Bool {
+    get { defaults.bool(forKey: "keyboardDebugLogByTimingRun") }
+    set { defaults.set(newValue, forKey: "keyboardDebugLogByTimingRun") }
   }
 
   /// The install (`DebuggingVisibility.install(of:)`) the app last found may use Debugging; nil when none may. The

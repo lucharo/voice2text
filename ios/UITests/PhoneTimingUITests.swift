@@ -15,6 +15,7 @@ import XCTest
     try XCTSkipUnless(ProcessInfo.processInfo.environment["V2T_TIMING_RUN"] == "1", "a phone timing run only")
     continueAfterFailure = false
     app.launchEnvironment["V2T_EXERCISE_LANGUAGES"] = "en"  // the Spanish sentences need accents from a long press
+    app.launchEnvironment["V2T_TIMING_RUN"] = "1"  // the log goes off after the run only if this run turned it on
     app.launchEnvironment["V2T_HISTORY"] = "[]"  // the cancelled dictations go to a History file of the run's own
     app.launch()
     // the mic session warm, so the keyboard's mic key records in place rather than opening the app

@@ -25,9 +25,9 @@ import V2TKeyboardCore
     // the debug log UI test starts with the log off and empty, and leaves it off
     if env["V2T_KEYBOARD_LOG_OFF"] == "1" { Settings.shared.keyboardDebugLogUntil = nil }
     // tools/phone_kb_timing.sh: the log goes off again only if the typing exercise turned it on
-    if env["V2T_EXERCISE_LOG_OFF"] == "1", Settings.shared.keyboardDebugLogByExercise {
+    if env["V2T_EXERCISE_LOG_OFF"] == "1", Settings.shared.keyboardDebugLogByTimingRun {
       Settings.shared.keyboardDebugLogUntil = nil
-      Settings.shared.keyboardDebugLogByExercise = false
+      Settings.shared.keyboardDebugLogByTimingRun = false
     }
     // UI tests start as after install ("1": About v2t opens by itself) or with it already seen ("0")
     if let first = env["V2T_FIRST_LAUNCH"] { Settings.shared.aboutShown = first != "1" }
@@ -655,7 +655,7 @@ struct KeyboardLogSection: View {
       Toggle("Keyboard debug log", isOn: Binding(get: { until != nil }, set: { on in
         let u = on ? Date().addingTimeInterval(KeyboardLogStore.lifetime) : nil
         Settings.shared.keyboardDebugLogUntil = u
-        Settings.shared.keyboardDebugLogByExercise = false
+        Settings.shared.keyboardDebugLogByTimingRun = false
         until = u
       }))
       .accessibilityIdentifier("settings.debugLog")

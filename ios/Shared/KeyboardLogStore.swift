@@ -19,12 +19,18 @@ enum KeyboardLogStore {
 
   /// Replaces `fetchDirectory`'s copy with the log's files in `dir` as they are now, then writes `token` to its
   /// `copied` file last, so the fetch knows the copy is this launch's and complete.
+  /// The copy is taken with the keyboard's writes held off (as Export reads it), and the token goes in only when
+  /// every file copied, so a log moving to `keyboard.1.jsonl` mid-copy never passes for a whole one.
   static func copyForFetch(from dir: URL, token: String) {
     let fm = FileManager.default
     try? fm.removeItem(at: fetchDirectory)
-    try? fm.createDirectory(at: fetchDirectory, withIntermediateDirectories: true)
-    for f in KeyboardDebugLog.files(in: dir) { try? fm.copyItem(at: f, to: fetchDirectory.appending(path: f.lastPathComponent)) }
-    try? Data(token.utf8).write(to: fetchDirectory.appending(path: "copied"))
+    do {
+      try fm.createDirectory(at: fetchDirectory, withIntermediateDirectories: true)
+      try KeyboardDebugLog.copy(in: dir, to: fetchDirectory)
+      try Data(token.utf8).write(to: fetchDirectory.appending(path: "copied"))
+    } catch {
+      try? fm.removeItem(at: fetchDirectory)
+    }
   }
 
   /// Deletes the fetch's copy, if any.

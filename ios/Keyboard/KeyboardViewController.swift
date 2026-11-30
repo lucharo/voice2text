@@ -611,7 +611,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // leave out a word still being typed, which the swipe ends, and keep a swiped one, which has no space yet
     let context = engine.context
     // decided now: by the time the decode returns, focus may have moved out of a field the log must skip
-    let loggable = debugLog?.isOn == true, liftedAt = ProcessInfo.processInfo.systemUptime
+    // the finger's lift as UIKit stamped it (set just before this call), so a late delivery counts in lift to frame
+    let loggable = debugLog?.isOn == true, liftedAt = v.lastLift ?? ProcessInfo.processInfo.systemUptime
     decodeQueue.async {
       defer { latencyLog.log("swipe-decode \(String(format: "%.2f", (CACurrentMediaTime() - t0) * 1000), privacy: .public) ms") }
       let scored = decoder.decodeScored(trace, context: context, limit: 4)
