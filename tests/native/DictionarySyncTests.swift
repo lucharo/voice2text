@@ -9,12 +9,14 @@ import Foundation
   var entries: DictionaryMerge.Records = [:]
   var learned: Set<String> = ["kept"]
   var account = true
+  /// Runs while the account is checked, before it answers.
+  var onAccount: (() -> Void)?
   var saves: [DictionaryMerge.Records] = []
   var learnedSaves = 0
   /// Runs at each fetch, before it answers: another device's change, or an edit to the file mid-sync.
   var onFetch: (() -> Void)?
 
-  func accountAvailable() async -> Bool { account }
+  func accountAvailable() async -> Bool { onAccount?(); return account }
   func fetch() async throws -> CloudContents {
     onFetch?()
     return CloudContents(entries: entries, learned: learned)
@@ -173,6 +175,34 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
   check(dictionary.applyReplacements("a\u{301} b cd") == "X cd", "as on the Mac: \(dictionary.applyReplacements("a\u{301} b cd"))")
 }
 
+@MainActor func aWordDeletedJustAfterItsDownloadIsDeletedEverywhere() async throws {
+  let cloud = MemoryCloud()
+  let (sync, file, _) = try fixture("Claude\n", cloud: cloud)
+  await sync.sync().value
+  cloud.entries["term:fluide"] = .init(line: "Fluide", time: Date(timeIntervalSince1970: 1_800_000_000), source: iPhone)
+  await sync.sync().value
+  check(text(file) == "Claude\nFluide\n", "downloaded: \(text(file).debugDescription)")
+
+  // deleted on the Mac before the next sync, with another word added in the same save
+  try "Claude\nmarimo\n".write(to: file, atomically: false, encoding: .utf8)
+  setModified(file, Date(timeIntervalSince1970: 1_900_000_000))
+  await sync.sync().value
+
+  check(cloud.entries["term:fluide"] == .init(line: nil, time: Date(timeIntervalSince1970: 1_900_000_000), source: mac), "the deletion goes up: \(String(describing: cloud.entries["term:fluide"]))")
+  check(text(file) == "Claude\nmarimo\n", "and stays: \(text(file).debugDescription)")
+}
+
+@MainActor func turnedOffWhileTheAccountIsCheckedNothingIsFetched() async throws {
+  let cloud = MemoryCloud()
+  cloud.onFetch = { check(false, "fetched after sync was turned off") }
+  let (sync, _, defaults) = try fixture("Claude\n", cloud: cloud)
+  cloud.onAccount = { defaults.set(false, forKey: DictionarySync.enabledKey) }
+
+  await sync.sync().value
+
+  check(sync.status == .off, "off: \(sync.status)")
+}
+
 @MainActor func writeRefusesWhenTheFileChangedSinceItWasRead() throws {
   let (_, file, _) = try fixture("Claude\n", cloud: MemoryCloud())
 
@@ -274,6 +304,8 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
       ("a file edited while iCloud is fetched is merged, not overwritten", aFileEditedWhileICloudIsFetchedIsMergedNotOverwritten),
       ("a download is never read back as a Mac edit", aDownloadIsNeverReadBackAsAMacEdit),
       ("replacements apply in the Mac's order", { try replacementsApplyInTheMacsOrder() }),
+      ("a word deleted just after its download is deleted everywhere", aWordDeletedJustAfterItsDownloadIsDeletedEverywhere),
+      ("turned off while the account is checked, nothing is fetched", turnedOffWhileTheAccountIsCheckedNothingIsFetched),
       ("write refuses when the file changed", { try writeRefusesWhenTheFileChangedSinceItWasRead() }),
       ("a missing file gets the iPhone's entries", aMissingFileIsAnEmptyDictionaryAndGetsTheIPhoneEntries),
       ("a build without CloudKit never syncs", aBuildWithoutCloudKitNeverSyncs),

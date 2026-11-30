@@ -151,7 +151,8 @@ import Security
     lastPass = Date()
     guard let cloud else { status = .unavailable; return }
     guard enabled else { status = .off; return }
-    guard await cloud.accountAvailable() else { status = .waitingForICloud; return }
+    guard await cloud.accountAvailable() else { status = enabled ? .waitingForICloud : .off; return }
+    guard enabled else { status = .off; return }  // turned off while the account was checked
     status = .syncing
     do {
       // a save that met a newer record, or a file edited during the pass, brings one more fetch and merge
@@ -184,15 +185,14 @@ import Security
     // file holds next time (the write done, or lost to a crash or a refusal) reads as no edit; written on a first
     // sync even when empty, so the next sync is not a first one
     let next = State(records: merged.records, before: DictionaryMerge.entries(read.text), after: DictionaryMerge.entries(merged.text))
-    if next != state {
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = .sortedKeys
-      try encoder.encode(next).write(to: stateFile, options: .atomic)
-    }
+    if next != state { try save(next) }
     if merged.text != read.text {
       // someone wrote the file since it was read: merge again from what is there now
       guard try Self.write(merged.text, to: file, ifStill: read.text) else { return true }
       seen = FileStamp(file)  // this sync's own write is not an edit to sync again
+      // written: from now on the written entries alone are the baseline, so deleting a word just downloaded is an
+      // edit; only if this save fails does the next sync fall back to both
+      try save(State(records: merged.records, before: next.after, after: next.after))
     }
     // only what iCloud lacks; one that fails to upload differs again at the next sync and goes then
     let upload = merged.records.filter { remote.entries[$0.key] != $0.value }
@@ -210,11 +210,17 @@ import Security
     var after: [String: String]
   }
 
+  private func save(_ state: State) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    try encoder.encode(state).write(to: stateFile, options: .atomic)
+  }
+
   /// The Mac's changes for `DictionaryMerge.run`: each entry whose line (nil once deleted) is neither the one the last
   /// sync read nor the one it wrote, dated `time`, the file's modification date. A line equal to one of those is that
   /// sync's own work, whether its write happened or not: never an edit, so it never beats a newer record elsewhere.
-  /// None on a first sync, which the merge treats apart. Not seen: an entry put back by hand, between two syncs, to
-  /// the line it had before a download, which reads as the download not yet written and takes the download again.
+  /// None on a first sync, which the merge treats apart. Once a sync's write is done its state names the written
+  /// entries alone; both remain only when the file was not written, or the state saved after it failed.
   nonisolated static func changes(text: String, state: State?, time: Date) -> [String: [PersonalDictionary.Change]] {
     guard let state else { return [:] }
     let current = DictionaryMerge.entries(text)
@@ -226,15 +232,22 @@ import Security
     return out
   }
 
-  /// The file's text and modification date; a missing file is empty, as a dictionary with no entries.
+  /// The file's text and modification date, as one snapshot: the date and size are read before and after the text
+  /// and the read is retried when they moved, so text an editor has since replaced never takes the newer edit's date
+  /// (which would let it beat that edit). A missing file is empty, as a dictionary with no entries.
   nonisolated static func read(_ file: URL) throws -> (text: String, modified: Date) {
-    do {
-      let text = try String(contentsOf: file, encoding: .utf8)
-      let modified = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? Date()
-      return (text, modified)
-    } catch CocoaError.fileReadNoSuchFile {
-      return ("", Date())
+    for _ in 0..<5 {
+      let before = FileStamp(file)
+      let text: String
+      do {
+        text = try String(contentsOf: file, encoding: .utf8)
+      } catch CocoaError.fileReadNoSuchFile {
+        if FileStamp(file) == nil { return ("", Date()) }
+        continue  // created meanwhile
+      }
+      if let stamp = before, FileStamp(file) == stamp, let modified = stamp.modified { return (text, modified) }
     }
+    throw CocoaError(.fileReadUnknown)  // still being written: the next look syncs it
   }
 
   /// Writes `text` over the file only if it still holds `expected` (a missing file counting as empty), through a
