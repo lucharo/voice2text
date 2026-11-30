@@ -272,7 +272,9 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
   /// device the same rules but not the same file order, so the order is fixed here instead: the longest heard
   /// side first, so "new york => NYC" wins over "york => Yorkshire", then alphabetically. The Mac orders them the
   /// same way (v2t/config.py `ordered_replacements`), so length and order are counted as Python counts them: in
-  /// Unicode scalars and by their values, not in characters ("á" written as "a" and an accent is two).
+  /// Unicode scalars and by their values, not in characters ("á" written as "a" and an accent is two). A heard
+  /// side written as spelled-out letters also matches them joined (`SpelledAcronyms.heardPattern`), since the
+  /// dictation's own spelled-out acronyms are joined before this runs, as on the Mac (`apply_replacements`).
   func applyReplacements(_ input: String) -> String {
     var out = input
     let ordered = entries.replacements.sorted { a, b in
@@ -281,7 +283,7 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
       return a.heard.lowercased().unicodeScalars.map(\.value).lexicographicallyPrecedes(b.heard.lowercased().unicodeScalars.map(\.value))
     }
     for (heard, written) in ordered {
-      let pattern = "(?<!\\w)" + NSRegularExpression.escapedPattern(for: heard) + "(?!\\w)"
+      let pattern = "(?<!\\w)" + SpelledAcronyms.heardPattern(heard) + "(?!\\w)"
       guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
       out = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: NSRegularExpression.escapedTemplate(for: written))
     }
