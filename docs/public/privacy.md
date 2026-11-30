@@ -32,6 +32,12 @@ Face when it first needs them and to ask PyPI whether a newer version exists. Cl
 uses the Ollama server on your own Mac by default; if you set `ollama.url` to another machine, v2t
 sends the transcript and your dictionary's terms to that server for cleanup.
 
+The menu app installed with `brew install --cask voice2text` keeps your dictionary (`dictionary.txt`) the
+same as the iPhone and iPad app's, through your own private iCloud database, with each entry's words in
+fields CloudKit encrypts on your Mac before they leave it. Only you can read that database, and it counts
+toward your iCloud storage. It is on unless you turn off **Dictionary → Sync with iCloud** in the menu.
+Audio, transcripts, history and settings never sync.
+
 ## Contact
 
 Questions about privacy go to a [GitHub issue](https://github.com/lucharo/voice2text/issues) or to

@@ -203,6 +203,25 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
   check(sync.status == .off, "off: \(sync.status)")
 }
 
+@MainActor func aSymlinkedDictionaryStaysALinkAndItsTargetSyncs() async throws {
+  let cloud = MemoryCloud()
+  let (sync, link, _) = try fixture(nil, cloud: cloud)
+  let target = link.deletingLastPathComponent().appendingPathComponent("dotfiles-dictionary.txt")
+  try "Claude\n".write(to: target, atomically: true, encoding: .utf8)
+  try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+  await sync.sync().value
+  cloud.entries["term:fluide"] = .init(line: "Fluide", time: Date(timeIntervalSince1970: 1_800_000_000), source: iPhone)
+
+  await sync.sync().value
+  try "Claude\nFluide\nmarimo\n".write(to: target, atomically: false, encoding: .utf8)
+  await sync.sync().value
+
+  let kind = try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType
+  check(kind == .typeSymbolicLink, "still a link: \(String(describing: kind))")
+  check(text(target) == "Claude\nFluide\nmarimo\n", "the target took the download: \(text(target).debugDescription)")
+  check(cloud.entries["term:marimo"]?.line == "marimo", "an edit to the target goes up")
+}
+
 @MainActor func writeRefusesWhenTheFileChangedSinceItWasRead() throws {
   let (_, file, _) = try fixture("Claude\n", cloud: MemoryCloud())
 
@@ -306,6 +325,7 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
       ("replacements apply in the Mac's order", { try replacementsApplyInTheMacsOrder() }),
       ("a word deleted just after its download is deleted everywhere", aWordDeletedJustAfterItsDownloadIsDeletedEverywhere),
       ("turned off while the account is checked, nothing is fetched", turnedOffWhileTheAccountIsCheckedNothingIsFetched),
+      ("a symlinked dictionary stays a link and its target syncs", aSymlinkedDictionaryStaysALinkAndItsTargetSyncs),
       ("write refuses when the file changed", { try writeRefusesWhenTheFileChangedSinceItWasRead() }),
       ("a missing file gets the iPhone's entries", aMissingFileIsAnEmptyDictionaryAndGetsTheIPhoneEntries),
       ("a build without CloudKit never syncs", aBuildWithoutCloudKitNeverSyncs),

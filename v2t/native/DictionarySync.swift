@@ -256,7 +256,10 @@ import Security
   /// the file compared just before the rename, so a write by another program lands in the merge's next pass, unless
   /// it falls between that comparison and the rename: the editors, the agents and `v2t dictionary` take no lock to
   /// coordinate with.
-  nonisolated static func write(_ text: String, to file: URL, ifStill expected: String) throws -> Bool {
+  /// A symlinked dictionary.txt (kept in a dotfiles repo, say) is written through: the link stays and its target
+  /// takes the text, as the Python writer and every reader follow it.
+  nonisolated static func write(_ text: String, to link: URL, ifStill expected: String) throws -> Bool {
+    let file = link.resolvingSymlinksInPath()
     let folder = file.deletingLastPathComponent()
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let temporary = folder.appendingPathComponent(".\(file.lastPathComponent).sync-\(UUID().uuidString)")
