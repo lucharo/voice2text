@@ -18,7 +18,7 @@ allowed-tools:
 
 | Line | What it does | When it applies |
 |---|---|---|
-| `heard => written` | whole-word, case-insensitive substitution, in file order | every transcription, cleanup on or off |
+| `heard => written` | whole-word, case-insensitive substitution, longest heard side first; a second line for the same heard side is ignored | every transcription, cleanup on or off |
 | `Term` | tells the cleanup model to spell it exactly like this when it hears something similar | LLM cleanup only (`v2t` dictation, `v2t transcribe --clean`) |
 
 A replacement is therefore the only line that fixes verbatim `v2t transcribe` output. A term is
@@ -35,8 +35,9 @@ a hint, and every term rides along in every cleanup call, so the list stays lean
    Grammar, dropped words and filler belong to the transcript, not the dictionary. Done when
    each pair names something the recogniser will meet again.
 3. **Classify each pair** with the table below, then read `v2t dictionary show` for an entry
-   that already covers it, or one that would rewrite its input first (entries run in file
-   order). Done when each pair is marked replacement, term, or skipped with a reason.
+   that already covers it, or one with a longer heard side that would rewrite its input first
+   (the longest heard side runs first). Done when each pair is marked replacement, term, or
+   skipped with a reason.
 4. **Add them, one entry per call.** The arguments of a single call are joined into one entry:
 
    ```bash
@@ -44,7 +45,9 @@ a hint, and every term rides along in every cleanup call, so the list stays lean
    v2t dictionary add "Navier-Stokes"
    ```
 
-   The file is rewritten deduped (case-insensitive), with the user's own comments kept.
+   The file is rewritten deduped (case-insensitive), with the user's own comments kept. With the
+   Voice2Text menu app running and **Sync with iCloud** on, the new entries reach the user's
+   iPhone and iPad within a few seconds; nothing else to do.
 5. **Prove the replacements fire** on the raw text:
 
    ```bash

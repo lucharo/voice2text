@@ -4,7 +4,8 @@
 #   scripts/release-macos.sh [--skip-notarize] [--publish]
 #
 # Produces build/release/Voice2Text-<version>.zip: the Developer ID-signed,
-# notarised, stapled Voice2Text.app for other Macs. The engine is not inside;
+# notarised, stapled Voice2Text.app for other Macs, with the provisioning profile
+# that lets it sync the dictionary through iCloud (assets/macos, #190). The engine is not inside;
 # the shell runs the `uv tool install voice2text` interpreter of whoever
 # launches it, so a managed Mac with no signing identity can still run it.
 #
@@ -29,6 +30,9 @@ publish=false
 gh_repo="lucharo/voice2text"
 cask_token="voice2text"
 team_id="7V3HZUL435"
+# Developer ID profile for com.lucharo.voice2text with the iCloud container
+# iCloud.es.luischav.v2t, for the Developer ID Application certificate CI signs with
+profile="$repo_root/assets/macos/Voice2Text_Developer_ID.provisionprofile"
 
 for arg in "$@"; do
   case "$arg" in
@@ -102,10 +106,11 @@ notarize() {
 }
 
 # 1. Portable bundle: no baked user paths, Developer ID, hardened runtime,
-#    audio-input entitlement, secure timestamp (`v2t menubar build`).
+#    audio-input and iCloud entitlements, embedded provisioning profile, secure
+#    timestamp (`v2t menubar build`).
 mkdir -p "$release_dir"
 /bin/rm -f -- "$release_dir/$app_name-$version".zip "$release_dir"/*.notary.json
-uv run v2t menubar build "$app_dir" --identity "$app_identity"
+uv run v2t menubar build "$app_dir" --identity "$app_identity" --provisioning-profile "$profile"
 built_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_dir/Contents/Info.plist")"
 if [[ "$built_version" != "$version" ]]; then
   echo "pyproject.toml says $version but the bundle says $built_version; run 'uv sync' so the installed package matches." >&2
@@ -136,6 +141,18 @@ if [[ "$entitlements" != *com.apple.security.device.audio-input* ]]; then
   echo "The bundle lacks the audio-input entitlement; the hardened runtime would block the microphone." >&2
   exit 1
 fi
+if [[ "$entitlements" != *com.apple.developer.icloud-services* || "$entitlements" != *Production* ]]; then
+  echo "The bundle lacks the iCloud entitlements (production environment); the dictionary would not sync." >&2
+  exit 1
+fi
+# macOS ends a process whose entitlements the embedded profile does not grant
+# before main runs, so this answer proves the profile and the signature agree.
+icloud_check="$("$app_dir/Contents/MacOS/$app_name" --icloud-check 2>&1 || true)"
+if [[ "$icloud_check" != "CloudKit: entitled" ]]; then
+  echo "The signed app does not start with CloudKit (got: ${icloud_check:-nothing, killed at launch})." >&2
+  exit 1
+fi
+echo "$icloud_check"
 if [[ "$skip_notarize" == false ]]; then
   spctl -a -vv -t exec "$app_dir"
   xcrun stapler validate "$app_dir"

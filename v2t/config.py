@@ -596,10 +596,25 @@ def append_history(record: dict) -> None:
         raise OSError(f"history database: {error}") from error
 
 
-def replacements_fired(text: str, replacements: list[tuple[str, str]]) -> list[str]:
-    """The `heard => written` entries that change `text`, applied in file order."""
-    fired = []
+def ordered_replacements(replacements: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The replacements in the order they apply: one per heard side (the first line,
+    ignoring case), longest heard side first, then alphabetically, so "new york => NYC"
+    runs before "york => Yorkshire". The iPhone app uses the same rule
+    (`PersonalDictionary.applyReplacements`): iCloud sync gives each device the same
+    entries but not the same line order, so file order would differ between devices."""
+    seen: set[str] = set()
+    rules = []
     for heard, written in replacements:
+        if heard.lower() not in seen:
+            seen.add(heard.lower())
+            rules.append((heard, written))
+    return sorted(rules, key=lambda rule: (-len(rule[0]), rule[0].lower()))
+
+
+def replacements_fired(text: str, replacements: list[tuple[str, str]]) -> list[str]:
+    """The `heard => written` entries that change `text`, in the order they apply."""
+    fired = []
+    for heard, written in ordered_replacements(replacements):
         rewritten = apply_replacements(text, [(heard, written)])
         if rewritten != text:
             fired.append(f"{heard} => {written}")
@@ -744,11 +759,12 @@ def apply_replacements(text: str, replacements: list[tuple[str, str]]) -> str:
 
     The text comes with its spelled-out acronyms joined, so a heard side written
     that way also matches joined: "A B testing => A/B testing" matches "AB testing"
-    as well as "a b testing", and "U.S. => United States" matches "US".
+    as well as "a b testing", and "U.S. => United States" matches "US". They apply in
+    `ordered_replacements` order, each to the text the ones before it left.
     """
     import re
 
-    for heard, written in replacements:
+    for heard, written in ordered_replacements(replacements):
         pattern = re.escape(heard)
         # one-letter words capitalised, so "a b testing" is heard as "AB testing" too
         letters = re.sub(r"(?<![\w'’])[a-z](?![\w'’])", lambda m: m.group().upper(), heard)

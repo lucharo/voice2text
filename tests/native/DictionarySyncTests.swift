@@ -1,0 +1,248 @@
+import Foundation
+
+// Tests for the Mac's iCloud dictionary sync (v2t/native/DictionarySync.swift) against an in-memory iCloud.
+// Built and run by tests/native/run.zsh as a plain executable, with the sync's sources and the dictionary code
+// the iPhone app shares; the merge rules themselves are tested by the iPhone app (ios/Tests/CloudKitDictionaryTests.swift).
+
+/// The user's private database, in memory: entry records by key, and every save made.
+@MainActor final class MemoryCloud: DictionaryCloud {
+  var entries: DictionaryMerge.Records = [:]
+  var learned: Set<String> = ["kept"]
+  var account = true
+  var saves: [DictionaryMerge.Records] = []
+  var learnedSaves = 0
+  /// Runs at each fetch, before it answers: another device's change, or an edit to the file mid-sync.
+  var onFetch: (() -> Void)?
+
+  func accountAvailable() async -> Bool { account }
+  func fetch() async throws -> CloudContents {
+    onFetch?()
+    return CloudContents(entries: entries, learned: learned)
+  }
+  func save(entries new: DictionaryMerge.Records, learned: Set<String>?, while proceed: @escaping () -> Bool) async throws -> Bool {
+    saves.append(new)
+    if learned != nil { learnedSaves += 1 }
+    entries.merge(new) { $1 }
+    return false
+  }
+}
+
+@MainActor var failures = 0
+@MainActor func check(_ condition: Bool, _ message: String, line: Int = #line) {
+  if !condition {
+    failures += 1
+    print("FAIL line \(line): \(message)")
+  }
+}
+
+let iPhone = DictionaryMerge.Source(device: "iPhone17,1", app: "keyboard")
+let mac = DictionaryMerge.Source(device: "Mac16,7", app: "file")
+
+@MainActor func fixture(_ text: String?, cloud: MemoryCloud?) throws -> (DictionarySync, URL, UserDefaults) {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-sync-tests-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  let file = folder.appendingPathComponent("dictionary.txt")
+  if let text { try text.write(to: file, atomically: true, encoding: .utf8) }
+  // one fixed suite, emptied for each test, so no run leaves a preferences file behind per test
+  let defaults = UserDefaults(suiteName: "v2t-dictionary-sync-tests")!
+  defaults.removePersistentDomain(forName: "v2t-dictionary-sync-tests")
+  return (DictionarySync(file: file, cloud: cloud, device: "Mac16,7", defaults: defaults), file, defaults)
+}
+
+func text(_ file: URL) -> String { (try? String(contentsOf: file, encoding: .utf8)) ?? "<missing>" }
+@MainActor func state(_ sync: DictionarySync) -> DictionaryMerge.Records? {
+  (try? Data(contentsOf: sync.stateFile)).flatMap { try? JSONDecoder().decode(DictionaryMerge.Records.self, from: $0) }
+}
+func modified(_ file: URL) -> Date { try! file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate! }
+func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path) }
+
+@MainActor func firstSyncUploadsTheFileAndDownloadsIPhoneEntries() async throws {
+  let cloud = MemoryCloud()
+  let edited = Date(timeIntervalSince1970: 1_800_000_000)
+  cloud.entries = ["term:fluide": .init(line: "Fluide", time: edited, source: iPhone)]
+  let (sync, file, _) = try fixture("# mine\nClaude\nv two t => v2t\n", cloud: cloud)
+
+  await sync.sync().value
+
+  check(text(file) == "# mine\nClaude\nv two t => v2t\nFluide\n", "the iPhone's entry is added at the end: \(text(file))")
+  // the Mac's entries predate its first sync, so they go up as older than any change made anywhere
+  check(cloud.saves == [[
+    "term:claude": .init(line: "Claude", time: .distantPast),
+    "replace:v two t": .init(line: "v two t => v2t", time: .distantPast),
+  ]], "the file's entries go up unversioned: \(cloud.saves)")
+  check(state(sync) == cloud.entries, "the sync state is what iCloud now holds")
+  check(cloud.learnedSaves == 0, "the learned words are never written from the Mac")
+  check(sync.status != .syncing && { if case .synced = sync.status { return true }; return false }(), "synced: \(sync.status)")
+  let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+  check(mode == 0o600, "the merged file stays readable by this user only: \(String(mode ?? 0, radix: 8))")
+}
+
+@MainActor func anEditToTheFileGoesUpDatedByTheFileWithTheMacAsSource() async throws {
+  let cloud = MemoryCloud()
+  let (sync, file, _) = try fixture("Claude\nmarimo\n", cloud: cloud)
+  await sync.sync().value
+  cloud.saves = []
+
+  // as an agent or `v2t dictionary add` would: an entry added, one edited into a replacement, one deleted
+  try "Claude => Claude Code\nFluide\n".write(to: file, atomically: false, encoding: .utf8)
+  let edited = Date(timeIntervalSince1970: 1_900_000_000)
+  setModified(file, edited)
+  await sync.sync().value
+
+  check(cloud.saves == [[
+    "replace:claude": .init(line: "Claude => Claude Code", time: edited, source: mac),
+    "term:claude": .init(line: nil, time: edited, source: mac),
+    "term:marimo": .init(line: nil, time: edited, source: mac),
+    "term:fluide": .init(line: "Fluide", time: edited, source: mac),
+  ]], "each changed entry goes up at the file's date, a deletion as a tombstone: \(cloud.saves)")
+  check(text(file) == "Claude => Claude Code\nFluide\n", "the file is left as edited: \(text(file))")
+}
+
+@MainActor func aNewerChangeFromTheIPhoneWinsOverAnOlderEditOnTheMac() async throws {
+  let cloud = MemoryCloud()
+  let (sync, file, _) = try fixture("Claude\n", cloud: cloud)
+  await sync.sync().value
+
+  try "Claud\n".write(to: file, atomically: false, encoding: .utf8)
+  setModified(file, Date(timeIntervalSince1970: 1_800_000_000))
+  // the iPhone deleted the entry after the Mac's edit
+  cloud.entries["term:claude"] = .init(line: nil, time: Date(timeIntervalSince1970: 1_900_000_000), source: iPhone)
+  cloud.entries["term:claud"] = .init(line: nil, time: Date(timeIntervalSince1970: 1_900_000_000), source: iPhone)
+  await sync.sync().value
+
+  check(text(file) == "\n", "the later deletion wins: \(text(file).debugDescription)")
+}
+
+@MainActor func aFileEditedWhileICloudIsFetchedIsMergedNotOverwritten() async throws {
+  let cloud = MemoryCloud()
+  let (sync, file, _) = try fixture("Claude\n", cloud: cloud)
+  await sync.sync().value
+  cloud.entries["term:fluide"] = .init(line: "Fluide", time: Date(timeIntervalSince1970: 1_900_000_000), source: iPhone)
+  var edits = 0
+  // an agent writes the file while the sync fetches
+  cloud.onFetch = {
+    edits += 1
+    if edits == 1 { try? "Claude\nmarimo\n".write(to: file, atomically: false, encoding: .utf8) }
+  }
+
+  await sync.sync().value
+
+  check(Set(text(file).split(separator: "\n")) == ["Claude", "marimo", "Fluide"], "both edits are kept: \(text(file))")
+  check(cloud.entries["term:marimo"]?.line == "marimo", "the agent's entry went up")
+}
+
+@MainActor func writeRefusesWhenTheFileChangedSinceItWasRead() throws {
+  let (_, file, _) = try fixture("Claude\n", cloud: MemoryCloud())
+
+  let refused = try DictionarySync.write("Fluide\n", to: file, ifStill: "something else\n")
+  let written = try DictionarySync.write("Fluide\n", to: file, ifStill: "Claude\n")
+
+  check(!refused && written, "refused \(refused), written \(written)")
+  check(text(file) == "Fluide\n", "only the matching write lands: \(text(file))")
+  let leftovers = try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path).filter { $0.hasPrefix(".") }
+  check(leftovers.isEmpty, "no temporary file is left: \(leftovers)")
+}
+
+@MainActor func aMissingFileIsAnEmptyDictionaryAndGetsTheIPhoneEntries() async throws {
+  let cloud = MemoryCloud()
+  cloud.entries = ["term:fluide": .init(line: "Fluide", time: Date(timeIntervalSince1970: 1_800_000_000), source: iPhone)]
+  let (sync, file, _) = try fixture(nil, cloud: cloud)
+
+  await sync.sync().value
+
+  check(text(file) == "Fluide\n", "created with the entry: \(text(file))")
+  check(cloud.saves.isEmpty, "nothing to upload: \(cloud.saves)")
+}
+
+@MainActor func aBuildWithoutCloudKitNeverSyncs() async throws {
+  let (sync, file, defaults) = try fixture("Claude\n", cloud: nil)
+
+  sync.enabled = true
+  check(sync.start() == nil, "start does nothing")
+  await sync.sync().value
+
+  check(sync.status == .unavailable, "unavailable: \(sync.status)")
+  check(text(file) == "Claude\n" && !FileManager.default.fileExists(atPath: sync.stateFile.path), "the file is untouched")
+  check(defaults.object(forKey: DictionarySync.enabledKey) as? Bool == true, "the switch is still kept")
+}
+
+@MainActor func offOrWithoutAnAccountNothingIsReadOrWritten() async throws {
+  let cloud = MemoryCloud()
+  cloud.onFetch = { check(false, "fetched while it should not") }
+  let (sync, file, _) = try fixture("Claude\n", cloud: cloud)
+
+  sync.enabled = false
+  await sync.sync().value
+  check(sync.status == .off, "off: \(sync.status)")
+
+  cloud.account = false
+  sync.enabled = true
+  await sync.sync().value
+  check(sync.status == .waitingForICloud, "waiting: \(sync.status)")
+  check(cloud.saves.isEmpty && text(file) == "Claude\n" && !FileManager.default.fileExists(atPath: sync.stateFile.path), "nothing written")
+}
+
+@MainActor func anEntryOverTheRecordLimitStopsTheSync() async throws {
+  let cloud = MemoryCloud()
+  let (sync, file, _) = try fixture(String(repeating: "x", count: CloudKitDictionary.recordLimit) + "\n", cloud: cloud)
+
+  await sync.sync().value
+
+  check({ if case .tooLarge = sync.status { return true }; return false }(), "too large: \(sync.status)")
+  check(cloud.saves.isEmpty && !FileManager.default.fileExists(atPath: sync.stateFile.path), "nothing written")
+  _ = file
+}
+
+@MainActor func aChangeToTheFileSyncsOnceItHasSettled() async throws {
+  let cloud = MemoryCloud()
+  let (sync, file, _) = try fixture("Claude\n", cloud: cloud)
+  await sync.sync().value
+  var count = 0
+  cloud.onFetch = { count += 1 }
+  let now = Date()
+
+  sync.look(now: now)  // nothing changed and a fetch is not due
+  try "Claude\nFluide\n".write(to: file, atomically: false, encoding: .utf8)
+  setModified(file, now.addingTimeInterval(5))
+  sync.look(now: now)  // the change is seen, but may still be being written
+  await sync.sync().value  // waits for any sync the looks started
+  check(count == 1, "only the explicit sync fetched, not the unsettled change: \(count)")
+  check(cloud.entries["term:fluide"]?.line == "Fluide", "the explicit sync carried the change")
+
+  count = 0
+  try "Claude\nFluide\nmarimo\n".write(to: file, atomically: false, encoding: .utf8)
+  setModified(file, now.addingTimeInterval(10))
+  sync.look(now: now)
+  sync.look(now: now)  // unchanged since the last look: settled
+  await sync.sync().value
+  check(count == 2, "the settled change synced, then the explicit sync: \(count)")
+
+  count = 0
+  sync.look(now: now.addingTimeInterval(DictionarySync.fetchInterval + 1))  // a fetch is due
+  await sync.sync().value
+  check(count == 2, "the due fetch ran: \(count)")
+}
+
+@main struct DictionarySyncTests {
+  @MainActor static func main() async throws {
+    let tests: [(String, @MainActor () async throws -> Void)] = [
+      ("first sync uploads the file and downloads iPhone entries", firstSyncUploadsTheFileAndDownloadsIPhoneEntries),
+      ("an edit goes up dated by the file, from the Mac", anEditToTheFileGoesUpDatedByTheFileWithTheMacAsSource),
+      ("a newer iPhone change wins over an older Mac edit", aNewerChangeFromTheIPhoneWinsOverAnOlderEditOnTheMac),
+      ("a file edited while iCloud is fetched is merged, not overwritten", aFileEditedWhileICloudIsFetchedIsMergedNotOverwritten),
+      ("write refuses when the file changed", { try writeRefusesWhenTheFileChangedSinceItWasRead() }),
+      ("a missing file gets the iPhone's entries", aMissingFileIsAnEmptyDictionaryAndGetsTheIPhoneEntries),
+      ("a build without CloudKit never syncs", aBuildWithoutCloudKitNeverSyncs),
+      ("off or without an account nothing is read or written", offOrWithoutAnAccountNothingIsReadOrWritten),
+      ("an entry over the record limit stops the sync", anEntryOverTheRecordLimitStopsTheSync),
+      ("a change to the file syncs once settled", aChangeToTheFileSyncsOnceItHasSettled),
+    ]
+    for (name, test) in tests {
+      let before = failures
+      try await test()
+      print(failures == before ? "ok   \(name)" : "FAIL \(name)")
+    }
+    print(failures == 0 ? "all \(tests.count) passed" : "\(failures) failed")
+    exit(failures == 0 ? 0 : 1)
+  }
+}

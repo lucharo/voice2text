@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- Sync with iCloud now includes the Mac menu app's dictionary too.
 - The iPhone keyboard shrinks to a strip during dictation, leaving more of your app visible.
 - On iPad, the recording waveform moves across the keyboard's whole width instead of stopping short.
 - The speech model is no longer copied into iPhone backups; after restoring one, download it again in the app.

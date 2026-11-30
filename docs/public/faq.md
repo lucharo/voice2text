@@ -66,7 +66,7 @@ In the app, scroll to **Debugging → Keyboard debug log** on the first page (Te
 
 ## Does my dictionary sync between the Mac and the iPhone?
 
-Not yet. **Sync with iCloud** on the iPhone app's Dictionary screen keeps the dictionary the same across your iPhones and iPads ([What happens to your words](iphone.md#what-happens-to-your-words)). The Mac app keeps its own `dictionary.txt`, and Mac sync is tracked in [#190](https://github.com/lucharo/voice2text/issues/190). The two use the same file format, so you can paste the Mac dictionary into **Edit as text** on the iPhone.
+Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (the next release after 0.6.2) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and at the bottom of the iPhone app's Dictionary screen. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up the next time you open v2t there. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
 
 ## How do TestFlight builds reach the App Store?
 

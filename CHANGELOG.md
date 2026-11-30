@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The dictionary syncs with your iPhone and iPad.** The menu app now keeps `~/.v2t/dictionary.txt` the same as the iPhone app's dictionary, through your private iCloud database and the same encrypted records the iPhone uses (#190). An edit to the file, by hand, by an agent with the `v2t-dictionary` skill or with `v2t dictionary add`, goes up within a few seconds while the app runs; changes from other devices arrive within five minutes, on wake, and at launch. Each entry is last writer wins by when it changed, deletions reach the other devices, and each entry records the device and app that changed it (`file` for the Mac). **Dictionary** in the menu is now a submenu with **Open dictionary.txt**, a **Sync with iCloud** switch (on by default) and the sync's state. It needs the notarised cask app and an iCloud account; a `v2t menubar install` build says sync is unavailable.
+- **Replacements apply longest heard side first.** They used to apply in file order, which a synced dictionary cannot keep the same across devices. Now `new york => NYC` runs before `york => Yorkshire` wherever the lines are, as on the iPhone, and a second line for the same heard side is ignored.
 - **An update from the menu says Restarting…, not Stopping….** When an update relaunched the menu app, the pill read Stopping… while the engine shut down, as if you had pressed Stop. It now reads Restarting….
 
 ## 0.6.2

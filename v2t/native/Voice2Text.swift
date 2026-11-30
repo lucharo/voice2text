@@ -6,6 +6,14 @@ import SQLite3
 @main
 struct Voice2TextApp {
     static func main() {
+        // For the release script: whether this build's signature grants CloudKit. macOS ends a process whose
+        // entitlements its embedded provisioning profile does not allow before it gets here, so an answer at all
+        // proves the profile and the signature agree.
+        if CommandLine.arguments.dropFirst().first == "--icloud-check" {
+            let entitled = DictionarySync.cloudKitEntitled
+            print(entitled ? "CloudKit: entitled" : "CloudKit: not entitled")
+            exit(entitled ? 0 : 1)
+        }
         let app = NSApplication.shared
         let delegate = Voice2TextMenu()
         app.delegate = delegate
@@ -42,6 +50,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// What the Voice2Text window (AppWindow.swift) shows, kept current by `syncAppState`.
     private let appState = AppState()
     private lazy var appWindow = AppWindow(state: appState)
+    /// dictionary.txt kept in step with the iPhone and iPad through iCloud (DictionarySync.swift, #190).
+    @MainActor private lazy var dictionarySync = DictionarySync.forThisApp(file: home.appendingPathComponent("dictionary.txt"))
     private var settingsReadForWindowAt: Date?
     private var liveSource: DispatchSourceRead?
     private var liveSocketID: (device: dev_t, inode: ino_t)?
@@ -125,6 +135,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pill.anchor = { [weak self] in self?.item.button?.window?.frame }
         menu.delegate = self
         listenForLiveEvents()
+        dictionarySync.onChange = { [weak self] in
+            self?.rendered = ""  // the Dictionary submenu shows the sync's state
+            self?.render()
+        }
+        dictionarySync.start()
         render()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.refresh()
@@ -1016,7 +1031,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !settings.isEmpty { add("Settings", image: symbol("slider.horizontal.3")).submenu = settingsMenu() }
         add("Config Folder", image: symbol("gearshape")).submenu = configMenu()
         add("Transcription History", action: #selector(openHistory), image: symbol("clock.arrow.circlepath"))
-        add("Dictionary", action: #selector(openDictionary), image: symbol("character.book.closed"))
+        // the menu is built on the main thread, where the sync lives
+        let dictionary = add("Dictionary", image: symbol("character.book.closed"))
+        MainActor.assumeIsolated { dictionary.submenu = dictionaryMenu() }
         add("Log", action: #selector(openLog), image: symbol("doc.text"))
         add("Send Feedback…", action: #selector(openFeedback), image: symbol("bubble.left"))
         menu.addItem(.separator())
@@ -1478,6 +1495,27 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         return total
     }
+    /// Open the file, and iCloud sync's switch and state.
+    @MainActor private func dictionaryMenu() -> NSMenu {
+        let submenu = NSMenu()
+        let open = NSMenuItem(title: "Open dictionary.txt", action: #selector(openDictionary), keyEquivalent: "")
+        open.target = self
+        submenu.addItem(open)
+        submenu.addItem(.separator())
+        if dictionarySync.status != .unavailable {
+            let toggle = NSMenuItem(title: "Sync with iCloud", action: #selector(toggleDictionarySync), keyEquivalent: "")
+            toggle.target = self
+            toggle.state = dictionarySync.enabled ? .on : .off
+            submenu.addItem(toggle)
+        }
+        let line = dictionarySync.describe()
+        let state = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+        state.isEnabled = false
+        state.attributedTitle = secondary(line)
+        submenu.addItem(state)
+        return submenu
+    }
+    @MainActor @objc private func toggleDictionarySync() { dictionarySync.enabled.toggle() }
     @objc private func openDictionary() {
         let url = home.appendingPathComponent("dictionary.txt")
         if !FileManager.default.fileExists(atPath: url.path) {

@@ -59,7 +59,9 @@ v2t dictionary add "my sequel => MySQL"
 v2t dictionary apply transcript.txt
 ```
 
-A plain term is a hint to the cleanup model. A `heard => written` entry applies a case-insensitive replacement after cleanup, including when cleanup is off. `apply` lets you check replacements on a text file, or on standard input when no file is given.
+A plain term is a hint to the cleanup model. A `heard => written` entry applies a case-insensitive replacement after cleanup, including when cleanup is off. Replacements apply longest heard side first, so `new york => NYC` runs before `york => Yorkshire`, and a second line for the same heard side is ignored. `apply` lets you check replacements on a text file, or on standard input when no file is given.
+
+The menu app keeps `dictionary.txt` the same as the iPhone and iPad app's dictionary through your private iCloud database (**Dictionary → Sync with iCloud**, on unless you turn it off). An edit to the file, by hand, by an agent or with `v2t dictionary add`, goes up within a few seconds while the app runs, and changes from your other devices arrive within five minutes. Each entry is last writer wins, a deletion reaches the other devices too, and comment lines stay on the Mac. It needs the notarised app from `brew install --cask voice2text` and an iCloud account on the Mac; a menu app built with `v2t menubar install` cannot use iCloud and says so under **Dictionary**.
 
 ## Coding agents
 

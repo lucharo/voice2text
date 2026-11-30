@@ -107,7 +107,7 @@ iOS gives keyboards no microphone, so the app records:
   share sheet only, replacing the last export.
 - The dictionary's entries and the keyboard's learned words sync between the user's iPhones and iPads through
   the user's private CloudKit database, with the words in encrypted fields (`App/ICloudSync.swift`,
-  `App/DictionaryCloud.swift`), unless **Sync with iCloud** on the Dictionary screen is off. Only the user can
+  `../v2t/native/dictionary/DictionaryCloud.swift`, shared with the Mac app), unless **Sync with iCloud** on the Dictionary screen is off. Only the user can
   read that database, and it counts toward their iCloud storage. Only the app syncs, at launch, on return to the
   foreground, when the iCloud account changes and after an edit in the app; there is no push from iCloud, which
   would need a background mode the app lacks. The keyboard never talks to iCloud, and a word it keeps while the
@@ -128,7 +128,8 @@ iOS gives keyboards no microphone, so the app records:
 ### iCloud records
 
 Container `iCloud.es.luischav.v2t`, the user's private database, custom zone `Dictionary`. Written by the iPhone
-and iPad app today; the Mac app and agents that edit the dictionary can read and write the same records. Fields
+and iPad app, and by the Mac menu app for `~/.v2t/dictionary.txt` (`v2t/native/DictionarySync.swift`, which never
+touches `LearnedWords`). Both compile the same record and merge code, `v2t/native/dictionary`. Fields
 in `encryptedValues` are encrypted on the device by CloudKit; the others, and record names, are not.
 
 `DictionarySalt`, one record named `salt`: `salt`, 32 random bytes, encrypted. The first device to sync saves it
@@ -143,8 +144,8 @@ short word by hashing a word list; readers find an entry by its decrypted `key`,
 | `key` | String | yes | `term:` and the term, or `replace:` and the heard side, lowercased: lines with one key are one entry |
 | `line` | String | yes | The line as written in `dictionary.txt` (`Term` or `heard => written`); absent once deleted |
 | `time` | Date | no | When the entry last changed, by the changing device's clock; the later record wins. `distantPast` for an entry a device had before its first sync |
-| `sourceDevice` | String | no | Hardware model of the device that made the change (`iPhone17,1`); absent when unknown |
-| `sourceApp` | String | no | `keyboard` or `app`: which of them made the change; absent when unknown |
+| `sourceDevice` | String | no | Hardware model of the device that made the change (`iPhone17,1`, `Mac16,7`); absent when unknown |
+| `sourceApp` | String | no | `keyboard` or `app` on the iPhone and iPad; `file` on the Mac, whose `dictionary.txt` is edited by hand, by an agent or by `v2t dictionary`, and dated by the file; absent when unknown |
 
 `LearnedWords`, one record named `learnedWords`: `words`, a list of strings, encrypted, each a word the keyboard
 learned, lowercased with straight apostrophes. Devices take the union.

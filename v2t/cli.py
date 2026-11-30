@@ -749,6 +749,12 @@ def cmd_menubar(argv: list[str]) -> int:
         "--identity",
         help="build only: codesign identity (default: the best one in the keychain)",
     )
+    parser.add_argument(
+        "--provisioning-profile",
+        type=Path,
+        help="build only: a provisioning profile granting iCloud, so the dictionary syncs "
+        "with the iPhone (the release script passes the Developer ID one)",
+    )
     args = parser.parse_args(argv)
     if args.action == "install":
         path = menubar.install()
@@ -761,7 +767,12 @@ def cmd_menubar(argv: list[str]) -> int:
         if destination.suffix != ".app":
             destination = destination / menubar.APP_NAME
         destination.parent.mkdir(parents=True, exist_ok=True)
-        path = menubar.build(destination, bake_paths=False, identity=args.identity)
+        path = menubar.build(
+            destination,
+            bake_paths=False,
+            identity=args.identity,
+            profile=args.provisioning_profile.expanduser() if args.provisioning_profile else None,
+        )
         print(f"built {path}")
     else:
         menubar.open_app()
