@@ -181,30 +181,37 @@ import Security
   private func pass(_ cloud: DictionaryCloud) async throws -> Bool? {
     let remote = try await cloud.fetch()
     guard enabled else { status = .off; return nil }  // turned off while fetching
-    let read = try Self.read(file)
-    // an unreadable state counts as none: a first sync, which the merge treats apart
-    let state = (try? Data(contentsOf: stateFile)).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
-    let merged = DictionaryMerge.run(text: read.text, synced: state?.records, remote: remote.entries,
-                                     changes: Self.changes(text: read.text, state: state, time: read.modified),
-                                     device: device)
-    // a record over the limit would be refused, and leaving it out would read as a deletion elsewhere
-    let largest = merged.records.map { CloudKitDictionary.size(key: $0.key, $0.value) }.max() ?? 0
-    guard largest <= CloudKitDictionary.recordLimit else { status = .tooLarge(bytes: largest); return nil }
-    // the state goes first, naming both the text read and the text about to be written, so whichever of them the
-    // file holds next time (the write done, or lost to a crash or a refusal) reads as no edit; written on a first
-    // sync even when empty, so the next sync is not a first one
-    let next = State(records: merged.records, before: DictionaryMerge.entries(read.text), after: DictionaryMerge.entries(merged.text))
-    if next != state { try save(next) }
-    if merged.text != read.text {
-      // someone wrote the file since it was read: merge again from what is there now
-      guard try Self.write(merged.text, to: file, ifStill: read.text) else { return true }
-      seen = FileStamp(file)  // this sync's own write is not an edit to sync again
-      // written: from now on the written entries alone are the baseline, so deleting a word just downloaded is an
-      // edit; only if this save fails does the next sync fall back to both
-      try save(State(records: merged.records, before: next.after, after: next.after))
+    // the local half under the lock `v2t dictionary add` also takes (config.dictionary_lock), so neither writes
+    // over entries the other added meanwhile; a hand edit takes no lock, and `write` checks the file is unchanged
+    let local: (records: DictionaryMerge.Records, again: Bool)? = try Self.locked(lockFile) {
+      let read = try Self.read(file)
+      // an unreadable state counts as none: a first sync, which the merge treats apart
+      let state = (try? Data(contentsOf: stateFile)).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
+      let merged = DictionaryMerge.run(text: read.text, synced: state?.records, remote: remote.entries,
+                                       changes: Self.changes(text: read.text, state: state, time: read.modified),
+                                       device: device)
+      // a record over the limit would be refused, and leaving it out would read as a deletion elsewhere
+      let largest = merged.records.map { CloudKitDictionary.size(key: $0.key, $0.value) }.max() ?? 0
+      guard largest <= CloudKitDictionary.recordLimit else { status = .tooLarge(bytes: largest); return nil }
+      // the state goes first, naming both the text read and the text about to be written, so whichever of them the
+      // file holds next time (the write done, or lost to a crash or a refusal) reads as no edit; written on a first
+      // sync even when empty, so the next sync is not a first one
+      let next = State(records: merged.records, before: DictionaryMerge.entries(read.text), after: DictionaryMerge.entries(merged.text))
+      if next != state { try save(next) }
+      if merged.text != read.text {
+        // someone wrote the file since it was read: merge again from what is there now
+        guard try Self.write(merged.text, to: file, ifStill: read.text) else { return (merged.records, true) }
+        seen = FileStamp(file)  // this sync's own write is not an edit to sync again
+        // written: from now on the written entries alone are the baseline, so deleting a word just downloaded is an
+        // edit; only if this save fails does the next sync fall back to both
+        try save(State(records: merged.records, before: next.after, after: next.after))
+      }
+      return (merged.records, false)
     }
+    guard let local else { return nil }
+    if local.again { return true }
     // only what iCloud lacks; one that fails to upload differs again at the next sync and goes then
-    let upload = merged.records.filter { remote.entries[$0.key] != $0.value }
+    let upload = local.records.filter { remote.entries[$0.key] != $0.value }
     guard !upload.isEmpty else { return false }
     return try await cloud.save(entries: upload, learned: nil, while: { [weak self] in self?.enabled ?? false })
   }
@@ -217,6 +224,19 @@ import Security
     var records: DictionaryMerge.Records
     var before: [String: String]
     var after: [String: String]
+  }
+
+  /// The lock shared with `v2t dictionary` (v2t/config.py `dictionary_lock`), next to dictionary.txt itself.
+  var lockFile: URL { file.deletingLastPathComponent().appendingPathComponent("dictionary.lock") }
+
+  /// Runs `body` holding an exclusive flock(2) on `lockFile`, which it creates readable by this user only.
+  static func locked<T>(_ lockFile: URL, _ body: () throws -> T) throws -> T {
+    try FileManager.default.createDirectory(at: lockFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let fd = open(lockFile.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { close(fd) }  // closing releases the lock
+    guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    return try body()
   }
 
   private func save(_ state: State) throws {

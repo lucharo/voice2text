@@ -6579,6 +6579,29 @@ class V2TSmokeTests(unittest.TestCase):
             "X cd",
         )
 
+    def test_dictionary_add_rereads_the_file_under_the_lock_the_icloud_sync_takes(self):
+        config.write_dictionary(["Claude"], [])
+        lock_path = config.dictionary_path().with_name("dictionary.lock")
+        held = lock_path.open("a")
+        fcntl.flock(held, fcntl.LOCK_EX)  # the menu app's sync, mid-merge
+        output = io.StringIO()
+
+        def add():
+            with contextlib.redirect_stdout(output):
+                cli.cmd_dictionary(["add", "marimo"])
+
+        adding = threading.Thread(target=add)
+        adding.start()
+        time.sleep(0.2)
+        with config.dictionary_path().open("a") as handle:  # the sync writes a download
+            handle.write("Fluide\n")
+        fcntl.flock(held, fcntl.LOCK_UN)
+        held.close()
+        adding.join(10)
+
+        self.assertFalse(adding.is_alive())
+        self.assertEqual(config.read_dictionary(), (["Claude", "Fluide", "marimo"], []))
+
     def test_replacements_are_literal_even_with_backslashes(self):
         text = config.apply_replacements(
             "path is c drive", [("c drive", r"C:\drive\1"), ("path", r"\g<0>")]

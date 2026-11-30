@@ -12,6 +12,7 @@ Zero config works: the defaults below are the shipped behaviour
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -633,6 +634,24 @@ DICTIONARY_HEADER = """\
 #   heard => written     an exact replacement applied after cleanup (case-insensitive)
 # Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.
 """
+
+
+@contextlib.contextmanager
+def dictionary_lock():
+    """Held around a read-modify-write of dictionary.txt (`v2t dictionary add`,
+    `import-wispr`). The menu app's iCloud sync takes the same lock around its own
+    read, merge and write (v2t/native/DictionarySync.swift), so neither writes over
+    entries the other added meanwhile; a deletion that never happened would then
+    reach the iPhone. A hand edit takes no lock: the sync checks the file is
+    unchanged before it writes."""
+    path = dictionary_path().with_name("dictionary.lock")
+    _config_parent(path)
+    with path.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def dictionary_mtime() -> float:

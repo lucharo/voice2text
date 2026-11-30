@@ -260,6 +260,34 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
   check(cloud.entries["term:marimo"]?.line == "marimo", "the replaced file synced: \(cloud.entries.keys.sorted())")
 }
 
+@MainActor func aDownloadWaitsForVTwoTDictionaryAddsReadModifyWrite() async throws {
+  let cloud = MemoryCloud()
+  let (sync, file, _) = try fixture("Claude\n", cloud: cloud)
+  await sync.sync().value
+  // added on the iPhone before the CLI's write, so a lost download reads as a later Mac deletion
+  cloud.entries["term:fluide"] = .init(line: "Fluide", time: Date(timeIntervalSince1970: 1_000_000_000), source: iPhone)
+
+  // as `v2t dictionary add marimo` does under config.dictionary_lock: read, a pause, write what it read plus its word
+  let held = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+  let lock = sync.lockFile, path = file
+  Thread.detachNewThread {
+    try? DictionarySync.locked(lock) {
+      held.signal()
+      let before = (try? String(contentsOf: path, encoding: .utf8)) ?? ""
+      Thread.sleep(forTimeInterval: 0.3)
+      try? (before + "marimo\n").write(to: path, atomically: true, encoding: .utf8)
+    }
+    done.signal()
+  }
+  held.wait()
+  await sync.sync().value  // waits for the lock, then merges the download into the CLI's text
+  done.wait()
+  await sync.sync().value
+
+  check(Set(text(file).split(separator: "\n")) == ["Claude", "Fluide", "marimo"], "both kept: \(text(file).debugDescription)")
+  check(cloud.entries["term:fluide"]?.line == "Fluide", "the download was not deleted everywhere: \(String(describing: cloud.entries["term:fluide"]))")
+}
+
 @MainActor func writeRefusesWhenTheFileChangedSinceItWasRead() throws {
   let (_, file, _) = try fixture("Claude\n", cloud: MemoryCloud())
 
@@ -361,6 +389,7 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
       ("a symlinked dictionary stays a link and its target syncs", aSymlinkedDictionaryStaysALinkAndItsTargetSyncs),
       ("syncs requested during a slow sync join one follow-up", syncsRequestedDuringASlowSyncJoinOneFollowUp),
       ("an edit in the same second and size is still seen", anEditInTheSameSecondAndSizeIsStillSeen),
+      ("a download waits for v2t dictionary add's read-modify-write", aDownloadWaitsForVTwoTDictionaryAddsReadModifyWrite),
       ("write refuses when the file changed", { try writeRefusesWhenTheFileChangedSinceItWasRead() }),
       ("a missing file gets the iPhone's entries", aMissingFileIsAnEmptyDictionaryAndGetsTheIPhoneEntries),
       ("a build without CloudKit never syncs", aBuildWithoutCloudKitNeverSyncs),

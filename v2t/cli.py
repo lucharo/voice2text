@@ -483,21 +483,27 @@ def cmd_dictionary(argv: list[str]) -> int:
         return 0
     if a.action == "add":
         entry = " ".join(a.entry).strip()
-        if "=>" in entry:
-            heard, _, written = entry.partition("=>")
-            replacements.append((heard.strip(), written.strip()))
-        else:
-            terms.append(entry)
-        path = config.write_dictionary(terms, replacements)
+        # read again under the lock the menu app's iCloud sync also takes, so an
+        # entry it downloads meanwhile is kept
+        with config.dictionary_lock():
+            terms, replacements = config.read_dictionary()
+            if "=>" in entry:
+                heard, _, written = entry.partition("=>")
+                replacements.append((heard.strip(), written.strip()))
+            else:
+                terms.append(entry)
+            path = config.write_dictionary(terms, replacements)
         print(f"added to {path}")
         return 0
     if a.action == "import-wispr":
         new_terms, new_replacements = import_wispr_dictionary(a.db.expanduser())
-        before = len(terms) + len(replacements)
-        path = config.write_dictionary(
-            terms + new_terms, replacements + new_replacements
-        )
-        terms, replacements = config.read_dictionary()
+        with config.dictionary_lock():
+            terms, replacements = config.read_dictionary()
+            before = len(terms) + len(replacements)
+            path = config.write_dictionary(
+                terms + new_terms, replacements + new_replacements
+            )
+            terms, replacements = config.read_dictionary()
         print(
             f"imported {len(terms) + len(replacements) - before} new entries from Wispr Flow "
             f"({len(terms)} terms, {len(replacements)} replacements in {path})"
