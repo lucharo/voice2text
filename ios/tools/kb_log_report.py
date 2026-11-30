@@ -640,19 +640,20 @@ def analyse(events: list[dict]) -> Report:
     return r
 
 
-def since(events: list[dict], after: str) -> list[dict]:
-    """The events from the first keyboard session that opened at or after `after` on: a timing run's own, in a log
-    that holds the phone's earlier typing too."""
-    cut = epoch(after)
-    start = next((e.get("t", 0) for e in events if e.get("e") == "appear" and (epoch(e.get("wall")) or 0) >= cut), None)
-    return [] if start is None else [e for e in events if e.get("t", 0) >= start]
-
-
-def until(events: list[dict], before: str) -> list[dict]:
-    """The events before the first keyboard session that opened at or after `before`."""
-    cut = epoch(before)
-    end = next((e.get("t", 0) for e in events if e.get("e") == "appear" and (epoch(e.get("wall")) or 0) >= cut), None)
-    return events if end is None else [e for e in events if e.get("t", 0) < end]
+def window(events: list[dict], after: str | None = None, before: str | None = None) -> list[dict]:
+    """The keyboard sessions opened at or after `after` and before `before` (ISO 8601, as an appear line's wall), and
+    the exercise lines written in that time: a timing run's own, in a log that holds the phone's earlier typing too.
+    The keyboard's lines are cut by position, which is their order in the files, since uptime starts again at each
+    boot of the phone."""
+    lo, hi = epoch(after) if after else float("-inf"), epoch(before) if before else float("inf")
+    keyboard = [e for e in events if e.get("e") != "exercise"]
+    opened = [i for i, e in enumerate(keyboard) if e.get("e") == "appear"]
+    def first_at(cut: float) -> int:
+        return next((i for i in opened if (epoch(keyboard[i].get("wall")) or float("-inf")) >= cut), len(keyboard))
+    start = first_at(lo) if after else 0
+    end = first_at(hi) if before else len(keyboard)
+    exercises = [e for e in events if e.get("e") == "exercise" and lo <= (epoch(e.get("wall")) or lo) < hi]
+    return keyboard[start:end] + exercises
 
 
 def misreads(r: Report) -> list[Swipe]:
@@ -805,10 +806,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--before", help="only the keyboard sessions opened before this time")
     a = ap.parse_args(argv)
     events = read_events(a.log)
-    if a.after:
-        events = since(events, a.after)
-    if a.before:
-        events = until(events, a.before)
+    if a.after or a.before:
+        events = window(events, a.after, a.before)
     if not events:
         print(f"no events in {a.log}", file=sys.stderr)
         return 1

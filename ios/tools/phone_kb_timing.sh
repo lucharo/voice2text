@@ -37,7 +37,8 @@ TEST_RUNNER_V2T_TIMING_RUN=1 xcodebuild -project V2T.xcodeproj -scheme V2TPhoneT
 # the exercise turned the debug log on for 24 hours: off again (its files stay for the fetch)
 xcrun devicectl device process launch --device "$udid" --terminate-existing \
   --environment-variables '{"V2T_KEYBOARD_LOG_OFF": "1"}' es.luischav.v2t > /dev/null 2>&1 || true
-log=$(tools/fetch_kb_log.sh "$udid" | head -1)
+# the folder is the first line; sed reads to the end, so the script's later output never meets a closed pipe
+log=$(tools/fetch_kb_log.sh "$udid" | sed -n 1p)
 cp "$log"/*.jsonl "$out"/
 uv run --quiet tools/kb_log_report.py "$out" --after "$started" > "$out/report.txt"
 uv run --quiet tools/kb_log_report.py "$out" --after "$started" --json > "$out/report.json"

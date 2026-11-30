@@ -152,7 +152,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       // the log keeps a dictation's length, not its words: History already holds them, in the app
       dlog("dictation", [.init("chars", .i(text.count)), .init("words", .i(text.split(whereSeparator: \.isWhitespace).count))])
       if let id = documentID { dictatedFields.insert(id) }
-      edit { $0.insertFinished(text) }
+      edit("dictation") { $0.insertFinished(text) }
       // the text usually comes while the panel still shows the wait; the stop time is then the panel's
       // (stoppedAt is set only once Done was tapped or the wait shown, so it may still read .listening when the
       // app went straight to idle)
@@ -672,7 +672,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       self?.dlog("emoji", [.init("emoji", .s(e)), .init("from", .s("panel"))])
       self?.edit("emoji") { $0.emoji(e) }
     }
-    p.onDelete = { [weak self] in self?.edit { $0.delete() } }
+    p.onDelete = { [weak self] in self?.edit("delete") { $0.delete() } }
     p.onSearch = { [weak self] in self?.startEmojiSearch() }
     p.onLetters = { [weak self] in
       guard let self else { return }

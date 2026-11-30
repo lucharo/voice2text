@@ -474,14 +474,16 @@ class ExerciseTests(unittest.TestCase):
         self.assertIn("  key (2): ms median 6.5 p95 9.0, engine median 2.0 p95 3.0", text)
         self.assertIn("Dictation start (mic key to recording panel, ms; 1): median 180.0 p95 180.0", text)
 
-    def test_after_keeps_the_sessions_opened_since(self):
-        ev = [{"t": 10, "e": "appear", "wall": "2026-11-29T10:00:00Z"}, {"t": 20, "e": "key", "text": "a"},
+    def test_window_keeps_the_sessions_opened_in_it_across_a_reboot(self):
+        # a boot whose uptime ran past the next boot's: cut by position, not by t
+        ev = [{"t": 9_000_000, "e": "appear", "wall": "2026-11-12T10:00:00Z"}, {"t": 9_000_010, "e": "key", "text": "x"},
+              {"t": 10, "e": "appear", "wall": "2026-11-29T10:00:00Z"}, {"t": 20, "e": "key", "text": "a"},
               {"t": 30, "e": "appear", "wall": "2026-11-29T18:00:00Z"}, {"t": 40, "e": "key", "text": "b"},
-              {"t": 35, "e": "exercise"}]
-        self.assertEqual([e["t"] for e in rep.since(ev, "2026-11-29T17:00:00Z")], [30, 40, 35])
-        self.assertEqual(rep.since(ev, "2026-11-30T00:00:00Z"), [])
-        self.assertEqual([e["t"] for e in rep.until(ev, "2026-11-29T17:00:00Z")], [10, 20])
-        self.assertEqual(len(rep.until(ev, "2026-11-30T00:00:00Z")), 5)
+              exercise(5, 6, "a", "a", wall="2026-11-29T10:00:05Z"), exercise(35, 36, "b", "b", wall="2026-11-29T18:00:05Z")]
+        self.assertEqual([e["t"] for e in rep.window(ev, after="2026-11-29T17:00:00Z")], [30, 40, 35])
+        self.assertEqual([e["t"] for e in rep.window(ev, after="2026-11-29T09:00:00Z", before="2026-11-29T17:00:00Z")], [10, 20, 5])
+        self.assertEqual([e["t"] for e in rep.window(ev, before="2026-11-29T09:00:00Z")], [9_000_000, 9_000_010])
+        self.assertEqual([e["e"] for e in rep.window(ev, after="2026-11-30T00:00:00Z")], [])
 
 
 if __name__ == "__main__":
