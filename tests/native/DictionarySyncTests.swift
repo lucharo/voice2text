@@ -15,9 +15,14 @@ import Foundation
   var learnedSaves = 0
   /// Runs at each fetch, before it answers: another device's change, or an edit to the file mid-sync.
   var onFetch: (() -> Void)?
+  /// When set, each fetch waits here before answering, as a slow network would.
+  var hold: (() async -> Void)?
+  var fetches = 0
 
   func accountAvailable() async -> Bool { onAccount?(); return account }
   func fetch() async throws -> CloudContents {
+    fetches += 1
+    await hold?()
     onFetch?()
     return CloudContents(entries: entries, learned: learned)
   }
@@ -222,6 +227,39 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
   check(cloud.entries["term:marimo"]?.line == "marimo", "an edit to the target goes up")
 }
 
+@MainActor func syncsRequestedDuringASlowSyncJoinOneFollowUp() async throws {
+  let cloud = MemoryCloud()
+  let (sync, _, _) = try fixture("Claude\n", cloud: cloud)
+  var release: CheckedContinuation<Void, Never>?
+  var held = false
+  cloud.hold = { if !held { held = true; await withCheckedContinuation { release = $0 } } }
+
+  let first = sync.sync()
+  while release == nil { await Task.yield() }  // the first sync is now waiting on iCloud
+  let requests = (0..<150).map { _ in sync.sync() }  // a ten-minute stall's worth of 2-second polls
+  release!.resume()
+  await first.value
+  for r in requests { await r.value }
+
+  check(cloud.fetches == 2, "the stalled sync and one follow-up: \(cloud.fetches) fetches")
+}
+
+@MainActor func anEditInTheSameSecondAndSizeIsStillSeen() async throws {
+  let cloud = MemoryCloud()
+  let (sync, file, _) = try fixture("Claude\n", cloud: cloud)
+  await sync.sync().value
+  _ = FileStamp(file)  // a stamp read before the edit, as the poll does
+  let before = modified(file)
+
+  try "marimo\n".write(to: file, atomically: true, encoding: .utf8)  // same size, a new file in place
+  setModified(file, before)
+
+  check(sync.look() == nil, "the change is seen")
+  guard let settled = sync.look() else { check(false, "the replaced file starts a sync"); return }
+  await settled.value
+  check(cloud.entries["term:marimo"]?.line == "marimo", "the replaced file synced: \(cloud.entries.keys.sorted())")
+}
+
 @MainActor func writeRefusesWhenTheFileChangedSinceItWasRead() throws {
   let (_, file, _) = try fixture("Claude\n", cloud: MemoryCloud())
 
@@ -292,26 +330,21 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
   cloud.onFetch = { count += 1 }
   let now = Date()
 
-  sync.look(now: now)  // nothing changed and a fetch is not due
+  check(sync.look(now: now) == nil, "nothing changed and a fetch is not due")
   try "Claude\nFluide\n".write(to: file, atomically: false, encoding: .utf8)
   setModified(file, now.addingTimeInterval(5))
-  sync.look(now: now)  // the change is seen, but may still be being written
-  await sync.sync().value  // waits for any sync the looks started
-  check(count == 1, "only the explicit sync fetched, not the unsettled change: \(count)")
-  check(cloud.entries["term:fluide"]?.line == "Fluide", "the explicit sync carried the change")
+  check(sync.look(now: now) == nil, "the change is seen, but may still be being written")
+  check(count == 0, "nothing fetched yet")
+
+  guard let settled = sync.look(now: now) else { check(false, "the settled change starts a sync"); return }
+  await settled.value
+  check(count == 1 && cloud.entries["term:fluide"]?.line == "Fluide", "the settled change synced: \(count)")
 
   count = 0
-  try "Claude\nFluide\nmarimo\n".write(to: file, atomically: false, encoding: .utf8)
-  setModified(file, now.addingTimeInterval(10))
-  sync.look(now: now)
-  sync.look(now: now)  // unchanged since the last look: settled
-  await sync.sync().value
-  check(count == 2, "the settled change synced, then the explicit sync: \(count)")
-
-  count = 0
-  sync.look(now: now.addingTimeInterval(DictionarySync.fetchInterval + 1))  // a fetch is due
-  await sync.sync().value
-  check(count == 2, "the due fetch ran: \(count)")
+  check(sync.look(now: now) == nil, "settled and synced: nothing more")
+  guard let due = sync.look(now: now.addingTimeInterval(DictionarySync.fetchInterval + 1)) else { check(false, "a due fetch starts a sync"); return }
+  await due.value
+  check(count == 1, "the due fetch ran: \(count)")
 }
 
 @main struct DictionarySyncTests {
@@ -326,6 +359,8 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
       ("a word deleted just after its download is deleted everywhere", aWordDeletedJustAfterItsDownloadIsDeletedEverywhere),
       ("turned off while the account is checked, nothing is fetched", turnedOffWhileTheAccountIsCheckedNothingIsFetched),
       ("a symlinked dictionary stays a link and its target syncs", aSymlinkedDictionaryStaysALinkAndItsTargetSyncs),
+      ("syncs requested during a slow sync join one follow-up", syncsRequestedDuringASlowSyncJoinOneFollowUp),
+      ("an edit in the same second and size is still seen", anEditInTheSameSecondAndSizeIsStillSeen),
       ("write refuses when the file changed", { try writeRefusesWhenTheFileChangedSinceItWasRead() }),
       ("a missing file gets the iPhone's entries", aMissingFileIsAnEmptyDictionaryAndGetsTheIPhoneEntries),
       ("a build without CloudKit never syncs", aBuildWithoutCloudKitNeverSyncs),

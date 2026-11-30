@@ -44,6 +44,8 @@ import Security
   private let device: String
   private let defaults: UserDefaults
   private var running: Task<Void, Never>?
+  /// The sync queued behind `running` that has not started yet.
+  private var waiting: Task<Void, Never>?
   private var observers: [NSObjectProtocol] = []
   private var timer: Timer?
   /// The file's date and size at the last look, and whether they had just changed then: a change syncs once the
@@ -124,25 +126,32 @@ import Security
     return sync()
   }
 
-  /// One look at the file: a change that has settled, or a fetch that is due, starts a sync.
-  func look(now: Date = Date()) {
+  /// One look at the file: a change that has settled, or a fetch that is due, starts a sync, which it returns.
+  @discardableResult func look(now: Date = Date()) -> Task<Void, Never>? {
     let stamp = FileStamp(file)
     if stamp != seen {
       seen = stamp
       changedAtLastLook = true
-      return
+      return nil
     }
-    if changedAtLastLook || now.timeIntervalSince(lastPass) >= Self.fetchInterval {
-      changedAtLastLook = false
-      sync()
-    }
+    guard changedAtLastLook || now.timeIntervalSince(lastPass) >= Self.fetchInterval else { return nil }
+    changedAtLastLook = false
+    return sync()
   }
 
   /// Fetches what iCloud holds, merges it with the file, writes the file and uploads the entries that changed.
-  /// Each sync waits for the one before, so two never interleave.
+  /// Each sync waits for the one before, so two never interleave, and at most one waits: a request made while one
+  /// is already waiting joins it, since that one reads the file and iCloud as they are when it starts. So a sync
+  /// slower than the poll (a stalled network) never piles up requests.
   @discardableResult func sync() -> Task<Void, Never> {
+    if let waiting { return waiting }
     let previous = running
-    let task = Task { await previous?.value; await run() }
+    let task = Task { [weak self] in
+      await previous?.value
+      self?.waiting = nil
+      await self?.run()
+    }
+    waiting = task
     running = task
     return task
   }
@@ -296,14 +305,19 @@ import Security
   }
 }
 
-/// A file's modification date and size, to notice a change without reading it.
+/// A file's modification date, size and inode, to notice a change without reading it. Read with stat(2) each time,
+/// through a symlink to its target: a URL caches its resource values, so an edit would go unseen
+/// (Voice2TextMenu.modified avoids the cache the same way).
 struct FileStamp: Equatable {
   let modified: Date?
-  let size: Int?
+  let size: Int64
+  let inode: UInt64
 
   init?(_ file: URL) {
-    guard let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else { return nil }
-    modified = values.contentModificationDate
-    size = values.fileSize
+    var info = stat()
+    guard stat(file.path, &info) == 0 else { return nil }
+    modified = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9)
+    size = Int64(info.st_size)
+    inode = UInt64(info.st_ino)
   }
 }
