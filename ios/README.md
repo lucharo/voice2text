@@ -131,8 +131,12 @@ Container `iCloud.es.luischav.v2t`, the user's private database, custom zone `Di
 and iPad app today; the Mac app and agents that edit the dictionary can read and write the same records. Fields
 in `encryptedValues` are encrypted on the device by CloudKit; the others, and record names, are not.
 
-`DictionaryEntry`, one per entry (a term, or a replacement by its heard side), named `entry-` and the SHA-256 of
-its key in hex:
+`DictionarySalt`, one record named `salt`: `salt`, 32 random bytes, encrypted. The first device to sync saves it
+(a conditional save, so a second device that raced it takes the saved one).
+
+`DictionaryEntry`, one per entry (a term, or a replacement by its heard side), named `entry-` and the
+HMAC-SHA256 of its key under the salt, in hex. A plain hash would let anyone who sees record names recover a
+short word by hashing a word list; readers find an entry by its decrypted `key`, not by its name:
 
 | Field | Type | Encrypted | Meaning |
 | --- | --- | --- | --- |
@@ -144,6 +148,13 @@ its key in hex:
 
 `LearnedWords`, one record named `learnedWords`: `words`, a list of strings, encrypted, each a word the keyboard
 learned, lowercased with straight apostrophes. Devices take the union.
+
+**Before a TestFlight build with sync goes out, deploy the schema.** A development-signed build creates these record
+types on its first save, but TestFlight and App Store builds use the production environment, which refuses types and
+fields it has not been given. Run a development build signed in to iCloud, add one dictionary entry and let the
+keyboard learn one word, so `DictionarySalt`, `DictionaryEntry` (all five fields) and `LearnedWords` exist; then in
+CloudKit Console, container `iCloud.es.luischav.v2t`, use Deploy Schema Changes to production. Until then a
+TestFlight build's sync fails and says so on the Dictionary screen.
 
 ### Keyboard debug log
 

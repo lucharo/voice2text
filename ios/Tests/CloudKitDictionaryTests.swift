@@ -1,4 +1,5 @@
 import CloudKit
+import CryptoKit
 import Foundation
 import Testing
 @testable import V2T
@@ -7,11 +8,12 @@ import Testing
 /// iCloud account is needed; whether CloudKit then encrypts them on the way up is Apple's part, untested here.
 struct CloudKitDictionaryTests {
   let time = Date(timeIntervalSince1970: 5)
+  let salt = Data(repeating: 7, count: 32)
 
   @Test func anEntryKeepsItsWordsInEncryptedFieldsOnly() {
     let entry = DictionaryMerge.Record(line: "ai => AI", time: time, source: .init(device: "iPhone17,1", app: "keyboard"))
 
-    let r = CloudKitDictionary.record(key: "replace:ai", entry)
+    let r = CloudKitDictionary.record(key: "replace:ai", entry, onto: nil, salt: salt)
 
     #expect([r.recordType, r.recordID.zoneID.zoneName] == ["DictionaryEntry", "Dictionary"])
     #expect(r.encryptedValues["key"] as? String == "replace:ai")
@@ -21,11 +23,43 @@ struct CloudKitDictionaryTests {
     #expect([r["sourceDevice"] as? String, r["sourceApp"] as? String] == ["iPhone17,1", "keyboard"])
   }
 
-  /// Record names are not encrypted, so they carry a hash of the key, never its words.
-  @Test func anEntrysRecordIsNamedByAHashOfItsKey() {
-    let r = CloudKitDictionary.record(key: "term:claude", .init(line: "Claude", time: time))
+  /// Record names are not encrypted, so they carry an HMAC of the key under the zone's salt: neither the words nor
+  /// a plain hash of them, which hashing a word list would reverse.
+  @Test func anEntrysRecordIsNamedByItsKeyUnderTheSalt() {
+    let r = CloudKitDictionary.record(key: "term:claude", .init(line: "Claude", time: time), onto: nil, salt: salt)
+    let other = CloudKitDictionary.record(key: "term:claude", .init(line: "Claude", time: time), onto: nil, salt: Data(repeating: 8, count: 32))
+    let hmac = HMAC<SHA256>.authenticationCode(for: Data("term:claude".utf8), using: SymmetricKey(data: salt))
 
-    #expect(r.recordID.recordName == "entry-c20ad8da570995715dbad3cc3e30951035bc5504a3bc04110b8c5a8735bf94fb")
+    // the unsalted SHA-256 of "term:claude", the name before the salt
+    #expect(r.recordID.recordName != "entry-c20ad8da570995715dbad3cc3e30951035bc5504a3bc04110b8c5a8735bf94fb")
+    #expect(r.recordID.recordName == "entry-" + hmac.map { String(format: "%02x", $0) }.joined())
+    #expect(r.recordID.recordName != other.recordID.recordName)
+  }
+
+  /// The first device to sync saves a random salt, only in an encrypted field.
+  @MainActor @Test func theFirstSyncSavesARandomSalt() async throws {
+    var sent: [CKRecord] = []
+
+    let made = try await CloudKitDictionary.ensureSalt(while: { true }) { batch in
+      sent += batch
+      return Dictionary(uniqueKeysWithValues: batch.map { ($0.recordID, .success($0)) })
+    }
+
+    #expect(made.count == 32)
+    #expect(sent.map(\.recordID.recordName) == ["salt"])
+    #expect(sent.first?.encryptedValues["salt"] as? Data == made)
+    #expect(sent.first?["salt"] == nil)
+  }
+
+  /// Another device saved its salt first: that one is used, so both name every entry the same way.
+  @MainActor @Test func aSaltAnotherDeviceSavedFirstIsTheOneUsed() async throws {
+    let server = CloudKitDictionary.record(salt: salt)
+
+    let used = try await CloudKitDictionary.ensureSalt(while: { true }) { batch in
+      [batch[0].recordID: .failure(CKError(.serverRecordChanged, userInfo: [CKRecordChangedErrorServerRecordKey: server]))]
+    }
+
+    #expect(used == salt)
   }
 
   @Test(arguments: [
@@ -34,7 +68,7 @@ struct CloudKitDictionaryTests {
     DictionaryMerge.Record(line: "Claude", time: .distantPast, source: nil),
   ])
   func anEntryReadsBackAsItWasWritten(entry: DictionaryMerge.Record) throws {
-    let r = CloudKitDictionary.record(key: "term:claude", entry)
+    let r = CloudKitDictionary.record(key: "term:claude", entry, onto: nil, salt: salt)
 
     let back = try #require(CloudKitDictionary.entry(from: r))
 
@@ -63,8 +97,8 @@ struct CloudKitDictionaryTests {
 
   /// A conditional save that met a newer server record: the server's wins when it is later, and nothing is saved.
   @Test func aConflictWithALaterServerEntryKeepsTheServers() {
-    let mine = CloudKitDictionary.record(key: "replace:ai", .init(line: "ai => A.I.", time: Date(timeIntervalSince1970: 10)))
-    let server = CloudKitDictionary.record(key: "replace:ai", .init(line: "ai => Ai", time: Date(timeIntervalSince1970: 20)))
+    let mine = CloudKitDictionary.record(key: "replace:ai", .init(line: "ai => A.I.", time: Date(timeIntervalSince1970: 10)), onto: nil, salt: salt)
+    let server = CloudKitDictionary.record(key: "replace:ai", .init(line: "ai => Ai", time: Date(timeIntervalSince1970: 20)), onto: nil, salt: salt)
 
     #expect(CloudKitDictionary.resolve(mine, against: server) == nil)
   }
@@ -72,8 +106,8 @@ struct CloudKitDictionaryTests {
   /// Mine is later: its fields go onto the server's record (whose change tag the next save must carry).
   @Test func aConflictWithAnEarlierServerEntryPutsMineOnTheServersRecord() throws {
     let entry = DictionaryMerge.Record(line: nil, time: Date(timeIntervalSince1970: 30), source: .init(device: "iPhone17,1", app: "app"))
-    let mine = CloudKitDictionary.record(key: "replace:ai", entry)
-    let server = CloudKitDictionary.record(key: "replace:ai", .init(line: "ai => Ai", time: Date(timeIntervalSince1970: 20)))
+    let mine = CloudKitDictionary.record(key: "replace:ai", entry, onto: nil, salt: salt)
+    let server = CloudKitDictionary.record(key: "replace:ai", .init(line: "ai => Ai", time: Date(timeIntervalSince1970: 20)), onto: nil, salt: salt)
 
     let resolved = try #require(CloudKitDictionary.resolve(mine, against: server))
 
@@ -97,7 +131,7 @@ struct CloudKitDictionaryTests {
   }
 
   func entries(_ n: Int) -> [CKRecord] {
-    (0..<n).map { CloudKitDictionary.record(key: "term:w\($0)", .init(line: "w\($0)", time: Date(timeIntervalSince1970: 5))) }
+    (0..<n).map { CloudKitDictionary.record(key: "term:w\($0)", .init(line: "w\($0)", time: Date(timeIntervalSince1970: 5)), onto: nil, salt: salt) }
   }
 
   func savedAll(_ batch: [CKRecord]) -> CloudKitDictionary.SaveResults {
@@ -126,6 +160,37 @@ struct CloudKitDictionaryTests {
     }
 
     #expect(sent == [400])
+  }
+
+  /// An entry another device changed since the fetch, and mine is later: mine is saved again on the server's record.
+  @MainActor @Test func aConflictWhereMineIsLaterIsSavedAgainOnTheServersRecord() async throws {
+    let mine = CloudKitDictionary.record(key: "replace:ai", .init(line: "ai => A.I.", time: Date(timeIntervalSince1970: 30)), onto: nil, salt: salt)
+    let server = CloudKitDictionary.record(key: "replace:ai", .init(line: "ai => Ai", time: Date(timeIntervalSince1970: 20)), onto: nil, salt: salt)
+    var sent: [[CKRecord]] = []
+
+    let conflicted = try await CloudKitDictionary.upload([mine], while: { true }, prepare: {}, modify: { batch in
+      sent.append(batch)
+      if sent.count == 1 { return [mine.recordID: .failure(CKError(.serverRecordChanged, userInfo: [CKRecordChangedErrorServerRecordKey: server]))] }
+      return self.savedAll(batch)
+    }, saved: { _, _ in })
+
+    #expect(conflicted)
+    #expect(sent.count == 2)
+    #expect(sent[1].first === server)
+    #expect(CloudKitDictionary.entry(from: sent[1][0])?.record.line == "ai => A.I.")
+  }
+
+  /// An operation over CloudKit's limit is split in half and each half sent once.
+  @MainActor @Test func anOperationOverTheLimitIsSplitInHalf() async throws {
+    var sent: [Int] = []
+
+    _ = try await CloudKitDictionary.upload(entries(4), while: { true }, prepare: {}, modify: { batch in
+      sent.append(batch.count)
+      if batch.count == 4 { throw CKError(.limitExceeded) }
+      return self.savedAll(batch)
+    }, saved: { _, _ in })
+
+    #expect(sent == [4, 2, 2])
   }
 
   @Test func learnedWordsAreOneEncryptedListThatReadsBack() {

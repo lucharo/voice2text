@@ -28,7 +28,9 @@ struct CloudContents: Equatable, Sendable {
 ///   values on-device before saving them to iCloud, and decrypts the values only after fetching them from the
 ///   server. When you enable Advanced Data Protection, the encryption keys are available exclusively to the
 ///   record's owner". Record names and the fields outside `encryptedValues` are not encrypted, so a record's name
-///   is a hash of its key and its words are only ever in encrypted fields.
+///   is an HMAC of its key under a random salt kept in an encrypted field of its own record (a plain hash of a
+///   short dictionary word could be reversed by hashing a word list), and its words are only ever in encrypted
+///   fields.
 /// - https://developer.apple.com/documentation/cloudkit/ckrecord: "the data that a record stores must not exceed
 ///   1 MB." (`recordLimit`)
 /// - https://developer.apple.com/documentation/cloudkit/ckerror/code/limitexceeded: "400 items (records or
@@ -50,6 +52,7 @@ final class CloudKitDictionary: DictionaryCloud {
   nonisolated static let zoneID = CKRecordZone.ID(zoneName: "Dictionary")
   nonisolated static let entryType = "DictionaryEntry", learnedType = "LearnedWords"
   nonisolated static let learnedName = "learnedWords"
+  nonisolated static let saltType = "DictionarySalt", saltName = "salt"
   nonisolated static let recordLimit = 1_000_000
   nonisolated static let operationLimit = 400
 
@@ -57,6 +60,10 @@ final class CloudKitDictionary: DictionaryCloud {
   private var database: CKDatabase { container.privateCloudDatabase }
   /// The records as last fetched or saved, with the server's change tags the conditional saves compare.
   private var known: [CKRecord.ID: CKRecord] = [:]
+  /// The entry records as last fetched or saved, by key: an entry is found by its decrypted key, not by its name.
+  private var knownEntries: [String: CKRecord] = [:]
+  /// The zone's salt for record names, once fetched or made.
+  private var salt: Data?
 
   /// How long the account check may take before the sync counts the account as not there yet: CloudKit's request
   /// timeout is URLSession's `timeoutIntervalForRequest`
@@ -89,6 +96,8 @@ final class CloudKitDictionary: DictionaryCloud {
   func fetch() async throws -> CloudContents {
     var contents = CloudContents()
     known = [:]
+    knownEntries = [:]
+    salt = nil
     var token: CKServerChangeToken?
     var more = true
     while more {
@@ -104,8 +113,11 @@ final class CloudKitDictionary: DictionaryCloud {
         known[record.recordID] = record
         if record.recordType == Self.learnedType {
           contents.learned = Self.learned(from: record)
+        } else if record.recordType == Self.saltType {
+          salt = Self.salt(from: record)
         } else if let (key, entry) = Self.entry(from: record) {
           contents.entries[key] = entry
+          knownEntries[key] = record
         }
       }
       token = changes.changeToken
@@ -115,15 +127,45 @@ final class CloudKitDictionary: DictionaryCloud {
   }
 
   func save(entries: DictionaryMerge.Records, learned: Set<String>?, while proceed: @escaping () -> Bool) async throws -> Bool {
-    var records = entries.map { Self.record(key: $0.key, $0.value, onto: known[Self.recordID(key: $0.key)]) }
-    if let learned { records.append(Self.record(learned: learned, onto: known[Self.learnedID])) }
-    guard !records.isEmpty else { return false }
+    guard !entries.isEmpty || learned != nil else { return false }
     let database = database
+    guard proceed() else { throw CancellationError() }
+    _ = try await database.modifyRecordZones(saving: [CKRecordZone(zoneID: Self.zoneID)], deleting: [])
+    // the salt before any entry is named: a new entry's name depends on it
+    let salt: Data
+    if let known = self.salt {
+      salt = known
+    } else {
+      salt = try await Self.ensureSalt(while: proceed) {
+        try await database.modifyRecords(saving: $0, deleting: [], savePolicy: .ifServerRecordUnchanged, atomically: false).saveResults
+      }
+      self.salt = salt
+    }
+    var records = entries.map { Self.record(key: $0.key, $0.value, onto: knownEntries[$0.key], salt: salt) }
+    if let learned { records.append(Self.record(learned: learned, onto: known[Self.learnedID])) }
     return try await Self.upload(
-      records, while: proceed,
-      prepare: { _ = try await database.modifyRecordZones(saving: [CKRecordZone(zoneID: Self.zoneID)], deleting: []) },
+      records, while: proceed, prepare: {},
       modify: { try await database.modifyRecords(saving: $0, deleting: [], savePolicy: .ifServerRecordUnchanged, atomically: false).saveResults },
-      saved: { [weak self] id, record in self?.known[id] = record })
+      saved: { [weak self] id, record in
+        self?.known[id] = record
+        if let (key, _) = Self.entry(from: record) { self?.knownEntries[key] = record }
+      })
+  }
+
+  /// Makes the zone's salt: 32 random bytes in an encrypted field of the `salt` record, saved only if no device has
+  /// saved one yet. When another device got there first, its salt is the one used, so every device names an entry
+  /// the same way.
+  static func ensureSalt(while proceed: () -> Bool, modify: ([CKRecord]) async throws -> SaveResults) async throws -> Data {
+    guard proceed() else { throw CancellationError() }
+    let mine = record(salt: Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }))
+    switch try await modify([mine])[mine.recordID] {
+    case .success(let saved)?: if let s = salt(from: saved) { return s }
+    case .failure(let e as CKError)? where e.code == .serverRecordChanged:
+      if let server = e.serverRecord, let s = salt(from: server) { return s }
+    case .failure(let e)?: throw e
+    case nil: break
+    }
+    throw CKError(.internalError)
   }
 
   typealias SaveResults = [CKRecord.ID: Result<CKRecord, Error>]
@@ -178,24 +220,28 @@ final class CloudKitDictionary: DictionaryCloud {
       return all == learned(from: server) ? nil : record(learned: all, onto: server)
     }
     guard let (key, ours) = entry(from: mine) else { return nil }
-    guard let (_, theirs) = entry(from: server) else { return record(key: key, ours, onto: server) }
+    guard let (_, theirs) = entry(from: server) else { return record(key: key, ours, onto: server, salt: nil) }
     let winner = DictionaryMerge.merge([key: ours], [key: theirs])[key]!
-    return winner == theirs ? nil : record(key: key, winner, onto: server)
+    return winner == theirs ? nil : record(key: key, winner, onto: server, salt: nil)
   }
 
   // MARK: Records
 
-  /// The record's name: a hash, since record names are not encrypted and a key holds the entry's words.
-  nonisolated static func recordName(key: String) -> String {
-    "entry-" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+  /// The record's name: an HMAC of the key under the zone's salt, since record names are not encrypted and a key
+  /// holds the entry's words. Without the salt, knowing a word is not enough to find or name its record.
+  nonisolated static func recordName(key: String, salt: Data) -> String {
+    "entry-" + HMAC<SHA256>.authenticationCode(for: Data(key.utf8), using: SymmetricKey(data: salt)).map { String(format: "%02x", $0) }.joined()
   }
 
-  nonisolated static func recordID(key: String) -> CKRecord.ID { CKRecord.ID(recordName: recordName(key: key), zoneID: zoneID) }
+  nonisolated static func recordID(key: String, salt: Data) -> CKRecord.ID { CKRecord.ID(recordName: recordName(key: key, salt: salt), zoneID: zoneID) }
   nonisolated static let learnedID = CKRecord.ID(recordName: learnedName, zoneID: zoneID)
+  nonisolated static let saltID = CKRecord.ID(recordName: saltName, zoneID: zoneID)
 
-  /// The entry's fields, written onto `base` (a fetched record, keeping its change tag) or a new record.
-  nonisolated static func record(key: String, _ entry: DictionaryMerge.Record, onto base: CKRecord? = nil) -> CKRecord {
-    let r = base ?? CKRecord(recordType: entryType, recordID: recordID(key: key))
+  /// The entry's fields, written onto `base` (a fetched record, keeping its change tag) or a new record named under
+  /// `salt`.
+  nonisolated static func record(key: String, _ entry: DictionaryMerge.Record, onto base: CKRecord?, salt: Data?) -> CKRecord {
+    precondition(base != nil || salt != nil, "a new entry record needs the salt to be named")
+    let r = base ?? CKRecord(recordType: entryType, recordID: recordID(key: key, salt: salt!))
     r.encryptedValues["key"] = key
     r.encryptedValues["line"] = entry.line
     r["time"] = entry.time
@@ -220,6 +266,16 @@ final class CloudKitDictionary: DictionaryCloud {
 
   nonisolated static func learned(from r: CKRecord) -> Set<String> {
     Set(r.encryptedValues["words"] as? [String] ?? [])
+  }
+
+  nonisolated static func record(salt: Data) -> CKRecord {
+    let r = CKRecord(recordType: saltType, recordID: saltID)
+    r.encryptedValues["salt"] = salt
+    return r
+  }
+
+  nonisolated static func salt(from r: CKRecord) -> Data? {
+    (r.encryptedValues["salt"] as? Data).flatMap { $0.count == 32 ? $0 : nil }
   }
 
   /// The bytes of a record's own text, which is what counts against `recordLimit` here; Apple does not say how it
