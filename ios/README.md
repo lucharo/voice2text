@@ -56,7 +56,7 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 | Speech engine | `Packages/V2TSpeech` (`V2TSpeech`) | The model each device gets, its files on the device, downloading and loading it, and 16 kHz mono samples to text (FluidAudio on the Neural Engine, pinned in its `Package.swift`). No UIKit; other apps use it too (below). |
 | Cleanup guard | `Packages/V2TKeyboardCore` (`V2TCleanup`) | The Mac app's cleanup prompt and `keep_spoken_words` guard, ported to Swift and checked against the Python output (`tools/cleanup_golden.py`). |
 | Keyboard | `Keyboard/` | The keyboard extension: keys drawn with Core Animation, touch handling, previews, long-press accents, swipe trail, held delete, space-bar cursor, the suggestion bar and the mic. |
-| App | `App/` | About v2t (opens by itself on the first launch, then from its row), setup, the model download (only when you tap Download), the microphone session, transcription (through `V2TSpeech`), cleanup, dictionary, history. |
+| App | `App/` | About v2t (opens by itself on the first launch, then from its row), setup, the model download (only when you tap Download), the microphone session, transcription (through `V2TSpeech`), cleanup, dictionary and its iCloud sync, history. |
 | Shared | `Shared/` | Settings and the dictionary in the App Group, and the keyboard-to-app dictation channel. |
 
 ### Dictation from the keyboard
@@ -105,6 +105,58 @@ iOS gives keyboards no microphone, so the app records:
   shares every dictation as `v2t-history-<stamp>.jsonl`: one JSON object per line, oldest first, in History's own
   format (`date`, `text`, `heard` when it differs, `language`, `timings`), written to a temporary file for the
   share sheet only, replacing the last export.
+- The dictionary's entries and the keyboard's learned words sync between the user's iPhones and iPads through
+  the user's private CloudKit database, with the words in encrypted fields (`App/ICloudSync.swift`,
+  `App/DictionaryCloud.swift`), unless **Sync with iCloud** on the Dictionary screen is off. Only the user can
+  read that database, and it counts toward their iCloud storage. Only the app syncs, at launch, on return to the
+  foreground, when the iCloud account changes and after an edit in the app; there is no push from iCloud, which
+  would need a background mode the app lacks. The keyboard never talks to iCloud, and a word it keeps while the
+  app is closed goes up at the next sync. Each entry is last writer wins by when it was changed, not when its
+  device synced, with deletions kept so a device that still has an entry cannot bring it back; a device's first
+  sync counts the entries it already had as older than any change in iCloud. Saves are conditional on the
+  server's record being the one fetched, and a conflict is merged the same way and saved again. Learned words
+  are a union, since none can be removed, updated under a file coordinator the keyboard shares. Comment lines
+  stay on the device. The per-entry sync state is `dictionary.sync.json` beside `dictionary.txt` in the App
+  Group, and `dictionary.changes.json` notes when each entry was added, edited or deleted since the last sync,
+  by the keyboard or the app, and the line it left; both are written in the dictionary's file transaction. Only
+  a note whose line is the one on disk counts (a failed write never dates the old line), and a difference
+  between the file and the sync state with no such note never counts as a change made on this device. A save
+  that meets a newer server record is followed by one more fetch and merge. Apple limits a record to 1 MB: an
+  entry or the learned words past that stop the sync, nothing is written, and the screen says why. History, the
+  speech model and audio are never synced.
+
+### iCloud records
+
+Container `iCloud.es.luischav.v2t`, the user's private database, custom zone `Dictionary`. Written by the iPhone
+and iPad app today; the Mac app and agents that edit the dictionary can read and write the same records. Fields
+in `encryptedValues` are encrypted on the device by CloudKit; the others, and record names, are not.
+
+`DictionarySalt`, one record named `salt`: `salt`, 32 random bytes, encrypted. The first device to sync saves it
+(a conditional save, so a second device that raced it takes the saved one).
+
+`DictionaryEntry`, one per entry (a term, or a replacement by its heard side), named `entry-` and the
+HMAC-SHA256 of its key under the salt, in hex. A plain hash would let anyone who sees record names recover a
+short word by hashing a word list; readers find an entry by its decrypted `key`, not by its name:
+
+| Field | Type | Encrypted | Meaning |
+| --- | --- | --- | --- |
+| `key` | String | yes | `term:` and the term, or `replace:` and the heard side, lowercased: lines with one key are one entry |
+| `line` | String | yes | The line as written in `dictionary.txt` (`Term` or `heard => written`); absent once deleted |
+| `time` | Date | no | When the entry last changed, by the changing device's clock; the later record wins. `distantPast` for an entry a device had before its first sync |
+| `sourceDevice` | String | no | Hardware model of the device that made the change (`iPhone17,1`); absent when unknown |
+| `sourceApp` | String | no | `keyboard` or `app`: which of them made the change; absent when unknown |
+
+`LearnedWords`, one record named `learnedWords`: `words`, a list of strings, encrypted, each a word the keyboard
+learned, lowercased with straight apostrophes. Devices take the union.
+
+**Before a TestFlight build with sync goes out, deploy the schema.** A development-signed build creates these record
+types on its first save, but TestFlight and App Store builds use the production environment, which refuses types and
+fields it has not been given. Run a development build signed in to iCloud and wait for the Dictionary screen's synced
+line; then add one dictionary entry (after the first sync, so it carries its source fields) and let the keyboard learn
+one word. In CloudKit Console, container `iCloud.es.luischav.v2t`, check that `DictionaryEntry` lists `key`, `line`,
+`time`, `sourceDevice` and `sourceApp`, and that `DictionarySalt` and `LearnedWords` exist, then use Deploy Schema
+Changes to production. Until then a
+TestFlight build's sync fails and says so on the Dictionary screen.
 
 ### Keyboard debug log
 
