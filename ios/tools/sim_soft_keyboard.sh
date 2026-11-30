@@ -19,5 +19,8 @@ mkdir -p "$(dirname "$prefs")"
 plutil -replace HardwareKeyboardLastSeen -bool NO "$prefs"
 plutil -replace AutomaticMinimizationEnabled -bool NO "$prefs"
 plutil -remove KeyboardHardwareKeyboardsSeen "$prefs" 2> /dev/null || true
-if [ "$booted" = 1 ]; then xcrun simctl boot "$udid" && xcrun simctl bootstatus "$udid" > /dev/null; fi
+if [ "$booted" = 1 ]; then
+  xcrun simctl boot "$udid" || { echo "cleared, but $udid did not boot again" >&2; exit 1; }
+  xcrun simctl bootstatus "$udid" > /dev/null
+fi
 plutil -p "$prefs" | grep -E 'HardwareKeyboardLastSeen|AutomaticMinimizationEnabled'
