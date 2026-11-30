@@ -38,7 +38,7 @@ public final class SwipeDecoder: @unchecked Sendable {
   private let centers: [Character: CGPoint]
   private let radius: Double
   /// Lexicon entries bucketed by (first folded letter, last folded letter): 26 x 26 buckets.
-  private var buckets: [[Int32]]
+  private(set) var buckets: [[Int32]]
   /// Key centres by folded letter (a-z), for the cheap checks made before a word is read.
   private let keyCentres: [CGPoint?]
   /// For each folded letter, how far a letter that folds to it but has a key of its own (ñ for n on the Spanish
@@ -84,9 +84,8 @@ public final class SwipeDecoder: @unchecked Sendable {
   /// makes likelier (the words that often follow the previous one).
   public func decode(_ trace: [CGPoint], limit: Int = 5, bonus: [Int: Double] = [:]) -> [Candidate] {
     guard trace.count >= 2 else { return [] }
-    let user = Self.resample(trace, Self.samples)
-    let userNorm = Self.normalise(user)
-    let userLength = Self.length(trace)
+    let q = Query(trace)
+    let userLength = q.length
     let starts = nearestLetters(to: trace[0], 2), ends = nearestLetters(to: trace[trace.count - 1], 2)
     var best: [Candidate] = []
     let keep = limit * 2  // room for case variants ("us", "US") collapsed below
@@ -106,18 +105,7 @@ public final class SwipeDecoder: @unchecked Sendable {
             let bound = -0.5 * (pow(d0 / (endpointStd * radius), 2) + pow(d1 / (endpointStd * radius), 2)) + lFreq + (bonus[i] ?? 0)
             if bound <= best[best.count - 1].score { continue }
           }
-          let word = lexicon.word(i)
-          guard let ideal = idealPoints(word), abs(Self.length(ideal) - userLength) < Self.lengthThreshold * radius else { continue }
-          let resampled = Self.resample(ideal, Self.samples)
-          let shape = Self.shapeDistance(Self.normalise(resampled), userNorm)
-          let location = Self.locationDistance(resampled, user)
-          // log Gaussian likelihoods (the shared constants drop out of the ranking)
-          let lShape = -0.5 * pow(shape / Self.shapeStd, 2)
-          let lLoc = -0.5 * pow(location / (locationStd * radius), 2)
-          let dStart = Double(hypot(ideal[0].x - trace[0].x, ideal[0].y - trace[0].y))
-          let dEnd = Double(hypot(ideal[ideal.count - 1].x - trace[trace.count - 1].x, ideal[ideal.count - 1].y - trace[trace.count - 1].y))
-          let lEnds = -0.5 * (pow(dStart / (endpointStd * radius), 2) + pow(dEnd / (endpointStd * radius), 2))
-          let score = lShape + lLoc + lEnds + lFreq - casePenalty(word) + (bonus[i] ?? 0)
+          guard let (word, score) = score(i, q, bonus: bonus) else { continue }
           if best.count < keep || score > best[best.count - 1].score {
             let at = best.firstIndex { $0.score < score } ?? best.count
             best.insert(Candidate(word: word, score: score), at: at)
@@ -128,6 +116,35 @@ public final class SwipeDecoder: @unchecked Sendable {
     }
     var seen = Set<String>()
     return Array(best.filter { seen.insert($0.word.lowercased()).inserted }.prefix(limit))
+  }
+
+  /// A trace as `score` compares it: resampled, normalised and its length.
+  struct Query {
+    let trace: [CGPoint], user: [CGPoint], userNorm: [CGPoint], length: Double
+    init(_ trace: [CGPoint]) {
+      self.trace = trace
+      user = SwipeDecoder.resample(trace, SwipeDecoder.samples)
+      userNorm = SwipeDecoder.normalise(user)
+      length = SwipeDecoder.length(trace)
+    }
+  }
+
+  /// Entry `i`'s word and score for the trace in `q`; nil when its ideal trace's length is too far off.
+  func score(_ i: Int, _ q: Query, bonus: [Int: Double]) -> (word: String, score: Double)? {
+    let trace = q.trace
+    let word = lexicon.word(i)
+    guard let ideal = idealPoints(word), abs(Self.length(ideal) - q.length) < Self.lengthThreshold * radius else { return nil }
+    let resampled = Self.resample(ideal, Self.samples)
+    let shape = Self.shapeDistance(Self.normalise(resampled), q.userNorm)
+    let location = Self.locationDistance(resampled, q.user)
+    // log Gaussian likelihoods (the shared constants drop out of the ranking)
+    let lShape = -0.5 * pow(shape / Self.shapeStd, 2)
+    let lLoc = -0.5 * pow(location / (locationStd * radius), 2)
+    let dStart = Double(hypot(ideal[0].x - trace[0].x, ideal[0].y - trace[0].y))
+    let dEnd = Double(hypot(ideal[ideal.count - 1].x - trace[trace.count - 1].x, ideal[ideal.count - 1].y - trace[trace.count - 1].y))
+    let lEnds = -0.5 * (pow(dStart / (endpointStd * radius), 2) + pow(dEnd / (endpointStd * radius), 2))
+    let lFreq = frequencyWeight * (Double(lexicon.frequency(i)) / 255 - 1)
+    return (word, lShape + lLoc + lEnds + lFreq - casePenalty(word) + (bonus[i] ?? 0))
   }
 
   /// The trace through entry `i`'s folded letters' keys, repeats collapsed: its length, how far a trace through the
