@@ -13,16 +13,22 @@ enum KeyboardLogStore {
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Settings.group)?.appending(path: "KeyboardLog")
   }
 
-  /// Where `copyForFetch` puts a copy of the log: the app's own Documents, which devicectl can read.
+  /// Where `copyForFetch` puts a copy of the log: the app's own Documents, which devicectl can read. It holds typed
+  /// text, so it lasts only for the fetch: any launch without the fetch's token, and Clear log, delete it.
   static var fetchDirectory: URL { URL.documentsDirectory.appending(path: "KeyboardLog") }
 
-  /// Replaces `fetchDirectory`'s copy with the log's files in `dir` as they are now.
-  static func copyForFetch(from dir: URL) {
+  /// Replaces `fetchDirectory`'s copy with the log's files in `dir` as they are now, then writes `token` to its
+  /// `copied` file last, so the fetch knows the copy is this launch's and complete.
+  static func copyForFetch(from dir: URL, token: String) {
     let fm = FileManager.default
     try? fm.removeItem(at: fetchDirectory)
     try? fm.createDirectory(at: fetchDirectory, withIntermediateDirectories: true)
     for f in KeyboardDebugLog.files(in: dir) { try? fm.copyItem(at: f, to: fetchDirectory.appending(path: f.lastPathComponent)) }
+    try? Data(token.utf8).write(to: fetchDirectory.appending(path: "copied"))
   }
+
+  /// Deletes the fetch's copy, if any.
+  static func removeFetchCopy() { try? FileManager.default.removeItem(at: fetchDirectory) }
 
   /// The keyboard's own container: used when it cannot write to the App Group. The app cannot export from it.
   static var localDirectory: URL { URL.cachesDirectory.appending(path: "KeyboardLog") }

@@ -184,6 +184,7 @@ struct TypingExerciseView: View {
       logNote = "The keyboard debug log is on until \(until.formatted(date: .abbreviated, time: .shortened)) and records this exercise."
     } else {
       Settings.shared.keyboardDebugLogUntil = Date().addingTimeInterval(KeyboardLogStore.lifetime)
+      Settings.shared.keyboardDebugLogByExercise = true
       logNote = "The keyboard debug log is now on for 24 hours, to record this exercise."
     }
   }

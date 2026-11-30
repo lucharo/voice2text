@@ -164,7 +164,7 @@ An opt-in log of everything the keyboard does while you type, to find where it g
 default; the home page's Debugging section turns it on for 24 hours, and a red dot in the suggestion bar shows
 while it records. It is written by `KeyboardDebugLog` (V2TKeyboardCore) as JSON lines to `KeyboardLog/keyboard.jsonl`
 in the App Group, moving to `keyboard.1.jsonl` past 4 MB, so it never holds more than 8 MB. The app's Export
-shares both files joined; Clear log deletes them.
+shares both files joined; Clear log deletes them, and the copy a phone fetch leaves in the app's Documents.
 
 Debugging shows in TestFlight builds, debug builds and the Simulator, and is hidden in App Store builds
 (`App/DebuggingVisibility+StoreKit.swift`). The App Store build is the TestFlight binary promoted, so only where
@@ -227,7 +227,8 @@ the keyboard's, and Clear log deletes them too.
 - **Fetch.** `ios/tools/fetch_kb_log.sh` copies the log off a connected iPhone or a Simulator (`--sim <udid>`) into
   `~/.v2t/eval/kb-logs/<device>-<time>/`. On an iPhone (iOS 26.5, 29 Nov 2026) devicectl refuses the App Group
   ("outside the directories the container access policy allows"), so the script launches v2t with
-  `V2T_COPY_KEYBOARD_LOG=1`, which copies the log into the app's own Documents, and copies that off. Then
+  `V2T_COPY_KEYBOARD_LOG=<token>`, which copies the log into the app's own Documents, copies that off once it
+  carries the token, and launches v2t again, which deletes the copy (it holds typed text). Then
   `uv run ios/tools/kb_log_report.py <that folder>` reports autocorrections kept and taken back, words deleted and
   retyped, swipes kept, bar taps by slot, taps read as swipes (#140), keys per second, how long after a touch the
   keyboard acted on it (near a screen edge against elsewhere) and how long the bar took after a key, and from

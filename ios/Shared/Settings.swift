@@ -118,6 +118,13 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "iCloudSync") }
   }
 
+  /// The typing exercise turned the debug log on (it was off); the app's switch clears it. A timing run turns the
+  /// log off afterwards only then, so a log the owner turned on stays on.
+  var keyboardDebugLogByExercise: Bool {
+    get { defaults.bool(forKey: "keyboardDebugLogByExercise") }
+    set { defaults.set(newValue, forKey: "keyboardDebugLogByExercise") }
+  }
+
   /// The install (`DebuggingVisibility.install(of:)`) the app last found may use Debugging; nil when none may. The
   /// keyboard logs only for that install outside debug and Simulator builds.
   var debuggingInstall: String? {

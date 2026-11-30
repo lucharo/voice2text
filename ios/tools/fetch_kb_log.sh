@@ -7,8 +7,10 @@
 #
 # Then: uv run ios/tools/kb_log_report.py ~/.v2t/eval/kb-logs/<folder>
 # The log lives in the App Group container (group.es.luischav.v2t) under KeyboardLog/: keyboard.jsonl and, once
-# that passed 4 MB, keyboard.1.jsonl with the older events. devicectl reads the App Group of the installed build,
-# TestFlight builds included (checked on build 3, 8 Nov 2026).
+# that passed 4 MB, keyboard.1.jsonl with the older events. devicectl read the App Group of a TestFlight build on
+# 8 Nov 2026; on iOS 26.5 (29 Nov 2026) it refuses it on a phone, and the script falls back to a copy the app makes
+# in its own Documents, which needs a build with that hook and development signing (devicectl reads the app's own
+# container only then).
 set -euo pipefail
 group=group.es.luischav.v2t
 stamp=$(date +%Y%m%d-%H%M%S)
@@ -36,11 +38,22 @@ else
   # Documents when launched with V2T_COPY_KEYBOARD_LOG (a build with that hook), then the copy comes off
   if ! xcrun devicectl device copy from --device "$device" --domain-type appGroupDataContainer \
     --domain-identifier "$group" --source KeyboardLog --destination "$dest" --quiet 2> /dev/null; then
+    # the app writes this token to the copy's `copied` file last: a copy without it is an old one, or unfinished
+    token="fetch-$stamp-$$"
     xcrun devicectl device process launch --device "$device" --terminate-existing \
-      --environment-variables '{"V2T_COPY_KEYBOARD_LOG": "1"}' es.luischav.v2t > /dev/null
-    sleep 3
-    xcrun devicectl device copy from --device "$device" --domain-type appDataContainer \
-      --domain-identifier es.luischav.v2t --source Documents/KeyboardLog --destination "$dest" --quiet
+      --environment-variables "{\"V2T_COPY_KEYBOARD_LOG\": \"$token\"}" es.luischav.v2t > /dev/null
+    for try in 1 2 3 4 5; do
+      sleep 3
+      rm -f "$dest"/*
+      xcrun devicectl device copy from --device "$device" --domain-type appDataContainer \
+        --domain-identifier es.luischav.v2t --source Documents/KeyboardLog --destination "$dest" --quiet 2> /dev/null || true
+      [ "$(cat "$dest/copied" 2> /dev/null)" = "$token" ] && break
+    done
+    # the copy holds typed text: a plain launch deletes it from the phone
+    xcrun devicectl device process launch --device "$device" --terminate-existing es.luischav.v2t > /dev/null 2>&1 || true
+    [ "$(cat "$dest/copied" 2> /dev/null)" = "$token" ] \
+      || { echo "the app made no copy of the log (a build without V2T_COPY_KEYBOARD_LOG?)" >&2; exit 1; }
+    rm -f "$dest/copied"
   fi
 fi
 echo "$dest"
