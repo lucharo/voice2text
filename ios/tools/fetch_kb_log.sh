@@ -6,6 +6,9 @@
 #   ios/tools/fetch_kb_log.sh --sim <udid>    # a Simulator (booted or not)
 #
 # Then: uv run ios/tools/kb_log_report.py ~/.v2t/eval/kb-logs/<folder>
+# Where devicectl refuses the App Group (an iPhone on iOS 26.5) the fetch has to relaunch v2t, which would end a
+# dictation still recording or transcribing. It does so only with V2T_FETCH_RELAUNCH=1 (phone_kb_timing.sh sets it,
+# since its run owns the app); without it the script stops and says so.
 # The log lives in the App Group container (group.es.luischav.v2t) under KeyboardLog/: keyboard.jsonl and, once
 # that passed 4 MB, keyboard.1.jsonl with the older events. devicectl read the App Group of a TestFlight build on
 # 8 Nov 2026; on iOS 26.5 (29 Nov 2026) it refuses it on a phone, and the script falls back to a copy the app makes
@@ -38,6 +41,9 @@ else
   # Documents when launched with V2T_COPY_KEYBOARD_LOG (a build with that hook), then the copy comes off
   if ! xcrun devicectl device copy from --device "$device" --domain-type appGroupDataContainer \
     --domain-identifier "$group" --source KeyboardLog --destination "$dest" --quiet 2> /dev/null; then
+    [ "${V2T_FETCH_RELAUNCH:-}" = 1 ] || { rmdir "$dest" 2> /dev/null
+      echo "devicectl cannot read the App Group on this phone: the fetch must relaunch v2t, which ends a dictation in" >&2
+      echo "progress. Once nothing is recording, run again with V2T_FETCH_RELAUNCH=1." >&2; exit 1; }
     # the app writes this token to the copy's `copied` file last: a copy without it is an old one, or unfinished
     token="fetch-$stamp-$$"
     xcrun devicectl device process launch --device "$device" --terminate-existing \

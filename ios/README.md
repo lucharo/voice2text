@@ -228,7 +228,8 @@ the keyboard's, and Clear log deletes them too.
   `~/.v2t/eval/kb-logs/<device>-<time>/`. On an iPhone (iOS 26.5, 29 Nov 2026) devicectl refuses the App Group
   ("outside the directories the container access policy allows"), so the script launches v2t with
   `V2T_COPY_KEYBOARD_LOG=<token>`, which copies the log into the app's own Documents, copies that off once it
-  carries the token, and launches v2t again, which deletes the copy (it holds typed text). Then
+  carries the token, and launches v2t again, which deletes the copy (it holds typed text). Relaunching ends a
+  dictation in progress, so that route runs only with `V2T_FETCH_RELAUNCH=1` (the timing run sets it). Then
   `uv run ios/tools/kb_log_report.py <that folder>` reports autocorrections kept and taken back, words deleted and
   retyped, swipes kept, bar taps by slot, taps read as swipes (#140), keys per second, how long after a touch the
   keyboard acted on it (near a screen edge against elsewhere) and how long the bar took after a key, and from
