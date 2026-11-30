@@ -60,6 +60,64 @@ import XCTest
     app.terminate()
   }
 
+  /// On iPad the waveform runs the panel's whole width in both orientations (#227): the bars at its left end move
+  /// like those at its right. With fewer levels than bars, the left end stayed a row of flat dots.
+  func testTheIPadWaveformFillsThePanel() throws {
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+    defer { XCUIDevice.shared.orientation = .portrait }
+    for (orientation, name) in [(UIDeviceOrientation.portrait, "portrait"), (.landscapeLeft, "landscape")] {
+      XCUIDevice.shared.orientation = orientation
+      showKeyboard(preview: "listening")
+      let status = app.staticTexts["v2t.recording.status"].frame, done = app.buttons["v2t.recording.done"].frame
+      let screenshot = XCUIScreen.main.screenshot()
+      // the bars start 12 pt in from the panel's left edge and sit between the timer and the buttons
+      let band = CGRect(x: 0, y: status.maxY + 4, width: app.frame.width, height: done.minY - 4 - status.maxY - 4)
+      let left = Self.tallestBar(in: screenshot.image, band: band, from: 12, bars: 10)
+      let right = Self.tallestBar(in: screenshot.image, band: band, from: 12 + 6 * (floor((app.frame.width - 24) / 6) - 10), bars: 10)
+      shot("rec-ipad-\(name)")
+      // a bar with no level is a 3 pt dot; the preview's quietest level draws a bar several times taller
+      XCTAssertGreaterThan(right, 6, "\(name): no bars measured at the right end (the measurement itself failed)")
+      XCTAssertGreaterThan(left, 6, "\(name): the left end of the waveform is flat (\(left) pt) while the right moves (\(right) pt)")
+      app.terminate()
+    }
+  }
+
+  /// The tallest of `bars` bars (one every 6 pt, 3 pt wide, from x = `from`) inside `band`, in points: the longest
+  /// vertical run of pixels that differ from the panel's background at each bar's centre.
+  static func tallestBar(in image: UIImage, band: CGRect, from: CGFloat, bars: Int) -> CGFloat {
+    // redrawn upright at 2x: a landscape screenshot's pixels can be stored rotated, its size never is
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 2
+    let upright = UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }
+    guard let cg = upright.cgImage else { return 0 }
+    let scale: CGFloat = 2
+    var pixels = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let ctx = CGContext(data: buffer.baseAddress, width: cg.width, height: cg.height, bitsPerComponent: 8,
+                                bytesPerRow: cg.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+      return true
+    }
+    guard drawn else { return 0 }
+    func luminance(_ x: Int, _ y: Int) -> Double {
+      let i = (y * cg.width + x) * 4
+      return (0.299 * Double(pixels[i]) + 0.587 * Double(pixels[i + 1]) + 0.114 * Double(pixels[i + 2])) / 255
+    }
+    let top = Int(band.minY * scale), bottom = Int(band.maxY * scale)
+    let background = luminance(Int(6 * scale), (top + bottom) / 2)  // left of the first bar
+    var tallest = 0
+    for b in 0..<bars {
+      let x = Int((from + CGFloat(b) * 6 + 1.5) * scale)
+      var run = 0
+      for y in top..<bottom {
+        run = abs(luminance(x, y) - background) > 0.3 ? run + 1 : 0
+        tallest = max(tallest, run)
+      }
+    }
+    return CGFloat(tallest) / scale
+  }
+
   /// Once the text is in, the keys are back and the bar says how long it took, for a moment.
   func testTheBarSaysHowQuickItWas() {
     showKeyboard(preview: "done")

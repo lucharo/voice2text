@@ -324,7 +324,7 @@ import V2TSpeech
   private func sampleLevel() {
     let db = 20 * log10(max(recorder.level, 1e-6))
     levels.append(min(1, max(0, (db + 55) / 45)))
-    if levels.count > 96 { levels.removeFirst(levels.count - 96) }
+    if levels.count > DictationChannel.levelHistory { levels.removeFirst(levels.count - DictationChannel.levelHistory) }
     DictationChannel.writeLevels(levels)
   }
 
