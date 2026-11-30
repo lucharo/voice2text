@@ -106,6 +106,7 @@ struct KeyLatencyBenchTests {
     for (name, lexicons) in [("ES", [es]), ("ES+EN", [es, en])] {
       let decoder = MultiSwipeDecoder(lexicons.map { SwipeDecoder(lexicon: $0, layout: esLayout) })
       var decoded: [String] = [], n = 0, ny = 0
+      var rng = SeededRandom(state: 12)  // each set decodes the same traces
       for w in esWords {
         guard let trace = syntheticTrace(w, layout: esLayout, jitter: 0.25, rng: &rng) else { continue }
         let got = decoder.decodeScored(trace, context: "creo que ", limit: 4)
