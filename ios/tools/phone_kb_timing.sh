@@ -17,7 +17,11 @@ spm=${V2T_SPM:-$HOME/.cache/v2t-spm}
 out="$HOME/.v2t/eval/kb-timing/$label-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out"
 git rev-parse HEAD > "$out/commit"
-git diff --quiet HEAD -- . || echo "dirty" >> "$out/commit"
+# a dirty tree is named by a hash of its changes (tracked edits and untracked files), so two different dirty trees
+# on one commit never read as the same build
+if ! git diff --quiet HEAD -- . || [ -n "$(git ls-files --others --exclude-standard -- .)" ]; then
+  { git diff HEAD -- .; git ls-files --others --exclude-standard -z -- . | xargs -0 shasum 2> /dev/null; } | shasum | sed 's/ .*//; s/^/dirty /' >> "$out/commit"
+fi
 
 xcodegen generate --quiet
 if [ "${SKIP_BUILD:-}" != 1 ]; then
