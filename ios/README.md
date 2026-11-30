@@ -151,9 +151,11 @@ learned, lowercased with straight apostrophes. Devices take the union.
 
 **Before a TestFlight build with sync goes out, deploy the schema.** A development-signed build creates these record
 types on its first save, but TestFlight and App Store builds use the production environment, which refuses types and
-fields it has not been given. Run a development build signed in to iCloud, add one dictionary entry and let the
-keyboard learn one word, so `DictionarySalt`, `DictionaryEntry` (all five fields) and `LearnedWords` exist; then in
-CloudKit Console, container `iCloud.es.luischav.v2t`, use Deploy Schema Changes to production. Until then a
+fields it has not been given. Run a development build signed in to iCloud and wait for the Dictionary screen's synced
+line; then add one dictionary entry (after the first sync, so it carries its source fields) and let the keyboard learn
+one word. In CloudKit Console, container `iCloud.es.luischav.v2t`, check that `DictionaryEntry` lists `key`, `line`,
+`time`, `sourceDevice` and `sourceApp`, and that `DictionarySalt` and `LearnedWords` exist, then use Deploy Schema
+Changes to production. Until then a
 TestFlight build's sync fails and says so on the Dictionary screen.
 
 ### Keyboard debug log
