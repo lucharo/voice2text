@@ -38,25 +38,34 @@ import XCTest
       if globe.exists { globe.tap() }
     }
     XCTAssertTrue(key("letters-q").waitForExistence(timeout: 10), "the v2t keyboard did not come up")
-    // three dictations from the keyboard's mic key, each cancelled: the mic key to the recording panel
-    for _ in 0..<3 {
+    // three dictations from the keyboard's mic key, each cancelled: the mic key to the recording panel. A tap while
+    // the last cancelled one is still finishing is ignored, so it waits and tries again rather than stopping short
+    var dictations = 0
+    for _ in 0..<8 where dictations < 3 {
       let mic = key("mic"), cancel = app.descendants(matching: .any)["v2t.recording.cancel"]
       guard mic.waitForExistence(timeout: 10), mic.isHittable else { break }
       mic.tap()
-      guard cancel.waitForExistence(timeout: 10) else {
+      guard cancel.waitForExistence(timeout: 5) else {
         // the session was not warm after all: the app's hand-off screen; stop there and bring the keyboard back
         let stay = app.buttons["Stop and stay here"]
-        if stay.exists { stay.tap() }
-        app.textFields["v2t.exercise.field"].tap()
-        _ = key("letters-q").waitForExistence(timeout: 10)
-        break
+        if stay.exists {
+          stay.tap()
+          app.textFields["v2t.exercise.field"].tap()
+          _ = key("letters-q").waitForExistence(timeout: 10)
+          break
+        }
+        sleep(2)  // still busy with the last one
+        continue
       }
       sleep(1)
       shot("phone-recording")
       cancel.tap()
+      dictations += 1
       _ = key("letters-q").waitForExistence(timeout: 10)
       sleep(2)
     }
+    // the report counts them (mic key to recording panel, n); fewer than three is said there, not failed here
+    if dictations < 3 { print("PhoneTimingUITests: \(dictations) of 3 dictations measured") }
     for _ in 1...10 {
       for ch in sentence {
         if ch == " " { key("space").tap(); continue }

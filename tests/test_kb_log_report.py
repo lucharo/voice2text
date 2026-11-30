@@ -474,6 +474,13 @@ class ExerciseTests(unittest.TestCase):
         self.assertIn("  key (2): ms median 6.5 p95 9.0, engine median 2.0 p95 3.0", text)
         self.assertIn("Dictation start (mic key to recording panel, ms; 1): median 180.0 p95 180.0", text)
 
+    def test_a_frame_a_second_or_more_after_its_lift_is_counted_apart(self):
+        ev = [{"t": 0, "e": "appear"}, {"t": 10, "e": "frame", "kind": "swipe-apply", "fromLift": 40.0},
+              {"t": 20, "e": "frame", "kind": "swipe-apply", "fromLift": 1500.0}]
+        j = rep.json_report(rep.analyse(ev))
+        self.assertEqual((j["frame_ms"], j["frame_late"]), ({"swipe-apply": {"median": 40.0, "p95": 40.0, "n": 1}}, {"swipe-apply": 1}))
+        self.assertIn("  1 s or more after the lift: swipe-apply 1", rep.text_report(rep.analyse(ev)))
+
     def test_swipe_decode_times(self):
         ev = [{"t": 0, "e": "appear"},
               {"t": 10, "e": "swipe", "candidates": [{"w": "to", "s": -1}], "applied": True, "decodeMs": 3.0},

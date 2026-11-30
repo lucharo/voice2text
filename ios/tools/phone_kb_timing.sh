@@ -30,20 +30,26 @@ fi
 rm -rf "$dd/Build/Intermediates.noindex" "$dd/Index.noindex" "$dd/ModuleCache.noindex" "$dd/SDKExplicitPrecompiledModules"
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 echo "$started" > "$out/started"
+rc=0
 TEST_RUNNER_V2T_TIMING_RUN=1 xcodebuild -project V2T.xcodeproj -scheme V2TPhoneTiming -configuration Release -destination "id=$udid" \
   -derivedDataPath "$dd" -clonedSourcePackagesDirPath "$spm" -skipMacroValidation -skipPackagePluginValidation -resultBundlePath "$out/test.xcresult" \
-  -only-testing:V2TUITests/PhoneTimingUITests test-without-building > "$out/test.log" 2>&1 \
-  || { echo "timing run failed: $out/test.log" >&2; exit 1; }
-# if this run's exercise turned the debug log on (it was off), off again; its files stay for the fetch
+  -only-testing:V2TUITests/PhoneTimingUITests test-without-building > "$out/test.log" 2>&1 || rc=$?
+# if this run's exercise turned the debug log on (it was off), off again, whether or not the run passed; its files
+# stay for the fetch
 xcrun devicectl device process launch --device "$udid" --terminate-existing \
   --environment-variables '{"V2T_EXERCISE_LOG_OFF": "1"}' es.luischav.v2t > /dev/null 2>&1 || true
+[ "$rc" = 0 ] || { echo "timing run failed: $out/test.log (result bundle kept)" >&2; exit 1; }
 # the folder is the first line; sed reads to the end, so the script's later output never meets a closed pipe
 log=$(tools/fetch_kb_log.sh "$udid" | sed -n 1p)
 cp "$log"/*.jsonl "$out"/
 uv run --quiet tools/kb_log_report.py "$out" --after "$started" > "$out/report.txt"
 uv run --quiet tools/kb_log_report.py "$out" --after "$started" --json > "$out/report.json"
 # the screenshots out of the result bundle, then the bundle (tens of MB) goes
-xcrun xcresulttool export attachments --path "$out/test.xcresult" --output-path "$out/attachments" > /dev/null 2>&1 || true
-rm -rf "$out/test.xcresult"
+# (kept when the export fails, so no screenshot is lost)
+if xcrun xcresulttool export attachments --path "$out/test.xcresult" --output-path "$out/attachments" > /dev/null 2>&1; then
+  rm -rf "$out/test.xcresult"
+else
+  echo "screenshots not exported; result bundle kept: $out/test.xcresult" >&2
+fi
 echo "$out"
 sed -n '/Edit time/,$p' "$out/report.txt"

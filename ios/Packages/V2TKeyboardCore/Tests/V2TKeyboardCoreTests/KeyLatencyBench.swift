@@ -83,13 +83,13 @@ struct KeyLatencyBenchTests {
       print("latency | \(name) | total \(KeyLatencyBench.stats(t.total)) ms")
     }
     // a swipe for each of the commonest words of three letters or more, on a finger-like trace
-    var rng = SeededRandom(state: 11)
     let words = sentences.joined(separator: " ").lowercased().split { !$0.isLetter }.map(String.init).filter { $0.count >= 3 }
     var seen = Set<String>(), picked: [String] = []
     for w in words where seen.insert(w).inserted { picked.append(w); if picked.count == 300 { break } }
     for (name, lexicons) in [("EN", [en]), ("EN+ES", [en, es])] {
       let decoder = MultiSwipeDecoder(lexicons.map { SwipeDecoder(lexicon: $0, layout: layout) })
       var times: [Double] = []
+      var rng = SeededRandom(state: 11)  // each set decodes the same traces
       for w in picked {
         guard let trace = syntheticTrace(w, layout: layout, jitter: 0.25, rng: &rng) else { continue }
         let c0 = ContinuousClock.now

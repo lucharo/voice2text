@@ -144,6 +144,7 @@ class Report:
     # kt lines by kind: {"key": {"ms": [...], "engine": [...], "bar": [...], "bold": [...]}}
     edit_ms: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(list)))
     frame_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromLift by kind
+    frame_late: Counter = field(default_factory=Counter)  # frame lines 1 s or more after their lift, by kind
     mic_to_panel_ms: list = field(default_factory=list)
     decode_ms: list = field(default_factory=list)  # swipe lines' decodeMs: the decoder's own time per swipe
     exercises: ExerciseReport | None = None
@@ -508,8 +509,12 @@ def analyse(events: list[dict]) -> Report:
                 if isinstance(ev.get(part), (int, float)):
                     r.edit_ms[ev.get("kind", "key")][part].append(ev[part])
         elif e == "frame":
-            if isinstance(ev.get("fromLift"), (int, float)) and 0 <= ev["fromLift"] < 1000:
-                r.frame_ms[ev.get("kind", "key")].append(ev["fromLift"])
+            if isinstance(ev.get("fromLift"), (int, float)) and ev["fromLift"] >= 0:
+                # a second or more is a stall, not a frame: counted apart so it shows rather than skewing the spread
+                if ev["fromLift"] < 1000:
+                    r.frame_ms[ev.get("kind", "key")].append(ev["fromLift"])
+                else:
+                    r.frame_late[ev.get("kind", "key")] += 1
         elif e == "act" and ev.get("a") == "mic":
             mic_at = t
         elif e == "dictation-state":
@@ -718,6 +723,8 @@ def text_report(r: Report) -> str:
             out.append(f"  {kind} ({len(parts['ms'])}): " + ", ".join(f"{part} {spread(parts[part])}" for part in ("ms", "engine", "bar", "bold") if parts[part]))
     if r.frame_ms:
         out += ["", "Lift to frame (estimate, ms)"] + [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.frame_ms.items())]
+    if r.frame_late:
+        out += ["  1 s or more after the lift: " + ", ".join(f"{k} {n}" for k, n in sorted(r.frame_late.items()))]
     if r.decode_ms:
         out += ["", f"Swipe decode (the decoder's own time, ms; {len(r.decode_ms)}): {spread(r.decode_ms)}"]
     if r.mic_to_panel_ms:
@@ -787,6 +794,7 @@ def json_report(r: Report) -> dict:
                    "over_frame": sum(m > FRAME_MS for m in r.bar_ms), "n": len(r.bar_ms)} if r.bar_ms else None,
         "edit_ms": {kind: {part: spread_json(v) for part, v in parts.items()} for kind, parts in r.edit_ms.items()},
         "frame_ms": {kind: spread_json(v) for kind, v in r.frame_ms.items()},
+        "frame_late": dict(r.frame_late),
         "mic_to_panel_ms": spread_json(r.mic_to_panel_ms),
         "decode_ms": spread_json(r.decode_ms),
         "exercises": exercise_json(r.exercises) if r.exercises else None,

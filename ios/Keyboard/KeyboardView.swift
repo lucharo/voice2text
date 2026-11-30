@@ -166,6 +166,7 @@ final class KeyboardView: UIView {
 
   /// VoiceOver's double tap (and UI tests' accessibility activation) on a key.
   private func activate(_ k: Key) {
+    lastLift = nil  // no finger: the edit's lift to frame is not timed, rather than timed from an earlier tap
     switch k.action {
     case .character: delegate?.keyboardView(self, typed: k.output(shift: shift, manual: shiftManual)!, at: k.center)
     case .delete: delegate?.keyboardViewDelete(self, wholeWord: false)

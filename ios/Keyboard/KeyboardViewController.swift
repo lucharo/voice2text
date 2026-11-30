@@ -615,8 +615,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let loggable = debugLog?.isOn == true, liftedAt = v.lastLift ?? ProcessInfo.processInfo.systemUptime
     decodeQueue.async {
       defer { latencyLog.log("swipe-decode \(String(format: "%.2f", (CACurrentMediaTime() - t0) * 1000), privacy: .public) ms") }
+      let d0 = CACurrentMediaTime()  // after any earlier swipe's decode: decodeMs is the decoder's own time
       let scored = decoder.decodeScored(trace, context: context, limit: 4)
-      let words = scored.map(\.word), ms = (CACurrentMediaTime() - t0) * 1000
+      let words = scored.map(\.word), ms = (CACurrentMediaTime() - d0) * 1000
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         let applies = !words.isEmpty && self.inputEpoch == epoch && self.emojiSearch == nil
