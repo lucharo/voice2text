@@ -113,7 +113,7 @@ import Security
     guard cloud != nil else { return nil }
     if timer == nil {
       timer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
-        MainActor.assumeIsolated { self?.look() }
+        MainActor.assumeIsolated { _ = self?.look() }
       }
       let wake = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { _ = self?.sync() }
