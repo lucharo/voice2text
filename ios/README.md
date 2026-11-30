@@ -327,9 +327,9 @@ Apple gives third-party keyboards none of its own swipe, prediction or autocorre
 - Key previews on the top row draw over the suggestion bar, never above the keyboard.
 - The globe and microphone below the keys on Face ID iPhones belong to iOS; no keyboard can put its own key there.
   v2t sets `hasDictationKey`, the one API for it (UIInputViewController.h: "the system dictation key, if
-  provided, will be disabled"), since its own mic key dictates. Whether iOS then hides the microphone or only
-  greys it out is unverified: the Simulator draws no key there. If it still shows, Settings › General ›
-  Keyboard › Enable Dictation off removes it, for Apple's keyboard too.
+  provided, will be disabled"), since its own mic key dictates. iOS neither hides nor greys it: on an iPhone 16 Pro
+  (29 Nov 2026, `PhoneTimingUITests`' screenshots) it is drawn as bright as the globe, beside v2t's red mic key.
+  Settings › General › Keyboard › Enable Dictation off removes it, for Apple's keyboard too.
 - A keyboard never sees taps outside itself, and the app you type in decides when the keyboard hides (the only
   call a keyboard has is `dismissKeyboard()`), so v2t cannot hide when you tap away. The chevron at the end of
   the suggestion bar hides it on the iPhone; the iPad has a hide-keyboard key in the bottom row.
