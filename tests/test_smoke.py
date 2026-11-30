@@ -4541,6 +4541,13 @@ class V2TSmokeTests(unittest.TestCase):
             },
         )
 
+    def test_menubar_build_takes_the_signing_certificate_by_its_hash(self):
+        sha = hashlib.sha1(self.CERTIFICATE).hexdigest()
+        _bundle, signed = self._build_with_profile(self.DEVELOPER_ID_PROFILE, sha.lower())
+
+        self.assertEqual(signed["com.apple.developer.icloud-container-environment"], "Production")
+        self.assertEqual(signed["__command"][signed["__command"].index("--sign") + 1], sha.lower())
+
     def test_menubar_build_refuses_a_profile_that_does_not_fit(self):
         cases = {
             "another app": ({"com.apple.application-identifier": "TEAMID.com.other"}, "Developer ID Application: Someone (TEAMID)", "not com.lucharo.voice2text"),
@@ -6564,6 +6571,12 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(
             config.replacements_fired("new york and york", replacements),
             ["new york => NYC", "york => Yorkshire"],
+        )
+        # lengths in code points, as the iPhone counts them (Unicode scalars): a decomposed
+        # "á" is two, so "á b" is longer than "b cd" (tests/native/DictionarySyncTests.swift)
+        self.assertEqual(
+            config.apply_replacements("a\u0301 b cd", [("b cd", "Y"), ("a\u0301 b", "X")]),
+            "X cd",
         )
 
     def test_replacements_are_literal_even_with_backslashes(self):

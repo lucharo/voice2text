@@ -113,15 +113,15 @@ def provisioning_profile(path: Path) -> dict:
     return plistlib.loads(decoded.stdout)
 
 
-def identity_hashes(identity: str) -> set[str]:
-    """SHA-1 hashes of the keychain's code-signing certificates named `identity` (or
-    with that hash), as `security find-identity` lists them."""
+def resolve_identity(identity: str) -> dict[str, str]:
+    """The keychain's code-signing certificates `identity` names, by name or by SHA-1
+    hash, as `security find-identity` lists them: SHA-1 to name."""
     listing = subprocess.run(
         ["security", "find-identity", "-v", "-p", "codesigning"], capture_output=True, text=True
     ).stdout
     return {
-        sha for sha, name in re.findall(r'\)\s+([0-9A-F]{40})\s+"([^"]+)"', listing)
-        if identity in (name, sha)
+        sha: name for sha, name in re.findall(r'\)\s+([0-9A-F]{40})\s+"([^"]+)"', listing)
+        if identity.upper() == sha or identity == name
     }
 
 
@@ -137,14 +137,17 @@ def icloud_entitlements(profile: dict, identity: str) -> dict:
     if not team or app_id != f"{team}.{BUNDLE_ID}":
         raise SystemExit(f"the provisioning profile is for {app_id}, not {BUNDLE_ID}")
     listed = {hashlib.sha1(der).hexdigest().upper() for der in profile.get("DeveloperCertificates", [])}
-    if not listed & identity_hashes(identity):
+    signing = {sha: name for sha, name in resolve_identity(identity).items() if sha in listed}
+    if not signing:
         raise SystemExit(f"the provisioning profile does not list the certificate of {identity!r}")
     if ICLOUD_CONTAINER not in granted.get("com.apple.developer.icloud-container-identifiers", []):
         raise SystemExit(f"the provisioning profile does not grant the iCloud container {ICLOUD_CONTAINER}")
     services = granted.get("com.apple.developer.icloud-services", [])
     if services != "*" and "CloudKit" not in services:
         raise SystemExit("the provisioning profile does not grant CloudKit")
-    environment = "Production" if identity.startswith("Developer ID Application:") else "Development"
+    # from the certificate's name, so an identity given as its hash gets the same environment
+    developer_id = any(name.startswith("Developer ID Application:") for name in signing.values())
+    environment = "Production" if developer_id else "Development"
     allowed = granted.get("com.apple.developer.icloud-container-environment", [])
     if environment not in ([allowed] if isinstance(allowed, str) else allowed):
         raise SystemExit(f"the provisioning profile does not allow iCloud's {environment} environment")

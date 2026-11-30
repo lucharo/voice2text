@@ -103,7 +103,7 @@ import Security
     }
   }
 
-  /// The sync state next to the file, as on the iPhone: each entry's last synced record, deletions included.
+  /// Where `State` is kept.
   var stateFile: URL { file.deletingPathExtension().appendingPathExtension("sync.json") }
 
   /// Syncs now, then on each change to the file, every `fetchInterval`, on wake and on an iCloud account change.
@@ -172,23 +172,27 @@ import Security
     let remote = try await cloud.fetch()
     guard enabled else { status = .off; return nil }  // turned off while fetching
     let read = try Self.read(file)
-    let synced = (try? Data(contentsOf: stateFile)).flatMap { try? JSONDecoder().decode(DictionaryMerge.Records.self, from: $0) }
-    let merged = DictionaryMerge.run(text: read.text, synced: synced, remote: remote.entries,
-                                     changes: Self.changes(text: read.text, synced: synced, time: read.modified),
+    // an unreadable state counts as none: a first sync, which the merge treats apart
+    let state = (try? Data(contentsOf: stateFile)).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
+    let merged = DictionaryMerge.run(text: read.text, synced: state?.records, remote: remote.entries,
+                                     changes: Self.changes(text: read.text, state: state, time: read.modified),
                                      device: device)
     // a record over the limit would be refused, and leaving it out would read as a deletion elsewhere
     let largest = merged.records.map { CloudKitDictionary.size(key: $0.key, $0.value) }.max() ?? 0
     guard largest <= CloudKitDictionary.recordLimit else { status = .tooLarge(bytes: largest); return nil }
+    // the state goes first, naming both the text read and the text about to be written, so whichever of them the
+    // file holds next time (the write done, or lost to a crash or a refusal) reads as no edit; written on a first
+    // sync even when empty, so the next sync is not a first one
+    let next = State(records: merged.records, before: DictionaryMerge.entries(read.text), after: DictionaryMerge.entries(merged.text))
+    if next != state {
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .sortedKeys
+      try encoder.encode(next).write(to: stateFile, options: .atomic)
+    }
     if merged.text != read.text {
       // someone wrote the file since it was read: merge again from what is there now
       guard try Self.write(merged.text, to: file, ifStill: read.text) else { return true }
       seen = FileStamp(file)  // this sync's own write is not an edit to sync again
-    }
-    // written on a first sync even when empty, so the next sync is not a first one
-    if merged.records != synced {
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = .sortedKeys
-      try encoder.encode(merged.records).write(to: stateFile, options: .atomic)
     }
     // only what iCloud lacks; one that fails to upload differs again at the next sync and goes then
     let upload = merged.records.filter { remote.entries[$0.key] != $0.value }
@@ -196,13 +200,27 @@ import Security
     return try await cloud.save(entries: upload, learned: nil, while: { [weak self] in self?.enabled ?? false })
   }
 
-  /// The Mac's changes for `DictionaryMerge.run`: each entry whose line (nil once deleted) differs from the last
-  /// sync's, dated `time`, the file's modification date. None on a first sync, which the merge treats apart.
-  nonisolated static func changes(text: String, synced: DictionaryMerge.Records?, time: Date) -> [String: [PersonalDictionary.Change]] {
-    guard let synced else { return [:] }
+  /// The sync state kept next to the file (`stateFile`): each entry's last synced record, deletions included, as
+  /// on the iPhone, and the file's entries as the last sync read them (`before`) and as it wrote them (`after`, the
+  /// same when it wrote nothing). On the iPhone a download is told from an edit by the change log the app and the
+  /// keyboard keep; the Mac has none, so an entry counts as edited only when the file now holds neither of these.
+  struct State: Codable, Equatable {
+    var records: DictionaryMerge.Records
+    var before: [String: String]
+    var after: [String: String]
+  }
+
+  /// The Mac's changes for `DictionaryMerge.run`: each entry whose line (nil once deleted) is neither the one the last
+  /// sync read nor the one it wrote, dated `time`, the file's modification date. A line equal to one of those is that
+  /// sync's own work, whether its write happened or not: never an edit, so it never beats a newer record elsewhere.
+  /// None on a first sync, which the merge treats apart. Not seen: an entry put back by hand, between two syncs, to
+  /// the line it had before a download, which reads as the download not yet written and takes the download again.
+  nonisolated static func changes(text: String, state: State?, time: Date) -> [String: [PersonalDictionary.Change]] {
+    guard let state else { return [:] }
     let current = DictionaryMerge.entries(text)
     var out: [String: [PersonalDictionary.Change]] = [:]
-    for key in Set(current.keys).union(synced.keys) where current[key] != synced[key]?.line {
+    for key in Set(current.keys).union(state.before.keys).union(state.after.keys)
+    where current[key] != state.before[key] && current[key] != state.after[key] {
       out[key] = [PersonalDictionary.Change(time: time, by: sourceApp, line: current[key])]
     }
     return out
@@ -221,16 +239,20 @@ import Security
 
   /// Writes `text` over the file only if it still holds `expected` (a missing file counting as empty), through a
   /// private temporary file renamed into place, so a reader never sees half of it and the file stays readable by
-  /// this user only, as `v2t` writes it. False when the file had changed. Another program writing between the
-  /// check and the rename can still lose that write; the window is the length of one rename.
+  /// this user only, as `v2t` writes it. False when the file had changed. The temporary file is written first and
+  /// the file compared just before the rename, so a write by another program lands in the merge's next pass, unless
+  /// it falls between that comparison and the rename: the editors, the agents and `v2t dictionary` take no lock to
+  /// coordinate with.
   nonisolated static func write(_ text: String, to file: URL, ifStill expected: String) throws -> Bool {
-    let now = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-    guard now == expected else { return false }
     let folder = file.deletingLastPathComponent()
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let temporary = folder.appendingPathComponent(".\(file.lastPathComponent).sync-\(UUID().uuidString)")
     guard FileManager.default.createFile(atPath: temporary.path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600]) else {
       throw CocoaError(.fileWriteUnknown)
+    }
+    guard ((try? String(contentsOf: file, encoding: .utf8)) ?? "") == expected else {
+      try? FileManager.default.removeItem(at: temporary)
+      return false
     }
     if rename(temporary.path, file.path) != 0 {
       let code = errno

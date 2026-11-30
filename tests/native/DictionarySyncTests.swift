@@ -51,7 +51,7 @@ let mac = DictionaryMerge.Source(device: "Mac16,7", app: "file")
 
 func text(_ file: URL) -> String { (try? String(contentsOf: file, encoding: .utf8)) ?? "<missing>" }
 @MainActor func state(_ sync: DictionarySync) -> DictionaryMerge.Records? {
-  (try? Data(contentsOf: sync.stateFile)).flatMap { try? JSONDecoder().decode(DictionaryMerge.Records.self, from: $0) }
+  (try? Data(contentsOf: sync.stateFile)).flatMap { try? JSONDecoder().decode(DictionarySync.State.self, from: $0) }?.records
 }
 func modified(_ file: URL) -> Date { try! file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate! }
 func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path) }
@@ -129,6 +129,48 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
 
   check(Set(text(file).split(separator: "\n")) == ["Claude", "marimo", "Fluide"], "both edits are kept: \(text(file))")
   check(cloud.entries["term:marimo"]?.line == "marimo", "the agent's entry went up")
+}
+
+@MainActor func aDownloadIsNeverReadBackAsAMacEdit() async throws {
+  let cloud = MemoryCloud()
+  let (sync, file, _) = try fixture("Claude\nmarimo\n", cloud: cloud)
+  await sync.sync().value
+  // the iPhone deletes Claude
+  cloud.entries["term:claude"] = .init(line: nil, time: Date(timeIntervalSince1970: 1_900_000_000), source: iPhone)
+  await sync.sync().value
+  check(text(file) == "marimo\n", "the deletion arrived: \(text(file).debugDescription)")
+  cloud.saves = []
+
+  // the download, written, then touched later (a backup restore, a sync tool): still not an edit
+  setModified(file, Date(timeIntervalSince1970: 2_100_000_000))
+  await sync.sync().value
+  check(cloud.saves.isEmpty, "nothing goes up: \(cloud.saves)")
+
+  // the download's write lost after the state was saved (a crash, a refused write): the old line, newer on disk,
+  // is that sync's own unwritten work, not an edit that could beat the iPhone
+  try "Claude\nmarimo\n".write(to: file, atomically: false, encoding: .utf8)
+  setModified(file, Date(timeIntervalSince1970: 2_200_000_000))
+  var saved = try JSONDecoder().decode(DictionarySync.State.self, from: Data(contentsOf: sync.stateFile))
+  saved.before = ["term:claude": "Claude", "term:marimo": "marimo"]
+  try JSONEncoder().encode(saved).write(to: sync.stateFile)
+  await sync.sync().value
+  check(cloud.saves.isEmpty, "the old line does not go up: \(cloud.saves)")
+  check(text(file) == "marimo\n", "the download is written again: \(text(file).debugDescription)")
+  check(cloud.entries["term:claude"]?.line == nil, "iCloud keeps the deletion")
+
+  // an edit after all that is still seen
+  try "marimo\nFluide\n".write(to: file, atomically: false, encoding: .utf8)
+  await sync.sync().value
+  check(cloud.entries["term:fluide"]?.source == mac, "a real edit goes up")
+}
+
+@MainActor func replacementsApplyInTheMacsOrder() throws {
+  // "á" written as "a" and a combining accent: two scalars, as Python's len counts it, so "á b" is the longer heard
+  // side; tests/test_smoke.py checks the Mac gives the same text for these lines
+  let (_, file, _) = try fixture("b cd => Y\na\u{301} b => X\n", cloud: nil)
+  let dictionary = PersonalDictionary(file: file, writer: "app")
+
+  check(dictionary.applyReplacements("a\u{301} b cd") == "X cd", "as on the Mac: \(dictionary.applyReplacements("a\u{301} b cd"))")
 }
 
 @MainActor func writeRefusesWhenTheFileChangedSinceItWasRead() throws {
@@ -230,6 +272,8 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
       ("an edit goes up dated by the file, from the Mac", anEditToTheFileGoesUpDatedByTheFileWithTheMacAsSource),
       ("a newer iPhone change wins over an older Mac edit", aNewerChangeFromTheIPhoneWinsOverAnOlderEditOnTheMac),
       ("a file edited while iCloud is fetched is merged, not overwritten", aFileEditedWhileICloudIsFetchedIsMergedNotOverwritten),
+      ("a download is never read back as a Mac edit", aDownloadIsNeverReadBackAsAMacEdit),
+      ("replacements apply in the Mac's order", { try replacementsApplyInTheMacsOrder() }),
       ("write refuses when the file changed", { try writeRefusesWhenTheFileChangedSinceItWasRead() }),
       ("a missing file gets the iPhone's entries", aMissingFileIsAnEmptyDictionaryAndGetsTheIPhoneEntries),
       ("a build without CloudKit never syncs", aBuildWithoutCloudKitNeverSyncs),

@@ -46,8 +46,9 @@ a hint, and every term rides along in every cleanup call, so the list stays lean
    ```
 
    The file is rewritten deduped (case-insensitive), with the user's own comments kept. With the
-   Voice2Text menu app running and **Sync with iCloud** on, the new entries reach the user's
-   iPhone and iPad within a few seconds; nothing else to do.
+   Voice2Text menu app running and **Sync with iCloud** on, the new entries go up to iCloud within
+   a few seconds and reach the user's iPhone and iPad the next time v2t is opened there; nothing
+   else to do.
 5. **Prove the replacements fire** on the raw text:
 
    ```bash
