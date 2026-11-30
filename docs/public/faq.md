@@ -64,11 +64,15 @@ Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cle
 
 In the app, scroll to **Debugging → Keyboard debug log** on the first page (TestFlight builds only). See [Typing](iphone.md#typing) for what it records and how to export it. Check the version in TestFlight when a newly released feature is missing.
 
+## Does my dictionary sync between the Mac and the iPhone?
+
+Not yet. **Sync with iCloud** on the iPhone app's Dictionary screen keeps the dictionary the same across your iPhones and iPads ([What happens to your words](iphone.md#what-happens-to-your-words)). The Mac app keeps its own `dictionary.txt`, and Mac sync is tracked in [#190](https://github.com/lucharo/voice2text/issues/190). The two use the same file format, so you can paste the Mac dictionary into **Edit as text** on the iPhone.
+
 ## How do TestFlight builds reach the App Store?
 
 The [release guide](maintainers/index.md#how-do-i-promote-a-testflight-build-to-the-app-store) explains build selection and Apple review. It also covers [inviting friends and public links](maintainers/index.md#how-do-i-invite-friends-or-get-a-shareable-testflight-link).
 
-<!-- FAQ dates: Created 2026-11-11; Updated 2026-11-11; Verified 2026-11-11. -->
+<!-- FAQ dates: Created 2026-11-11; Updated 2026-11-30; Verified 2026-11-30. -->
 
 ## Where is the log?
 
