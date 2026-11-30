@@ -2,7 +2,8 @@ import XCTest
 
 /// The keyboard's timing run on a phone (`ios/tools/phone_kb_timing.sh`): types the typing exercise's ten
 /// sentences with the v2t keyboard so the debug log records each key's `kt` and `frame` lines, after starting and
-/// cancelling three dictations for the `dictation-state` lines (their History goes to a file of the run's own). Unlike `TypingExerciseUITests` it resets nothing (not the
+/// cancelling three dictations for the `dictation-state` lines (their History goes to a file of the run's own), and
+/// after that swipes 30 words in the Try it field for the `swipe` lines' decode time and the swipes' lift to frame. Unlike `TypingExerciseUITests` it resets nothing (not the
 /// dictionary, the learned words, the layout or the log), since it runs on the owner's own phone. Skipped unless
 /// the runner sets `TEST_RUNNER_V2T_TIMING_RUN=1`.
 @MainActor final class PhoneTimingUITests: XCTestCase {
@@ -73,6 +74,26 @@ import XCTest
       app.buttons["v2t.exercise.next"].tap()
     }
     XCTAssertTrue(app.descendants(matching: .any)["v2t.exercise.summary"].waitForExistence(timeout: 10))
+    // back on the home page, then 30 swipes, straight from a word's first key to its last, in the Try it field
+    // (XCUITest drags in a line only)
+    app.navigationBars.buttons.firstMatch.tap()
+    let field = app.textFields["v2t.try"]
+    reveal(field, in: app)
+    if field.waitForExistence(timeout: 10) {
+      field.tap()
+      for _ in 0..<5 where !key("letters-q").waitForExistence(timeout: 3) {
+        let globe = app.buttons["Next keyboard"]
+        if globe.exists { globe.tap() }
+      }
+      let ends: [(Character, Character)] = [("t", "o"), ("h", "e"), ("a", "l"), ("w", "d"), ("q", "p"), ("s", "y"), ("m", "e"), ("g", "t"),
+                                            ("d", "n"), ("b", "t"), ("c", "l"), ("f", "r"), ("y", "u"), ("k", "w"), ("p", "s")]
+      for (a, b) in ends + ends where key("letters-\(a)").exists && key("letters-\(b)").exists {
+        let start = key("letters-\(a)").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = key("letters-\(b)").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 600, thenHoldForDuration: 0.05)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+      }
+    }
     sleep(2)  // the keyboard writes what it holds within a second
   }
 }

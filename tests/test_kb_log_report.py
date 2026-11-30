@@ -474,6 +474,15 @@ class ExerciseTests(unittest.TestCase):
         self.assertIn("  key (2): ms median 6.5 p95 9.0, engine median 2.0 p95 3.0", text)
         self.assertIn("Dictation start (mic key to recording panel, ms; 1): median 180.0 p95 180.0", text)
 
+    def test_swipe_decode_times(self):
+        ev = [{"t": 0, "e": "appear"},
+              {"t": 10, "e": "swipe", "candidates": [{"w": "to", "s": -1}], "applied": True, "decodeMs": 3.0},
+              {"t": 20, "e": "swipe", "candidates": [], "applied": False, "decodeMs": 9.0},
+              {"t": 30, "e": "swipe", "ignored": "emoji search"},
+              {"t": 40, "e": "swipe", "candidates": [{"w": "he", "s": -1}], "applied": True}]  # an older build's line
+        self.assertEqual(rep.json_report(rep.analyse(ev))["decode_ms"], {"median": 6.0, "p95": 9.0, "n": 2})
+        self.assertIn("Swipe decode (the decoder's own time, ms; 2): median 6.0 p95 9.0", rep.text_report(rep.analyse(ev)))
+
     def test_window_keeps_the_sessions_opened_in_it_across_a_reboot(self):
         # a boot whose uptime ran past the next boot's: cut by position, not by t
         ev = [{"t": 9_000_000, "e": "appear", "wall": "2026-11-12T10:00:00Z"}, {"t": 9_000_010, "e": "key", "text": "x"},

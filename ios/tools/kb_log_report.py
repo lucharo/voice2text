@@ -145,6 +145,7 @@ class Report:
     edit_ms: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(list)))
     frame_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromLift by kind
     mic_to_panel_ms: list = field(default_factory=list)
+    decode_ms: list = field(default_factory=list)  # swipe lines' decodeMs: the decoder's own time per swipe
     exercises: ExerciseReport | None = None
 
 
@@ -555,6 +556,8 @@ def analyse(events: list[dict]) -> Report:
         elif e == "swipe":
             if ev.get("applied"):  # a swipe that typed nothing leaves the last one's word as it was
                 settle_swipe("kept")
+            if isinstance(ev.get("decodeMs"), (int, float)):
+                r.decode_ms.append(ev["decodeMs"])
             cands = ev.get("candidates", [])
             s = Swipe(t=t, word=cands[0]["w"] if cands else None, candidates=cands, applied=bool(ev.get("applied")))
             if swipe_lifts:
@@ -715,6 +718,8 @@ def text_report(r: Report) -> str:
             out.append(f"  {kind} ({len(parts['ms'])}): " + ", ".join(f"{part} {spread(parts[part])}" for part in ("ms", "engine", "bar", "bold") if parts[part]))
     if r.frame_ms:
         out += ["", "Lift to frame (estimate, ms)"] + [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.frame_ms.items())]
+    if r.decode_ms:
+        out += ["", f"Swipe decode (the decoder's own time, ms; {len(r.decode_ms)}): {spread(r.decode_ms)}"]
     if r.mic_to_panel_ms:
         out += ["", f"Dictation start (mic key to recording panel, ms; {len(r.mic_to_panel_ms)}): {spread(r.mic_to_panel_ms)}"]
     if r.exercises:
@@ -783,6 +788,7 @@ def json_report(r: Report) -> dict:
         "edit_ms": {kind: {part: spread_json(v) for part, v in parts.items()} for kind, parts in r.edit_ms.items()},
         "frame_ms": {kind: spread_json(v) for kind, v in r.frame_ms.items()},
         "mic_to_panel_ms": spread_json(r.mic_to_panel_ms),
+        "decode_ms": spread_json(r.decode_ms),
         "exercises": exercise_json(r.exercises) if r.exercises else None,
     }
 
