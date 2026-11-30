@@ -63,8 +63,14 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
     return kept
   }
 
+  /// The App Group's copy on iOS, which the app and the keyboard share. The Mac app (which compiles this file too)
+  /// always names its file, `~/.v2t/dictionary.txt`, so it has none.
   static var defaultFile: URL? {
+    #if os(iOS)
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Settings.group)?.appending(path: "dictionary.txt")
+    #else
+    nil
+    #endif
   }
 
   /// Reads the file again: the keyboard adds words the user keeps, so a copy loaded earlier may be stale.

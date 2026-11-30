@@ -20,6 +20,7 @@ on:
       - "!ios/Tests/**"
       - "!ios/UITests/**"
       - "!ios/Packages/*/Tests/**"
+      - "v2t/native/dictionary/**"  # compiled into the iPhone app too
       - ".github/workflows/testflight.yml"
   workflow_dispatch:
 
