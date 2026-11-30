@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- The iPhone keyboard shrinks to a strip during dictation, leaving more of your app visible.
 - The speech model is no longer copied into iPhone backups; after restoring one, download it again in the app.
 - Keyboard settings and Debugging are sections of the app's home page.
 - Debugging shows in TestFlight builds only. (Build 130 hid it there too; fixed.)

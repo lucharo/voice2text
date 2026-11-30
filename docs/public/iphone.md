@@ -98,24 +98,19 @@ sequenceDiagram
     Note over K,A: later mic taps record without leaving your app
 ```
 
-While you talk, a waveform, a timer and the name of the microphone in use cover the keys. Tap
-**Done** to finish: the keyboard shows "Transcribing…", then "Cleaning up…" if cleanup is on, then
-types the text. A dictation over about
+While you talk on iPhone, the keyboard shrinks to a strip with a timer, waveform, **Cancel** and
+**Done**, leaving more of your app visible. Tap **Done** to finish: the keyboard shows
+"Transcribing…", then "Cleaning up…" if cleanup is on, then
+types the text and brings the keys back. A dictation over about
 15 seconds is transcribed in pieces while you talk, so only the last piece is left after Done.
 **Cancel** stops without typing anything, though v2t still saves the dictation in History. Cancel
 stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
 nothing of the dictation.
 
-<div style="display: flex; flex-wrap: wrap; gap: 1rem; justify-content: center" markdown>
 <figure markdown>
   ![The v2t keyboard: suggestion bar with the hide chevron at its right end, letter keys, and a bottom row of 123, globe, emoji, space with v2t in its corner, the red mic key with a white waveform, and return](images/iphone/keyboard.png){ width="320" }
   <figcaption>The red mic key, left of return. The Simulator draws no iOS globe below the keys, so v2t shows its own here.</figcaption>
 </figure>
-<figure markdown>
-  ![The v2t keyboard while recording: a waveform, a timer and the microphone's name cover the keys, with Cancel and Done buttons at the bottom](images/iphone/recording.png){ width="320" }
-  <figcaption>Recording: Cancel or Done. "Test clip" is the Simulator's stand-in for a microphone.</figcaption>
-</figure>
-</div>
 
 ### The microphone session
 

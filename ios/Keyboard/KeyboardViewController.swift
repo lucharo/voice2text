@@ -33,7 +33,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var decoders: [SwipeDecoder] = []
   private var keyboardView: KeyboardView!
   private let bar = SuggestionBar()
-  private let panel = RecordingPanel()
+  private let panel = RecordingPanel(isCompact: UIDevice.current.userInterfaceIdiom == .phone)
   /// The user cancelled the current dictation: it shows no panel while it is still listening or transcribing;
   /// cleared once the app is idle again.
   private var cancelled = false
@@ -115,7 +115,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       guard let self else { return }
       cancelled = true  // the keys come straight back; its transcription is not typed
       dictation.cancel()
-      showDictation(.listening)  // hides the panel: the cancelled recording shows nothing more
+      showDictation(dictation.state)  // also restores the keys if cancel raced a completed dictation
     }
     // the app may end without another notification (quit or crashed): the panel checks the heartbeat itself
     panel.liveState = { [weak self] in self?.dictation.state }
@@ -143,7 +143,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       keyboardView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       keyboardView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       panel.topAnchor.constraint(equalTo: view.topAnchor),
-      panel.bottomAnchor.constraint(equalTo: keyboardView.bottomAnchor),
+      panel.bottomAnchor.constraint(equalTo: panel.isCompact ? view.bottomAnchor : keyboardView.bottomAnchor),
       panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
     ])
@@ -284,9 +284,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     dlog("page", [.init("page", .s("\(page)")), .init("form", .s("\(layout.form)")), .init("width", .d(Double(layout.width)))])
     keyboardView.setLayout(layout)
     bar.showsDismiss = !layout.form.isPad
-    heightConstraint?.constant = barHeight + layout.height
+    updateHeight()
     keysHeightConstraint?.constant = layout.height
-    if !panel.isHidden { showDictation(panel.state) }  // a rotation moves the bottom row the buttons sit on
+    if !panel.isCompact, !panel.isHidden { showDictation(panel.state) }  // the iPad buttons follow the bottom row
     syncEmojiPanel()  // the layout language or the keyboard's form may have changed under an open panel
     if page == .letters {
       engine.replaceLayout(with: Suggester(lexicons: engine.suggester.lexicons, layout: layout))
@@ -714,8 +714,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   private func resizeBar() {
     barHeightConstraint?.constant = barHeight
-    heightConstraint?.constant = barHeight + keyboardView.layout.height
+    updateHeight()
     refresh()
+  }
+
+  private func updateHeight() {
+    heightConstraint?.constant = panel.isCompact && !panel.isHidden
+      ? RecordingPanel.stripHeight : barHeight + keyboardView.layout.height
   }
 
   // MARK: dictation
@@ -727,7 +732,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     dictation.toggle()
   }
 
-  /// Covers the keys with the recording panel while dictating; the keys come back once the text is in.
+  /// Replaces the keys while dictating; the keys come back once the text is in.
   private func showDictation(_ state: DictationState) {
     let active = [.listening, .transcribing, .cleaningUp].contains(state)
     if state == .listening { waitEndedFrom = nil; doneIn = nil }
@@ -739,10 +744,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       showDoneIn()
       return
     }
-    view.layoutIfNeeded()
-    let layout = keyboardView.layout
-    let row = layout.keys.filter { $0.row == layout.metrics.rows - 1 }.map(\.frame).reduce(CGRect.null) { $0.union($1) }
-    panel.show(state, bottomRow: keyboardView.convert(row, to: panel))
+    var bottomRow = CGRect.zero
+    if !panel.isCompact {
+      view.layoutIfNeeded()
+      let layout = keyboardView.layout
+      let row = layout.keys.filter { $0.row == layout.metrics.rows - 1 }.map(\.frame).reduce(CGRect.null) { $0.union($1) }
+      bottomRow = keyboardView.convert(row, to: panel)
+    }
+    panel.show(state, bottomRow: bottomRow)
     // show() can find the app gone and hide the panel at once (onStateChange): then the keys must come back
     setPanel(visible: !panel.isHidden)
     showDoneIn()
@@ -769,6 +778,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     bar.isHidden = visible || emojiPanel != nil
     emojiPanel?.isHidden = visible || emojiSearch != nil  // the clear recording panel would show the emoji grid through it
     emojiSearch?.isHidden = visible
+    updateHeight()
     panel.accessibilityViewIsModal = visible
     if visible != wasModal { UIAccessibility.post(notification: .screenChanged, argument: visible ? panel.focusTarget : nil) }
   }

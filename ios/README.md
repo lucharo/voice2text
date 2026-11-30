@@ -69,7 +69,7 @@ iOS gives keyboards no microphone, so the app records:
    5 min, 15 min, 1 hour or until turned off). During that time the mic records from the keyboard without leaving your app. The orange
    microphone dot shows while the session is on, and the app has a Stop microphone session button.
 3. Only what you say between tapping the mic and tapping it again is kept; nothing else is buffered or saved.
-4. The keyboard's recording view and the app name the microphone in use ("iPhone Microphone", a wired headset).
+4. The app and the iPad keyboard's recording view name the microphone in use ("iPhone Microphone", a wired headset).
    By default the session records from the iPhone's own microphone even with AirPods connected, so Bluetooth
    headphones stay in music mode and other apps' audio plays at its usual level. Microphone › Connected headset
    records from AirPods or a wired headset instead; with AirPods, music drops to call quality while the session is
