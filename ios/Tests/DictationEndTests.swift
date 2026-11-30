@@ -73,7 +73,7 @@ final class TestClock: @unchecked Sendable {
   let clock = TestClock()
 
   /// A service with its model "on the device" (a temporary folder), no cleanup, and `speech` as the model.
-  func service(_ speech: StubSpeech, loadedBefore: Bool = false,
+  func service(_ speech: StubSpeech, loadedBefore: Bool = false, recorder: AudioSource = StoppedAudio(),
                recommendation: Recommendation = .choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))) throws -> DictationService {
     let model = dir.appending(path: "Models/model")
     try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
@@ -82,7 +82,7 @@ final class TestClock: @unchecked Sendable {
     if loadedBefore { store.markLoaded() }
     let dictation = DictationService(
       recommendation: recommendation, history: History(file: dir.appending(path: "h.json")),
-      dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: StoppedAudio(), store: store,
+      dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: recorder, store: store,
       engine: speech, defaults: defaults, now: { [clock] in clock.now })
     dictation.refreshModelStorage()
     return dictation
@@ -202,6 +202,105 @@ final class TestClock: @unchecked Sendable {
     #expect(dictation.history.items.count == 1)
     #expect(dictation.state == .idle)
     dictation.coolDown()
+  }
+
+  /// With "Stop after each recording" (-1), Stop turns off the microphone right away while still transcribing and
+  /// delivering the text, then stops the heartbeat.
+  @Test func stopAfterEachRecordingFreesTheMicrophoneAtStop() async throws {
+    defaults.set(-1, forKey: "warmMinutes")
+    let speech = StubSpeech()
+    let audio = StoppedAudio()
+    let dictation = try service(speech, recorder: audio)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    dictation.start()
+    #expect(audio.running)
+    await speech.holdTheNextDecode()
+    dictation.stop()
+    await speech.waitUntilHeld()
+    #expect(audio.running == false)
+    #expect(dictation.state == .transcribing)
+
+    try await releaseAndWaitForTheWork(dictation, speech)
+
+    #expect(dictation.state == .needsApp)
+    #expect(defaults.double(forKey: DictationChannel.heartbeatKey) == 0)
+    #expect(defaults.string(forKey: DictationChannel.resultKey) == "<208800> <192000> <231200>")
+  }
+
+  /// iOS taking the microphone after Done (a call, AirPods connecting) frees it, but the stopped dictation still
+  /// transcribes from the samples it has and is typed.
+  @Test func losingTheMicrophoneAfterDoneStillDeliversTheText() async throws {
+    let speech = StubSpeech()
+    let audio = StoppedAudio()
+    let dictation = try service(speech, recorder: audio)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    dictation.start()
+    await speech.holdTheNextDecode()
+    dictation.stop()
+    await speech.waitUntilHeld()
+
+    dictation.audioLost()
+    #expect(audio.running == false)
+    try await releaseAndWaitForTheWork(dictation, speech)
+
+    #expect(defaults.string(forKey: DictationChannel.resultKey) == "<208800> <192000> <231200>")
+    #expect(dictation.state == .needsApp)
+    #expect(defaults.double(forKey: DictationChannel.heartbeatKey) == 0)
+  }
+
+  /// Losing the microphone with no dictation under way ends the session.
+  @Test func losingTheMicrophoneWhileIdleEndsTheSession() async throws {
+    let audio = StoppedAudio()
+    let dictation = try service(StubSpeech(), recorder: audio)
+    await dictation.prepareModel()
+    dictation.warmUp()
+
+    dictation.audioLost()
+
+    #expect(audio.running == false)
+    #expect(dictation.state == .needsApp)
+  }
+
+  /// "Stop after each recording" with the mic turned on and never used still turns off, after five minutes.
+  @Test func stopAfterEachRecordingTurnsAnUnusedSessionOff() async throws {
+    defaults.set(-1, forKey: "warmMinutes")
+    let audio = StoppedAudio()
+    let dictation = try service(StubSpeech(), recorder: audio)
+    await dictation.prepareModel()
+    let on = clock.now
+    dictation.warmUp()
+
+    clock.now = on.addingTimeInterval(4 * 60)
+    dictation.beat()
+    #expect(dictation.state == .idle)
+    clock.now = on.addingTimeInterval(5 * 60 + 1)
+    dictation.beat()
+    #expect(dictation.state == .needsApp)
+    #expect(audio.running == false)
+  }
+
+  /// Cancelling after Done with "Stop after each recording" frees the mic, stops the heartbeat and delivers nothing.
+  @Test func cancelAfterDoneWithStopAfterEachRecordingStopsHeartbeat() async throws {
+    defaults.set(-1, forKey: "warmMinutes")
+    let speech = StubSpeech()
+    let audio = StoppedAudio()
+    let dictation = try service(speech, recorder: audio)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    dictation.start()
+    await speech.holdTheNextDecode()
+    dictation.stop()
+    await speech.waitUntilHeld()
+
+    dictation.cancelTranscription()
+    try await releaseAndWaitForTheWork(dictation, speech)
+
+    #expect(audio.running == false)
+    #expect(dictation.state == .needsApp)
+    #expect(defaults.double(forKey: DictationChannel.heartbeatKey) == 0)
+    expectNothingDelivered(dictation)
   }
 }
 
