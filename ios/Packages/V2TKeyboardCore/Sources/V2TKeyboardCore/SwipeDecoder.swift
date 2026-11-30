@@ -89,6 +89,8 @@ public final class SwipeDecoder: @unchecked Sendable {
     let starts = nearestLetters(to: trace[0], 2), ends = nearestLetters(to: trace[trace.count - 1], 2)
     var best: [Candidate] = []
     let keep = limit * 2  // room for case variants ("us", "US") collapsed below
+    // the most a case penalty can add to a score: nothing unless one is tuned below zero
+    let caseBonus = max(0, -min(properNounPenalty, acronymPenalty))
     for s in starts {
       for e in ends {
         for id in buckets[Int(s - 97) * 26 + Int(e - 97)] {
@@ -102,7 +104,7 @@ public final class SwipeDecoder: @unchecked Sendable {
           if best.count >= keep {
             let d0 = max(0, Double(hypot(first.x - trace[0].x, first.y - trace[0].y)) - drift)
             let d1 = max(0, Double(hypot(last.x - trace[trace.count - 1].x, last.y - trace[trace.count - 1].y)) - drift)
-            let bound = -0.5 * (pow(d0 / (endpointStd * radius), 2) + pow(d1 / (endpointStd * radius), 2)) + lFreq + (bonus[i] ?? 0)
+            let bound = -0.5 * (pow(d0 / (endpointStd * radius), 2) + pow(d1 / (endpointStd * radius), 2)) + lFreq + caseBonus + (bonus[i] ?? 0)
             if bound <= best[best.count - 1].score { continue }
           }
           guard let (word, score) = score(i, q, bonus: bonus) else { continue }

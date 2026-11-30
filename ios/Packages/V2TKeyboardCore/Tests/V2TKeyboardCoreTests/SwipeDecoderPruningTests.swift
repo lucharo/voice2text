@@ -22,9 +22,11 @@ struct SwipeDecoderPruningTests {
     return Array(best.filter { seen.insert($0.word.lowercased()).inserted }.prefix(limit)).map { .init(word: $0.word, score: $0.score) }
   }
 
-  static func check(_ lex: Lexicon, _ language: KeyboardLanguage, extra: [String], seed: UInt64) throws -> Int {
+  static func check(_ lex: Lexicon, _ language: KeyboardLanguage, extra: [String], seed: UInt64,
+                    tune: (SwipeDecoder) -> Void = { _ in }) throws -> Int {
     let layout = KeyboardLayout(width: 402, language: language)
     let d = SwipeDecoder(lexicon: lex, layout: layout)
+    tune(d)
     var rng = SeededRandom(state: seed)
     var checked = 0
     for (n, w) in (SwipeDecoderTests.commonWords(lex, 150) + extra).enumerated() {
@@ -41,6 +43,13 @@ struct SwipeDecoderPruningTests {
 
   @Test func englishLayoutPrunesNothingThatWouldRank() throws {
     #expect(try Self.check(Fixtures.english.get(), .english, extra: ["keyboard", "dictation", "put", "speed"], seed: 11) > 300)
+  }
+
+  /// Case penalties tuned below zero (QualityTuning can) raise a name's or acronym's score: the bound allows for it.
+  @Test func negativeCasePenaltiesPruneNothingThatWouldRank() throws {
+    #expect(try Self.check(Fixtures.english.get(), .english, extra: ["us", "uk", "it", "am", "ok"], seed: 13) {
+      $0.acronymPenalty = -10; $0.properNounPenalty = -3
+    } > 300)
   }
 
   /// ñ has a key of its own on the Spanish layout but folds to n in the lexicon's keys, which is what foldDrift covers.
