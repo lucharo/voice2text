@@ -138,37 +138,42 @@ import UIKit
   /// upload met a newer server record.
   private func pass() async throws -> Bool? {
     let remote = try await cloud.fetch()
-    let written = changes
-    defer { if changes != written { wrote() } }
     guard settings.iCloudSyncEnabled else { status = .off; return nil }  // turned off while fetching
-    let upload: (entries: DictionaryMerge.Records, learned: Set<String>?)? = try dictionary.transaction {
-      // none on a first sync, which the merge treats apart; an unreadable one counts as none
-      let synced = (try? Data(contentsOf: stateFile)).flatMap { try? JSONDecoder().decode(DictionaryMerge.Records.self, from: $0) }
-      let merged = DictionaryMerge.run(text: dictionary.text, synced: synced, remote: remote.entries,
-                                       changes: try dictionary.committedChanges(), device: device)
-      // a record over the limit would be refused, and leaving it out would read as a deletion elsewhere
-      let largest = max(merged.records.map { CloudKitDictionary.size(key: $0.key, $0.value) }.max() ?? 0,
-                        CloudKitDictionary.size(learned: settings.learnedWords.union(remote.learned)))
-      guard largest <= CloudKitDictionary.recordLimit else { status = .tooLarge(bytes: largest); return nil }
-      // in one coordinated update the keyboard cannot interleave with; it returns any word the keyboard kept meanwhile
-      let had = settings.learnedWords
-      let learned = try settings.learn(remote.learned)
-      if learned != had { changes += 1 }
-      // the download is not a change made here
-      if merged.text != dictionary.text {
-        try dictionary.write(merged.text, asChanges: false)
-        changes += 1
+    let upload: (entries: DictionaryMerge.Records, learned: Set<String>?)?
+    let written = changes
+    // told once the local writes are done (even when a later one failed), not after the upload, which may outlast
+    // the time iOS gives a push
+    do {
+      defer { if changes != written { wrote() } }
+      upload = try dictionary.transaction {
+        // none on a first sync, which the merge treats apart; an unreadable one counts as none
+        let synced = (try? Data(contentsOf: stateFile)).flatMap { try? JSONDecoder().decode(DictionaryMerge.Records.self, from: $0) }
+        let merged = DictionaryMerge.run(text: dictionary.text, synced: synced, remote: remote.entries,
+                                         changes: try dictionary.committedChanges(), device: device)
+        // a record over the limit would be refused, and leaving it out would read as a deletion elsewhere
+        let largest = max(merged.records.map { CloudKitDictionary.size(key: $0.key, $0.value) }.max() ?? 0,
+                          CloudKitDictionary.size(learned: settings.learnedWords.union(remote.learned)))
+        guard largest <= CloudKitDictionary.recordLimit else { status = .tooLarge(bytes: largest); return nil }
+        // in one coordinated update the keyboard cannot interleave with; it returns any word the keyboard kept meanwhile
+        let had = settings.learnedWords
+        let learned = try settings.learn(remote.learned)
+        if learned != had { changes += 1 }
+        // the download is not a change made here
+        if merged.text != dictionary.text {
+          try dictionary.write(merged.text, asChanges: false)
+          changes += 1
+        }
+        // written on a first sync even when empty, so the next sync is not a first one
+        if merged.records != synced {
+          let e = JSONEncoder()
+          e.outputFormatting = .sortedKeys
+          try e.encode(merged.records).write(to: stateFile, options: .atomic)
+        }
+        // the records now carry them
+        if FileManager.default.fileExists(atPath: dictionary.changesFile.path()) { try FileManager.default.removeItem(at: dictionary.changesFile) }
+        // only what iCloud lacks; one that fails to upload differs again at the next sync and goes then
+        return (merged.records.filter { remote.entries[$0.key] != $0.value }, learned == remote.learned ? nil : learned)
       }
-      // written on a first sync even when empty, so the next sync is not a first one
-      if merged.records != synced {
-        let e = JSONEncoder()
-        e.outputFormatting = .sortedKeys
-        try e.encode(merged.records).write(to: stateFile, options: .atomic)
-      }
-      // the records now carry them
-      if FileManager.default.fileExists(atPath: dictionary.changesFile.path()) { try FileManager.default.removeItem(at: dictionary.changesFile) }
-      // only what iCloud lacks; one that fails to upload differs again at the next sync and goes then
-      return (merged.records.filter { remote.entries[$0.key] != $0.value }, learned == remote.learned ? nil : learned)
     }
     guard let upload else { return nil }
     guard !upload.entries.isEmpty || upload.learned != nil else { return false }

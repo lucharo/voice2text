@@ -13,8 +13,9 @@ import UIKit
   var calls = 0
   /// Runs once, between a device's fetch and its save: another device saving meanwhile.
   var beforeNextSave: (() -> Void)?
-  /// When set, each fetch waits here before answering, as a slow network would.
+  /// When set, each fetch, or each save, waits here before answering, as a slow network would.
   var hold: (() async -> Void)?
+  var holdSave: (() async -> Void)?
   /// When set, fetches fail with it.
   var fetchError: Error?
   /// Subscriptions saved, by any device; the next `failingSubscriptions` fail.
@@ -36,6 +37,7 @@ import UIKit
   }
   func save(entries: DictionaryMerge.Records, learned: Set<String>?, while proceed: @escaping () -> Bool) async throws -> Bool {
     calls += 1
+    await holdSave?()
     beforeNextSave?()
     beforeNextSave = nil
     guard proceed() else { throw CancellationError() }  // as CloudKitDictionary.upload, before each request
@@ -622,5 +624,25 @@ final class Clock {
     #expect(before == 0)
     #expect(afterDownload == 1)
     #expect(phone.keyboardTold == 1)
+  }
+
+  /// The words are written before the upload, which can outlast the time iOS gives a push: the keyboard is told
+  /// then, not once the upload ends.
+  @Test func anOpenKeyboardIsToldBeforeAStalledUpload() async throws {
+    let pad = try Device("", learned: ["marimo"], cloud: cloud, clock: clock)
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    clock.at(1); await pad.sync.start().value
+    let (released, release) = AsyncStream<Void>.makeStream()
+    cloud.holdSave = { for await _ in released { return } }
+
+    let result = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID, deadline: .milliseconds(100))
+    let told = phone.keyboardTold
+    cloud.holdSave = nil
+    release.yield()
+    await phone.sync.sync().value
+
+    #expect(result == .failed)
+    #expect(told == 1)
+    #expect(cloud.records.keys.sorted() == ["term:claude"])
   }
 }
