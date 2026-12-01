@@ -58,6 +58,8 @@ final class KeyboardView: UIView {
   private var arbiter: TouchArbiter<ObjectIdentifier>
   /// The finger whose balloon is showing, so another finger lifting does not hide it.
   private var previewOwner: ObjectIdentifier?
+  /// Holds the screen's top rate while a finger types (#237).
+  let frameBoost = FrameRateBoost()
 
   init(layout: KeyboardLayout) {
     self.layout = layout
@@ -287,6 +289,7 @@ final class KeyboardView: UIView {
   // MARK: touches
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    frameBoost.touch()
     for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
       let p = touch.location(in: self)
       guard let key = layout.key(at: p) else { continue }
@@ -343,6 +346,7 @@ final class KeyboardView: UIView {
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+    frameBoost.touch()
     for touch in touches {
       let id = ObjectIdentifier(touch)
       guard let track = tracks[id] else { continue }

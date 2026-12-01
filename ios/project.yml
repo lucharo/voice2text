@@ -95,6 +95,8 @@ targets:
         CFBundleDisplayName: v2t
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # lets the keyboard draw above 60 Hz on a ProMotion iPhone (FrameRateBoost, #237)
+        CADisableMinimumFrameDurationOnPhone: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController

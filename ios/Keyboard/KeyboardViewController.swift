@@ -222,6 +222,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     dictation.detach()
     panel.stopTimer()
     frameProbe.stop()
+    keyboardView.frameBoost.stop()
     dlog("disappear")
     debugLog?.flush(wait: true)  // iOS may end a closed keyboard before a queued write runs
   }
