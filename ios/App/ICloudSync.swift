@@ -28,6 +28,8 @@ import UIKit
   let settings: Settings
   private let cloud: DictionaryCloud
   private let device: String
+  /// Tells an open keyboard that a sync wrote downloaded entries or learned words (`DictationChannel.dictionarySynced`).
+  private let wrote: @MainActor () -> Void
   private var observers: [NSObjectProtocol] = []
   /// Nothing syncs before `start`, so a launch that skips it (UI tests) never touches iCloud.
   private var started = false
@@ -45,11 +47,13 @@ import UIKit
   /// `device` is the hardware model ("iPhone17,1"), which needs no permission; the name the user gave the device
   /// needs an entitlement since iOS 16 (https://developer.apple.com/documentation/uikit/uidevice/name).
   init(dictionary: PersonalDictionary, settings: Settings = .shared, cloud: DictionaryCloud? = nil,
-       device: String = Recommendation.Device.current.model) {
+       device: String = Recommendation.Device.current.model,
+       wrote: @escaping @MainActor () -> Void = { DictationChannel.post(DictationChannel.dictionarySynced) }) {
     self.dictionary = dictionary
     self.settings = settings
     self.cloud = cloud ?? CloudKitDictionary()
     self.device = device
+    self.wrote = wrote
     status = settings.iCloudSyncEnabled ? .synced : .off
   }
 
@@ -134,6 +138,8 @@ import UIKit
   /// upload met a newer server record.
   private func pass() async throws -> Bool? {
     let remote = try await cloud.fetch()
+    let written = changes
+    defer { if changes != written { wrote() } }
     guard settings.iCloudSyncEnabled else { status = .off; return nil }  // turned off while fetching
     let upload: (entries: DictionaryMerge.Records, learned: Set<String>?)? = try dictionary.transaction {
       // none on a first sync, which the merge treats apart; an unreadable one counts as none

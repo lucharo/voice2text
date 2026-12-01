@@ -46,6 +46,9 @@ enum DictationChannel {
   /// Cancel after Done: the app stops transcribing that dictation and keeps nothing of it.
   static let cancel = "es.luischav.v2t.dictation.cancel"
   static let changed = "es.luischav.v2t.dictation.changed"
+  /// The app's iCloud sync wrote downloaded dictionary entries or learned words: a keyboard open meanwhile (a
+  /// background push can sync while it is) reloads the words autocorrect leaves alone.
+  static let dictionarySynced = "es.luischav.v2t.dictionary.synced"
   static let stateKey = "dictation.state"
   static let heartbeatKey = "dictation.heartbeat"
   static let resultKey = "dictation.result"

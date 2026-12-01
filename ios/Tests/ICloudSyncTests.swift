@@ -68,13 +68,17 @@ final class Clock {
   let settings = Settings(defaults: UserDefaults(suiteName: "v2t-sync-\(UUID().uuidString)")!)
   let dictionary: PersonalDictionary
   let sync: ICloudSync
+  /// How many times a sync told an open keyboard it wrote downloaded words.
+  var keyboardTold = 0
 
   init(_ text: String, learned: [String] = [], model: String = "iPhone17,1", cloud: FakeCloud, clock: Clock) throws {
     self.clock = clock
     dictionary = PersonalDictionary(file: dir.appending(path: "dictionary.txt"), now: { clock.now })
     try dictionary.save(text)
     for w in learned { settings.learn(w) }
-    sync = ICloudSync(dictionary: dictionary, settings: settings, cloud: cloud, device: model)
+    var told: (() -> Void)?
+    sync = ICloudSync(dictionary: dictionary, settings: settings, cloud: cloud, device: model, wrote: { told?() })
+    told = { [weak self] in self?.keyboardTold += 1 }
   }
 
   let clock: Clock
@@ -600,5 +604,23 @@ final class Clock {
     #expect(afterFirst.1 == .synced)
     #expect(afterFirst.2 == ["term:claude"])
     #expect(cloud.subscriptions == 1)
+  }
+
+  /// A background push can sync while the keyboard is open in another app: a sync that writes downloaded words
+  /// tells it to reload them, and one that writes nothing does not.
+  @Test func aSyncThatWritesDownloadedWordsTellsAnOpenKeyboard() async throws {
+    let pad = try Device("", learned: ["marimo"], cloud: cloud, clock: clock)
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    clock.at(1); await phone.sync.start().value
+    clock.at(2); await pad.sync.start().value
+    let before = phone.keyboardTold
+
+    _ = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+    let afterDownload = phone.keyboardTold
+    _ = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+
+    #expect(before == 0)
+    #expect(afterDownload == 1)
+    #expect(phone.keyboardTold == 1)
   }
 }
