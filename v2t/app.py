@@ -694,6 +694,7 @@ class VoiceToText:
         self.rate_mismatch_seen = False
         self.input_rate: float | None = None  # the input's nominal rate at the last open
         self.recording_input_id: int | None = None  # the input the recording is on now
+        self.default_seen_id: int | None = None  # the default input _check_input last saw
         self.input_checked_at = 0.0
         self.notice = ""  # said on the pill until notice_until: the input changed
         self.notice_until = 0.0
@@ -1229,7 +1230,7 @@ class VoiceToText:
             self.cancel_requested = False
             self.current_audio = None
             self.delivered = False
-            self.recording_input_id = self.devices_input_id
+            self.recording_input_id = self.default_seen_id = self.devices_input_id
             if show:
                 self._show_recording()
 
@@ -1287,6 +1288,17 @@ class VoiceToText:
         self.input_checked_at = now
         current = _default_input_id()
         changed = current is not None and self.recording_input_id is not None and current != self.recording_input_id
+        if changed and _device_name(self.recording_input_id) is not None:
+            # the microphone recording is still there, so the stream stays on it (a new
+            # default beside it: AirPods connecting); it is still the one to watch, and
+            # the next recording opens on the new default
+            if current != self.default_seen_id:
+                self.default_seen_id = current
+                logger.info(
+                    f"The default input is now {_device_name(current) or 'another microphone'}; "
+                    "this recording stays on its microphone"
+                )
+            changed = False
         expired = bool(self.notice) and now >= self.notice_until
         if not (changed or expired):
             return
@@ -1294,13 +1306,8 @@ class VoiceToText:
             if not (self.recording and self.shown):
                 return
             if changed:
-                previous, self.recording_input_id = self.recording_input_id, current
+                self.recording_input_id = self.default_seen_id = current
                 name = _device_name(current) or "another microphone"
-                if _device_name(previous) is not None:
-                    # the microphone recording is still there, so the stream stays on it
-                    # (a new default beside it: AirPods connecting); the next opens anew
-                    logger.info(f"The default input is now {name}; this recording stays on its microphone")
-                    return
                 logger.warning(f"The input went away during the recording; it goes on with {name}")
                 if isinstance(self.frames, Capture):
                     self.frames.switched_to = name

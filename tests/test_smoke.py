@@ -7331,7 +7331,13 @@ class V2TSmokeTests(unittest.TestCase):
         with mock.patch.object(app, "_device_name", side_effect=names.get):
             clock.return_value += 1.0
             voice._check_input()
-        status = config.read_status()
+            status = config.read_status()
+            # the AirPods go again: the default is back on 89, which the stream never left
+            app._default_input_id.return_value = 89
+            del names[91]
+            clock.return_value += 1.0
+            voice._check_input()
+            back = config.read_status()
         self._speak(voice, clock, 1, 16000)
         voice.on_release("HOTKEY")
         voice.stt = self._whole_file_stt()
@@ -7339,7 +7345,25 @@ class V2TSmokeTests(unittest.TestCase):
             voice.process_next(timeout=0)
 
         self.assertNotIn("notice", status)
+        self.assertNotIn("notice", back)
         self.assertNotIn("input_switched_to", config.read_history()[-1])
+
+    def test_the_recording_microphone_going_while_another_is_default_is_a_switch(self):
+        voice, _tap = self._tapper()
+        clock = app.time.perf_counter
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        app._default_input_id.return_value = 91  # AirPods connect: the stream stays on 89
+        names = {89: "MacBook Pro Microphone", 91: "AirPods"}
+        with mock.patch.object(app, "_device_name", side_effect=names.get):
+            clock.return_value += 1.0
+            voice._check_input()
+            del names[89]  # then the microphone recording goes away
+            clock.return_value += 1.0
+            voice._check_input()
+
+        self.assertEqual(config.read_status().get("notice"), "Switched to AirPods")
+        self.assertEqual(voice.frames.switched_to, "AirPods")
 
     def test_a_streamed_recording_at_three_times_the_frames_is_decoded_resampled(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
