@@ -518,11 +518,12 @@ _Created: 2026-10-19 · Unresolved until #52 has iPhone timings._
 
 **Short answer:** no. A tap's own handling (engine, suggestion bar, bold slot) is 4.8 ms median and 10.0 ms p95 on an
 iPhone 16 Pro, and 4.2 ms of that median is the suggestion bar's search. The character goes to the app in the engine step, before
-that search. Lift to the keyboard's next frame is 51 ms median: 17.6 ms (p95 26.3) for iOS to deliver the touch, then a
-steady 33.5 ms from handling to the next CADisplayLink frame, two frames at 60 Hz, followed up in #237. 62 of 319 bar
-updates took longer than one 120 Hz frame. Moving the search off the main thread was not measured; it could only help
-those keys, and only when the search crosses a frame deadline, while the bold slot's autocorrection reads that search
-when space comes next. Decision: the search stays on the main thread until #237 explains the 33.5 ms.
+that search. The debug log's `frame` lines estimate lift to the next frame at 51 ms median: 17.6 ms (p95 26.3)
+from the touch's timestamp to the key's handling, then a steady 33.5 ms from handling to the target timestamp of the
+next CADisplayLink callback. That is an estimate: the probe sees display-link callbacks, not when the frame reaches the
+screen. 62 of 319 bar updates took longer than one 120 Hz frame. Moving the search off the main thread was not measured,
+and counting slow searches does not say which frames it would bring forward. Decision: the search stays on the main
+thread until #237 explains the 33.5 ms.
 
 ## Does a scripted typing run on the iPhone tell us anything?
 
