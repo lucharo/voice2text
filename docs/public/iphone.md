@@ -146,8 +146,8 @@ flowchart LR
   off. The longest heard side applies first, and a second line for the same heard side is ignored.
   The file format is the Mac app's, so you can paste your Mac dictionary into **Edit as text**.
   **Sync with iCloud**, at the bottom, keeps the dictionary and the words you keep on the keyboard
-  the same on your iPhones and iPads, through your private iCloud database, encrypted; it is on
-  unless you turn it off. Changes from another device arrive when you open v2t. A word you delete
+  the same on your iPhones, iPads and the Mac menu app, through your private iCloud database,
+  encrypted; it is on unless you turn it off. Changes from another device arrive when you open v2t. A word you delete
   on one device goes from the others too. Comment lines in the file stay on each device, and
   nothing else syncs: not History, and never audio, which does not leave the device.
 - **History** lists your dictations on this device, newest first, as cards of one height: three

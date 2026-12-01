@@ -34,4 +34,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: zsh tests/release-tag-check.zsh
-      - run: xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework SwiftUI
+      - run: xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/*.swift v2t/native/dictionary/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework CloudKit -framework Security -framework SwiftUI
+      - name: The Mac app's iCloud dictionary sync, against an in-memory iCloud
+        run: zsh tests/native/run.zsh

@@ -63,8 +63,14 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
     return kept
   }
 
+  /// The App Group's copy on iOS, which the app and the keyboard share. The Mac app (which compiles this file too)
+  /// always names its file, `~/.v2t/dictionary.txt`, so it has none.
   static var defaultFile: URL? {
+    #if os(iOS)
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Settings.group)?.appending(path: "dictionary.txt")
+    #else
+    nil
+    #endif
   }
 
   /// Reads the file again: the keyboard adds words the user keeps, so a copy loaded earlier may be stale.
@@ -264,11 +270,15 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
 
   /// Each replacement applies to the text the previous ones left, so their order matters. iCloud sync gives each
   /// device the same rules but not the same file order, so the order is fixed here instead: the longest heard
-  /// side first, so "new york => NYC" wins over "york => Yorkshire", then alphabetically.
+  /// side first, so "new york => NYC" wins over "york => Yorkshire", then alphabetically. The Mac orders them the
+  /// same way (v2t/config.py `ordered_replacements`), so length and order are counted as Python counts them: in
+  /// Unicode scalars and by their values, not in characters ("á" written as "a" and an accent is two).
   func applyReplacements(_ input: String) -> String {
     var out = input
     let ordered = entries.replacements.sorted { a, b in
-      a.heard.count != b.heard.count ? a.heard.count > b.heard.count : a.heard.lowercased() < b.heard.lowercased()
+      let (x, y) = (a.heard.unicodeScalars, b.heard.unicodeScalars)
+      if x.count != y.count { return x.count > y.count }
+      return a.heard.lowercased().unicodeScalars.map(\.value).lexicographicallyPrecedes(b.heard.lowercased().unicodeScalars.map(\.value))
     }
     for (heard, written) in ordered {
       let pattern = "(?<!\\w)" + NSRegularExpression.escapedPattern(for: heard) + "(?!\\w)"

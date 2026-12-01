@@ -483,21 +483,27 @@ def cmd_dictionary(argv: list[str]) -> int:
         return 0
     if a.action == "add":
         entry = " ".join(a.entry).strip()
-        if "=>" in entry:
-            heard, _, written = entry.partition("=>")
-            replacements.append((heard.strip(), written.strip()))
-        else:
-            terms.append(entry)
-        path = config.write_dictionary(terms, replacements)
+        # read again under the lock the menu app's iCloud sync also takes, so an
+        # entry it downloads meanwhile is kept
+        with config.dictionary_lock():
+            terms, replacements = config.read_dictionary()
+            if "=>" in entry:
+                heard, _, written = entry.partition("=>")
+                replacements.append((heard.strip(), written.strip()))
+            else:
+                terms.append(entry)
+            path = config.write_dictionary(terms, replacements)
         print(f"added to {path}")
         return 0
     if a.action == "import-wispr":
         new_terms, new_replacements = import_wispr_dictionary(a.db.expanduser())
-        before = len(terms) + len(replacements)
-        path = config.write_dictionary(
-            terms + new_terms, replacements + new_replacements
-        )
-        terms, replacements = config.read_dictionary()
+        with config.dictionary_lock():
+            terms, replacements = config.read_dictionary()
+            before = len(terms) + len(replacements)
+            path = config.write_dictionary(
+                terms + new_terms, replacements + new_replacements
+            )
+            terms, replacements = config.read_dictionary()
         print(
             f"imported {len(terms) + len(replacements) - before} new entries from Wispr Flow "
             f"({len(terms)} terms, {len(replacements)} replacements in {path})"
@@ -749,6 +755,12 @@ def cmd_menubar(argv: list[str]) -> int:
         "--identity",
         help="build only: codesign identity (default: the best one in the keychain)",
     )
+    parser.add_argument(
+        "--provisioning-profile",
+        type=Path,
+        help="build only: a provisioning profile granting iCloud, so the dictionary syncs "
+        "with the iPhone (the release script passes the Developer ID one)",
+    )
     args = parser.parse_args(argv)
     if args.action == "install":
         path = menubar.install()
@@ -761,7 +773,12 @@ def cmd_menubar(argv: list[str]) -> int:
         if destination.suffix != ".app":
             destination = destination / menubar.APP_NAME
         destination.parent.mkdir(parents=True, exist_ok=True)
-        path = menubar.build(destination, bake_paths=False, identity=args.identity)
+        path = menubar.build(
+            destination,
+            bake_paths=False,
+            identity=args.identity,
+            profile=args.provisioning_profile.expanduser() if args.provisioning_profile else None,
+        )
         print(f"built {path}")
     else:
         menubar.open_app()

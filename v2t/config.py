@@ -12,6 +12,7 @@ Zero config works: the defaults below are the shipped behaviour
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -596,10 +597,25 @@ def append_history(record: dict) -> None:
         raise OSError(f"history database: {error}") from error
 
 
-def replacements_fired(text: str, replacements: list[tuple[str, str]]) -> list[str]:
-    """The `heard => written` entries that change `text`, applied in file order."""
-    fired = []
+def ordered_replacements(replacements: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The replacements in the order they apply: one per heard side (the first line,
+    ignoring case), longest heard side first, then alphabetically, so "new york => NYC"
+    runs before "york => Yorkshire". The iPhone app uses the same rule
+    (`PersonalDictionary.applyReplacements`): iCloud sync gives each device the same
+    entries but not the same line order, so file order would differ between devices."""
+    seen: set[str] = set()
+    rules = []
     for heard, written in replacements:
+        if heard.lower() not in seen:
+            seen.add(heard.lower())
+            rules.append((heard, written))
+    return sorted(rules, key=lambda rule: (-len(rule[0]), rule[0].lower()))
+
+
+def replacements_fired(text: str, replacements: list[tuple[str, str]]) -> list[str]:
+    """The `heard => written` entries that change `text`, in the order they apply."""
+    fired = []
+    for heard, written in ordered_replacements(replacements):
         rewritten = apply_replacements(text, [(heard, written)])
         if rewritten != text:
             fired.append(f"{heard} => {written}")
@@ -618,6 +634,24 @@ DICTIONARY_HEADER = """\
 #   heard => written     an exact replacement applied after cleanup (case-insensitive)
 # Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.
 """
+
+
+@contextlib.contextmanager
+def dictionary_lock():
+    """Held around a read-modify-write of dictionary.txt (`v2t dictionary add`,
+    `import-wispr`). The menu app's iCloud sync takes the same lock around its own
+    read, merge and write (v2t/native/DictionarySync.swift), so neither writes over
+    entries the other added meanwhile; a deletion that never happened would then
+    reach the iPhone. A hand edit takes no lock: the sync checks the file is
+    unchanged before it writes."""
+    path = dictionary_path().with_name("dictionary.lock")
+    _config_parent(path)
+    with path.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def dictionary_mtime() -> float:
@@ -744,11 +778,12 @@ def apply_replacements(text: str, replacements: list[tuple[str, str]]) -> str:
 
     The text comes with its spelled-out acronyms joined, so a heard side written
     that way also matches joined: "A B testing => A/B testing" matches "AB testing"
-    as well as "a b testing", and "U.S. => United States" matches "US".
+    as well as "a b testing", and "U.S. => United States" matches "US". They apply in
+    `ordered_replacements` order, each to the text the ones before it left.
     """
     import re
 
-    for heard, written in replacements:
+    for heard, written in ordered_replacements(replacements):
         pattern = re.escape(heard)
         # one-letter words capitalised, so "a b testing" is heard as "AB testing" too
         letters = re.sub(r"(?<![\w'’])[a-z](?![\w'’])", lambda m: m.group().upper(), heard)

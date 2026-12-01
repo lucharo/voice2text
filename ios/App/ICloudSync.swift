@@ -2,7 +2,8 @@ import CloudKit
 import Foundation
 import UIKit
 
-/// Syncs the dictionary's entries and the keyboard's learned words with the user's other iPhones and iPads,
+/// Syncs the dictionary's entries and the keyboard's learned words with the user's other iPhones and iPads (and the
+/// entries with the Mac menu app, v2t/native/DictionarySync.swift),
 /// through the user's private iCloud database, with the words in encrypted fields (`CloudKitDictionary`). Only
 /// the app syncs: the keyboard keeps reading and writing the App Group, and what it adds while the app is closed
 /// goes up at the next sync. Runs at launch, on return to the foreground, when the iCloud account changes and

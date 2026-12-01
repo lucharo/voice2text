@@ -21,12 +21,16 @@ targets:
   V2T:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources:
+      - App
+      - Shared
+      # the dictionary, its iCloud merge and its CloudKit records, shared with the Mac app (v2t/native/dictionary)
+      - ../v2t/native/dictionary
     entitlements:
       path: App/V2T.entitlements
       properties:
         com.apple.security.application-groups: [group.es.luischav.v2t]
-        # the dictionary and learned words in the user's private CloudKit database (App/DictionaryCloud.swift);
+        # the dictionary and learned words in the user's private CloudKit database (v2t/native/dictionary/DictionaryCloud.swift);
         # the app only, the keyboard never talks to iCloud. No aps-environment: the app uses no subscriptions
         com.apple.developer.icloud-container-identifiers: [iCloud.es.luischav.v2t]
         com.apple.developer.icloud-services: [CloudKit]
@@ -67,6 +71,7 @@ targets:
     sources:
       - Keyboard
       - Shared
+      - ../v2t/native/dictionary/PersonalDictionary.swift
       - path: build/lexicons
         type: folder
         buildPhase: resources

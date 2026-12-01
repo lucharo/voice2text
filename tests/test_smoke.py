@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -4476,6 +4477,91 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(codesign[-1].endswith("/Voice2Text.app"))
         self.assertNotEqual(codesign[-1], str(bundle))  # staged, moved once signed
 
+    CERTIFICATE = b"developer id certificate"
+
+    def _build_with_profile(self, granted: dict, identity: str, certificates=(CERTIFICATE,)):
+        """Builds with a provisioning profile whose entitlements are `granted`; returns
+        the bundle, the entitlements codesign was given and the codesign command."""
+        bundle = Path(self.tempdir.name) / "out" / "Voice2Text.app"
+        bundle.parent.mkdir(exist_ok=True)
+        profile = Path(self.tempdir.name) / "Voice2Text.provisionprofile"
+        profile.write_bytes(b"signed profile bytes")
+        signed = {}
+
+        def run(command, **_kwargs):
+            if command[0] == "xcrun":
+                Path(command[command.index("-o") + 1]).touch(mode=0o755)
+            if command[:2] == ["security", "find-identity"]:
+                sha = hashlib.sha1(self.CERTIFICATE).hexdigest().upper()
+                return mock.Mock(returncode=0, stdout=f'  1) {sha} "Developer ID Application: Someone (TEAMID)"\n')
+            if command[0] == "security":
+                self.assertEqual(command, ["security", "cms", "-D", "-i", str(profile)])
+                contents = {"Entitlements": granted, "DeveloperCertificates": list(certificates)}
+                return mock.Mock(returncode=0, stdout=plistlib.dumps(contents))
+            if command[0] == "codesign":
+                path = command[command.index("--entitlements") + 1]
+                signed.update(plistlib.loads(Path(path).read_bytes()))
+                signed["__command"] = command
+            return mock.Mock(returncode=0)
+
+        with (
+            mock.patch.object(menubar.sys, "platform", "darwin"),
+            mock.patch.object(menubar.subprocess, "run", side_effect=run),
+        ):
+            menubar.build(bundle, bake_paths=False, identity=identity, profile=profile)
+        return bundle, signed
+
+    DEVELOPER_ID_PROFILE = {
+        "com.apple.application-identifier": "TEAMID.com.lucharo.voice2text",
+        "com.apple.developer.team-identifier": "TEAMID",
+        "com.apple.developer.icloud-container-identifiers": ["iCloud.es.luischav.v2t"],
+        "com.apple.developer.icloud-services": "*",
+        "com.apple.developer.icloud-container-environment": ["Production"],
+        "keychain-access-groups": ["TEAMID.*"],
+    }
+
+    def test_menubar_build_with_a_profile_embeds_it_and_signs_for_icloud(self):
+        bundle, signed = self._build_with_profile(
+            self.DEVELOPER_ID_PROFILE, "Developer ID Application: Someone (TEAMID)"
+        )
+
+        self.assertEqual(
+            (bundle / "Contents" / "embedded.provisionprofile").read_bytes(), b"signed profile bytes"
+        )
+        self.assertEqual(signed.pop("__command")[-1][-len("Voice2Text.app"):], "Voice2Text.app")
+        self.assertEqual(
+            signed,
+            {
+                "com.apple.security.device.audio-input": True,
+                "com.apple.application-identifier": "TEAMID.com.lucharo.voice2text",
+                "com.apple.developer.team-identifier": "TEAMID",
+                "com.apple.developer.icloud-container-identifiers": ["iCloud.es.luischav.v2t"],
+                "com.apple.developer.icloud-services": ["CloudKit"],
+                "com.apple.developer.icloud-container-environment": "Production",
+            },
+        )
+
+    def test_menubar_build_takes_the_signing_certificate_by_its_hash(self):
+        sha = hashlib.sha1(self.CERTIFICATE).hexdigest()
+        _bundle, signed = self._build_with_profile(self.DEVELOPER_ID_PROFILE, sha.lower())
+
+        self.assertEqual(signed["com.apple.developer.icloud-container-environment"], "Production")
+        self.assertEqual(signed["__command"][signed["__command"].index("--sign") + 1], sha.lower())
+
+    def test_menubar_build_refuses_a_profile_that_does_not_fit(self):
+        cases = {
+            "another app": ({"com.apple.application-identifier": "TEAMID.com.other"}, "Developer ID Application: Someone (TEAMID)", "not com.lucharo.voice2text"),
+            "another certificate": ({}, "Developer ID Application: Someone (TEAMID)", "does not list the certificate"),
+            "no container": ({"com.apple.developer.icloud-container-identifiers": ["iCloud.other"]}, "Developer ID Application: Someone (TEAMID)", "container"),
+            "no CloudKit": ({"com.apple.developer.icloud-services": ["CloudDocuments"]}, "Developer ID Application: Someone (TEAMID)", "CloudKit"),
+            "development only": ({"com.apple.developer.icloud-container-environment": ["Development"]}, "Developer ID Application: Someone (TEAMID)", "Production"),
+        }
+        for name, (change, identity, message) in cases.items():
+            certificates = [b"another certificate"] if name == "another certificate" else [self.CERTIFICATE]
+            with self.subTest(name), self.assertRaisesRegex(SystemExit, message):
+                self._build_with_profile(self.DEVELOPER_ID_PROFILE | change, identity, certificates)
+            self.assertFalse((Path(self.tempdir.name) / "out" / "Voice2Text.app").exists(), name)
+
     def test_menubar_build_leaves_no_partial_bundle_when_signing_fails(self):
         bundle = Path(self.tempdir.name) / "out" / "Voice2Text.app"
         bundle.parent.mkdir()
@@ -4525,6 +4611,7 @@ class V2TSmokeTests(unittest.TestCase):
             Path(self.tempdir.name) / "Voice2Text.app",
             bake_paths=False,
             identity="Developer ID Application: X (T)",
+            profile=None,
         )
         self.assertEqual(output.getvalue(), f"built {self.tempdir.name}/Voice2Text.app\n")
 
@@ -6462,6 +6549,58 @@ class V2TSmokeTests(unittest.TestCase):
             ),
             "I used Wispr Flow and whisperflow",
         )
+
+    def test_replacements_apply_longest_heard_side_first_one_line_per_heard_side(self):
+        # file order puts the short rule first and repeats a heard side; the iPhone's
+        # rule (longest heard side first, the first line of a heard side) must win
+        replacements = [
+            ("york", "Yorkshire"),
+            ("new york", "NYC"),
+            ("York", "YORK"),
+            ("big", "large"),
+        ]
+
+        self.assertEqual(
+            config.ordered_replacements(replacements),
+            [("new york", "NYC"), ("york", "Yorkshire"), ("big", "large")],
+        )
+        self.assertEqual(
+            config.apply_replacements("new york and york are big", replacements),
+            "NYC and Yorkshire are large",
+        )
+        self.assertEqual(
+            config.replacements_fired("new york and york", replacements),
+            ["new york => NYC", "york => Yorkshire"],
+        )
+        # lengths in code points, as the iPhone counts them (Unicode scalars): a decomposed
+        # "á" is two, so "á b" is longer than "b cd" (tests/native/DictionarySyncTests.swift)
+        self.assertEqual(
+            config.apply_replacements("a\u0301 b cd", [("b cd", "Y"), ("a\u0301 b", "X")]),
+            "X cd",
+        )
+
+    def test_dictionary_add_rereads_the_file_under_the_lock_the_icloud_sync_takes(self):
+        config.write_dictionary(["Claude"], [])
+        lock_path = config.dictionary_path().with_name("dictionary.lock")
+        held = lock_path.open("a")
+        fcntl.flock(held, fcntl.LOCK_EX)  # the menu app's sync, mid-merge
+        output = io.StringIO()
+
+        def add():
+            with contextlib.redirect_stdout(output):
+                cli.cmd_dictionary(["add", "marimo"])
+
+        adding = threading.Thread(target=add)
+        adding.start()
+        time.sleep(0.2)
+        with config.dictionary_path().open("a") as handle:  # the sync writes a download
+            handle.write("Fluide\n")
+        fcntl.flock(held, fcntl.LOCK_UN)
+        held.close()
+        adding.join(10)
+
+        self.assertFalse(adding.is_alive())
+        self.assertEqual(config.read_dictionary(), (["Claude", "Fluide", "marimo"], []))
 
     def test_replacements_are_literal_even_with_backslashes(self):
         text = config.apply_replacements(

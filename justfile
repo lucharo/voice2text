@@ -7,7 +7,8 @@ check: lint
     uv run python -m unittest -v tests.test_smoke tests.test_cleanup_eval tests.test_cleanup_judge tests.test_agents
     uv run python -m v2t.config
     uv run python -m v2t.backends
-    xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework SwiftUI
+    xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/*.swift v2t/native/dictionary/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework CloudKit -framework Security -framework SwiftUI
+    zsh tests/native/run.zsh
 
 # Contributor benchmark harness (the dev group includes optional Whisper)
 bench *args:
