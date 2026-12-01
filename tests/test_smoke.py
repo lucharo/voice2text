@@ -7195,6 +7195,28 @@ class V2TSmokeTests(unittest.TestCase):
         meter = self._meter((2, 16000), (1.0, 0), (3, 48000))
         self.assertEqual(meter.segments(16000), [(0, 32000, 16000), (32000, 176000, 48000)])
 
+    def _assert_switch(self, meter, before_s: float, after_s: float, rate: int):
+        """`meter` holds before_s at 16 kHz then after_s at `rate`: two runs, the switch
+        placed within 20 ms (two blocks) of where it was."""
+        runs = meter.segments(16000)
+        switch = round(16000 * before_s)
+        self.assertEqual([r for *_x, r in runs], [16000, rate], runs)
+        self.assertEqual((runs[0][0], runs[-1][1]), (0, switch + round(rate * after_s)))
+        self.assertLessEqual(abs(runs[0][1] - switch), round(rate * 0.02), runs)
+
+    def test_the_rate_meter_places_a_switch_with_no_pause(self):
+        for before in (2.0, 2.5, 2.3):
+            with self.subTest(before=before):
+                self._assert_switch(self._meter((before, 16000), (3, 48000)), before, 3, 48000)
+
+    def test_the_rate_meter_corrects_a_short_mismatched_tail(self):
+        for before, after in ((2.5, 1.7), (3.0, 1.2), (2.5, 0.8), (3.0, 0.4)):
+            with self.subTest(before=before, after=after):
+                self._assert_switch(self._meter((before, 16000), (after, 48000)), before, after, 48000)
+        # after a pause, as when the microphone goes away, the tail is measured alone
+        meter = self._meter((2, 16000), (1.0, 0), (0.4, 48000))
+        self.assertEqual(meter.segments(16000), [(0, 32000, 16000), (32000, 51200, 48000)])
+
     def test_the_rate_meter_is_not_fooled_by_a_stalled_callback_and_its_burst(self):
         # the callback held back (a GC pass, a decode holding the GIL) while PortAudio
         # buffered, then the backlog arriving microseconds apart; a stall across a
@@ -7211,6 +7233,26 @@ class V2TSmokeTests(unittest.TestCase):
                     sent += 160
                 with self.subTest(stall=stall, at=at):
                     self.assertEqual(meter.segments(16000), [(0, sent, 16000)])
+
+    def test_the_rate_meter_reads_jittery_stalled_recordings_at_the_rate_asked_for(self):
+        import random
+
+        rng = random.Random(11)
+        misread = []
+        for _ in range(300):  # 1 to 8 s at 16 kHz, one or two stalls of 50 ms to 1.2 s
+            seconds = rng.uniform(1, 8)
+            stalls = [(rng.uniform(0, seconds), rng.uniform(0.05, 1.2)) for _ in range(rng.randint(1, 2))]
+            meter, now = app.RateMeter(), 100.0
+            for index in range(int(seconds / 0.01)):
+                due = 100.0 + 0.01 * (index + 1) + abs(rng.gauss(0, 0.002))  # arrival jitter
+                for at, stall in stalls:
+                    if at <= due - 100.0 < at + stall:
+                        due = 100.0 + at + stall + 1e-5 * index
+                now = max(now, due)
+                meter.add(now, 160)
+            if [rate for *_x, rate in meter.segments(16000)] != [16000]:
+                misread.append((round(seconds, 2), stalls))
+        self.assertEqual(misread, [])
 
     def test_the_rate_meter_does_not_judge_a_few_large_blocks(self):
         meter = app.RateMeter()

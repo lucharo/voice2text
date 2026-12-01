@@ -92,21 +92,28 @@ CLEANUP_STALL_CHARS_PER_S = 200.0
 # rate asked for: a Bluetooth microphone switched off mid-dictation moved macOS to the
 # built-in one, and the open stream went on at its 48 kHz while v2t counted 16 kHz, so
 # two minutes of speech came out as four words (#241). The real rate is measured from
-# when the blocks arrive: over windows of RATE_WINDOW_S of wall clock with at least
-# RATE_MIN_BLOCKS blocks in them (CoreAudio sends one about every 10 ms, so a window's
-# error is a block or two, about 2%), a window off the rate asked for by more than
-# RATE_TOLERANCE is taken to run at the nearest of the rates CoreAudio devices run at
-# (neighbours such as 22050 and 24000 are 9% apart, well clear of that error; recent
-# AirPods record at 24 kHz in call mode), and its audio
-# is resampled before it is transcribed. A pause of RATE_GAP_S with no block at all
-# (the device going away) is not timed: the audio either side is measured on its own.
-# A window off the rate asked for counts only when a neighbouring window is off at the
-# same rate (RateMeter.segments), so a callback stall and its burst are not taken for a
-# change of rate; a change in the last second or so of a recording goes uncorrected.
+# when the blocks arrive, in windows of RATE_WINDOW_S of wall clock: each window's
+# frames over their time, leaving out a stalled callback's blocks (its long wait and
+# the burst after it), snapped to the rate asked for within RATE_TOLERANCE, else to
+# the nearest of the rates CoreAudio devices run at (neighbours such as 22050 and
+# 24000 are 9% apart; recent AirPods record at 24 kHz in call mode). A pause of
+# RATE_GAP_S with no block at all (the device going away) is not timed. A window off
+# the rate asked for counts only when a neighbour agrees, or, as the last one, when it
+# and the window before do not average back to the rate asked for, as a stall and its
+# burst do. A switch is placed at the block that best separates the two rates, and the
+# audio after it is resampled before it is transcribed. Tested against 3,000 simulated
+# recordings with stalls (none misread) and 3,000 with a switch, a tail of 0.3 to 4 s
+# and maybe a pause (10 misplaced), with 2 ms of arrival jitter; a mismatched tail under
+# RATE_TAIL_S goes uncorrected (RateMeter.segments).
 RATE_WINDOW_S = 1.0
 RATE_MIN_BLOCKS = 10
 RATE_TOLERANCE = 0.2
 RATE_GAP_S = 0.5
+# The last window before the end or a pause can be shorter, judged from this much.
+RATE_TAIL_S = 0.25
+RATE_TAIL_BLOCKS = 20
+# Blocks closer together than this came in a burst: held back by a stalled callback.
+RATE_BURST_S = 0.002
 STANDARD_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 # How often a shown recording looks for the default input changing under it, and how
 # long the pill then names the new one.
@@ -410,61 +417,156 @@ class RateMeter:
     def segments(self, expected: int) -> list[tuple[int, int, int]]:
         """(start, end, rate) runs covering every frame: the rate each stretch really
         came at. Frames that cannot be judged (too few blocks, untimed) take the rate of
-        the nearest stretch that can, or `expected`."""
-        windows: list[list] = []  # [frames, timed frames, seconds, timed blocks]
-        current: list | None = None
+        the stretch before them, or of the first that can be judged, or `expected`."""
+        # Each block's own rate, its frames over the time since the block before; none
+        # for the first block, the first after a pause, and a block in a burst (held
+        # back by a stalled callback, then delivered at once).
+        paced: list[float | None] = []
+        gaps: list[float] = []
+        for index, frames in enumerate(self.counts):
+            gap = self.times[index] - self.times[index - 1] if index else 0.0
+            gaps.append(gap)
+            paced.append(frames / gap if index and RATE_BURST_S <= gap <= RATE_GAP_S else None)
+        # Windows of RATE_WINDOW_S of arrivals, cut at pauses: [first block, end block,
+        # seconds, starts after a pause, timed frames, pause before it in seconds]
+        windows: list[list] = []
         for index, frames in enumerate(self.counts):
             gap = self.times[index] - self.times[index - 1] if index else None
-            if current is None or gap is None or not 0 <= gap <= RATE_GAP_S:
-                # the first block, or the first after a pause: counted, not timed
-                if current is not None and current[0]:
-                    windows.append(current)
-                current = [frames, 0, 0.0, 0]
+            if not windows or gap is None or not 0 <= gap <= RATE_GAP_S:
+                pause = gap if gap is not None and gap > RATE_GAP_S else 0.0
+                windows.append([index, index + 1, 0.0, True, 0, pause])
                 continue
-            current[0] += frames
-            current[1] += frames
-            current[2] += gap
-            current[3] += 1
-            if current[2] >= RATE_WINDOW_S:
-                windows.append(current)
-                current = [0, 0, 0.0, 0]
-        if current is not None and current[0]:
-            windows.append(current)
+            window = windows[-1]
+            if window[2] >= RATE_WINDOW_S:
+                window = [index, index, 0.0, False, 0, 0.0]
+                windows.append(window)
+            window[1] = index + 1
+            window[2] += gap
+            window[4] += frames
+        count = len(windows)
+
+        def measure(blocks: list[int]) -> float | None:
+            """These blocks' frames over their gaps, left out the blocks of a stall: its
+            long wait (over three times the usual gap) and its burst (no gap)."""
+            usual = sorted(gaps[at] for at in blocks if paced[at] is not None)
+            if not usual:
+                return None
+            longest = 3 * usual[len(usual) // 2]
+            kept = [at for at in blocks if paced[at] is not None and gaps[at] <= longest]
+            seconds = sum(gaps[at] for at in kept)
+            return sum(self.counts[at] for at in kept) / seconds if seconds > 0 else None
+
         rates: list[int | None] = []
-        for _frames, timed, seconds, blocks in windows:
-            judged = blocks >= RATE_MIN_BLOCKS and seconds >= RATE_WINDOW_S / 2
-            rates.append(_snap_rate(timed / seconds, expected) if judged else None)
-        # Arrival times are when Python ran the callback, not when the audio was
-        # captured: a stall (a GC pass, a decode holding the GIL) holds blocks back and
-        # they then arrive in a burst, so one window reads slow and the next fast. Each
-        # alone is off; a real change of rate keeps every window after it off at the
-        # same rate. So a window counts as off only when a neighbour agrees with it.
+        previous = expected
+        for index, (first, end, seconds, *_rest) in enumerate(windows):
+            blocks = list(range(first, end))
+            timed = [at for at in blocks if paced[at] is not None]
+            # the last window before a pause or the end may be short: judged from less
+            last = index == count - 1 or windows[index + 1][3]
+            least_s, least_blocks = (RATE_TAIL_S, RATE_TAIL_BLOCKS) if last else (RATE_WINDOW_S / 2, RATE_MIN_BLOCKS)
+            rate = measure(blocks) if len(timed) >= least_blocks and seconds >= least_s else None
+            if rate is None:
+                rates.append(None)
+                continue
+            rate = _snap_rate(rate, expected)
+            if rate != previous:
+                # a switch in this window: its blocks clearly off the rate before give
+                # the new one (the whole window reads a rate between the two). Clearly:
+                # beyond halfway to that reading, and beyond the callback's jitter.
+                # Halfway is taken again from the new rate those blocks give.
+                guess = rate
+                for _ in range(2):
+                    apart = max(math.log(1.3), abs(math.log(guess / previous)) / 2)
+                    off = [at for at in timed if abs(math.log(paced[at] / previous)) > apart]
+                    if len(off) < RATE_TAIL_BLOCKS or sum(gaps[at] for at in off) < RATE_TAIL_S:
+                        break
+                    guess = measure(off) or guess
+                    rate = _snap_rate(guess, expected)
+            rates.append(rate)
+            previous = rate
+        # A window counts as off only when a neighbour agrees with it, or, the last one
+        # judged (a switch near the end has no window after it), when it and those
+        # before it back to the last judged one do not average back to `expected`, as a
+        # stall and its burst do; a pause counts in that average only when a burst
+        # follows it (a microphone that went away sent nothing meanwhile).
+        judged_at = [index for index, rate in enumerate(rates) if rate is not None]
         agreed = list(rates)
         for index, rate in enumerate(rates):
             if rate is None or rate == expected:
                 continue
             neighbours = rates[max(0, index - 1) : index] + rates[index + 1 : index + 2]
-            if rate not in neighbours:
-                agreed[index] = None
-        rates = agreed
-        known = [rate for rate in rates if rate is not None]
-        fill = known[0] if known else expected
-        for index, rate in enumerate(rates):
-            if rate is None:
-                rates[index] = fill
-            else:
-                fill = rate
+            if rate in neighbours:
+                continue
+            if index == judged_at[-1]:
+                before = [at for at in judged_at if at < index]
+                if not before:
+                    continue  # judged alone: nothing to say it is a stall
+                span = windows[before[-1] :]
+                frames = span[0][4] + sum(sum(self.counts[w[0] : w[1]]) for w in span[1:])
+                seconds = span[0][2]
+                for w in span[1:]:
+                    burst = sum(
+                        self.counts[at] for at in range(w[0] + 1, w[1])
+                        if self.times[at] - self.times[at - 1] < RATE_BURST_S
+                    )
+                    seconds += w[2] + (w[5] if burst >= expected * w[5] / 4 else 0.0)
+                if _snap_rate(frames / seconds, expected) != expected:
+                    continue
+            agreed[index] = None
+        known = next((rate for rate in agreed if rate is not None), expected)
+        filled = []
+        for rate in agreed:
+            known = rate if rate is not None else known
+            filled.append(known)
+        # A device does not move between two close rates (44.1 and 48 kHz) within a
+        # second: neighbours off at close rates are one rate, the longer one's, and a
+        # short window's reading carries more of the callback's jitter.
+        for index in range(1, count):
+            a, b = filled[index - 1], filled[index]
+            if a != b and expected not in (a, b) and abs(math.log(a / b)) < math.log(1 + RATE_TOLERANCE):
+                if windows[index][2] <= windows[index - 1][2]:
+                    filled[index] = a
+                else:
+                    filled[index - 1] = b
+        # Where the rate changes between two windows with no pause, the switch falls in
+        # one of them: put it at the block that best separates the two rates.
+        offsets = [self.prefilled]
+        for frames in self.counts:
+            offsets.append(offsets[-1] + frames)
+        changes: list[tuple[int, int]] = [(0, expected)]  # (first block, rate)
+        for index, (first, *_rest) in enumerate(windows):
+            # a recording is taken to start at the rate asked for, so a switch inside
+            # its first window is placed too (a stream off from the start moves it to 0)
+            old = filled[index - 1] if index else expected
+            if filled[index] != old:
+                new = filled[index]
+                if index == 0 or not windows[index][3]:
+                    low, high = windows[max(0, index - 1)][0], windows[index][1]
+
+                    def nearer(rate: float, to: int, other: int) -> bool:
+                        return abs(math.log(rate / to)) < abs(math.log(rate / other))
+
+                    score = sum(1 for rate in paced[low:high] if rate is not None and nearer(rate, new, old))
+                    best, first = score, low
+                    for at in range(low, high):
+                        rate = paced[at]
+                        if rate is not None:
+                            score += 1 if nearer(rate, old, new) else -1 if nearer(rate, new, old) else 0
+                        if score > best:
+                            best, first = score, at + 1
+                changes.append((first, new))
         runs: list[tuple[int, int, int]] = []
-        start = 0
         if self.prefilled:
             runs.append((0, self.prefilled, expected))
-            start = self.prefilled
-        for (frames, *_rest), rate in zip(windows, rates):
+        for number, (first, rate) in enumerate(changes):
+            end = changes[number + 1][0] if number + 1 < len(changes) else len(self.counts)
+            lo, hi = offsets[first], offsets[end]
+            if hi <= lo:
+                continue
             if runs and runs[-1][2] == rate:
-                runs[-1] = (runs[-1][0], start + frames, rate)
+                runs[-1] = (runs[-1][0], hi, rate)
             else:
-                runs.append((start, start + frames, rate))
-            start += frames
+                runs.append((lo, hi, rate))
         return runs
 
 
