@@ -95,14 +95,16 @@ CLEANUP_STALL_CHARS_PER_S = 200.0
 # when the blocks arrive: over windows of RATE_WINDOW_S of wall clock with at least
 # RATE_MIN_BLOCKS blocks in them (CoreAudio sends one about every 10 ms, so a window's
 # error is a block or two, about 2%), a window off the rate asked for by more than
-# RATE_TOLERANCE is taken to run at the nearest of the standard rates, and its audio
+# RATE_TOLERANCE is taken to run at the nearest of the rates CoreAudio devices run at
+# (neighbours such as 22050 and 24000 are 9% apart, well clear of that error; recent
+# AirPods record at 24 kHz in call mode), and its audio
 # is resampled before it is transcribed. A pause of RATE_GAP_S with no block at all
 # (the device going away) is not timed: the audio either side is measured on its own.
 RATE_WINDOW_S = 1.0
 RATE_MIN_BLOCKS = 10
 RATE_TOLERANCE = 0.2
 RATE_GAP_S = 0.5
-STANDARD_RATES = (44100, 48000)
+STANDARD_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 # How often a shown recording looks for the default input changing under it, and how
 # long the pill then names the new one.
 INPUT_CHECK_S = 0.5

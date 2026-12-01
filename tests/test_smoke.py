@@ -7186,6 +7186,10 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(self._meter((3, 16000)).segments(16000), [(0, 48000, 16000)])
         self.assertEqual(self._meter((3, 48000)).segments(16000), [(0, 144000, 48000)])
         self.assertEqual(self._meter((3, 44100)).segments(16000), [(0, 132300, 44100)])
+        # other rates CoreAudio devices run at (a 24 kHz headset, a 32 kHz one)
+        self.assertEqual(self._meter((3, 24000)).segments(16000), [(0, 72000, 24000)])
+        self.assertEqual(self._meter((3, 32000)).segments(16000), [(0, 96000, 32000)])
+        self.assertEqual(self._meter((3, 22050)).segments(16000), [(0, 66000, 22050)])  # 220 frames a 10 ms block
 
     def test_the_rate_meter_splits_a_recording_whose_device_went_away_mid_stream(self):
         meter = self._meter((2, 16000), (1.0, 0), (3, 48000))
