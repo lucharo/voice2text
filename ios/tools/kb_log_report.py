@@ -20,6 +20,11 @@ Reports:
   (where iOS holds touches back for its own edge gestures) against the rest;
 - bar time: from a character key to the suggestion bar it leads to, which is the keyboard's own work per key
   (the engine and the suggestions), against the 8 ms of one frame at 120 Hz;
+- edit time (`kt` lines): the keyboard's own handling of each key, split into the engine and the document, the
+  bar's words and the bold slot, by kind (key, delete, pick, swipe-apply, emoji);
+- frame time (`frame` lines): from a finger's lift to the first frame showing what it typed, an estimate read
+  from a display link (the host app draws the typed text itself, maybe a frame later);
+- dictation start: from the mic key to the keyboard showing the recording panel (`dictation-state` listening);
 - exercises (the app's Debugging › Typing exercise, `exercise` lines): for the keyboard's events while each
   sentence was on screen, the words that ended up different from the sentence, whether autocorrect made the
   sentence's word or another, keys per second, and per letter where the finger landed against the key's centre
@@ -136,6 +141,12 @@ class Report:
     key_delivery: dict = field(default_factory=lambda: {"edge": [], "middle": []})
     delete_delivery: dict = field(default_factory=lambda: {"edge": [], "middle": []})
     bar_ms: list = field(default_factory=list)  # from a character key to the bar it leads to
+    # kt lines by kind: {"key": {"ms": [...], "engine": [...], "bar": [...], "bold": [...]}}
+    edit_ms: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(list)))
+    frame_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromLift by kind
+    frame_late: Counter = field(default_factory=Counter)  # frame lines 1 s or more after their lift, by kind
+    mic_to_panel_ms: list = field(default_factory=list)
+    decode_ms: list = field(default_factory=list)  # swipe lines' decodeMs: the decoder's own time per swipe
     exercises: ExerciseReport | None = None
 
 
@@ -441,6 +452,7 @@ def analyse(events: list[dict]) -> Report:
     delete_down: tuple[float, str] | None = None  # delete's touch, until its first act line
     key_at: float | None = None  # a character key, until the bar line it leads to
     rolled = False  # a finger typed early by rollover: the keys that follow its lift are not one touch's
+    mic_at: float | None = None  # the mic key, until the panel shows or the state moves on
 
     def zone(ev: dict) -> str | None:
         p = ev.get("p")
@@ -492,6 +504,24 @@ def analyse(events: list[dict]) -> Report:
             doc.move(ev.get("by", 0))
             settle_swipe("kept")
             key_at = None
+        elif e == "kt":
+            for part in ("ms", "engine", "bar", "bold"):
+                if isinstance(ev.get(part), (int, float)):
+                    r.edit_ms[ev.get("kind", "key")][part].append(ev[part])
+        elif e == "frame":
+            if isinstance(ev.get("fromLift"), (int, float)) and ev["fromLift"] >= 0:
+                # a second or more is a stall, not a frame: counted apart so it shows rather than skewing the spread
+                if ev["fromLift"] < 1000:
+                    r.frame_ms[ev.get("kind", "key")].append(ev["fromLift"])
+                else:
+                    r.frame_late[ev.get("kind", "key")] += 1
+        elif e == "act" and ev.get("a") == "mic":
+            mic_at = t
+        elif e == "dictation-state":
+            if mic_at is not None and ev.get("state") == "listening" and 0 <= t - mic_at < 10_000:
+                r.mic_to_panel_ms.append(t - mic_at)
+            if ev.get("state") != "idle":
+                mic_at = None
         elif e == "key" or (e == "act" and ev.get("a") in TYPING_ACTS):
             r.keys += 1
             key_times.append(t)
@@ -531,6 +561,8 @@ def analyse(events: list[dict]) -> Report:
         elif e == "swipe":
             if ev.get("applied"):  # a swipe that typed nothing leaves the last one's word as it was
                 settle_swipe("kept")
+            if isinstance(ev.get("decodeMs"), (int, float)):
+                r.decode_ms.append(ev["decodeMs"])
             cands = ev.get("candidates", [])
             s = Swipe(t=t, word=cands[0]["w"] if cands else None, candidates=cands, applied=bool(ev.get("applied")))
             if swipe_lifts:
@@ -616,6 +648,22 @@ def analyse(events: list[dict]) -> Report:
     return r
 
 
+def window(events: list[dict], after: str | None = None, before: str | None = None) -> list[dict]:
+    """The keyboard sessions opened at or after `after` and before `before` (ISO 8601, as an appear line's wall), and
+    the exercise lines written in that time: a timing run's own, in a log that holds the phone's earlier typing too.
+    The keyboard's lines are cut by position, which is their order in the files, since uptime starts again at each
+    boot of the phone."""
+    lo, hi = epoch(after) if after else float("-inf"), epoch(before) if before else float("inf")
+    keyboard = [e for e in events if e.get("e") != "exercise"]
+    opened = [i for i, e in enumerate(keyboard) if e.get("e") == "appear"]
+    def first_at(cut: float) -> int:
+        return next((i for i in opened if (epoch(keyboard[i].get("wall")) or float("-inf")) >= cut), len(keyboard))
+    start = first_at(lo) if after else 0
+    end = first_at(hi) if before else len(keyboard)
+    exercises = [e for e in events if e.get("e") == "exercise" and lo <= (epoch(e.get("wall")) or lo) < hi]
+    return keyboard[start:end] + exercises
+
+
 def misreads(r: Report) -> list[Swipe]:
     """Swipes whose word was lost and that look like fast taps: right after a tap, or very short."""
     return [s for s in r.swipes if s.outcome in ("deleted", "replaced", "empty")
@@ -669,9 +717,36 @@ def text_report(r: Report) -> str:
         out += ["", "Bar time (character key to suggestions)",
                 f"  median {statistics.median(ms):.1f} ms, 95th percentile {ms[int(0.95 * (len(ms) - 1))]:.1f} ms, "
                 f"over {FRAME_MS} ms {pct(sum(m > FRAME_MS for m in ms), len(ms))}"]
+    if r.edit_ms:
+        out += ["", "Edit time (the keyboard's own handling, ms: whole, engine, bar words, bold slot)"]
+        for kind, parts in sorted(r.edit_ms.items(), key=lambda kv: -len(kv[1]["ms"])):
+            out.append(f"  {kind} ({len(parts['ms'])}): " + ", ".join(f"{part} {spread(parts[part])}" for part in ("ms", "engine", "bar", "bold") if parts[part]))
+    if r.frame_ms:
+        out += ["", "Lift to frame (estimate, ms)"] + [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.frame_ms.items())]
+    if r.frame_late:
+        out += ["  1 s or more after the lift: " + ", ".join(f"{k} {n}" for k, n in sorted(r.frame_late.items()))]
+    if r.decode_ms:
+        out += ["", f"Swipe decode (the decoder's own time, ms; {len(r.decode_ms)}): {spread(r.decode_ms)}"]
+    if r.mic_to_panel_ms:
+        out += ["", f"Dictation start (mic key to recording panel, ms; {len(r.mic_to_panel_ms)}): {spread(r.mic_to_panel_ms)}"]
     if r.exercises:
         out += ["", "Exercises"] + exercise_lines(r.exercises)
     return "\n".join(out)
+
+
+def p95(v: list) -> float:
+    """Nearest rank: of two values, the larger."""
+    s = sorted(v)
+    return s[max(0, -(-95 * len(s) // 100) - 1)]
+
+
+def spread(v: list) -> str:
+    """"median 1.2 p95 3.4"."""
+    return f"median {statistics.median(v):.1f} p95 {p95(v):.1f}"
+
+
+def spread_json(v: list) -> dict | None:
+    return {"median": round(statistics.median(v), 2), "p95": round(p95(v), 2), "n": len(v)} if v else None
 
 
 def mean_offsets(x: ExerciseReport) -> dict[str, tuple[float, float, int]]:
@@ -717,6 +792,11 @@ def json_report(r: Report) -> dict:
                               for name, d in (("keys", r.key_delivery), ("delete", r.delete_delivery))},
         "bar_ms": {"median": round(statistics.median(r.bar_ms), 1), "p95": round(sorted(r.bar_ms)[int(0.95 * (len(r.bar_ms) - 1))], 1),
                    "over_frame": sum(m > FRAME_MS for m in r.bar_ms), "n": len(r.bar_ms)} if r.bar_ms else None,
+        "edit_ms": {kind: {part: spread_json(v) for part, v in parts.items()} for kind, parts in r.edit_ms.items()},
+        "frame_ms": {kind: spread_json(v) for kind, v in r.frame_ms.items()},
+        "frame_late": dict(r.frame_late),
+        "mic_to_panel_ms": spread_json(r.mic_to_panel_ms),
+        "decode_ms": spread_json(r.decode_ms),
         "exercises": exercise_json(r.exercises) if r.exercises else None,
     }
 
@@ -736,8 +816,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("log", type=Path, help="keyboard.jsonl, an export, or a folder from fetch_kb_log.sh")
     ap.add_argument("--json", action="store_true", help="print the numbers as JSON")
+    ap.add_argument("--after", help="only the keyboard sessions opened at or after this time (ISO 8601, as an appear line's wall)")
+    ap.add_argument("--before", help="only the keyboard sessions opened before this time")
     a = ap.parse_args(argv)
     events = read_events(a.log)
+    if a.after or a.before:
+        events = window(events, a.after, a.before)
     if not events:
         print(f"no events in {a.log}", file=sys.stderr)
         return 1

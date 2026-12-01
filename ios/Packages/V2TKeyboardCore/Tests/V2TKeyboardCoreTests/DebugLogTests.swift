@@ -98,6 +98,21 @@ struct DebugLogTests {
     #expect(KeyboardDebugLog.files(in: dir).isEmpty)
   }
 
+  /// The phone fetch's copy: the same bytes as Export reads, and a failure (a file already there) is thrown, not
+  /// passed over, so the fetch's token is never written over a partial copy.
+  @Test func copyTakesTheFilesExportReadsAndThrowsWhenOneFails() throws {
+    let dir = tempDir(), dest = tempDir()
+    let log = KeyboardDebugLog(directory: dir)
+    log.start(until: Date().addingTimeInterval(3600))
+    log.log("key", [LogField("text", .s("a"))])
+    log.flush(wait: true)
+    try KeyboardDebugLog.copy(in: dir, to: dest)
+    let copied = KeyboardDebugLog.files(in: dest).reduce(into: Data()) { $0.append((try? Data(contentsOf: $1)) ?? Data()) }
+    let merged = try KeyboardDebugLog.merged(in: dir)
+    #expect(!copied.isEmpty && copied == merged)
+    #expect(throws: (any Error).self) { try KeyboardDebugLog.copy(in: dir, to: dest) }
+  }
+
   @Test func clearDropsEventsStillWaitingToBeWritten() {
     let dir = tempDir(), clock = TestClock()
     let log = KeyboardDebugLog(directory: dir, clock: { clock.now })

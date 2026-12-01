@@ -127,3 +127,10 @@ schemes:
       targets: {V2T: all, V2TTests: [test], V2TUITests: [test]}
     test:
       targets: [V2TTests, V2TUITests]
+  # tools/phone_kb_timing.sh: the app and its UI tests in Release, without the unit tests (which need a testable build)
+  V2TPhoneTiming:
+    build:
+      targets: {V2T: all, V2TUITests: [test]}
+    test:
+      config: Release
+      targets: [V2TUITests]

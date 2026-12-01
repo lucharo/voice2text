@@ -1,0 +1,102 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import V2TKeyboardCore
+
+/// Times the keyboard's own work per key the way `KeyboardViewController` does it: the key through the engine,
+/// then the bar (`suggestions()`, which also asks for the bold slot and the emoji) and the bold slot again, with
+/// the emoji keywords loaded. Taps land around the key centres with a finger-like spread, so corrections run as
+/// on a phone. Also times a swipe's decode. Mac timings: the phone's are in the keyboard debug log.
+///
+///     swift test -c release -Xswiftc -enable-testing --filter KeyLatencyBench 2>&1 | grep '^latency'
+enum KeyLatencyBench {
+  static func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
+
+  static func emojiIndex(_ lang: String) throws -> EmojiIndex {
+    try EmojiIndex(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../Keyboard/emoji-keywords-\(lang).txt").standardized)
+  }
+
+  struct Times {
+    var key: [Double] = [], bar: [Double] = [], bold: [Double] = [], total: [Double] = []
+  }
+
+  /// Types each sentence, a key at a time, with taps scattered `spread` key widths around the key centres.
+  static func type(_ sentences: [String], lexicons: [Lexicon], layout: KeyboardLayout, emoji: [String: EmojiIndex],
+                   spread: Double, into t: inout Times) {
+    var rng = SeededRandom(state: 7)
+    let u = Double(layout.unitWidth)
+    var centres: [Character: CGPoint] = [:]
+    for k in layout.keys { if case .character(let c) = k.action, c.count == 1, let ch = c.first { centres[ch] = k.center } }
+    // one engine for the whole run, as one keyboard session: its memos carry across words as on the phone
+    let p = FakeProxy()
+    let e = TypingEngine(proxy: p, suggester: Suggester(lexicons: lexicons, layout: layout))
+    e.emojiIndexes = emoji
+    var now = 0.0
+    for sentence in sentences {
+      p.text = ""
+      e.resync()
+      for ch in sentence {
+        now += 0.2
+        let c0 = ContinuousClock.now
+        if ch == " " {
+          e.space(now: now)
+        } else {
+          let point = centres[Character(ch.lowercased())].map {
+            CGPoint(x: $0.x + CGFloat(rng.gaussian() * spread * u), y: $0.y + CGFloat(rng.gaussian() * spread * u))
+          }
+          e.character(String(ch), at: point, now: now)
+        }
+        let c1 = ContinuousClock.now
+        _ = e.suggestions()
+        let c2 = ContinuousClock.now
+        _ = e.pendingAutocorrection
+        let c3 = ContinuousClock.now
+        t.key.append(ms(c1 - c0))
+        t.bar.append(ms(c2 - c1))
+        t.bold.append(ms(c3 - c2))
+        t.total.append(ms(c3 - c0))
+      }
+    }
+  }
+
+  static func stats(_ v: [Double]) -> String {
+    let s = v.sorted()
+    return String(format: "mean %.3f p50 %.3f p95 %.3f p99 %.3f max %.2f", s.reduce(0, +) / Double(s.count),
+                  s[s.count / 2], s[s.count * 95 / 100], s[s.count * 99 / 100], s[s.count - 1])
+  }
+}
+
+struct KeyLatencyBenchTests {
+  @Test(.enabled(if: RealTypoEval.optimised, "timings mean nothing in a debug build: swift test -c release -Xswiftc -enable-testing --filter KeyLatencyBench"))
+  func perKeyAndSwipe() throws {
+    let en = try Fixtures.english.get(), es = try Fixtures.spanish.get()
+    let emoji = ["en": try KeyLatencyBench.emojiIndex("en"), "es": try KeyLatencyBench.emojiIndex("es")]
+    let layout = KeyboardLayout(width: 402, language: .english)
+    let sentences = Array(try RealTypoEval.sentences("en").prefix(400))
+    for (name, lexicons) in [("EN", [en]), ("EN+ES", [en, es])] {
+      var t = KeyLatencyBench.Times()
+      KeyLatencyBench.type(sentences, lexicons: lexicons, layout: layout, emoji: emoji, spread: 0.25, into: &t)
+      print("latency | \(name) | key \(KeyLatencyBench.stats(t.key)) ms over \(t.key.count) keys")
+      print("latency | \(name) | bar \(KeyLatencyBench.stats(t.bar)) ms")
+      print("latency | \(name) | bold \(KeyLatencyBench.stats(t.bold)) ms")
+      print("latency | \(name) | total \(KeyLatencyBench.stats(t.total)) ms")
+    }
+    // a swipe for each of the commonest words of three letters or more, on a finger-like trace
+    let words = sentences.joined(separator: " ").lowercased().split { !$0.isLetter }.map(String.init).filter { $0.count >= 3 }
+    var seen = Set<String>(), picked: [String] = []
+    for w in words where seen.insert(w).inserted { picked.append(w); if picked.count == 300 { break } }
+    for (name, lexicons) in [("EN", [en]), ("EN+ES", [en, es])] {
+      let decoder = MultiSwipeDecoder(lexicons.map { SwipeDecoder(lexicon: $0, layout: layout) })
+      var times: [Double] = []
+      var rng = SeededRandom(state: 11)  // each set decodes the same traces
+      for w in picked {
+        guard let trace = syntheticTrace(w, layout: layout, jitter: 0.25, rng: &rng) else { continue }
+        let c0 = ContinuousClock.now
+        _ = decoder.decodeScored(trace, context: "I think ", limit: 4)
+        times.append(KeyLatencyBench.ms(ContinuousClock.now - c0))
+      }
+      print("latency | \(name) | swipe decode \(KeyLatencyBench.stats(times)) ms over \(times.count) swipes")
+    }
+  }
+}

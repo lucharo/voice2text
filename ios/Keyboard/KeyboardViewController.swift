@@ -105,7 +105,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       guard let self else { return }
       let emoji = engine.emojiSuggestion == word
       dlog("pick", [.init("slot", .i(slot))] + (fieldRedacted ? [] : [.init("word", .s(word))]) + [.init("emoji", .b(emoji))])
-      edit { $0.pick(word) }
+      edit("pick") { $0.pick(word) }
       if emoji { EmojiStore.record(word, toned: tonedEmoji) }  // the bar's emoji joins the panel's recents
     }
     bar.onDismiss = { [weak self] in self?.dismissKeyboard() }
@@ -152,7 +152,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       // the log keeps a dictation's length, not its words: History already holds them, in the app
       dlog("dictation", [.init("chars", .i(text.count)), .init("words", .i(text.split(whereSeparator: \.isWhitespace).count))])
       if let id = documentID { dictatedFields.insert(id) }
-      edit { $0.insertFinished(text) }
+      edit("dictation") { $0.insertFinished(text) }
       // the text usually comes while the panel still shows the wait; the stop time is then the panel's
       // (stoppedAt is set only once Done was tapped or the wait shown, so it may still read .listening when the
       // app went straight to idle)
@@ -213,6 +213,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     super.viewDidDisappear(animated)
     dictation.detach()
     panel.stopTimer()
+    frameProbe.stop()
     dlog("disappear")
     debugLog?.flush(wait: true)  // iOS may end a closed keyboard before a queued write runs
   }
@@ -463,16 +464,32 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// Runs an engine edit without treating the resulting text change as the host's. Logs how long our own
   /// handling took (engine, proxy calls, suggestion refresh): `log stream --predicate 'category == "latency"'`.
-  private func edit(_ name: String = "key", _ body: (TypingEngine) -> Void) {
+  private func edit(_ name: String = "key", lift: TimeInterval? = nil, _ body: (TypingEngine) -> Void) {
     let t0 = CACurrentMediaTime()
     if name != "swipe-apply" { inputEpoch += 1 }  // a swipe's own word leaves the next queued swipe valid
     bar.clearNotice()  // typing again (by touch or VoiceOver): the suggestions come back
     engineEditing = true
     body(engine)
     engineEditing = false
+    let t1 = CACurrentMediaTime()
     refresh()
-    latencyLog.log("\(name, privacy: .public) \(String(format: "%.2f", (CACurrentMediaTime() - t0) * 1000), privacy: .public) ms")
+    let t2 = CACurrentMediaTime()
+    latencyLog.log("\(name, privacy: .public) \(String(format: "%.2f", (t2 - t0) * 1000), privacy: .public) ms")
+    // the debug log's timing of this edit: the engine and the document, the bar's words, the bold slot, the whole
+    // of it with the keys and the bar redrawn; then when the next frame shows it (#226)
+    if let log = debugLog, log.isOn {
+      log.log("kt", [.init("kind", .s(name)), .init("engine", .d((t1 - t0) * 1000)), .init("bar", .d(refreshTimes.bar)),
+                     .init("bold", .d(refreshTimes.bold)), .init("ms", .d((t2 - t0) * 1000))])
+      frameProbe.arm(kind: name, lift: lift ?? (name == "key" ? keyboardView.lastLift : nil), edited: t0) { [weak self] kind, fromLift, fromEdit in
+        self?.dlog("frame", [.init("kind", .s(kind)), .init("fromLift", fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(fromEdit))])
+      }
+    }
   }
+
+  /// How long the last refresh took to find the bar's words and the bold slot, in ms, for the debug log.
+  private var refreshTimes = (bar: 0.0, bold: 0.0)
+  /// Times when the frame after an edit is shown, while the debug log records.
+  private let frameProbe = FrameProbe()
 
   /// Whether the field held text at the last refresh, and whether its keyboard type is a numeric one: what
   /// `KeyboardPage.afterHostEdit` needs when the host changes the text.
@@ -494,7 +511,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // search has its own shift, off unless tapped, and types the shifted mark only (EmojiIndex folds case)
     keyboardView.shift = emojiSearch == nil ? engine.shift : (searchShift ? .on : .off)
     keyboardView.shiftManual = emojiSearch == nil ? engine.shiftManual : true
-    let suggestions = engine.suggestions(), pending = engine.pendingAutocorrection
+    let r0 = CACurrentMediaTime()
+    let suggestions = engine.suggestions()
+    let r1 = CACurrentMediaTime()
+    let pending = engine.pendingAutocorrection
+    refreshTimes = ((r1 - r0) * 1000, (CACurrentMediaTime() - r1) * 1000)
     bar.show(suggestions, pending: pending)
     bar.showsDebugDot = debugLog?.isOn == true  // off once the 24 hours are up, and in fields it skips
     if let log = debugLog, log.isOn {
@@ -565,7 +586,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   func keyboardViewDelete(_ v: KeyboardView, wholeWord: Bool) {
     dlog("act", [.init("a", .s(wholeWord ? "deleteWord" : "delete")), .init("search", .b(emojiSearch != nil))])
     if let s = emojiSearch { s.deleteBackward(); return }
-    edit { wholeWord ? $0.deleteWord() : $0.delete() }
+    edit("delete") { wholeWord ? $0.deleteWord() : $0.delete() }
   }
 
   func keyboardView(_ v: KeyboardView, moveCursor by: Int) {
@@ -590,11 +611,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // leave out a word still being typed, which the swipe ends, and keep a swiped one, which has no space yet
     let context = engine.context
     // decided now: by the time the decode returns, focus may have moved out of a field the log must skip
-    let loggable = debugLog?.isOn == true, liftedAt = ProcessInfo.processInfo.systemUptime
+    // the finger's lift as UIKit stamped it (set just before this call), so a late delivery counts in lift to frame
+    let loggable = debugLog?.isOn == true, liftedAt = v.lastLift ?? ProcessInfo.processInfo.systemUptime
     decodeQueue.async {
       defer { latencyLog.log("swipe-decode \(String(format: "%.2f", (CACurrentMediaTime() - t0) * 1000), privacy: .public) ms") }
+      let d0 = CACurrentMediaTime()  // after any earlier swipe's decode: decodeMs is the decoder's own time
       let scored = decoder.decodeScored(trace, context: context, limit: 4)
-      let words = scored.map(\.word), ms = (CACurrentMediaTime() - t0) * 1000
+      let words = scored.map(\.word), ms = (CACurrentMediaTime() - d0) * 1000
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         let applies = !words.isEmpty && self.inputEpoch == epoch && self.emojiSearch == nil
@@ -603,7 +626,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                             .init("candidates", .list(scored.map { .obj([.init("w", .s($0.word)), .init("s", .d($0.score))]) })),
                             .init("applied", .b(applies)), .init("decodeMs", .d(ms))], at: liftedAt) }
         guard applies else { return }
-        self.edit("swipe-apply") { $0.swipe(Array(words.prefix(4))) }
+        self.edit("swipe-apply", lift: liftedAt) { $0.swipe(Array(words.prefix(4))) }
       }
     }
   }
@@ -651,7 +674,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       self?.dlog("emoji", [.init("emoji", .s(e)), .init("from", .s("panel"))])
       self?.edit("emoji") { $0.emoji(e) }
     }
-    p.onDelete = { [weak self] in self?.edit { $0.delete() } }
+    p.onDelete = { [weak self] in self?.edit("delete") { $0.delete() } }
     p.onSearch = { [weak self] in self?.startEmojiSearch() }
     p.onLetters = { [weak self] in
       guard let self else { return }
@@ -735,6 +758,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// Replaces the keys while dictating; the keys come back once the text is in.
   private func showDictation(_ state: DictationState) {
+    if state != loggedDictationState {  // the report times the mic key to the panel from these lines
+      loggedDictationState = state
+      dlog("dictation-state", [.init("state", .s(state.rawValue))])
+    }
     let active = [.listening, .transcribing, .cleaningUp].contains(state)
     if state == .listening { waitEndedFrom = nil; doneIn = nil }
     // the wait after Done ended before its text came: keep when it began, for the bar's total
@@ -757,6 +784,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     setPanel(visible: !panel.isHidden)
     showDoneIn()
   }
+
+  private var loggedDictationState: DictationState?
 
   /// "Done in 1.4 s" in the bar, once, when the text is in and the panel has closed.
   private func showDoneIn() {
@@ -782,6 +811,49 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     updateHeight()
     panel.accessibilityViewIsModal = visible
     if visible != wasModal { UIAccessibility.post(notification: .screenChanged, argument: visible ? panel.focusTarget : nil) }
+  }
+}
+
+/// Times the first frame after an edit, for the debug log: a display link woken by the edit reads when that frame
+/// is shown (`targetTimestamp`), on the same clock as a touch's timestamp, so the keyboard can say how long after
+/// the finger lifted its change reached the screen. An estimate: the host app draws the typed text in its own
+/// process, maybe a frame later. Paused between edits, so it costs nothing while the log is off.
+@MainActor final class FrameProbe {
+  private var link: CADisplayLink?
+  private var pending: (kind: String, lift: TimeInterval?, edited: TimeInterval, report: (String, Double?, Double) -> Void)?
+
+  func arm(kind: String, lift: TimeInterval?, edited: TimeInterval, report: @escaping (String, Double?, Double) -> Void) {
+    // a newer edit before the frame: the frame shows both, and is timed from the older lift
+    if pending == nil { pending = (kind, lift, edited, report) }
+    if link == nil {
+      let l = CADisplayLink(target: Target(self), selector: #selector(Target.tick(_:)))
+      l.add(to: .main, forMode: .common)
+      link = l
+    }
+    link?.isPaused = false
+  }
+
+  fileprivate func tick(_ l: CADisplayLink) {
+    l.isPaused = true
+    guard let p = pending else { return }
+    pending = nil
+    let shown = l.targetTimestamp
+    p.report(p.kind, p.lift.map { (shown - $0) * 1000 }, (shown - p.edited) * 1000)
+  }
+
+  /// Takes the display link out of the run loop (the keyboard closed).
+  func stop() {
+    link?.invalidate()
+    link = nil
+    pending = nil
+  }
+
+  /// The display link holds its target strongly: this holds the probe weakly.
+  /// On the main actor like the probe: the link runs in the main run loop.
+  @MainActor private final class Target: NSObject {
+    weak var probe: FrameProbe?
+    init(_ p: FrameProbe) { probe = p }
+    @objc func tick(_ l: CADisplayLink) { probe?.tick(l) }
   }
 }
 

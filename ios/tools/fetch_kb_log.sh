@@ -6,9 +6,14 @@
 #   ios/tools/fetch_kb_log.sh --sim <udid>    # a Simulator (booted or not)
 #
 # Then: uv run ios/tools/kb_log_report.py ~/.v2t/eval/kb-logs/<folder>
+# Where devicectl refuses the App Group (an iPhone on iOS 26.5) the fetch has to relaunch v2t, which would end a
+# dictation still recording or transcribing. It does so only with V2T_FETCH_RELAUNCH=1 (phone_kb_timing.sh sets it,
+# since its run owns the app); without it the script stops and says so.
 # The log lives in the App Group container (group.es.luischav.v2t) under KeyboardLog/: keyboard.jsonl and, once
-# that passed 4 MB, keyboard.1.jsonl with the older events. devicectl reads the App Group of the installed build,
-# TestFlight builds included (checked on build 3, 8 Nov 2026).
+# that passed 4 MB, keyboard.1.jsonl with the older events. devicectl read the App Group of a TestFlight build on
+# 8 Nov 2026; on iOS 26.5 (29 Nov 2026) it refuses it on a phone, and the script falls back to a copy the app makes
+# in its own Documents, which needs a build with that hook and development signing (devicectl reads the app's own
+# container only then).
 set -euo pipefail
 group=group.es.luischav.v2t
 stamp=$(date +%Y%m%d-%H%M%S)
@@ -32,8 +37,31 @@ else
   fi
   dest="$root/$(echo "$device" | tr -c 'A-Za-z0-9-' '_')-$stamp"
   mkdir -p "$dest"
-  xcrun devicectl device copy from --device "$device" --domain-type appGroupDataContainer \
-    --domain-identifier "$group" --source KeyboardLog --destination "$dest" --quiet
+  # devicectl may not read the App Group on a phone, only the app's own container: the app copies the log into its
+  # Documents when launched with V2T_COPY_KEYBOARD_LOG (a build with that hook), then the copy comes off
+  if ! xcrun devicectl device copy from --device "$device" --domain-type appGroupDataContainer \
+    --domain-identifier "$group" --source KeyboardLog --destination "$dest" --quiet 2> /dev/null; then
+    [ "${V2T_FETCH_RELAUNCH:-}" = 1 ] || { rmdir "$dest" 2> /dev/null
+      echo "devicectl cannot read the App Group on this phone: the fetch must relaunch v2t, which ends a dictation in" >&2
+      echo "progress. Once nothing is recording, run again with V2T_FETCH_RELAUNCH=1." >&2; exit 1; }
+    # the app writes this token to the copy's `copied` file last: a copy without it is an old one, or unfinished
+    token="fetch-$stamp-$$"
+    xcrun devicectl device process launch --device "$device" --terminate-existing \
+      --environment-variables "{\"V2T_COPY_KEYBOARD_LOG\": \"$token\"}" es.luischav.v2t > /dev/null
+    # a copy counts only when the transfer itself succeeded and the token matches
+    got=0
+    for try in 1 2 3 4 5; do
+      sleep 3
+      rm -f "$dest"/*
+      if xcrun devicectl device copy from --device "$device" --domain-type appDataContainer \
+        --domain-identifier es.luischav.v2t --source Documents/KeyboardLog --destination "$dest" --quiet 2> /dev/null \
+        && [ "$(cat "$dest/copied" 2> /dev/null)" = "$token" ]; then got=1; break; fi
+    done
+    # the copy holds typed text: a plain launch deletes it from the phone
+    xcrun devicectl device process launch --device "$device" --terminate-existing es.luischav.v2t > /dev/null 2>&1 || true
+    [ "$got" = 1 ] || { rm -f "$dest"/*; echo "no whole copy of the log came off (a build without V2T_COPY_KEYBOARD_LOG?)" >&2; exit 1; }
+    rm -f "$dest/copied"
+  fi
 fi
 echo "$dest"
 ls -l "$dest"
