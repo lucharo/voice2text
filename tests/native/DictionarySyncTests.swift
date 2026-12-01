@@ -32,6 +32,7 @@ import Foundation
     entries.merge(new) { $1 }
     return false
   }
+  func subscribe() async throws {}  // only the iPhone and iPad app subscribe
 }
 
 @MainActor var failures = 0

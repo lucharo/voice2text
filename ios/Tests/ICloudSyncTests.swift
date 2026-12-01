@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import Testing
 import UIKit
@@ -12,12 +13,31 @@ import UIKit
   var calls = 0
   /// Runs once, between a device's fetch and its save: another device saving meanwhile.
   var beforeNextSave: (() -> Void)?
+  /// When set, each fetch, or each save, waits here before answering, as a slow network would.
+  var hold: (() async -> Void)?
+  var holdSave: (() async -> Void)?
+  /// When set, fetches fail with it.
+  var fetchError: Error?
+  /// Subscriptions saved, by any device; the next `failingSubscriptions` fail.
+  var subscriptions = 0
+  var failingSubscriptions = 0
   private var fetched = CloudContents()
 
   func accountAvailable() async -> Bool { calls += 1; return available }
-  func fetch() async throws -> CloudContents { calls += 1; fetched = contents; return contents }
+  func fetch() async throws -> CloudContents {
+    calls += 1
+    await hold?()
+    if let fetchError { throw fetchError }
+    fetched = contents
+    return contents
+  }
+  func subscribe() async throws {
+    if failingSubscriptions > 0 { failingSubscriptions -= 1; throw CKError(.networkUnavailable) }
+    subscriptions += 1
+  }
   func save(entries: DictionaryMerge.Records, learned: Set<String>?, while proceed: @escaping () -> Bool) async throws -> Bool {
     calls += 1
+    await holdSave?()
     beforeNextSave?()
     beforeNextSave = nil
     guard proceed() else { throw CancellationError() }  // as CloudKitDictionary.upload, before each request
@@ -50,13 +70,17 @@ final class Clock {
   let settings = Settings(defaults: UserDefaults(suiteName: "v2t-sync-\(UUID().uuidString)")!)
   let dictionary: PersonalDictionary
   let sync: ICloudSync
+  /// How many times a sync told an open keyboard it wrote downloaded words.
+  var keyboardTold = 0
 
   init(_ text: String, learned: [String] = [], model: String = "iPhone17,1", cloud: FakeCloud, clock: Clock) throws {
     self.clock = clock
     dictionary = PersonalDictionary(file: dir.appending(path: "dictionary.txt"), now: { clock.now })
     try dictionary.save(text)
     for w in learned { settings.learn(w) }
-    sync = ICloudSync(dictionary: dictionary, settings: settings, cloud: cloud, device: model)
+    var told: (() -> Void)?
+    sync = ICloudSync(dictionary: dictionary, settings: settings, cloud: cloud, device: model, wrote: { told?() })
+    told = { [weak self] in self?.keyboardTold += 1 }
   }
 
   let clock: Clock
@@ -431,6 +455,7 @@ final class Clock {
     #expect(phone.settings.learnedWords == ["marimo"])
     #expect(cloud.contents == before)
     #expect(cloud.calls == calls)
+    #expect(cloud.subscriptions == 1)  // the pad's
     #expect(!FileManager.default.fileExists(atPath: phone.sync.stateFile.path()))
     #expect(phone.sync.status == .off)
   }
@@ -459,12 +484,13 @@ final class Clock {
 
     #expect(phone.sync.status == .waitingForICloud)
     #expect(cloud.contents == CloudContents())
+    #expect(cloud.subscriptions == 0)
     #expect(!FileManager.default.fileExists(atPath: phone.sync.stateFile.path()))
     #expect(ICloudSyncRow.subtitle(phone.sync.status, device: "iPhone") == "Waiting for iCloud: sign in to iCloud in Settings and your dictionary and kept words sync then.")
   }
 
-  /// No push arrives from iCloud: a change made on another device is fetched when the app comes back to the
-  /// foreground.
+  /// No push arrived from iCloud (the app was force-quit, or iOS held it back): a change made on another device is
+  /// fetched when the app comes back to the foreground.
   @Test func returningToTheForegroundFetchesChangesMadeElsewhere() async throws {
     let phone = try Device("Claude\n", cloud: cloud, clock: clock)
     let pad = try Device("", cloud: cloud, clock: clock)
@@ -477,5 +503,165 @@ final class Clock {
     for _ in 0..<200 where phone.lines.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
 
     #expect(phone.lines == ["Claude", "Fluide"])
+  }
+
+  // MARK: Pushes from iCloud
+
+  /// A word added on the iPad wakes the iPhone app, launched in the background: no window opened, so nothing had
+  /// started the sync. The push syncs, and tells iOS it brought new data.
+  @Test func aPushSyncsAChangeMadeElsewhereAndSaysItBroughtNewData() async throws {
+    let pad = try Device("", model: "iPad16,3", cloud: cloud, clock: clock)
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    clock.at(1); await pad.sync.start().value
+    try pad.dictionary.addTerm("Fluide")
+    clock.at(2); await pad.sync.sync().value
+
+    let result = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+
+    #expect(result == .newData)
+    #expect(phone.lines == ["Claude", "Fluide"])
+  }
+
+  @Test func aPushThatBringsOnlyKeptWordsSaysItBroughtNewData() async throws {
+    let pad = try Device("", learned: ["marimo"], cloud: cloud, clock: clock)
+    let phone = try Device("", cloud: cloud, clock: clock)
+    clock.at(1); await phone.sync.start().value
+    clock.at(2); await pad.sync.start().value
+
+    let result = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+
+    #expect(result == .newData)
+    #expect(phone.settings.learnedWords == ["marimo"])
+  }
+
+  /// The push for this device's own upload, or one iOS delivered late: the sync finds nothing new.
+  @Test func aPushWithNothingNewSaysNoData() async throws {
+    let phone = try Device("Claude\n", learned: ["marimo"], cloud: cloud, clock: clock)
+    clock.at(1); await phone.sync.start().value
+
+    let result = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+
+    #expect(result == .noData)
+    #expect(phone.lines == ["Claude"])
+  }
+
+  @Test func aPushThatIsNotTheDictionarysTouchesNothing() async throws {
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+
+    let result = await phone.sync.handlePush(subscriptionID: nil)
+
+    #expect(result == .noData)
+    #expect(cloud.calls == 0)
+  }
+
+  @Test func aPushWhoseSyncFailsSaysFailed() async throws {
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    cloud.fetchError = CKError(.networkUnavailable)
+
+    let result = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+
+    #expect(result == .failed)
+  }
+
+  /// iOS gives a push 30 seconds: a sync still fetching at the deadline answers failed then, and finishes later.
+  @Test func aPushStillSyncingAtTheDeadlineSaysFailedAndTheSyncFinishesLater() async throws {
+    let pad = try Device("Fluide\n", cloud: cloud, clock: clock)
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    clock.at(1); await pad.sync.start().value
+    let (released, release) = AsyncStream<Void>.makeStream()
+    cloud.hold = { for await _ in released { return } }
+
+    let result = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID, deadline: .milliseconds(50))
+    cloud.hold = nil
+    release.yield()
+    await phone.sync.sync().value  // waits for the held sync, then runs once more
+
+    #expect(result == .failed)
+    #expect(phone.lines == ["Claude", "Fluide"])
+  }
+
+  /// Saved once per launch, not at every sync, and again when the iCloud account changes: the new account has none.
+  @Test func theSubscriptionIsSavedOnceAndAgainAfterAnAccountChange() async throws {
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    clock.at(1); await phone.sync.start().value
+    await phone.sync.sync().value
+    let first = cloud.subscriptions
+
+    NotificationCenter.default.post(name: .CKAccountChanged, object: nil)
+    for _ in 0..<200 where cloud.subscriptions < 2 { try await Task.sleep(for: .milliseconds(10)) }
+
+    #expect(first == 1)
+    #expect(cloud.subscriptions == 2)
+  }
+
+  @Test func aSubscriptionThatFailsLetsTheSyncGoOnAndIsTriedAgainAtTheNextSync() async throws {
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    cloud.failingSubscriptions = 1
+
+    clock.at(1); await phone.sync.start().value
+    let afterFirst = (cloud.subscriptions, phone.sync.status, cloud.records.keys.sorted())
+    await phone.sync.sync().value
+
+    #expect(afterFirst.0 == 0)
+    #expect(afterFirst.1 == .synced)
+    #expect(afterFirst.2 == ["term:claude"])
+    #expect(cloud.subscriptions == 1)
+  }
+
+  /// A background push can sync while the keyboard is open in another app: a sync that writes downloaded words
+  /// tells it to reload them, and one that writes nothing does not.
+  @Test func aSyncThatWritesDownloadedWordsTellsAnOpenKeyboard() async throws {
+    let pad = try Device("", learned: ["marimo"], cloud: cloud, clock: clock)
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    clock.at(1); await phone.sync.start().value
+    clock.at(2); await pad.sync.start().value
+    let before = phone.keyboardTold
+
+    _ = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+    let afterDownload = phone.keyboardTold
+    _ = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+
+    #expect(before == 0)
+    #expect(afterDownload == 1)
+    #expect(phone.keyboardTold == 1)
+  }
+
+  /// The words are written before the upload, which can outlast the time iOS gives a push: the keyboard is told
+  /// then, not once the upload ends.
+  @Test func anOpenKeyboardIsToldBeforeAStalledUpload() async throws {
+    let pad = try Device("", learned: ["marimo"], cloud: cloud, clock: clock)
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    clock.at(1); await pad.sync.start().value
+    let (released, release) = AsyncStream<Void>.makeStream()
+    cloud.holdSave = { for await _ in released { return } }
+
+    let result = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID, deadline: .milliseconds(100))
+    let told = phone.keyboardTold
+    cloud.holdSave = nil
+    release.yield()
+    await phone.sync.sync().value
+
+    #expect(result == .failed)
+    #expect(told == 1)
+    #expect(cloud.records.keys.sorted() == ["term:claude"])
+  }
+
+  /// Before the first unlock after a restart the App Group's files cannot be read (stood in for by a file without
+  /// read permission): a push then syncs nothing, rather than taking the dictionary for empty.
+  @Test func aPushWhileTheDictionaryCannotBeReadSyncsNothing() async throws {
+    let pad = try Device("Fluide\n", cloud: cloud, clock: clock)
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    clock.at(1); await pad.sync.start().value
+    let file = phone.dictionary.file.path()
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file) }
+    let calls = cloud.calls
+
+    let result = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+
+    #expect(result == .noData)
+    #expect(cloud.calls == calls)
+    #expect(try String(contentsOf: phone.dictionary.file, encoding: .utf8) == "Claude\n")
   }
 }

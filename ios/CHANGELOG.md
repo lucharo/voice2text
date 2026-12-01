@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- A word added on the Mac or another iPhone or iPad reaches the keyboard within minutes, without opening v2t (unless v2t was force-quit).
 - Sync with iCloud now includes the Mac menu app's dictionary too.
 - Letters you spell out are joined, as on the Mac: "C L I" is written "CLI", and a replacement written with spelled letters ("A B testing => A/B testing") also catches the joined form.
 - The iPhone keyboard shrinks to a strip during dictation, leaving more of your app visible.

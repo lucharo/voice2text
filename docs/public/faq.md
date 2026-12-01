@@ -70,7 +70,7 @@ No. On an iPhone 16 Pro the keyboard's own work for a tap is about 5 ms, and the
 
 ## Does my dictionary sync between the Mac and the iPhone?
 
-Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (the next release after 0.6.2) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and at the bottom of the iPhone app's Dictionary screen. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up the next time you open v2t there. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
+Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (the next release after 0.6.2) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and at the bottom of the iPhone app's Dictionary screen. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
 
 ## How do TestFlight builds reach the App Store?
 

@@ -9,6 +9,9 @@ let latencyLog = Logger(subsystem: "es.luischav.v2t.keyboard", category: "latenc
 final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate {
   private var language: KeyboardLanguage = .english
   private var engine: TypingEngine!
+  /// Reloads the words autocorrect leaves alone when the app's iCloud sync downloads some while the keyboard is
+  /// open, as a background push lets it do; the keyboard also reloads them each time it appears.
+  private var syncObserver: DarwinObserver?
   private var proxy: ProxyAdapter!
   /// The opt-in debug log (#162), while the app's switch is on.
   private var debugLog: KeyboardDebugLog?
@@ -83,6 +86,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     proxy = ProxyAdapter(self)
     engine = TypingEngine(proxy: proxy, suggester: Suggester(lexicons: lexicons, layout: layout))
     engine.learned = userWords()
+    syncObserver = DictationChannel.observe(DictationChannel.dictionarySynced) { [weak self] in
+      guard let self else { return }
+      engine.learned = userWords()
+      refresh()
+    }
     engine.onLearn = { Settings.shared.learn($0) }
     // a word you keep that no word list knows ("marimo") becomes a v2t dictionary term, for dictation too
     engine.onNewWord = { [weak self] word in

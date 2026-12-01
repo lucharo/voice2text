@@ -36,6 +36,17 @@ struct CloudKitDictionaryTests {
     #expect(r.recordID.recordName != other.recordID.recordName)
   }
 
+  /// The subscription wakes the app without showing anything: no alert, sound or badge, only content-available.
+  @Test func theSubscriptionIsSilentAndCoversTheWholePrivateDatabase() {
+    let s = CloudKitDictionary.subscription()
+    let info = s.notificationInfo
+
+    #expect(s.subscriptionID == "dictionary-changes")
+    #expect(s.recordType == nil)
+    #expect(info?.shouldSendContentAvailable == true)
+    #expect(info?.alertBody == nil && info?.title == nil && info?.soundName == nil && info?.shouldBadge == false)
+  }
+
   /// The first device to sync saves a random salt, only in an encrypted field.
   @MainActor @Test func theFirstSyncSavesARandomSalt() async throws {
     var sent: [CKRecord] = []

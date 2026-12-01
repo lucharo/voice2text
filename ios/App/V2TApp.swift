@@ -1,8 +1,29 @@
+import CloudKit
 import SwiftUI
 import UniformTypeIdentifiers
 import V2TKeyboardCore
 
+/// Registers for remote notifications and hands iCloud's silent pushes to the dictionary sync (`ICloudSync`). The
+/// pushes ask for nothing the user sees, so no permission is asked: "If you do not request and receive
+/// authorization for your app's interactions, the system delivers all remote notifications to your app silently"
+/// (https://developer.apple.com/documentation/uikit/uiapplication/registerforremotenotifications()).
+final class AppDelegate: NSObject, UIApplicationDelegate {
+  /// The sync a push runs, set at launch; nil in the UI tests that run without iCloud.
+  static var iCloud: ICloudSync?
+
+  func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    application.registerForRemoteNotifications()  // at every launch: CloudKit sends the pushes, so the token goes nowhere else
+    return true
+  }
+
+  func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+    let id = CKNotification(fromRemoteNotificationDictionary: userInfo)?.subscriptionID
+    return await Self.iCloud?.handlePush(subscriptionID: id) ?? .noData
+  }
+}
+
 @main struct V2TApp: App {
+  @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   @StateObject private var history: History
   @StateObject private var dictionary: PersonalDictionary
   @StateObject private var dictation: DictationService
@@ -55,7 +76,10 @@ import V2TKeyboardCore
     _history = StateObject(wrappedValue: h)
     _dictionary = StateObject(wrappedValue: d)
     _dictation = StateObject(wrappedValue: DictationService(recommendation: .current, history: h, dictionary: d))
-    _iCloud = StateObject(wrappedValue: ICloudSync(dictionary: d))
+    let sync = ICloudSync(dictionary: d)
+    _iCloud = StateObject(wrappedValue: sync)
+    // UI tests that start with nothing learned run without iCloud (below)
+    if env["V2T_LAYOUT"] == nil { AppDelegate.iCloud = sync }
   }
 
   var body: some Scene {
