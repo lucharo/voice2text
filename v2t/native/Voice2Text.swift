@@ -847,6 +847,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updatePill() {
         pill.update(phase: phase, partial: status["partial"] as? String ?? "",
+                    notice: status["notice"] as? String ?? "",
                     liveTranscript: status["live_transcript"] as? Bool ?? false, lifecycle: lifecycleStatus)
     }
 
@@ -1623,7 +1624,7 @@ final class Pill: NSObject {
 
     /// Keep the recording waveform when placement or transcript visibility changes.
     /// Words show only with the experimental `live_transcript` config key on.
-    func update(phase: String, partial: String, liveTranscript: Bool,
+    func update(phase: String, partial: String, notice: String = "", liveTranscript: Bool,
                 lifecycle: (text: String, icon: PillView.StatusIcon)? = nil) {
         let dictationPhases: Set = ["recording", "transcribing", "cleaning", "cancelled", "delivering"]
         if let lifecycle, !dictationPhases.contains(phase) {
@@ -1647,6 +1648,8 @@ final class Pill: NSObject {
         // following and fades out as the paste lands, still showing the cleanup.
         if phase != "delivering" { view.phase = phase }
         view.partial = liveTranscript && phase == "recording" ? partial : ""
+        // the input changed under the recording ("Switched to …", #241): said over the words
+        view.notice = phase == "recording" ? notice : ""
         undoButton.isHidden = phase != "cancelled"
         panel.ignoresMouseEvents = phase != "cancelled"
         let active = ["recording", "transcribing", "cleaning", "cancelled"].contains(phase)
@@ -2233,6 +2236,7 @@ final class PillView: NSView {
     /// for 150 ms (2026-11-08).
     private var cleaningTenths = 0
     var partial = ""
+    var notice = ""
     private var bars = [CGFloat](repeating: 0, count: 64)
     private var loudest: Double?  // since the last tick
     var tailBelow = true
@@ -2246,7 +2250,9 @@ final class PillView: NSView {
         // Reuse the waveform-only pill width when there are no words to show.
         let textWidth = min(252, ceil((partial as NSString).size(withAttributes: [.font: Self.font]).width))
         let statusWidth = ceil((statusText as NSString).size(withAttributes: [.font: Self.font]).width)
-        let width: CGFloat = phase == "recording" && !partial.isEmpty ? 16 + 44 + 12 + textWidth + 16
+        let noticeWidth = min(320, ceil((notice as NSString).size(withAttributes: [.font: Self.font]).width))
+        let width: CGFloat = phase == "recording" && !notice.isEmpty ? 16 + 44 + 12 + noticeWidth + 16
+            : phase == "recording" && !partial.isEmpty ? 16 + 44 + 12 + textWidth + 16
             : phase == "status" ? 14 + (statusIcon == .spinner ? 28 : 16) + 8 + statusWidth + 16
             : phase == "cleaning" ? 132 : 116
         return NSSize(width: width, height: 34 + (style == .cursorBubble ? Self.tail : 0))
@@ -2353,7 +2359,11 @@ final class PillView: NSView {
                      color: NSColor(white: 1, alpha: 0.9))
             return
         }
-        if phase == "recording" && !partial.isEmpty {
+        if phase == "recording" && !notice.isEmpty {
+            drawBars(in: NSRect(x: 16, y: body.minY + 10, width: 44, height: body.height - 20))
+            drawText(notice, in: NSRect(x: 72, y: body.minY, width: body.width - 88, height: body.height),
+                     color: NSColor(white: 1, alpha: 0.92))
+        } else if phase == "recording" && !partial.isEmpty {
             drawBars(in: NSRect(x: 16, y: body.minY + 10, width: 44, height: body.height - 20))
             drawWords(in: NSRect(x: 72, y: body.minY, width: body.width - 88, height: body.height))
         } else if phase == "cleaning" {

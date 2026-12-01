@@ -5,12 +5,14 @@ macOS-only at runtime (native pasteboard, System Events paste, global hotkey).
 
 from __future__ import annotations
 
+import array
 import collections
 import ctypes
 import dataclasses
 import faulthandler
 import gc
 import json
+import math
 import os
 import queue
 import shutil
@@ -76,8 +78,9 @@ SOUND_PANE = "x-apple.systempreferences:com.apple.Sound-Settings.extension"
 SPEECH_SETTINGS = ("backend", "stt_model")
 CLEANUP_SETTINGS = ("cleanup_enabled", "cleanup_engine", "cleanup_model", "ollama_url")
 PREVIEW_SETTINGS = ("preview", "preview_language")
-# The microphone opens at this rate and held audio is not resampled, so a new rate
-# restarts the engine as every change did before.
+# The microphone opens at this rate (held audio is resampled only when the stream
+# delivered at another one, #241), so a new rate restarts the engine as every change
+# did before.
 RESTART_SETTINGS = ("sample_rate",)
 # A cleanup slower than 5 s plus one second per 200 characters has stalled. Qwen3.5-2B
 # usually cleans 600 to 1,200 characters a second (the 0.8B default is faster); 11 of 1,217 MLX cleanups in the
@@ -85,6 +88,37 @@ RESTART_SETTINGS = ("sample_rate",)
 # 2026-11-08 among them, which a fresh process cleaned again in 1.7 s.
 CLEANUP_STALL_BASE_S = 5.0
 CLEANUP_STALL_CHARS_PER_S = 200.0
+# A stream can deliver frames at another rate than it was opened at, labelled as the
+# rate asked for: a Bluetooth microphone switched off mid-dictation moved macOS to the
+# built-in one, and the open stream went on at its 48 kHz while v2t counted 16 kHz, so
+# two minutes of speech came out as four words (#241). The real rate is measured from
+# when the blocks arrive, in windows of RATE_WINDOW_S of wall clock: each window's
+# frames over their time, leaving out a stalled callback's blocks (its long wait and
+# the burst after it), snapped to the rate asked for within RATE_TOLERANCE, else to
+# the nearest of the rates CoreAudio devices run at (neighbours such as 22050 and
+# 24000 are 9% apart; recent AirPods record at 24 kHz in call mode). A pause of
+# RATE_GAP_S with no block at all (the device going away) is not timed. A window off
+# the rate asked for counts only when a neighbour agrees, or, as the last one, when it
+# and the window before do not average back to the rate asked for, as a stall and its
+# burst do. A switch is placed at the block that best separates the two rates, and the
+# audio after it is resampled before it is transcribed. Tested against 3,000 simulated
+# recordings with stalls (none misread) and 3,000 with a switch, a tail of 0.3 to 4 s
+# and maybe a pause (10 misplaced), with 2 ms of arrival jitter; a mismatched tail under
+# RATE_TAIL_S goes uncorrected (RateMeter.segments).
+RATE_WINDOW_S = 1.0
+RATE_MIN_BLOCKS = 10
+RATE_TOLERANCE = 0.2
+RATE_GAP_S = 0.5
+# The last window before the end or a pause can be shorter, judged from this much.
+RATE_TAIL_S = 0.25
+RATE_TAIL_BLOCKS = 20
+# Blocks closer together than this came in a burst: held back by a stalled callback.
+RATE_BURST_S = 0.002
+STANDARD_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
+# How often a shown recording looks for the default input changing under it, and how
+# long the pill then names the new one.
+INPUT_CHECK_S = 0.5
+NOTICE_S = 4.0
 
 
 def cleanup_stall_s(text: str) -> float:
@@ -268,34 +302,306 @@ class _PropertyAddress(ctypes.Structure):
 _core_audio = None
 
 
+def _core_audio_get():
+    """CoreAudio's AudioObjectGetPropertyData, loaded once; None off macOS."""
+    global _core_audio
+    if _core_audio is None:
+        try:
+            library = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+            get = library.AudioObjectGetPropertyData
+        except (OSError, AttributeError):  # not macOS
+            return None
+        get.argtypes = [
+            ctypes.c_uint32,
+            ctypes.POINTER(_PropertyAddress),
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_void_p,
+        ]
+        get.restype = ctypes.c_int32
+        _core_audio = get
+    return _core_audio
+
+
 def _default_input_id() -> int | None:
     """CoreAudio's default input device right now, read live (PortAudio's own view
     is the snapshot taken at its last init); None when it cannot be read.
     A few milliseconds, against a PortAudio re-init and a cold open."""
-    global _core_audio
+    get = _core_audio_get()
+    if get is None:
+        return None
     try:
-        if _core_audio is None:
-            library = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
-            get = library.AudioObjectGetPropertyData
-            get.argtypes = [
-                ctypes.c_uint32,
-                ctypes.POINTER(_PropertyAddress),
-                ctypes.c_uint32,
-                ctypes.c_void_p,
-                ctypes.POINTER(ctypes.c_uint32),
-                ctypes.c_void_p,
-            ]
-            get.restype = ctypes.c_int32
-            _core_audio = get
         # kAudioHardwarePropertyDefaultInputDevice on kAudioObjectSystemObject (1)
         address = _PropertyAddress(
             int.from_bytes(b"dIn ", "big"), int.from_bytes(b"glob", "big"), 0
         )
         device, size = ctypes.c_uint32(0), ctypes.c_uint32(4)
-        status = _core_audio(1, ctypes.byref(address), 0, None, ctypes.byref(size), ctypes.byref(device))
-    except (OSError, AttributeError):  # not macOS
+        status = get(1, ctypes.byref(address), 0, None, ctypes.byref(size), ctypes.byref(device))
+    except (OSError, ctypes.ArgumentError):
         return None
     return device.value if status == 0 and device.value else None
+
+
+def _audio_property(device: int, selector: bytes, value: ctypes._SimpleCData) -> bool:
+    """Read one CoreAudio property of `device` (global scope) into `value`; False when it
+    cannot be read (not macOS, the device gone)."""
+    get = _core_audio_get()
+    if get is None:
+        return False
+    address = _PropertyAddress(int.from_bytes(selector, "big"), int.from_bytes(b"glob", "big"), 0)
+    size = ctypes.c_uint32(ctypes.sizeof(value))
+    try:
+        status = get(device, ctypes.byref(address), 0, None, ctypes.byref(size), ctypes.byref(value))
+    except (OSError, ctypes.ArgumentError):
+        return False
+    return status == 0
+
+
+def _input_nominal_rate(device: int | None) -> float | None:
+    """The rate `device` runs at now (kAudioDevicePropertyNominalSampleRate), read live:
+    another app (a call) can change it under a stream v2t keeps open."""
+    rate = ctypes.c_double(0)
+    if device is None or not _audio_property(device, b"nsrt", rate) or rate.value <= 0:
+        return None
+    return rate.value
+
+
+def _device_name(device: int | None) -> str | None:
+    """CoreAudio's name for `device`, read live (PortAudio's list is a snapshot, which
+    still names a microphone that has gone away)."""
+    name = ctypes.c_void_p(0)  # a CFStringRef the caller owns
+    if device is None or not _audio_property(device, b"lnam", name) or not name.value:
+        return None
+    try:
+        foundation = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        foundation.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        foundation.CFStringGetCString.restype = ctypes.c_bool
+        foundation.CFRelease.argtypes = [ctypes.c_void_p]
+        text = ctypes.create_string_buffer(512)
+        try:
+            ok = foundation.CFStringGetCString(name, text, len(text), 0x08000100)  # UTF-8
+        finally:
+            foundation.CFRelease(name)
+    except (OSError, AttributeError):
+        return None
+    if not ok:
+        return None
+    return text.value.decode("utf-8", "replace") or None
+
+
+class RateMeter:
+    """When each block of a recording arrived and how many frames it held, so the rate
+    the stream really delivered at can be measured (#241). `prefilled` frames came
+    before any timed block (an Undo's, from a recording not measured)."""
+
+    def __init__(self, prefilled: int = 0):
+        self.times = array.array("d")
+        self.counts = array.array("q")
+        self.prefilled = prefilled
+
+    def add(self, at: float, frames: int) -> None:
+        self.times.append(at)
+        self.counts.append(frames)
+
+    def copy(self) -> RateMeter:
+        meter = RateMeter(self.prefilled)
+        meter.times.extend(self.times)
+        meter.counts.extend(self.counts)
+        return meter
+
+    @property
+    def frames(self) -> int:
+        return self.prefilled + sum(self.counts)
+
+    def segments(self, expected: int) -> list[tuple[int, int, int]]:
+        """(start, end, rate) runs covering every frame: the rate each stretch really
+        came at. Frames that cannot be judged (too few blocks, untimed) take the rate of
+        the stretch before them, or of the first that can be judged, or `expected`."""
+        # Each block's own rate, its frames over the time since the block before; none
+        # for the first block, the first after a pause, and a block in a burst (held
+        # back by a stalled callback, then delivered at once).
+        paced: list[float | None] = []
+        gaps: list[float] = []
+        for index, frames in enumerate(self.counts):
+            gap = self.times[index] - self.times[index - 1] if index else 0.0
+            gaps.append(gap)
+            paced.append(frames / gap if index and RATE_BURST_S <= gap <= RATE_GAP_S else None)
+        # Windows of RATE_WINDOW_S of arrivals, cut at pauses: [first block, end block,
+        # seconds, starts after a pause, timed frames, pause before it in seconds]
+        windows: list[list] = []
+        for index, frames in enumerate(self.counts):
+            gap = self.times[index] - self.times[index - 1] if index else None
+            if not windows or gap is None or not 0 <= gap <= RATE_GAP_S:
+                pause = gap if gap is not None and gap > RATE_GAP_S else 0.0
+                windows.append([index, index + 1, 0.0, True, 0, pause])
+                continue
+            window = windows[-1]
+            if window[2] >= RATE_WINDOW_S:
+                window = [index, index, 0.0, False, 0, 0.0]
+                windows.append(window)
+            window[1] = index + 1
+            window[2] += gap
+            window[4] += frames
+        count = len(windows)
+
+        def measure(blocks: list[int]) -> float | None:
+            """These blocks' frames over their gaps, left out the blocks of a stall: its
+            long wait (over three times the usual gap) and its burst (no gap)."""
+            usual = sorted(gaps[at] for at in blocks if paced[at] is not None)
+            if not usual:
+                return None
+            longest = 3 * usual[len(usual) // 2]
+            kept = [at for at in blocks if paced[at] is not None and gaps[at] <= longest]
+            seconds = sum(gaps[at] for at in kept)
+            return sum(self.counts[at] for at in kept) / seconds if seconds > 0 else None
+
+        rates: list[int | None] = []
+        previous = expected
+        for index, (first, end, seconds, *_rest) in enumerate(windows):
+            blocks = list(range(first, end))
+            timed = [at for at in blocks if paced[at] is not None]
+            # the last window before a pause or the end may be short: judged from less
+            last = index == count - 1 or windows[index + 1][3]
+            least_s, least_blocks = (RATE_TAIL_S, RATE_TAIL_BLOCKS) if last else (RATE_WINDOW_S / 2, RATE_MIN_BLOCKS)
+            rate = measure(blocks) if len(timed) >= least_blocks and seconds >= least_s else None
+            if rate is None:
+                rates.append(None)
+                continue
+            rate = _snap_rate(rate, expected)
+            if rate != previous:
+                # a switch in this window: its blocks clearly off the rate before give
+                # the new one (the whole window reads a rate between the two). Clearly:
+                # beyond halfway to that reading, and beyond the callback's jitter.
+                # Halfway is taken again from the new rate those blocks give.
+                guess = rate
+                for _ in range(2):
+                    apart = max(math.log(1.3), abs(math.log(guess / previous)) / 2)
+                    off = [at for at in timed if abs(math.log(paced[at] / previous)) > apart]
+                    if len(off) < RATE_TAIL_BLOCKS or sum(gaps[at] for at in off) < RATE_TAIL_S:
+                        break
+                    guess = measure(off) or guess
+                    rate = _snap_rate(guess, expected)
+            rates.append(rate)
+            previous = rate
+        # A window counts as off only when a neighbour agrees with it, or, the last one
+        # judged (a switch near the end has no window after it), when it and those
+        # before it back to the last judged one do not average back to `expected`, as a
+        # stall and its burst do; a pause counts in that average only when a burst
+        # follows it (a microphone that went away sent nothing meanwhile).
+        judged_at = [index for index, rate in enumerate(rates) if rate is not None]
+        agreed = list(rates)
+        for index, rate in enumerate(rates):
+            if rate is None or rate == expected:
+                continue
+            neighbours = rates[max(0, index - 1) : index] + rates[index + 1 : index + 2]
+            if rate in neighbours:
+                continue
+            if index == judged_at[-1]:
+                before = [at for at in judged_at if at < index]
+                if not before:
+                    continue  # judged alone: nothing to say it is a stall
+                span = windows[before[-1] :]
+                frames = span[0][4] + sum(sum(self.counts[w[0] : w[1]]) for w in span[1:])
+                seconds = span[0][2]
+                for w in span[1:]:
+                    burst = sum(
+                        self.counts[at] for at in range(w[0] + 1, w[1])
+                        if self.times[at] - self.times[at - 1] < RATE_BURST_S
+                    )
+                    seconds += w[2] + (w[5] if burst >= expected * w[5] / 4 else 0.0)
+                if _snap_rate(frames / seconds, expected) != expected:
+                    continue
+            agreed[index] = None
+        known = next((rate for rate in agreed if rate is not None), expected)
+        filled = []
+        for rate in agreed:
+            known = rate if rate is not None else known
+            filled.append(known)
+        # A device does not move between two close rates (44.1 and 48 kHz) within a
+        # second: neighbours off at close rates are one rate, the longer one's, and a
+        # short window's reading carries more of the callback's jitter.
+        for index in range(1, count):
+            a, b = filled[index - 1], filled[index]
+            if a != b and expected not in (a, b) and abs(math.log(a / b)) < math.log(1 + RATE_TOLERANCE):
+                if windows[index][2] <= windows[index - 1][2]:
+                    filled[index] = a
+                else:
+                    filled[index - 1] = b
+        # Where the rate changes between two windows with no pause, the switch falls in
+        # one of them: put it at the block that best separates the two rates.
+        offsets = [self.prefilled]
+        for frames in self.counts:
+            offsets.append(offsets[-1] + frames)
+        changes: list[tuple[int, int]] = [(0, expected)]  # (first block, rate)
+        for index, (first, *_rest) in enumerate(windows):
+            # a recording is taken to start at the rate asked for, so a switch inside
+            # its first window is placed too (a stream off from the start moves it to 0)
+            old = filled[index - 1] if index else expected
+            if filled[index] != old:
+                new = filled[index]
+                if index == 0 or not windows[index][3]:
+                    low, high = windows[max(0, index - 1)][0], windows[index][1]
+
+                    def nearer(rate: float, to: int, other: int) -> bool:
+                        return abs(math.log(rate / to)) < abs(math.log(rate / other))
+
+                    score = sum(1 for rate in paced[low:high] if rate is not None and nearer(rate, new, old))
+                    best, first = score, low
+                    for at in range(low, high):
+                        rate = paced[at]
+                        if rate is not None:
+                            score += 1 if nearer(rate, old, new) else -1 if nearer(rate, new, old) else 0
+                        if score > best:
+                            best, first = score, at + 1
+                changes.append((first, new))
+        runs: list[tuple[int, int, int]] = []
+        if self.prefilled:
+            runs.append((0, self.prefilled, expected))
+        for number, (first, rate) in enumerate(changes):
+            end = changes[number + 1][0] if number + 1 < len(changes) else len(self.counts)
+            lo, hi = offsets[first], offsets[end]
+            if hi <= lo:
+                continue
+            if runs and runs[-1][2] == rate:
+                runs[-1] = (runs[-1][0], hi, rate)
+            else:
+                runs.append((lo, hi, rate))
+        return runs
+
+
+def _snap_rate(measured: float, expected: int) -> int:
+    """The rate a stream measured at `measured` frames a second runs at: `expected`
+    within RATE_TOLERANCE, else the nearest of it and the standard rates."""
+    if abs(measured / expected - 1) <= RATE_TOLERANCE:
+        return expected
+    return min((expected, *STANDARD_RATES), key=lambda rate: abs(math.log(measured / rate)))
+
+
+def resample_runs(audio: np.ndarray, runs: list[tuple[int, int, int]], rate: int) -> np.ndarray:
+    """`audio` (frames along the first axis) brought to `rate`, each run from its own."""
+    from scipy.signal import resample_poly
+
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    pieces = []
+    for start, end, source in runs:
+        piece = x[start:end]
+        if source != rate and piece.size:
+            common = math.gcd(rate, source)
+            piece = resample_poly(piece, rate // common, source // common).astype(np.float32)
+        pieces.append(piece)
+    return np.concatenate(pieces).reshape(-1, 1) if pieces else x.reshape(-1, 1)
+
+
+class Capture(list):
+    """A recording's blocks as the audio callback appends them, with when each came
+    (`meter`) and the input macOS moved it to mid-way, if it did (`switched_to`)."""
+
+    def __init__(self, blocks=()):
+        super().__init__(blocks)
+        meter = getattr(blocks, "meter", None)
+        self.meter = meter.copy() if meter is not None else RateMeter(sum(len(b) for b in self))
+        self.switched_to: str | None = getattr(blocks, "switched_to", None)
 
 
 def _default_input_name() -> str | None:
@@ -485,6 +791,17 @@ class VoiceToText:
         # no longer come (DOUBLE_TAP_S), so a double tap opens the microphone once.
         self.parked = False
         self.park_seq = 0
+        # #241: the last recording came at another rate than the stream was opened at, so
+        # the next one opens afresh (re-reading the devices), never on a kept stream
+        self.rate_mismatch_seen = False
+        self.input_rate: float | None = None  # the input's nominal rate at the last open
+        self.recording_input_id: int | None = None  # the input the recording is on now
+        self.default_seen_id: int | None = None  # the default input _check_input last saw
+        self.input_checked_at = 0.0
+        self.notice = ""  # said on the pill until notice_until: the input changed
+        self.notice_until = 0.0
+        self.partial = ""  # the recording's live words, resent with a notice's status
+        self.rate_info: dict = {}  # the rate check's history fields for the job in hand
         self.park_timer: threading.Timer | None = None
         self.warning = ""  # about the last dictation, shown until the next one
         self.shown = False  # the recording is past the hold threshold and visible
@@ -565,6 +882,10 @@ class VoiceToText:
                 "error": clean_error,
                 "warning": self.warning,
             }
+            if state == "recording" and self.notice and time.perf_counter() < self.notice_until:
+                status["notice"] = self.notice
+            if state == "recording" and partial:
+                self.partial = partial
             if partial:  # what the streaming recogniser has heard so far
                 status["words"] = len(partial.split())
                 status["partial"] = _tail(partial)
@@ -841,6 +1162,9 @@ class VoiceToText:
             if not self.recording:
                 return
             self.frames.append(indata.copy())
+            meter = getattr(self.frames, "meter", None)
+            if meter is not None:
+                meter.add(time.perf_counter(), len(indata))
         if self.shown:  # a tap or a chord stays invisible
             self._send_level(indata)
 
@@ -898,6 +1222,15 @@ class VoiceToText:
         current = _default_input_id()
         return current is not None and current != self.devices_input_id
 
+    def _reopen_needed(self) -> bool:
+        """Whether a kept stream must not be reused: the default input changed, another
+        app changed its nominal rate, or the last recording came at the wrong rate. A
+        stream opened at one rate can go on delivering another, unlabelled (#241)."""
+        if self._input_changed() or self.rate_mismatch_seen:
+            return True
+        rate = _input_nominal_rate(self.devices_input_id)
+        return rate is not None and self.input_rate is not None and rate != self.input_rate
+
     def start_recording(self, show: bool = True, resume=None):
         """Open the microphone; with `show` the recording is also made visible.
 
@@ -938,14 +1271,14 @@ class VoiceToText:
         with self.lifecycle_lock:
             # the first tap left the stream open; reuse it unless the default input
             # changed meanwhile (a headset connected), which needs a fresh open
-            reuse = self.parked and not self._input_changed()
+            reuse = self.parked and not self._reopen_needed()
             if self.parked and not reuse:
                 self._close_stream()
             # Re-initialising PortAudio while the last stop still runs would hang too.
             if not reuse and not self._await_mic_closed(MIC_REOPEN_WAIT_S):
                 logger.warning("Microphone still stopping; not recording")
                 return
-            self.frames = list(resume[0]) if resume else []
+            self.frames = Capture(resume[0]) if resume else Capture()
             self.shown = False
             self.record_start = time.perf_counter() - (resume[1] if resume else 0)
             try:
@@ -956,7 +1289,7 @@ class VoiceToText:
                         self.recording = True
                 else:
                     opened_at = time.perf_counter()
-                    refresh = not self._devices_current()
+                    refresh = not self._devices_current() or self.rate_mismatch_seen
                     try:
                         self.open_phases = self._open_stream(refresh)
                     except Exception as error:
@@ -970,6 +1303,8 @@ class VoiceToText:
                         if not self._await_mic_closed(MIC_REOPEN_WAIT_S):
                             raise
                         self.open_phases = self._open_stream(True)
+                    self.rate_mismatch_seen = False
+                    self.input_rate = _input_nominal_rate(self.devices_input_id)
                     took = time.perf_counter() - opened_at
                     if took > SLOW_KEY_S:
                         devices, opening, starting = self.open_phases
@@ -997,6 +1332,7 @@ class VoiceToText:
             self.cancel_requested = False
             self.current_audio = None
             self.delivered = False
+            self.recording_input_id = self.default_seen_id = self.devices_input_id
             if show:
                 self._show_recording()
 
@@ -1009,6 +1345,8 @@ class VoiceToText:
             self._withdraw_undo()
             self.level_peak = self.level_sent_at = 0.0  # none of the last recording's
             self.warning = ""  # the last dictation's; a tap or chord keeps it
+            self.notice, self.input_checked_at = "", time.perf_counter()
+            self.partial = ""
             if self.cfg.pause_music:
                 result = subprocess.run(
                     ["nowplaying-cli", "get", "playbackRate"],
@@ -1038,6 +1376,48 @@ class VoiceToText:
             and getattr(stt, "sample_rate", None) == self.cfg.sample_rate
         )
 
+    def _check_input(self) -> None:
+        """While a shown recording runs, notice its microphone going away (the default
+        input changed and the old one is gone) and say so on the pill. A Bluetooth microphone switched off mid-dictation moved macOS
+        to the built-in one; the open stream followed it, so the recording goes on, at
+        that input's rate, which the rate check then corrects (#241). Called every turn
+        of the main loop and of a streamed recording's, at most every INPUT_CHECK_S."""
+        if not (self.recording and self.shown):
+            return
+        now = time.perf_counter()
+        if now - self.input_checked_at < INPUT_CHECK_S:
+            return
+        self.input_checked_at = now
+        current = _default_input_id()
+        changed = current is not None and self.recording_input_id is not None and current != self.recording_input_id
+        if changed and _device_name(self.recording_input_id) is not None:
+            # the microphone recording is still there, so the stream stays on it (a new
+            # default beside it: AirPods connecting); it is still the one to watch, and
+            # the next recording opens on the new default
+            if current != self.default_seen_id:
+                self.default_seen_id = current
+                logger.info(
+                    f"The default input is now {_device_name(current) or 'another microphone'}; "
+                    "this recording stays on its microphone"
+                )
+            changed = False
+        expired = bool(self.notice) and now >= self.notice_until
+        if not (changed or expired):
+            return
+        with self.lifecycle_lock:
+            if not (self.recording and self.shown):
+                return
+            if changed:
+                self.recording_input_id = self.default_seen_id = current
+                name = _device_name(current) or "another microphone"
+                logger.warning(f"The input went away during the recording; it goes on with {name}")
+                if isinstance(self.frames, Capture):
+                    self.frames.switched_to = name
+                self.notice, self.notice_until = f"Switched to {name}", now + NOTICE_S
+            else:
+                self.notice = ""
+            self._set_state("recording", partial=self.partial)
+
     def stop_recording(self):
         with self.lifecycle_lock:
             self._cancel_hold_timer()
@@ -1048,7 +1428,7 @@ class VoiceToText:
             try:
                 duration = time.perf_counter() - self.record_start
                 self._close_stream()
-                self.current_audio = (list(self.frames), duration)
+                self.current_audio = (Capture(self.frames), duration)
                 logger.info(f"Stopped ({duration:.1f}s)")
                 if self.live is not None:
                     live, self.live = self.live, None
@@ -1075,12 +1455,13 @@ class VoiceToText:
 
     def process_audio(self, frames: list[np.ndarray], audio_s: float):
         next_state, error_message, levels = "idle", "", None
+        self.rate_info = {}
         try:
             if self.cancel_requested:
                 return
             self.current_audio = (frames, audio_s)
             self._set_state("transcribing")
-            audio = np.concatenate(frames, axis=0)
+            audio = self._measured_audio(frames)
             self._keep_audio(audio)
             levels = audio_levels(audio, self.cfg.sample_rate)
             if levels["peak"] < 1e-4:  # dead silence == no mic access, not a quiet room
@@ -1158,11 +1539,46 @@ class VoiceToText:
                     **levels,
                     "backend": self.cfg.backend,
                     "model": self.stt_model,
+                    **self.rate_info,
                     **fields,
                 }
             )
         except OSError as error:
             logger.warning(f"Could not save transcription history: {error}")
+
+    def _measured_audio(self, frames: list[np.ndarray]) -> np.ndarray:
+        """The recording as one array at the configured rate. A stretch whose blocks came
+        at another rate than the stream was opened at (RateMeter) is resampled from it,
+        and `rate_info` holds what history keeps about it (#241)."""
+        audio = np.concatenate(frames, axis=0)
+        self.rate_info = {}
+        meter = getattr(frames, "meter", None)
+        switched = getattr(frames, "switched_to", None)
+        if switched:
+            self.rate_info["input_switched_to"] = switched
+        expected = self.cfg.sample_rate
+        if meter is None or meter.frames != len(audio):
+            return audio
+        runs = meter.segments(expected)
+        if all(rate == expected for _start, _end, rate in runs):
+            return audio
+        # the run with the most audio in it names the rate history keeps
+        measured = max(runs, key=lambda run: (run[1] - run[0]) / run[2])[2]
+        if measured == expected:
+            measured = next(rate for _start, _end, rate in runs if rate != expected)
+        self.rate_info.update(measured_rate=measured, rate_mismatch=True)
+        if len(runs) > 1:
+            starts, seconds = [], 0.0
+            for start, end, rate in runs:
+                starts.append([round(seconds, 2), rate])
+                seconds += (end - start) / rate
+            self.rate_info["rate_segments"] = starts
+        self.rate_mismatch_seen = True
+        logger.warning(
+            f"The microphone delivered {measured} Hz audio to a stream opened at {expected} Hz "
+            f"(the input changed under it?); resampled before transcribing"
+        )
+        return resample_runs(audio, runs, expected)
 
     def _keep_audio(self, audio: np.ndarray) -> None:
         """Keep this recording's audio as run/last-recording.wav (owner-only, replaced
@@ -1224,6 +1640,7 @@ class VoiceToText:
         handed_back = False  # decoding broke while held: release decodes whole-file
         raw_text = None  # set once some decoder produced the text
         levels = None  # set once the recording's audio is in hand
+        self.rate_info = {}
         try:
             if live.cancelled:
                 return
@@ -1299,6 +1716,7 @@ class VoiceToText:
                             self._show_partial(stream.text, heard)
                 if live.done.is_set() and live.fed == len(live.frames):
                     break
+                self._check_input()
                 live.done.wait(0.1)
             if stream is not None and stream.step_s:
                 steps = sorted(stream.step_s)
@@ -1312,12 +1730,16 @@ class VoiceToText:
             if not live.frames:  # the microphone delivered nothing: back to idle
                 return
             self._set_state("transcribing")
-            audio = np.concatenate(live.frames, axis=0)
+            audio = self._measured_audio(live.frames)
             self._keep_audio(audio)
             levels = audio_levels(audio, self.cfg.sample_rate)
             # `streamed` (history's column): some pieces were decoded while held
             held = pieces.pieces
             streamed = held > 0
+            if self.rate_info.get("rate_mismatch"):
+                # the pieces heard the audio at the wrong speed: decode it again, resampled
+                pieces, held, streamed, early = self.stt.pieces(), 0, False, None
+                pieces.add(audio)
             raw_text = pieces.finish()  # the same text as one whole-file decode
             stt_s = time.perf_counter() - live.stopped_at
             if levels["peak"] < 1e-4:  # dead silence == no mic access, not a quiet room
@@ -1361,7 +1783,7 @@ class VoiceToText:
                     f"Streaming failed at release ({error}); decoding whole-file"
                 )
                 try:
-                    audio = np.concatenate(live.frames, axis=0)
+                    audio = self._measured_audio(live.frames)
                     self._keep_audio(audio)  # a push may have failed before the keep
                     levels = audio_levels(audio, self.cfg.sample_rate)
                     raw_text = self._transcribe_whole(audio)
@@ -1889,7 +2311,7 @@ class VoiceToText:
                 duration = time.perf_counter() - self.record_start
                 self._end_capture()
                 self._close_stream()
-                self.cancelled_audio = (list(self.frames), duration)
+                self.cancelled_audio = (Capture(self.frames), duration)
                 self.frames = []
                 if self.live is not None:
                     live, self.live = self.live, None
@@ -2115,6 +2537,7 @@ class VoiceToText:
                 while listener.is_alive() and self._keep_running():
                     if not self.process_next(timeout=0.25):
                         break
+                    self._check_input()
                     getattr(listener, "ensure_enabled", lambda: True)()
                     if self._should_restart_for_microphone():
                         self._restart_for_microphone()

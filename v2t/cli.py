@@ -333,7 +333,8 @@ def cmd_transcribe(argv: list[str]) -> int:
 
 
 def _history_header(record: dict) -> str:
-    """One line of metadata: local time, audio length, step timings, source file."""
+    """One line of metadata: local time, audio length, step timings, source file, and a
+    microphone rate the audio was resampled from or an input it switched to."""
     from datetime import datetime
 
     try:
@@ -351,6 +352,11 @@ def _history_header(record: dict) -> str:
         parts.append(f"clean {cleanup:.1f}s")
     if source := record.get("source"):
         parts.append(Path(source).name)
+    if record.get("rate_mismatch") and (rate := record.get("measured_rate")):
+        # the stream delivered at another rate than it was opened at (#241)
+        parts.append(f"mic sent {rate / 1000:g} kHz, resampled")
+    if switched := record.get("input_switched_to"):
+        parts.append(f"switched to {switched}")
     return " · ".join(parts)
 
 
