@@ -290,32 +290,43 @@ class _PropertyAddress(ctypes.Structure):
 _core_audio = None
 
 
+def _core_audio_get():
+    """CoreAudio's AudioObjectGetPropertyData, loaded once; None off macOS."""
+    global _core_audio
+    if _core_audio is None:
+        try:
+            library = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+            get = library.AudioObjectGetPropertyData
+        except (OSError, AttributeError):  # not macOS
+            return None
+        get.argtypes = [
+            ctypes.c_uint32,
+            ctypes.POINTER(_PropertyAddress),
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_void_p,
+        ]
+        get.restype = ctypes.c_int32
+        _core_audio = get
+    return _core_audio
+
+
 def _default_input_id() -> int | None:
     """CoreAudio's default input device right now, read live (PortAudio's own view
     is the snapshot taken at its last init); None when it cannot be read.
     A few milliseconds, against a PortAudio re-init and a cold open."""
-    global _core_audio
+    get = _core_audio_get()
+    if get is None:
+        return None
     try:
-        if _core_audio is None:
-            library = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
-            get = library.AudioObjectGetPropertyData
-            get.argtypes = [
-                ctypes.c_uint32,
-                ctypes.POINTER(_PropertyAddress),
-                ctypes.c_uint32,
-                ctypes.c_void_p,
-                ctypes.POINTER(ctypes.c_uint32),
-                ctypes.c_void_p,
-            ]
-            get.restype = ctypes.c_int32
-            _core_audio = get
         # kAudioHardwarePropertyDefaultInputDevice on kAudioObjectSystemObject (1)
         address = _PropertyAddress(
             int.from_bytes(b"dIn ", "big"), int.from_bytes(b"glob", "big"), 0
         )
         device, size = ctypes.c_uint32(0), ctypes.c_uint32(4)
-        status = _core_audio(1, ctypes.byref(address), 0, None, ctypes.byref(size), ctypes.byref(device))
-    except (OSError, AttributeError):  # not macOS
+        status = get(1, ctypes.byref(address), 0, None, ctypes.byref(size), ctypes.byref(device))
+    except (OSError, ctypes.ArgumentError):
         return None
     return device.value if status == 0 and device.value else None
 
@@ -323,14 +334,13 @@ def _default_input_id() -> int | None:
 def _audio_property(device: int, selector: bytes, value: ctypes._SimpleCData) -> bool:
     """Read one CoreAudio property of `device` (global scope) into `value`; False when it
     cannot be read (not macOS, the device gone)."""
-    if _core_audio is None:
-        _default_input_id()  # loads the library
-    if _core_audio is None:
+    get = _core_audio_get()
+    if get is None:
         return False
     address = _PropertyAddress(int.from_bytes(selector, "big"), int.from_bytes(b"glob", "big"), 0)
     size = ctypes.c_uint32(ctypes.sizeof(value))
     try:
-        status = _core_audio(device, ctypes.byref(address), 0, None, ctypes.byref(size), ctypes.byref(value))
+        status = get(device, ctypes.byref(address), 0, None, ctypes.byref(size), ctypes.byref(value))
     except (OSError, ctypes.ArgumentError):
         return False
     return status == 0
