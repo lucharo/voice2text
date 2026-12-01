@@ -15,6 +15,7 @@ only been rendered off-screen (the installed Simulator runtime offers no iPad). 
 cd ios
 ./setup.sh                 # word lists (pinned AOSP commit) and next-word counts (pinned Tatoeba revision) via uv, then V2T.xcodeproj with xcodegen
 ./setup.sh test            # the app's unit and UI tests on an iPhone simulator (iPad UI tests skip there)
+tools/sim_soft_keyboard.sh <udid>             # before iPad UI tests on a Simulator run without Simulator.app (#231)
 (cd Packages/V2TKeyboardCore && swift test)   # keyboard engines and cleanup guard, on the Mac
 (cd Packages/V2TSpeech && swift test)         # the speech engine's model choice, files and progress, on the Mac
 ```
