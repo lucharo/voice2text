@@ -502,7 +502,8 @@ import V2TSpeech
         }
         cleanup = ContinuousClock.now - t0
       }
-      text = dictionary.applyReplacements(text)
+      // spelled-out acronyms joined ("C L I" -> "CLI"), then the replacements, as on the Mac (#160)
+      text = dictionary.applyReplacements(SpelledAcronyms.join(text))
       guard !Task.isCancelled else { return }  // cancelled during cleanup: neither typed nor kept
       lastText = text
       // the text goes to the keyboard first; History is written after, so its time is not in the wait
