@@ -64,6 +64,10 @@ Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cle
 
 In the app, scroll to **Debugging → Keyboard debug log** on the first page (TestFlight builds only). See [Typing](iphone.md#typing) for what it records and how to export it. Check the version in TestFlight when a newly released feature is missing.
 
+## Is the iPhone keyboard slow to type on?
+
+No. On an iPhone 16 Pro the keyboard's own work for a tap is about 5 ms, and the letter reaches the app before the suggestion bar updates. Making that work run in the background would save one screen refresh on about one key in five. The 51 ms from lifting your finger to the next frame is mostly iOS: about 18 ms to deliver the touch, then about 33 ms until the keyboard's next frame, which is being looked into ([#237](https://github.com/lucharo/voice2text/issues/237)).
+
 ## Does my dictionary sync between the Mac and the iPhone?
 
 Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (the next release after 0.6.2) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and at the bottom of the iPhone app's Dictionary screen. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up the next time you open v2t there. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.

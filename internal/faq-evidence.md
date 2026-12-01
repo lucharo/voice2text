@@ -513,3 +513,30 @@ ANE; its GPU is slower than the Mac's.
 - [`utils/asr_grid/README.md`](../utils/asr_grid/README.md) (phone-candidate rows).
 
 _Created: 2026-10-19 · Unresolved until #52 has iPhone timings._
+
+## Is the iPhone keyboard slow to type on?
+
+**Short answer:** no. A tap's own handling (engine, suggestion bar, bold slot) is 4.8 ms median and 10.0 ms p95 on an
+iPhone 16 Pro, and 4.2 ms of that median is the suggestion bar's search. The character goes to the app in the engine step, before
+that search. Lift to the keyboard's next frame is 51 ms median: 17.6 ms (p95 26.3) for iOS to deliver the touch, then a
+steady 33.5 ms from handling to the next CADisplayLink frame, two frames at 60 Hz, followed up in #237. 62 of 319 bar
+updates took longer than one 120 Hz frame, so moving the search off the main thread would save at most one frame on
+about 1 key in 5, and the bold slot's autocorrection reads that search when space comes next. Decision: the search stays
+on the main thread.
+
+## Does a scripted typing run on the iPhone tell us anything?
+
+**Short answer:** yes, about timing only. `ios/tools/phone_kb_timing.sh` runs `PhoneTimingUITests` on a connected phone
+(10 exercise sentences, 30 straight swipes, 3 cancelled dictations) and reports time per key, lift to frame, swipe decode
+and mic key to recording panel. Its taps land on key centres, so it cannot judge accuracy: misreads such as "speed" read
+as "spread" (#204) or fast-tap misses (#140) need the debug log from real fingers.
+
+### Sources
+
+- `ios/tools/kb_log_report.py` (edit time, lift to frame, swipe decode, mic to panel) and
+  `ios/UITests/PhoneTimingUITests.swift`, from #229.
+- Phone runs of 29 and 30 Nov 2026, iPhone 16 Pro, Release: 375 keys before #230, 387 after; lift-to-edit and
+  edit-to-frame split from the `frame` lines' `fromLift` and `fromEdit`.
+- The keyboard review on #226 (issuecomment-7265936473); #237 for the 33.5 ms.
+
+_Created: 2026-12-01 · Verified: 2026-11-30 on iPhone L · Scope/version: main after #230._
