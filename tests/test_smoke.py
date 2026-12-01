@@ -7195,6 +7195,23 @@ class V2TSmokeTests(unittest.TestCase):
         meter = self._meter((2, 16000), (1.0, 0), (3, 48000))
         self.assertEqual(meter.segments(16000), [(0, 32000, 16000), (32000, 176000, 48000)])
 
+    def test_the_rate_meter_is_not_fooled_by_a_stalled_callback_and_its_burst(self):
+        # the callback held back (a GC pass, a decode holding the GIL) while PortAudio
+        # buffered, then the backlog arriving microseconds apart; a stall across a
+        # window's end, a stall within one, and one past RATE_GAP_S
+        for stall in (0.3, 0.45, 0.8):
+            for at in (0.9, 1.5, 2.95):
+                meter, now, sent = app.RateMeter(), 100.0, 0
+                for index in range(500):  # 5 s of 16 kHz in 10 ms blocks
+                    due = 100.0 + 0.01 * (index + 1)
+                    if at <= due - 100.0 < at + stall:
+                        due = 100.0 + at + stall + 1e-5 * index  # held back
+                    now = max(now, due)
+                    meter.add(now, 160)
+                    sent += 160
+                with self.subTest(stall=stall, at=at):
+                    self.assertEqual(meter.segments(16000), [(0, sent, 16000)])
+
     def test_the_rate_meter_does_not_judge_a_few_large_blocks(self):
         meter = app.RateMeter()
         for index, samples in enumerate((80000, 16000, 8000)):

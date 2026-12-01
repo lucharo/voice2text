@@ -100,6 +100,9 @@ CLEANUP_STALL_CHARS_PER_S = 200.0
 # AirPods record at 24 kHz in call mode), and its audio
 # is resampled before it is transcribed. A pause of RATE_GAP_S with no block at all
 # (the device going away) is not timed: the audio either side is measured on its own.
+# A window off the rate asked for counts only when a neighbouring window is off at the
+# same rate (RateMeter.segments), so a callback stall and its burst are not taken for a
+# change of rate; a change in the last second or so of a recording goes uncorrected.
 RATE_WINDOW_S = 1.0
 RATE_MIN_BLOCKS = 10
 RATE_TOLERANCE = 0.2
@@ -431,6 +434,19 @@ class RateMeter:
         for _frames, timed, seconds, blocks in windows:
             judged = blocks >= RATE_MIN_BLOCKS and seconds >= RATE_WINDOW_S / 2
             rates.append(_snap_rate(timed / seconds, expected) if judged else None)
+        # Arrival times are when Python ran the callback, not when the audio was
+        # captured: a stall (a GC pass, a decode holding the GIL) holds blocks back and
+        # they then arrive in a burst, so one window reads slow and the next fast. Each
+        # alone is off; a real change of rate keeps every window after it off at the
+        # same rate. So a window counts as off only when a neighbour agrees with it.
+        agreed = list(rates)
+        for index, rate in enumerate(rates):
+            if rate is None or rate == expected:
+                continue
+            neighbours = rates[max(0, index - 1) : index] + rates[index + 1 : index + 2]
+            if rate not in neighbours:
+                agreed[index] = None
+        rates = agreed
         known = [rate for rate in rates if rate is not None]
         fill = known[0] if known else expected
         for index, rate in enumerate(rates):
