@@ -7167,5 +7167,208 @@ class V2TSmokeTests(unittest.TestCase):
             bench.main(["--repeat", "0"])
 
 
+    # --- a stream delivering at another rate than it was opened at (#241) -----------
+    @staticmethod
+    def _meter(*stretches):
+        """A RateMeter fed (seconds, rate) stretches in 10 ms blocks; a rate of 0 is a
+        gap of that many seconds with no blocks (a device going away)."""
+        meter, now = app.RateMeter(), 100.0
+        for seconds, rate in stretches:
+            if not rate:
+                now += seconds
+                continue
+            for _ in range(round(seconds / 0.01)):
+                now += 0.01
+                meter.add(now, round(rate * 0.01))
+        return meter
+
+    def test_the_rate_meter_finds_the_rate_frames_really_arrive_at(self):
+        self.assertEqual(self._meter((3, 16000)).segments(16000), [(0, 48000, 16000)])
+        self.assertEqual(self._meter((3, 48000)).segments(16000), [(0, 144000, 48000)])
+        self.assertEqual(self._meter((3, 44100)).segments(16000), [(0, 132300, 44100)])
+
+    def test_the_rate_meter_splits_a_recording_whose_device_went_away_mid_stream(self):
+        meter = self._meter((2, 16000), (1.0, 0), (3, 48000))
+        self.assertEqual(meter.segments(16000), [(0, 32000, 16000), (32000, 176000, 48000)])
+
+    def test_the_rate_meter_does_not_judge_a_few_large_blocks(self):
+        meter = app.RateMeter()
+        for index, samples in enumerate((80000, 16000, 8000)):
+            meter.add(100.0 + 0.3 * index, samples)
+        self.assertEqual(meter.segments(16000), [(0, 104000, 16000)])
+
+    @staticmethod
+    def _speak(voice, clock, seconds: float, rate: int, level: float = 0.25) -> np.ndarray:
+        """Deliver `seconds` of audio to the callback in 10 ms blocks of the wall clock,
+        `rate` samples to each second, while v2t opened the stream at 16 kHz; the
+        blocks delivered, joined."""
+        samples = round(rate * 0.01)
+        blocks = []
+        for _ in range(round(seconds / 0.01)):
+            clock.return_value += 0.01
+            block = np.full((samples, 1), level, dtype=np.float32)
+            blocks.append(block)
+            voice.audio_callback(block, samples, None, None)
+        return np.concatenate(blocks)
+
+    @staticmethod
+    def _whole_file_stt():
+        stt = types.SimpleNamespace(sample_rate=16000, streaming=False)
+        stt.decode = mock.Mock(side_effect=lambda audio: f"heard {len(audio)}")
+        return stt
+
+    def _held_dictation(self, voice, *stretches):
+        """Hold the hotkey for (seconds, rate) stretches of audio (rate 0: a gap), release,
+        and transcribe it whole-file; the audio the model got and the history row."""
+        clock = app.time.perf_counter  # the _tapper's
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        for seconds, rate in stretches:
+            if rate:
+                self._speak(voice, clock, seconds, rate)
+            else:
+                clock.return_value += seconds
+        voice.on_release("HOTKEY")
+        voice.stt = self._whole_file_stt()
+        with mock.patch.object(voice, "paste_to_cursor"):
+            voice.process_next(timeout=0)
+        return voice.stt.decode.call_args[0][0], config.read_history()[-1]
+
+    def test_a_stream_delivering_three_times_the_frames_is_resampled_before_decoding(self):
+        voice, _tap = self._tapper()
+
+        audio, record = self._held_dictation(voice, (3, 48000))
+
+        self.assertEqual(len(audio), 48000, "3 s at 16 kHz, not 9 s")
+        self.assertEqual(record["raw"], "heard 48000")
+        self.assertEqual((record["measured_rate"], record["rate_mismatch"]), (48000, True))
+        self.assertEqual(record["sample_rate"], 16000)
+        self.assertNotIn("rate_segments", record, "one rate throughout")
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (48000,))
+        self.assertTrue(voice.rate_mismatch_seen)
+
+    def test_a_normal_recording_is_decoded_untouched(self):
+        voice, _tap = self._tapper()
+        clock = app.time.perf_counter
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        said = self._speak(voice, clock, 3, 16000)
+        voice.on_release("HOTKEY")
+        voice.stt = self._whole_file_stt()
+        with mock.patch.object(voice, "paste_to_cursor"):
+            voice.process_next(timeout=0)
+
+        np.testing.assert_array_equal(voice.stt.decode.call_args[0][0], said)
+        record = config.read_history()[-1]
+        self.assertFalse({"measured_rate", "rate_mismatch", "rate_segments"} & record.keys())
+        self.assertFalse(voice.rate_mismatch_seen)
+
+    def test_a_device_vanishing_mid_stream_keeps_recording_on_the_new_input_resampled(self):
+        voice, _tap = self._tapper()
+        clock = app.time.perf_counter
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        self._speak(voice, clock, 2, 16000)  # the Bluetooth microphone, at 16 kHz
+        # Bluetooth off: macOS moves to the built-in microphone, which the open stream
+        # follows at its own 48 kHz after a second of nothing
+        app._default_input_id.return_value = 90
+        with mock.patch.object(app, "_device_name", return_value="MacBook Pro Microphone"):
+            clock.return_value += 1.0
+            voice._check_input()
+        notice = config.read_status().get("notice")
+        self._speak(voice, clock, 3, 48000)
+        voice.on_release("HOTKEY")
+        voice.stt = self._whole_file_stt()
+        with mock.patch.object(voice, "paste_to_cursor"):
+            voice.process_next(timeout=0)
+
+        self.assertEqual(notice, "Switched to MacBook Pro Microphone")
+        self.assertEqual(len(voice.stt.decode.call_args[0][0]), 32000 + 48000)
+        record = config.read_history()[-1]
+        self.assertEqual(record["input_switched_to"], "MacBook Pro Microphone")
+        self.assertEqual(record["rate_segments"], [[0.0, 16000], [2.0, 48000]])
+        self.assertEqual((record["measured_rate"], record["rate_mismatch"]), (48000, True))
+
+    def test_a_streamed_recording_at_three_times_the_frames_is_decoded_resampled(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice.stt = self._held_stt()
+        clock = mock.patch.object(app.time, "perf_counter", return_value=100.0)
+        now = clock.start()
+        self.addCleanup(clock.stop)
+        with mock.patch.object(app.sd, "InputStream"):
+            voice.start_recording()
+        self.assertIsNotNone(voice.live)
+        self._speak(voice, now, 3, 48000)
+        voice.stop_recording()
+        with mock.patch.object(voice, "paste_to_cursor") as paste:
+            voice.process_next(timeout=0)
+
+        paste.assert_called_once_with("heard 48000")
+        record = config.read_history()[-1]
+        self.assertEqual((record["raw"], record["streamed"]), ("heard 48000", False))
+        self.assertEqual(record["measured_rate"], 48000)
+
+    def test_the_next_tap_reopens_a_kept_stream_after_a_rate_mismatch(self):
+        voice, _tap = self._tapper()
+        first, second = mock.Mock(), mock.Mock()
+        app.sd.InputStream.side_effect = [first, second]
+        clock = app.time.perf_counter
+        clock.return_value = 100.0
+        voice.on_press("HOTKEY")
+        clock.return_value = 100.1
+        voice.on_release("HOTKEY")
+        voice.rate_mismatch_seen = True  # the dictation before came at the wrong rate
+        clock.return_value = 100.3
+        voice.on_press("HOTKEY")
+        clock.return_value = 100.4
+        voice.on_release("HOTKEY")
+
+        self.assertTrue(voice.latched)
+        self.assertIs(voice.stream, second)
+        self.assertTrue(voice._await_mic_closed(5))
+        first.close.assert_called_once()
+        self.assertFalse(voice.rate_mismatch_seen, "the fresh stream starts clean")
+
+    def test_the_next_tap_reopens_a_kept_stream_after_the_inputs_nominal_rate_changed(self):
+        voice, _tap = self._tapper()
+        first, second = mock.Mock(), mock.Mock()
+        app.sd.InputStream.side_effect = [first, second]
+        nominal = [16000.0]
+        rate = mock.patch.object(app, "_input_nominal_rate", side_effect=lambda _device: nominal[0])
+        rate.start()
+        self.addCleanup(rate.stop)
+        clock = app.time.perf_counter
+        clock.return_value = 100.0
+        voice.on_press("HOTKEY")
+        clock.return_value = 100.1
+        voice.on_release("HOTKEY")
+        nominal[0] = 48000.0  # a call app set the microphone to 48 kHz between the taps
+        clock.return_value = 100.3
+        voice.on_press("HOTKEY")
+        clock.return_value = 100.4
+        voice.on_release("HOTKEY")
+
+        self.assertIs(voice.stream, second)
+        self.assertTrue(voice._await_mic_closed(5))
+        first.close.assert_called_once()
+
+    def test_history_command_flags_a_dictation_resampled_from_another_rate(self):
+        config.append_history(
+            {"audio_s": 127.9, "clean": "Fine.", "measured_rate": 48000, "rate_mismatch": True,
+             "input_switched_to": "MacBook Pro Microphone"}
+        )
+        config.append_history({"audio_s": 3.0, "clean": "Normal."})
+
+        code, out, _err = self._history_output([])
+
+        self.assertEqual(code, 0)
+        first, second = out.split("\n\n")
+        self.assertIn("mic sent 48 kHz, resampled", first)
+        self.assertIn("switched to MacBook Pro Microphone", first)
+        self.assertNotIn("resampled", second)
+
+
 if __name__ == "__main__":
     unittest.main()
