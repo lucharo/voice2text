@@ -20,7 +20,7 @@ final class KeyboardView: UIView {
   var shift: ShiftState = .off { didSet { if shift != oldValue { relabel() } } }
   /// The user tapped shift (rather than a sentence start): number keys show and type their second marks.
   var shiftManual = false { didSet { if shiftManual != oldValue { relabel() } } }
-  var returnLabel = "return" { didSet { relabel() } }
+  var returnLabel = "return" { didSet { if returnLabel != oldValue { relabel() } } }
   /// The debug log (#162), when it is on: every finger's landing, lift and the arbiter's verdict.
   var debugLog: KeyboardDebugLog?
   /// Numbers the fingers in the debug log.
@@ -110,6 +110,7 @@ final class KeyboardView: UIView {
     keyLayers = [:]
     labelLayers = [:]
     symbolLayers = [:]
+    glyphs = [:]
     brandLayer = nil
     let scale = window?.screen.scale ?? UIScreen.main.scale
     for k in layout.keys {
@@ -180,7 +181,7 @@ final class KeyboardView: UIView {
       let (text, size) = label(for: k)
       if let symbol = symbol(for: k), let sym = symbolLayers[k.id] {
         t.string = nil
-        let img = k.action == .mic ? V2TMark.glyph(height: 20, color: .white) : Self.render(symbol, size: size, color: UIColor.label.resolvedColor(with: traitCollection))
+        let img = glyph(symbol, size: size, mic: k.action == .mic)
         sym.contents = img.cgImage
         sym.contentsScale = img.scale
         sym.frame = CGRect(origin: .zero, size: k.frame.size)
@@ -234,6 +235,20 @@ final class KeyboardView: UIView {
     case .capsLock: shift == .locked ? "capslock.fill" : "capslock"
     default: nil
     }
+  }
+
+  /// Special keys' glyphs, rasterised once per symbol, size and colour: relabel runs whenever shift changes (at
+  /// least twice a sentence), inside the key's own frame, and drawing every special key's symbol again each time
+  /// took that frame's time for nothing. Cleared with the layers in `rebuild` (a new layout, light or dark).
+  private var glyphs: [String: UIImage] = [:]
+
+  private func glyph(_ symbol: String, size: CGFloat, mic: Bool) -> UIImage {
+    let color = mic ? UIColor.white : UIColor.label.resolvedColor(with: traitCollection)
+    let key = "\(mic ? "v2t-mark" : symbol) \(size) \(color.description)"
+    if let img = glyphs[key] { return img }
+    let img = mic ? V2TMark.glyph(height: 20, color: color) : Self.render(symbol, size: size, color: color)
+    glyphs[key] = img
+    return img
   }
 
   static func render(_ name: String, size: CGFloat, color: UIColor) -> UIImage {

@@ -88,15 +88,38 @@ struct KeyLatencyBenchTests {
     for w in words where seen.insert(w).inserted { picked.append(w); if picked.count == 300 { break } }
     for (name, lexicons) in [("EN", [en]), ("EN+ES", [en, es])] {
       let decoder = MultiSwipeDecoder(lexicons.map { SwipeDecoder(lexicon: $0, layout: layout) })
-      var times: [Double] = []
+      var times: [Double] = [], decoded: [String] = []
       var rng = SeededRandom(state: 11)  // each set decodes the same traces
       for w in picked {
         guard let trace = syntheticTrace(w, layout: layout, jitter: 0.25, rng: &rng) else { continue }
         let c0 = ContinuousClock.now
-        _ = decoder.decodeScored(trace, context: "I think ", limit: 4)
+        let got = decoder.decodeScored(trace, context: "I think ", limit: 4)
         times.append(KeyLatencyBench.ms(ContinuousClock.now - c0))
+        decoded.append(got.map { "\($0.word) \($0.score)" }.joined(separator: ","))
       }
       print("latency | \(name) | swipe decode \(KeyLatencyBench.stats(times)) ms over \(times.count) swipes")
+      print("swipe-words | \(name) | \(decoded.joined(separator: ";").hashValueStable)")
+    }
+    // the Spanish layout, whose ñ key has a letter that folds to n
+    let esLayout = KeyboardLayout(width: 402, language: .spanish)
+    let esWords = Array(Set(try RealTypoEval.sentences("es").joined(separator: " ").lowercased().split { !$0.isLetter }.map(String.init).filter { $0.count >= 3 })).sorted().prefix(400)
+    for (name, lexicons) in [("ES", [es]), ("ES+EN", [es, en])] {
+      let decoder = MultiSwipeDecoder(lexicons.map { SwipeDecoder(lexicon: $0, layout: esLayout) })
+      var decoded: [String] = [], n = 0, ny = 0
+      var rng = SeededRandom(state: 12)  // each set decodes the same traces
+      for w in esWords {
+        guard let trace = syntheticTrace(w, layout: esLayout, jitter: 0.25, rng: &rng) else { continue }
+        let got = decoder.decodeScored(trace, context: "creo que ", limit: 4)
+        decoded.append(got.map { "\($0.word) \($0.score)" }.joined(separator: ","))
+        n += 1
+        if w.contains("ñ") { ny += 1 }
+      }
+      print("swipe-words | \(name) | \(decoded.joined(separator: ";").hashValueStable) over \(n) swipes, \(ny) with ñ")
     }
   }
+}
+
+extension String {
+  /// FNV-1a over the UTF-8 bytes: the same text gives the same number in every run, unlike `hashValue`.
+  var hashValueStable: UInt64 { utf8.reduce(14695981039346656037) { ($0 ^ UInt64($1)) &* 1099511628211 } }
 }
