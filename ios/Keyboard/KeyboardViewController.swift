@@ -827,10 +827,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 }
 
-/// Times the first frame after an edit, for the debug log: a display link woken by the edit reads when that frame
-/// is shown (`targetTimestamp`), on the same clock as a touch's timestamp, so the keyboard can say how long after
-/// the finger lifted its change reached the screen. An estimate: the host app draws the typed text in its own
-/// process, maybe a frame later. Paused between edits, so it costs nothing while the log is off.
+/// Times the first frame after an edit, for the debug log: a display link woken by the edit reads when the frame
+/// that follows the edit's commit to Core Animation is shown (`targetTimestamp`), on the same clock as a touch's
+/// timestamp, so the keyboard can say how long after the finger lifted its change reached the screen. An estimate:
+/// the host app draws the typed text in its own process, maybe a frame later. Paused between edits, so it costs
+/// nothing while the log is off.
 @MainActor final class FrameProbe {
   private var link: CADisplayLink?
   private var pending: (kind: String, lift: TimeInterval?, edited: TimeInterval, commit: TimeInterval?, report: (FrameTiming) -> Void)?
@@ -862,8 +863,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   fileprivate func tick(_ l: CADisplayLink) {
     let now = CACurrentMediaTime()
+    guard let p = pending else { l.isPaused = true; return }
+    // a frame that began before the edit reached Core Animation cannot show it: while another display link runs
+    // (FrameRateBoost), the run loop that handles the touch also delivers the tick of the frame already under way,
+    // before the edit is committed, and that frame's target is in the past
+    guard let committed = p.commit, l.timestamp >= committed else { return }
     l.isPaused = true
-    guard let p = pending else { return }
     pending = nil
     let shown = l.targetTimestamp, ms = { ($0 - p.edited) * 1000 }
     p.report(FrameTiming(kind: p.kind, fromLift: p.lift.map { (shown - $0) * 1000 }, fromEdit: ms(shown), commit: p.commit.map(ms),
