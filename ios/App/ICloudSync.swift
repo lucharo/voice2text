@@ -113,6 +113,9 @@ import UIKit
   private func run() async {
     guard started else { return }
     guard settings.iCloudSyncEnabled else { status = .off; return }
+    // before the first unlock after a restart iOS keeps the App Group's files unreadable, and a push can launch the
+    // app then: the dictionary would read as empty, so nothing syncs until it can be read
+    if FileManager.default.fileExists(atPath: dictionary.file.path()), (try? Data(contentsOf: dictionary.file)) == nil { return }
     guard await cloud.accountAvailable() else { status = .waitingForICloud; return }
     if subscribedAccount != account {
       let current = account

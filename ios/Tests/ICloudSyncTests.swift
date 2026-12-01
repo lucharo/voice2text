@@ -645,4 +645,23 @@ final class Clock {
     #expect(told == 1)
     #expect(cloud.records.keys.sorted() == ["term:claude"])
   }
+
+  /// Before the first unlock after a restart the App Group's files cannot be read (stood in for by a file without
+  /// read permission): a push then syncs nothing, rather than taking the dictionary for empty.
+  @Test func aPushWhileTheDictionaryCannotBeReadSyncsNothing() async throws {
+    let pad = try Device("Fluide\n", cloud: cloud, clock: clock)
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    clock.at(1); await pad.sync.start().value
+    let file = phone.dictionary.file.path()
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file) }
+    let calls = cloud.calls
+
+    let result = await phone.sync.handlePush(subscriptionID: CloudKitDictionary.subscriptionID)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+
+    #expect(result == .noData)
+    #expect(cloud.calls == calls)
+    #expect(try String(contentsOf: phone.dictionary.file, encoding: .utf8) == "Claude\n")
+  }
 }

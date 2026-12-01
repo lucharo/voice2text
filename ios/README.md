@@ -116,7 +116,10 @@ iOS gives keyboards no microphone, so the app records:
   notifications background mode and the `aps-environment` entitlement, so a change made on the Mac or another
   device reaches the keyboard without anyone opening v2t. iOS delivers those pushes when it chooses, usually
   within minutes, and not at all once the app has been force-quit; the next launch or return to the foreground
-  catches up. The keyboard never talks to iCloud, and a word it keeps while the app is closed goes up at the next
+  catches up. A push before the first unlock after a restart, while the App Group's files cannot be read, syncs
+  nothing. History (written with complete file protection) is read again once the device unlocks, and nothing is
+  saved over it before. A sync that writes downloaded words tells an open keyboard (a Darwin notification,
+  `es.luischav.v2t.dictionary.synced`), which reloads the words autocorrect leaves alone. The keyboard never talks to iCloud, and a word it keeps while the app is closed goes up at the next
   sync. Each entry is last writer wins by when it was changed, not when its
   device synced, with deletions kept so a device that still has an entry cannot bring it back; a device's first
   sync counts the entries it already had as older than any change in iCloud. Saves are conditional on the

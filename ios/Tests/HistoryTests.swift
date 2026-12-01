@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import V2T
 
 @MainActor struct HistoryTests {
@@ -46,6 +47,42 @@ import Testing
     #expect(history.items == [])
     #expect(!FileManager.default.fileExists(atPath: file.path()))
     #expect(try String(contentsOf: file.appendingPathExtension("unreadable"), encoding: .utf8) == "not json")
+  }
+
+  /// A history file iOS keeps locked (complete file protection, the device locked when a silent push launched the
+  /// app) reads as no file at all; stood in for here by a file without read permission.
+  func lock(_ f: URL) throws { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: f.path) }
+  func unlock(_ f: URL) throws { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f.path) }
+
+  @Test func aLockedFileIsNotSavedOverAndIsReadOnUnlock() throws {
+    let old = dictation("old", 1_000)
+    try History(file: file).add(old)
+    try lock(file)
+    defer { try? unlock(file) }
+
+    let history = History(file: file)
+    let whileLocked = history.items
+    #expect(throws: (any Error).self) { try history.add(dictation("new", 2_000)) }
+    try unlock(file)
+    NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+
+    #expect(whileLocked == [])
+    #expect(history.items == [old])
+    #expect(History(file: file).items == [old])
+  }
+
+  /// A dictation finished after unlocking, before the unlock notice was handled, still keeps the earlier ones.
+  @Test func aSaveAfterUnlockReadsTheFileFirst() throws {
+    let old = dictation("old", 1_000), new = dictation("new", 2_000)
+    try History(file: file).add(old)
+    try lock(file)
+    defer { try? unlock(file) }
+    let history = History(file: file)
+    try unlock(file)
+
+    try history.add(new)
+
+    #expect(History(file: file).items == [new, old])
   }
 
   @Test func clearDeletesEveryDictationAndTheFile() throws {
