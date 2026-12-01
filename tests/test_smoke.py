@@ -7292,11 +7292,19 @@ class V2TSmokeTests(unittest.TestCase):
         self._speak(voice, clock, 2, 16000)  # the Bluetooth microphone, at 16 kHz
         # Bluetooth off: macOS moves to the built-in microphone, which the open stream
         # follows at its own 48 kHz after a second of nothing
+        voice._set_state("recording", partial="so far")  # the live transcript's words
         app._default_input_id.return_value = 90
-        with mock.patch.object(app, "_device_name", return_value="MacBook Pro Microphone"):
+        names = {90: "MacBook Pro Microphone"}  # the Bluetooth one (89) is gone
+        with mock.patch.object(app, "_device_name", side_effect=names.get):
             clock.return_value += 1.0
             voice._check_input()
-        notice = config.read_status().get("notice")
+            shown = config.read_status()
+            clock.return_value += app.NOTICE_S
+            voice._check_input()
+            cleared = config.read_status()
+        notice = shown.get("notice")
+        self.assertEqual((shown.get("partial"), cleared.get("partial")), ("so far", "so far"))
+        self.assertNotIn("notice", cleared)
         self._speak(voice, clock, 3, 48000)
         voice.on_release("HOTKEY")
         voice.stt = self._whole_file_stt()
@@ -7309,6 +7317,29 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(record["input_switched_to"], "MacBook Pro Microphone")
         self.assertEqual(record["rate_segments"], [[0.0, 16000], [2.0, 48000]])
         self.assertEqual((record["measured_rate"], record["rate_mismatch"]), (48000, True))
+
+    def test_a_new_default_input_beside_the_one_recording_claims_no_switch(self):
+        voice, _tap = self._tapper()
+        clock = app.time.perf_counter
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        self._speak(voice, clock, 1, 16000)
+        # AirPods connect mid-dictation; the microphone recording (89) is still there,
+        # so the open stream stays on it
+        app._default_input_id.return_value = 91
+        names = {89: "MacBook Pro Microphone", 91: "AirPods"}
+        with mock.patch.object(app, "_device_name", side_effect=names.get):
+            clock.return_value += 1.0
+            voice._check_input()
+        status = config.read_status()
+        self._speak(voice, clock, 1, 16000)
+        voice.on_release("HOTKEY")
+        voice.stt = self._whole_file_stt()
+        with mock.patch.object(voice, "paste_to_cursor"):
+            voice.process_next(timeout=0)
+
+        self.assertNotIn("notice", status)
+        self.assertNotIn("input_switched_to", config.read_history()[-1])
 
     def test_a_streamed_recording_at_three_times_the_frames_is_decoded_resampled(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))

@@ -697,6 +697,7 @@ class VoiceToText:
         self.input_checked_at = 0.0
         self.notice = ""  # said on the pill until notice_until: the input changed
         self.notice_until = 0.0
+        self.partial = ""  # the recording's live words, resent with a notice's status
         self.rate_info: dict = {}  # the rate check's history fields for the job in hand
         self.park_timer: threading.Timer | None = None
         self.warning = ""  # about the last dictation, shown until the next one
@@ -780,6 +781,8 @@ class VoiceToText:
             }
             if state == "recording" and self.notice and time.perf_counter() < self.notice_until:
                 status["notice"] = self.notice
+            if state == "recording" and partial:
+                self.partial = partial
             if partial:  # what the streaming recogniser has heard so far
                 status["words"] = len(partial.split())
                 status["partial"] = _tail(partial)
@@ -1240,6 +1243,7 @@ class VoiceToText:
             self.level_peak = self.level_sent_at = 0.0  # none of the last recording's
             self.warning = ""  # the last dictation's; a tap or chord keeps it
             self.notice, self.input_checked_at = "", time.perf_counter()
+            self.partial = ""
             if self.cfg.pause_music:
                 result = subprocess.run(
                     ["nowplaying-cli", "get", "playbackRate"],
@@ -1270,8 +1274,8 @@ class VoiceToText:
         )
 
     def _check_input(self) -> None:
-        """While a shown recording runs, notice the default input changing under it and
-        say so on the pill. A Bluetooth microphone switched off mid-dictation moved macOS
+        """While a shown recording runs, notice its microphone going away (the default
+        input changed and the old one is gone) and say so on the pill. A Bluetooth microphone switched off mid-dictation moved macOS
         to the built-in one; the open stream followed it, so the recording goes on, at
         that input's rate, which the rate check then corrects (#241). Called every turn
         of the main loop and of a streamed recording's, at most every INPUT_CHECK_S."""
@@ -1290,15 +1294,20 @@ class VoiceToText:
             if not (self.recording and self.shown):
                 return
             if changed:
-                self.recording_input_id = current
+                previous, self.recording_input_id = self.recording_input_id, current
                 name = _device_name(current) or "another microphone"
-                logger.warning(f"The input changed during the recording; it goes on with {name}")
+                if _device_name(previous) is not None:
+                    # the microphone recording is still there, so the stream stays on it
+                    # (a new default beside it: AirPods connecting); the next opens anew
+                    logger.info(f"The default input is now {name}; this recording stays on its microphone")
+                    return
+                logger.warning(f"The input went away during the recording; it goes on with {name}")
                 if isinstance(self.frames, Capture):
                     self.frames.switched_to = name
                 self.notice, self.notice_until = f"Switched to {name}", now + NOTICE_S
             else:
                 self.notice = ""
-            self._set_state("recording")
+            self._set_state("recording", partial=self.partial)
 
     def stop_recording(self):
         with self.lifecycle_lock:
