@@ -351,7 +351,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     dlog("appear", [.init("fullAccess", .b(hasFullAccess)), .init("store", .s(debugLog?.directory == KeyboardLogStore.localDirectory ? "keyboard" : "group")),
                     .init("layout", .s(language.rawValue)), .init("languages", .list(engine.suggester.lexicons.map { .s($0.language) })),
                     .init("width", .d(Double(view.bounds.width))), .init("form", .s("\(keyboardView.layout.form)")),
-                    .init("wall", .s(Date().ISO8601Format())),  // anchors the uptime clock, which restarts with the phone
+                    .init("wall", .s(Date().ISO8601Format())),
+                    // the screen's top rate, and whether this extension may draw above 60 Hz on an iPhone (#237)
+                    .init("maxFPS", .i(view.window?.windowScene?.screen.maximumFramesPerSecond ?? -1)),
+                    .init("over60", .b(Bundle.main.object(forInfoDictionaryKey: "CADisableMinimumFrameDurationOnPhone") as? Bool ?? false)),  // anchors the uptime clock, which restarts with the phone
                     .init("version", .s(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))])
     loggedField = nil  // the field gets its line again, after this one
     typedSinceHost = false
@@ -488,8 +491,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if let log = debugLog, log.isOn {
       log.log("kt", [.init("kind", .s(name)), .init("engine", .d((t1 - t0) * 1000)), .init("bar", .d(refreshTimes.bar)),
                      .init("bold", .d(refreshTimes.bold)), .init("ms", .d((t2 - t0) * 1000))])
-      frameProbe.arm(kind: name, lift: lift ?? (name == "key" ? keyboardView.lastLift : nil), edited: t0) { [weak self] kind, fromLift, fromEdit in
-        self?.dlog("frame", [.init("kind", .s(kind)), .init("fromLift", fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(fromEdit))])
+      frameProbe.arm(kind: name, lift: lift ?? (name == "key" ? keyboardView.lastLift : nil), edited: t0) { [weak self] f in
+        self?.dlog("frame", [.init("kind", .s(f.kind)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(f.fromEdit)),
+                             .init("commit", f.commit.map { .d($0) } ?? .null), .init("tick", .d(f.tick)), .init("vsync", .d(f.vsync)),
+                             .init("period", .d(f.period))])
       }
     }
   }
@@ -828,11 +833,25 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 /// process, maybe a frame later. Paused between edits, so it costs nothing while the log is off.
 @MainActor final class FrameProbe {
   private var link: CADisplayLink?
-  private var pending: (kind: String, lift: TimeInterval?, edited: TimeInterval, report: (String, Double?, Double) -> Void)?
+  private var pending: (kind: String, lift: TimeInterval?, edited: TimeInterval, commit: TimeInterval?, report: (FrameTiming) -> Void)?
 
-  func arm(kind: String, lift: TimeInterval?, edited: TimeInterval, report: @escaping (String, Double?, Double) -> Void) {
+  /// When each part of an edit's way to the screen came, in ms from the start of its handling: the run loop's
+  /// commit of the change to Core Animation, the display link's callback, the vsync it belongs to, and the frame it
+  /// targets; plus the link's frame period, which says the rate the keyboard's frames run at (#237).
+  struct FrameTiming {
+    var kind: String, fromLift: Double?, fromEdit: Double, commit: Double?, tick: Double, vsync: Double, period: Double
+  }
+
+  func arm(kind: String, lift: TimeInterval?, edited: TimeInterval, report: @escaping (FrameTiming) -> Void) {
     // a newer edit before the frame: the frame shows both, and is timed from the older lift
-    if pending == nil { pending = (kind, lift, edited, report) }
+    if pending == nil {
+      pending = (kind, lift, edited, nil, report)
+      // after UIKit's own before-waiting observer (order 2,000,000), which commits the change to Core Animation
+      let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_001) { [weak self] _, _ in
+        MainActor.assumeIsolated { if self?.pending?.commit == nil { self?.pending?.commit = CACurrentMediaTime() } }
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
     if link == nil {
       let l = CADisplayLink(target: Target(self), selector: #selector(Target.tick(_:)))
       l.add(to: .main, forMode: .common)
@@ -842,11 +861,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   fileprivate func tick(_ l: CADisplayLink) {
+    let now = CACurrentMediaTime()
     l.isPaused = true
     guard let p = pending else { return }
     pending = nil
-    let shown = l.targetTimestamp
-    p.report(p.kind, p.lift.map { (shown - $0) * 1000 }, (shown - p.edited) * 1000)
+    let shown = l.targetTimestamp, ms = { ($0 - p.edited) * 1000 }
+    p.report(FrameTiming(kind: p.kind, fromLift: p.lift.map { (shown - $0) * 1000 }, fromEdit: ms(shown), commit: p.commit.map(ms),
+                         tick: ms(now), vsync: ms(l.timestamp), period: (shown - l.timestamp) * 1000))
   }
 
   /// Takes the display link out of the run loop (the keyboard closed).
