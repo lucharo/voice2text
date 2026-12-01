@@ -266,7 +266,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 
 | `e` | Fields | When |
 | --- | --- | --- |
-| `appear`, `disappear` | full access, store, layout, languages, width, form, wall (the clock time), build | the keyboard opens or closes |
+| `appear`, `disappear` | full access, store, layout, languages, width, form, wall (the clock time), maxFPS (the screen's top rate), over60 (the keyboard may draw above 60 Hz), build | the keyboard opens or closes |
 | `field` | keyboardType, contentType, autocorrect, capitalization, return | a new text field |
 | `skip`, `resume`, `auto-off` | reason | a field the log never records; the 24 hours are up |
 | `down` | n (finger), key, p, fingers down | a finger lands |
@@ -280,6 +280,9 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `ins`, `del` | text (chars for dictation) | the keyboard edited the document |
 | `host` | kind, chars (text before the cursor, up to 160) | the app changed the text or moved the cursor |
 | `page`, `emoji`, `dictation` | page, form, width; emoji, from; chars, words | |
+| `kt` | kind (key, delete, pick, swipe-apply, emoji), engine, bar, bold, ms (the whole handling) | the keyboard handled an edit |
+| `frame` | kind, fromLift, fromEdit (to the frame showing the edit), commit, tick, vsync (each from the start of the handling), period (the display link's frame length) | the first frame after an edit |
+| `dictation-state` | state (idle, needsApp, listening, transcribing, cleaningUp, …) | the keyboard's dictation state changed |
 | `edge-gates` | recognisers (on the keyboard's window; -1 with no window), released (those told not to hold touches back) | the keyboard appeared |
 | `exercise` | end (uptime ms at Next), wall (ISO time the sentence appeared), id (`en-07`), target, typed (the field at Next); `t` is when the sentence appeared | written by the app, in `exercises.jsonl`, one a sentence |
 
