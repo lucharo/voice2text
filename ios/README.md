@@ -110,9 +110,14 @@ iOS gives keyboards no microphone, so the app records:
   the user's private CloudKit database, with the words in encrypted fields (`App/ICloudSync.swift`,
   `../v2t/native/dictionary/DictionaryCloud.swift`, shared with the Mac app), unless **Sync with iCloud** on the Dictionary screen is off. Only the user can
   read that database, and it counts toward their iCloud storage. Only the app syncs, at launch, on return to the
-  foreground, when the iCloud account changes and after an edit in the app; there is no push from iCloud, which
-  would need a background mode the app lacks. The keyboard never talks to iCloud, and a word it keeps while the
-  app is closed goes up at the next sync. Each entry is last writer wins by when it was changed, not when its
+  foreground, when the iCloud account changes, after an edit in the app, and when iCloud pushes that the
+  dictionary changed there: a silent push from a database subscription (`dictionary-changes`, saved once per
+  launch and again after an account change) wakes or launches the app in the background, through the Remote
+  notifications background mode and the `aps-environment` entitlement, so a change made on the Mac or another
+  device reaches the keyboard without anyone opening v2t. iOS delivers those pushes when it chooses, usually
+  within minutes, and not at all once the app has been force-quit; the next launch or return to the foreground
+  catches up. The keyboard never talks to iCloud, and a word it keeps while the app is closed goes up at the next
+  sync. Each entry is last writer wins by when it was changed, not when its
   device synced, with deletions kept so a device that still has an entry cannot bring it back; a device's first
   sync counts the entries it already had as older than any change in iCloud. Saves are conditional on the
   server's record being the one fetched, and a conflict is merged the same way and saved again. Learned words
@@ -150,6 +155,10 @@ short word by hashing a word list; readers find an entry by its decrypted `key`,
 
 `LearnedWords`, one record named `learnedWords`: `words`, a list of strings, encrypted, each a word the keyboard
 learned, lowercased with straight apostrophes. Devices take the union.
+
+Subscription `dictionary-changes`: a `CKDatabaseSubscription` on the private database (every custom zone, which is
+only `Dictionary`), silent (`shouldSendContentAvailable`, no alert, sound or badge). The iPhone and iPad app save
+it; the Mac app does not. "When appropriate", CloudKit leaves out the device that made the change.
 
 **Before a TestFlight build with sync goes out, deploy the schema.** A development-signed build creates these record
 types on its first save, but TestFlight and App Store builds use the production environment, which refuses types and

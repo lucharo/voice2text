@@ -31,9 +31,14 @@ targets:
       properties:
         com.apple.security.application-groups: [group.es.luischav.v2t]
         # the dictionary and learned words in the user's private CloudKit database (v2t/native/dictionary/DictionaryCloud.swift);
-        # the app only, the keyboard never talks to iCloud. No aps-environment: the app uses no subscriptions
+        # the app only, the keyboard never talks to iCloud
         com.apple.developer.icloud-container-identifiers: [iCloud.es.luischav.v2t]
         com.apple.developer.icloud-services: [CloudKit]
+        # iCloud's silent pushes when the dictionary changes there (App/ICloudSync.swift). Needs Push Notifications on
+        # the App ID; "Xcode sets the value of the entitlement based on your app's current provisioning profile", so
+        # App Store and TestFlight builds get production
+        # (https://developer.apple.com/documentation/bundleresources/entitlements/aps-environment)
+        aps-environment: development
     dependencies:
       - target: V2TKeyboard
       - package: V2TSpeech
@@ -51,7 +56,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, remote-notification]  # remote-notification: woken by iCloud's silent pushes (App/ICloudSync.swift)
         NSMicrophoneUsageDescription: "v2t turns your speech into text on this device. Audio never leaves it."
         CFBundleURLTypes:
           - CFBundleURLName: es.luischav.v2t

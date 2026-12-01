@@ -17,6 +17,9 @@ struct CloudContents: Equatable, Sendable {
   /// only while `proceed` holds (sync still on); once it does not, it throws CancellationError. True when a record
   /// had changed on the server since the fetch, so what this device holds may not be what won.
   func save(entries: DictionaryMerge.Records, learned: Set<String>?, while proceed: @escaping () -> Bool) async throws -> Bool
+  /// Asks iCloud to wake the user's devices with a silent push when the dictionary changes there (the iPhone and
+  /// iPad app; the Mac app does not ask).
+  func subscribe() async throws
 }
 
 /// The dictionary in the user's private CloudKit database, in the container iCloud.es.luischav.v2t. What Apple
@@ -46,6 +49,11 @@ struct CloudContents: Equatable, Sendable {
 /// - https://developer.apple.com/documentation/cloudkit/ckerror/code/serverrecordchanged: "When a conflict occurs,
 ///   your app needs to merge all changes into the record for the CKRecordChangedErrorServerRecordKey key and
 ///   attempt a new save using that record." `resolve` does that merge: the later entry, or the union of words.
+/// - https://developer.apple.com/documentation/cloudkit/ckdatabasesubscription: "A database subscription executes
+///   whenever a change occurs in a custom record zone that resides in the database where you save the
+///   subscription." "When appropriate, the server excludes the device where the change originates." "Consider
+///   notifications an indication of remote changes": `subscription` asks only to be woken, and the sync then
+///   fetches the whole zone as it always does.
 /// The record schema is written out in ios/README.md ("iCloud records").
 final class CloudKitDictionary: DictionaryCloud {
   nonisolated static let containerID = "iCloud.es.luischav.v2t"
@@ -53,6 +61,7 @@ final class CloudKitDictionary: DictionaryCloud {
   nonisolated static let entryType = "DictionaryEntry", learnedType = "LearnedWords"
   nonisolated static let learnedName = "learnedWords"
   nonisolated static let saltType = "DictionarySalt", saltName = "salt"
+  nonisolated static let subscriptionID = "dictionary-changes"
   nonisolated static let recordLimit = 1_000_000
   nonisolated static let operationLimit = 400
 
@@ -150,6 +159,25 @@ final class CloudKitDictionary: DictionaryCloud {
         self?.known[id] = record
         if let (key, _) = Self.entry(from: record) { self?.knownEntries[key] = record }
       })
+  }
+
+  func subscribe() async throws {
+    let s = Self.subscription()
+    _ = try await database.modifySubscriptions(saving: [s], deleting: []).saveResults[s.subscriptionID]?.get()
+  }
+
+  /// A subscription to the whole private database rather than to the `Dictionary` zone, which does not exist until
+  /// the first save: "The only exception to this is the default record zone in the user's private database, which
+  /// doesn't participate in database subscriptions", and the dictionary is the only custom zone. Saving it again
+  /// under the same ID replaces it. Silent: no alert, sound or badge, only `shouldSendContentAvailable`, which
+  /// "causes the system to wake or launch an app that isn't currently running"
+  /// (https://developer.apple.com/documentation/cloudkit/cksubscription/notificationinfo-swift.class/shouldsendcontentavailable).
+  nonisolated static func subscription() -> CKDatabaseSubscription {
+    let s = CKDatabaseSubscription(subscriptionID: subscriptionID)
+    let info = CKSubscription.NotificationInfo()
+    info.shouldSendContentAvailable = true
+    s.notificationInfo = info
+    return s
   }
 
   /// Makes the zone's salt: 32 random bytes in an encrypted field of the `salt` record, saved only if no device has
