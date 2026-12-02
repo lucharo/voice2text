@@ -5249,10 +5249,13 @@ class V2TSmokeTests(unittest.TestCase):
             ("the twenty second of may", "The 20th of May.", "The twenty second of May."),
             ("one dollar and fifty cents", "1.50\u00a2.", "one dollar and fifty cents."),
             ("one point five litres", "1:5 litres.", "one point five litres."),
+            ("fifty three dollars", "53\u00a2.", "fifty three dollars."),
+            ("wait one second", "Wait 12s.", "Wait one second."),
             ("I have one dollar and fifty employees", "I have $1.50 employees.", "I have one dollar and fifty employees."),
             # ... and stay in every way a number is written for the words said
             ("fifty three cents", "53 cents.", "53 cents."),
             ("fifty three cents", "$0.53.", "$0.53."),
+            ("fifty three cents", "53\u00a2.", "53\u00a2."),
             ("the pr three five nine merged", "The PR #359 merged.", "The PR #359 merged."),
             ("nineteen eighty four", "1984.", "1984."),
             ("two oh four", "204.", "204."),

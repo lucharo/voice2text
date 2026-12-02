@@ -3515,6 +3515,54 @@
    }
   },
   {
+   "raw": "fifty three dollars",
+   "clean": "53\u00a2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three dollars.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three dollars",
+   "clean": "53\u00a2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three dollars.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "wait one second",
+   "clean": "Wait 12s.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Wait one second.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "wait one second",
+   "clean": "Wait 12s.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Wait one second.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],

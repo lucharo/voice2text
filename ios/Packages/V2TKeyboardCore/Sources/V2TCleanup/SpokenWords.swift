@@ -344,12 +344,14 @@ private let numberPrefix: Set<Unicode.Scalar> = ["-", "\u{2212}", "$", "\u{00a3}
 private let scaleSuffixes: [(suffix: PyStr, power: Int)] = [("k".py, 3), ("m".py, 6), ("b".py, 9), ("bn".py, 9)]
 
 /// A number written in digits (backends.WrittenNumber): its digits with any ".", "," or ":", whether it is
-/// negative, the power of ten a scale letter after it stands for, and whether a currency symbol comes before it.
+/// negative, the power of ten a scale letter after it stands for, whether a currency symbol comes before it and
+/// whether a cent sign follows it.
 struct WrittenNumber: Equatable {
   var text: PyStr
   var negative: Bool
   var scale: Int
   var money: Bool
+  var cent: Bool
 }
 
 /// `number` (digits with at most one point) times ten to `places` (backends._shift).
@@ -390,7 +392,8 @@ func writtenNumbers(_ token: PyStr) -> [WrittenNumber]? {
       }
       out.append(WrittenNumber(
         text: Array(token[start..<i]), negative: lead && prefix.contains { $0 == "-" || $0 == "\u{2212}" }, scale: scale,
-        money: lead && prefix.contains { $0 == "$" || $0 == "\u{00a3}" || $0 == "\u{20ac}" }))
+        money: lead && prefix.contains { $0 == "$" || $0 == "\u{00a3}" || $0 == "\u{20ac}" },
+        cent: i < n && token[i] == "\u{00a2}"))
     } else if Py.isDigit(c) {
       return nil
     } else {
@@ -489,7 +492,7 @@ final class AmountReader {
 
   /// Whether number words say the number `written` (backends._says_number).
   func saysNumber(_ words: ArraySlice<PyStr>, _ written: WrittenNumber, minus: Bool, cents: CentsWord, clock: Bool) -> Bool {
-    if written.negative != minus { return false }
+    if written.negative != minus || (written.cent && cents != .dropped) { return false }
     let text = ungrouped(written.text)
     let separators: Set<Unicode.Scalar> = [".", ",", ":"]
     let plain = !text.contains(",") && !text.contains(":") && text.filter({ $0 == "." }).count <= 1
@@ -1022,10 +1025,11 @@ public func keepSpokenWords(
     var runs: [(variants: [[PyStr]], minus: Bool, cents: CentsWord, clock: Bool)] = []
     let said = runsIn(i1, i2, writtenBare)
     for run in said {
-      // "second" after one may be the unit of time ("one second" -> "1s"), not "two"; after any other amount
-      // it is plural as a unit, so "twenty second" is the 22nd
-      let spans = [run] + (run.count > 1 && rawBare[run[run.count - 1]] == "second".py
-        && reader.amount(amountWordsOf(Array(run.dropLast()))[...]) == "1".py ? [Array(run.dropLast())] : [])
+      // "second" after one is the unit of time ("one second" -> "1s", never "12s"); after any other amount it
+      // is plural as a unit, so "twenty second" is the 22nd
+      let time = run.count > 1 && rawBare[run[run.count - 1]] == "second".py
+        && reader.amount(amountWordsOf(Array(run.dropLast()))[...]) == "1".py
+      let spans = [time ? Array(run.dropLast()) : run]
       var variants = spans.map(amountWordsOf)
       if repeats {  // as `unwritten` below: a repeat of the word before, or of a kept word after
         for span in spans {

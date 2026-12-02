@@ -1241,12 +1241,14 @@ def _ascii_letter(ch: str) -> bool:
 
 class WrittenNumber(NamedTuple):
     """A number written in digits: its digits with any ".", "," or ":", whether it is negative, the power
-    of ten a scale letter after it stands for ("2M"), and whether a currency symbol comes before it."""
+    of ten a scale letter after it stands for ("2M"), whether a currency symbol comes before it ("$53")
+    and whether a cent sign follows it ("53\u00a2")."""
 
     text: str
     negative: bool
     scale: int
     money: bool
+    cent: bool
 
 
 def _written_numbers(token: str) -> list[WrittenNumber] | None:
@@ -1271,7 +1273,7 @@ def _written_numbers(token: str) -> list[WrittenNumber] | None:
                 if token[i:end].lower() == suffix and not (end < n and _ascii_letter(token[end])):
                     scale = power
             out.append(WrittenNumber(token[start:i], lead and any(c in "-\u2212" for c in prefix), scale,
-                                     lead and any(c in "$\u00a3\u20ac" for c in prefix)))
+                                     lead and any(c in "$\u00a3\u20ac" for c in prefix), token[i:i + 1] == "\u00a2"))
         elif ch.isdigit():
             return None
         else:
@@ -1343,10 +1345,11 @@ def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: s
     5.1.2). With `minus` said before them the number is negative and only then. With "cents" or "pence"
     after them (`cents` "dropped" when the cleanup leaves that word out, "kept" when it stays), a number
     behind a currency symbol is in the major unit and only when the word goes ("fifty three cents" ->
-    "$0.53" or "53 cents", never "$53", "0.53 cents" or "$0.53 cents"). With `clock` ("o'clock", "pm")
-    a time may be on the hour ("three o'clock" -> 3:00)."""
-    text, negative, scale, money = written
-    if negative != minus:
+    "$0.53" or "53 cents", never "$53", "0.53 cents" or "$0.53 cents"), and a number with a cent sign
+    only stands for cents said and left out ("53\u00a2", never for "fifty three dollars"). With `clock`
+    ("o'clock", "pm") a time may be on the hour ("three o'clock" -> 3:00)."""
+    text, negative, scale, money, cent = written
+    if negative != minus or (cent and cents != "dropped"):
         return False
     text = _ungrouped(text)
     plain = not any(c in text for c in ",:") and text.count(".") <= 1
@@ -1855,10 +1858,10 @@ def keep_spoken_words(
             return False
         runs, said = [], runs_in(i1, i2, written_bare)
         for run in said:
-            # "second" after one may be the unit of time ("one second" -> "1s"), not "two"; after
-            # any other amount it is plural as a unit, so "twenty second" is the 22nd
-            spans = [run] + ([run[:-1]] if len(run) > 1 and raw_bare[run[-1]] == "second"
-                             and _amount_of(amount_words(run[:-1])) == "1" else [])
+            # "second" after one is the unit of time ("one second" -> "1s", never "12s"); after any other
+            # amount it is plural as a unit, so "twenty second" is the 22nd
+            time = len(run) > 1 and raw_bare[run[-1]] == "second" and _amount_of(amount_words(run[:-1])) == "1"
+            spans = [run[:-1]] if time else [run]
             variants = [amount_words(span) for span in spans]
             if repeats:  # as `unwritten` below: a repeat of the word before, or of a kept word after
                 for span in spans:

@@ -177,6 +177,9 @@ KEEP = [
     ("one point five litres", "1:5 litres.", []),
     ("I have one dollar and fifty employees", "I have $1.50 employees.", []),
     ("it was one dollar fifty.", "It was $1.50.", []),
+    # the fifth review of #258: a cent sign for dollars, "one second" read as twelve
+    ("fifty three dollars", "53\u00a2.", []),
+    ("wait one second", "Wait 12s.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),
