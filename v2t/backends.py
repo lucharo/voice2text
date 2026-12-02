@@ -907,7 +907,7 @@ class CleanupStream:
 
 
 # With `disfluencies` a cleanup may drop restarts and retractions, which can be half a short
-# dictation ("I'm so, I'm so proud of you"), and join spoken words into one ("get user profile"
+# dictation ("we can, we can meet at noon"), and join spoken words into one ("get user profile"
 # -> "getUserProfile"), so the floor counts letters, not words; keep_spoken_words still puts back
 # any other word it dropped, so the floor only catches a reply that lost most of the text.
 DISFLUENT_FLOOR = 0.5

@@ -5279,10 +5279,10 @@ class V2TSmokeTests(unittest.TestCase):
                 self.assertEqual(text, expected)
 
     def test_disfluencies_lower_the_casual_length_floor(self):
-        raw, clean = "I'm so I'm so I'm so proud of you", "I'm so proud of you."
+        raw, clean = "We can we can we can meet at noon", "We can meet at noon."
         self.assertFalse(backends.within_length_guard(raw, clean, "casual"))
         self.assertTrue(backends.within_length_guard(raw, clean, "casual", disfluencies=True))
-        self.assertFalse(backends.within_length_guard(raw, "Proud.", "casual", disfluencies=True))
+        self.assertFalse(backends.within_length_guard(raw, "Noon.", "casual", disfluencies=True))
 
     def test_parakeet_picks_the_loader_by_the_repos_file_layout(self):
         def cached(files):

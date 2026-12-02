@@ -133,6 +133,65 @@ KEEP = [
     ("ßtraße ok", "SStraße ok.", []),
 ]
 
+# keep_spoken_words(disfluencies=True) (#253): restarts, filler phrases, retractions, spoken symbols, slang units
+DISFLUENT = [
+    ("Can you can you grab the keys?", "Can you grab the keys?"),
+    ("So would you would anyone mind?", "So would anyone mind?"),
+    ("I was going to I figured we could go", "I figured we could go."),
+    ("it's like really cold you know", "It's really cold."),
+    ("it looks like rain", "It looks rain."),
+    ("I'd like a coffee", "I'd a coffee."),
+    ("well I mean it kind of works", "Well, it works."),
+    ("on Thursday no wait on Friday", "On Friday."),
+    ("room 204. Sorry, room 214 please", "Room 214 please."),
+    ("build four point two wait no four point three ships", "Build 4.3 ships."),
+    ("sorry for the delay", "For the delay."),
+    ("no", ""),
+    ("mail jo at brightline dot co", "Mail jo@brightline.co."),
+    ("call get user profile now", "Call getUserProfile now."),
+    ("open user service dot ts", "Open userService.ts."),
+    ("set the env var POSTGRES underscore DB to orders underscore dev", "Set the env var POSTGRES_DB to orders_dev."),
+    ("use set dash e dash o pipefail", "Use set -e -o pipefail."),
+    ("a CSV called timeout counts dot CSV here", "A CSV called timeout_counts.csv here."),
+    ("I said a dash of salt", "I said a of salt."),
+    ("it was forty bucks", "It was $40."),
+    ("it needs 256 megs", "It needs 256 MB."),
+    ("about two grand total", "About $2,000 total."),
+    ("fifty quid", "£50."),
+    ("the bucks won", "The won."),
+    ("send the blue report today", "Send the report today."),
+    ("buy three apples", "Buy 3 pears."),
+    ("We can we can meet at noon", "We can meet at noon."),
+    ("hey um it's like you know fine", "Hey, it's fine."),
+]
+DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
+
+
+def disfluent_fuzz(n: int) -> list[tuple[str, str, list[str]]]:
+    rng = random.Random(253)
+    cases = []
+    for _ in range(n):
+        raw = [rng.choice(DISFLUENT_FUZZ_WORDS) for _ in range(rng.randint(2, 10))]
+        clean = list(raw)
+        for _ in range(rng.randint(1, 3)):
+            if not clean:
+                break
+            i = rng.randrange(len(clean))
+            op = rng.choice(["drop", "drop2", "join", "dollar", "punct"])
+            if op == "drop":
+                del clean[i]
+            elif op == "drop2":
+                del clean[i : i + 2]
+            elif op == "join" and i + 2 < len(clean):
+                clean[i : i + 3] = [clean[i] + "." + clean[i + 2]]
+            elif op == "dollar":
+                clean[i] = "$" + str(rng.randint(1, 99))
+            else:
+                clean[i] += rng.choice([".", ",", "?"])
+        cases.append((" ".join(raw), " ".join(clean), rng.choice([[], ["Claude"]])))
+    return cases
+
+
 FUZZ_WORDS = "the a send it report clod codecs three five twenty um uh can is said says we ship today mañana qué".split()
 FUZZ_CLEAN = ["Claude", "Codex", "3", "25", "#42", "it's", "Send", "The", "—", "really"]
 
@@ -187,6 +246,14 @@ CHUNKS = [
     ("Hola. ¿Qué tal? Muy bien, gracias. Adiós.", 3),
     ("  Leading and trailing.   ", 120),
     ("Mr. Smith went. To town.", 2),
+]
+
+GUARD_DISFLUENT = [
+    ("Rename get user profile to fetch user profile in user service dot ts.",
+     "Rename getUserProfile to fetchUserProfile in userService.ts.", "casual"),
+    ("We can we can we can meet at noon", "We can meet at noon.", "casual"),
+    ("We can we can we can meet at noon", "Noon.", "casual"),
+    ("at dot slash", "", "casual"),
 ]
 
 GUARD = [
@@ -252,20 +319,25 @@ def ranges(pred) -> list[list[int]]:
 
 
 def main() -> None:
-    keep = KEEP + fuzz_cases(60)
+    plain = KEEP + fuzz_cases(60)
+    # every plain case with and without disfluencies, then the disfluency cases with it on
+    keep = [(r, c, v, d) for r, c, v in plain for d in (False, True)]
+    keep += [(r, c, [], True) for r, c in DISFLUENT] + [(r, c, v, True) for r, c, v in disfluent_fuzz(60)]
     word = re.compile(r"\w")
     golden = {
         "python": sys.version.split()[0],
         "unicode": unicodedata.unidata_version,
         "keep_spoken_words": [
-            {"raw": r, "clean": c, "vocabulary": v, "text": t, "counts": counts}
-            for r, c, v in keep
-            for t, counts in [backends.keep_spoken_words(r, c, v)]
+            {"raw": r, "clean": c, "vocabulary": v, "disfluencies": d, "text": t, "counts": counts}
+            for r, c, v, d in keep
+            for t, counts in [backends.keep_spoken_words(r, c, v, d)]
         ],
         "sounds_alike": [{"spoken": s, "written": w, "alike": backends.sounds_alike(s, w)} for s, w in SOUNDS],
         "chunk_text": [{"text": t, "max_words": m, "chunks": backends.chunk_text(t, m)} for t, m in CHUNKS],
         "within_length_guard": [
-            {"raw": r, "clean": c, "mode": m, "ok": backends.within_length_guard(r, c, m)} for r, c, m in GUARD
+            {"raw": r, "clean": c, "mode": m, "disfluencies": d, "ok": backends.within_length_guard(r, c, m, d)}
+            for r, c, m in GUARD + GUARD_DISFLUENT
+            for d in (False, True)
         ],
         "cleanup_messages": [
             {"text": t, "mode": m, "vocabulary": v, "messages": backends.cleanup_messages(t, m, v)}

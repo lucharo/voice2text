@@ -65,7 +65,7 @@ import Testing
   @Test func vocabularyIsAppendedToTheSystemPrompt() {
     let messages = CleanupPrompt.messages(for: "x", mode: .casual, vocabulary: [" Claude ", "  "])
 
-    #expect(messages.count == 10)
+    #expect(messages.count == 2 + 2 * CleanupPrompt.examples(.casual).count)
     #expect(messages[0].content.hasSuffix("write the term exactly as spelled here: Claude."))
     #expect(messages.last == ChatMessage(role: "user", content: "x"))
   }

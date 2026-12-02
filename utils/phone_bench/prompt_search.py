@@ -189,11 +189,11 @@ def guarded(chunks_in: list[str], chunks_out: list[str], vocabulary) -> tuple[st
         o = o.strip()
         if len(o.split()) > ANSWER * max(len(c.split()), 1):
             st["answers"] += 1
-        if not o or not backends.within_length_guard(c, o, "casual"):
+        if not o or not backends.within_length_guard(c, o, "casual", disfluencies=True):
             st["reverts"] += 1
             parts.append(c)
         else:
-            parts.append(backends.keep_spoken_words(c, o, vocabulary)[0])
+            parts.append(backends.keep_spoken_words(c, o, vocabulary, disfluencies=True)[0])
     return " ".join(parts).strip(), st
 
 
