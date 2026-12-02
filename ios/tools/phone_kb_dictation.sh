@@ -42,9 +42,9 @@ rm -rf "$dd/Build/Intermediates.noindex" "$dd/Index.noindex" "$dd/ModuleCache.no
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 echo "$started" > "$out/started"
 rc=0
-TEST_RUNNER_V2T_KB_DICTATION_RUN=1 xcodebuild -project V2T.xcodeproj -scheme V2TPhoneTiming -configuration Release -destination "id=$udid" \
+TEST_RUNNER_V2T_KB_DICTATION_RUN=1 tools/phone_test_watchdog.sh "$out/test.log" 1200 xcodebuild -project V2T.xcodeproj -scheme V2TPhoneTiming -configuration Release -destination "id=$udid" \
   -derivedDataPath "$dd" -clonedSourcePackagesDirPath "$spm" -skipMacroValidation -skipPackagePluginValidation -resultBundlePath "$out/test.xcresult" \
-  -only-testing:V2TUITests/PhoneDictationUITests test-without-building > "$out/test.log" 2>&1 || rc=$?
+  -only-testing:V2TUITests/PhoneDictationUITests test-without-building || rc=$?
 # if this run's exercise turned the debug log on (it was off), off again, whether or not the run passed; its files
 # stay for the fetch
 xcrun devicectl device process launch --device "$udid" --terminate-existing \
