@@ -13,18 +13,6 @@ import V2TSpeech
   private(set) var failed = false
   /// How long the load took, for the debug log; nil until it ends.
   private(set) var loadSeconds: Double?
-  /// Called on the main actor once the load ends well, for the debug log.
-  var onLoaded: (() -> Void)?
-
-  /// Megabytes in this process's Core ML compile cache (`Caches/<bundle>/com.apple.e5rt.e5bundlecache`): whether a
-  /// load in a new keyboard process can reuse the copy Core ML prepared for the Neural Engine.
-  static var compileCacheMB: Int {
-    let dir = URL.cachesDirectory.appending(path: "\(Bundle.main.bundleIdentifier ?? "")/com.apple.e5rt.e5bundlecache")
-    guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { return 0 }
-    var bytes = 0
-    for case let u as URL in e { bytes += (try? u.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0 }
-    return bytes / 1_048_576
-  }
 
   private let defaults: UserDefaults
 
@@ -55,7 +43,6 @@ import V2TSpeech
         try await model.prepare(language: language, allowDownload: false) { _ in }
         self?.isReady = true
         self?.loadSeconds = (ContinuousClock.now - started).seconds
-        self?.onLoaded?()
       } catch {
         self?.failed = true
         throw error

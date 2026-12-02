@@ -27,6 +27,7 @@ import AVFoundation
     try? AVAudioSession.sharedInstance().setActive(true)
     let u = AVSpeechUtterance(string: sentence)
     u.voice = AVSpeechSynthesisVoice(language: "en-GB")
+    u.volume = 0.25  // quiet: the phone sits beside its owner during a run
     synth.speak(u)
   }
 }

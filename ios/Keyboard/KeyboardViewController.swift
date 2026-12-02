@@ -794,13 +794,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     guard let speech = Self.speech else { return off("model not usable here") }
     guard !speech.failed else { return off("load failed") }
-    if speech.loadSeconds == nil, speech.onLoaded == nil {
-      let cacheBefore = SpeechLoader.compileCacheMB
-      speech.onLoaded = { [weak self] in
-        self?.dlog("local-dictation-load", [.init("load_s", .d(speech.loadSeconds ?? -1)), .init("cache_mb_before", .i(cacheBefore)),
-                                            .init("cache_mb_after", .i(SpeechLoader.compileCacheMB)), .init("mem_mb", .i(Self.footprint().now))])
-      }
-    }
     speech.preload()
     let source: AudioSource
     if let fixture {
