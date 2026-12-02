@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import random
@@ -55,6 +56,20 @@ MODELS = {
     "k2h-0.9b": "mlx-community/K2-Horizon-0.9B-4bit",
     "bonsai2-4b": "prism-ml/Ternary-Bonsai-2-4B-mlx-2bit",
 }
+# The same models as GGUF Q4_K_M builds, for machines without MLX (Linux, CPU only): served by
+# llama.cpp's llama-server (`serve` below) and called on its OpenAI-compatible chat endpoint.
+# A model name starting with gguf- runs there, at V2T_LLAMA_URL.
+GGUF = {
+    "gguf-0.8b": "bartowski/Qwen_Qwen3.5-0.8B-GGUF/Qwen_Qwen3.5-0.8B-Q4_K_M.gguf",
+    "gguf-2b": "bartowski/Qwen_Qwen3.5-2B-GGUF/Qwen_Qwen3.5-2B-Q4_K_M.gguf",
+    "gguf-4b": "bartowski/Qwen_Qwen3.5-4B-GGUF/Qwen_Qwen3.5-4B-Q4_K_M.gguf",
+    "gguf-minicpm5-2b": "bartowski/MiniCPM5-2B-GGUF/MiniCPM5-2B-Q4_K_M.gguf",
+    # Granite's Q4_K_M kept writing after its answer (notes on the rules) on 63% of dev chunks, so
+    # they hit the token limit; its Q8_0 stops as the 4-bit MLX build does
+    "gguf-granite4.2-3b": "ibm-granite/granite-4.2-3b-GGUF/granite-4.2-3b-Q4_K_M.gguf",
+    "gguf-granite4.2-3b-q8": "ibm-granite/granite-4.2-3b-GGUF/granite-4.2-3b-Q8_0.gguf",
+}
+GREEDY = {"temperature": 0.0, "top_p": 1.0, "repeat_penalty": 1.0}
 SYNTH_MODEL = "claude-opus-5-5"
 PRICE = {"input": 4.0, "output": 20.0}  # USD per million tokens, Vertex AI global endpoint
 
@@ -219,6 +234,8 @@ class Variant:
     system: str
     examples: list[tuple[str, str]] = field(default_factory=list)
     disfluencies: bool = True
+    # temperature, top_p and repeat_penalty; empty is greedy, what v2t ships (MLX runs only greedy)
+    sampling: dict = field(default_factory=dict)
 
 
 CASUAL_062 = (
@@ -328,11 +345,71 @@ def train_examples(per_kind: int, max_words: int = 30, kinds=tuple(KINDS)) -> li
 # --- running a cleanup ---------------------------------------------------------------------
 
 
+class LlamaServerCleanup:
+    """A GGUF model behind llama.cpp's llama-server, with MLXCleanup's `_generate` contract: the
+    same chat messages, thinking off, greedy unless the variant samples, and the same token limit
+    (1.5x the chunk's tokens plus 64; a reply that reaches it is `limited`). Each server slot keeps
+    its prompt cache, so the system message and examples are read once per slot and harness."""
+
+    vocabulary: tuple[str, ...] = ()
+
+    def __init__(self, url: str, sampling: dict | None = None, timeout: float = 600):
+        # url: one server, or several comma-separated for clean_many; a single call uses the first
+        self.url, self.timeout = url.rstrip("/"), timeout
+        self.sampling = sampling or {}
+
+    def _post(self, path: str, body: dict) -> dict:
+        import urllib.request
+
+        url = self.url.split(",")[0].strip().rstrip("/")
+        req = urllib.request.Request(f"{url}{path}", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                    return json.loads(r.read())
+            except OSError as error:  # the server busy or restarting
+                if attempt == 4:
+                    raise
+                print(f"llama-server {path} failed ({error}); retry {attempt + 1}", file=sys.stderr)
+                time.sleep(2 * (attempt + 1))
+        raise AssertionError("unreachable")
+
+    def _messages(self, chunk: str, mode: str) -> list[dict]:
+        raise NotImplementedError  # set per variant by _cleaner
+
+    def _generate(self, chunk: str, mode: str) -> tuple[str, float | None, bool]:
+        source = len(self._post("/tokenize", {"content": chunk, "add_special": False})["tokens"])
+        max_tokens = int(source * 1.5) + 64
+        s = GREEDY | self.sampling
+        body = {
+            "messages": self._messages(chunk, mode),
+            "max_tokens": max_tokens,
+            "chat_template_kwargs": {"enable_thinking": False},
+            "cache_prompt": True,
+            "temperature": s["temperature"],
+            "top_p": s["top_p"],
+            "repeat_penalty": s["repeat_penalty"],
+            "seed": int(hashlib.sha1(chunk.encode()).hexdigest()[:8], 16),  # the same draw each run
+        }
+        if s["temperature"] <= 0:
+            body["top_k"] = 1  # greedy
+        r = self._post("/v1/chat/completions", body)
+        choice = r["choices"][0]
+        ttft = (r.get("timings") or {}).get("prompt_ms")
+        return choice["message"].get("content") or "", ttft and ttft / 1000, choice.get("finish_reason") == "length"
+
+
 def _cleaner(model: str, variant: Variant):
     os.environ.setdefault("V2T_HOME", str(ROOT / "home"))
     from v2t import backends
 
-    cleaner = backends.make_cleanup("mlx", MODELS.get(model, model))
+    if model.startswith("gguf-"):
+        cleaner = LlamaServerCleanup(os.environ.get("V2T_LLAMA_URL", "http://127.0.0.1:8080"), variant.sampling)
+    else:
+        if variant.sampling and GREEDY | variant.sampling != GREEDY:
+            sys.exit("MLX cleanup decodes greedily only; run a sampling variant on a gguf- model")
+        cleaner = backends.make_cleanup("mlx", MODELS.get(model, model))
 
     def messages(chunk: str, mode: str) -> list[dict]:
         out = [{"role": "system", "content": variant.system}]
@@ -381,11 +458,47 @@ def clean_one(cleaner, variant: Variant, mode_key: str, text: str) -> dict:
     }
 
 
+def clean_many(cleaner, variant: Variant, mode_key: str, items: list[dict]):
+    """(item, clean_one result) in order: one at a time in process (MLX), or spread over the
+    llama-servers in V2T_LLAMA_URL (comma-separated), V2T_LLAMA_PARALLEL requests at once on each.
+
+    Keep that at 1, with one slot per server: llama-server's continuous batching decodes the
+    requests it holds in one batch, which changes the arithmetic, so greedy text depends on what
+    else ran (52 of 450 dev drafts changed between two identical 8-slot runs, Qwen3.5 2B). One
+    request per server, after each server has read the harness once, gives the same text however
+    the items fall."""
+    if not isinstance(cleaner, LlamaServerCleanup):
+        for it in items:
+            yield it, clean_one(cleaner, variant, mode_key, it["draft"])
+        return
+    import copy
+    import queue
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    per_server = int(os.environ.get("V2T_LLAMA_PARALLEL", "1"))
+    urls = [u.strip() for u in cleaner.url.split(",") if u.strip()]
+    clones: queue.Queue = queue.Queue()
+    for url in urls:
+        for _ in range(per_server):
+            c = copy.copy(cleaner)
+            c.url = url.rstrip("/")
+            clones.put(c)
+    local = threading.local()
+
+    def bind() -> None:  # each worker thread keeps one server, warmed with this harness
+        local.cleaner = clones.get()
+        clean_one(local.cleaner, variant, mode_key, "warm up the prefix cache")
+
+    with ThreadPoolExecutor(len(urls) * per_server, initializer=bind) as ex:
+        yield from zip(items, ex.map(lambda it: clean_one(local.cleaner, variant, mode_key, it["draft"]), items))
+
+
 def get_variant(name: str) -> Variant | None:
     """A named variant, or `opt:<campaign>`, the harness cleanup_optimize.py kept for a campaign."""
     if name.startswith("opt:"):
         h = json.loads((ROOT / "opt" / name[4:] / "harness.json").read_text())["harness"]
-        return Variant(h["system"], [tuple(e) for e in h["examples"]], True)
+        return Variant(h["system"], [tuple(e) for e in h["examples"]], True, h.get("sampling") or {})
     variants = _variants()
     if name not in variants:
         sys.exit(f"unknown variant {name!r}; choose: {', '.join(variants)} or opt:<campaign>")
@@ -410,13 +523,14 @@ def cmd_run(a) -> None:
     mode_key = f"hillclimb-{a.variant}"  # keys v2t's prefix cache to this variant's prompt
     clean_one(cleaner, variant, mode_key, "warm up the prefix cache")
     with open(path, "a") as f:
-        for n, it in enumerate(todo, 1):
-            rec = {"id": it["id"]} | clean_one(cleaner, variant, mode_key, it["draft"])
-            f.write(json.dumps(rec) + "\n")
+        for n, (it, out) in enumerate(clean_many(cleaner, variant, mode_key, todo), 1):
+            f.write(json.dumps({"id": it["id"]} | out) + "\n")
             f.flush()
             if n % 25 == 0:
                 print(f"{n}/{len(todo)}", flush=True)
     print(f"wrote {path}")
+    if not Path("/usr/bin/footprint").exists():  # macOS only; a gguf- model's memory is the server's
+        return
     out = subprocess.run(["/usr/bin/footprint", "-p", str(os.getpid())], capture_output=True, text=True).stdout
     m = re.search(r"Footprint: ([\d.]+) (KB|MB|GB)", out)
     if m:  # what Activity Monitor calls Memory, the model's GPU buffers included
@@ -527,11 +641,15 @@ def cmd_va_csv(a) -> None:
     missing = [r["id"] for r in rows if r["id"] not in got]
     if missing:
         sys.exit(f"{len(missing)} clips not run yet")
+    name = a.run + ("+model" if a.model_text else "")
     for r in rows:
-        r["v2t_clean"] = got[r["id"]]["clean"]
-        r["cleanup_model"] = a.run
-        r["cleanup_s"] = got[r["id"]]["seconds"]
-    out = VA / f"data-{a.run}.csv"
+        # --model-text: the small model's own text, before v2t's guard; a draft with a chunk that hit
+        # its token limit keeps the guarded text, which has that chunk as spoken
+        rec = got[r["id"]]
+        r["v2t_clean"] = rec["model"] if a.model_text and not rec.get("stats", {}).get("limited") else rec["clean"]
+        r["cleanup_model"] = name
+        r["cleanup_s"] = rec["seconds"]
+    out = VA / f"data-{name}.csv"
     with open(out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
@@ -609,6 +727,46 @@ def cmd_apple_import(a) -> None:
         print(f"wrote {path}")
 
 
+def cmd_serve(a) -> None:
+    """Run `--servers` llama-servers for a gguf- model on consecutive ports (downloading its GGUF
+    once), for `run` and cleanup_optimize.py with the V2T_LLAMA_URL this prints. One slot each:
+    see clean_many for why."""
+    import shutil
+    import urllib.request
+
+    if a.model not in GGUF:
+        sys.exit(f"choose one of: {', '.join(GGUF)}")
+    folder = Path(os.environ.get("V2T_GGUF_DIR", ROOT / "gguf")).expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    repo, file = GGUF[a.model].rsplit("/", 1)
+    path = folder / file
+    if not path.exists():
+        print(f"downloading {repo}/{file}", flush=True)
+        part = path.with_suffix(".part")
+        urllib.request.urlretrieve(f"https://huggingface.co/{repo}/resolve/main/{file}", part)
+        part.rename(path)
+    server = os.environ.get("LLAMA_SERVER") or shutil.which("llama-server")
+    if not server:
+        sys.exit("no llama-server: build llama.cpp and set LLAMA_SERVER to its path")
+    # each slot holds one chunk's prompt (about 1,300 tokens with the shipped examples, a long
+    # harness up to about 3,000) plus its reply
+    import signal
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so `finally` stops the servers
+    procs = []
+    for port in range(a.port, a.port + a.servers):
+        args = [server, "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-np", str(a.parallel),
+                "-c", str(a.parallel * a.slot_ctx), "-t", str(a.threads), "--no-ui"]
+        procs.append(subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    print("V2T_LLAMA_URL=" + ",".join(f"http://127.0.0.1:{p}" for p in range(a.port, a.port + a.servers)), flush=True)
+    try:
+        for p in procs:
+            p.wait()
+    finally:
+        for p in procs:
+            p.terminate()
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -629,6 +787,7 @@ def main() -> None:
     c.set_defaults(fn=cmd_score)
     v = sub.add_parser("va-csv")
     v.add_argument("--run", required=True)
+    v.add_argument("--model-text", action="store_true", help="the model's text before the guard")
     v.set_defaults(fn=cmd_va_csv)
     g = sub.add_parser("reguard")
     g.add_argument("--set", default="dev", choices=["train", "dev", "va"])
@@ -642,6 +801,14 @@ def main() -> None:
     i.add_argument("--output", required=True)
     i.add_argument("--set", default="dev", choices=["train", "dev", "va"])
     i.set_defaults(fn=cmd_apple_import)
+    sv = sub.add_parser("serve")
+    sv.add_argument("--model", required=True, help=", ".join(GGUF))
+    sv.add_argument("--port", type=int, default=8080)
+    sv.add_argument("--servers", type=int, default=1)
+    sv.add_argument("--parallel", type=int, default=1, help="slots per server; match V2T_LLAMA_PARALLEL")
+    sv.add_argument("--threads", type=int, default=6, help="per server")
+    sv.add_argument("--slot-ctx", type=int, default=4096)
+    sv.set_defaults(fn=cmd_serve)
     a = p.parse_args()
     a.fn(a)
 
