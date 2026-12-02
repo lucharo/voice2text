@@ -187,6 +187,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     let deadline = Date().addingTimeInterval(5)
     while !(await speech.decodeIsHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
     d.cancel()
+    try await Task.sleep(for: .milliseconds(50))  // the abandon reaches the transcriber's actor, as in DictationEndTests
     await speech.releaseDecode()
     try await Task.sleep(for: .milliseconds(400))
 
