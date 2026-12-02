@@ -516,14 +516,31 @@ _Created: 2026-10-19 · Unresolved until #52 has iPhone timings._
 
 ## Is the iPhone keyboard slow to type on?
 
-**Short answer:** no. A tap's own handling (engine, suggestion bar, bold slot) is 4.8 ms median and 10.0 ms p95 on an
-iPhone 16 Pro, and 4.2 ms of that median is the suggestion bar's search. The character goes to the app in the engine step, before
-that search. The debug log's `frame` lines estimate lift to the next frame at 51 ms median: 17.6 ms (p95 26.3)
-from the touch's timestamp to the key's handling, then a steady 33.5 ms from handling to the target timestamp of the
-next CADisplayLink callback. That is an estimate: the probe sees display-link callbacks, not when the frame reaches the
-screen. 62 of 319 bar updates took longer than one 120 Hz frame. Moving the search off the main thread was not measured,
-and counting slow searches does not say which frames it would bring forward. Decision: the search stays on the main
-thread until #237 explains the 33.5 ms.
+**Short answer:** no. A tap's own handling (engine, suggestion bar, bold slot) is about 5 ms median and 10 ms p95 on an
+iPhone 16 Pro, most of it the suggestion bar's search, and the character goes to the app before that search. The
+debug log estimates lift to the keyboard's next frame at about 34 ms median since #251 (the host app's own drawing
+of the letter is not measured): about 17 ms from the touch's timestamp to the
+key's handling, then 17.1 ms from handling to the frame. Before #251 the second part was a steady 33.5 ms: the keyboard
+extension drew at 60 Hz, its change was committed to Core Animation within a few ms and then rendered on the next vsync
+and shown on the one after, two 16.7 ms frames. A keyboard extension, like an app, stays at 60 Hz on a ProMotion iPhone
+without `CADisableMinimumFrameDurationOnPhone`, and even with it Core Animation keeps a still UI at 60 Hz, since a typed
+letter is not an animation; a paused display link asking for 120 Hz from each touch until 0.5 s after the last one
+holds the faster rate. The probe estimates from display-link callbacks; the host app draws the typed text in its own
+process, maybe a frame later. Ruled out for the 33.5 ms: main-thread work after the insert, a proxy round trip and
+implicit animations (the commit came early and nothing filled the gap). The bar's search stays on the main thread
+(decision qmx4mdui2a951): it holds up the keyboard's own redraw only, and rarely past a frame.
+
+### Sources
+
+- `ios/tools/kb_log_report.py` ("Edit to frame" and the frame period) and the debug log's `frame` lines (commit,
+  tick, vsync, period), from #251.
+- Simulator, 359 keys: commit 2.8 ms, next vsync 15.9 ms, frame 32.5 ms, period 16.67 ms on every key; the keyboard's
+  `appear` line read maxFPS 60 and over60 false.
+- Phone runs of 2 Dec 2026, iPhone 16 Pro, iOS 27.2.1, Release, about 370 keys each, in the order after, before,
+  after: 17.1, 33.4 and 17.1 ms median from handling to frame, periods 8.3, 16.7 and 8.3 ms. 1 Dec, before: 33.5 ms.
+- Apple, "Optimizing iPhone and iPad apps to support ProMotion displays".
+
+_Created: 2026-12-01 · Updated: 2026-12-02 · Verified: 2026-12-02 on iPhone L · Scope/version: main after #251._
 
 ## Does a scripted typing run on the iPhone tell us anything?
 
