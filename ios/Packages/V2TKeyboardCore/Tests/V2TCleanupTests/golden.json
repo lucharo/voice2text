@@ -3779,6 +3779,150 @@
    }
   },
   {
+   "raw": "the balance is forty dollars today",
+   "clean": "The balance is -US$40 today.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "The balance is forty dollars today.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the balance is forty dollars today",
+   "clean": "The balance is -US$40 today.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The balance is forty dollars today.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the balance is minus forty dollars today",
+   "clean": "The balance is -US$40 today.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "The balance is -US$40 today.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the balance is minus forty dollars today",
+   "clean": "The balance is -US$40 today.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The balance is -US$40 today.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1+$50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1+$50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1+50\u00a2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$1+50\u00a2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1+50\u00a2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$1+50\u00a2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt four",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Ask Gpt four.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt four",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Ask Gpt four.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten to twenty",
+   "clean": "10-20.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "ten to twenty.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten to twenty",
+   "clean": "10-20.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "ten to twenty.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],

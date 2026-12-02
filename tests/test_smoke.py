@@ -5250,6 +5250,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("set a twenty second timeout", "Set a 22s timeout.", "Set a twenty second timeout."),
             ("fifty three cents", "$0.53\u00a2.", "fifty three cents."),
             ("fifty three cents", "US$53.", "Fifty three cents."),
+            ("the balance is forty dollars today", "The balance is -US$40 today.", "The balance is forty dollars today."),
+            ("one dollar and fifty cents", "$1+$50.", "one dollar and fifty cents."),
             ("the twenty second of may", "The 20 of May.", "The twenty second of May."),
             ("one dollar and fifty cents", "1.50\u00a2.", "one dollar and fifty cents."),
             ("one point five litres", "1:5 litres.", "one point five litres."),

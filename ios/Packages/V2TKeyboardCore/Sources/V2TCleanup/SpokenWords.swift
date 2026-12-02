@@ -342,7 +342,6 @@ let amountWords: Set<PyStr> = Set(onesValue.keys).union(tensValue.keys).union(sc
   .union(words("hundred half quarter point and a"))
 /// The major units of money, which may join a whole amount and its cents (backends.MONEY_WORDS).
 let moneyWords = words("dollar dollars pound pounds euro euros")
-private let numberPrefix: Set<Unicode.Scalar> = ["-", "\u{2212}", "$", "\u{00a3}", "\u{20ac}", "#", "("]
 private let scaleSuffixes: [(suffix: PyStr, power: Int)] = [("k".py, 3), ("m".py, 6), ("b".py, 9), ("bn".py, 9)]
 
 /// A number written in digits (backends.WrittenNumber): its digits with any ".", "," or ":", whether it is
@@ -371,10 +370,10 @@ func shifted(_ number: PyStr, _ places: Int) -> PyStr {
 
 private func isASCIILetter(_ c: Unicode.Scalar) -> Bool { (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") }
 
-/// The numbers written in digits in `token`, in order, or nil when it holds another kind of digit
-/// (backends._written_numbers).
+/// The numbers written in digits in `token`, in order, each with the signs between the number before and it and
+/// those after it up to the next, or nil when it holds another kind of digit (backends._written_numbers).
 func writtenNumbers(_ token: PyStr) -> [WrittenNumber]? {
-  var out: [WrittenNumber] = []
+  var spans: [(start: Int, end: Int)] = []
   var i = 0
   let n = token.count
   while i < n {
@@ -385,33 +384,29 @@ func writtenNumbers(_ token: PyStr) -> [WrittenNumber]? {
       while i < n && (isASCIIDigit(token[i]) || (",.:".unicodeScalars.contains(token[i]) && i + 1 < n && isASCIIDigit(token[i + 1]))) {
         i += 1
       }
-      let prefix = token[..<start]
-      let lead = out.isEmpty && prefix.allSatisfy(numberPrefix.contains)  // symbols only before the first number
-      var scale = 0
-      for (suffix, power) in scaleSuffixes {
-        let end = i + suffix.count
-        if end <= n && Py.lower(Array(token[i..<end])) == suffix && !(end < n && isASCIILetter(token[end])) {
-          scale = power
-        }
-      }
-      let at = i
-      func suffix(_ words: [PyStr]) -> Bool {
-        words.contains { w in
-          at + w.count <= n && Py.lower(Array(token[at..<(at + w.count)])) == w
-            && !(at + w.count < n && isASCIILetter(token[at + w.count]))
-        }
-      }
-      out.append(WrittenNumber(
-        text: Array(token[start..<i]), negative: lead && prefix.contains { $0 == "-" || $0 == "\u{2212}" }, scale: scale,
-        money: out.isEmpty && prefix.contains { $0 == "$" || $0 == "\u{00a3}" || $0 == "\u{20ac}" },
-        cent: token[i...].contains("\u{00a2}"), ordinal: suffix(ordinalSuffixes), seconds: suffix(secondSuffixes)))
+      spans.append((start, i))
     } else if Py.isDigit(c) {
       return nil
     } else {
       i += 1
     }
   }
-  return out
+  return spans.enumerated().map { k, span in
+    let prefix = Array(token[(k > 0 ? spans[k - 1].end : 0)..<span.start])
+    let after = Array(token[span.end..<(k + 1 < spans.count ? spans[k + 1].start : n)])
+    let letter = prefix.firstIndex(where: isASCIILetter) ?? prefix.count
+    func suffix(_ words: [PyStr]) -> Bool {
+      words.contains { w in
+        w.count <= after.count && Py.lower(Array(after[..<w.count])) == w && !(w.count < after.count && isASCIILetter(after[w.count]))
+      }
+    }
+    let scale = scaleSuffixes.first { suffix([$0.suffix]) }?.power ?? 0
+    return WrittenNumber(
+      text: Array(token[span.start..<span.end]),
+      negative: k == 0 && prefix[..<letter].contains { $0 == "-" || $0 == "\u{2212}" }, scale: scale,
+      money: prefix.contains { $0 == "$" || $0 == "\u{00a3}" || $0 == "\u{20ac}" }, cent: after.contains("\u{00a2}"),
+      ordinal: suffix(ordinalSuffixes), seconds: suffix(secondSuffixes))
+  }
 }
 
 /// Whether `text` is digits grouped in thousands by commas, with any decimals ("2,500", "1,000.5").

@@ -192,6 +192,13 @@ KEEP = [
     ("fifty three thousand dollars", "$53K.", []),
     ("the twenty second of may", "The 20 of May.", []),
     ("a twenty second timeout", "A 20-second timeout.", []),
+    # the eighth review of #258: a minus before a currency code, signs that belong to the second number
+    ("the balance is forty dollars today", "The balance is -US$40 today.", []),
+    ("the balance is minus forty dollars today", "The balance is -US$40 today.", []),
+    ("one dollar and fifty cents", "$1+$50.", []),
+    ("one dollar and fifty cents", "$1+50\u00a2.", []),
+    ("ask gpt four", "Ask GPT-4.", []),
+    ("ten to twenty", "10-20.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),

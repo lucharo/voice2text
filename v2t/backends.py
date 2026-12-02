@@ -1206,8 +1206,6 @@ _SECOND_SUFFIXES = ("s", "sec", "secs", "second", "seconds", "-second", "-second
 AMOUNT_WORDS = frozenset(_ONES) | frozenset(_TENS) | frozenset(_SCALES) | frozenset(_ORDINALS) | frozenset(
     "hundred half quarter point and a".split()
 )
-# symbols a written number may start with ("-$40", "#359"); a minus among them makes it negative
-_NUMBER_PREFIX = frozenset("-\u2212$\u00a3\u20ac#(")
 _SCALE_SUFFIX = {"k": 3, "m": 6, "b": 9, "bn": 9}  # "2K", "$1.5M", "3bn"
 # the major units of money, which may join a whole amount and its cents ("one dollar and fifty cents" -> "$1.50")
 MONEY_WORDS = frozenset("dollar dollars pound pounds euro euros".split())
@@ -1257,11 +1255,12 @@ class WrittenNumber(NamedTuple):
 
 
 def _written_numbers(token: str) -> list[WrittenNumber] | None:
-    """The numbers written in digits in `token`, in order: "$25" -> 25 in money, "3:30pm" -> 3:30, "-40"
-    -> minus 40, "GPT-4" -> 4 (a dash after a letter is no minus), "$1.5M" -> 1.5 times a million, "10-20"
-    -> 10 and 20. None when it holds another kind of digit ("x\u00b2", "\u0663"), which no number word
-    is written as."""
-    out, i, n = [], 0, len(token)
+    """The numbers written in digits in `token`, in order, each with the signs around it: those between the
+    number before and it ("$25" -> 25 in money, "$1+$50" -> two amounts in money), and those after it up to
+    the next ("3:30pm" -> 3:30, "53\u00a2" -> 53 cents, "$1.5M" -> 1.5 times a million). Only the first
+    may be negative, by a minus before any letter ("-40", "-US$40"; "GPT-4" -> 4, "10-20" -> 10 and 20).
+    None when it holds another kind of digit ("x\u00b2", "\u0663"), which no number word is written as."""
+    spans, i, n = [], 0, len(token)
     while i < n:
         ch = token[i]
         if _ascii_digits(ch) or (ch == "." and i + 1 < n and _ascii_digits(token[i + 1])
@@ -1270,25 +1269,26 @@ def _written_numbers(token: str) -> list[WrittenNumber] | None:
             while i < n and (_ascii_digits(token[i]) or (
                     token[i] in ".,:" and i + 1 < n and _ascii_digits(token[i + 1]))):
                 i += 1
-            prefix = token[:start]
-            lead = not out and all(c in _NUMBER_PREFIX for c in prefix)  # symbols only before the first number
-            scale = 0
-            for suffix, power in _SCALE_SUFFIX.items():
-                end = i + len(suffix)
-                if token[i:end].lower() == suffix and not (end < n and _ascii_letter(token[end])):
-                    scale = power
-            def suffix(words: tuple[str, ...]) -> bool:
-                return any(token[i:i + len(w)].lower() == w and not (i + len(w) < n and _ascii_letter(token[i + len(w)]))
-                           for w in words)
-
-            out.append(WrittenNumber(
-                token[start:i], lead and any(c in "-\u2212" for c in prefix), scale,
-                not out and any(c in "$\u00a3\u20ac" for c in prefix),  # "$53", "US$53"
-                "\u00a2" in token[i:], suffix(_ORDINAL_SUFFIXES), suffix(_SECOND_SUFFIXES)))
+            spans.append((start, i))
         elif ch.isdigit():
             return None
         else:
             i += 1
+    out = []
+    for k, (start, end) in enumerate(spans):
+        prefix = token[spans[k - 1][1] if k else 0 : start]
+        after = token[end : spans[k + 1][0] if k + 1 < len(spans) else n]
+        letter = next((j for j, c in enumerate(prefix) if _ascii_letter(c)), len(prefix))
+
+        def suffix(words) -> bool:
+            return any(after[: len(w)].lower() == w and not (len(w) < len(after) and _ascii_letter(after[len(w)]))
+                       for w in words)
+
+        scale = next((power for word, power in _SCALE_SUFFIX.items() if suffix((word,))), 0)
+        out.append(WrittenNumber(
+            token[start:end], k == 0 and any(c in "-\u2212" for c in prefix[:letter]), scale,
+            any(c in "$\u00a3\u20ac" for c in prefix), "\u00a2" in after,
+            suffix(_ORDINAL_SUFFIXES), suffix(_SECOND_SUFFIXES)))
     return out
 
 
