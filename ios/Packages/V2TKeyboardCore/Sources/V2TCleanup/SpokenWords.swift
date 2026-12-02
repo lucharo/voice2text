@@ -334,7 +334,8 @@ func canonicalNumber(_ number: PyStr) -> PyStr {
 let ordinals: [PyStr: PyStr] = Dictionary(uniqueKeysWithValues: zip(
   "first second third fourth fifth sixth seventh eighth ninth tenth".split(separator: " ").map { String($0).py },
   "one two three four five six seven eight nine ten".split(separator: " ").map { String($0).py }))
-private let ordinalSuffixes: Set<PyStr> = ["st".py, "nd".py, "rd".py, "th".py]
+private let ordinalSuffixes: [PyStr] = ["st".py, "nd".py, "rd".py, "th".py]
+private let secondSuffixes: [PyStr] = ["s", "sec", "secs", "second", "seconds", "-second", "-seconds"].map(\.py)
 /// The number words that say an amount, or join one: a number written in digits for them must say the same
 /// amount (#258; backends.AMOUNT_WORDS).
 let amountWords: Set<PyStr> = Set(onesValue.keys).union(tensValue.keys).union(scalesValue.keys).union(ordinals.keys)
@@ -346,7 +347,7 @@ private let scaleSuffixes: [(suffix: PyStr, power: Int)] = [("k".py, 3), ("m".py
 
 /// A number written in digits (backends.WrittenNumber): its digits with any ".", "," or ":", whether it is
 /// negative, the power of ten a scale letter after it stands for, whether a currency symbol comes before it and
-/// whether a cent sign follows it and whether an ordinal suffix does.
+/// whether a cent sign follows it, whether an ordinal suffix does and whether a unit of seconds does.
 struct WrittenNumber: Equatable {
   var text: PyStr
   var negative: Bool
@@ -354,6 +355,7 @@ struct WrittenNumber: Equatable {
   var money: Bool
   var cent: Bool
   var ordinal: Bool
+  var seconds: Bool
 }
 
 /// `number` (digits with at most one point) times ten to `places` (backends._shift).
@@ -392,12 +394,17 @@ func writtenNumbers(_ token: PyStr) -> [WrittenNumber]? {
           scale = power
         }
       }
+      let at = i
+      func suffix(_ words: [PyStr]) -> Bool {
+        words.contains { w in
+          at + w.count <= n && Py.lower(Array(token[at..<(at + w.count)])) == w
+            && !(at + w.count < n && isASCIILetter(token[at + w.count]))
+        }
+      }
       out.append(WrittenNumber(
         text: Array(token[start..<i]), negative: lead && prefix.contains { $0 == "-" || $0 == "\u{2212}" }, scale: scale,
-        money: lead && prefix.contains { $0 == "$" || $0 == "\u{00a3}" || $0 == "\u{20ac}" },
-        cent: i < n && token[i] == "\u{00a2}",
-        ordinal: i + 2 <= n && ordinalSuffixes.contains(Py.lower(Array(token[i..<(i + 2)])))
-          && !(i + 2 < n && isASCIILetter(token[i + 2]))))
+        money: out.isEmpty && prefix.contains { $0 == "$" || $0 == "\u{00a3}" || $0 == "\u{20ac}" },
+        cent: token[i...].contains("\u{00a2}"), ordinal: suffix(ordinalSuffixes), seconds: suffix(secondSuffixes)))
     } else if Py.isDigit(c) {
       return nil
     } else {
@@ -504,7 +511,7 @@ final class AmountReader {
     second: SecondWord = .none
   ) -> Bool {
     if written.negative != minus || (written.cent && (written.money || cents != .dropped)) { return false }
-    if second != .none && written.ordinal != (second == .ordinal) { return false }
+    if (second == .ordinal && !written.ordinal) || (second == .unit && !written.seconds) { return false }
     let text = ungrouped(written.text)
     let separators: Set<Unicode.Scalar> = [".", ",", ":"]
     let plain = !text.contains(",") && !text.contains(":") && text.filter({ $0 == "." }).count <= 1

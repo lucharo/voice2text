@@ -1199,6 +1199,7 @@ def _canonical(number: str) -> str:
 _ORDINALS = dict(zip("first second third fourth fifth sixth seventh eighth ninth tenth".split(),
                      "one two three four five six seven eight nine ten".split()))
 _ORDINAL_SUFFIXES = ("st", "nd", "rd", "th")
+_SECOND_SUFFIXES = ("s", "sec", "secs", "second", "seconds", "-second", "-seconds")  # "20s", "20-second"
 # The number words that say an amount, or join one ("and", "a", "point"): a number written in digits for
 # them must say the same amount (#258). The other number words ("percent", "dollars", "o'clock", "minus")
 # may go when a number is written beside them.
@@ -1243,7 +1244,8 @@ def _ascii_letter(ch: str) -> bool:
 class WrittenNumber(NamedTuple):
     """A number written in digits: its digits with any ".", "," or ":", whether it is negative, the power
     of ten a scale letter after it stands for ("2M"), whether a currency symbol comes before it ("$53")
-    whether a cent sign follows it ("53\u00a2") and whether an ordinal suffix does ("22nd")."""
+    whether a cent sign follows it ("53\u00a2", "53K\u00a2"), whether an ordinal suffix does ("22nd") and
+    whether a unit of seconds does ("20s", "20-second")."""
 
     text: str
     negative: bool
@@ -1251,6 +1253,7 @@ class WrittenNumber(NamedTuple):
     money: bool
     cent: bool
     ordinal: bool
+    seconds: bool
 
 
 def _written_numbers(token: str) -> list[WrittenNumber] | None:
@@ -1274,10 +1277,14 @@ def _written_numbers(token: str) -> list[WrittenNumber] | None:
                 end = i + len(suffix)
                 if token[i:end].lower() == suffix and not (end < n and _ascii_letter(token[end])):
                     scale = power
-            out.append(WrittenNumber(token[start:i], lead and any(c in "-\u2212" for c in prefix), scale,
-                                     lead and any(c in "$\u00a3\u20ac" for c in prefix), token[i:i + 1] == "\u00a2",
-                                     token[i:i + 2].lower() in _ORDINAL_SUFFIXES
-                                     and not (i + 2 < n and _ascii_letter(token[i + 2]))))
+            def suffix(words: tuple[str, ...]) -> bool:
+                return any(token[i:i + len(w)].lower() == w and not (i + len(w) < n and _ascii_letter(token[i + len(w)]))
+                           for w in words)
+
+            out.append(WrittenNumber(
+                token[start:i], lead and any(c in "-\u2212" for c in prefix), scale,
+                not out and any(c in "$\u00a3\u20ac" for c in prefix),  # "$53", "US$53"
+                "\u00a2" in token[i:], suffix(_ORDINAL_SUFFIXES), suffix(_SECOND_SUFFIXES)))
         elif ch.isdigit():
             return None
         else:
@@ -1354,9 +1361,12 @@ def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: s
     only stands for cents said and left out ("53\u00a2", never for "fifty three dollars"). With `clock`
     ("o'clock", "pm") a time may be on the hour ("three o'clock" -> 3:00). With `second` the words ended
     on "second", read as "two" ("ordinal": "twenty second" -> "22nd") or left out as the unit of time
-    ("unit": "twenty second" -> "20s"), which the written number's ordinal suffix decides."""
-    text, negative, scale, money, cent, ordinal = written
-    if negative != minus or (cent and (money or cents != "dropped")) or (second and ordinal != (second == "ordinal")):
+    ("unit": "twenty second" -> "20s"), as the written number's suffix shows; with neither suffix it is
+    neither ("The 20 of May" is no reading of "the twenty second of May")."""
+    text, negative, scale, money, cent, ordinal, seconds = written
+    if negative != minus or (cent and (money or cents != "dropped")):
+        return False
+    if (second == "ordinal" and not ordinal) or (second == "unit" and not seconds):
         return False
     text = _ungrouped(text)
     plain = not any(c in text for c in ",:") and text.count(".") <= 1

@@ -3659,6 +3659,126 @@
    }
   },
   {
+   "raw": "fifty three cents",
+   "clean": "US$53.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "US$53.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three thousand dollars",
+   "clean": "53K\u00a2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three thousand dollars.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three thousand dollars",
+   "clean": "53K\u00a2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three thousand dollars.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three thousand dollars",
+   "clean": "$53K.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$53K.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three thousand dollars",
+   "clean": "$53K.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$53K.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the twenty second of may",
+   "clean": "The 20 of May.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "The twenty second of May.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the twenty second of may",
+   "clean": "The 20 of May.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The twenty second of May.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a twenty second timeout",
+   "clean": "A 20-second timeout.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "A 20-second timeout.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a twenty second timeout",
+   "clean": "A 20-second timeout.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "A 20-second timeout.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],

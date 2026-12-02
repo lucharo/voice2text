@@ -185,6 +185,13 @@ KEEP = [
     ("set a twenty second timeout", "Set a 22s timeout.", []),
     ("one dollar and fifty cents", "$1.50\u00a2.", []),
     ("fifty three cents", "$0.53\u00a2.", []),
+    # the seventh review of #258: a currency code before the symbol, a cent sign after a scale, a date's day
+    # written without its suffix
+    ("fifty three cents", "US$53.", []),
+    ("fifty three thousand dollars", "53K\u00a2.", []),
+    ("fifty three thousand dollars", "$53K.", []),
+    ("the twenty second of may", "The 20 of May.", []),
+    ("a twenty second timeout", "A 20-second timeout.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),
