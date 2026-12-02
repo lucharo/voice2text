@@ -8,7 +8,9 @@ actor WordsSpeech: SpeechModel {
   let words: String
   private let loadFails: Bool
   private var holdLoad: Bool
+  private var holdDecode = false
   private var gate: CheckedContinuation<Void, Never>?
+  private var decodeGate: CheckedContinuation<Void, Never>?
   private(set) var loads = 0
   private(set) var decodes = 0
 
@@ -28,8 +30,13 @@ actor WordsSpeech: SpeechModel {
 
   func transcribe(_ samples: [Float], language: String) async throws -> String {
     decodes += 1
+    if holdDecode { holdDecode = false; await withCheckedContinuation { decodeGate = $0 } }
     return words
   }
+
+  func holdTheNextDecode() { holdDecode = true }
+  var decodeIsHeld: Bool { decodeGate != nil }
+  func releaseDecode() { decodeGate?.resume(); decodeGate = nil }
 
   var loadIsHeld: Bool { gate != nil }
   func releaseLoad() { holdLoad = false; gate?.resume(); gate = nil }
@@ -167,6 +174,39 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(box.texts == [])
     #expect(await speech.decodes == 0)
     d.cancel()
+  }
+
+  /// Cancel while a long recording's first piece is in the model: its other pieces are never decoded.
+  @Test func cancelWhileALongRecordingDecodesStopsItsOtherPieces() async throws {
+    let speech = WordsSpeech("hello")
+    let (d, box) = try dictation(speech, mic: KeyboardMic(seconds: 40))  // three pieces, all decoded after Done
+    await speech.holdTheNextDecode()
+
+    d.start()
+    d.stop()
+    let deadline = Date().addingTimeInterval(5)
+    while !(await speech.decodeIsHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    d.cancel()
+    await speech.releaseDecode()
+    try await Task.sleep(for: .milliseconds(400))
+
+    #expect(await speech.decodes == 1)
+    #expect(box.texts == [])
+  }
+
+  /// A model that failed to load in this keyboard: the next mic tap records nothing (the app takes it instead).
+  @Test func afterAFailedLoadNothingMoreIsRecorded() async throws {
+    let mic = KeyboardMic(seconds: 1)
+    let (d, _) = try dictation(WordsSpeech("hello", loadFails: true), mic: mic)
+    d.start()
+    d.stop()
+    try await waitUntilIdle(d)
+
+    d.start()
+
+    #expect(d.canRecord == false)
+    #expect(d.state == .idle)
+    #expect(mic.begins == 1)
   }
 
   @Test func aStrayTapTypesNothing() async throws {

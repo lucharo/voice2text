@@ -80,7 +80,7 @@ import UIKit
       DictationChannel.post(DictationChannel.stop)
     case .needsApp:
       newRequest()
-      if let local { local.start() } else { openApp() }
+      if let local, local.canRecord { local.start() } else { openApp() }
     case .transcribing, .cleaningUp, .unavailable:
       break
     }

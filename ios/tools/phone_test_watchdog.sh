@@ -13,12 +13,18 @@ pid=$!
 started=$SECONDS locked_since=
 while kill -0 "$pid" 2> /dev/null; do
   sleep 15
-  if grep -q "Unlock .* to Continue" "$log" && ! grep -q "Test Case .* started" "$log"; then
+  # locked when the newest unlock request comes after the newest sign of progress (a test or a step starting): a
+  # phone that locks between a test's launches is caught too
+  lock=$(grep -n "Unlock .* to Continue" "$log" | tail -1 | cut -d: -f1)
+  progress=$(grep -nE "Test Case .* started|^ +t = " "$log" | tail -1 | cut -d: -f1)
+  if [ -n "$lock" ] && [ "$lock" -gt "${progress:-0}" ]; then
     locked_since=${locked_since:-$SECONDS}
     if [ $((SECONDS - locked_since)) -ge 60 ]; then
       echo "the phone is locked: ending the run (unlock it, set Auto-Lock to Never, and run again)" >&2
       kill "$pid"; wait "$pid" 2> /dev/null; exit 124
     fi
+  else
+    locked_since=
   fi
   if [ $((SECONDS - started)) -ge "$limit" ]; then
     echo "the run took over $limit s: ending it" >&2

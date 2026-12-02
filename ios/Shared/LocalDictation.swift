@@ -109,6 +109,9 @@ import V2TSpeech
   private var liveCleanup: LiveCleanup?
   private var meter: Timer?
   private var finishing: Task<Void, Never>?
+  /// The stopped dictation's transcriber and cleanup, so Cancel stops their queued work too (cancelling the task
+  /// alone leaves pieces decoding).
+  private var finishingParts: (live: LiveTranscription?, cleanup: LiveCleanup?)?
   /// Counts dictations: a transcription that ends after Cancel or a newer start types nothing.
   private var generation = 0
   private var currentLanguage = ""
@@ -144,11 +147,15 @@ import V2TSpeech
 
   var isActive: Bool { state != .idle }
 
+  /// False once the model failed to load in this keyboard: a recording could never be transcribed, so the mic key
+  /// opens the app (which offers Try again) instead.
+  var canRecord: Bool { !speech.failed }
+
   /// The microphone recording now, for the recording panel.
   var microphone: Microphone? { state == .listening ? source.microphone : nil }
 
   func start() {
-    guard state == .idle else { return }
+    guard state == .idle, canRecord else { return }
     generation += 1
     currentLanguage = language()
     startedAt = .now
@@ -192,6 +199,7 @@ import V2TSpeech
     let id = generation, live = live, liveCleanup = liveCleanup, language = currentLanguage
     self.live = nil
     self.liveCleanup = nil
+    finishingParts = (live, liveCleanup)
     finishing = Task {
       try? await Task.sleep(for: Self.tail)
       // cancelled during the tail (and maybe a new dictation begun): the microphone is the new one's now
@@ -201,7 +209,7 @@ import V2TSpeech
       let samples = source.end()
       sourceOpen = false
       await finish(samples, id: id, live: live, liveCleanup: liveCleanup, language: language, stoppedAt: stoppedAt)
-      if id == generation { finishing = nil; state = .idle }
+      if id == generation { finishing = nil; finishingParts = nil; state = .idle }
     }
   }
 
@@ -217,6 +225,9 @@ import V2TSpeech
     liveCleanup = nil
     finishing?.cancel()
     finishing = nil
+    finishingParts?.live?.abandon()
+    finishingParts?.cleanup?.abandon()
+    finishingParts = nil
     state = .idle
   }
 
