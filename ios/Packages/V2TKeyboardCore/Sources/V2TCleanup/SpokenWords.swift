@@ -289,8 +289,12 @@ func spokenAmount(_ words: [PyStr]) -> PyStr? {
       if zero || (group == 0 && frac == 0) || (lastScale.map { scale >= $0 } ?? false) { return nil }
       total += (group * 1000 + frac) * scale / 1000
       (group, frac, hundred, kind, lastScale) = (0, 0, false, nil, scale)
-    } else if w == half || w == quarter {  // after a number only as "and a half": "one half" is 0.5
-      if frac > 0 || zero || ((total > 0 || group > 0) && !words[max(0, i - 2)..<i].contains("and".py)) { return nil }
+    } else if w == half || w == quarter {  // after a number only as "<n> and a half", with no scale before
+      if frac > 0 || zero
+        || ((total > 0 || group > 0) && (total > 0 || Array(words[max(0, i - 2)..<i]) != ["and".py, "a".py]))
+      {
+        return nil
+      }
       frac = w == half ? 500 : 250
     } else if w == "point".py {
       let places = Array(words[(i + 1)...])

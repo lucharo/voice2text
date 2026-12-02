@@ -1165,8 +1165,8 @@ def _spoken_amount(words: list[str]) -> str | None:
                 return None
             total += (group * 1000 + frac) * scale // 1000
             group, frac, hundred, kind, last_scale = 0, 0, False, None, scale
-        elif w in ("half", "quarter"):  # after a number only as "and a half": "one half" is 0.5
-            if frac or zero or ((total or group) and "and" not in words[max(0, i - 2) : i]):
+        elif w in ("half", "quarter"):  # after a number only as "<n> and a half", with no scale before
+            if frac or zero or ((total or group) and (total or words[max(0, i - 2) : i] != ["and", "a"])):
                 return None
             frac = 500 if w == "half" else 250
         elif w == "point":

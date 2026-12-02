@@ -5318,6 +5318,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("one fifty bucks", "$51.", "one fifty bucks."),
             ("nineteen hundred bucks", "$1900.", "$1900."),
             ("allocate one half gig", "Allocate 1.5 GB.", "Allocate one half gig."),
+            ("a million and a half bucks", "$1,000,000.50.", "a million and a half bucks."),
             ("mail jo at brightline uh dot co", "Mail jo@brightline .co.", "Mail jo at brightline uh dot .co."),
             ("half a million bucks", "$1,000,000.50.", "half a million bucks."),
             ("mail jo at brightline dot co", "Mail jo @brightline.co.", "Mail jo at brightline dot co."),

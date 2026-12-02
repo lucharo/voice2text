@@ -296,6 +296,10 @@ DISFLUENT = [
     ("one and a half gigs", "1.5 GB."),
     ("mail jo at brightline uh dot co", "Mail jo@brightline .co."),
     ("mail jo at brightline uh dot co", "Mail jo@brightline.co."),
+    # the eighth review of #257: a fraction after a scale or a numerator
+    ("a million and a half bucks", "$1,000,000.50."),
+    ("one hundred and one half gigs", "101.5 GB."),
+    ("one hundred and a half gigs", "100.5 GB."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),

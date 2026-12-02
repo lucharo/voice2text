@@ -5943,6 +5943,42 @@
    }
   },
   {
+   "raw": "a million and a half bucks",
+   "clean": "$1,000,000.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "a million and a half bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 6,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one hundred and one half gigs",
+   "clean": "101.5 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one hundred and one half gigs.",
+   "counts": {
+    "restored": 0,
+    "reverted": 6,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one hundred and a half gigs",
+   "clean": "100.5 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "100.5 GB.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],
