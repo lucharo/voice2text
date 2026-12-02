@@ -135,9 +135,10 @@ let strongCues: Set<[PyStr]> = Set(
 let pronouns = words("i we you they he she it")
 let restartWords = 6
 let restartOpeningWords = 4
-/// A restart that is not said again whole must break off on a word that cannot end a clause, or be a question
-/// opener and its subject ("can you | could you"), so "I did it, | I regret it" is a clause, not a false start.
-let brokenOff = words("to the a an of for with at in on and but or if my your our their gonna wanna")
+/// A restart that is not said again whole must break off, with no pause, on a word that cannot end a clause, or
+/// be a question opener and its subject ("can you | could you"), so "I did it, | I regret it" is a clause, not a
+/// false start. Prepositions that often end one ("I came in | I went out") are not listed.
+let brokenOff = words("to the a an of and but or if my your our their gonna wanna")
 let questionOpeners = words("can could would will do does did should shall may might are is was were have has")
 /// Filler phrases that are fillers only at a pause, with punctuation before or after them.
 let pausedFillers: Set<[PyStr]> = [["i".py, "mean".py]]
@@ -155,13 +156,37 @@ let symbolFor: [PyStr: Unicode.Scalar] = [
 ]
 let spokenSymbols = Set(symbolFor.keys)
 private let symbolChars = Set(symbolFor.values)
-/// A slang unit, and what its amount must show when the unit goes ("forty bucks" -> "$40").
-let unitShown: [PyStr: [PyStr]] = [
-  "bucks".py: ["$".py], "buck".py: ["$".py], "quid".py: ["£".py], "grand".py: ["000".py, "k".py],
-  "k".py: ["000".py, "k".py], "megs".py: ["mb".py], "meg".py: ["mb".py], "gigs".py: ["gb".py], "gig".py: ["gb".py],
-]
-let slangUnits = Set(unitShown.keys)
+/// An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
+/// amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB").
+let unitForms: [PyStr: (prefixes: [PyStr], suffixes: [PyStr])] = {
+  func form(_ prefixes: [String], _ suffixes: [String]) -> (prefixes: [PyStr], suffixes: [PyStr]) {
+    (prefixes.map(\.py), suffixes.map(\.py))
+  }
+  let dollars = form(["$"], [""]), thousands = form(["", "$", "£"], ["000", "k", " k"])
+  let megs = form([""], ["mb", " mb"]), gigs = form([""], ["gb", " gb"])
+  return [
+    "bucks".py: dollars, "buck".py: dollars, "quid".py: form(["£"], [""]), "grand".py: thousands,
+    "k".py: thousands, "megs".py: megs, "meg".py: megs, "gigs".py: gigs, "gig".py: gigs,
+  ]
+}()
+let slangUnits = Set(unitForms.keys)
 let writtenUnits = words("k m bn mb gb kb tb")
+/// The written unit word a slang unit may become on its own ("two gigs" -> "2 GB").
+let unitWritten: [PyStr: PyStr] = [
+  "grand".py: "k".py, "k".py: "k".py, "megs".py: "mb".py, "meg".py: "mb".py, "gigs".py: "gb".py, "gig".py: "gb".py,
+]
+/// Words an amount said with a slang unit is made of, besides one written number ("four point five gigs").
+let amountWords = cardinals.union(words("a and point"))
+/// "like" is a filler only where something shows it: a pause beside it, or one of these after it.
+let likeFillerBefore = words("really so totally literally just very super way basically actually honestly pretty kinda")
+/// The most raw words one written form may stand for, and how many kept words either side of a change a
+/// form may take in ("40 [bucks]" -> "$40").
+let pieceWords = 12
+let templateReach = 3
+/// The most written words one form may be ("clock code" -> "Claude Code"), and the longest changed stretch
+/// writtenAs cuts into pieces; a longer one is a rewrite.
+let pieceWritten = 3
+let templateWords = 40
 
 /// The phrases `words` is made of, back to back, or nil.
 func phrasesOnly(_ words: [PyStr], _ phrases: [[PyStr]]) -> [[PyStr]]? {
@@ -176,10 +201,10 @@ func phrasesOnly(_ words: [PyStr], _ phrases: [[PyStr]]) -> [[PyStr]]? {
 }
 
 /// `words` with every filler phrase taken out ("get you know" -> "get").
-func withoutFillers(_ words: [PyStr]) -> [PyStr] {
-  var out: [PyStr] = [], i = 0
-  while i < words.count {
-    if let p = fillerPhrases.first(where: { i + $0.count <= words.count && Array(words[i..<i + $0.count]) == $0 }) {
+func withoutFillers(_ words: ArraySlice<PyStr>) -> [PyStr] {
+  var out: [PyStr] = [], i = words.startIndex
+  while i < words.endIndex {
+    if let p = fillerPhrases.first(where: { i + $0.count <= words.endIndex && Array(words[i..<i + $0.count]) == $0 }) {
       i += p.count
     } else {
       out.append(words[i])
@@ -189,20 +214,7 @@ func withoutFillers(_ words: [PyStr]) -> [PyStr] {
   return out
 }
 
-/// Where the first correction cue at or after `start` ends in `words`, or nil; a weak cue counts only beside
-/// a word that carries punctuation (`marks`).
-func findCue(_ words: [PyStr], _ marks: [Bool], start: Int = 1) -> (start: Int, end: Int, cue: [PyStr])? {
-  guard start < words.count else { return nil }
-  for i in start..<words.count {
-    for cue in correctionCues {
-      let end = i + cue.count
-      if end <= words.count && Array(words[i..<end]) == cue && (strongCues.contains(cue) || marks[i - 1] || marks[end - 1]) {
-        return (i, end, cue)
-      }
-    }
-  }
-  return nil
-}
+func withoutFillers(_ words: [PyStr]) -> [PyStr] { withoutFillers(words[...]) }
 
 func isAmount(_ word: PyStr) -> Bool { word.contains(where: Py.isDigit) || cardinals.contains(word) }
 
@@ -211,52 +223,193 @@ func corrects(_ retracted: [PyStr], _ correction: [PyStr], _ cue: [PyStr]) -> Bo
   if strongCues.contains(cue) { return true }
   let said = withoutFillers(retracted), then = withoutFillers(correction)
   guard let first = said.first, let next = then.first, said.count <= retractedWeak else { return false }
-  return (first == next && !pronouns.contains(first)) || (said.contains(where: isAmount) && isAmount(next))
+  if said.allSatisfy(isAmount) { return isAmount(next) }
+  return first == next && !pronouns.contains(first) && then.count >= said.count
+    && zip(said.dropFirst(), then.dropFirst()).allSatisfy { isAmount($0) == isAmount($1) }
 }
 
-/// Whether the words w[i1..<i2], dropped whole, are a filler phrase, a restart or a retraction
-/// (backends.disfluent_stretch).
-func disfluentStretch(_ w: [PyStr], _ i1: Int, _ i2: Int, _ marks: [Bool], _ ends: [Bool]) -> Bool {
-  let n = i2 - i1
-  let stretch = Array(w[i1..<i2])
-  if stretch.isEmpty || stretch.contains(where: \.isEmpty) { return false }
-  if let phrases = phrasesOnly(stretch, fillerPhrases) {
-    var at = i1
-    for p in phrases {
-      if at > 0, let kept = fillerKeptAfter[p], kept.contains(w[at - 1]) { return false }
-      if pausedFillers.contains(p) && !((at > 0 && marks[at - 1]) || marks[at + p.count - 1]) { return false }
-      if openingVerbs.contains(p) && (at == 0 || ends[at - 1]) && !marks[at + p.count - 1] { return false }
-      at += p.count
-    }
-    return true
-  }
-  if n <= restartWords {
-    for k in 0...min(n, i1) {
-      let (a, b) = (i1 - k, i2 - k)
-      if Array(w[a..<i1]) != Array(w[b..<i2]) || ends[a..<b].contains(true) { continue }
-      let core = withoutFillers(Array(w[a..<b])), after = withoutFillers(Array(w[b...]))
-      let broken =
-        core.count <= restartOpeningWords && !core.isEmpty
-        && (brokenOff.contains(core[core.count - 1])
-          || (core.count == 2 && questionOpeners.contains(core[0]) && pronouns.contains(core[1])))
-      if !core.isEmpty
-        && (Array(after.prefix(core.count)) == core
-          || (broken && Array(after.prefix(1)) == Array(core.prefix(1)))
-          || (broken && core.count >= 2
-            && Array(after.dropFirst().prefix(core.count - 1)) == Array(core.dropFirst()))
-          || (core.count == 1 && pronouns.contains(core[0]) && after.first.map(pronouns.contains) == true))
-      {
+private func isASCIIDigit(_ c: Unicode.Scalar) -> Bool { c.value >= 48 && c.value <= 57 }
+
+/// Whether `text` is a prefix of `forms`, the amount and a suffix: `digits` when the amount was said as a
+/// number, otherwise any number (backends._shows_amount).
+func showsAmount(_ text: PyStr, _ forms: (prefixes: [PyStr], suffixes: [PyStr]), _ digits: PyStr?) -> Bool {
+  for p in forms.prefixes {
+    for s in forms.suffixes {
+      guard text.count > p.count + s.count, text.starts(with: p), Array(text.suffix(s.count)) == s else { continue }
+      let middle = Array(text[p.count..<text.count - s.count])
+      if let digits {
+        if middle == digits { return true }
+      } else if isASCIIDigit(middle[0]) && middle.allSatisfy({ isASCIIDigit($0) || $0 == "." }) {
         return true
       }
     }
   }
-  guard n <= retractedWords, let found = findCue(stretch, Array(marks[i1..<i2])), found.end == n else { return false }
-  return corrects(Array(stretch[..<found.start]), Array(w[i2..<min(i2 + retractedWords, w.count)]), found.cue)
+  return false
 }
 
-/// The symbol characters written in a token, leaving out the punctuation that ends it.
-func symbols(_ token: PyStr) -> [Unicode.Scalar] {
-  stripTrailing(token).filter { symbolChars.contains($0) }
+/// What casual cleanup may do to a raw transcript with `disfluencies` (#253), worked out from the raw alone,
+/// whatever the model wrote (#255; backends.DisfluencyPlan): `drops` holds the stretches it may leave out
+/// whole, and `unit` and `joined` the written forms a stretch may take.
+struct DisfluencyPlan {
+  let tokens: [PyStr], bareTokens: [PyStr], marks: [Bool], ends: [Bool]
+  private(set) var drops: Set<[Int]> = []
+  private(set) var dropsFrom: [Int: [Int]] = [:]
+  private var after: [Int: [PyStr]] = [:]
+
+  init(_ tokens: [PyStr]) {
+    self.tokens = tokens
+    bareTokens = tokens.map { bare($0) }
+    marks = tokens.map { Py.trailingRun($0, of: trailingMarks) != nil }
+    ends = tokens.map { Py.trailingRun($0, of: endMarks) != nil }
+    let found = fillers().union(restarts()).union(retractions())
+    drops = sameWords(found)
+    for span in drops.sorted(by: { ($0[0], $0[1]) < ($1[0], $1[1]) }) { dropsFrom[span[0], default: []].append(span[1]) }
+  }
+
+  private func fillerAt(_ at: Int) -> [PyStr]? {
+    fillerPhrases.first { at + $0.count <= bareTokens.count && Array(bareTokens[at..<at + $0.count]) == $0 }
+  }
+
+  /// Whether the filler phrase `p` at `at` is a filler there (backends.DisfluencyPlan._is_filler).
+  private func isFiller(_ p: [PyStr], _ at: Int) -> Bool {
+    let end = at + p.count - 1
+    let before = at > 0 && marks[at - 1]
+    if at > 0, let kept = fillerKeptAfter[p], kept.contains(bareTokens[at - 1]) { return false }
+    if pausedFillers.contains(p) && !(before || marks[end]) { return false }
+    if openingVerbs.contains(p) && (at == 0 || ends[at - 1]) && !marks[end] { return false }
+    if p == ["like".py]
+      && !(before || marks[end] || (end + 1 < bareTokens.count && likeFillerBefore.contains(bareTokens[end + 1]))
+        || (end + 1 < bareTokens.count && fillerAt(end + 1) != nil))
+    {
+      return false
+    }
+    return true
+  }
+
+  /// Runs of filler phrases, each one a filler where it stands.
+  private func fillers() -> Set<[Int]> {
+    var spans: Set<[Int]> = []
+    for start in bareTokens.indices {
+      var at = start
+      while let p = fillerAt(at), isFiller(p, at) {
+        at += p.count
+        spans.insert([start, at])
+      }
+    }
+    return spans
+  }
+
+  /// Whether bareTokens[a..<b] are all words and not only filler phrases, which `fillers` decides.
+  private func plain(_ a: Int, _ b: Int) -> Bool {
+    let stretch = Array(bareTokens[a..<b])
+    return !stretch.contains(where: \.isEmpty) && phrasesOnly(stretch, fillerPhrases) == nil
+  }
+
+  /// Restarts (backends.DisfluencyPlan._restarts).
+  private mutating func restarts() -> Set<[Int]> {
+    var spans: Set<[Int]> = []
+    for a in bareTokens.indices {
+      for b in (a + 1)...min(a + restartWords, bareTokens.count) {
+        if ends[a..<b].contains(true) { break }
+        if !plain(a, b) { continue }
+        let core = withoutFillers(bareTokens[a..<b])
+        if after[b] == nil { after[b] = withoutFillers(bareTokens[b...]) }
+        let next = after[b]!
+        let broken =
+          core.count <= restartOpeningWords && !core.isEmpty && !marks[b - 1]
+          && (brokenOff.contains(core[core.count - 1])
+            || (core.count == 2 && questionOpeners.contains(core[0]) && pronouns.contains(core[1])))
+        if !core.isEmpty
+          && (Array(next.prefix(core.count)) == core
+            || (broken && Array(next.prefix(1)) == Array(core.prefix(1)))
+            || (broken && core.count >= 2 && Array(next.dropFirst().prefix(core.count - 1)) == Array(core.dropFirst()))
+            || (core.count == 1 && pronouns.contains(core[0]) && next.first.map(pronouns.contains) == true))
+        {
+          spans.insert([a, b])
+        }
+      }
+    }
+    return spans
+  }
+
+  /// Retractions ending in their correction cue (backends.DisfluencyPlan._retractions).
+  private func retractions() -> Set<[Int]> {
+    let n = bareTokens.count
+    let cuesAt: [[(cue: [PyStr], end: Int)]] = bareTokens.indices.map { i in
+      guard i > 0 else { return [] }
+      return correctionCues.compactMap { cue in
+        let end = i + cue.count
+        guard end <= n, Array(bareTokens[i..<end]) == cue, strongCues.contains(cue) || marks[i - 1] || marks[end - 1]
+        else { return nil }
+        return (cue, end)
+      }
+    }
+    var spans: Set<[Int]> = []
+    for a in 0..<n {
+      guard a + 2 <= min(a + retractedWords, n) else { continue }
+      for e in (a + 2)...min(a + retractedWords, n) {
+        if !plain(a, e) { continue }
+        var found: (i: Int, cue: [PyStr], end: Int)?
+        search: for i in (a + 1)..<e {
+          for c in cuesAt[i] where c.end <= e {
+            found = (i, c.cue, c.end)
+            break search
+          }
+        }
+        if let found, found.end == e,
+          corrects(Array(bareTokens[a..<found.i]), Array(bareTokens[e..<min(e + retractedWords, n)]), found.cue)
+        {
+          spans.insert([a, e])
+        }
+      }
+    }
+    return spans
+  }
+
+  /// `spans` and every stretch whose leaving out leaves the same words as one of them.
+  private func sameWords(_ spans: Set<[Int]>) -> Set<[Int]> {
+    var out: Set<[Int]> = []
+    for span in spans {
+      let (a, b) = (span[0], span[1])
+      out.insert(span)
+      var t = 0
+      while b + t < bareTokens.count && bareTokens[a + t] == bareTokens[b + t] && !bareTokens[b + t].isEmpty {
+        t += 1
+        out.insert([a + t, b + t])
+      }
+      t = 0
+      while a - t > 0 && bareTokens[a - t - 1] == bareTokens[b - t - 1] && !bareTokens[a - t - 1].isEmpty {
+        t += 1
+        out.insert([a - t, b - t])
+      }
+    }
+    return out
+  }
+
+  /// Whether `written` is raw words i1..<i2, an amount and a slang unit after it, written in one of the unit's
+  /// forms with the same number (backends.DisfluencyPlan.unit).
+  func unit(_ i1: Int, _ i2: Int, _ written: ArraySlice<PyStr>) -> Bool {
+    guard i2 - i1 >= 2, let forms = unitForms[bareTokens[i2 - 1]], (1...2).contains(written.count) else { return false }
+    let said = tokens[i1..<i2 - 1].map { Py.lower(stripTrailing($0)).filter { $0 != "," } }
+    let amount = bareTokens[i1..<i2 - 1]
+    let digits: PyStr?
+    if said.count == 1, let first = said[0].first, isASCIIDigit(first),
+      said[0].allSatisfy({ isASCIIDigit($0) || $0 == "." })
+    {
+      digits = said[0]
+    } else if amount.allSatisfy(amountWords.contains) && amount.contains(where: cardinals.contains) {
+      digits = nil
+    } else {
+      return false
+    }
+    let text = Array(written.map { Py.lower(stripTrailing($0)).filter { $0 != "," } }.joined(separator: [" "]))
+    return showsAmount(text, forms, digits)
+  }
+
+  /// Whether `written` is one word, raw words i1..<i2 joined up (spokenSymbolsJoined).
+  func joined(_ i1: Int, _ i2: Int, _ written: ArraySlice<PyStr>) -> Bool {
+    written.count == 1 && spokenSymbolsJoined(Array(tokens[i1..<i2]), written[written.startIndex])
+  }
 }
 
 func stripTrailing(_ token: PyStr) -> PyStr {
@@ -277,13 +430,14 @@ private func writtenForm(_ token: PyStr) -> PyStr {
 
 private enum JoinStep { case char(Unicode.Scalar), apostrophe, joiner }
 
-/// Whether `written` is the raw tokens `spoken` joined up, each spoken symbol written as its symbol in its
-/// place; between two words said apart only a hyphen or an underscore may be added, and an apostrophe said
-/// may go but none may be added (backends.spoken_symbols_joined, whose regex this matches step by step).
-func spokenSymbolsJoined(_ spoken: [PyStr], _ written: [PyStr]) -> Bool {
-  if written.count > spoken.count || written.map({ bare($0) }) == spoken.map({ bare($0) }) { return false }
+/// Whether the one written token `written` is the raw tokens `spoken` joined up, each spoken symbol written
+/// as its symbol in its place; between two words said apart only a hyphen or an underscore may be added,
+/// and an apostrophe said may go but none may be added (backends.spoken_symbols_joined, whose regex this
+/// matches step by step).
+func spokenSymbolsJoined(_ spoken: [PyStr], _ written: PyStr) -> Bool {
+  if [bare(written)] == spoken.map({ bare($0) }) { return false }
   // only names and code: a symbol said or written, an inner capital or letters beside digits
-  if !spoken.contains(where: { symbolFor[bare($0)] != nil }) && !written.contains(where: codeLike) { return false }
+  if !spoken.contains(where: { symbolFor[bare($0)] != nil }) && !codeLike(written) { return false }
   var steps: [JoinStep] = [], prevWord = false
   for token in spoken {
     if let symbol = symbolFor[bare(token)] {
@@ -297,7 +451,7 @@ func spokenSymbolsJoined(_ spoken: [PyStr], _ written: [PyStr]) -> Bool {
     steps += piece.map { $0 == "'" ? .apostrophe : .char($0) }
     prevWord = true
   }
-  let text = written.flatMap(writtenForm)
+  let text = writtenForm(written)
   if text.isEmpty { return false }
   var seen = Set<Int>()  // (step, position) pairs already ruled out
   func match(_ i: Int, _ t: Int) -> Bool {
@@ -314,28 +468,6 @@ func spokenSymbolsJoined(_ spoken: [PyStr], _ written: [PyStr]) -> Bool {
     return found
   }
   return match(0, 0)
-}
-
-/// Whether the cleaned `tokens` show what the slang `unit` stood for (unitShown).
-func isUnitShown(_ unit: PyStr, _ tokens: [PyStr]) -> Bool {
-  (unitShown[unit] ?? []).contains { mark in
-    tokens.contains { unitMark(mark, Py.lower(stripTrailing($0)).filter { $0 != "," }) }
-  }
-}
-
-private func isASCIIDigit(_ c: Unicode.Scalar) -> Bool { c.value >= 48 && c.value <= 57 }
-
-/// Whether `token` (lowercase, commas and ending punctuation gone) shows `mark` beside a number
-/// (backends.unit_mark).
-func unitMark(_ mark: PyStr, _ token: PyStr) -> Bool {
-  if mark == "$".py || mark == "£".py {
-    return token.indices.dropLast().contains { token[$0] == mark[0] && isASCIIDigit(token[$0 + 1]) }
-  }
-  let n = mark.count
-  if mark == "000".py {
-    return token.count >= n + 1 && Array(token.suffix(n)) == mark && isASCIIDigit(token[token.count - n - 1])
-  }
-  return token == mark || (token.count >= n + 1 && Array(token.suffix(n)) == mark && isASCIIDigit(token[token.count - n - 1]))
 }
 
 /// Words a number written in digits can stand for ("twenty five percent" -> "25%").
@@ -385,17 +517,17 @@ public struct SpokenWordCounts: Equatable, Sendable {
 /// stretch or is a dictionary word standing in for a similar-sounding word said there, in order, one for
 /// one. Words put back go before the punctuation that ended the cleaned word ahead of them.
 ///
-/// With `disfluencies` (#253) it also lets the cleanup drop a disfluent stretch whole, write a stretch with
-/// its spoken symbols joined, drop a slang unit beside a number ("forty bucks" -> "$40") and, where a
-/// correction cue falls inside a changed stretch, keep only what follows the cue.
+/// With `disfluencies` (#253) what the cleanup may also do is worked out from `raw` alone (DisfluencyPlan,
+/// #255): a dropped stretch goes when the plan marks it droppable, and a changed stretch, with up to
+/// templateReach kept words either side, stays when it can be cut into pieces that are each a marked stretch
+/// written as nothing, a word kept, or a form compiled from that piece's raw words (writtenAs).
 public func keepSpokenWords(
   raw: String, clean: String, vocabulary: [String] = [], disfluencies: Bool = false
 ) -> (text: String, counts: SpokenWordCounts) {
   let allowed = Set(vocabulary.flatMap { Py.split($0.py) }.map { bare($0) })
   let rawTokens = Py.split(raw.py), cleanTokens = Py.split(clean.py)
-  let rawBare = rawTokens.map { bare($0) }
-  let marks = rawTokens.map { Py.trailingRun($0, of: trailingMarks) != nil }  // punctuation after the word
-  let ends = rawTokens.map { Py.trailingRun($0, of: endMarks) != nil }  // a sentence end after the word
+  let rawBare = rawTokens.map { bare($0) }, cleanBare = cleanTokens.map { bare($0) }
+  let plan = disfluencies ? DisfluencyPlan(rawTokens) : nil
   var out: [PyStr] = []
   var counts = SpokenWordCounts()
 
@@ -404,10 +536,11 @@ public func keepSpokenWords(
   /// A word the cleanup may write: a number in digits or a dictionary word.
   func license(_ token: PyStr) -> Bool { number(token) || allowed.contains(bare(token)) }
 
-  /// With `disfluencies`, whether `token` is a written unit standing for a slang unit said in `spoken`.
+  /// With `disfluencies`, whether `token` is a written unit standing for a slang unit said in `spoken`, which
+  /// the peeling below leaves for writtenAs.
   func unitFor(_ token: PyStr, _ spoken: ArraySlice<PyStr>) -> Bool {
     let b = bare(token)
-    return disfluencies && writtenUnits.contains(b) && spoken.contains { unitShown[$0]?.contains(b) == true }
+    return disfluencies && writtenUnits.contains(b) && spoken.contains { unitWritten[$0] == b }
   }
 
   func trailing(_ token: PyStr) -> PyStr? { Py.trailingRun(token, of: trailingMarks)?.run }
@@ -423,8 +556,6 @@ public func keepSpokenWords(
       let accounted =
         written.contains(w)
         || (digits && numberWords.contains(w))
-        || (disfluencies && digits && slangUnits.contains(w) && isUnitShown(w, Array(tokens)) && i > 0
-          && (number(rawTokens[i - 1]) || numberWords.contains(rawBare[i - 1])))
         || casualDroppable.contains(w)
         || (i > 0 && rawBare[i - 1] == w)
         || (i == i2 - 1 && i + 1 < rawBare.count && rawBare[i + 1] == w)
@@ -448,7 +579,7 @@ public func keepSpokenWords(
       return pending == nil
     }
 
-    return tokens.allSatisfy { license($0) || spoken.contains(bare($0)) || unitFor($0, rawBare[i1..<i2]) }
+    return tokens.allSatisfy { license($0) || spoken.contains(bare($0)) }
       && tokens.contains(where: license)
       && pairsUp()
   }
@@ -468,48 +599,54 @@ public func keepSpokenWords(
     out.append(contentsOf: words)
   }
 
-  /// Whether raw words i1..<i2 are spoken symbols, each written as its symbol in the cleaned words beside them.
-  func symbolWritten(_ i1: Int, _ i2: Int, _ j: Int) -> Bool {
-    guard rawBare[i1..<i2].allSatisfy({ symbolFor[$0] != nil }) else { return false }
-    let written = rawBare[i1..<i2].map { symbolFor[$0]! }
-    // on top of the symbols the raw word beside it already had ("dash -version" -> "--version")
-    let afterRaw = i2 < rawTokens.count ? rawTokens[i2] : []
-    let beforeRaw = i1 > 0 ? stripTrailing(rawTokens[i1 - 1]) : []
-    let leading = Array(afterRaw.prefix { symbolChars.contains($0) })
-    let trailingRun = Array(beforeRaw.reversed().prefix { symbolChars.contains($0) }.reversed())
-    let after = j < cleanTokens.count ? cleanTokens[j] : []
-    let before = j > 0 ? stripTrailing(cleanTokens[j - 1]) : []
-    let suffix = trailingRun + written
-    return after.starts(with: written + leading)
-      || (before.count >= suffix.count && Array(before.suffix(suffix.count)) == suffix)
+  /// With `disfluencies`, whether clean words j1..<j2 are raw words i1..<i2 cut into pieces in order, each a
+  /// stretch the plan marks droppable written as nothing (never two back to back), a word kept as said, or a
+  /// form compiled from the piece's raw words: spoken symbols joined into one word, an amount with its slang
+  /// unit, or numbers in digits and dictionary words `licensed` lets the cleanup write for them; at least one
+  /// piece is not a word kept (backends.keep_spoken_words.written_as).
+  func writtenAs(_ i1: Int, _ i2: Int, _ j1: Int, _ j2: Int) -> Bool {
+    guard let plan, i2 - i1 <= templateWords, j2 - j1 <= templateWords else { return false }
+    var memo: [Int: Bool] = [:]
+    func fits(_ i: Int, _ j: Int, _ changed: Bool, _ dropped: Bool) -> Bool {
+      if i == i2 { return j == j2 && changed }
+      let key = ((i * (j2 + 1) + j) * 2 + (changed ? 1 : 0)) * 2 + (dropped ? 1 : 0)
+      if let known = memo[key] { return known }
+      var ok = j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false)
+      if !ok && !dropped {
+        ok = (plan.dropsFrom[i] ?? []).contains { $0 <= i2 && fits($0, j, true, true) }
+      }
+      if !ok && i + 1 <= min(i2, i + pieceWords) {
+        pieces: for e in (i + 1)...min(i2, i + pieceWords) {
+          let last = min(j2, j + e - i, j + pieceWritten)
+          guard j + 1 <= last else { continue }
+          for f in (j + 1)...last {
+            let written = cleanTokens[j..<f]
+            if (plan.joined(i, e, written) || plan.unit(i, e, written)
+              || (written.allSatisfy(license) && licensed(written, i, e))) && fits(e, f, true, false)
+            {
+              ok = true
+              break pieces
+            }
+          }
+        }
+      }
+      memo[key] = ok
+      return ok
+    }
+    return fits(i1, j1, false, false)
   }
 
-  /// Whether raw words i1..<i2 are slang units right after a number ("40 bucks"), each shown in `shownIn`,
-  /// the cleaned words that stand for them ("$40", "256 MB").
-  func slangUnit(_ i1: Int, _ i2: Int, _ shownIn: [PyStr]) -> Bool {
-    i1 > 0 && rawBare[i1..<i2].allSatisfy { slangUnits.contains($0) && isUnitShown($0, shownIn) }
-      && (number(rawTokens[i1 - 1]) || numberWords.contains(rawBare[i1 - 1]))
+  let opcodes = SequenceMatcher(a: rawBare, b: cleanBare, autojunk: false).opcodes()
+
+  /// writtenAs for opcode `at`, taking in up to templateReach words of the kept stretches either side.
+  func templated(_ at: Int, _ i1: Int, _ i2: Int, _ j1: Int, _ j2: Int) -> Bool {
+    var (left, right) = (0, 0)
+    if at > 0 && opcodes[at - 1].tag == .equal { left = min(templateReach, i1 - opcodes[at - 1].i1) }
+    if at + 1 < opcodes.count && opcodes[at + 1].tag == .equal { right = min(templateReach, opcodes[at + 1].i2 - i2) }
+    return writtenAs(i1 - left, i2 + right, j1 - left, j2 + right)
   }
 
-  /// A changed stretch the cleanup may write as it did: spoken symbols joined, or what follows a
-  /// correction cue, written as said, joined or licensed.
-  func disfluentReplacement(_ i1: Int, _ i2: Int, _ j1: Int, _ j2: Int) -> Bool {
-    let written = cleanTokens[j1..<j2]
-    if spokenSymbolsJoined(Array(rawTokens[i1..<i2]), Array(written)) { return true }
-    if slangUnit(i1, i2, Array(written)) && written.allSatisfy({ writtenUnits.contains(bare($0)) }) { return true }
-    guard let found = findCue(Array(rawBare[i1..<i2]), Array(marks[i1..<i2])), i1 + found.end < i2,
-      found.end <= retractedWords
-    else { return false }
-    let end = found.end
-    guard corrects(Array(rawBare[i1..<i1 + found.start]), Array(rawBare[(i1 + end)..<i2]), found.cue) else { return false }
-    let rest = i1 + end
-    return written.map { bare($0) } == Array(rawBare[rest..<i2])
-      || spokenSymbolsJoined(Array(rawTokens[rest..<i2]), Array(written))
-      || licensed(written, rest, i2)
-  }
-
-  let matcher = SequenceMatcher(a: rawBare, b: cleanTokens.map { bare($0) }, autojunk: false)
-  for op in matcher.opcodes() {
+  for (at, op) in opcodes.enumerated() {
     var (i1, i2, j1, j2) = (op.i1, op.i2, op.j1, op.j2)
     switch op.tag {
     case .equal:
@@ -526,7 +663,7 @@ public func keepSpokenWords(
         out[out.count - 1] += mark.run  // the text still ends where the cleanup ended it
       }
 
-    case .replace where disfluencies && disfluentReplacement(i1, i2, j1, j2):
+    case .replace where disfluencies && templated(at, i1, i2, j1, j2):
       out.append(contentsOf: cleanTokens[j1..<j2])
 
     case .replace:
@@ -558,7 +695,7 @@ public func keepSpokenWords(
       }
       out.append(contentsOf: head)
       if i1 < i2 || j1 < j2 {
-        if j1 < j2 && licensed(cleanTokens[j1..<j2], i1, i2) {
+        if j1 < j2 && (licensed(cleanTokens[j1..<j2], i1, i2) || (disfluencies && writtenAs(i1, i2, j1, j2))) {
           out.append(contentsOf: cleanTokens[j1..<j2])
         } else if i1 < i2 {
           let mark = j1 < j2 && tail.isEmpty ? trailing(cleanTokens[j2 - 1]) : nil
@@ -571,7 +708,7 @@ public func keepSpokenWords(
       out.append(contentsOf: tail)
       counts.reverted += head.count + tail.count
 
-    case .delete where disfluencies && (disfluentStretch(rawBare, i1, i2, marks, ends) || slangUnit(i1, i2, Array(cleanTokens[max(0, j1 - 1)..<j1])) || symbolWritten(i1, i2, j1)):
+    case .delete where disfluencies && (plan!.drops.contains([i1, i2]) || templated(at, i1, i2, j1, j2)):
       break
 
     case .delete:

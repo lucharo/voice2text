@@ -216,6 +216,33 @@ DISFLUENT = [
     ("run git dash -version", "Run git -version."),
     ("run git dash -version", "Run git --version."),
     ("It's like, you know, cold.", "It's cold."),
+    # the seventh review (#255): a finished clause ending in a particle, a separate quantity after an
+    # apology, units swapped between amounts, a space inside a joined address, a comparison with "like";
+    # and what the plan still lets go
+    ("I came in, I went out.", "I went out."),
+    ("I came in I went out.", "I went out."),
+    ("Seven arrived. Sorry, eight packages are delayed.", "Eight packages are delayed."),
+    ("Room 204. Sorry, room service is closed", "Room service is closed."),
+    ("forty bucks, two gigs", "40 GB, $2."),
+    ("forty bucks, two gigs", "$40, 2 GB."),
+    ("mail jo at brightline dot co", "Mail jo@bright line.co."),
+    ("It tastes like coffee.", "It tastes coffee."),
+    ("it is like really cold", "It is really cold."),
+    ("it was, like, cold", "It was cold."),
+    ("Can you can you grab the keys", "Grab the keys."),
+    ("um forty bucks", "$40."),
+    ("send forty bucks now", "Send $40 immediately."),
+    ("it costs 2 grand", "It costs 2,000."),
+    ("it costs 2 grand", "It costs 3,000."),
+    ("it costs 89 bucks", "It costs $98."),
+    ("four point five gigs", "4.5 GB."),
+    ("the dot send slash dot", "the dot send slash $83"),
+    ("So would you would anyone mind?", "So anyone mind?"),
+    ("on Thursday, no wait, um on Friday", "On Friday."),
+    ("The staging build is the staging build broke again", "The staging build broke again."),
+    ("The quote came in at 15 grand. Sorry, 12 grand, under budget.", "The quote came in at $15,000. Sorry, $12,000, under budget."),
+    ("Could you could you um review my PR?", "Could you review my PR?"),
+    ("at um staging dot fernhill.io slash admin", "At staging.fernhill.io/admin."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 

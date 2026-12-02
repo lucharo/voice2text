@@ -5294,6 +5294,18 @@ class V2TSmokeTests(unittest.TestCase):
             ("The file is now here", "The file is nowhere.", "The file is now here."),
             ("run git dash -version", "Run git -version.", "Run git dash -version."),
             ("run git dash -version", "Run git --version.", "Run git --version."),
+            # the seventh review (#255): a finished clause ending in a particle, a separate quantity
+            # after an apology, units swapped between amounts, a space inside a joined address, a
+            # comparison with "like"
+            ("I came in, I went out.", "I went out.", "I came in, I went out."),
+            ("Seven arrived. Sorry, eight are late.", "Eight are late.", "Seven arrived. Sorry, Eight are late."),
+            ("forty bucks, two gigs", "40 GB, $2.", "forty bucks, two gigs."),
+            ("forty bucks, two gigs", "$40, 2 GB.", "$40, 2 GB."),
+            ("mail jo at brightline dot co", "Mail jo@bright line.co.", "Mail jo at brightline dot co."),
+            ("It tastes like coffee.", "It tastes coffee.", "It tastes like coffee."),
+            ("it was, like, cold", "It was cold.", "It was cold."),
+            # one restart of a repeated one goes, not both
+            ("Can you can you grab the keys", "Grab the keys.", "Can you can you Grab the keys."),
             # restarts that begin differently
             ("Can you could you grab the keys", "Could you grab the keys.", "Could you grab the keys."),
             ("I uh we pushed it", "We pushed it.", "We pushed it."),
@@ -5305,6 +5317,25 @@ class V2TSmokeTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 text, _counts = backends.keep_spoken_words(raw, clean, (), disfluencies=True)
                 self.assertEqual(text, expected)
+
+    def test_disfluency_plan_marks_what_may_go_from_the_raw_alone(self):
+        def drops(raw):
+            plan = backends.DisfluencyPlan(raw.split())
+            return sorted(" ".join(plan.tokens[a:b]) for a, b in plan.drops)
+
+        # a restart, and the same words left out one place later
+        self.assertEqual(drops("so would you would anyone"), ["would you", "you would"])
+        # a retraction and its cue, from any word it takes back
+        self.assertEqual(
+            drops("on Thursday, no wait, on Friday"),
+            ["Thursday, no wait,", "Thursday, no wait, on", "on Thursday, no wait,"],
+        )
+        self.assertEqual(drops("it's like really cold you know"), ["like", "you know"])
+        # nothing in finished clauses, an apology, a comparison or a phrasal verb
+        for raw in ("I drink tea, I drink coffee.", "I sent it. Sorry, I missed your call.",
+                    "It tastes like coffee.", "I came in, I went out.", "Seven arrived. Sorry, eight are late."):
+            with self.subTest(raw=raw):
+                self.assertEqual(drops(raw), [])
 
     def test_disfluencies_lower_the_casual_length_floor(self):
         raw, clean = "We can we can we can meet at noon", "We can meet at noon."

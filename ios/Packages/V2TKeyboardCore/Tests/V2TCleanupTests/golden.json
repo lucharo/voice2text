@@ -5115,6 +5115,294 @@
    }
   },
   {
+   "raw": "I came in, I went out.",
+   "clean": "I went out.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I came in, I went out.",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I came in I went out.",
+   "clean": "I went out.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I came in I went out.",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Seven arrived. Sorry, eight packages are delayed.",
+   "clean": "Eight packages are delayed.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Seven arrived. Sorry, Eight packages are delayed.",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Room 204. Sorry, room service is closed",
+   "clean": "Room service is closed.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Room 204. Sorry, Room service is closed.",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "forty bucks, two gigs",
+   "clean": "40 GB, $2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "forty bucks, two gigs.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "forty bucks, two gigs",
+   "clean": "$40, 2 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$40, 2 GB.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jo at brightline dot co",
+   "clean": "Mail jo@bright line.co.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jo at brightline dot co.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "It tastes like coffee.",
+   "clean": "It tastes coffee.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It tastes like coffee.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it is like really cold",
+   "clean": "It is really cold.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It is really cold.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it was, like, cold",
+   "clean": "It was cold.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It was cold.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Can you can you grab the keys",
+   "clean": "Grab the keys.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Can you can you Grab the keys.",
+   "counts": {
+    "restored": 4,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "um forty bucks",
+   "clean": "$40.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$40.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "send forty bucks now",
+   "clean": "Send $40 immediately.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Send $40 now.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 2 grand",
+   "clean": "It costs 2,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs 2,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 2 grand",
+   "clean": "It costs 3,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs 2 grand.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 89 bucks",
+   "clean": "It costs $98.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs 89 bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "four point five gigs",
+   "clean": "4.5 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "4.5 GB.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the dot send slash dot",
+   "clean": "the dot send slash $83",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "the dot send slash dot",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "So would you would anyone mind?",
+   "clean": "So anyone mind?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "So would you would anyone mind?",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "on Thursday, no wait, um on Friday",
+   "clean": "On Friday.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "on Thursday, no wait, On Friday.",
+   "counts": {
+    "restored": 4,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "The staging build is the staging build broke again",
+   "clean": "The staging build broke again.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The staging build broke again.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "The quote came in at 15 grand. Sorry, 12 grand, under budget.",
+   "clean": "The quote came in at $15,000. Sorry, $12,000, under budget.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The quote came in at $15,000. Sorry, $12,000, under budget.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Could you could you um review my PR?",
+   "clean": "Could you review my PR?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Could you review my PR?",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at um staging dot fernhill.io slash admin",
+   "clean": "At staging.fernhill.io/admin.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "At staging.fernhill.io/admin.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it bucks forty i no like grand like i sorry",
    "clean": "it.forty i no like? grand like i sorry",
    "vocabulary": [],
@@ -5863,9 +6151,9 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "slash dot know send forty no slash",
+   "text": "slash dot know send forty no slash like",
    "counts": {
-    "restored": 3,
+    "restored": 4,
     "reverted": 0,
     "removed": 0
    }
