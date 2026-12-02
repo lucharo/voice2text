@@ -137,4 +137,21 @@ import UIKit
     #expect(history.hasFiles == false)
     #expect(history.bytes == 0)
   }
+
+  /// Dictations the keyboard finished by itself (#243) join History in date order, once: the inbox is emptied.
+  @Test func takesTheKeyboardsDictationsInDateOrderOnce() throws {
+    let older = dictation("older", 1_000), app = dictation("app", 2_000), newer = dictation("newer", 3_000)
+    let inbox = dir.appending(path: "inbox.jsonl")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let history = History(file: file)
+    try history.add(app)
+    KeyboardDictationInbox.append(older, to: inbox)
+    KeyboardDictationInbox.append(newer, to: inbox)
+
+    history.takeKeyboardDictations(from: inbox)
+    history.takeKeyboardDictations(from: inbox)
+
+    #expect(History(file: file).items == [newer, app, older])
+    #expect(FileManager.default.fileExists(atPath: inbox.path) == false)
+  }
 }

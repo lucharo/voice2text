@@ -70,9 +70,9 @@ import V2TSpeech
   private let speech: SpeechLoader
   private let dictionary: PersonalDictionary
   /// The cleanup to run, read at each start; nil when cleanup is off or Apple Intelligence is unavailable.
-  private let cleaner: () -> Cleaner?
+  private let cleaner: @MainActor () -> Cleaner?
   private let inbox: URL?
-  private let language: () -> String
+  private let language: @MainActor () -> String
 
   private(set) var state: DictationState = .idle { didSet { if state != oldValue { onState?(state) } } }
   var onState: ((DictationState) -> Void)?
@@ -107,8 +107,8 @@ import V2TSpeech
   /// Audio still on its way from the web view when Done is tapped: taken with the rest before it stops.
   static let tail: Duration = .milliseconds(150)
 
-  init(source: AudioSource, speech: SpeechLoader, dictionary: PersonalDictionary = PersonalDictionary(), cleaner: @escaping () -> Cleaner?,
-       inbox: URL? = KeyboardDictationInbox.file, language: @escaping () -> String = { Settings.shared.speechLanguage }) {
+  init(source: AudioSource, speech: SpeechLoader, dictionary: PersonalDictionary = PersonalDictionary(), cleaner: @escaping @MainActor () -> Cleaner?,
+       inbox: URL? = KeyboardDictationInbox.file, language: @escaping @MainActor () -> String = { Settings.shared.speechLanguage }) {
     self.source = source
     self.speech = speech
     self.dictionary = dictionary

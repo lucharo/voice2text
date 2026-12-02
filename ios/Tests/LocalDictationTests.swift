@@ -1,0 +1,173 @@
+import Foundation
+import Testing
+@testable import V2T
+import V2TSpeech
+
+/// A model that hears the same words every time, and can be held in its load or fail it.
+actor WordsSpeech: SpeechModel {
+  let words: String
+  private let loadFails: Bool
+  private var holdLoad: Bool
+  private var gate: CheckedContinuation<Void, Never>?
+  private(set) var loads = 0
+  private(set) var decodes = 0
+
+  init(_ words: String, holdLoad: Bool = false, loadFails: Bool = false) {
+    self.words = words
+    self.holdLoad = holdLoad
+    self.loadFails = loadFails
+  }
+
+  func prepare(language: String, allowDownload: Bool, progress: @escaping @Sendable (SpeechEngine.State) -> Void) async throws {
+    loads += 1
+    if holdLoad { await withCheckedContinuation { gate = $0 } }
+    if loadFails { throw SpeechEngine.EngineError.notReady }
+  }
+
+  func unload() {}
+
+  func transcribe(_ samples: [Float], language: String) async throws -> String {
+    decodes += 1
+    return words
+  }
+
+  var loadIsHeld: Bool { gate != nil }
+  func releaseLoad() { holdLoad = false; gate?.resume(); gate = nil }
+}
+
+/// The keyboard's microphone, giving its whole recording at Done (nothing while recording, so no piece is decoded
+/// early) and counting begins and ends.
+final class KeyboardMic: AudioSource, @unchecked Sendable {
+  let recording: [Float]
+  private(set) var begins = 0, ends = 0
+  init(seconds: Double) { recording = [Float](repeating: 0.1, count: Int(seconds * 16_000)) }
+  var running: Bool { false }
+  func warmUp() throws {}
+  func coolDown() {}
+  func begin() { begins += 1 }
+  func end() -> [Float] { ends += 1; return recording }
+  func captured(from offset: Int) -> [Float] { [] }
+  var level: Float { 0 }
+  var microphone: Microphone? { Microphone(name: "Test mic") }
+}
+
+/// Dictation inside the keyboard (#243): what it types, what it keeps for History, and that Cancel, a stray tap and a
+/// model that fails to load type nothing.
+@MainActor struct LocalDictationTests {
+  let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-local-\(UUID().uuidString)")
+  var inbox: URL { dir.appending(path: "inbox.jsonl") }
+
+  func dictation(_ speech: WordsSpeech, mic: KeyboardMic, dictionary: String = "") throws -> (LocalDictation, Box) {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let words = PersonalDictionary(file: dir.appending(path: "dictionary.txt"))
+    try words.save(PersonalDictionary.header + dictionary)
+    let d = LocalDictation(source: mic, speech: SpeechLoader(model: speech, language: { "en" }), dictionary: words,
+                           cleaner: { nil }, inbox: inbox, language: { "en" })
+    let box = Box()
+    d.onText = { box.texts.append($0) }
+    d.onError = { box.errors.append($0) }
+    return (d, box)
+  }
+
+  final class Box { var texts: [String] = []; var errors: [String] = [] }
+
+  func waitUntilIdle(_ d: LocalDictation) async throws {
+    let deadline = Date().addingTimeInterval(10)
+    while d.state != .idle, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(d.state == .idle)
+  }
+
+  @Test func doneTypesTheWordsWithTheDictionaryAppliedAndKeepsThemForHistory() async throws {
+    let mic = KeyboardMic(seconds: 2)
+    let (d, box) = try dictation(WordsSpeech("testing on the simulator"), mic: mic, dictionary: "simulator => iPhone Simulator\n")
+
+    d.start()
+    let listening = d.state
+    d.stop()
+    let transcribing = d.state
+    try await waitUntilIdle(d)
+
+    #expect([listening, transcribing] == [.listening, .transcribing])
+    #expect(box.texts == ["testing on the iPhone Simulator"])
+    #expect(box.errors == [])
+    #expect([mic.begins, mic.ends] == [1, 1])
+    let kept = KeyboardDictationInbox.take(from: inbox)
+    #expect(kept.map(\.text) == ["testing on the iPhone Simulator"])
+    #expect(kept.map(\.heard) == ["testing on the simulator"])
+    #expect(kept.first?.timings?.audio == 2)
+    #expect(d.takeReport()?.audio == 2)
+  }
+
+  @Test func aDictationThatEndsWhileTheModelLoadsWaitsForItThenTypes() async throws {
+    let speech = WordsSpeech("hello there", holdLoad: true)
+    let (d, box) = try dictation(speech, mic: KeyboardMic(seconds: 1))
+
+    d.start()  // starts the load, which stays held
+    d.stop()
+    let deadline = Date().addingTimeInterval(5)
+    while !(await speech.loadIsHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    try await Task.sleep(for: .milliseconds(300))  // past the tail: transcribing, waiting on the load
+    let waiting = (d.state, box.texts)
+    await speech.releaseLoad()
+    try await waitUntilIdle(d)
+
+    #expect(waiting.0 == .transcribing)
+    #expect(waiting.1 == [])
+    #expect(box.texts == ["hello there"])
+    #expect(await speech.loads == 1)
+  }
+
+  @Test func cancelWhileTheModelLoadsTypesAndKeepsNothing() async throws {
+    let speech = WordsSpeech("hello there", holdLoad: true)
+    let (d, box) = try dictation(speech, mic: KeyboardMic(seconds: 1))
+
+    d.start()
+    d.stop()
+    try await Task.sleep(for: .milliseconds(300))
+    d.cancel()
+    let afterCancel = d.state
+    await speech.releaseLoad()
+    try await Task.sleep(for: .milliseconds(300))
+
+    #expect(afterCancel == .idle)
+    #expect(box.texts == [])
+    #expect(await speech.decodes == 0)
+    #expect(KeyboardDictationInbox.take(from: inbox) == [])
+  }
+
+  @Test func cancelWhileListeningEndsTheRecordingAndTypesNothing() async throws {
+    let mic = KeyboardMic(seconds: 1)
+    let (d, box) = try dictation(WordsSpeech("hello"), mic: mic)
+
+    d.start()
+    d.cancel()
+    try await Task.sleep(for: .milliseconds(300))
+
+    #expect(d.state == .idle)
+    #expect(mic.ends == 1)
+    #expect(box.texts == [])
+  }
+
+  @Test func aStrayTapTypesNothing() async throws {
+    let speech = WordsSpeech("hello")
+    let (d, box) = try dictation(speech, mic: KeyboardMic(seconds: 0.2))
+
+    d.start()
+    d.stop()
+    try await waitUntilIdle(d)
+
+    #expect(box.texts == [])
+    #expect(await speech.decodes == 0)
+  }
+
+  @Test func aModelThatFailsToLoadSaysSoAndTypesNothing() async throws {
+    let (d, box) = try dictation(WordsSpeech("hello", loadFails: true), mic: KeyboardMic(seconds: 1))
+
+    d.start()
+    d.stop()
+    try await waitUntilIdle(d)
+
+    #expect(box.texts == [])
+    #expect(box.errors == ["Couldn't load the speech model: open v2t to check it."])
+  }
+}

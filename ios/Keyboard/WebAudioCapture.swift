@@ -34,7 +34,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
   @MainActor private var pageLoaded = false
   /// begin() came before the page had loaded: start once it has.
   @MainActor private var startWhenLoaded = false
-  @MainActor private lazy var pageDelegate = PageDelegate()
+  @MainActor private var pageDelegate: PageDelegate?
 
   /// Seconds to wait for the first samples before giving up and falling back to the app.
   static let firstAudioTimeout: TimeInterval = 3
@@ -57,7 +57,9 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     w.isUserInteractionEnabled = false
     w.isAccessibilityElement = false
     w.accessibilityElementsHidden = true
-    w.uiDelegate = pageDelegate
+    let delegate = pageDelegate ?? PageDelegate()
+    pageDelegate = delegate
+    w.uiDelegate = delegate
     view.insertSubview(w, at: 0)
     webView = w
     pageLoaded = false
@@ -81,11 +83,11 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     lock.unlock()
     MainActor.assumeIsolated {
       guard webView != nil else { fail("no web view", attempt: current); return }
-      if pageLoaded { webView?.evaluateJavaScript("start()") } else { startWhenLoaded = true }
+      if pageLoaded { webView?.evaluateJavaScript("start()", completionHandler: nil) } else { startWhenLoaded = true }
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstAudioTimeout) { [weak self] in
         guard let self else { return }
         self.lock.lock(); let silent = self.capturing && !self.heardAudio && self.attempt == current; self.lock.unlock()
-        if silent { self.fail("no audio from the microphone after \(Int(Self.firstAudioTimeout)) s", attempt: current) }
+        if silent { MainActor.assumeIsolated { self.fail("no audio from the microphone after \(Int(Self.firstAudioTimeout)) s", attempt: current) } }
       }
     }
   }
@@ -115,7 +117,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
 
   @MainActor private func stopPage() {
     startWhenLoaded = false
-    if pageLoaded { webView?.evaluateJavaScript("stop()") }
+    if pageLoaded { webView?.evaluateJavaScript("stop()", completionHandler: nil) }
   }
 
   @MainActor private func fail(_ reason: String, attempt current: Int) {
@@ -132,7 +134,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     switch kind {
     case "ready":
       pageLoaded = true
-      if startWhenLoaded { startWhenLoaded = false; webView?.evaluateJavaScript("start()") }
+      if startWhenLoaded { startWhenLoaded = false; webView?.evaluateJavaScript("start()", completionHandler: nil) }
     case "started":
       lock.lock()
       label = m["label"] as? String ?? ""
