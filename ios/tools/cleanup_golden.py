@@ -160,6 +160,14 @@ KEEP = [
     ("one trillion", "1,000,000,000,000.", []),
     ("ninety nine hundred ninety nine trillion", "9,999,000,000,000,000.", []),
     ("buy a ticket", "Buy 1 ticket.", []),
+    # the second review of #258: cents written as the major unit, the major unit twice, "second" as time
+    ("fifty three cents", "$53.", []),
+    ("fifty three cents", "$0.53 cents.", []),
+    ("fifty three cents", "53\u00a2.", []),
+    ("one dollar and fifty dollars", "$1.50.", []),
+    ("wait one second", "Wait 1s.", []),
+    ("the second of may", "The 2nd of May.", []),
+    ("one second", "2.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),

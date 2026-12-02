@@ -1336,27 +1336,29 @@ def _ungrouped(text: str) -> str:
     return text.replace(",", "") if re.fullmatch(r"[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?", text) else text
 
 
-def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: bool, clock: bool) -> bool:
+def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: str, clock: bool) -> bool:
     """Whether number words say the number `written` (from _written_numbers): its amount ("twenty five" ->
     25, "one and a half" -> 1.5, "two million" -> 2M, "one point five million" -> 1,500,000), digit by
     digit ("three five nine" -> 359), or in parts ("three thirty" -> 3:30, "five point one point two" ->
-    5.1.2). With `minus` said before them the number is negative and only then; with `cents` after them
-    it may be in the major unit when a currency symbol shows it ("fifty three cents" -> "$0.53", never
-    "0.53 cents"); with `clock` ("o'clock", "pm") a time may be on the hour ("three o'clock" -> 3:00)."""
+    5.1.2). With `minus` said before them the number is negative and only then. With "cents" or "pence"
+    after them (`cents` "dropped" when the cleanup leaves that word out, "kept" when it stays), a number
+    behind a currency symbol is in the major unit and only when the word goes ("fifty three cents" ->
+    "$0.53" or "53 cents", never "$53", "0.53 cents" or "$0.53 cents"). With `clock` ("o'clock", "pm")
+    a time may be on the hour ("three o'clock" -> 3:00)."""
     text, negative, scale, money = written
     if negative != minus:
         return False
     text = _ungrouped(text)
     plain = not any(c in text for c in ",:") and text.count(".") <= 1
     value = _piece_amount(words)
+    if cents and money:
+        return (cents == "dropped" and not scale and plain and value is not None
+                and _canonical(_shift(value, -2)) == _canonical(text))
     if scale:
         return plain and value is not None and _canonical(value) == _canonical(_shift(text, scale))
     if not any(c in text for c in ".,:"):
         return _reads_as(words, text) or (value is not None and _canonical(value) == _canonical(text))
-    if plain and value is not None and (
-        _canonical(value) == _canonical(text)
-        or (cents and money and _canonical(_shift(value, -2)) == _canonical(text))
-    ):
+    if plain and value is not None and _canonical(value) == _canonical(text):
         return True
     parts, seps = re.split(r"[.,:]", text), re.findall(r"[.,:]", text)
     if clock and seps == [":"] and parts[1] == "00" and _reads_as(words, parts[0]):
@@ -1375,13 +1377,14 @@ def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: b
 
 
 def numbers_said(
-    runs: list[tuple[list[list[str]], bool, bool, bool]],
+    runs: list[tuple[list[list[str]], bool, str, bool]],
     written: list[tuple[WrittenNumber, bool]],
     compounds: dict[int, str] | None = None,
 ) -> bool:
     """Whether the numbers `written` in digits, in order, are the amounts said in `runs`, in order (#258).
     Each run is the number words said in a row, as (the ways it may be read, each a list of words, then
-    whether "minus" comes before it, "cents" after it, "o'clock" or "am" or "pm" after it); each
+    whether "minus" comes before it, whether "cents" after it is "dropped" or "kept" (or ""), whether
+    "o'clock" or "am" or "pm" comes after it); each
     written number is (the number, whether it may be left unsaid: one in a dictionary word, "GPT-4");
     `compounds` maps a run to the amount it says with the next one when a unit of money joins them ("one
     dollar and fifty" -> "1.5"), which one number may say. A run is cut into pieces where no amount runs
@@ -1410,8 +1413,8 @@ def numbers_said(
                         if e < len(words) and _crosses(words, e):
                             continue
                         for m in range(k, len(written)):
-                            if _says_number(words[s:e], written[m][0], minus and s == 0, cents and e == len(words),
-                                            clock and e == len(words)):
+                            if _says_number(words[s:e], written[m][0], minus and s == 0,
+                                            cents if e == len(words) else "", clock and e == len(words)):
                                 todo.append((e, m + 1))
                             if not written[m][1]:
                                 break
@@ -1849,29 +1852,38 @@ def keep_spoken_words(
             return False
         runs, said = [], runs_in(i1, i2, written_bare)
         for run in said:
-            words = amount_words(run)
-            variants = [words]
+            # "second" after a number may be the unit of time ("one second" -> "1s"), not "two"
+            spans = [run] + ([run[:-1]] if len(run) > 1 and raw_bare[run[-1]] == "second" else [])
+            variants = [amount_words(span) for span in spans]
             if repeats:  # as `unwritten` below: a repeat of the word before, or of a kept word after
-                once = [w for i, w in zip(run, words) if not (
-                    (i > 0 and raw_bare[i - 1] == raw_bare[i])
-                    or (i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == raw_bare[i])
-                )]
-                if once != words:
-                    variants.append(once)
+                for span in spans:
+                    once = amount_words([i for i in span if not (
+                        (i > 0 and raw_bare[i - 1] == raw_bare[i])
+                        or (i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == raw_bare[i])
+                    )])
+                    if once not in variants:
+                        variants.append(once)
             # "minus" said in this stretch and not written makes the first number negative; one kept
             # outside it ("minus [forty]" -> "minus 40") is written as said
             before = next((k for k in range(run[0] - 1, i1 - 1, -1) if raw_bare[k] not in CASUAL_DROPPABLE), None)
-            after = next((raw_bare[k] for k in range(run[-1] + 1, len(raw_bare)) if raw_bare[k] not in CASUAL_DROPPABLE), "")
+            k = next((k for k in range(run[-1] + 1, len(raw_bare)) if raw_bare[k] not in CASUAL_DROPPABLE), None)
+            after = raw_bare[k] if k is not None else ""
+            # "cents" left out by the cleanup lies in this stretch and is not written
+            cents = "" if after not in ("cents", "pence") else (
+                "dropped" if k < i2 and after not in written_bare else "kept")
             runs.append((variants, before is not None and raw_bare[before] == "minus" and "minus" not in written_bare,
-                         after in ("cents", "pence"), after in ("o'clock", "am", "pm")))
+                         cents, after in ("o'clock", "am", "pm")))
         # a whole amount and its cents joined by a unit of money said, not written ("one dollar and fifty
-        # cents" -> "$1.50"), may be one number
+        # cents" -> "$1.50"), may be one number; never two amounts of the major unit ("one dollar and
+        # fifty dollars")
         compounds = {}
         for r, (a, b) in enumerate(zip(said, said[1:])):
             between = [k for k in range(a[-1] + 1, b[0]) if raw_bare[k] not in CASUAL_DROPPABLE]
+            unit = next((raw_bare[k] for k in range(b[-1] + 1, len(raw_bare)) if raw_bare[k] not in CASUAL_DROPPABLE), "")
             cents = amount_words(b)[1:] if raw_bare[b[0]] == "and" else amount_words(b)
             whole, part = _piece_amount(amount_words(a)), _amount_of(cents)
             if (len(between) == 1 and raw_bare[between[0]] in MONEY_WORDS and raw_bare[between[0]] not in written_bare
+                    and unit not in MONEY_WORDS
                     and not raw_marks[a[-1]] and not raw_marks[between[0]] and not runs[r][1]
                     and whole is not None and "." not in whole and part is not None and "." not in part and int(part) < 100):
                 compounds[r] = _canonical(f"{whole}.{part:0>2}")

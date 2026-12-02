@@ -5242,6 +5242,9 @@ class V2TSmokeTests(unittest.TestCase):
             ("fifty three cents", "0.53 cents.", "fifty three cents."),
             ("one dollar and fifty cents", "$1.60.", "one dollar and fifty cents."),
             ("buy a ticket", "Buy 1 ticket.", "Buy a ticket."),
+            ("fifty three cents", "$53.", "fifty three cents."),
+            ("fifty three cents", "$0.53 cents.", "fifty three cents."),
+            ("one dollar and fifty dollars", "$1.50.", "one dollar and fifty dollars."),
             # ... and stay in every way a number is written for the words said
             ("fifty three cents", "53 cents.", "53 cents."),
             ("fifty three cents", "$0.53.", "$0.53."),
@@ -5261,6 +5264,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("one point five million", "$1,500,000.", "$1,500,000."),
             ("one dollar and fifty cents", "$1.50.", "$1.50."),
             ("one trillion", "1,000,000,000,000.", "1,000,000,000,000."),
+            ("wait one second", "Wait 1s.", "Wait 1s."),
+            ("the second of may", "The 2nd of May.", "The 2nd of May."),
             ("the twenty first century", "The 21st century.", "The 21st century."),
             ("send three three boxes", "Send 3 boxes.", "Send 3 boxes."),
             ("ask gpt four for help", "Ask GPT-4 for help.", "Ask GPT-4 for help."),

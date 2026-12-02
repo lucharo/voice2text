@@ -3179,6 +3179,174 @@
    }
   },
   {
+   "raw": "fifty three cents",
+   "clean": "$53.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "$53.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "$0.53 cents.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "$0.53 cents.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "53\u00a2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "53\u00a2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "53\u00a2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "53\u00a2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty dollars",
+   "clean": "$1.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one dollar and fifty dollars.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty dollars",
+   "clean": "$1.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one dollar and fifty dollars.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "wait one second",
+   "clean": "Wait 1s.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Wait 1s.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "wait one second",
+   "clean": "Wait 1s.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Wait 1s.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the second of may",
+   "clean": "The 2nd of May.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "The 2nd of May.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the second of may",
+   "clean": "The 2nd of May.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The 2nd of May.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one second",
+   "clean": "2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one second.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one second",
+   "clean": "2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one second.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],

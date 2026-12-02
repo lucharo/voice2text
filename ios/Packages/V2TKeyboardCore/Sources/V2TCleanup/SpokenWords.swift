@@ -413,6 +413,9 @@ private func groupedInThousands(_ text: PyStr) -> Bool {
   return groups.allSatisfy { $0.allSatisfy(isASCIIDigit) } && groups.dropFirst().allSatisfy { $0.count == 3 }
 }
 
+/// "cents" or "pence" after an amount: none, left out by the cleanup, or kept (backends._says_number's `cents`).
+enum CentsWord { case none, dropped, kept }
+
 /// Digits grouped in thousands by commas without them; any other text as it is (backends._ungrouped).
 func ungrouped(_ text: PyStr) -> PyStr { groupedInThousands(text) ? text.filter { $0 != "," } : text }
 
@@ -485,12 +488,16 @@ final class AmountReader {
   }
 
   /// Whether number words say the number `written` (backends._says_number).
-  func saysNumber(_ words: ArraySlice<PyStr>, _ written: WrittenNumber, minus: Bool, cents: Bool, clock: Bool) -> Bool {
+  func saysNumber(_ words: ArraySlice<PyStr>, _ written: WrittenNumber, minus: Bool, cents: CentsWord, clock: Bool) -> Bool {
     if written.negative != minus { return false }
     let text = ungrouped(written.text)
     let separators: Set<Unicode.Scalar> = [".", ",", ":"]
     let plain = !text.contains(",") && !text.contains(":") && text.filter({ $0 == "." }).count <= 1
     let value = pieceAmount(words)
+    if cents != .none && written.money {
+      guard cents == .dropped, written.scale == 0, plain, let value else { return false }
+      return canonicalNumber(shifted(value, -2)) == canonicalNumber(text)
+    }
     if written.scale > 0 {
       guard plain, let value else { return false }
       return canonicalNumber(value) == canonicalNumber(shifted(text, written.scale))
@@ -498,12 +505,7 @@ final class AmountReader {
     if !text.contains(where: separators.contains) {
       return readsAs(words, text[...]) || (value.map { canonicalNumber($0) == canonicalNumber(text) } ?? false)
     }
-    if plain, let value,
-      canonicalNumber(value) == canonicalNumber(text)
-        || (cents && written.money && canonicalNumber(shifted(value, -2)) == canonicalNumber(text))
-    {
-      return true
-    }
+    if plain, let value, canonicalNumber(value) == canonicalNumber(text) { return true }
     let parts = text.split(omittingEmptySubsequences: false, whereSeparator: separators.contains).map(Array.init)
     let seps = text.filter(separators.contains)
     if clock && seps == [":"] && parts[1] == "00".py && readsAs(words, parts[0][...]) { return true }
@@ -517,7 +519,7 @@ final class AmountReader {
   /// Whether the numbers `written` in digits, in order, are the amounts said in `runs`, in order; `compounds`
   /// maps a run to the amount it says with the next one when a unit of money joins them (backends.numbers_said).
   func numbersSaid(
-    _ runs: [(variants: [[PyStr]], minus: Bool, cents: Bool, clock: Bool)],
+    _ runs: [(variants: [[PyStr]], minus: Bool, cents: CentsWord, clock: Bool)],
     _ written: [(number: WrittenNumber, optional: Bool)],
     _ compounds: [Int: PyStr] = [:]
   ) -> Bool {
@@ -541,8 +543,8 @@ final class AmountReader {
             for e in (s + 1)...words.count {
               if e < words.count && crosses(all, e) { continue }
               for m in k..<max(k, written.count) {
-                if saysNumber(all[s..<e], written[m].number, minus: run.minus && s == 0, cents: run.cents && e == words.count,
-                  clock: run.clock && e == words.count)
+                if saysNumber(all[s..<e], written[m].number, minus: run.minus && s == 0,
+                  cents: e == words.count ? run.cents : .none, clock: run.clock && e == words.count)
                 {
                   todo.append([e, m + 1])
                 }
@@ -1015,31 +1017,41 @@ public func keepSpokenWords(
       written += found.map { ($0, allowed.contains(bare(t))) }
     }
     if apart && (cuts(i1) || cuts(i2)) { return false }
-    var runs: [(variants: [[PyStr]], minus: Bool, cents: Bool, clock: Bool)] = []
+    var runs: [(variants: [[PyStr]], minus: Bool, cents: CentsWord, clock: Bool)] = []
     let said = runsIn(i1, i2, writtenBare)
     for run in said {
-      let words = amountWordsOf(run)
-      var variants = [words]
+      // "second" after a number may be the unit of time ("one second" -> "1s"), not "two"
+      let spans = [run] + (run.count > 1 && rawBare[run[run.count - 1]] == "second".py ? [Array(run.dropLast())] : [])
+      var variants = spans.map(amountWordsOf)
       if repeats {  // as `unwritten` below: a repeat of the word before, or of a kept word after
-        let once = zip(run, words).filter { i, _ in
-          !((i > 0 && rawBare[i - 1] == rawBare[i])
-            || (i == i2 - 1 && i + 1 < rawBare.count && rawBare[i + 1] == rawBare[i]))
-        }.map(\.1)
-        if once != words { variants.append(once) }
+        for span in spans {
+          let once = amountWordsOf(span.filter { i in
+            !((i > 0 && rawBare[i - 1] == rawBare[i])
+              || (i == i2 - 1 && i + 1 < rawBare.count && rawBare[i + 1] == rawBare[i]))
+          })
+          if !variants.contains(once) { variants.append(once) }
+        }
       }
       // "minus" said in this stretch and not written makes the first number negative
       let before = (i1..<max(i1, run[0])).reversed().first { !casualDroppable.contains(rawBare[$0]) }
-      let after = ((run[run.count - 1] + 1)..<max(run[run.count - 1] + 1, rawBare.count))
-        .first { !casualDroppable.contains(rawBare[$0]) }.map { rawBare[$0] } ?? []
+      let next = ((run[run.count - 1] + 1)..<max(run[run.count - 1] + 1, rawBare.count))
+        .first { !casualDroppable.contains(rawBare[$0]) }
+      let after = next.map { rawBare[$0] } ?? []
+      // "cents" left out by the cleanup lies in this stretch and is not written
+      let cents: CentsWord = after != "cents".py && after != "pence".py
+        ? .none : (next! < i2 && !writtenBare.contains(after) ? .dropped : .kept)
       runs.append((variants, before.map { rawBare[$0] == "minus".py } == true && !writtenBare.contains("minus".py),
-        after == "cents".py || after == "pence".py, after == "o'clock".py || after == "am".py || after == "pm".py))
+        cents, after == "o'clock".py || after == "am".py || after == "pm".py))
     }
     // a whole amount and its cents joined by a unit of money said, not written, may be one number
     var compounds: [Int: PyStr] = [:]
     for (r, (a, b)) in zip(said, said.dropFirst()).enumerated() {
       let between = ((a[a.count - 1] + 1)..<b[0]).filter { !casualDroppable.contains(rawBare[$0]) }
+      let unit = ((b[b.count - 1] + 1)..<max(b[b.count - 1] + 1, rawBare.count))
+        .first { !casualDroppable.contains(rawBare[$0]) }.map { rawBare[$0] } ?? []
       let centsWords = rawBare[b[0]] == "and".py ? Array(amountWordsOf(b).dropFirst()) : amountWordsOf(b)
       guard between.count == 1, moneyWords.contains(rawBare[between[0]]), !writtenBare.contains(rawBare[between[0]]),
+        !moneyWords.contains(unit),
         !rawMarks[a[a.count - 1]], !rawMarks[between[0]], !runs[r].minus,
         let whole = reader.pieceAmount(amountWordsOf(a)[...]), !whole.contains("."),
         let part = reader.amount(centsWords[...]), !part.contains("."), let cents = Int(String(py: part)), cents < 100
