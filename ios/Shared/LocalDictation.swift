@@ -113,6 +113,8 @@ import V2TSpeech
   private var generation = 0
   private var currentLanguage = ""
   private var startedAt = ContinuousClock.now
+  /// The microphone is recording for the current dictation: end() has not been called on it yet.
+  private var sourceOpen = false
 
   struct Report: Equatable {
     /// The text typed; false when the model heard nothing (or the dictation was a stray tap), so nothing was typed.
@@ -152,6 +154,7 @@ import V2TSpeech
     startedAt = .now
     speech.preload()
     source.begin()
+    sourceOpen = true
     let language = currentLanguage, model = speech.model, speech = speech
     live = LiveTranscription(source: source, isReady: { speech.isReady }) { try await model.transcribe($0, language: language) }
     liveCleanup = nil
@@ -191,9 +194,12 @@ import V2TSpeech
     self.liveCleanup = nil
     finishing = Task {
       try? await Task.sleep(for: Self.tail)
+      // cancelled during the tail (and maybe a new dictation begun): the microphone is the new one's now
+      guard id == generation, !Task.isCancelled else { live?.abandon(); liveCleanup?.abandon(); return }
       live?.stopFeeding()
       liveCleanup?.stop()
       let samples = source.end()
+      sourceOpen = false
       await finish(samples, id: id, live: live, liveCleanup: liveCleanup, language: language, stoppedAt: stoppedAt)
       if id == generation { finishing = nil; state = .idle }
     }
@@ -204,7 +210,7 @@ import V2TSpeech
     guard state != .idle else { return }
     generation += 1
     stopMeter()
-    if state == .listening { _ = source.end() }
+    if sourceOpen { _ = source.end(); sourceOpen = false }  // listening, or Done's tail not yet taken
     live?.abandon()
     liveCleanup?.abandon()
     live = nil

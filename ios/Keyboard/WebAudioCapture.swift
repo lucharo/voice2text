@@ -117,7 +117,10 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
 
   /// The page's start call for the microphone the user chose: "This iPhone" asks for the built-in one, as the app's
   /// `Recorder` does, so a wired headset does not take over.
-  @MainActor private var startCall: String { "start(\(Settings.shared.microphoneChoice == .iPhone))" }
+  @MainActor private var startCall: String {
+    lock.lock(); let current = attempt; lock.unlock()
+    return "start(\(Settings.shared.microphoneChoice == .iPhone), \(current))"
+  }
 
   @MainActor private func stopPage() {
     startWhenLoaded = false
@@ -135,6 +138,11 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
 
   @MainActor fileprivate func received(_ body: Any) {
     guard let m = body as? [String: Any], let kind = m["t"] as? String else { return }
+    if kind != "ready" {
+      // a message from an earlier recording's start (one that resolved after Stop) is not this recording's
+      lock.lock(); let current = attempt; lock.unlock()
+      guard (m["g"] as? Int) == current else { return }
+    }
     switch kind {
     case "ready":
       pageLoaded = true
@@ -203,7 +211,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
   static let page = """
   <!doctype html><html><body><script>
   const post = m => window.webkit.messageHandlers.v2t.postMessage(m);
-  let stream = null, ctx = null, src = null, proc = null;
+  let stream = null, ctx = null, src = null, proc = null, cur = -1;
   function b64(i16) {
     const u = new Uint8Array(i16.buffer); let s = '';
     for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
@@ -211,39 +219,53 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
   }
   const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
   const builtIn = label => /iphone|ipad|built-in/i.test(label || '');
-  async function start(wantBuiltIn) {
+  async function start(wantBuiltIn, g) {
+    cur = g;
+    const gone = () => cur !== g;  // stop(), or a newer start, came while this one awaited
+    const drop = st => { if (st) st.getTracks().forEach(t => t.stop()); };
+    let st = null, c = null;
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw { name: 'Unavailable', message: 'getUserMedia is not available' };
       if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
-      stream = await navigator.mediaDevices.getUserMedia({ audio: raw });
-      const first = stream.getAudioTracks()[0];
+      st = await navigator.mediaDevices.getUserMedia({ audio: raw });
+      if (gone()) { drop(st); return; }
+      const first = st.getAudioTracks()[0];
       if (wantBuiltIn && first && first.label && !builtIn(first.label)) {
         // another input took over (a wired headset): ask for the built-in microphone by its id, or give up
+        drop(st); st = null;
         const mic = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === 'audioinput' && builtIn(d.label));
-        stream.getTracks().forEach(t => t.stop());
+        if (gone()) return;
         if (!mic) throw { name: 'WrongInput', message: 'the built-in microphone is not available' };
-        stream = await navigator.mediaDevices.getUserMedia({ audio: Object.assign({ deviceId: { exact: mic.deviceId } }, raw) });
-        if (!builtIn(stream.getAudioTracks()[0].label)) throw { name: 'WrongInput', message: 'the built-in microphone was not given' };
+        st = await navigator.mediaDevices.getUserMedia({ audio: Object.assign({ deviceId: { exact: mic.deviceId } }, raw) });
+        if (gone()) { drop(st); return; }
+        if (!builtIn(st.getAudioTracks()[0].label)) throw { name: 'WrongInput', message: 'the built-in microphone was not given' };
       }
-      ctx = new AudioContext();
-      if (ctx.state !== 'running') await ctx.resume();
+      c = new AudioContext();
+      if (c.state !== 'running') await c.resume();
+      if (gone()) { drop(st); c.close(); return; }
+      // this start is the current one: only now does it take the globals stop() ends
+      stream = st; ctx = c;
       src = ctx.createMediaStreamSource(stream);
       proc = ctx.createScriptProcessor(2048, 1, 1);
       proc.onaudioprocess = e => {
+        if (gone()) return;
         const d = e.inputBuffer.getChannelData(0), o = new Int16Array(d.length);
         for (let i = 0; i < d.length; i++) { const v = Math.max(-1, Math.min(1, d[i])); o[i] = v < 0 ? v * 32768 : v * 32767; }
-        post({ t: 'pcm', d: b64(o) });
+        post({ t: 'pcm', g, d: b64(o) });
       };
       src.connect(proc); proc.connect(ctx.destination);
       const track = stream.getAudioTracks()[0];
-      track.onended = () => post({ t: 'ended' });
-      post({ t: 'started', rate: ctx.sampleRate, label: track.label || '' });
+      track.onended = () => { if (!gone()) post({ t: 'ended', g }); };
+      post({ t: 'started', g, rate: ctx.sampleRate, label: track.label || '' });
     } catch (e) {
-      stop();
-      post({ t: 'error', name: (e && e.name) || 'Error', message: (e && e.message) || String(e) });
+      if (gone()) { drop(st); if (c) c.close(); return; }
+      drop(st); if (c) c.close();
+      cur = -1;
+      post({ t: 'error', g, name: (e && e.name) || 'Error', message: (e && e.message) || String(e) });
     }
   }
   function stop() {
+    cur = -1;
     try {
       if (proc) { proc.onaudioprocess = null; proc.disconnect(); }
       if (src) src.disconnect();

@@ -149,6 +149,26 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(box.texts == [])
   }
 
+  /// Done, then Cancel and a new dictation within Done's tail: the cancelled one never ends the new recording.
+  @Test func aDictationCancelledInDonesTailLeavesTheNextRecordingAlone() async throws {
+    let mic = KeyboardMic(seconds: 1)
+    let speech = WordsSpeech("hello")
+    let (d, box) = try dictation(speech, mic: mic)
+
+    d.start()
+    d.stop()
+    d.cancel()  // inside the 150 ms tail
+    d.start()
+    try await Task.sleep(for: .milliseconds(400))
+
+    #expect(d.state == .listening)
+    #expect(mic.begins == 2)
+    #expect(mic.ends == 1)  // the cancelled recording's, by cancel
+    #expect(box.texts == [])
+    #expect(await speech.decodes == 0)
+    d.cancel()
+  }
+
   @Test func aStrayTapTypesNothing() async throws {
     let speech = WordsSpeech("hello")
     let (d, box) = try dictation(speech, mic: KeyboardMic(seconds: 0.2))

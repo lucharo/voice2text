@@ -799,7 +799,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     speech.preload()
     let source: AudioSource
-    if let path = Settings.shared.keyboardFixtureAudio, let clip = FixtureAudio(path: path) {
+    if let path = Settings.shared.keyboardFixtureAudio {
+      // a UI test asked for its clip: never fall back to the real microphone
+      guard let clip = FixtureAudio(path: path) else { return off("test clip unreadable") }
       source = clip
     } else {
       let capture = webCapture ?? WebAudioCapture()
