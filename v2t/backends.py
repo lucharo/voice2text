@@ -1248,17 +1248,20 @@ class DisfluencyPlan:
         self.restart_fillers = {k for a, b in phrases for k in range(a, b)}
         # a restart never starts or ends inside one of those ("I [I] mean it" is no restart of "I")
         self._inside = {k for a, b in phrases for k in range(a + 1, b)}
-        # the "at" an address's later dot or underscore belongs to, back over words with no pause
-        # ("jane at acme research corp dot com"): when that "at" is written "@", the dot is written in
-        # the same joined word (keep_spoken_words checks it after its pass)
+        # the "at" an address's later dot or underscore belongs to, back along words joined by spoken
+        # symbols with no pause or plain space between ("jo at x dot co dot uk"; not "readme dot md"
+        # after "jo at x dot com and open"): when that "at" is written "@", the dot is written in the
+        # same joined word (keep_spoken_words checks it after its pass)
         self.address_head: dict[int, int] = {}
         for g, w in enumerate(self.bare):
             if w in ("dot", "underscore"):
-                k = g - 1
-                while k >= max(0, g - PIECE_WORDS) and not self.marks[k] and self.bare[k] != "at":
-                    k -= 1
-                if k >= max(0, g - PIECE_WORDS) and self.bare[k] == "at" and not self.marks[k]:
-                    self.address_head[g] = k
+                k = g - 1  # a word, then a symbol before it, and so on back to the "at"
+                while k >= 1 and self.bare[k] and self.bare[k] not in SYMBOL_FOR and not self.marks[k] \
+                        and self.bare[k - 1] in GLUE_SYMBOLS and not self.marks[k - 1]:
+                    if self.bare[k - 1] == "at":
+                        self.address_head[g] = k - 1
+                        break
+                    k -= 2
         licensed_alone = self._same_words(fillers | self._retractions())
         restarts = self._same_words(self._restarts())
         self.drops = licensed_alone | restarts

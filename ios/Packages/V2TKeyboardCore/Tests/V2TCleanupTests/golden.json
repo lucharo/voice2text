@@ -6199,10 +6199,10 @@
    "clean": "Mail jane@acme research corp.com.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "Mail jane at acme research corp.com.",
+   "text": "Mail jane@acme research corp.com.",
    "counts": {
     "restored": 0,
-    "reverted": 3,
+    "reverted": 0,
     "removed": 0
    }
   },
@@ -6275,6 +6275,30 @@
    "counts": {
     "restored": 0,
     "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "email jo at x dot com and open readme dot md",
+   "clean": "Email jo@x.com and open readme.md.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Email jo@x.com and open readme.md.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jo at x dot co dot uk",
+   "clean": "Mail jo@x.co .uk.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jo at x dot co dot .uk.",
+   "counts": {
+    "restored": 0,
+    "reverted": 6,
     "removed": 0
    }
   },

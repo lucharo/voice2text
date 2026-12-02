@@ -388,11 +388,18 @@ struct DisfluencyPlan {
         inside.formUnion((at + 1)..<(at + p.count))
       }
     }
+    // back along words joined by spoken symbols, with no pause or plain space between (backends.address_head)
     for (g, w) in bareTokens.enumerated() where w == "dot".py || w == "underscore".py {
-      let floor = max(0, g - pieceWords)
-      var k = g - 1
-      while k >= floor && !marks[k] && bareTokens[k] != "at".py { k -= 1 }
-      if k >= floor && bareTokens[k] == "at".py && !marks[k] { addressHead[g] = k }
+      var k = g - 1  // a word, then a symbol before it, and so on back to the "at"
+      while k >= 1 && !bareTokens[k].isEmpty && symbolFor[bareTokens[k]] == nil && !marks[k]
+        && glueSymbols.contains(bareTokens[k - 1]) && !marks[k - 1]
+      {
+        if bareTokens[k - 1] == "at".py {
+          addressHead[g] = k - 1
+          break
+        }
+        k -= 2
+      }
     }
     let licensedAlone = sameWords(fillerSpans.union(retractions()))
     let restartSpans = sameWords(restarts())

@@ -333,6 +333,9 @@ DISFLUENT = [
     ("user at acme dot com slash login", "user@acme.com /login."),
     ("path foo slash bar slash baz", "Path foo/bar /baz."),
     ("path foo slash bar slash baz", "Path foo/bar/baz."),
+    # the seventeenth review of #257: a file name after an address in the same sentence
+    ("email jo at x dot com and open readme dot md", "Email jo@x.com and open readme.md."),
+    ("mail jo at x dot co dot uk", "Mail jo@x.co .uk."),
     ("at um staging dot fernhill.io slash admin", "At staging.fernhill.io/admin."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
