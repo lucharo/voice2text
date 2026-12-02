@@ -90,7 +90,8 @@ def cmd_csv(a) -> None:
     con = sqlite3.connect(ROOT / "home" / "history" / "history.sqlite")
     con.row_factory = sqlite3.Row
     runs = {}
-    for row in con.execute("SELECT * FROM transcriptions ORDER BY id"):
+    # file runs only: a dictation recorded in this home has no source
+    for row in con.execute("SELECT * FROM transcriptions WHERE source IS NOT NULL ORDER BY id"):
         runs[Path(row["source"]).stem] = dict(row)  # the latest run of each clip wins
     out, missing = [], []
     for m in meta:
