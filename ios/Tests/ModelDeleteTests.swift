@@ -18,8 +18,15 @@ final class SilentAudio: AudioSource, @unchecked Sendable {
 }
 
 /// Deleting the speech model never pulls it from under a dictation that is still being transcribed.
-@MainActor struct ModelDeleteTests {
+@Suite(.serialized) @MainActor struct ModelDeleteTests {
   let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-delete-\(UUID().uuidString)")
+
+  /// One suite for the class, emptied per test (a generated name per test leaves a plist behind each run).
+  let defaults: UserDefaults = {
+    let d = UserDefaults(suiteName: "v2t-model-delete-tests")!
+    d.removePersistentDomain(forName: "v2t-model-delete-tests")
+    return d
+  }()
 
   /// A service whose model is "on the device" and has loaded there before: a temporary folder with one file it
   /// requires.
@@ -30,7 +37,26 @@ final class SilentAudio: AudioSource, @unchecked Sendable {
     let store = ModelStore(modelFolder: model, folders: [dir.appending(path: "Models")]) { ModelStore.hasAll(["vocab.json"], in: $0) }
     store.markLoaded()
     return DictationService(recommendation: .current, history: History(file: dir.appending(path: "h.json")),
-                            dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: SilentAudio(), store: store)
+                            dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: SilentAudio(), store: store,
+                            defaults: defaults)
+  }
+
+  /// The keyboard is loading the model for a dictation of its own (#243): Delete keeps the files and says why; a mark
+  /// left by a keyboard that ended mid-load (older than the timeout) does not block it.
+  @Test func deleteWaitsWhileTheKeyboardLoadsTheModel() async throws {
+    let dictation = try service()
+    dictation.refreshModelStorage()
+    defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.keyboardLoadingKey)
+
+    await dictation.deleteModel()
+
+    #expect(dictation.modelOnDevice)
+    #expect(dictation.storageError == DictationService.keyboardLoadingMessage)
+
+    defaults.set(Date().timeIntervalSince1970 - DictationChannel.keyboardLoadTimeout - 1, forKey: DictationChannel.keyboardLoadingKey)
+    await dictation.deleteModel()
+
+    #expect(dictation.modelOnDevice == false)
   }
 
   /// Stop, then the mic session stopped while that dictation is still being transcribed: Delete waits for it.

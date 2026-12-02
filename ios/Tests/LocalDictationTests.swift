@@ -60,15 +60,21 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
 
 /// Dictation inside the keyboard (#243): what it types, what it keeps for History, and that Cancel, a stray tap and a
 /// model that fails to load type nothing.
-@MainActor struct LocalDictationTests {
+@Suite(.serialized) @MainActor struct LocalDictationTests {
   let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-local-\(UUID().uuidString)")
   var inbox: URL { dir.appending(path: "inbox.jsonl") }
+  /// One suite for the class, emptied per test: the loader's marks never reach the App Group's real defaults.
+  let defaults: UserDefaults = {
+    let d = UserDefaults(suiteName: "v2t-local-dictation-tests")!
+    d.removePersistentDomain(forName: "v2t-local-dictation-tests")
+    return d
+  }()
 
   func dictation(_ speech: WordsSpeech, mic: KeyboardMic, dictionary: String = "") throws -> (LocalDictation, Box) {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let words = PersonalDictionary(file: dir.appending(path: "dictionary.txt"))
     try words.save(PersonalDictionary.header + dictionary)
-    let d = LocalDictation(source: mic, speech: SpeechLoader(model: speech, language: { "en" }), dictionary: words,
+    let d = LocalDictation(source: mic, speech: SpeechLoader(model: speech, language: { "en" }, defaults: defaults), dictionary: words,
                            cleaner: { nil }, inbox: inbox, language: { "en" })
     let box = Box()
     d.onText = { box.texts.append($0) }
@@ -208,6 +214,35 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(d.canRecord == false)
     #expect(d.state == .idle)
     #expect(mic.begins == 1)
+  }
+
+  /// While the keyboard loads the model it marks it, so the app's Delete waits; the mark goes when the load ends.
+  @Test func theLoadIsMarkedWhileItRuns() async throws {
+    let speech = WordsSpeech("hello", holdLoad: true)
+    let loader = SpeechLoader(model: speech, language: { "en" }, defaults: defaults)
+
+    loader.preload()
+    let deadline = Date().addingTimeInterval(5)
+    while !(await speech.loadIsHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    let duringLoad = DictationChannel.keyboardIsLoading(defaults)
+    await speech.releaseLoad()
+    try await loader.ready()
+
+    #expect(duringLoad)
+    #expect(DictationChannel.keyboardIsLoading(defaults) == false)
+  }
+
+  /// The app marks the model missing as it starts deleting it: the keyboard loads nothing from those files.
+  @Test func noLoadStartsWhileTheAppDeletesTheModel() async throws {
+    defaults.set(true, forKey: DictationChannel.modelMissingKey)
+    let speech = WordsSpeech("hello")
+    let loader = SpeechLoader(model: speech, language: { "en" }, defaults: defaults)
+
+    loader.preload()
+    await #expect(throws: (any Error).self) { try await loader.ready() }
+
+    #expect(loader.failed)
+    #expect(await speech.loads == 0)
   }
 
   @Test func aStrayTapTypesNothing() async throws {

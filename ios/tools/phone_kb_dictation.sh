@@ -54,7 +54,7 @@ grep "PHONE KB DICTATION" "$out/test.log" | sort -u > "$out/typed.txt" || true
 # the folder is the first line; sed reads to the end, so the script's later output never meets a closed pipe
 log=$(V2T_FETCH_RELAUNCH=1 tools/fetch_kb_log.sh "$udid" | sed -n 1p)
 cp "$log"/*.jsonl "$out"/
-grep -h '"local-dictation' "$out"/*.jsonl > "$out/local-dictation.jsonl" || true
+python3 tools/kb_local_dictation.py "$out" "$started" > "$out/local-dictation.jsonl" || true  # this run's lines only
 # the screenshots out of the result bundle, then the bundle (tens of MB) goes
 # (kept when the export fails, so no screenshot is lost)
 if xcrun xcresulttool export attachments --path "$out/test.xcresult" --output-path "$out/attachments" > /dev/null 2>&1; then

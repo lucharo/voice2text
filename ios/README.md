@@ -58,13 +58,20 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 | Cleanup guard | `Packages/V2TKeyboardCore` (`V2TCleanup`) | The Mac app's cleanup prompt and `keep_spoken_words` guard, ported to Swift and checked against the Python output (`tools/cleanup_golden.py`). |
 | Keyboard | `Keyboard/` | The keyboard extension: keys drawn with Core Animation, touch handling, previews, long-press accents, swipe trail, held delete, space-bar cursor, the suggestion bar and the mic. |
 | App | `App/` | About v2t (opens by itself on the first launch, then from its row), setup, the model download (only when you tap Download), the microphone session, transcription (through `V2TSpeech`), cleanup, dictionary and its iCloud sync, history. |
-| Shared | `Shared/` | Settings and the dictionary in the App Group, and the keyboard-to-app dictation channel. |
+| Shared | `Shared/` | Settings and the dictionary in the App Group, the keyboard-to-app dictation channel, and the dictation code the app and the keyboard both run (pieces while recording, cleanup, the keyboard's own dictation and its History inbox). |
 
 ### Dictation from the keyboard
 
-iOS gives keyboards no microphone, so the app records:
+With no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
+recording strip, Done types the text in place, and the dictation joins History when v2t next opens. iOS refuses a
+keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
+it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
+while iOS keeps the keyboard running. The same pieces while recording, cleanup and dictionary replacements apply,
+and nothing leaves the device. Only Nemotron devices dictate this way; elsewhere, and whenever the keyboard cannot
+record (no Full Access, the model not downloaded or failing to load, Lockdown Mode or WebKit refusing the
+microphone, "This iPhone" chosen while another input takes over), the app records:
 
-1. With no microphone session running, the keyboard's mic opens v2t once. v2t starts recording at once and asks you
+1. The keyboard's mic opens v2t once. v2t starts recording at once and asks you
    to swipe back to the app you were typing in (iOS offers no way to send you back automatically).
 2. The session then stays on for 15 minutes after your last dictation (Keep the mic ready for, under the switch:
    5 min, 15 min, 1 hour or until turned off). During that time the mic records from the keyboard without leaving your app. The orange

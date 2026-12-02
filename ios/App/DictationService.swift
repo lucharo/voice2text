@@ -43,7 +43,9 @@ import V2TSpeech
   /// The time now; unit tests move it on to reach the session's expiry.
   private let now: () -> Date
   private static func defaultRecorder() -> AudioSource {
-    guard let path = ProcessInfo.processInfo.environment["V2T_FIXTURE_AUDIO"] else { return Recorder() }
+    // a keyboard UI test's clip counts too: its mic key may still open the app (a model the keyboard cannot load)
+    let env = ProcessInfo.processInfo.environment
+    guard let path = env["V2T_FIXTURE_AUDIO"] ?? env["V2T_KEYBOARD_FIXTURE_AUDIO"] else { return Recorder() }
     // a test asked for the synthetic clip: never fall back to the real microphone
     guard let f = FixtureAudio(path: path) else { preconditionFailure("V2T_FIXTURE_AUDIO is set but unreadable: \(path)") }
     return f
@@ -181,9 +183,14 @@ import V2TSpeech
     modelBytes > 0 && !deletingModel && pendingTranscriptions == 0 && !engineState.isPreparing && state != .listening && state != .transcribing
   }
 
+  /// Shown when Delete is tapped while the keyboard reads the model's files for a dictation of its own (#243).
+  static let keyboardLoadingMessage = "The keyboard is loading the speech model for a dictation. Try again in a moment."
+
   /// Deletes the model's files and its compiled copy; dictation then needs a new download.
   func deleteModel() async {
     guard canDeleteModel else { return }
+    // the keyboard is loading the model for a dictation it recorded itself: deleting now would lose that recording
+    guard !DictationChannel.keyboardIsLoading(defaults, now: now()) else { storageError = Self.keyboardLoadingMessage; return }
     deletingModel = true
     defer { deletingModel = false }
     storageError = nil

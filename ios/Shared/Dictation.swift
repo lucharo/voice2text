@@ -83,6 +83,18 @@ enum DictationChannel {
   /// same one when it dictates by itself (#243).
   static let speechModelKey = "dictation.speechModel"
 
+  /// When the keyboard began loading the speech model from its files (seconds since 1970), removed when the load
+  /// ends: the app does not delete the model meanwhile (#243). Older than `keyboardLoadTimeout` means the keyboard
+  /// ended mid-load and the mark is stale.
+  static let keyboardLoadingKey = "dictation.keyboardLoading"
+  /// The slowest load measured inside the keyboard was 31 s (iPhone 16 Pro, first open after an install).
+  static let keyboardLoadTimeout: TimeInterval = 120
+
+  static func keyboardIsLoading(_ defaults: UserDefaults, now: Date = Date()) -> Bool {
+    let since = defaults.double(forKey: keyboardLoadingKey)
+    return since > 0 && now.timeIntervalSince1970 - since < keyboardLoadTimeout
+  }
+
   /// How many levels the app keeps (12.8 s at 20 a second): one per bar of the keyboard's waveform, which draws a bar
   /// every 6 pt. The widest keyboard, a 13-inch iPad in landscape (1,376 pt), draws 225; with fewer levels than bars
   /// the left part of the waveform stayed flat (#227). 256 covers a keyboard up to 1,560 pt wide.

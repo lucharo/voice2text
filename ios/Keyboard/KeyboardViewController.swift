@@ -782,6 +782,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       dictation.local = nil
       dlog("local-dictation-off", [.init("reason", .s(reason)), .init("avail_mb", .i(SpeechLoader.availableMB))])
     }
+    // a UI test's clip: checked before anything else, so an unreadable one stops the test whatever path it takes
+    let fixture = Settings.shared.keyboardFixtureAudio.map { path in
+      FixtureAudio(path: path) ?? { preconditionFailure("V2T_KEYBOARD_FIXTURE_AUDIO is set but unreadable: \(path)") }()
+    }
     guard hasFullAccess else { return off("no full access") }
     guard !Settings.shared.defaults.bool(forKey: DictationChannel.modelMissingKey) else { return off("no model") }
     if Self.speech == nil {
@@ -799,11 +803,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     speech.preload()
     let source: AudioSource
-    if let path = Settings.shared.keyboardFixtureAudio {
-      // a UI test asked for its clip: never fall back to a real microphone, the keyboard's or the app's (as the app's
-      // own V2T_FIXTURE_AUDIO does)
-      guard let clip = FixtureAudio(path: path) else { preconditionFailure("V2T_KEYBOARD_FIXTURE_AUDIO is set but unreadable: \(path)") }
-      source = clip
+    if let fixture {
+      source = fixture  // a UI test's clip; the app records it too, should the mic key open the app
     } else {
       let capture = webCapture ?? WebAudioCapture()
       webCapture = capture

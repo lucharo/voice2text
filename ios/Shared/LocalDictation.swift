@@ -26,18 +26,31 @@ import V2TSpeech
     return bytes / 1_048_576
   }
 
-  init(model: any SpeechModel, language: @escaping () -> String = { Settings.shared.speechLanguage }) {
+  private let defaults: UserDefaults
+
+  init(model: any SpeechModel, language: @escaping () -> String = { Settings.shared.speechLanguage },
+       defaults: UserDefaults = Settings.shared.defaults) {
     self.model = model
     self.language = language
+    self.defaults = defaults
   }
 
   /// Starts loading, once; a load that failed is not tried again in this process (damaged files fail offline, and
   /// only the app's Try again may repair them).
   func preload() {
     guard loading == nil else { return }
-    let model = model, language = language()
+    let model = model, language = language(), defaults = defaults
     let started = ContinuousClock.now
+    // the app is deleting the model (it marks it missing first): no load from files about to go
+    if defaults.bool(forKey: DictationChannel.modelMissingKey) {
+      failed = true
+      loading = Task { throw SpeechEngine.EngineError.notReady }
+      return
+    }
+    // while this reads the model's files, the app's Delete waits (DictationService.deleteModel)
+    defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.keyboardLoadingKey)
     loading = Task { [weak self] in
+      defer { defaults.removeObject(forKey: DictationChannel.keyboardLoadingKey) }
       do {
         try await model.prepare(language: language, allowDownload: false) { _ in }
         self?.isReady = true
