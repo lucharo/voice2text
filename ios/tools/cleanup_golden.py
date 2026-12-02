@@ -198,7 +198,11 @@ KEEP = [
     ("one dollar and fifty cents", "$1+$50.", []),
     ("one dollar and fifty cents", "$1+50\u00a2.", []),
     ("ask gpt four", "Ask GPT-4.", []),
-    ("ten to twenty", "10-20.", []),
+    # the ninth review of #258: a minus after the currency sign, a time reading ending on "and"
+    ("the balance is forty dollars today", "The balance is US$-40 today.", []),
+    ("the balance is minus forty dollars today", "The balance is US$-40 today.", []),
+    ("we ranked first and second", "We ranked 1st.", []),
+    ("we ranked first and second", "We ranked 1st and 2nd.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),

@@ -394,7 +394,6 @@ func writtenNumbers(_ token: PyStr) -> [WrittenNumber]? {
   return spans.enumerated().map { k, span in
     let prefix = Array(token[(k > 0 ? spans[k - 1].end : 0)..<span.start])
     let after = Array(token[span.end..<(k + 1 < spans.count ? spans[k + 1].start : n)])
-    let letter = prefix.firstIndex(where: isASCIILetter) ?? prefix.count
     func suffix(_ words: [PyStr]) -> Bool {
       words.contains { w in
         w.count <= after.count && Py.lower(Array(after[..<w.count])) == w && !(w.count < after.count && isASCIILetter(after[w.count]))
@@ -403,7 +402,9 @@ func writtenNumbers(_ token: PyStr) -> [WrittenNumber]? {
     let scale = scaleSuffixes.first { suffix([$0.suffix]) }?.power ?? 0
     return WrittenNumber(
       text: Array(token[span.start..<span.end]),
-      negative: k == 0 && prefix[..<letter].contains { $0 == "-" || $0 == "\u{2212}" }, scale: scale,
+      negative: k == 0
+        && prefix.indices.contains { j in (prefix[j] == "-" || prefix[j] == "\u{2212}") && !(j > 0 && isASCIILetter(prefix[j - 1])) },
+      scale: scale,
       money: prefix.contains { $0 == "$" || $0 == "\u{00a3}" || $0 == "\u{20ac}" }, cent: after.contains("\u{00a2}"),
       ordinal: suffix(ordinalSuffixes), seconds: suffix(secondSuffixes))
   }
@@ -1040,9 +1041,14 @@ public func keepSpokenWords(
     var runs: [(variants: [(words: [PyStr], second: SecondWord)], minus: Bool, cents: CentsWord, clock: Bool)] = []
     let said = runsIn(i1, i2, writtenBare)
     for run in said {
-      // "second" at the end is "two" before an ordinal suffix ("22nd") or else the unit of time ("20s")
-      let spans: [([Int], SecondWord)] = rawBare[run[run.count - 1]] == "second".py
-        ? [(run, .ordinal), (Array(run.dropLast()), .unit)] : [(run, .none)]
+      // "second" at the end is "two" before an ordinal suffix ("22nd") or the unit of time before a seconds suffix
+      // ("20s"); read as time, the amount before it ends on a number ("first and second" is no "1st")
+      var spans: [([Int], SecondWord)] = [(run, .none)]
+      if rawBare[run[run.count - 1]] == "second".py {
+        var unit = Array(run.dropLast())
+        while let last = unit.last, rawBare[last] == "and".py { unit.removeLast() }
+        spans = [(run, .ordinal)] + (unit.isEmpty ? [] : [(unit, .unit)])
+      }
       var variants: [(words: [PyStr], second: SecondWord)] = []
       for (span, second) in spans {
         var readings = [span]

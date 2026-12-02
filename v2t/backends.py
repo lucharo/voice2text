@@ -1258,7 +1258,8 @@ def _written_numbers(token: str) -> list[WrittenNumber] | None:
     """The numbers written in digits in `token`, in order, each with the signs around it: those between the
     number before and it ("$25" -> 25 in money, "$1+$50" -> two amounts in money), and those after it up to
     the next ("3:30pm" -> 3:30, "53\u00a2" -> 53 cents, "$1.5M" -> 1.5 times a million). Only the first
-    may be negative, by a minus before any letter ("-40", "-US$40"; "GPT-4" -> 4, "10-20" -> 10 and 20).
+    may be negative, by a minus not right after a letter ("-40", "-US$40", "US$-40"; "GPT-4" -> 4, "10-20"
+    -> 10 and 20).
     None when it holds another kind of digit ("x\u00b2", "\u0663"), which no number word is written as."""
     spans, i, n = [], 0, len(token)
     while i < n:
@@ -1278,7 +1279,6 @@ def _written_numbers(token: str) -> list[WrittenNumber] | None:
     for k, (start, end) in enumerate(spans):
         prefix = token[spans[k - 1][1] if k else 0 : start]
         after = token[end : spans[k + 1][0] if k + 1 < len(spans) else n]
-        letter = next((j for j, c in enumerate(prefix) if _ascii_letter(c)), len(prefix))
 
         def suffix(words) -> bool:
             return any(after[: len(w)].lower() == w and not (len(w) < len(after) and _ascii_letter(after[len(w)]))
@@ -1286,7 +1286,8 @@ def _written_numbers(token: str) -> list[WrittenNumber] | None:
 
         scale = next((power for word, power in _SCALE_SUFFIX.items() if suffix((word,))), 0)
         out.append(WrittenNumber(
-            token[start:end], k == 0 and any(c in "-\u2212" for c in prefix[:letter]), scale,
+            token[start:end],
+            k == 0 and any(c in "-\u2212" and not (j and _ascii_letter(prefix[j - 1])) for j, c in enumerate(prefix)), scale,
             any(c in "$\u00a3\u20ac" for c in prefix), "\u00a2" in after,
             suffix(_ORDINAL_SUFFIXES), suffix(_SECOND_SUFFIXES)))
     return out
@@ -1876,8 +1877,15 @@ def keep_spoken_words(
             return False
         runs, said = [], runs_in(i1, i2, written_bare)
         for run in said:
-            # "second" at the end is "two" before an ordinal suffix ("22nd") or else the unit of time ("20s")
-            spans = [(run, "ordinal"), (run[:-1], "unit")] if raw_bare[run[-1]] == "second" else [(run, "")]
+            # "second" at the end is "two" before an ordinal suffix ("22nd") or the unit of time before a
+            # seconds suffix ("20s"); read as time, the amount before it ends on a number ("first and second"
+            # is no "1st")
+            spans = [(run, "")]
+            if raw_bare[run[-1]] == "second":
+                unit = run[:-1]
+                while unit and raw_bare[unit[-1]] == "and":
+                    unit = unit[:-1]
+                spans = [(run, "ordinal")] + ([(unit, "unit")] if unit else [])
             variants = []
             for span, second in spans:
                 readings = [span]

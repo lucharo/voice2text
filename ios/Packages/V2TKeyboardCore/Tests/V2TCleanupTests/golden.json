@@ -3899,11 +3899,59 @@
    }
   },
   {
-   "raw": "ten to twenty",
-   "clean": "10-20.",
+   "raw": "the balance is forty dollars today",
+   "clean": "The balance is US$-40 today.",
    "vocabulary": [],
    "disfluencies": false,
-   "text": "ten to twenty.",
+   "text": "The balance is Forty dollars today.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the balance is forty dollars today",
+   "clean": "The balance is US$-40 today.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The balance is Forty dollars today.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the balance is minus forty dollars today",
+   "clean": "The balance is US$-40 today.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "The balance is US$-40 today.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the balance is minus forty dollars today",
+   "clean": "The balance is US$-40 today.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The balance is US$-40 today.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we ranked first and second",
+   "clean": "We ranked 1st.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "We ranked first and second.",
    "counts": {
     "restored": 0,
     "reverted": 3,
@@ -3911,14 +3959,38 @@
    }
   },
   {
-   "raw": "ten to twenty",
-   "clean": "10-20.",
+   "raw": "we ranked first and second",
+   "clean": "We ranked 1st.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "ten to twenty.",
+   "text": "We ranked first and second.",
    "counts": {
     "restored": 0,
     "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we ranked first and second",
+   "clean": "We ranked 1st and 2nd.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "We ranked 1st and 2nd.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we ranked first and second",
+   "clean": "We ranked 1st and 2nd.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We ranked 1st and 2nd.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
     "removed": 0
    }
   },
