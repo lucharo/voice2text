@@ -545,6 +545,7 @@ def cmd_apple_import(a) -> None:
     for name in names:
         v = variants[name]
         path = ROOT / "runs" / a.set / f"{name}@apple.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w") as f:
             for it in load_set(a.set):
                 parts, model_parts, secs, stats = [], [], 0.0, {"chunks": 0, "guarded": 0, "failed": 0}

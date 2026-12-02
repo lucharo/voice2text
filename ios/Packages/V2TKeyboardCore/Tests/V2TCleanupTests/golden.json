@@ -4599,6 +4599,126 @@
    }
   },
   {
+   "raw": "I sent the report. I booked the tickets.",
+   "clean": "I booked the tickets.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I sent the report. I booked the tickets.",
+   "counts": {
+    "restored": 4,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I can help but no promises tonight",
+   "clean": "I can help tonight.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I can help but no promises tonight.",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Do you know if the train is running?",
+   "clean": "Do if the train is running?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Do you know if the train is running?",
+   "counts": {
+    "restored": 2,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "what kind of car is it",
+   "clean": "What car is it?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "What kind of car is it?",
+   "counts": {
+    "restored": 2,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Mail jo at brightline dot co",
+   "clean": "Mail jo.brightline.co.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jo at brightline dot co.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "run npm install date fns now",
+   "clean": "Run npm install date-fns now.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Run npm install date-fns now.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Can you could you grab the keys",
+   "clean": "Could you grab the keys.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Could you grab the keys.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Hey Ana, I uh we pushed the hotfix",
+   "clean": "Hey Ana, we pushed the hotfix.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Hey Ana, we pushed the hotfix.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "seven, sorry, eight people",
+   "clean": "Eight people.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Eight people.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "make it work. Make it fast",
+   "clean": "Make it fast.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "make it work. Make it fast.",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it bucks forty i no like grand like i sorry",
    "clean": "it.forty i no like? grand like i sorry",
    "vocabulary": [],
@@ -4629,9 +4749,9 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "mean wait slash mean can bucks at",
+   "text": "mean wait send sorry slash mean can bucks at",
    "counts": {
-    "restored": 0,
+    "restored": 2,
     "reverted": 1,
     "removed": 0
    }
@@ -4827,9 +4947,9 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "know",
+   "text": "know can no",
    "counts": {
-    "restored": 0,
+    "restored": 2,
     "reverted": 0,
     "removed": 0
    }
@@ -4891,9 +5011,9 @@
    "clean": "sorry $18 the mean sorry",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "sorry wait the mean sorry",
+   "text": "sorry wait the mean grand no sorry",
    "counts": {
-    "restored": 0,
+    "restored": 2,
     "reverted": 1,
     "removed": 0
    }
@@ -5063,9 +5183,9 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "grand wait? bucks can, wait",
+   "text": "grand know sorry wait? bucks can, wait",
    "counts": {
-    "restored": 0,
+    "restored": 2,
     "reverted": 0,
     "removed": 0
    }
@@ -5321,9 +5441,9 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "slash sorry mean forty forty it send,",
+   "text": "slash sorry forty forty it send,",
    "counts": {
-    "restored": 1,
+    "restored": 0,
     "reverted": 0,
     "removed": 0
    }
@@ -5944,6 +6064,48 @@
   {
    "raw": "at dot slash",
    "clean": "",
+   "mode": "casual",
+   "disfluencies": true,
+   "ok": true
+  },
+  {
+   "raw": "it was forty dollars",
+   "clean": "It was $40.",
+   "mode": "casual",
+   "disfluencies": false,
+   "ok": true
+  },
+  {
+   "raw": "it was forty dollars",
+   "clean": "It was $40.",
+   "mode": "casual",
+   "disfluencies": true,
+   "ok": true
+  },
+  {
+   "raw": "um um um hello",
+   "clean": "Hello.",
+   "mode": "casual",
+   "disfluencies": false,
+   "ok": true
+  },
+  {
+   "raw": "um um um hello",
+   "clean": "Hello.",
+   "mode": "casual",
+   "disfluencies": true,
+   "ok": true
+  },
+  {
+   "raw": "it was forty bucks",
+   "clean": "It was $40.",
+   "mode": "casual",
+   "disfluencies": false,
+   "ok": true
+  },
+  {
+   "raw": "it was forty bucks",
+   "clean": "It was $40.",
    "mode": "casual",
    "disfluencies": true,
    "ok": true

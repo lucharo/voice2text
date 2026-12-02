@@ -5269,6 +5269,15 @@ class V2TSmokeTests(unittest.TestCase):
             ("call get user profile", "Call getUserProfile.", "Call getUserProfile."),
             ("it was forty bucks", "It was $40.", "It was $40."),
             ("it needs 256 megs", "It needs 256 MB.", "It needs 256 MB."),
+            # but not a finished sentence, a cue word inside a phrase, a filler phrase that carries
+            # meaning or a symbol written as another
+            ("I sent the report. I booked it.", "I booked it.", "I sent the report. I booked it."),
+            ("I can help but no promises tonight", "I can help tonight.", "I can help but no promises tonight."),
+            ("Do you know if it runs?", "Do if it runs?", "Do you know if it runs?"),
+            ("mail jo at brightline dot co", "Mail jo.brightline.co.", "Mail jo at brightline dot co."),
+            # restarts that begin differently
+            ("Can you could you grab the keys", "Could you grab the keys.", "Could you grab the keys."),
+            ("I uh we pushed it", "We pushed it.", "We pushed it."),
             # any other dropped or changed word still comes back
             ("send the blue report today", "Send the report today.", "Send the blue report today."),
             ("buy three apples", "Buy 3 pears.", "Buy 3 apples."),
@@ -5283,6 +5292,9 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertFalse(backends.within_length_guard(raw, clean, "casual"))
         self.assertTrue(backends.within_length_guard(raw, clean, "casual", disfluencies=True))
         self.assertFalse(backends.within_length_guard(raw, "Noon.", "casual", disfluencies=True))
+        # numbers in digits, fillers and joined names do not count against it
+        self.assertTrue(backends.within_length_guard("it was forty dollars", "It was $40.", "casual", disfluencies=True))
+        self.assertTrue(backends.within_length_guard("um um um hello", "Hello.", "casual", disfluencies=True))
 
     def test_parakeet_picks_the_loader_by_the_repos_file_layout(self):
         def cached(files):

@@ -353,6 +353,7 @@ def cmd_chart(a) -> None:
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
     fig.tight_layout()
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(a.out)
     print(f"wrote {a.out}")
 

@@ -163,6 +163,18 @@ DISFLUENT = [
     ("buy three apples", "Buy 3 pears."),
     ("We can we can meet at noon", "We can meet at noon."),
     ("hey um it's like you know fine", "Hey, it's fine."),
+    # what the first review found let through: a finished sentence, a cue word inside a phrase, a
+    # filler phrase that carries meaning, a wrongly written symbol; and restarts it held back
+    ("I sent the report. I booked the tickets.", "I booked the tickets."),
+    ("I can help but no promises tonight", "I can help tonight."),
+    ("Do you know if the train is running?", "Do if the train is running?"),
+    ("what kind of car is it", "What car is it?"),
+    ("Mail jo at brightline dot co", "Mail jo.brightline.co."),
+    ("run npm install date fns now", "Run npm install date-fns now."),
+    ("Can you could you grab the keys", "Could you grab the keys."),
+    ("Hey Ana, I uh we pushed the hotfix", "Hey Ana, we pushed the hotfix."),
+    ("seven, sorry, eight people", "Eight people."),
+    ("make it work. Make it fast", "Make it fast."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 
@@ -254,6 +266,9 @@ GUARD_DISFLUENT = [
     ("We can we can we can meet at noon", "We can meet at noon.", "casual"),
     ("We can we can we can meet at noon", "Noon.", "casual"),
     ("at dot slash", "", "casual"),
+    ("it was forty dollars", "It was $40.", "casual"),
+    ("um um um hello", "Hello.", "casual"),
+    ("it was forty bucks", "It was $40.", "casual"),
 ]
 
 GUARD = [

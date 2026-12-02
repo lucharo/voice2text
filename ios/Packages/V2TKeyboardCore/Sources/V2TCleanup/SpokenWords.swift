@@ -62,17 +62,27 @@ public func chunkText(_ text: String, maxWords: Int = chunkWords) -> [String] {
   return chunks
 }
 
-/// With `disfluencies` the casual floor counts letters, at half the raw's: a cleanup may drop restarts and
-/// retractions, and join spoken words into one ("get user profile" -> "getUserProfile").
+/// With `disfluencies` the casual floor counts the letters of words that carry content, at half the raw's: a
+/// cleanup may drop restarts and retractions, and join spoken words into one ("get user profile" ->
+/// "getUserProfile"); numbers, units, fillers and spoken symbols count on neither side.
 let disfluentFloor = 0.5
+
+/// Letters in the words of `text` that are not numbers, units, fillers or spoken symbols.
+func contentLetters(_ text: String) -> Int {
+  Py.split(text.py).reduce(0) { total, w in
+    let b = bare(w)
+    let skip =
+      b.isEmpty || numberWords.contains(b) || slangUnits.contains(b) || writtenUnits.contains(b)
+      || casualDroppable.contains(b) || spokenSymbols.contains(b) || b.contains(where: Py.isDigit)
+    return total + (skip ? 0 : b.count)
+  }
+}
 
 /// Whether the cleaned text kept a plausible share of the raw words for `mode`.
 public func withinLengthGuard(raw: String, clean: String, mode: CleanupMode, disfluencies: Bool = false) -> Bool {
   var (low, high) = lengthGuard(mode)
   if disfluencies && mode == .casual {
-    let letters = Py.split(raw.py).map { bare($0) }.filter { !spokenSymbols.contains($0) }.reduce(0) { $0 + $1.count }
-    let cleanLetters = Py.split(clean.py).reduce(0) { $0 + bare($1).count }
-    if Double(cleanLetters) < disfluentFloor * Double(letters) { return false }
+    if Double(contentLetters(clean)) < disfluentFloor * Double(contentLetters(raw)) { return false }
     low = 0
   }
   let rawWords = Py.split(raw.py).count
@@ -97,44 +107,66 @@ func droppableWords(_ text: String) -> Int {
 let casualDroppable: Set<PyStr> = Set(["um", "uh", "erm", "er", "uhm", "hmm", "mm", "ah"].map(\.py))
 
 // What casual cleanup may also leave out with `disfluencies` (#253), as backends.py's FILLER_PHRASES,
-// CORRECTION_CUES and the sets after them; the order of each list matters as it does there.
+// FILLER_KEPT_AFTER, CORRECTION_CUES and the sets after them; the order of each list matters as it does there.
 let fillerPhrases: [[PyStr]] = (["ah", "er", "erm", "hmm", "mm", "uh", "uhm", "um"].map { [$0] }
   + [["like"], ["you", "know"], ["i", "mean"], ["kind", "of"], ["sort", "of"]]).map { $0.map(\.py) }
+private func words(_ text: String) -> Set<PyStr> { Set(text.split(separator: " ").map { String($0).py }) }
+private let kindOfKeptAfter = words("a the this that what which any some every no one same")
+/// A filler phrase after one of these words carries meaning, so it stays ("looks like rain", "do you know if").
+let fillerKeptAfter: [[PyStr]: Set<PyStr>] = [
+  ["like".py]: words(
+    "look looks looked looking sound sounds sounded feel feels felt seem seems seemed would i'd "
+      + "you'd we'd they'd he'd she'd i you we they really more less just much something anything "
+      + "nothing exactly kind sort be"),
+  ["you".py, "know".py]: words("do does did don't didn't dont didnt if will would could can should might may"),
+  ["i".py, "mean".py]: words("what do does did"),
+  ["kind".py, "of".py]: kindOfKeptAfter,
+  ["sort".py, "of".py]: kindOfKeptAfter,
+]
 let correctionCues: [[PyStr]] = [
   ["wait", "no"], ["no", "wait"], ["no", "sorry"], ["actually", "no"], ["sorry"], ["i", "mean"],
   ["scratch", "that"], ["or", "rather"], ["make", "that"], ["make", "it"], ["correction"], ["wait"], ["no"],
 ].map { $0.map(\.py) }
+/// Cues that correct on their own; the others correct only beside punctuation.
+let strongCues: Set<[PyStr]> = Set(
+  [["wait", "no"], ["no", "wait"], ["no", "sorry"], ["actually", "no"], ["scratch", "that"], ["or", "rather"]]
+    .map { $0.map(\.py) })
+let pronouns = words("i we you they he she it")
 let restartWords = 6
+let restartOpeningWords = 4
 let retractedWords = 15
-private let symbolChars: Set<Unicode.Scalar> = ["@", ".", "/", "\\", "_", ":", "-"]
-private let rstripMarks: Set<Unicode.Scalar> = [".", ",", ";", ":", "!", "?"]
-private func words(_ text: String) -> Set<PyStr> { Set(text.split(separator: " ").map { String($0).py }) }
-let spokenSymbols = words("at dot slash dash hyphen underscore colon backslash")
+let symbolFor: [PyStr: Unicode.Scalar] = [
+  "at".py: "@", "dot".py: ".", "slash".py: "/", "dash".py: "-", "hyphen".py: "-", "underscore".py: "_",
+  "colon".py: ":", "backslash".py: "\\",
+]
+let spokenSymbols = Set(symbolFor.keys)
+private let symbolChars = Set(symbolFor.values)
+private let joiners: Set<Unicode.Scalar> = ["-", "_"]
 let slangUnits = words("bucks buck grand k megs meg gigs gig quid")
 let writtenUnits = words("k m bn mb gb kb tb")
-/// "like" after these is a verb or a comparison, never a filler ("looks like rain", "I'd like").
-let likeKeptAfter = words(
-  "look looks looked looking sound sounds sounded feel feels felt seem seems seemed would i'd "
-    + "you'd we'd they'd he'd she'd i you we they really more less just much something anything "
-    + "nothing exactly kind sort be")
 
-/// Whether `words` is one or more of `phrases` back to back.
-func phrasesOnly(_ words: [PyStr], _ phrases: [[PyStr]]) -> Bool {
-  var i = 0
+/// The phrases `words` is made of, back to back, or nil.
+func phrasesOnly(_ words: [PyStr], _ phrases: [[PyStr]]) -> [[PyStr]]? {
+  var found: [[PyStr]] = [], i = 0
   while i < words.count {
     guard let p = phrases.first(where: { i + $0.count <= words.count && Array(words[i..<i + $0.count]) == $0 })
-    else { return false }
+    else { return nil }
+    found.append(p)
     i += p.count
   }
-  return !words.isEmpty
+  return found.isEmpty ? nil : found
 }
 
-/// Where the first correction cue at or after `start` ends in `words`, or nil.
-func cueEnd(_ words: [PyStr], start: Int = 1) -> Int? {
+/// Where the first correction cue at or after `start` ends in `words`, or nil; a weak cue counts only beside
+/// a word that carries punctuation (`marks`).
+func cueEnd(_ words: [PyStr], _ marks: [Bool], start: Int = 1) -> Int? {
   guard start < words.count else { return nil }
   for i in start..<words.count {
-    for cue in correctionCues where i + cue.count <= words.count && Array(words[i..<i + cue.count]) == cue {
-      return i + cue.count
+    for cue in correctionCues {
+      let end = i + cue.count
+      if end <= words.count && Array(words[i..<end]) == cue && (strongCues.contains(cue) || marks[i - 1] || marks[end - 1]) {
+        return end
+      }
     }
   }
   return nil
@@ -142,34 +174,67 @@ func cueEnd(_ words: [PyStr], start: Int = 1) -> Int? {
 
 /// Whether the words w[i1..<i2], dropped whole, are a filler phrase, a restart or a retraction
 /// (backends.disfluent_stretch).
-func disfluentStretch(_ w: [PyStr], _ i1: Int, _ i2: Int) -> Bool {
+func disfluentStretch(_ w: [PyStr], _ i1: Int, _ i2: Int, _ marks: [Bool], _ ends: [Bool]) -> Bool {
   let n = i2 - i1
   let stretch = Array(w[i1..<i2])
   if stretch.isEmpty || stretch.contains(where: \.isEmpty) { return false }
-  if phrasesOnly(stretch, fillerPhrases) {
-    return !(stretch[0] == "like".py && i1 > 0 && likeKeptAfter.contains(w[i1 - 1]))
+  if let phrases = phrasesOnly(stretch, fillerPhrases) {
+    var at = i1
+    for p in phrases {
+      if at > 0, let kept = fillerKeptAfter[p], kept.contains(w[at - 1]) { return false }
+      at += p.count
+    }
+    return true
   }
   if n <= restartWords {
-    for k in 0...min(n, i1) where Array(w[(i1 - k)..<i1]) == Array(w[(i2 - k)..<i2]) && i2 - k < w.count
-      && w[i2 - k] == w[i1 - k]
-    {
-      return true
+    for k in 0...min(n, i1) {
+      let (a, b) = (i1 - k, i2 - k)
+      if Array(w[a..<i1]) != Array(w[b..<i2]) || ends[a..<b].contains(true) { continue }
+      let core = w[a..<b].filter { !casualDroppable.contains($0) }
+      let after = w[b...].filter { !casualDroppable.contains($0) }
+      let m = min(2, core.count)
+      if !core.isEmpty
+        && (Array(after.prefix(m)) == Array(core.prefix(m))
+          || (core.count <= restartOpeningWords && Array(after.prefix(1)) == Array(core.prefix(1)))
+          || (2 <= core.count && core.count <= restartOpeningWords
+            && Array(after.dropFirst().prefix(core.count - 1)) == Array(core.dropFirst()))
+          || (core.count == 1 && pronouns.contains(core[0]) && after.first.map(pronouns.contains) == true))
+      {
+        return true
+      }
     }
   }
-  return n <= retractedWords && cueEnd(stretch) != nil
+  return n <= retractedWords && cueEnd(stretch, Array(marks[i1..<i2])) == n
 }
 
 private func joined(_ words: [PyStr]) -> PyStr {
   words.flatMap { $0.filter { $0 != "'" && $0 != "’" && $0 != "_" } }
 }
 
-/// Whether `written` is `spoken` (bare words) with its spoken symbols and spaces taken out: "jo at
-/// brightline dot co" -> "jo@brightline.co", "get user profile" -> "getUserProfile".
+/// The symbol characters written in a token, leaving out the punctuation that ends it.
+func symbols(_ token: PyStr) -> [Unicode.Scalar] {
+  let body = Py.trailingRun(token, of: trailingMarks).map { Array(token[..<$0.start]) } ?? token
+  return body.filter { symbolChars.contains($0) }
+}
+
+/// Whether `written` is the raw tokens `spoken` with each spoken symbol written as its symbol and spaces
+/// taken out: the letters match, and the symbols said or already written appear in order, with only a
+/// hyphen or underscore added between words (backends.spoken_symbols_joined).
 func spokenSymbolsJoined(_ spoken: [PyStr], _ written: [PyStr]) -> Bool {
-  let writtenBare = written.map { bare($0) }
-  if written.count > spoken.count || writtenBare == spoken { return false }
+  let spokenBare = spoken.map { bare($0) }, writtenBare = written.map { bare($0) }
+  if written.count > spoken.count || writtenBare == spokenBare { return false }
   let letters = joined(writtenBare)
-  return !letters.isEmpty && letters == joined(spoken.filter { !spokenSymbols.contains($0) })
+  if letters.isEmpty || letters != joined(spokenBare.filter { !spokenSymbols.contains($0) }) { return false }
+  let said = zip(spoken, spokenBare).flatMap { t, w in symbolFor[w].map { [$0] } ?? symbols(t) }
+  var k = 0
+  for ch in written.flatMap(symbols) {
+    if k < said.count && ch == said[k] {
+      k += 1
+    } else if !joiners.contains(ch) {
+      return false
+    }
+  }
+  return k == said.count
 }
 
 /// Words a number written in digits can stand for ("twenty five percent" -> "25%").
@@ -229,6 +294,8 @@ public func keepSpokenWords(
   let allowed = Set(vocabulary.flatMap { Py.split($0.py) }.map { bare($0) })
   let rawTokens = Py.split(raw.py), cleanTokens = Py.split(clean.py)
   let rawBare = rawTokens.map { bare($0) }
+  let marks = rawTokens.map { Py.trailingRun($0, of: trailingMarks) != nil }  // punctuation after the word
+  let ends = rawTokens.map { Py.trailingRun($0, of: endMarks) != nil }  // a sentence end after the word
   var out: [PyStr] = []
   var counts = SpokenWordCounts()
 
@@ -296,15 +363,10 @@ public func keepSpokenWords(
     out.append(contentsOf: words)
   }
 
-  /// Whether raw words i1..<i2 are spoken symbols written as symbols in the cleaned word beside them.
+  /// Whether raw words i1..<i2 are spoken symbols, each written as its symbol in the cleaned words beside them.
   func symbolWritten(_ i1: Int, _ i2: Int, _ j: Int) -> Bool {
-    let near = cleanTokens[max(0, j - 1)..<min(j + 1, cleanTokens.count)]
-    return rawBare[i1..<i2].allSatisfy { spokenSymbols.contains($0) }
-      && near.contains { t in
-        var t = t
-        while let last = t.last, rstripMarks.contains(last) { t.removeLast() }
-        return t.contains { symbolChars.contains($0) }
-      }
+    let near = cleanTokens[max(0, j - 1)..<min(j + 1, cleanTokens.count)].flatMap(symbols)
+    return rawBare[i1..<i2].allSatisfy { w in symbolFor[w].map(near.contains) == true }
   }
 
   /// Whether raw words i1..<i2 are slang units right after a number ("40 bucks").
@@ -317,12 +379,12 @@ public func keepSpokenWords(
   /// correction cue, written as said, joined or licensed.
   func disfluentReplacement(_ i1: Int, _ i2: Int, _ j1: Int, _ j2: Int) -> Bool {
     let written = cleanTokens[j1..<j2]
-    if spokenSymbolsJoined(Array(rawBare[i1..<i2]), Array(written)) { return true }
+    if spokenSymbolsJoined(Array(rawTokens[i1..<i2]), Array(written)) { return true }
     if slangUnit(i1, i2) && written.allSatisfy({ writtenUnits.contains(bare($0)) }) { return true }
-    guard let end = cueEnd(Array(rawBare[i1..<i2])), i1 + end < i2, end <= retractedWords else { return false }
+    guard let end = cueEnd(Array(rawBare[i1..<i2]), Array(marks[i1..<i2])), i1 + end < i2, end <= retractedWords else { return false }
     let rest = i1 + end
     return written.map { bare($0) } == Array(rawBare[rest..<i2])
-      || spokenSymbolsJoined(Array(rawBare[rest..<i2]), Array(written))
+      || spokenSymbolsJoined(Array(rawTokens[rest..<i2]), Array(written))
       || licensed(written, rest, i2)
   }
 
@@ -386,7 +448,7 @@ public func keepSpokenWords(
       out.append(contentsOf: tail)
       counts.reverted += head.count + tail.count
 
-    case .delete where disfluencies && (disfluentStretch(rawBare, i1, i2) || slangUnit(i1, i2) || symbolWritten(i1, i2, j1)):
+    case .delete where disfluencies && (disfluentStretch(rawBare, i1, i2, marks, ends) || slangUnit(i1, i2) || symbolWritten(i1, i2, j1)):
       break
 
     case .delete:
