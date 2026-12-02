@@ -5294,6 +5294,62 @@ class V2TSmokeTests(unittest.TestCase):
             ("The file is now here", "The file is nowhere.", "The file is now here."),
             ("run git dash -version", "Run git -version.", "Run git dash -version."),
             ("run git dash -version", "Run git --version.", "Run git --version."),
+            # the seventh review (#255): a finished clause ending in a particle, a separate quantity
+            # after an apology, units swapped between amounts, a space inside a joined address, a
+            # comparison with "like"
+            ("I came in, I went out.", "I went out.", "I came in, I went out."),
+            ("Seven arrived. Sorry, eight are late.", "Eight are late.", "Seven arrived. Sorry, Eight are late."),
+            ("forty bucks, two gigs", "40 GB, $2.", "forty bucks, two gigs."),
+            ("forty bucks, two gigs", "$40, 2 GB.", "$40, 2 GB."),
+            ("mail jo at brightline dot co", "Mail jo@bright line.co.", "Mail jo at brightline dot co."),
+            ("It tastes like coffee.", "It tastes coffee.", "It tastes like coffee."),
+            ("it was, like, cold", "It was cold.", "It was cold."),
+            # a thousand multiplied, not stuck on; "a" and fractions as amounts
+            ("it costs 1.5 grand", "It costs $1.5000.", "It costs 1.5 grand."),
+            ("it costs 1.5 grand", "It costs $1,500.", "It costs $1,500."),
+            ("it costs a grand", "It costs $1,000.", "It costs $1,000."),
+            ("it costs a grand", "It costs $5,000.", "It costs a grand."),
+            ("one and a half gigs", "1.5 GB.", "1.5 GB."),
+            ("minus forty bucks", "-$40.", "-$40."),
+            ("point five gigs", ".5 GB.", ".5 GB."),
+            ("half a grand", "$500.", "$500."),
+            ("it costs two grand", "It costs $2.", "It costs two grand."),
+            ("half a million bucks", "$500,000.", "$500,000."),
+            ("one fifty bucks", "$51.", "one fifty bucks."),
+            ("nineteen hundred bucks", "$1900.", "$1900."),
+            ("allocate one half gig", "Allocate 1.5 GB.", "Allocate one half gig."),
+            ("a million and a half bucks", "$1,000,000.50.", "a million and a half bucks."),
+            ("twenty five bucks", "$2, $5.", "twenty five bucks."),
+            ("twenty uh five bucks", "$2, $5.", "twenty uh five bucks."),
+            ("forty bucks and ten quid", "$40 and £10.", "$40 and £10."),
+            ("Order twenty. Five bucks each.", "Order $25 each.", "Order twenty. Five bucks each."),
+            ("Send send three packages tomorrow", "3 packages tomorrow.", "Send send three packages tomorrow."),
+            ("They only play one kind of gig.", "They only play 1 GB.", "They only play one kind of gig."),
+            ("Do you know, do they deliver?", "Do they deliver?", "Do you know, Do they deliver?"),
+            ("mail jane at acme corp dot com", "Mail jane@acme corp.com.", "Mail jane at acme corp dot com."),
+            ("I I mean it seriously", "Mean it seriously.", "I Mean it seriously."),
+            ("mail jane dot doe smith at acme dot com", "Mail jane.doe smith@acme.com.",
+             "Mail jane dot doe smith at acme dot com."),
+            ("path foo slash bar slash baz", "Path foo/bar /baz.", "Path foo slash bar slash /baz."),
+            ("email jo at x dot com and open readme dot md", "Email jo@x.com and open readme.md.",
+             "Email jo@x.com and open readme.md."),
+            ("jo at x dot com, readme dot md", "jo@x.com, readme.md.", "jo@x.com, readme.md."),
+            # a plain space said inside an address stays a space: the guard keeps what was said
+            ("mail jane at acme research corp dot com", "Mail jane@acme research corp.com.",
+             "Mail jane@acme research corp.com."),
+            ("mail jo at brightline dot co", "Mail jo @ brightline.co.", "Mail jo at brightline dot co."),
+            ("mail jo at brightline uh dot co", "Mail jo@brightline .co.", "Mail jo at brightline uh dot .co."),
+            ("half a million bucks", "$1,000,000.50.", "half a million bucks."),
+            ("mail jo at brightline dot co", "Mail jo @brightline.co.", "Mail jo at brightline dot co."),
+            ("open slash tmp slash", "Open /tmp/.", "Open /tmp/."),
+            # two restarts never erase every copy of the word they repeat; an address never splits
+            ("I uh I uh went home", "Uh went home.", "I I Uh went home."),
+            ("mail jo at brightline dot co", "Mail jo@brightline .co.", "Mail jo at brightline dot .co."),
+            ("it was -40 bucks and two gigs", "It was -40 GB.", "It was -40 Bucks and two gigs."),
+            ("mail first dot middle dot last at team dot example dot co dot uk",
+             "Mail first.middle.last@team.example.co.uk.", "Mail first.middle.last@team.example.co.uk."),
+            # one restart of a repeated one goes, not both
+            ("Can you can you grab the keys", "Grab the keys.", "Can you can you Grab the keys."),
             # restarts that begin differently
             ("Can you could you grab the keys", "Could you grab the keys.", "Could you grab the keys."),
             ("I uh we pushed it", "We pushed it.", "We pushed it."),
@@ -5305,6 +5361,25 @@ class V2TSmokeTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 text, _counts = backends.keep_spoken_words(raw, clean, (), disfluencies=True)
                 self.assertEqual(text, expected)
+
+    def test_disfluency_plan_marks_what_may_go_from_the_raw_alone(self):
+        def drops(raw):
+            plan = backends.DisfluencyPlan(raw.split())
+            return sorted(" ".join(plan.tokens[a:b]) for a, b in plan.drops)
+
+        # a restart, and the same words left out one place later
+        self.assertEqual(drops("so would you would anyone"), ["would you", "you would"])
+        # a retraction and its cue, from any word it takes back
+        self.assertEqual(
+            drops("on Thursday, no wait, on Friday"),
+            ["Thursday, no wait,", "Thursday, no wait, on", "on Thursday, no wait,"],
+        )
+        self.assertEqual(drops("it's like really cold you know"), ["like", "you know"])
+        # nothing in finished clauses, an apology, a comparison or a phrasal verb
+        for raw in ("I drink tea, I drink coffee.", "I sent it. Sorry, I missed your call.",
+                    "It tastes like coffee.", "I came in, I went out.", "Seven arrived. Sorry, eight are late."):
+            with self.subTest(raw=raw):
+                self.assertEqual(drops(raw), [])
 
     def test_disfluencies_lower_the_casual_length_floor(self):
         raw, clean = "We can we can we can meet at noon", "We can meet at noon."
