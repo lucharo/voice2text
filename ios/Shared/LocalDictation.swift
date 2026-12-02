@@ -15,12 +15,16 @@ import V2TSpeech
   private(set) var loadSeconds: Double?
 
   private let defaults: UserDefaults
+  /// How often a held mark is written again, well inside `DictationChannel.keyboardLoadTimeout`, so a dictation or
+  /// load of any length keeps Delete waiting while a keyboard that ended mid-use stops refreshing and goes stale.
+  private let markRefresh: TimeInterval
 
   init(model: any SpeechModel, language: @escaping () -> String = { Settings.shared.speechLanguage },
-       defaults: UserDefaults = Settings.shared.defaults) {
+       defaults: UserDefaults = Settings.shared.defaults, markRefresh: TimeInterval = 30) {
     self.model = model
     self.language = language
     self.defaults = defaults
+    self.markRefresh = markRefresh
   }
 
   /// Starts loading, once; a load that failed is not tried again in this process (damaged files fail offline, and
@@ -53,16 +57,26 @@ import V2TSpeech
   /// Loads and transcriptions under way that may read the model's files: a transcription reloads them when the speech
   /// language changed. While any runs, the App Group holds `keyboardLoadingKey`, so the app's Delete waits.
   private var reading = 0
+  private var refresh: Timer?
 
   func beginReading() {
     reading += 1
-    defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.keyboardLoadingKey)
+    markNow()
+    guard refresh == nil else { return }
+    refresh = Timer.scheduledTimer(withTimeInterval: markRefresh, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.markNow() }
+    }
   }
 
   func endReading() {
     reading = max(0, reading - 1)
-    if reading == 0 { defaults.removeObject(forKey: DictationChannel.keyboardLoadingKey) }
+    guard reading == 0 else { return }
+    refresh?.invalidate()
+    refresh = nil
+    defaults.removeObject(forKey: DictationChannel.keyboardLoadingKey)
   }
+
+  private func markNow() { defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.keyboardLoadingKey) }
 
   /// Returns once the model is loaded, starting the load if it has not started.
   func ready() async throws {

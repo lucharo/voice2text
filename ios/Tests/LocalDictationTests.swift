@@ -270,6 +270,21 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(DictationChannel.keyboardIsLoading(defaults) == false)
   }
 
+  /// A hold longer than the mark's timeout keeps it fresh (written again on a timer), and stops refreshing once it ends.
+  @Test func aLongHoldKeepsTheMarkFresh() async throws {
+    let loader = SpeechLoader(model: WordsSpeech("hello"), language: { "en" }, defaults: defaults, markRefresh: 0.1)
+
+    loader.beginReading()
+    let first = defaults.double(forKey: DictationChannel.keyboardLoadingKey)
+    try await Task.sleep(for: .milliseconds(350))
+    let later = defaults.double(forKey: DictationChannel.keyboardLoadingKey)
+    loader.endReading()
+    try await Task.sleep(for: .milliseconds(250))
+
+    #expect(later > first)
+    #expect(defaults.object(forKey: DictationChannel.keyboardLoadingKey) == nil)  // no refresh after the end
+  }
+
   /// The app marks the model missing as it starts deleting it: the keyboard loads nothing from those files.
   @Test func noLoadStartsWhileTheAppDeletesTheModel() async throws {
     defaults.set(true, forKey: DictationChannel.modelMissingKey)
