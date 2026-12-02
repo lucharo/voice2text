@@ -1053,8 +1053,8 @@ SLANG_UNITS = frozenset(UNIT_FORMS)
 WRITTEN_UNITS = frozenset("k m bn mb gb kb tb".split())
 # the written unit word a slang unit may become on its own ("two gigs" -> "2 GB")
 UNIT_WRITTEN = {"grand": "k", "k": "k", "megs": "mb", "meg": "mb", "gigs": "gb", "gig": "gb"}
-# "like" is a filler only where something shows it: a pause beside it, or one of these after it ("it's
-# like really cold"), not "tastes like coffee"
+# "like" is a filler only where something shows it: a pause beside it, one of these after it ("it's
+# like really cold") or an amount after it (LIKE_AMOUNT_WORDS), not "tastes like coffee"
 LIKE_FILLER_BEFORE = frozenset(
     "really so totally literally just very super way basically actually honestly pretty kinda".split()
 )
@@ -1134,6 +1134,12 @@ _ONES = {w: n for n, w in enumerate(
     "seventeen eighteen nineteen".split())} | {"oh": 0}
 _TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 _SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000, "trillion": 1000000000000}
+# "like" before an amount is a filler ("running like 15 miles", "like a hundred people", "like almost 10
+# years"): the number words that start one ("oh" is left out: "like oh my god"), "a" before a scale, and the
+# approximators that may stand between "like" and the amount
+LIKE_AMOUNT_WORDS = (frozenset(_ONES) - {"oh"}) | frozenset(_TENS) | frozenset(_SCALES) | {"hundred", "dozen"}
+LIKE_APPROXIMATORS = frozenset("almost about around roughly nearly approximately".split())
+_LIKE_NUMBER = re.compile(r"[-$\u00a3\u20ac~]?[0-9][0-9,.:]*[%kKmM]?")
 
 
 def _spoken_amount(words: list[str]) -> str | None:
@@ -1564,9 +1570,23 @@ class DisfluencyPlan:
         if p == ("like",) and not (
             before or marks[end] or (end + 1 < len(bare) and bare[end + 1] in LIKE_FILLER_BEFORE)
             or (end + 1 < len(bare) and self._filler_at(end + 1) is not None)
+            or self._amount_ahead(end + 1)
         ):
             return False
         return True
+
+    def _amount_ahead(self, k: int, approximator: bool = True) -> bool:
+        """Whether an amount starts at word k: a number in digits ("15", "$40", "3:30"), a number word,
+        "a" or "an" before a scale ("a hundred"), or with `approximator` one of LIKE_APPROXIMATORS before
+        any of those ("almost 10"; "what people like about it" has none)."""
+        if k >= len(self.bare) or (k > 0 and self.marks[k - 1]):
+            return False
+        word = self.bare[k]
+        if _LIKE_NUMBER.fullmatch(_TRAILING.sub("", self.tokens[k])) or word in LIKE_AMOUNT_WORDS:
+            return True
+        if word in ("a", "an") and not self.marks[k] and k + 1 < len(self.bare):
+            return self.bare[k + 1] in _SCALES or self.bare[k + 1] in ("hundred", "dozen")
+        return approximator and word in LIKE_APPROXIMATORS and not self.marks[k] and self._amount_ahead(k + 1, False)
 
     def _fillers(self) -> set[tuple[int, int]]:
         """Runs of filler phrases, each one a filler where it stands (`_is_filler`)."""

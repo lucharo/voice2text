@@ -5295,6 +5295,23 @@ class V2TSmokeTests(unittest.TestCase):
                     text, _counts = backends.keep_spoken_words(raw, clean, ["GPT-4"], disfluencies=disfluencies)
                     self.assertEqual(text, expected)
 
+    def test_keep_spoken_words_with_disfluencies_lets_like_go_before_an_amount(self):
+        cases = [
+            ("I was running like 15 miles a day", "I was running 15 miles a day.", "I was running 15 miles a day."),
+            ("we've been at it like almost 10 years", "We've been at it almost 10 years.",
+             "We've been at it almost 10 years."),
+            ("there were like a hundred people", "There were a hundred people.", "There were a hundred people."),
+            # "like" kept: a comparison, a verb, or an approximator with no amount after it
+            ("what people like about it", "What people about it.", "What people like about it."),
+            ("I'd like two coffees", "I'd two coffees.", "I'd like two coffees."),
+            ("it was like a dream", "It was a dream.", "It was like a dream."),
+            ("it tastes like 7up", "It tastes 7up.", "It tastes like 7up."),
+        ]
+        for raw, clean, expected in cases:
+            with self.subTest(raw=raw):
+                text, _counts = backends.keep_spoken_words(raw, clean, disfluencies=True)
+                self.assertEqual(text, expected)
+
     def test_keep_spoken_words_keeps_a_dictionary_word_only_for_a_similar_spoken_word(self):
         vocabulary = ["Claude", "Claude Code", "Codex", "GPT-4", "5.1"]
         # (a word put back takes the capital of the cleaned word it replaces)

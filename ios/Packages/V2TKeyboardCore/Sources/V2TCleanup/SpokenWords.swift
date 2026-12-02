@@ -183,6 +183,18 @@ let unitWritten: [PyStr: PyStr] = [
 ]
 /// "like" is a filler only where something shows it: a pause beside it, or one of these after it.
 let likeFillerBefore = words("really so totally literally just very super way basically actually honestly pretty kinda")
+/// "like" before an amount is a filler (backends.LIKE_AMOUNT_WORDS, LIKE_APPROXIMATORS).
+let likeApproximators = words("almost about around roughly nearly approximately")
+
+/// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
+/// (backends._LIKE_NUMBER: an optional sign, a digit, digits with ",", "." or ":", an optional "%", "k" or "m").
+func likeNumber(_ token: PyStr) -> Bool {
+  var t = stripTrailing(token)[...]
+  if let first = t.first, "-$\u{00a3}\u{20ac}~".unicodeScalars.contains(first) { t = t.dropFirst() }
+  guard let lead = t.first, lead.value >= 48 && lead.value <= 57 else { return false }
+  if let last = t.last, "%kKmM".unicodeScalars.contains(last) { t = t.dropLast() }
+  return t.allSatisfy { ($0.value >= 48 && $0.value <= 57) || $0 == "," || $0 == "." || $0 == ":" }
+}
 /// The most raw words one written form may stand for, and how many kept words either side of a change a
 /// form may take in ("40 [bucks]" -> "$40").
 let pieceWords = 12
@@ -694,11 +706,25 @@ struct DisfluencyPlan {
     if openingVerbs.contains(p) && (at == 0 || ends[at - 1]) && !marks[end] { return false }
     if p == ["like".py]
       && !(before || marks[end] || (end + 1 < bareTokens.count && likeFillerBefore.contains(bareTokens[end + 1]))
-        || (end + 1 < bareTokens.count && fillerAt(end + 1) != nil))
+        || (end + 1 < bareTokens.count && fillerAt(end + 1) != nil) || amountAhead(end + 1))
     {
       return false
     }
     return true
+  }
+
+  /// Whether an amount starts at word k (backends.DisfluencyPlan._amount_ahead).
+  private func amountAhead(_ k: Int, approximator: Bool = true) -> Bool {
+    if k >= bareTokens.count || (k > 0 && marks[k - 1]) { return false }
+    let word = bareTokens[k]
+    let amountWord = (onesValue[word] != nil && word != "oh".py) || tensValue[word] != nil || scalesValue[word] != nil
+      || word == "hundred".py || word == "dozen".py
+    if likeNumber(tokens[k]) || amountWord { return true }
+    if (word == "a".py || word == "an".py) && !marks[k] && k + 1 < bareTokens.count {
+      let next = bareTokens[k + 1]
+      return scalesValue[next] != nil || next == "hundred".py || next == "dozen".py
+    }
+    return approximator && likeApproximators.contains(word) && !marks[k] && amountAhead(k + 1, approximator: false)
   }
 
   /// Runs of filler phrases, each one a filler where it stands.

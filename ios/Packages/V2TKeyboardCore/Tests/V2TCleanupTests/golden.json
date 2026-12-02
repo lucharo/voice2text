@@ -10647,6 +10647,138 @@
    }
   },
   {
+   "raw": "I was running like 15 miles a day",
+   "clean": "I was running 15 miles a day.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I was running 15 miles a day.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we've been at it like almost 10 years",
+   "clean": "We've been at it almost 10 years.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We've been at it almost 10 years.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it took like about twenty minutes",
+   "clean": "It took about twenty minutes.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It took about twenty minutes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "there were like a hundred people",
+   "clean": "There were a hundred people.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "There were a hundred people.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs like $40",
+   "clean": "It costs $40.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs $40.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "what people like about it",
+   "clean": "What people about it.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "What people like about it.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the kids like five minutes of TV",
+   "clean": "The kids five minutes of TV.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The kids five minutes of TV.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I'd like two coffees",
+   "clean": "I'd two coffees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I'd like two coffees.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it was like a dream",
+   "clean": "It was a dream.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It was like a dream.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it tastes like 7up",
+   "clean": "It tastes 7up.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It tastes like 7up.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh my god it's like oh my god",
+   "clean": "Oh my god it's oh my god.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Oh my god it's like oh my god.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it bucks forty i no like grand like i sorry",
    "clean": "it.forty i no like? grand like i sorry",
    "vocabulary": [],

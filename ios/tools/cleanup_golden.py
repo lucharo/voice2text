@@ -450,6 +450,18 @@ DISFLUENT = [
     ("at um staging dot fernhill.io slash admin", "At staging.fernhill.io/admin."),
     # #258: an amount in trillions before a slang unit
     ("two trillion bucks", "$2,000,000,000,000."),
+    # "like" before an amount or an approximator is a filler; before other words, or after a verb, it is not
+    ("I was running like 15 miles a day", "I was running 15 miles a day."),
+    ("we've been at it like almost 10 years", "We've been at it almost 10 years."),
+    ("it took like about twenty minutes", "It took about twenty minutes."),
+    ("there were like a hundred people", "There were a hundred people."),
+    ("it costs like $40", "It costs $40."),
+    ("what people like about it", "What people about it."),
+    ("the kids like five minutes of TV", "The kids five minutes of TV."),
+    ("I'd like two coffees", "I'd two coffees."),
+    ("it was like a dream", "It was a dream."),
+    ("it tastes like 7up", "It tastes 7up."),
+    ("oh my god it's like oh my god", "Oh my god it's oh my god."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 
