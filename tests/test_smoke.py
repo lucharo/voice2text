@@ -5313,6 +5313,14 @@ class V2TSmokeTests(unittest.TestCase):
             ("minus forty bucks", "-$40.", "-$40."),
             ("point five gigs", ".5 GB.", ".5 GB."),
             ("half a grand", "$500.", "$500."),
+            ("it costs two grand", "It costs $2.", "It costs two grand."),
+            ("open slash tmp slash", "Open /tmp/.", "Open /tmp/."),
+            # two restarts never erase every copy of the word they repeat; an address never splits
+            ("I uh I uh went home", "Uh went home.", "I I Uh went home."),
+            ("mail jo at brightline dot co", "Mail jo@brightline .co.", "Mail jo at brightline dot .co."),
+            ("it was -40 bucks and two gigs", "It was -40 GB.", "It was -40 Bucks and two gigs."),
+            ("mail first dot middle dot last at team dot example dot co dot uk",
+             "Mail first.middle.last@team.example.co.uk.", "Mail first.middle.last@team.example.co.uk."),
             # one restart of a repeated one goes, not both
             ("Can you can you grab the keys", "Grab the keys.", "Can you can you Grab the keys."),
             # restarts that begin differently

@@ -5499,6 +5499,234 @@
    }
   },
   {
+   "raw": "it was -40 bucks and two gigs",
+   "clean": "It was -40 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It was -40 Bucks and two gigs.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I uh I uh went home",
+   "clean": "Uh went home.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I I Uh went home.",
+   "counts": {
+    "restored": 2,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I uh I uh went home",
+   "clean": "I uh went home.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I uh went home.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Can you can you can you grab it",
+   "clean": "Can you grab it.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Can you grab it.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jo at brightline dot co",
+   "clean": "Mail jo@brightline .co.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jo at brightline dot .co.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jo at brightline dot co",
+   "clean": "Mail jo@ brightline.co.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jo@ at brightline dot co.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail first dot middle dot last at team dot example dot co dot uk",
+   "clean": "Mail first.middle.last@team.example.co.uk.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail first.middle.last@team.example.co.uk.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "under legal slash 2025 slash vendors",
+   "clean": "Under legal / 2025 / vendors.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Under legal / 2025 / vendors.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "open the dot gitignore",
+   "clean": "Open the .gitignore.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Open the .gitignore.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs two grand",
+   "clean": "It costs $2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs two grand.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs two grand",
+   "clean": "It costs $2,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs $2,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty five bucks",
+   "clean": "$20.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "twenty five bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty five bucks",
+   "clean": "$25.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$25.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "forty bucks",
+   "clean": "$40.00.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$40.00.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one hundred and five quid",
+   "clean": "\u00a3105.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "\u00a3105.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "four point two five gigs",
+   "clean": "4.25 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "4.25 GB.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "open slash tmp slash",
+   "clean": "Open /tmp/.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Open /tmp/.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "open slash tmp slash now",
+   "clean": "Open /tmp/ now.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Open /tmp/ now.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "The staging build is the staging build broke again",
+   "clean": "The staging build is broke again.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The staging build is the staging build broke again.",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],

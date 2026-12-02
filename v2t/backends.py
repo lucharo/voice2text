@@ -1032,6 +1032,10 @@ CARDINALS = frozenset(
 SYMBOL_FOR = {"at": "@", "dot": ".", "slash": "/", "dash": "-", "hyphen": "-", "underscore": "_",
               "colon": ":", "backslash": "\\"}
 SPOKEN_SYMBOLS = frozenset(SYMBOL_FOR)
+# symbols that glue the words either side into one name ("jo at brightline dot co"), so a joined word
+# never ends on one or starts on one right after another join; a dash may start a flag ("-e -o") and a
+# slash may end a path ("/tmp/")
+GLUE_SYMBOLS = frozenset({"at", "dot", "underscore"})
 _SYMBOL_CHARS = frozenset(SYMBOL_FOR.values())
 # An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
 # amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB");
@@ -1046,16 +1050,13 @@ SLANG_UNITS = frozenset(UNIT_FORMS)
 WRITTEN_UNITS = frozenset("k m bn mb gb kb tb".split())
 # the written unit word a slang unit may become on its own ("two gigs" -> "2 GB")
 UNIT_WRITTEN = {"grand": "k", "k": "k", "megs": "mb", "meg": "mb", "gigs": "gb", "gig": "gb"}
-# words an amount said with a slang unit is made of, besides one written number ("four point five gigs",
-# "one and a half gigs"); "a" alone is one ("a grand" -> "$1,000")
-FRACTIONS = frozenset({"half", "quarter"})
-AMOUNT_WORDS = CARDINALS | FRACTIONS | {"a", "and", "point"}  # and "minus" before them, written "-"
 # "like" is a filler only where something shows it: a pause beside it, or one of these after it ("it's
 # like really cold"), not "tastes like coffee"
 LIKE_FILLER_BEFORE = frozenset(
     "really so totally literally just very super way basically actually honestly pretty kinda".split()
 )
 PIECE_WORDS = 12  # the most raw words one written form may stand for ("jo at brightline dot co dot uk")
+JOIN_WORDS = 24  # ... and one joined word ("first dot middle dot last at team dot example dot co dot uk")
 PIECE_WRITTEN = 3  # ... and the most written words it may be ("clock code" -> "Claude Code")
 TEMPLATE_WORDS = 40  # a changed stretch longer than this is a rewrite, not cut into pieces (it would be slow)
 TEMPLATE_REACH = 3  # how many kept words either side of a change a form may take in ("40 [bucks]" -> "$40")
@@ -1125,11 +1126,61 @@ def _thousands(digits: str) -> str | None:
     return (whole + frac.ljust(3, "0")).lstrip("0") or "0"
 
 
-def _shows_amount(text: str, forms: tuple, digits: str | None) -> bool:
-    """Whether `text` is a prefix of `forms`, the amount and a suffix: `digits` when the amount was
-    said as a number, otherwise any number ("4.5", ".5"). The suffix "000" asks for the amount times
-    a thousand in digits ("$1500" for "1.5 grand"; any whole number when it was said in words: "half a
-    grand" -> "$500")."""
+_ONES = {w: n for n, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen".split())} | {"oh": 0}
+_TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000}
+
+
+def _spoken_amount(words: list[str]) -> str | None:
+    """An amount said in words, in digits ("two" -> "2", "one and a half" -> "1.5", "half a" ->
+    "0.5", "four point two five" -> "4.25", "a" -> "1"), or None when the words are not one."""
+    total = current = frac = 0  # frac in thousandths
+    seen = False
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w in _ONES or w in _TENS:
+            current += _ONES.get(w, _TENS.get(w, 0))
+        elif w == "hundred":
+            current = max(current, 1) * 100
+        elif w in _SCALES:
+            total, current = total + max(current, 1) * _SCALES[w], 0
+        elif w in ("half", "quarter"):
+            frac += 500 if w == "half" else 250
+        elif w == "a":  # one, unless it goes with a fraction ("half a", "a quarter")
+            if not any(n in ("half", "quarter") for n in words[i - 1 : i] + words[i + 1 : i + 2]):
+                current += 1
+        elif w == "point":
+            places = words[i + 1 :]
+            if not 1 <= len(places) <= 3 or any(d not in _ONES or _ONES[d] > 9 for d in places):
+                return None
+            frac += int("".join(str(_ONES[d]) for d in places).ljust(3, "0"))
+            seen = True
+            break
+        elif w != "and":
+            return None
+        seen = True
+        i += 1
+    if not seen:
+        return None
+    whole = total + current
+    return f"{whole}.{frac:03d}".rstrip("0") if frac else str(whole)
+
+
+def _canonical(number: str) -> str:
+    """A number in digits as compared: no leading zeros before the point, none trailing after it
+    ("0.50" and ".5" are ".5", "40.0" is "40")."""
+    whole, point, frac = number.partition(".")
+    frac = frac.rstrip("0")
+    return (whole.lstrip("0") or ("" if frac else "0")) + ("." + frac if frac else "")
+
+
+def _shows_amount(text: str, forms: tuple, digits: str) -> bool:
+    """Whether `text` is a prefix of `forms`, the amount `digits` and a suffix ("4.5", ".5" for
+    "0.5"). The suffix "000" asks for the amount times a thousand in digits ("$1500" for "1.5
+    grand", "$500" for "half a grand")."""
     prefixes, suffixes = forms
     for p in prefixes:
         for s in suffixes:
@@ -1137,16 +1188,13 @@ def _shows_amount(text: str, forms: tuple, digits: str | None) -> bool:
                 rest = text[len(p) :]
                 if not text.startswith(p) or not _ascii_digits(rest):
                     continue
-                if (rest.lstrip("0") == _thousands(digits)) if digits is not None else rest.lstrip("0") != "":
+                if rest.lstrip("0") == _thousands(digits):
                     return True
                 continue
             if len(text) <= len(p) + len(s) or not text.startswith(p) or not text.endswith(s):
                 continue
             middle = text[len(p) : len(text) - len(s)]
-            if digits is not None:
-                if middle == digits:
-                    return True
-            elif middle.count(".") <= 1 and _ascii_digits(middle.replace(".", "")):  # "4.5", ".5"
+            if middle.count(".") <= 1 and _ascii_digits(middle.replace(".", "")) and _canonical(middle) == _canonical(digits):
                 return True
     return False
 
@@ -1169,10 +1217,15 @@ class DisfluencyPlan:
         self.marks = [bool(_TRAILING.search(t)) for t in tokens]  # punctuation after the word
         self.ends = [bool(_END.search(t)) for t in tokens]  # a sentence end after the word
         self._after: dict[int, list[str]] = {}
-        self.drops = self._same_words(self._fillers() | self._restarts() | self._retractions())
+        licensed_alone = self._same_words(self._fillers() | self._retractions())
+        restarts = self._same_words(self._restarts())
+        self.drops = licensed_alone | restarts
         self.drops_from: dict[int, list[int]] = {}
         for a, b in sorted(self.drops):
             self.drops_from.setdefault(a, []).append(b)
+        # the word whose repeat lets a restart go: "I" at 2 for [I] in "I uh I uh went", "I" at 0 for
+        # [I uh] two words later; keep_spoken_words never lets a restart and its witness both go
+        self.witness = {span: w for span in restarts - licensed_alone if (w := self._witness(*span)) is not None}
 
     def _filler_at(self, at: int) -> tuple | None:
         return next((p for p in FILLER_PHRASES if tuple(self.bare[at : at + len(p)]) == p), None)
@@ -1266,6 +1319,35 @@ class DisfluencyPlan:
                     spans.add((a, e))
         return spans
 
+    def _filler_word(self, k: int) -> bool:
+        """Whether the word at k is, or is part of, a filler phrase."""
+        return any(
+            tuple(self.bare[at : at + len(p)]) == p
+            for p in FILLER_PHRASES for at in range(max(0, k - len(p) + 1), k + 1)
+        )
+
+    def _content(self, k: int, step: int) -> int | None:
+        """The first index from k, stepping by `step`, whose word is not part of a filler phrase."""
+        while 0 <= k < len(self.bare):
+            if self.bare[k] and not self._filler_word(k):
+                return k
+            k += step
+        return None
+
+    def _witness(self, a: int, b: int) -> int | None:
+        """The word a restart a:b repeats: the first content word after it if that is the same as the
+        first in it, else the content word before it if that is, else the first after it ("could"
+        in "can you could you")."""
+        first = self._content(a, 1)
+        if first is None or first >= b:
+            return None
+        after, before = self._content(b, 1), self._content(a - 1, -1)
+        if after is not None and self.bare[after] == self.bare[first]:
+            return after
+        if before is not None and self.bare[before] == self.bare[first]:
+            return before
+        return after
+
     def _same_words(self, spans: set[tuple[int, int]]) -> set[tuple[int, int]]:
         """`spans` and every stretch whose leaving out leaves the same words as one of them."""
         bare, out = self.bare, set()
@@ -1295,16 +1377,12 @@ class DisfluencyPlan:
             if not text.startswith("-"):
                 return False
             text = text[1:]
-            said, amount = ([said[0][1:]], amount) if said[0].startswith("-") else (said[1:], amount[1:])
+            said, amount = ([said[0][1:], *said[1:]], amount) if said[0].startswith("-") else (said[1:], amount[1:])
             if not amount:
                 return False
         if len(said) == 1 and said[0] and all("0" <= ch <= "9" or ch == "." for ch in said[0]) and "0" <= said[0][0] <= "9":
             digits = said[0]
-        elif amount == ["a"]:
-            digits = "1"
-        elif all(w in AMOUNT_WORDS for w in amount) and any(w in CARDINALS or w in FRACTIONS for w in amount):
-            digits = None
-        else:
+        elif (digits := _spoken_amount(amount)) is None:
             return False
         return _shows_amount(text, forms, digits)
 
@@ -1492,128 +1570,213 @@ def keep_spoken_words(
     clean_bare = [_bare(t) for t in clean_tokens]
     plan = DisfluencyPlan(raw_tokens) if disfluencies else None
 
-    def written_as(i1: int, i2: int, j1: int, j2: int) -> bool:
-        """With `disfluencies`, whether clean words j1:j2 are raw words i1:i2 cut into pieces in
-        order, each a stretch the plan marks droppable written as nothing (never two back to
-        back: "can you can you grab" loses one restart, not both), a word kept as said, or a
-        form compiled from the piece's raw words: spoken symbols joined into one word, an amount
-        with its slang unit, or numbers in digits and dictionary words the plain guard lets the
-        cleanup write for them (`licensed`; a word said is a piece of its own, so "dot send slash
-        dot" never becomes "dot send slash $83"); at least one piece is not a word kept."""
-        if i2 - i1 > TEMPLATE_WORDS or j2 - j1 > TEMPLATE_WORDS:
-            return False
-        memo: dict[tuple[int, int, bool, bool], bool] = {}
+    banned: set[tuple[int, int]] = set()  # restarts whose witness also went (see the loop below)
+    taken: list[tuple[int, int]] = []  # the marked stretches let go so far
 
-        def fits(i: int, j: int, changed: bool, dropped: bool) -> bool:
+    def written_as(i1: int, i2: int, j1: int, j2: int) -> list[tuple[int, int]] | None:
+        """With `disfluencies`, the marked stretches clean words j1:j2 leave out when they are raw
+        words i1:i2 cut into pieces in order, or None when they are not. Each piece is a stretch
+        the plan marks droppable written as nothing (never two back to back: "can you can you
+        grab" loses one restart, not both), a word kept as said, or a form compiled from the
+        piece's raw words: spoken symbols joined into one word (one with a word in it not ending on
+        a GLUE_SYMBOLS word, nor starting on one right after another such join: never "jo@brightline
+        .co" or "jo@ brightline.co"; a symbol written alone may stand anywhere), an amount with
+        its slang unit, or numbers in digits and dictionary words the plain guard lets the cleanup
+        write for them (`licensed`; a word said is a piece of its own, so "dot send slash dot"
+        never becomes "dot send slash $83"); at least one piece is not a word kept."""
+        if i2 - i1 > TEMPLATE_WORDS or j2 - j1 > TEMPLATE_WORDS:
+            return None
+        memo: dict[tuple[int, int, bool, bool, bool], bool] = {}
+
+        def drops(i: int) -> list[int]:
+            return [e for e in plan.drops_from.get(i, ()) if e <= i2 and (i, e) not in banned]
+
+        def pieces(i: int, j: int, joined: bool):
+            """The pieces (end in raw, end in clean, a join) that can start at raw i and clean j."""
+            for e in range(i + 1, min(i2, i + JOIN_WORDS) + 1):
+                for f in range(j + 1, min(j2, j + e - i, j + PIECE_WRITTEN) + 1):
+                    written = clean_tokens[j:f]
+                    # a symbol written on its own ("legal / 2025") may stand anywhere
+                    worded = any(raw_bare[k] not in SYMBOL_FOR for k in range(i, e))
+                    if (
+                        f == j + 1 and plan.joined(i, e, written)
+                        and not (worded and raw_bare[e - 1] in GLUE_SYMBOLS and e < len(raw_bare))
+                        and not (worded and joined and raw_bare[i] in GLUE_SYMBOLS)
+                    ):
+                        yield e, f, worded
+                    elif e - i <= PIECE_WORDS and (
+                        plan.unit(i, e, written)
+                        or (all(license(t) for t in written) and licensed(written, i, e))
+                    ):
+                        yield e, f, False
+
+        def fits(i: int, j: int, changed: bool, dropped: bool, joined: bool) -> bool:
             if i == i2:
                 return j == j2 and changed
-            key = (i, j, changed, dropped)
+            key = (i, j, changed, dropped, joined)
             if key not in memo:
                 memo[key] = (
-                    (j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False))
-                    or (not dropped and any(
-                        e <= i2 and fits(e, j, True, True) for e in plan.drops_from.get(i, ())
-                    ))
-                    or any(
-                        fits(e, f, True, False)
-                        for e in range(i + 1, min(i2, i + PIECE_WORDS) + 1)
-                        for f in range(j + 1, min(j2, j + e - i, j + PIECE_WRITTEN) + 1)
-                        if plan.joined(i, e, clean_tokens[j:f]) or plan.unit(i, e, clean_tokens[j:f])
-                        or (all(license(t) for t in clean_tokens[j:f]) and licensed(clean_tokens[j:f], i, e))
-                    )
+                    (j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, False))
+                    or (not dropped and any(fits(e, j, True, True, False) for e in drops(i)))
+                    or any(fits(e, f, True, False, join) for e, f, join in pieces(i, j, joined))
                 )
             return memo[key]
 
-        return fits(i1, j1, False, False)
+        if not fits(i1, j1, False, False, False):
+            return None
+        let_go, i, j, changed, dropped, joined = [], i1, j1, False, False, False
+        while i < i2:  # the way fits found, for the stretches it leaves out
+            if j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, False):
+                i, j, dropped, joined = i + 1, j + 1, False, False
+                continue
+            e = next((e for e in drops(i) if fits(e, j, True, True, False)), None) if not dropped else None
+            if e is not None:
+                let_go.append((i, e))
+                i, changed, dropped, joined = e, True, True, False
+                continue
+            i, j, joined = next((e, f, join) for e, f, join in pieces(i, j, joined) if fits(e, f, True, False, join))
+            changed, dropped = True, False
+        return let_go
 
-    def templated(at: int, i1: int, i2: int, j1: int, j2: int) -> bool:
-        """written_as for opcode `at`, taking in up to TEMPLATE_REACH words of the kept stretches
-        either side ("40 [bucks]" -> "$40", "[dash] e" -> "-e")."""
-        left = right = 0
-        if at > 0 and opcodes[at - 1][0] == "equal":
-            left = min(TEMPLATE_REACH, i1 - opcodes[at - 1][1])
-        if at + 1 < len(opcodes) and opcodes[at + 1][0] == "equal":
-            right = min(TEMPLATE_REACH, opcodes[at + 1][2] - i2)
-        return written_as(i1 - left, i2 + right, j1 - left, j2 + right)
+    def window(at: int, hops: int) -> tuple[int, int, int, int]:
+        """Opcode `at` with up to TEMPLATE_REACH words of the kept stretches either side, and with
+        `hops`, past a kept stretch that short, the change beyond it too."""
+        _tag, i1, i2, j1, j2 = opcodes[at]
+        for step in (-1, 1):
+            k, left = at + step, hops
+            while 0 <= k < len(opcodes) and opcodes[k][0] == "equal":
+                _tag, a1, a2, b1, b2 = opcodes[k]
+                take = min(TEMPLATE_REACH, a2 - a1)
+                if step < 0:
+                    i1, j1 = a2 - take, b2 - take
+                else:
+                    i2, j2 = a1 + take, b1 + take
+                if take < a2 - a1 or not left or not 0 <= k + step < len(opcodes):
+                    break
+                _tag, c1, c2, d1, d2 = opcodes[k + step]  # a change, as opcodes alternate
+                if step < 0:
+                    i1, j1 = c1, d1
+                else:
+                    i2, j2 = c2, d2
+                k, left = k + 2 * step, left - 1
+        return i1, i2, j1, j2
 
+    def templated(at: int) -> bool:
+        """written_as for opcode `at` in its window ("40 [bucks]" -> "$40", "[dash] e" -> "-e"), or
+        failing that in the window one change wider ("open [slash] tmp [slash]" -> "Open /tmp/")."""
+        for hops in (0, 1):
+            let_go = written_as(*window(at, hops))
+            if let_go is not None:
+                taken.extend(let_go)
+                return True
+        return False
+
+    def kept_as(i1: int, i2: int, j1: int, j2: int) -> bool:
+        let_go = written_as(i1, i2, j1, j2)
+        if let_go is None:
+            return False
+        taken.extend(let_go)
+        return True
+
+    def dropped_whole(i1: int, i2: int) -> bool:
+        if (i1, i2) in plan.drops and (i1, i2) not in banned:
+            taken.append((i1, i2))
+            return True
+        return False
+
+    opcodes = difflib.SequenceMatcher(a=raw_bare, b=clean_bare, autojunk=False).get_opcodes()
     out: list[str] = []
     counts = {"restored": 0, "reverted": 0, "removed": 0}
-    opcodes = difflib.SequenceMatcher(a=raw_bare, b=clean_bare, autojunk=False).get_opcodes()
-    for at, (tag, i1, i2, j1, j2) in enumerate(opcodes):
-        if tag == "equal":
-            out.extend(clean_tokens[j1:j2])
-        elif tag == "insert":  # nothing was said there, so nothing is written
-            added = [t for t in clean_tokens[j1:j2] if _bare(t)]
-            counts["removed"] += len(added)
-            if not added:
+
+    def guard_opcodes() -> None:
+        """Keep, revert or put back each opcode's words into `out`, counting in `counts`."""
+        for at, (tag, i1, i2, j1, j2) in enumerate(opcodes):
+            if tag == "equal":
                 out.extend(clean_tokens[j1:j2])
-            elif j2 == len(clean_tokens) and out and not _END.search(out[-1]) and (mark := _END.search(clean_tokens[j2 - 1])):
-                out[-1] += mark.group()  # the text still ends where the cleanup ended it
-        elif tag == "replace" and disfluencies and templated(at, i1, i2, j1, j2):
-            out.extend(clean_tokens[j1:j2])
-        elif tag == "replace":
-            # peel word-for-word edits off both ends ("says twenty five" -> "said 25":
-            # "says" comes back, "25" stays), then keep or revert what is left
-            head, tail = [], []
-            pending = ""  # punctuation of a peeled word, for the end of what comes back
-            stretch = raw_bare[i1:i2]
-            while i1 < i2 and j1 < j2 and not number(raw_tokens[i1]) and not (
-                license(clean_tokens[j1]) or unit_for(clean_tokens[j1], stretch)
-            ):
-                mark = _TRAILING.search(clean_tokens[j1])
-                head.append(cased(raw_tokens[i1], clean_tokens[j1]))
-                pending = mark.group() if mark and not _TRAILING.search(raw_tokens[i1]) else ""
-                i1, j1 = i1 + 1, j1 + 1
-            while i1 < i2 and j1 < j2 and not number(raw_tokens[i2 - 1]) and not (
-                license(clean_tokens[j2 - 1]) or unit_for(clean_tokens[j2 - 1], stretch)
-            ):
-                mark = _TRAILING.search(clean_tokens[j2 - 1])
-                tail.insert(0, raw_tokens[i2 - 1] + (mark.group() if mark and not _TRAILING.search(raw_tokens[i2 - 1]) else ""))
-                i2, j2 = i2 - 1, j2 - 1
-            if pending and j1 == j2 and i1 < i2 and not tail:
-                # "it's." -> "it is.": the full stop goes after the last word put back
-                pending = "" if _TRAILING.search(raw_tokens[i2 - 1]) else pending
-            elif pending:  # "She said." -> "She says."; "left. Claude" -> "leaves. Claude"
-                head[-1] += pending
-                pending = ""
-            out.extend(head)
-            if i1 < i2 or j1 < j2:
-                if j1 < j2 and (licensed(clean_tokens[j1:j2], i1, i2) or (disfluencies and written_as(i1, i2, j1, j2))):
+            elif tag == "insert":  # nothing was said there, so nothing is written
+                added = [t for t in clean_tokens[j1:j2] if _bare(t)]
+                counts["removed"] += len(added)
+                if not added:
                     out.extend(clean_tokens[j1:j2])
-                elif i1 < i2:
-                    mark = _TRAILING.search(clean_tokens[j2 - 1]) if j1 < j2 and not tail else None
-                    words = raw_tokens[i1:i2]
-                    if j1 < j2 and not head:
-                        words = [cased(words[0], clean_tokens[j1]), *words[1:]]
-                    put_back(words, (mark.group() if mark else "") or pending)
-                    counts["reverted"] += i2 - i1
-            out.extend(tail)
-            counts["reverted"] += len(head) + len(tail)
-        elif disfluencies and ((i1, i2) in plan.drops or templated(at, i1, i2, j1, j2)):  # delete
-            pass
-        else:  # delete
-            kept = []
-            for i in range(i1, i2):
-                word = raw_bare[i]
-                # a repeat of a word kept just outside this stretch, or of one already
-                # handled inside it: of "can can" dropped whole, one "can" comes back
-                repeat = (
-                    (i > i1 and raw_bare[i - 1] == word)
-                    or (i == i1 and i > 0 and raw_bare[i - 1] == word)
-                    or (i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == word)
-                )
-                if word and word not in CASUAL_DROPPABLE and not repeat:
-                    kept.append(raw_tokens[i])
-            if kept:
-                # "Send it to me." + "please" reads "Send it to me please.": the
-                # punctuation that ended the cleaned text moves past the words put
-                # back at its end (a comma before "and" stays where it is)
-                trailing = ""
-                if j1 == len(clean_tokens) and out and (mark := _END.search(out[-1])):
-                    out[-1], trailing = out[-1][: mark.start()], mark.group()
-                put_back(kept, trailing)
-                counts["restored"] += len(kept)
-    return " ".join(out), counts
+                elif j2 == len(clean_tokens) and out and not _END.search(out[-1]) and (mark := _END.search(clean_tokens[j2 - 1])):
+                    out[-1] += mark.group()  # the text still ends where the cleanup ended it
+            elif tag == "replace" and disfluencies and templated(at):
+                out.extend(clean_tokens[j1:j2])
+            elif tag == "replace":
+                # peel word-for-word edits off both ends ("says twenty five" -> "said 25":
+                # "says" comes back, "25" stays), then keep or revert what is left
+                head, tail = [], []
+                pending = ""  # punctuation of a peeled word, for the end of what comes back
+                stretch = raw_bare[i1:i2]
+                while i1 < i2 and j1 < j2 and not number(raw_tokens[i1]) and not (
+                    license(clean_tokens[j1]) or unit_for(clean_tokens[j1], stretch)
+                ):
+                    mark = _TRAILING.search(clean_tokens[j1])
+                    head.append(cased(raw_tokens[i1], clean_tokens[j1]))
+                    pending = mark.group() if mark and not _TRAILING.search(raw_tokens[i1]) else ""
+                    i1, j1 = i1 + 1, j1 + 1
+                while i1 < i2 and j1 < j2 and not number(raw_tokens[i2 - 1]) and not (
+                    license(clean_tokens[j2 - 1]) or unit_for(clean_tokens[j2 - 1], stretch)
+                ):
+                    mark = _TRAILING.search(clean_tokens[j2 - 1])
+                    tail.insert(0, raw_tokens[i2 - 1] + (mark.group() if mark and not _TRAILING.search(raw_tokens[i2 - 1]) else ""))
+                    i2, j2 = i2 - 1, j2 - 1
+                if pending and j1 == j2 and i1 < i2 and not tail:
+                    # "it's." -> "it is.": the full stop goes after the last word put back
+                    pending = "" if _TRAILING.search(raw_tokens[i2 - 1]) else pending
+                elif pending:  # "She said." -> "She says."; "left. Claude" -> "leaves. Claude"
+                    head[-1] += pending
+                    pending = ""
+                out.extend(head)
+                if i1 < i2 or j1 < j2:
+                    if j1 < j2 and (licensed(clean_tokens[j1:j2], i1, i2) or (disfluencies and kept_as(i1, i2, j1, j2))):
+                        out.extend(clean_tokens[j1:j2])
+                    elif i1 < i2:
+                        mark = _TRAILING.search(clean_tokens[j2 - 1]) if j1 < j2 and not tail else None
+                        words = raw_tokens[i1:i2]
+                        if j1 < j2 and not head:
+                            words = [cased(words[0], clean_tokens[j1]), *words[1:]]
+                        put_back(words, (mark.group() if mark else "") or pending)
+                        counts["reverted"] += i2 - i1
+                out.extend(tail)
+                counts["reverted"] += len(head) + len(tail)
+            elif disfluencies and (dropped_whole(i1, i2) or templated(at)):  # delete
+                pass
+            else:  # delete
+                kept = []
+                for i in range(i1, i2):
+                    word = raw_bare[i]
+                    # a repeat of a word kept just outside this stretch, or of one already
+                    # handled inside it: of "can can" dropped whole, one "can" comes back
+                    repeat = (
+                        (i > i1 and raw_bare[i - 1] == word)
+                        or (i == i1 and i > 0 and raw_bare[i - 1] == word)
+                        or (i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == word)
+                    )
+                    if word and word not in CASUAL_DROPPABLE and not repeat:
+                        kept.append(raw_tokens[i])
+                if kept:
+                    # "Send it to me." + "please" reads "Send it to me please.": the
+                    # punctuation that ended the cleaned text moves past the words put
+                    # back at its end (a comma before "and" stays where it is)
+                    trailing = ""
+                    if j1 == len(clean_tokens) and out and (mark := _END.search(out[-1])):
+                        out[-1], trailing = out[-1][: mark.start()], mark.group()
+                    put_back(kept, trailing)
+                    counts["restored"] += len(kept)
+
+    while True:
+        out.clear()
+        counts.update(restored=0, reverted=0, removed=0)
+        taken.clear()
+        guard_opcodes()
+        # a restart goes only while the word it repeats stays ("I uh I uh went" -> "uh went" lost
+        # both "I"s); one whose witness went too comes back, and the opcodes are guarded again
+        gone = {k for a, b in taken for k in range(a, b)}
+        lost = {span for span in taken if plan and plan.witness.get(span) in gone} - banned
+        if not lost:
+            return " ".join(out), counts
+        banned.update(lost)
 
 
 class _ChunkedCleanup:
