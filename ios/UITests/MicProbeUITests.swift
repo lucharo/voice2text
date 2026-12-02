@@ -22,7 +22,7 @@ import XCTest
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     let allow = springboard.buttons["Allow"]
     if allow.waitForExistence(timeout: 3) { allow.tap() }
-    sleep(4)
+    sleep(12)  // MicProbe 1.5 s, then WebMicProbe after 2.5 s for up to 8 s
     shot("mic-probe")
     app.terminate()
     app = XCUIApplication.v2t()
