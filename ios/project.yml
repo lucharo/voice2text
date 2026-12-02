@@ -89,8 +89,13 @@ targets:
     dependencies:
       - package: V2TKeyboardCore
         product: V2TKeyboardCore
-      - package: V2TSpeech  # #243 probe only
+      # dictation inside the keyboard (#243): the speech model, pieces while recording, cleanup
+      - package: V2TSpeech
         product: V2TSpeech
+      - package: V2TKeyboardCore
+        product: V2TPieces
+      - package: V2TKeyboardCore
+        product: V2TCleanup
     info:
       path: Keyboard/Info.plist
       properties:

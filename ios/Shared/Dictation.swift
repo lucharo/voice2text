@@ -84,6 +84,13 @@ enum DictationChannel {
   /// the left part of the waveform stayed flat (#227). 256 covers a keyboard up to 1,560 pt wide.
   static let levelHistory = 256
 
+  /// A microphone level for the waveform: the latest audio's root-mean-square as 0...1 over a 45 dB range, from near
+  /// silence to loud speech.
+  static func meterLevel(rms: Float) -> Float {
+    let db = 20 * log10(max(rms, 1e-6))
+    return min(1, max(0, (db + 55) / 45))
+  }
+
   /// The microphone level while listening, newest last, each 0...1, written by the app 20 times a second for
   /// the keyboard's waveform. A file in the App Group rather than defaults, which are not meant for that rate.
   static var levelsFile: URL? {

@@ -38,14 +38,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     let env = ProcessInfo.processInfo.environment
     // the keyboard UI tests start with an empty dictionary: a word an earlier test kept ("Teh") would stop
     // the next one's autocorrect (#147)
-    if env["V2T_LOAD_PROBE"] == "1" {  // #243 probe
-      Settings.shared.defaults.set(4, forKey: "loadProbeOpens")
-      Settings.shared.defaults.set(0, forKey: "loadProbeOpen")
-      Settings.shared.defaults.set([2, 3], forKey: "loadProbeExitAfter")
-      Settings.shared.defaults.removeObject(forKey: "micProbeResult")
-    }
     if env["V2T_RESET_DICTIONARY"] == "1" { try? PersonalDictionary().save(PersonalDictionary.header) }
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
+    Settings.shared.keyboardFixtureAudio = env["V2T_KEYBOARD_FIXTURE_AUDIO"]
     Settings.shared.previewGlobeKey = env["V2T_PREVIEW_GLOBE"].map { $0 == "1" }
     // UI tests start the emoji keyboard from a known skin tone (0 yellow); the keyboard's own tones give way to it
     if let t = env["V2T_SKIN_TONE"].flatMap(Int.init) { Settings.shared.emojiSkinTone = SkinTone(rawValue: t) }
@@ -149,9 +144,6 @@ struct HomeView: View {
               }
             }
             .accessibilityIdentifier("v2t.try")
-          if ProcessInfo.processInfo.environment["V2T_MIC_PROBE_READ"] == "1" {  // #243 probe
-            Text("probe: " + (Settings.shared.defaults.string(forKey: "micProbeResult") ?? "none")).accessibilityIdentifier("v2t.micprobe")
-          }
         }
         Section("Dictation") {
           WarmRow()
@@ -188,6 +180,7 @@ struct HomeView: View {
       keyboardSeen = Settings.shared.keyboardFullAccessSeen
       dictation.refreshRecommendation()
       dictation.refreshModelStorage()
+      history.takeKeyboardDictations()
     }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
     .task {

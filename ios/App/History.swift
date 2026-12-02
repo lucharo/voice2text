@@ -1,68 +1,6 @@
 import Foundation
 import UIKit
 
-/// One finished dictation, kept on the device only.
-struct Dictation: Codable, Equatable, Identifiable, Sendable {
-  var id = UUID()
-  var text: String
-  /// What the recogniser heard, kept when cleanup or the dictionary changed it.
-  var heard: String? = nil
-  var date: Date
-  var language: String
-  /// How long it took, kept since #123; nil for dictations saved before that.
-  var timings: DictationTimings? = nil
-}
-
-/// How long one dictation took after Done, in seconds (#123).
-struct DictationTimings: Codable, Equatable, Sendable {
-  /// Length of the recording.
-  var audio: Double
-  /// From Done to the transcript (only the last piece, when the rest was transcribed while talking).
-  var speech: Double
-  /// Apple Intelligence's cleanup; nil when cleanup did not run.
-  var cleanup: Double?
-  /// From Done to the text being sent to the keyboard, dictionary included.
-  var total: Double
-  /// Pieces transcribed while recording (#112).
-  var piecesWhileRecording: Int = 0
-  /// Segments cleaned while recording and kept; nil when cleanup did not run, or before cleanup while recording.
-  var cleanedWhileRecording: Int? = nil
-
-  /// One line for the dictation log: "Ready in 1.4 s · speech 0.1 s, cleanup 1.2 s · 45 s spoken".
-  var summary: String {
-    func s(_ x: Double) -> String { "\(Self.number(x)) s" }
-    var parts = ["speech \(s(speech))"]
-    if let cleanup { parts.append("cleanup \(s(cleanup))") }
-    return "Ready in \(s(total)) · \(parts.joined(separator: ", ")) · \(s(audio)) spoken"
-  }
-
-  /// "0.1", "45": a tenth of a second under 10 s, whole seconds above.
-  static func number(_ x: Double) -> String { x < 10 ? String(format: "%.1f", x) : String(format: "%.0f", x) }
-}
-
-/// One figure on a History card: its SF Symbol, what it shows, and what VoiceOver reads instead.
-struct DictationStat: Equatable, Sendable {
-  var symbol: String
-  var text: String
-  var spoken: String
-}
-
-extension Dictation {
-  /// The History card's figures: the words, then speech, cleanup (when it ran) and spoken time when the dictation
-  /// has timings; one saved before timings has its words only.
-  var stats: [DictationStat] {
-    let words = text.split(whereSeparator: \.isWhitespace).count
-    let w = words == 1 ? "1 word" : "\(words) words"
-    var out = [DictationStat(symbol: "text.alignleft", text: w, spoken: w)]
-    guard let t = timings else { return out }
-    func n(_ x: Double) -> String { DictationTimings.number(x) }
-    out.append(DictationStat(symbol: "waveform", text: "\(n(t.speech)) s", spoken: "speech \(n(t.speech)) seconds"))
-    if let c = t.cleanup { out.append(DictationStat(symbol: "sparkles", text: "\(n(c)) s", spoken: "cleanup \(n(c)) seconds")) }
-    out.append(DictationStat(symbol: "mic", text: "\(n(t.audio)) s", spoken: "\(n(t.audio)) seconds spoken"))
-    return out
-  }
-}
-
 /// Past dictations, newest first, saved as one JSON file. A missing file or one that does not decode starts an
 /// empty history rather than failing the launch; one that does not decode is kept beside it for inspection.
 ///
@@ -102,6 +40,17 @@ extension Dictation {
     try loadBeforeSaving()
     items.insert(d, at: 0)
     try save()
+  }
+
+  /// Adds the dictations the keyboard finished by itself (#243), newest first by date, and empties its inbox. Waits
+  /// while the file cannot be read yet (locked), so nothing taken is lost.
+  func takeKeyboardDictations(from inbox: URL? = KeyboardDictationInbox.file) {
+    load()
+    guard loaded else { return }
+    let taken = KeyboardDictationInbox.take(from: inbox)
+    guard !taken.isEmpty else { return }
+    items = (items + taken).sorted { $0.date > $1.date }
+    try? save()
   }
 
   func delete(_ id: Dictation.ID) throws {
@@ -146,12 +95,4 @@ extension Dictation {
   static var defaultFile: URL {
     URL.applicationSupportDirectory.appending(path: "history.json")
   }
-}
-
-extension JSONEncoder {
-  static let v2t: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }()
-}
-
-extension JSONDecoder {
-  static let v2t: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 }

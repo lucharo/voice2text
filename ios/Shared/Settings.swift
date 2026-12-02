@@ -92,6 +92,13 @@ final class Settings: @unchecked Sendable {
 
   /// UI tests only: the keyboard shows its recording view in this state ("listening" or "transcribing") with
   /// a made-up waveform, without a microphone session or Full Access. The app clears it on every launch.
+  /// UI tests only (V2T_KEYBOARD_FIXTURE_AUDIO): a clip the keyboard "records" for an in-keyboard dictation instead of
+  /// its microphone, so a Simulator run never captures the room. The app sets or clears it at every launch.
+  var keyboardFixtureAudio: String? {
+    get { defaults.string(forKey: "keyboardFixtureAudio") }
+    set { defaults.set(newValue, forKey: "keyboardFixtureAudio") }
+  }
+
   var previewRecording: String? {
     get { defaults.string(forKey: "previewRecording") }
     set { defaults.set(newValue, forKey: "previewRecording") }

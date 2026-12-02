@@ -1,0 +1,247 @@
+import Darwin
+import Foundation
+import V2TSpeech
+
+/// The speech model as the keyboard holds it (#243): loaded once per keyboard process, in the background when the
+/// keyboard appears, and kept, so a later mic tap finds it ready. A dictation that ends before the load does waits
+/// for it. Loading only ever reads the files the app downloaded; it never downloads.
+@MainActor final class SpeechLoader {
+  let model: any SpeechModel
+  private let language: () -> String
+  private var loading: Task<Void, Error>?
+  private(set) var isReady = false
+  private(set) var failed = false
+  /// How long the load took, for the debug log; nil until it ends.
+  private(set) var loadSeconds: Double?
+
+  init(model: any SpeechModel, language: @escaping () -> String = { Settings.shared.speechLanguage }) {
+    self.model = model
+    self.language = language
+  }
+
+  /// Starts loading, once; a load that failed is not tried again in this process (damaged files fail offline, and
+  /// only the app's Try again may repair them).
+  func preload() {
+    guard loading == nil else { return }
+    let model = model, language = language()
+    let started = ContinuousClock.now
+    loading = Task { [weak self] in
+      do {
+        try await model.prepare(language: language, allowDownload: false) { _ in }
+        self?.isReady = true
+        self?.loadSeconds = (ContinuousClock.now - started).seconds
+      } catch {
+        self?.failed = true
+        throw error
+      }
+    }
+  }
+
+  /// Returns once the model is loaded, starting the load if it has not started.
+  func ready() async throws {
+    preload()
+    try await loading?.value
+  }
+
+  /// The keyboard's loader for this device, or nil when the keyboard should leave dictation to the app: no App Group,
+  /// or a model the keyboard was never measured with. Only Nemotron (int8 Core ML on the Neural Engine, which keeps its
+  /// weights outside the keyboard's memory) was measured inside a keyboard: 54 MB footprint after loading on an
+  /// iPhone 16 Pro, with 154 MB available. Parakeet devices keep opening the app.
+  static func forThisDevice() -> SpeechLoader? {
+    let speech = SpeechEngine.Model.forThisDevice
+    guard speech == .nemotron, let models = SpeechEngine.modelsDirectory(appGroup: Settings.group),
+          SpeechEngine.isComplete(speech)(SpeechEngine.modelFolder(for: speech, in: models)) else { return nil }
+    return SpeechLoader(model: SpeechEngine(speech: speech, modelsDirectory: models))
+  }
+
+  /// Memory the system still lets this process use, in MB: a keyboard over its limit is ended at once.
+  static var availableMB: Int { Int(os_proc_available_memory() / 1_048_576) }
+  /// Nemotron's load added 32 MB to the keyboard's footprint; leave as much again spare.
+  static let neededMB = 64
+}
+
+/// One dictation recorded and transcribed inside the keyboard, with no warm session in the app (#243): what
+/// `DictationService` does for the warm path, on the keyboard's own microphone (`WebAudioCapture`) and its own copy of
+/// the speech model. The same pieces while recording, Apple Intelligence cleanup when it is on and available, then
+/// spelled-out acronyms and the dictionary's replacements; the text goes to the field, and to History through the
+/// App Group (`KeyboardDictationInbox`).
+@MainActor final class LocalDictation {
+  private let source: AudioSource
+  private let speech: SpeechLoader
+  private let dictionary: PersonalDictionary
+  /// The cleanup to run, read at each start; nil when cleanup is off or Apple Intelligence is unavailable.
+  private let cleaner: () -> Cleaner?
+  private let inbox: URL?
+  private let language: () -> String
+
+  private(set) var state: DictationState = .idle { didSet { if state != oldValue { onState?(state) } } }
+  var onState: ((DictationState) -> Void)?
+  /// The finished text, once, for the field the user was in when they stopped.
+  var onText: ((String) -> Void)?
+  /// The transcription failed after Done (the model did not load); the recording is lost, so the user is told.
+  var onError: ((String) -> Void)?
+  /// The microphone levels while listening, newest last, each 0...1, as the app writes them for the warm path.
+  private(set) var levels: [Float] = []
+  /// Timings of the last dictation, for the keyboard's debug log, until taken.
+  private var report: Report?
+  func takeReport() -> Report? { defer { report = nil }; return report }
+
+  private var live: LiveTranscription?
+  private var liveCleanup: LiveCleanup?
+  private var meter: Timer?
+  private var finishing: Task<Void, Never>?
+  /// Counts dictations: a transcription that ends after Cancel or a newer start types nothing.
+  private var generation = 0
+  private var currentLanguage = ""
+  private var startedAt = ContinuousClock.now
+
+  struct Report: Equatable {
+    var audio: Double
+    /// From Done to the text.
+    var total: Double
+    /// Part of `total` spent waiting for the model to finish loading.
+    var loadWait: Double
+    var cleanup: Double?
+  }
+
+  /// Audio still on its way from the web view when Done is tapped: taken with the rest before it stops.
+  static let tail: Duration = .milliseconds(150)
+
+  init(source: AudioSource, speech: SpeechLoader, dictionary: PersonalDictionary = PersonalDictionary(), cleaner: @escaping () -> Cleaner?,
+       inbox: URL? = KeyboardDictationInbox.file, language: @escaping () -> String = { Settings.shared.speechLanguage }) {
+    self.source = source
+    self.speech = speech
+    self.dictionary = dictionary
+    self.cleaner = cleaner
+    self.inbox = inbox
+    self.language = language
+  }
+
+  var isActive: Bool { state != .idle }
+
+  /// The microphone recording now, for the recording panel.
+  var microphone: Microphone? { state == .listening ? source.microphone : nil }
+
+  func start() {
+    guard state == .idle else { return }
+    generation += 1
+    currentLanguage = language()
+    startedAt = .now
+    speech.preload()
+    source.begin()
+    let language = currentLanguage, model = speech.model, speech = speech
+    live = LiveTranscription(source: source, isReady: { speech.isReady }) { try await model.transcribe($0, language: language) }
+    liveCleanup = nil
+    if let cleaner = cleaner() {
+      dictionary.reload()
+      let cleanup = LiveCleanup(terms: dictionary.terms) { await cleaner.cleanReporting($0, terms: $1) }
+      liveCleanup = cleanup
+      live?.onPieces = { cleanup.offer(pieces: $0) }
+    }
+    live?.start()
+    levels = []
+    state = .listening
+    meter = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.sampleLevel() }
+    }
+  }
+
+  private func sampleLevel() {
+    levels.append(DictationChannel.meterLevel(rms: source.level))
+    if levels.count > DictationChannel.levelHistory { levels.removeFirst(levels.count - DictationChannel.levelHistory) }
+  }
+
+  private func stopMeter() {
+    meter?.invalidate()
+    meter = nil
+    levels = []
+  }
+
+  /// Done: transcribes what was recorded and types it.
+  func stop() {
+    guard state == .listening else { return }
+    stopMeter()
+    let stoppedAt = ContinuousClock.now
+    state = .transcribing
+    let id = generation, live = live, liveCleanup = liveCleanup, language = currentLanguage
+    self.live = nil
+    self.liveCleanup = nil
+    finishing = Task {
+      try? await Task.sleep(for: Self.tail)
+      live?.stopFeeding()
+      liveCleanup?.stop()
+      let samples = source.end()
+      await finish(samples, id: id, live: live, liveCleanup: liveCleanup, language: language, stoppedAt: stoppedAt)
+      if id == generation { finishing = nil; state = .idle }
+    }
+  }
+
+  /// Cancel, or the keyboard closing while listening: nothing recorded is kept or typed.
+  func cancel() {
+    guard state != .idle else { return }
+    generation += 1
+    stopMeter()
+    if state == .listening { _ = source.end() }
+    live?.abandon()
+    liveCleanup?.abandon()
+    live = nil
+    liveCleanup = nil
+    finishing?.cancel()
+    finishing = nil
+    state = .idle
+  }
+
+  /// The microphone stopped mid-recording (a call, Siri): what was recorded is transcribed, as after Done.
+  func microphoneStopped() { stop() }
+
+  private func finish(_ samples: [Float], id: Int, live: LiveTranscription?, liveCleanup: LiveCleanup?, language: String,
+                      stoppedAt: ContinuousClock.Instant) async {
+    defer { liveCleanup?.abandon() }
+    guard samples.count > 16_000 / 4 else { live?.abandon(); return }  // under a quarter second: a stray tap
+    let waitStarted = ContinuousClock.now
+    do {
+      try await speech.ready()
+    } catch {
+      live?.abandon()
+      if id == generation { onError?("Couldn't load the speech model: open v2t to check it.") }
+      return
+    }
+    let loadWait = (ContinuousClock.now - waitStarted).seconds
+    guard id == generation, !Task.isCancelled else { live?.abandon(); return }
+    do {
+      let raw: String
+      if let live {
+        raw = try await live.finish(samples, stoppedAt: stoppedAt).text
+      } else {
+        raw = try await speech.model.transcribe(samples, language: language)
+      }
+      let speechTime = ContinuousClock.now - stoppedAt
+      var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !text.isEmpty, id == generation, !Task.isCancelled else { return }
+      let heard = text
+      dictionary.reload()  // the app or this keyboard may have added words since
+      var cleanup: Double?
+      if let liveCleanup {
+        state = .cleaningUp
+        let t0 = ContinuousClock.now
+        text = await liveCleanup.finish(text, terms: dictionary.terms).text
+        cleanup = (ContinuousClock.now - t0).seconds
+      }
+      text = dictionary.applyReplacements(SpelledAcronyms.join(text))
+      guard id == generation, !Task.isCancelled else { return }
+      let total = (ContinuousClock.now - stoppedAt).seconds
+      let audio = Double(samples.count) / 16_000
+      report = Report(audio: audio, total: total, loadWait: loadWait, cleanup: cleanup)
+      onText?(text)
+      let timings = DictationTimings(audio: audio, speech: speechTime.seconds, cleanup: cleanup, total: total)
+      KeyboardDictationInbox.append(Dictation(text: text, heard: text == heard ? nil : heard, date: Date(), language: language, timings: timings), to: inbox)
+    } catch {
+      guard id == generation, !Task.isCancelled else { return }
+      onError?("Couldn't transcribe: \(error.localizedDescription)")
+    }
+  }
+}
+
+extension Duration {
+  var seconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
+}

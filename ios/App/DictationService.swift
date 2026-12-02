@@ -353,10 +353,9 @@ import V2TSpeech
     }
   }
 
-  /// Appends the level, as 0...1 over a 45 dB range from near silence to loud speech.
+  /// Appends the level for the keyboard's waveform.
   private func sampleLevel() {
-    let db = 20 * log10(max(recorder.level, 1e-6))
-    levels.append(min(1, max(0, (db + 55) / 45)))
+    levels.append(DictationChannel.meterLevel(rms: recorder.level))
     if levels.count > DictationChannel.levelHistory { levels.removeFirst(levels.count - DictationChannel.levelHistory) }
     DictationChannel.writeLevels(levels)
   }
@@ -528,10 +527,6 @@ import V2TSpeech
     defaults.set(s.rawValue, forKey: DictationChannel.stateKey)
     DictationChannel.post(DictationChannel.changed)
   }
-}
-
-extension Duration {
-  var seconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
 }
 
 private final class NotificationObserver {

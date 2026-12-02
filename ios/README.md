@@ -297,7 +297,7 @@ decides the top one; the hardware identifier (`utsname`, `Recommendation.notYetS
 iPads follow the same rule. The iPads on iPadOS 26 with A12 to A14 chips are not supported yet: iPad mini (5th
 generation), iPad Air (3rd and 4th generation), iPad (8th, 9th and 10th generation), iPad Pro 11-inch (1st and 2nd
 generation) and iPad Pro 12.9-inch (3rd and 4th generation). Identifiers come from Xcode's own device table
-(`device_traits.db`), chips from Apple's iPad comparison page; the sources are in `App/Recommendation.swift`.
+(`device_traits.db`), chips from Apple's iPad comparison page; the sources are in `Shared/Recommendation.swift`.
 
 Model files come from Hugging Face at pinned revisions (`Packages/V2TSpeech/Sources/V2TSpeech/SpeechEngine.swift`).
 

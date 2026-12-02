@@ -10,6 +10,10 @@ final class RecordingPanel: UIView {
   var onCancel: (() -> Void)?
   /// Reads the dictation state now; checked once a second while the panel is up.
   var liveState: (() -> DictationState?)?
+  /// The waveform's levels and the microphone's name: the keyboard's own while it records by itself (#243), else
+  /// what the app writes to the App Group.
+  var levelsSource: (() -> [Float]?)?
+  var microphoneSource: (() -> Microphone?)?
   /// The state read through liveState changed without a notification (the app quit or crashed).
   var onStateChange: ((DictationState) -> Void)?
   /// The control VoiceOver lands on when the panel appears.
@@ -187,7 +191,7 @@ final class RecordingPanel: UIView {
     }
     if ticks % 30 == 0 { refreshMicrophone() }  // the input can change mid-dictation (a headset plugged in)
     if state == .listening {
-      if preview { levels = Self.fakeLevels(Date().timeIntervalSince(started)) } else if let read = DictationChannel.readLevels() { levels = read }
+      if preview { levels = Self.fakeLevels(Date().timeIntervalSince(started)) } else if let read = levelsSource?() ?? DictationChannel.readLevels() { levels = read }
       let s = Int(Date().timeIntervalSince(started))
       status.text = String(format: "%d:%02d", s / 60, s % 60)
       status.accessibilityLabel = nil
@@ -205,7 +209,7 @@ final class RecordingPanel: UIView {
   /// Shows the app's microphone as a mic icon and its name; hidden when the app has not said which.
   private func refreshMicrophone() {
     guard !mic.isHidden else { return }
-    let now = preview ? Microphone(name: "iPhone Microphone") : DictationChannel.readMicrophone(from: Settings.shared.defaults)
+    let now = preview ? Microphone(name: "iPhone Microphone") : microphoneSource.map { $0() } ?? DictationChannel.readMicrophone(from: Settings.shared.defaults)
     guard now != shownMicrophone else { return }
     shownMicrophone = now
     guard let now else { mic.attributedText = nil; mic.accessibilityLabel = nil; return }
