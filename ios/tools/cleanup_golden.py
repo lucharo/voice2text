@@ -315,6 +315,8 @@ DISFLUENT = [
     # the twelfth review of #257: a repeat covered inside a number piece after its twin was dropped
     ("Send send three packages tomorrow", "3 packages tomorrow."),
     ("Send send three packages tomorrow", "Send 3 packages tomorrow."),
+    # the thirteenth review of #257: a phrase that is no filler where it stands inside an amount
+    ("They only play one kind of gig.", "They only play 1 GB."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),

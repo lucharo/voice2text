@@ -6111,6 +6111,18 @@
    }
   },
   {
+   "raw": "They only play one kind of gig.",
+   "clean": "They only play 1 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "They only play one kind of gig.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],

@@ -1233,7 +1233,10 @@ class DisfluencyPlan:
         self.marks = [bool(_TRAILING.search(t)) for t in tokens]  # punctuation after the word
         self.ends = [bool(_END.search(t)) for t in tokens]  # a sentence end after the word
         self._after: dict[int, list[str]] = {}
-        licensed_alone = self._same_words(self._fillers() | self._retractions())
+        fillers = self._fillers()
+        # the words that are fillers where they stand ("kind of" in "one kind of gig" is not)
+        self.filler_words = {k for a, b in fillers for k in range(a, b)}
+        licensed_alone = self._same_words(fillers | self._retractions())
         restarts = self._same_words(self._restarts())
         self.drops = licensed_alone | restarts
         self.drops_from: dict[int, list[int]] = {}
@@ -1344,11 +1347,8 @@ class DisfluencyPlan:
         return spans
 
     def _filler_word(self, k: int) -> bool:
-        """Whether the word at k is, or is part of, a filler phrase."""
-        return any(
-            tuple(self.bare[at : at + len(p)]) == p
-            for p in FILLER_PHRASES for at in range(max(0, k - len(p) + 1), k + 1)
-        )
+        """Whether the word at k is part of a filler phrase that is a filler where it stands."""
+        return k in self.filler_words
 
     def _content(self, k: int, step: int) -> int | None:
         """The first index from k, stepping by `step`, whose word is not part of a filler phrase."""

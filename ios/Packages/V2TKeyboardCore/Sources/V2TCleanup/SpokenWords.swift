@@ -363,6 +363,7 @@ struct DisfluencyPlan {
   private(set) var witness: [[Int]: Int] = [:]
   /// Where the whole amount said before each slang unit starts, fillers aside, so its written form is never split.
   private(set) var amountStart: [Int: Int] = [:]
+  private var fillerWords: Set<Int> = []
   private var after: [Int: [PyStr]] = [:]
 
   init(_ tokens: [PyStr]) {
@@ -370,7 +371,10 @@ struct DisfluencyPlan {
     bareTokens = tokens.map { bare($0) }
     marks = tokens.map { Py.trailingRun($0, of: trailingMarks) != nil }
     ends = tokens.map { Py.trailingRun($0, of: endMarks) != nil }
-    let licensedAlone = sameWords(fillers().union(retractions()))
+    let fillerSpans = fillers()
+    // the words that are fillers where they stand ("kind of" in "one kind of gig" is not)
+    fillerWords = Set(fillerSpans.flatMap { $0[0]..<$0[1] })
+    let licensedAlone = sameWords(fillerSpans.union(retractions()))
     let restartSpans = sameWords(restarts())
     drops = licensedAlone.union(restartSpans)
     for span in restartSpans.subtracting(licensedAlone) {
@@ -484,13 +488,8 @@ struct DisfluencyPlan {
 
   /// `spans` and every stretch whose leaving out leaves the same words as one of them.
   /// Whether the word at k is, or is part of, a filler phrase.
-  private func fillerWord(_ k: Int) -> Bool {
-    fillerPhrases.contains { p in
-      (max(0, k - p.count + 1)...k).contains { at in
-        at + p.count <= bareTokens.count && Array(bareTokens[at..<at + p.count]) == p
-      }
-    }
-  }
+  /// Whether the word at k is part of a filler phrase that is a filler where it stands.
+  private func fillerWord(_ k: Int) -> Bool { fillerWords.contains(k) }
 
   /// The first index from k, stepping by `step`, whose word is not part of a filler phrase.
   private func content(_ start: Int, _ step: Int) -> Int? {
