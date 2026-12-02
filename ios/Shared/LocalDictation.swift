@@ -58,6 +58,10 @@ import V2TSpeech
   static var availableMB: Int { Int(os_proc_available_memory() / 1_048_576) }
   /// Nemotron's load added 32 MB to the keyboard's footprint; leave as much again spare.
   static let neededMB = 64
+
+  /// Room to load the model. `os_proc_available_memory` answers 0 where the process has no memory limit (the
+  /// Simulator, an app run from Xcode's debugger); a keyboard on a phone always has one.
+  static var hasRoom: Bool { availableMB == 0 || availableMB >= neededMB }
 }
 
 /// One dictation recorded and transcribed inside the keyboard, with no warm session in the app (#243): what

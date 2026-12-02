@@ -778,9 +778,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// the device and memory to spare, it loads the model in the background (once per keyboard process) and readies the
   /// hidden web view that records. Otherwise the mic key opens the app, as before.
   private func setUpLocalDictation() {
-    guard hasFullAccess, !Settings.shared.defaults.bool(forKey: DictationChannel.modelMissingKey) else { dictation.local = nil; return }
-    if Self.speech == nil, SpeechLoader.availableMB >= SpeechLoader.neededMB { Self.speech = SpeechLoader.forThisDevice() }
-    guard let speech = Self.speech, !speech.failed else { dictation.local = nil; return }
+    func off(_ reason: String) {
+      dictation.local = nil
+      dlog("local-dictation-off", [.init("reason", .s(reason)), .init("avail_mb", .i(SpeechLoader.availableMB))])
+    }
+    guard hasFullAccess else { return off("no full access") }
+    guard !Settings.shared.defaults.bool(forKey: DictationChannel.modelMissingKey) else { return off("no model") }
+    if Self.speech == nil {
+      guard SpeechLoader.hasRoom else { return off("memory") }
+      Self.speech = SpeechLoader.forThisDevice()
+    }
+    guard let speech = Self.speech else { return off("model not usable here") }
+    guard !speech.failed else { return off("load failed") }
     speech.preload()
     let source: AudioSource
     if let path = Settings.shared.keyboardFixtureAudio, let clip = FixtureAudio(path: path) {
