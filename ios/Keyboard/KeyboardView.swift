@@ -380,6 +380,7 @@ final class KeyboardView: UIView {
   }
 
   private func finish(_ touch: UITouch, cancelled: Bool) {
+    frameBoost.touch()  // the lift's own edit (a slow tap, a long-press alternative) draws at the fast rate too
     let id = ObjectIdentifier(touch)
     guard let track = tracks.removeValue(forKey: id) else { return }
     release(track, id)
@@ -481,6 +482,7 @@ final class KeyboardView: UIView {
     track.timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self, weak track] _ in
       MainActor.assumeIsolated {
         guard let self, let track else { return }  // finish() invalidates the timer when the finger lifts
+        self.frameBoost.touch()  // a held, still finger: each deletion keeps the fast rate
         track.repeats += 1
         // after a dozen characters, Apple's delete speeds up to whole words
         if track.repeats > 12 {

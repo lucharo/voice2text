@@ -352,10 +352,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     dlog("appear", [.init("fullAccess", .b(hasFullAccess)), .init("store", .s(debugLog?.directory == KeyboardLogStore.localDirectory ? "keyboard" : "group")),
                     .init("layout", .s(language.rawValue)), .init("languages", .list(engine.suggester.lexicons.map { .s($0.language) })),
                     .init("width", .d(Double(view.bounds.width))), .init("form", .s("\(keyboardView.layout.form)")),
-                    .init("wall", .s(Date().ISO8601Format())),
+                    .init("wall", .s(Date().ISO8601Format())),  // anchors the uptime clock, which restarts with the phone
                     // the screen's top rate, and whether this extension may draw above 60 Hz on an iPhone (#237)
                     .init("maxFPS", .i(view.window?.windowScene?.screen.maximumFramesPerSecond ?? -1)),
-                    .init("over60", .b(Bundle.main.object(forInfoDictionaryKey: "CADisableMinimumFrameDurationOnPhone") as? Bool ?? false)),  // anchors the uptime clock, which restarts with the phone
+                    .init("over60", .b(Bundle.main.object(forInfoDictionaryKey: "CADisableMinimumFrameDurationOnPhone") as? Bool ?? false)),
                     .init("version", .s(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))])
     loggedField = nil  // the field gets its line again, after this one
     typedSinceHost = false
