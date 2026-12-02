@@ -1135,7 +1135,8 @@ _SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000}
 
 def _spoken_amount(words: list[str]) -> str | None:
     """An amount said in words, in digits ("two" -> "2", "one and a half" -> "1.5", "half a" ->
-    "0.5", "four point two five" -> "4.25", "a" -> "1"), or None when the words are not one."""
+    "0.5", "four point two five" -> "4.25", "a" -> "1", "half a million" -> "500000"), or None when
+    the words are not one (two fractions, a fraction with a point, "half a hundred")."""
     total = current = frac = 0  # frac in thousandths
     seen = False
     i = 0
@@ -1144,17 +1145,22 @@ def _spoken_amount(words: list[str]) -> str | None:
         if w in _ONES or w in _TENS:
             current += _ONES.get(w, _TENS.get(w, 0))
         elif w == "hundred":
+            if frac:
+                return None
             current = max(current, 1) * 100
-        elif w in _SCALES:
-            total, current = total + max(current, 1) * _SCALES[w], 0
+        elif w in _SCALES:  # the fraction scales too ("two and a half million")
+            amount = current * 1000 + frac if current or frac else 1000
+            total, current, frac = total + amount * _SCALES[w] // 1000, 0, 0
         elif w in ("half", "quarter"):
-            frac += 500 if w == "half" else 250
+            if frac:
+                return None
+            frac = 500 if w == "half" else 250
         elif w == "a":  # one, unless it goes with a fraction ("half a", "a quarter")
             if not any(n in ("half", "quarter") for n in words[i - 1 : i] + words[i + 1 : i + 2]):
                 current += 1
         elif w == "point":
             places = words[i + 1 :]
-            if not 1 <= len(places) <= 3 or any(d not in _ONES or _ONES[d] > 9 for d in places):
+            if frac or not 1 <= len(places) <= 3 or any(d not in _ONES or _ONES[d] > 9 for d in places):
                 return None
             frac += int("".join(str(_ONES[d]) for d in places).ljust(3, "0"))
             seen = True
@@ -1602,6 +1608,8 @@ def keep_spoken_words(
                         f == j + 1 and plan.joined(i, e, written)
                         and not (worded and raw_bare[e - 1] in GLUE_SYMBOLS and e < len(raw_bare))
                         and not (worded and joined and raw_bare[i] in GLUE_SYMBOLS)
+                        # "@" never starts a joined word after a word: "jo @brightline.co"
+                        and not (worded and raw_bare[i] == "at" and i > 0 and raw_bare[i - 1] not in SYMBOL_FOR)
                     ):
                         yield e, f, worded
                     elif e - i <= PIECE_WORDS and (

@@ -5727,6 +5727,90 @@
    }
   },
   {
+   "raw": "half half gigs",
+   "clean": "1 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "half half gigs.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "half a million bucks",
+   "clean": "$500,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$500,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "half a million bucks",
+   "clean": "$1,000,000.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "half a million bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two and a half million bucks",
+   "clean": "$2,500,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$2,500,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "half a hundred bucks",
+   "clean": "$50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "half a hundred bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jo at brightline dot co",
+   "clean": "Mail jo @brightline.co.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jo at brightline dot co.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ping me at channel",
+   "clean": "Ping me @channel.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Ping me at @channel.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],

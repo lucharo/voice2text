@@ -272,17 +272,20 @@ func spokenAmount(_ words: [PyStr]) -> PyStr? {
     if let n = onesValue[w] ?? tensValue[w] {
       current += n
     } else if w == "hundred".py {
+      if frac > 0 { return nil }
       current = max(current, 1) * 100
-    } else if let scale = scalesValue[w] {
-      (total, current) = (total + max(current, 1) * scale, 0)
+    } else if let scale = scalesValue[w] {  // the fraction scales too ("two and a half million")
+      let amount = current > 0 || frac > 0 ? current * 1000 + frac : 1000
+      (total, current, frac) = (total + amount * scale / 1000, 0, 0)
     } else if w == half || w == quarter {
-      frac += w == half ? 500 : 250
+      if frac > 0 { return nil }
+      frac = w == half ? 500 : 250
     } else if w == "a".py {  // one, unless it goes with a fraction ("half a", "a quarter")
       let near = (i > 0 ? [words[i - 1]] : []) + (i + 1 < words.count ? [words[i + 1]] : [])
       if !near.contains(half) && !near.contains(quarter) { current += 1 }
     } else if w == "point".py {
       let places = Array(words[(i + 1)...])
-      guard (1...3).contains(places.count), places.allSatisfy({ (onesValue[$0] ?? 10) <= 9 }) else { return nil }
+      guard frac == 0, (1...3).contains(places.count), places.allSatisfy({ (onesValue[$0] ?? 10) <= 9 }) else { return nil }
       let digits = places.map { String(onesValue[$0]!) }.joined()
       frac += Int(digits + String(repeating: "0", count: 3 - places.count))!
       seen = true
@@ -763,6 +766,8 @@ public func keepSpokenWords(
           if f == j + 1 && plan.joined(i, e, written)
             && !(worded && glueSymbols.contains(rawBare[e - 1]) && e < rawBare.count)
             && !(worded && joined && glueSymbols.contains(rawBare[i]))
+            // "@" never starts a joined word after a word: "jo @brightline.co"
+            && !(worded && rawBare[i] == "at".py && i > 0 && symbolFor[rawBare[i - 1]] == nil)
           {
             found.append((e, f, worded))
           } else if e - i <= pieceWords
