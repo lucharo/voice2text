@@ -2552,6 +2552,7 @@ class VoiceToText:
         with self.lifecycle_lock:
             self.stopping = True  # start_recording refuses from here
         self.stop_recording()
+        self._load_deferred_stt()  # still with its helper (#244): the dictations need it
         while self.process_next(timeout=0) and not self.jobs.empty():
             pass
 
@@ -2616,9 +2617,10 @@ class VoiceToText:
             with _listener(
                 self.key_down, self.key_up, self.consume_escape, self.take_undo_shortcut
             ) as listener:
-                # with the hotkey live: the first dictation records while these load (#212, #244)
-                self._load_deferred_stt()
+                # with the hotkey live: the first dictation records while these load (#212,
+                # #244); the cleanup model loads while the helper prepares the speech model
                 self._load_deferred_cleanup()
+                self._load_deferred_stt()
                 while listener.is_alive() and self._keep_running():
                     if not self.process_next(timeout=0.25):
                         break

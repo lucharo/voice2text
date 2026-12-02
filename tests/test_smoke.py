@@ -7184,7 +7184,7 @@ class V2TSmokeTests(unittest.TestCase):
     def test_the_hotkey_goes_live_while_a_helper_prepares_the_speech_model(self):
         """#244: Core ML's preparation holds the GIL for up to 28 s, so it runs in a helper
         process while the status says idle (with stt_loading) and the listener runs; the
-        engine loads the model after the helper, then the cleanup model."""
+        cleanup model loads meanwhile, and the engine loads the speech model after the helper."""
         config.ensure_dirs()
         voice = app.VoiceToText(config.Config())
         voice.cfg.preview = ""
@@ -7210,11 +7210,11 @@ class V2TSmokeTests(unittest.TestCase):
 
         def make_stt(*args):
             events.append("stt")
+            voice.stopping = True  # leave the loop
             return self._stt(*args)
 
         def make_cleanup(*args):
             events.append(("cleanup", config.read_status()["stt_loading"]))
-            voice.stopping = True  # leave the loop
             return self._cleaner(*args)
 
         with (
@@ -7230,7 +7230,7 @@ class V2TSmokeTests(unittest.TestCase):
         ):
             voice.run()
 
-        self.assertEqual(events, ["listener", ("helper", "idle", True, True), "stt", ("cleanup", False)])
+        self.assertEqual(events, ["listener", ("cleanup", True), ("helper", "idle", True, True), "stt"])
 
     def test_a_dictation_released_while_the_speech_model_loads_waits_for_it_then_pastes(self):
         voice = app.VoiceToText(config.Config(save_history=False, cleanup_enabled=False))
@@ -7275,6 +7275,32 @@ class V2TSmokeTests(unittest.TestCase):
 
         sleep.assert_called_once()
         self.assertEqual(open_at_load, [False])
+
+    def test_a_failed_cleanup_load_while_the_helper_prepares_still_keeps_the_waiting_dictation(self):
+        """The cleanup model loads while the helper prepares the speech model (#244); if it
+        fails, the speech model is loaded first so the dictation in hand reaches history."""
+        voice = app.VoiceToText(config.Config(save_history=True))
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice.stt_pending, voice.stt_primer = True, self._Helper()
+        voice.cleanup_pending = True
+        voice.recording = True
+        voice.frames = [np.full((8, 1), 0.1, dtype=np.float32)]
+        voice.stop_recording()
+        stt = mock.Mock(sample_rate=16000, streaming=False, decode=mock.Mock(side_effect=["", "raw words"]))
+
+        with (
+            mock.patch.object(backends, "make_cleanup", side_effect=SystemExit("cleanup needs mlx-lm")),
+            mock.patch.object(backends, "make_stt", return_value=stt),
+            mock.patch.object(voice, "paste_to_cursor") as paste,
+            mock.patch.object(app.config, "append_history") as history,
+            self.assertRaises(SystemExit),
+        ):
+            voice._load_deferred_cleanup()
+
+        paste.assert_not_called()
+        self.assertEqual(history.call_args.args[0]["raw"], "raw words")
+        self.assertFalse(voice.stt_pending)
 
     def test_a_failed_helper_leaves_the_engine_to_load_the_speech_model_itself(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
