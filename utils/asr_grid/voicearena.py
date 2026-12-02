@@ -24,6 +24,7 @@ they live under ~/.v2t/eval/voicearena, never in this repo.
     uv run utils/asr_grid/voicearena.py report                # ZER and AMEND with bootstrap CIs
     uv run utils/asr_grid/voicearena.py judge --data data-<run>.csv   # another cleanup (cleanup_hillclimb.py)
     uv run utils/asr_grid/voicearena.py report --scored scored-<run>.csv
+    uv run utils/asr_grid/voicearena.py chart summary=before summary-<run>=after   # filled = interval above 0
 
 `transcribe` runs once with cleanup: its history keeps both the raw transcript and the cleaned
 text for each clip, so one pass gives both columns. Give that home a config.toml with
@@ -319,7 +320,41 @@ def cmd_report(a) -> None:
         print("clean - raw ZER: no clip scored in both columns")
     else:
         print(f"clean - raw ZER: {m:+.1%} [{ci[0]:+.1%}, {ci[1]:+.1%}]")
-    (ROOT / Path(a.scored).stem.replace("scored", "summary", 1)).with_suffix(".json").write_text(json.dumps(s, indent=2))
+    # scored-<run>.csv -> summary-<run>.json (a run name such as v2@0.8b has dots, so no with_suffix)
+    (ROOT / (a.scored.removesuffix(".csv").replace("scored", "summary", 1) + ".json")).write_text(json.dumps(s, indent=2))
+
+
+def cmd_chart(a) -> None:
+    """One chart: each cleanup's ZER change from raw on the same clips, with its 95% interval,
+    from the summary-*.json files `report` wrote. Labels sit on the points, so no colour is needed."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    arms = []
+    for spec in a.arms:
+        name, label = spec.split("=", 1)
+        s = json.loads((ROOT / f"{name}.json").read_text())
+        m, (lo, hi) = s["clean_minus_raw_ZER"]
+        arms.append((label, m * 100, lo * 100, hi * 100, s["v2t_clean"]["ZER"] * 100))
+    fig, ax = plt.subplots(figsize=(8, 0.75 * len(arms) + 1.4), dpi=200)
+    for y, (label, m, lo, hi, zer) in enumerate(reversed(arms)):
+        significant = lo > 0
+        ax.plot([lo, hi], [y, y], color="black", lw=2, ls="-" if significant else "--")
+        ax.plot(m, y, marker="o" if significant else "s", ms=8, color="black", mfc="black" if significant else "white")
+        ax.annotate(f"{label}\nZER {zer:.1f}%, {m:+.1f} [{lo:+.1f}, {hi:+.1f}]", (hi, y),
+                    xytext=(8, 0), textcoords="offset points", va="center", fontsize=8)
+    ax.axvline(0, color="grey", lw=1)
+    ax.set_yticks([])
+    ax.set_xlabel("Change in drafts needing no edit (ZER) from the raw transcript, points, 95% interval")
+    ax.set_xlim(min(-2, min(x[2] for x in arms) - 1), max(x[3] for x in arms) + 9)
+    ax.set_title(a.title, fontsize=10, loc="left")
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(a.out)
+    print(f"wrote {a.out}")
 
 
 def main() -> None:
@@ -340,6 +375,11 @@ def main() -> None:
     r = sub.add_parser("report")
     r.add_argument("--scored", default="scored.csv")
     r.set_defaults(fn=cmd_report)
+    c = sub.add_parser("chart")
+    c.add_argument("arms", nargs="+", help="summary-name=label, e.g. summary=Cleanup up to 0.6.2")
+    c.add_argument("--out", default=str(ROOT / "fig" / "zer_change.png"))
+    c.add_argument("--title", default="Casual cleanup on Voice Arena's 151 public dictation clips")
+    c.set_defaults(fn=cmd_chart)
     a = p.parse_args()
     a.fn(a)
 
