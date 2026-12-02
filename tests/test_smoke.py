@@ -5275,6 +5275,12 @@ class V2TSmokeTests(unittest.TestCase):
             ("I can help but no promises tonight", "I can help tonight.", "I can help but no promises tonight."),
             ("Do you know if it runs?", "Do if it runs?", "Do you know if it runs?"),
             ("mail jo at brightline dot co", "Mail jo.brightline.co.", "Mail jo at brightline dot co."),
+            ("it needs 256 megs", "It needs 256 GB.", "It needs 256 Megs."),
+            ("it was forty bucks", "It was 40.", "It was forty bucks."),
+            ("mail jo at brightline dot co", "Mail jo@bright.lineco.", "Mail jo at brightline dot co."),
+            ("I hope I can help", "I can help.", "I hope I can help."),
+            ("we were there", "We're there.", "We were there."),
+            ("I mean business today", "Business today.", "I mean Business today."),
             # restarts that begin differently
             ("Can you could you grab the keys", "Could you grab the keys.", "Could you grab the keys."),
             ("I uh we pushed it", "We pushed it.", "We pushed it."),
@@ -5295,6 +5301,7 @@ class V2TSmokeTests(unittest.TestCase):
         # numbers in digits, fillers and joined names do not count against it
         self.assertTrue(backends.within_length_guard("it was forty dollars", "It was $40.", "casual", disfluencies=True))
         self.assertTrue(backends.within_length_guard("um um um hello", "Hello.", "casual", disfluencies=True))
+        self.assertTrue(backends.within_length_guard("open report 2026 dot csv", "Open report2026.csv.", "casual", disfluencies=True))
 
     def test_parakeet_picks_the_loader_by_the_repos_file_layout(self):
         def cached(files):

@@ -4335,13 +4335,25 @@
    }
   },
   {
-   "raw": "well I mean it kind of works",
+   "raw": "well, I mean, it kind of works",
    "clean": "Well, it works.",
    "vocabulary": [],
    "disfluencies": true,
    "text": "Well, it works.",
    "counts": {
     "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I mean business today",
+   "clean": "Business today.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I mean Business today.",
+   "counts": {
+    "restored": 2,
     "reverted": 0,
     "removed": 0
    }
@@ -4714,6 +4726,138 @@
    "text": "make it work. Make it fast.",
    "counts": {
     "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it needs 256 megs",
+   "clean": "It needs 256 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It needs 256 Megs.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it needs 256 megs",
+   "clean": "It needs 256.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It needs 256 megs.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it was forty bucks",
+   "clean": "It was 40.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It was forty bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the shop quoted 89 bucks for it",
+   "clean": "The shop quoted $89 for it.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The shop quoted $89 for it.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Mail jo at brightline dot co",
+   "clean": "Mail jo@bright.lineco.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jo at brightline dot co.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I hope I can help tomorrow",
+   "clean": "I can help tomorrow.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I hope I can help tomorrow.",
+   "counts": {
+    "restored": 2,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "how large files get you know get handled",
+   "clean": "How large files get handled.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "How large files get handled.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we were there",
+   "clean": "We're there.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We were there.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "open report 2026 dot csv",
+   "clean": "Open report2026.csv.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Open report2026.csv.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "in billing.t's the thing",
+   "clean": "In billing.ts the thing",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "In billing.ts the thing",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Caf\u00e9 au lait at Zo\u00eb\u2019s dot com",
+   "clean": "Caf\u00e9 au lait at zo\u00ebs.com.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Caf\u00e9 au lait at zo\u00ebs.com.",
+   "counts": {
+    "restored": 0,
     "reverted": 0,
     "removed": 0
    }
@@ -5441,9 +5585,9 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "slash sorry forty forty it send,",
+   "text": "slash sorry mean forty forty it send,",
    "counts": {
-    "restored": 0,
+    "restored": 1,
     "reverted": 0,
     "removed": 0
    }
@@ -6106,6 +6250,20 @@
   {
    "raw": "it was forty bucks",
    "clean": "It was $40.",
+   "mode": "casual",
+   "disfluencies": true,
+   "ok": true
+  },
+  {
+   "raw": "open report 2026 dot csv",
+   "clean": "Open report2026.csv.",
+   "mode": "casual",
+   "disfluencies": false,
+   "ok": false
+  },
+  {
+   "raw": "open report 2026 dot csv",
+   "clean": "Open report2026.csv.",
    "mode": "casual",
    "disfluencies": true,
    "ok": true

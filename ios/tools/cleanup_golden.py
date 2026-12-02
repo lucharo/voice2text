@@ -141,7 +141,8 @@ DISFLUENT = [
     ("it's like really cold you know", "It's really cold."),
     ("it looks like rain", "It looks rain."),
     ("I'd like a coffee", "I'd a coffee."),
-    ("well I mean it kind of works", "Well, it works."),
+    ("well, I mean, it kind of works", "Well, it works."),
+    ("I mean business today", "Business today."),
     ("on Thursday no wait on Friday", "On Friday."),
     ("room 204. Sorry, room 214 please", "Room 214 please."),
     ("build four point two wait no four point three ships", "Build 4.3 ships."),
@@ -175,6 +176,19 @@ DISFLUENT = [
     ("Hey Ana, I uh we pushed the hotfix", "Hey Ana, we pushed the hotfix."),
     ("seven, sorry, eight people", "Eight people."),
     ("make it work. Make it fast", "Make it fast."),
+    # the second review: units swapped or lost, a moved symbol, a clause sharing its first word, an
+    # added apostrophe, a file name with digits
+    ("it needs 256 megs", "It needs 256 GB."),
+    ("it needs 256 megs", "It needs 256."),
+    ("it was forty bucks", "It was 40."),
+    ("the shop quoted 89 bucks for it", "The shop quoted $89 for it."),
+    ("Mail jo at brightline dot co", "Mail jo@bright.lineco."),
+    ("I hope I can help tomorrow", "I can help tomorrow."),
+    ("how large files get you know get handled", "How large files get handled."),
+    ("we were there", "We're there."),
+    ("open report 2026 dot csv", "Open report2026.csv."),
+    ("in billing.t's the thing", "In billing.ts the thing"),
+    ("Café au lait at Zoë’s dot com", "Café au lait at zoës.com."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 
@@ -269,6 +283,7 @@ GUARD_DISFLUENT = [
     ("it was forty dollars", "It was $40.", "casual"),
     ("um um um hello", "Hello.", "casual"),
     ("it was forty bucks", "It was $40.", "casual"),
+    ("open report 2026 dot csv", "Open report2026.csv.", "casual"),
 ]
 
 GUARD = [
