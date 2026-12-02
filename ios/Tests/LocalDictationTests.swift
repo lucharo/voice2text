@@ -253,6 +253,23 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(DictationChannel.keyboardIsLoading(defaults) == false)
   }
 
+  /// The mark holds for the whole recording too (a long one decodes pieces, which may reload the model), not only
+  /// while the model loads, and goes with Cancel.
+  @Test func theMarkHoldsWhileRecordingAndGoesWithCancel() async throws {
+    let speech = WordsSpeech("hello")
+    let (d, _) = try dictation(speech, mic: KeyboardMic(seconds: 1))
+
+    d.start()
+    let deadline = Date().addingTimeInterval(5)
+    while await speech.loads == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    try await Task.sleep(for: .milliseconds(100))  // the load is over: only the recording's hold is left
+    let whileRecording = DictationChannel.keyboardIsLoading(defaults)
+    d.cancel()
+
+    #expect(whileRecording)
+    #expect(DictationChannel.keyboardIsLoading(defaults) == false)
+  }
+
   /// The app marks the model missing as it starts deleting it: the keyboard loads nothing from those files.
   @Test func noLoadStartsWhileTheAppDeletesTheModel() async throws {
     defaults.set(true, forKey: DictationChannel.modelMissingKey)

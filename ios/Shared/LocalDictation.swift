@@ -91,6 +91,21 @@ import V2TSpeech
   static var hasRoom: Bool { availableMB == 0 || availableMB >= neededMB }
 }
 
+/// One dictation's hold on the model's files, from the mic tap to its end, released once: pieces decoded while
+/// recording and the last one after Done may each reload the model (a speech language change), so the app's Delete
+/// waits for the whole dictation (`SpeechLoader.beginReading`).
+@MainActor final class ReadingHold {
+  private var speech: SpeechLoader?
+  init(_ speech: SpeechLoader) {
+    speech.beginReading()
+    self.speech = speech
+  }
+  func release() {
+    speech?.endReading()
+    speech = nil
+  }
+}
+
 /// One dictation recorded and transcribed inside the keyboard, with no warm session in the app (#243): what
 /// `DictationService` does for the warm path, on the keyboard's own microphone (`WebAudioCapture`) and its own copy of
 /// the speech model. The same pieces while recording, Apple Intelligence cleanup when it is on and available, then
@@ -126,6 +141,8 @@ import V2TSpeech
   /// The stopped dictation's transcriber and cleanup, so Cancel stops their queued work too (cancelling the task
   /// alone leaves pieces decoding).
   private var finishingParts: (live: LiveTranscription?, cleanup: LiveCleanup?)?
+  /// The current recording's hold on the model's files; Done hands it to the transcription that follows.
+  private var hold: ReadingHold?
   /// Counts dictations: a transcription that ends after Cancel or a newer start types nothing.
   private var generation = 0
   private var currentLanguage = ""
@@ -174,6 +191,7 @@ import V2TSpeech
     currentLanguage = language()
     startedAt = .now
     speech.preload()
+    hold = ReadingHold(speech)
     source.begin()
     sourceOpen = true
     let language = currentLanguage, model = speech.model, speech = speech
@@ -214,7 +232,10 @@ import V2TSpeech
     self.live = nil
     self.liveCleanup = nil
     finishingParts = (live, liveCleanup)
+    let hold = hold
+    self.hold = nil
     finishing = Task {
+      defer { hold?.release() }  // however this ends: text, nothing, an error or Cancel
       try? await Task.sleep(for: Self.tail)
       // cancelled during the tail (and maybe a new dictation begun): the microphone is the new one's now
       guard id == generation, !Task.isCancelled else { live?.abandon(); liveCleanup?.abandon(); return }
@@ -233,6 +254,8 @@ import V2TSpeech
     generation += 1
     stopMeter()
     if sourceOpen { _ = source.end(); sourceOpen = false }  // listening, or Done's tail not yet taken
+    hold?.release()  // while listening; after Done the cancelled transcription releases its own
+    hold = nil
     live?.abandon()
     liveCleanup?.abandon()
     live = nil
@@ -251,9 +274,6 @@ import V2TSpeech
   private func finish(_ samples: [Float], id: Int, live: LiveTranscription?, liveCleanup: LiveCleanup?, language: String,
                       stoppedAt: ContinuousClock.Instant) async {
     defer { liveCleanup?.abandon() }
-    // from the load to the text, the model's files may be read (a language change reloads them): Delete waits
-    speech.beginReading()
-    defer { speech.endReading() }
     let audio = Double(samples.count) / 16_000
     let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
     func nothingTyped(_ loadWait: Double = 0) {
