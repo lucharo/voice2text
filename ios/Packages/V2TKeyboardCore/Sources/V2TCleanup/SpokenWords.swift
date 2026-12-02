@@ -534,7 +534,8 @@ struct DisfluencyPlan {
   /// (backends.DisfluencyPlan._amount).
   func amount(_ i: Int, _ e: Int) -> (negative: Bool, digits: PyStr)? {
     let idx = (i..<e).filter { !fillerWord($0) }
-    guard let first = idx.first, first == i else { return nil }
+    // it never runs past punctuation: "Order twenty. Five bucks each" is two amounts
+    guard let first = idx.first, first == i, !marks[i..<e].contains(true) else { return nil }
     var said = idx.map { Py.lower(stripTrailing(tokens[$0])).filter { $0 != "," } }
     var words = idx.map { bareTokens[$0] }
     let negative = words[0] == "minus".py || said[0].first == "-"

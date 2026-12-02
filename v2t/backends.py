@@ -1389,9 +1389,10 @@ class DisfluencyPlan:
 
     def _amount(self, i: int, e: int) -> tuple[bool, str] | None:
         """The amount said in raw words i:e, fillers aside, as (negative, digits), or None: one number
-        written in digits ("89", "-40") or an amount in words (`_spoken_amount`), "minus" before it."""
+        written in digits ("89", "-40") or an amount in words (`_spoken_amount`), "minus" before it.
+        It never runs past punctuation: "Order twenty. Five bucks each" is two amounts."""
         idx = [k for k in range(i, e) if not self._filler_word(k)]
-        if not idx or idx[0] != i:
+        if not idx or idx[0] != i or any(self.marks[i:e]):
             return None
         said = [_TRAILING.sub("", self.tokens[k]).lower().replace(",", "") for k in idx]
         amount = [self.bare[k] for k in idx]

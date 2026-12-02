@@ -309,6 +309,9 @@ DISFLUENT = [
     ("twenty uh five bucks", "$25."),
     ("forty bucks and ten quid", "$40 and £10."),
     ("spend a grand", "Spend $1,000."),
+    # the eleventh review of #257: an amount across a sentence end
+    ("Order twenty. Five bucks each.", "Order $25 each."),
+    ("Order twenty. Five bucks each.", "Order 20. $5 each."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),

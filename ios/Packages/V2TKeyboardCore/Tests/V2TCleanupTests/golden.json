@@ -6063,6 +6063,30 @@
    }
   },
   {
+   "raw": "Order twenty. Five bucks each.",
+   "clean": "Order $25 each.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Order twenty. Five bucks each.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Order twenty. Five bucks each.",
+   "clean": "Order 20. $5 each.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Order 20. $5 each.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],
