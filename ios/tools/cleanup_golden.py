@@ -283,6 +283,13 @@ DISFLUENT = [
     ("half a hundred bucks", "$50."),
     ("mail jo at brightline dot co", "Mail jo @brightline.co."),
     ("ping me at channel", "Ping me @channel."),
+    # the sixth review of #257: amounts English does not say, an overflow
+    ("one fifty bucks", "$51."),
+    ("zero million bucks", "$1,000,000."),
+    ("hundred hundred hundred hundred hundred hundred hundred hundred hundred hundred bucks", "$100."),
+    ("nineteen hundred bucks", "$1900."),
+    ("two thousand five hundred bucks", "$2,500."),
+    ("a hundred quid", "£100."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),

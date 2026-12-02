@@ -5811,6 +5811,78 @@
    }
   },
   {
+   "raw": "one fifty bucks",
+   "clean": "$51.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one fifty bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "zero million bucks",
+   "clean": "$1,000,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "zero million bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "hundred hundred hundred hundred hundred hundred hundred hundred hundred hundred bucks",
+   "clean": "$100.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "hundred hundred hundred hundred hundred hundred hundred hundred hundred hundred bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 11,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "nineteen hundred bucks",
+   "clean": "$1900.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$1900.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two thousand five hundred bucks",
+   "clean": "$2,500.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$2,500.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a hundred quid",
+   "clean": "\u00a3100.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "\u00a3100.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],

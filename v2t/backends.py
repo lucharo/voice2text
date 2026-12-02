@@ -1134,44 +1134,54 @@ _SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000}
 
 
 def _spoken_amount(words: list[str]) -> str | None:
-    """An amount said in words, in digits ("two" -> "2", "one and a half" -> "1.5", "half a" ->
-    "0.5", "four point two five" -> "4.25", "a" -> "1", "half a million" -> "500000"), or None when
-    the words are not one (two fractions, a fraction with a point, "half a hundred")."""
-    total = current = frac = 0  # frac in thousandths
-    seen = False
-    i = 0
-    while i < len(words):
-        w = words[i]
-        if w in _ONES or w in _TENS:
-            current += _ONES.get(w, _TENS.get(w, 0))
-        elif w == "hundred":
-            if frac:
+    """An amount said in words, in digits ("twenty five" -> "25", "one and a half" -> "1.5", "half
+    a" -> "0.5", "nineteen hundred" -> "1900", "four point two five" -> "4.25", "a" -> "1", "half a
+    million" -> "500000"), or None when the words are not one number as English says it: "one
+    fifty", "zero million", two fractions, "half a hundred", scales out of order."""
+    total = group = frac = 0  # frac in thousandths; group is the part below the next scale
+    kind = None  # the last word of the group below a hundred: "ones", "teen" or "tens"
+    hundred = zero = said = False
+    last_scale = None
+    for i, w in enumerate(words):
+        if w == "a" and any(n in ("half", "quarter") for n in words[i - 1 : i] + words[i + 1 : i + 2]):
+            continue  # "half a", "a quarter"
+        n = 1 if w == "a" else _ONES.get(w, _TENS.get(w))
+        if w in ("zero", "oh"):
+            if said:
                 return None
-            current = max(current, 1) * 100
+            zero = True
+        elif n is not None:
+            if zero or kind in ("ones", "teen") or (kind == "tens" and n >= 10):
+                return None
+            group += n
+            kind = "teen" if 10 <= n <= 19 else "tens" if n >= 20 else "ones"
+        elif w == "hundred":
+            if zero or hundred or frac or not 1 <= group <= 99:
+                return None
+            group, hundred, kind = group * 100, True, None
         elif w in _SCALES:  # the fraction scales too ("two and a half million")
-            amount = current * 1000 + frac if current or frac else 1000
-            total, current, frac = total + amount * _SCALES[w] // 1000, 0, 0
+            scale = _SCALES[w]
+            if zero or (group == 0 and frac == 0) or (last_scale is not None and scale >= last_scale):
+                return None
+            total += (group * 1000 + frac) * scale // 1000
+            group, frac, hundred, kind, last_scale = 0, 0, False, None, scale
         elif w in ("half", "quarter"):
-            if frac:
+            if frac or zero:
                 return None
             frac = 500 if w == "half" else 250
-        elif w == "a":  # one, unless it goes with a fraction ("half a", "a quarter")
-            if not any(n in ("half", "quarter") for n in words[i - 1 : i] + words[i + 1 : i + 2]):
-                current += 1
         elif w == "point":
             places = words[i + 1 :]
             if frac or not 1 <= len(places) <= 3 or any(d not in _ONES or _ONES[d] > 9 for d in places):
                 return None
-            frac += int("".join(str(_ONES[d]) for d in places).ljust(3, "0"))
-            seen = True
+            frac = int("".join(str(_ONES[d]) for d in places).ljust(3, "0"))
+            said = True
             break
         elif w != "and":
             return None
-        seen = True
-        i += 1
-    if not seen:
+        said = True
+    if not said:
         return None
-    whole = total + current
+    whole = total + group
     return f"{whole}.{frac:03d}".rstrip("0") if frac else str(whole)
 
 

@@ -261,43 +261,51 @@ private let tensValue: [PyStr: Int] = Dictionary(
     .map { (String($1).py, 10 * ($0 + 2)) })
 private let scalesValue: [PyStr: Int] = ["thousand".py: 1000, "million".py: 1_000_000, "billion".py: 1_000_000_000]
 
-/// An amount said in words, in digits ("one and a half" -> "1.5", "half a" -> "0.5", "a" -> "1"), or nil
-/// (backends._spoken_amount).
+/// An amount said in words, in digits ("twenty five" -> "25", "one and a half" -> "1.5", "nineteen hundred" ->
+/// "1900", "half a million" -> "500000"), or nil when the words are not one number as English says it
+/// (backends._spoken_amount). Its grammar bounds the value well inside Int.
 func spokenAmount(_ words: [PyStr]) -> PyStr? {
-  var total = 0, current = 0, frac = 0  // frac in thousandths
-  var seen = false, i = 0
+  enum Kind { case ones, teen, tens }
+  var total = 0, group = 0, frac = 0  // frac in thousandths; group is the part below the next scale
+  var kind: Kind? = nil
+  var hundred = false, zero = false, said = false
+  var lastScale: Int? = nil
   let half = "half".py, quarter = "quarter".py
-  while i < words.count {
-    let w = words[i]
-    if let n = onesValue[w] ?? tensValue[w] {
-      current += n
+  for (i, w) in words.enumerated() {
+    let near = (i > 0 ? [words[i - 1]] : []) + (i + 1 < words.count ? [words[i + 1]] : [])
+    if w == "a".py && (near.contains(half) || near.contains(quarter)) { continue }  // "half a", "a quarter"
+    let n: Int? = w == "a".py ? 1 : (onesValue[w] ?? tensValue[w])
+    if w == "zero".py || w == "oh".py {
+      if said { return nil }
+      zero = true
+    } else if let n {
+      if zero || kind == .ones || kind == .teen || (kind == .tens && n >= 10) { return nil }
+      group += n
+      kind = n >= 20 ? .tens : n >= 10 ? .teen : .ones
     } else if w == "hundred".py {
-      if frac > 0 { return nil }
-      current = max(current, 1) * 100
+      if zero || hundred || frac > 0 || !(1...99).contains(group) { return nil }
+      (group, hundred, kind) = (group * 100, true, nil)
     } else if let scale = scalesValue[w] {  // the fraction scales too ("two and a half million")
-      let amount = current > 0 || frac > 0 ? current * 1000 + frac : 1000
-      (total, current, frac) = (total + amount * scale / 1000, 0, 0)
+      if zero || (group == 0 && frac == 0) || (lastScale.map { scale >= $0 } ?? false) { return nil }
+      total += (group * 1000 + frac) * scale / 1000
+      (group, frac, hundred, kind, lastScale) = (0, 0, false, nil, scale)
     } else if w == half || w == quarter {
-      if frac > 0 { return nil }
+      if frac > 0 || zero { return nil }
       frac = w == half ? 500 : 250
-    } else if w == "a".py {  // one, unless it goes with a fraction ("half a", "a quarter")
-      let near = (i > 0 ? [words[i - 1]] : []) + (i + 1 < words.count ? [words[i + 1]] : [])
-      if !near.contains(half) && !near.contains(quarter) { current += 1 }
     } else if w == "point".py {
       let places = Array(words[(i + 1)...])
       guard frac == 0, (1...3).contains(places.count), places.allSatisfy({ (onesValue[$0] ?? 10) <= 9 }) else { return nil }
       let digits = places.map { String(onesValue[$0]!) }.joined()
-      frac += Int(digits + String(repeating: "0", count: 3 - places.count))!
-      seen = true
+      frac = Int(digits + String(repeating: "0", count: 3 - places.count))!
+      said = true
       break
     } else if w != "and".py {
       return nil
     }
-    seen = true
-    i += 1
+    said = true
   }
-  guard seen else { return nil }
-  let whole = total + current
+  guard said else { return nil }
+  let whole = total + group
   guard frac > 0 else { return String(whole).py }
   var fraction = Array(String(repeating: "0", count: 3 - String(frac).count) + String(frac))
   while fraction.last == "0" { fraction.removeLast() }
