@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     // UI tests start as after install ("1": About v2t opens by itself) or with it already seen ("0")
     if let first = env["V2T_FIRST_LAUNCH"] { Settings.shared.aboutShown = first != "1" }
+    if let sentence = env["V2T_SPEAK_LOOP"] { SpokenClip.shared = SpokenClip(sentence: sentence) }
     // tools/fetch_kb_log.sh: devicectl may not read the App Group on a phone ("outside the directories the container
     // access policy allows"), only the app's own container, so the app copies the log there first, marked with the
     // script's token; any other launch deletes that copy, which holds typed text

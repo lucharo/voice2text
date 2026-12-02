@@ -1,19 +1,20 @@
-import AVFoundation
 import XCTest
 
 /// The keyboard dictating by itself on a phone (#243, `ios/tools/phone_kb_dictation.sh`): no warm session, the mic
-/// key records through the keyboard's own microphone while this runner plays a spoken clip from the phone's speaker,
+/// key records through the keyboard's own microphone while the v2t app says a sentence from the phone's speaker,
 /// and Done types what the keyboard's own copy of the model heard. The keyboard's debug log keeps each dictation's
 /// timings (`local-dictation`: mic key to the first audio, Done to the text, the model's load, memory). Resets nothing
 /// on the phone. Skipped unless the runner sets `TEST_RUNNER_V2T_KB_DICTATION_RUN=1`.
 @MainActor final class PhoneDictationUITests: XCTestCase {
   let app = XCUIApplication.v2t()
   func key(_ id: String) -> XCUIElement { app.descendants(matching: .any)["key.\(id)"] }
+  static let sentence = "Testing dictation inside the keyboard, without opening the app."
 
   func testKeyboardDictatesByItself() throws {
     try XCTSkipUnless(ProcessInfo.processInfo.environment["V2T_KB_DICTATION_RUN"] == "1", "a phone dictation run only")
     continueAfterFailure = false
     app.launchEnvironment["V2T_TIMING_RUN"] = "1"  // the log goes off after the run only if this run turned it on
+    app.launchEnvironment["V2T_SPEAK_LOOP"] = Self.sentence  // the phone's speaker, for the keyboard's own microphone
     app.launch()
     // no warm session: the keyboard must do it by itself
     let warm = app.switches["v2t.warm"].firstMatch
@@ -31,12 +32,6 @@ import XCTest
     XCTAssertTrue(app.staticTexts["v2t.exercise.sentence"].waitForExistence(timeout: 10))
     app.navigationBars.buttons.firstMatch.tap()
 
-    let clip = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "keyboard-dictation", withExtension: "wav"))
-    try AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
-    try AVAudioSession.sharedInstance().setActive(true)
-    let player = try AVAudioPlayer(contentsOf: clip)
-    player.volume = 1
-
     var texts: [String] = []
     for round in 1...4 {
       if round == 4 { app.terminate(); app.launch() }  // a later open, after the host app restarted
@@ -53,10 +48,7 @@ import XCTest
       let done = app.buttons["v2t.recording.done"]
       XCTAssertTrue(done.waitForExistence(timeout: 10), "no recording strip in round \(round)")
       XCTAssertFalse(app.buttons["Stop and stay here"].exists, "the mic key opened v2t")
-      player.currentTime = 0
-      player.play()
-      while player.isPlaying { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-      sleep(1)
+      sleep(9)  // the app says the sentence every few seconds: at least one whole sentence is heard
       shot("phone-kb-dictation-\(round)")
       done.tap()
       let deadline = Date().addingTimeInterval(60)
@@ -66,7 +58,7 @@ import XCTest
       sleep(2)
     }
     for (i, t) in texts.enumerated() { print("PHONE KB DICTATION \(i + 1): \(t)") }
-    XCTAssertTrue(texts.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }, "a dictation typed nothing: \(texts)")
+    XCTAssertTrue(texts.allSatisfy { $0.lowercased().contains("inside the keyboard") }, "a dictation missed the sentence: \(texts)")
     sleep(2)  // the keyboard writes its log within a second
   }
 }
