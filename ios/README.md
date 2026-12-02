@@ -67,9 +67,10 @@ recording strip, Done types the text in place, and the dictation joins History w
 keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
 it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
 while iOS keeps the keyboard running. The same pieces while recording, cleanup and dictionary replacements apply,
-and nothing leaves the device. Only Nemotron devices dictate this way; elsewhere, and whenever the keyboard cannot
-record (no Full Access, the model not downloaded or failing to load, Lockdown Mode or WebKit refusing the
-microphone, "This iPhone" chosen while another input takes over), the app records:
+and nothing leaves the device. Either way the keyboard needs Full Access: without it the mic key does nothing. Only
+Nemotron devices dictate this way; elsewhere, and whenever the keyboard cannot record (the model not downloaded or
+failing to load, Lockdown Mode or WebKit refusing the microphone, "This iPhone" chosen while another input takes
+over), the app records:
 
 1. The keyboard's mic opens v2t once. v2t starts recording at once and asks you
    to swipe back to the app you were typing in (iOS offers no way to send you back automatically).
