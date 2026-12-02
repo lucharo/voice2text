@@ -92,7 +92,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(box.errors == [])
     #expect(mic.begins == 1)
     #expect(mic.ends == 1)
-    let kept = KeyboardDictationInbox.take(from: inbox)
+    let kept = KeyboardDictationInbox.read(from: inbox)
     #expect(kept.map(\.text) == ["testing on the iPhone Simulator"])
     #expect(kept.map(\.heard) == ["testing on the simulator"])
     #expect(kept.first?.timings?.audio == 2)
@@ -133,7 +133,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(afterCancel == .idle)
     #expect(box.texts == [])
     #expect(await speech.decodes == 0)
-    #expect(KeyboardDictationInbox.take(from: inbox) == [])
+    #expect(KeyboardDictationInbox.read(from: inbox) == [])
   }
 
   @Test func cancelWhileListeningEndsTheRecordingAndTypesNothing() async throws {
@@ -171,7 +171,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     try await waitUntilIdle(d)
 
     #expect(box.texts == [])
-    #expect(KeyboardDictationInbox.take(from: inbox) == [])
+    #expect(KeyboardDictationInbox.read(from: inbox) == [])
     let report = d.takeReport()
     #expect(report?.typed == false)
     #expect(report?.peak == 0.1)

@@ -239,8 +239,11 @@ import V2TSpeech
     guard id == generation, !Task.isCancelled else { live?.abandon(); return }
     do {
       let raw: String
+      var pieces = 0
       if let live {
-        raw = try await live.finish(samples, stoppedAt: stoppedAt).text
+        let result = try await live.finish(samples, stoppedAt: stoppedAt)
+        raw = result.text
+        pieces = result.report.piecesWhileRecording
       } else {
         raw = try await speech.model.transcribe(samples, language: language)
       }
@@ -251,19 +254,24 @@ import V2TSpeech
       let heard = text
       dictionary.reload()  // the app or this keyboard may have added words since
       var cleanup: Double?
+      var cleanedWhileRecording: Int?
       if let liveCleanup {
         state = .cleaningUp
         let t0 = ContinuousClock.now
-        text = await liveCleanup.finish(text, terms: dictionary.terms).text
+        let result = await liveCleanup.finish(text, terms: dictionary.terms)
+        text = result.text
+        cleanedWhileRecording = result.cleanedWhileRecording
         cleanup = (ContinuousClock.now - t0).seconds
       }
       text = dictionary.applyReplacements(SpelledAcronyms.join(text))
       guard id == generation, !Task.isCancelled else { return }
       let total = (ContinuousClock.now - stoppedAt).seconds
       report = Report(peak: peak, audio: audio, total: total, loadWait: loadWait, cleanup: cleanup)
-      onText?(text)
-      let timings = DictationTimings(audio: audio, speech: speechTime.seconds, cleanup: cleanup, total: total)
+      // History first: the keyboard may have closed, and the text is kept even when no field can take it
+      let timings = DictationTimings(audio: audio, speech: speechTime.seconds, cleanup: cleanup, total: total,
+                                     piecesWhileRecording: pieces, cleanedWhileRecording: cleanedWhileRecording)
       KeyboardDictationInbox.append(Dictation(text: text, heard: text == heard ? nil : heard, date: Date(), language: language, timings: timings), to: inbox)
+      onText?(text)
     } catch {
       guard id == generation, !Task.isCancelled else { return }
       onError?("Couldn't transcribe: \(error.localizedDescription)")

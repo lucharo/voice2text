@@ -71,13 +71,17 @@ extension JSONDecoder {
 }
 
 /// Dictations the keyboard finished on its own (#243), waiting in the App Group for the app to add them to History,
-/// which lives in the app's own container. One JSON object per line; the app takes them all when it next opens.
+/// which lives in the app's own container. One JSON object per line. The app reads them, saves History, and only then
+/// removes the ones it saved, so a failed save or a quit in between loses none; History skips ids it already has.
 enum KeyboardDictationInbox {
   static var file: URL? {
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Settings.group)?.appending(path: "keyboard-dictations.jsonl")
   }
 
-  /// Appends one dictation, under a file coordinator so the app's take() never reads half of it.
+  /// Posted after a dictation is appended, so an app already in front adds it to History at once.
+  static let kept = "es.luischav.v2t.dictation.kept"
+
+  /// Appends one dictation, under a file coordinator so the app never reads half of it.
   static func append(_ d: Dictation, to url: URL? = file) {
     guard let url, var line = try? JSONEncoder.v2t.encode(d) else { return }
     line.append(0x0A)
@@ -91,18 +95,52 @@ enum KeyboardDictationInbox {
         try? line.write(to: u, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       }
     }
+    DictationChannel.post(kept)
   }
 
-  /// Every dictation waiting, oldest first, and empties the inbox. A line that does not decode is dropped.
-  static func take(from url: URL? = file) -> [Dictation] {
+  /// Every dictation waiting, oldest first; the inbox is left as it is. A line that does not decode is skipped.
+  static func read(from url: URL? = file) -> [Dictation] {
     guard let url else { return [] }
     var out: [Dictation] = []
     var error: NSError?
-    NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &error) { u in
+    NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { u in
       guard let data = try? Data(contentsOf: u) else { return }
-      out = data.split(separator: 0x0A).compactMap { try? JSONDecoder.v2t.decode(Dictation.self, from: Data($0)) }
-      try? FileManager.default.removeItem(at: u)
+      out = Self.decode(data)
     }
     return out
+  }
+
+  /// Removes the dictations with these ids, keeping any the keyboard appended since they were read.
+  static func remove(_ ids: Set<UUID>, from url: URL? = file) {
+    guard let url, !ids.isEmpty else { return }
+    var error: NSError?
+    NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { u in
+      guard let data = try? Data(contentsOf: u) else { return }
+      let lines = data.split(separator: 0x0A).filter { line in
+        guard let d = try? JSONDecoder.v2t.decode(Dictation.self, from: Data(line)) else { return false }
+        return !ids.contains(d.id)
+      }
+      if lines.isEmpty {
+        try? FileManager.default.removeItem(at: u)
+      } else {
+        var out = Data(lines.joined(separator: [0x0A])); out.append(0x0A)
+        try? out.write(to: u, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      }
+    }
+  }
+
+  /// Deletes every waiting dictation (Clear History).
+  static func clear(_ url: URL? = file) throws {
+    guard let url else { return }
+    var error: NSError?, removeError: Error?
+    NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &error) { u in
+      guard FileManager.default.fileExists(atPath: u.path) else { return }
+      do { try FileManager.default.removeItem(at: u) } catch { removeError = error }
+    }
+    if let e = error ?? removeError { throw e }
+  }
+
+  static func decode(_ data: Data) -> [Dictation] {
+    data.split(separator: 0x0A).compactMap { try? JSONDecoder.v2t.decode(Dictation.self, from: Data($0)) }
   }
 }

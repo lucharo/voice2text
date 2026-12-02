@@ -99,7 +99,8 @@ import UIKit
 
   /// Types an in-keyboard dictation's text only in the field the user stopped in; in any other it stays in History.
   private func localFinished(_ text: String) {
-    guard document == defaults.string(forKey: DictationChannel.requestDocumentKey) else { return }
+    let now = document
+    guard !now.isEmpty, now == defaults.string(forKey: DictationChannel.requestDocumentKey) else { return }
     onText?(text)
   }
 
@@ -131,7 +132,12 @@ import UIKit
     stampDocument()
   }
 
-  private var document: String { controller?.textDocumentProxy.documentIdentifier.uuidString ?? "" }
+  /// The field's identifier, empty while the keyboard is closed: Swift declares `documentIdentifier` non-optional but
+  /// iOS hands back nil then, and reading it straight crashes the keyboard (an in-keyboard dictation can finish after
+  /// the keyboard closed).
+  private var document: String {
+    ((controller?.textDocumentProxy as? NSObject)?.value(forKey: "documentIdentifier") as? UUID)?.uuidString ?? ""
+  }
 
   private func stampDocument() { defaults.set(document, forKey: DictationChannel.requestDocumentKey) }
 

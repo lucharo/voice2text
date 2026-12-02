@@ -14,9 +14,19 @@ import UIKit
   private(set) var loaded = false
   private var unlockObserver: NSObjectProtocol?
 
-  init(file: URL = History.defaultFile) {
+  /// The keyboard's dictations waiting to join History (#243); nil for a History of its own (UI tests' seeded one),
+  /// which never takes the real ones.
+  let inbox: URL?
+  private var keptObserver: DarwinObserver?
+
+  init(file: URL = History.defaultFile, inbox: URL? = nil) {
     self.file = file
+    self.inbox = inbox
     load()
+    if inbox != nil {
+      // a dictation the keyboard finishes while v2t is in front (its Try it field) joins at once
+      keptObserver = DictationChannel.observe(KeyboardDictationInbox.kept) { [weak self] in self?.takeKeyboardDictations() }
+    }
     unlockObserver = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
                                                             object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.load() }
@@ -42,15 +52,23 @@ import UIKit
     try save()
   }
 
-  /// Adds the dictations the keyboard finished by itself (#243), newest first by date, and empties its inbox. Waits
-  /// while the file cannot be read yet (locked), so nothing taken is lost.
-  func takeKeyboardDictations(from inbox: URL? = KeyboardDictationInbox.file) {
+  /// Adds the dictations the keyboard finished by itself (#243) in date order, then removes them from its inbox; only
+  /// after History is saved, so a failed save keeps them waiting. Ids History already has are not added twice (a quit
+  /// between the save and the removal). Waits while the file cannot be read yet (locked).
+  func takeKeyboardDictations() {
+    guard let inbox else { return }
     load()
     guard loaded else { return }
-    let taken = KeyboardDictationInbox.take(from: inbox)
-    guard !taken.isEmpty else { return }
-    items = (items + taken).sorted { $0.date > $1.date }
-    try? save()
+    let waiting = KeyboardDictationInbox.read(from: inbox)
+    guard !waiting.isEmpty else { return }
+    let have = Set(items.map(\.id))
+    let new = waiting.filter { !have.contains($0.id) }
+    if !new.isEmpty {
+      let before = items
+      items = (items + new).sorted { $0.date > $1.date }
+      do { try save() } catch { items = before; return }
+    }
+    KeyboardDictationInbox.remove(Set(waiting.map(\.id)), from: inbox)
   }
 
   func delete(_ id: Dictation.ID) throws {
@@ -69,6 +87,7 @@ import UIKit
   func clear() throws {
     // the files first: if one cannot be removed, the list stays as it is on disk and Clear can be tried again
     for f in files where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
+    try KeyboardDictationInbox.clear(inbox)  // the keyboard's dictations not yet added hold text too
     items = []
     objectWillChange.send()  // Storage re-reads bytes and hasFiles
   }
@@ -76,12 +95,15 @@ import UIKit
   /// The history file and, if it once failed to decode, the copy kept beside it: both hold dictation text.
   private var files: [URL] { [file, file.appendingPathExtension("unreadable")] }
 
+  /// Those files and the keyboard's dictations waiting to be added: all of it is dictation text.
+  private var filesOnDisk: [URL] { files + [inbox].compactMap { $0 } }
+
   /// Something to clear: dictations, or an unreadable earlier history still on disk.
-  var hasFiles: Bool { !items.isEmpty || files.contains { FileManager.default.fileExists(atPath: $0.path) } }
+  var hasFiles: Bool { !items.isEmpty || filesOnDisk.contains { FileManager.default.fileExists(atPath: $0.path) } }
 
   /// The bytes the history files take; dictations are kept as text only, never audio.
   var bytes: Int64 {
-    files.reduce(0) { total, f in
+    filesOnDisk.reduce(0) { total, f in
       let v = try? f.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey])
       return total + Int64(v?.totalFileAllocatedSize ?? v?.fileSize ?? 0)
     }

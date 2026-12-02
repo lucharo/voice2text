@@ -83,7 +83,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     lock.unlock()
     MainActor.assumeIsolated {
       guard webView != nil else { fail("no web view", attempt: current); return }
-      if pageLoaded { webView?.evaluateJavaScript("start()", completionHandler: nil) } else { startWhenLoaded = true }
+      if pageLoaded { webView?.evaluateJavaScript(startCall, completionHandler: nil) } else { startWhenLoaded = true }
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstAudioTimeout) { [weak self] in
         guard let self else { return }
         self.lock.lock(); let silent = self.capturing && !self.heardAudio && self.attempt == current; self.lock.unlock()
@@ -115,6 +115,10 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     return capturing && !label.isEmpty ? Microphone(name: label) : nil
   }
 
+  /// The page's start call for the microphone the user chose: "This iPhone" asks for the built-in one, as the app's
+  /// `Recorder` does, so a wired headset does not take over.
+  @MainActor private var startCall: String { "start(\(Settings.shared.microphoneChoice == .iPhone))" }
+
   @MainActor private func stopPage() {
     startWhenLoaded = false
     if pageLoaded { webView?.evaluateJavaScript("stop()", completionHandler: nil) }
@@ -134,7 +138,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     switch kind {
     case "ready":
       pageLoaded = true
-      if startWhenLoaded { startWhenLoaded = false; webView?.evaluateJavaScript("start()", completionHandler: nil) }
+      if startWhenLoaded { startWhenLoaded = false; webView?.evaluateJavaScript(startCall, completionHandler: nil) }
     case "started":
       lock.lock()
       label = m["label"] as? String ?? ""
@@ -205,11 +209,22 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
     return btoa(s);
   }
-  async function start() {
+  const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+  const builtIn = label => /iphone|ipad|built-in/i.test(label || '');
+  async function start(wantBuiltIn) {
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw { name: 'Unavailable', message: 'getUserMedia is not available' };
       if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: raw });
+      const first = stream.getAudioTracks()[0];
+      if (wantBuiltIn && first && first.label && !builtIn(first.label)) {
+        // another input took over (a wired headset): ask for the built-in microphone by its id, or give up
+        const mic = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === 'audioinput' && builtIn(d.label));
+        stream.getTracks().forEach(t => t.stop());
+        if (!mic) throw { name: 'WrongInput', message: 'the built-in microphone is not available' };
+        stream = await navigator.mediaDevices.getUserMedia({ audio: Object.assign({ deviceId: { exact: mic.deviceId } }, raw) });
+        if (!builtIn(stream.getAudioTracks()[0].label)) throw { name: 'WrongInput', message: 'the built-in microphone was not given' };
+      }
       ctx = new AudioContext();
       if (ctx.state !== 'running') await ctx.resume();
       src = ctx.createMediaStreamSource(stream);

@@ -138,20 +138,77 @@ import UIKit
     #expect(history.bytes == 0)
   }
 
+  var inbox: URL { dir.appending(path: "inbox.jsonl") }
+
+  func waiting(_ ds: Dictation...) throws {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    for d in ds { KeyboardDictationInbox.append(d, to: inbox) }
+  }
+
   /// Dictations the keyboard finished by itself (#243) join History in date order, once: the inbox is emptied.
   @Test func takesTheKeyboardsDictationsInDateOrderOnce() throws {
     let older = dictation("older", 1_000), app = dictation("app", 2_000), newer = dictation("newer", 3_000)
-    let inbox = dir.appending(path: "inbox.jsonl")
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let history = History(file: file)
+    let history = History(file: file, inbox: inbox)
     try history.add(app)
-    KeyboardDictationInbox.append(older, to: inbox)
-    KeyboardDictationInbox.append(newer, to: inbox)
+    try waiting(older, newer)
 
-    history.takeKeyboardDictations(from: inbox)
-    history.takeKeyboardDictations(from: inbox)
+    history.takeKeyboardDictations()
+    history.takeKeyboardDictations()
 
     #expect(History(file: file).items == [newer, app, older])
     #expect(FileManager.default.fileExists(atPath: inbox.path) == false)
+  }
+
+  /// A save that fails keeps the keyboard's dictations waiting, for the next time the app comes forward.
+  @Test func aFailedSaveKeepsTheKeyboardsDictationsWaiting() throws {
+    let d = dictation("kept", 1_000)
+    try waiting(d)
+    let blocked = dir.appending(path: "blocked")
+    try Data().write(to: blocked)  // a file where History's folder would go: the save cannot create it
+    let history = History(file: blocked.appending(path: "history.json"), inbox: inbox)
+
+    history.takeKeyboardDictations()
+
+    #expect(history.items == [])
+    #expect(KeyboardDictationInbox.read(from: inbox) == [d])
+  }
+
+  /// A quit after History was saved but before the inbox was emptied: the next take adds nothing twice.
+  @Test func aDictationAlreadyInHistoryIsNotAddedTwice() throws {
+    let d = dictation("once", 1_000)
+    let history = History(file: file, inbox: inbox)
+    try history.add(d)
+    try waiting(d)
+
+    history.takeKeyboardDictations()
+
+    #expect(History(file: file).items == [d])
+    #expect(FileManager.default.fileExists(atPath: inbox.path) == false)
+  }
+
+  /// A History of its own (the UI tests' seeded one) never takes the real keyboard's dictations.
+  @Test func aHistoryWithoutAnInboxTakesNothing() throws {
+    try waiting(dictation("not mine", 1_000))
+    let history = History(file: file)
+
+    history.takeKeyboardDictations()
+
+    #expect(history.items == [])
+    #expect(KeyboardDictationInbox.read(from: inbox).count == 1)
+  }
+
+  /// Dictations still waiting are History too: they count in its size and Clear History deletes them.
+  @Test func clearAlsoDeletesTheKeyboardsWaitingDictations() throws {
+    try waiting(dictation("waiting", 1_000))
+    let history = History(file: file, inbox: inbox)
+    #expect(history.hasFiles)
+    #expect(history.bytes > 0)
+
+    try history.clear()
+
+    #expect(FileManager.default.fileExists(atPath: inbox.path) == false)
+    #expect(history.hasFiles == false)
+    history.takeKeyboardDictations()
+    #expect(history.items == [])
   }
 }
