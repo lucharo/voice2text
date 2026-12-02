@@ -15,13 +15,6 @@ import XCTest
     continueAfterFailure = false
     app.launchEnvironment["V2T_TIMING_RUN"] = "1"  // the log goes off after the run only if this run turned it on
     app.launch()
-    // the typing exercise turns the keyboard's debug log on for the run
-    let link = app.buttons["settings.typingExercise"]
-    reveal(link, in: app)
-    XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)
-    link.tap()
-    XCTAssertTrue(app.staticTexts["v2t.exercise.sentence"].waitForExistence(timeout: 10))
-    app.navigationBars.buttons.firstMatch.tap()
     // no warm session: the keyboard must do it by itself
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
@@ -30,6 +23,13 @@ import XCTest
       sleep(2)
     }
     XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is still on")
+    // the typing exercise turns the keyboard's debug log on for the run
+    let link = app.buttons["settings.typingExercise"]
+    reveal(link, in: app)
+    XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)
+    link.tap()
+    XCTAssertTrue(app.staticTexts["v2t.exercise.sentence"].waitForExistence(timeout: 10))
+    app.navigationBars.buttons.firstMatch.tap()
 
     let clip = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "keyboard-dictation", withExtension: "wav"))
     try AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
@@ -47,7 +47,7 @@ import XCTest
         if app.buttons["Next keyboard"].exists { app.buttons["Next keyboard"].tap() }
       }
       XCTAssertTrue(key("letters-q").waitForExistence(timeout: 10), "the v2t keyboard did not come up")
-      if round == 1 { sleep(30) }  // the first open after an install prepares the model for this keyboard
+      if round == 1 { sleep(45) }  // the first open after an install prepares the model for this keyboard (31 s measured)
       let before = (field.value as? String) ?? ""
       key("mic").tap()
       let done = app.buttons["v2t.recording.done"]
