@@ -13,6 +13,14 @@ slang units, spoken emails, paths and identifiers) plus drafts that must stay as
     .venv/bin/python utils/asr_grid/cleanup_hillclimb.py run --variant v2+train3 --model 2b --set va
     .venv/bin/python utils/asr_grid/cleanup_hillclimb.py va-csv --run v2+train3@2b   # then voicearena.py judge
 
+Without MLX (Linux, CPU only), a gguf- model runs the same cleanup through llama.cpp's
+llama-server:
+
+    LLAMA_SERVER=~/llama.cpp/build/bin/llama-server python utils/asr_grid/cleanup_hillclimb.py \
+        serve --model gguf-2b --servers 8 --threads 5 --port 8101     # prints V2T_LLAMA_URL
+    V2T_LLAMA_URL=http://127.0.0.1:8101,... python utils/asr_grid/cleanup_hillclimb.py \
+        run --variant v2+train3 --model gguf-2b --set dev
+
 `run` cleans each draft as v2t would (chunks, the length guard, keep_spoken_words) with the
 variant's prompt, examples and guard, and keeps the model's own text too. `score` compares
 each cleaned draft with the intended text after the Open ASR Leaderboard's normalisation
@@ -507,10 +515,15 @@ def get_variant(name: str) -> Variant | None:
 
 def cmd_run(a) -> None:
     variant = get_variant(a.variant)
+    name = a.variant.replace(":", "-")
+    if a.sampling and variant is not None:  # e.g. temperature=0.3,top_p=0.9: other decoding, its own run file
+        variant.sampling = GREEDY | {k: float(v) for k, v in (kv.split("=") for kv in a.sampling.split(","))}
+        short = {"temperature": "t", "top_p": "p", "repeat_penalty": "rp"}
+        name += "+" + "".join(f"{short[k]}{variant.sampling[k]:g}" for k in GREEDY)
     items = load_set(a.set)
     if a.limit:
         items = items[: a.limit]
-    path = ROOT / "runs" / a.set / f"{a.variant.replace(':', '-')}@{a.model}.jsonl"
+    path = ROOT / "runs" / a.set / f"{name}@{a.model}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     done = {json.loads(line)["id"] for line in path.read_text().splitlines()} if path.exists() else set()
     todo = [i for i in items if i["id"] not in done]
@@ -781,6 +794,7 @@ def main() -> None:
     r.add_argument("--model", default="2b")
     r.add_argument("--set", default="dev", choices=["train", "dev", "va"])
     r.add_argument("--limit", type=int)
+    r.add_argument("--sampling", help="temperature=,top_p=,repeat_penalty= (gguf- models only)")
     r.set_defaults(fn=cmd_run)
     c = sub.add_parser("score")
     c.add_argument("--set", default="dev", choices=["train", "dev", "va"])

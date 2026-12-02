@@ -1,7 +1,9 @@
 """Optimise the casual cleanup's prompt and examples automatically, after Harness² (#253).
 
 Maintainer-only. The cleanup stays one call to a small local model per chunk; what changes is its
-"harness": the system prompt and the worked examples. Each step follows Harness²'s
+"harness": the system prompt, the worked examples and the decoding (temperature, top_p,
+repeat_penalty; greedy to start, and the only decoding MLX runs, so a sampled harness needs a
+gguf- model through llama-server, see cleanup_hillclimb.py). Each step follows Harness²'s
 propose-probe-compose-select-reflect loop (google-research/harness2), with labels in place of its
 label-free contrasts:
 
@@ -24,6 +26,7 @@ Voice Arena's clips stay out of the loop: the kept harness goes to `cleanup_hill
     uv run --with 'anthropic[vertex]' python utils/asr_grid/cleanup_optimize.py \\
         --campaign q2b --model 2b --steps 1    # price one step
     ... --campaign q2b --model 2b --steps 8    # resumes
+    V2T_LLAMA_URL=http://127.0.0.1:8101,... ... --campaign cpu-q2b --model gguf-2b   # Linux, CPU
 
 State lives in ~/.v2t/eval/cleanup-hillclimb/opt/<campaign>/: one folder per step (candidates,
 probe results, the decision), `harness.json` (the kept harness), `library.json` and `calls.jsonl`
