@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     // the next one's autocorrect (#147)
     if env["V2T_RESET_DICTIONARY"] == "1" { try? PersonalDictionary().save(PersonalDictionary.header) }
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
+    Settings.shared.keyboardFixtureAudio = env["V2T_KEYBOARD_FIXTURE_AUDIO"]
     Settings.shared.previewGlobeKey = env["V2T_PREVIEW_GLOBE"].map { $0 == "1" }
     // UI tests start the emoji keyboard from a known skin tone (0 yellow); the keyboard's own tones give way to it
     if let t = env["V2T_SKIN_TONE"].flatMap(Int.init) { Settings.shared.emojiSkinTone = SkinTone(rawValue: t) }
@@ -52,6 +53,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     // UI tests start as after install ("1": About v2t opens by itself) or with it already seen ("0")
     if let first = env["V2T_FIRST_LAUNCH"] { Settings.shared.aboutShown = first != "1" }
+    if let sentence = env["V2T_SPEAK_LOOP"] { SpokenClip.shared = SpokenClip(sentence: sentence) }
     // tools/fetch_kb_log.sh: devicectl may not read the App Group on a phone ("outside the directories the container
     // access policy allows"), only the app's own container, so the app copies the log there first, marked with the
     // script's token; any other launch deletes that copy, which holds typed text
@@ -66,7 +68,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     // UI tests show History with dictations of their own (V2T_HISTORY: a JSON array as History stores it), kept
     // in a file of their own, so the Simulator's History is left as it was
-    var h = History()
+    var h = History(inbox: KeyboardDictationInbox.file)
     if let seed = env["V2T_HISTORY"] {
       let file = FileManager.default.temporaryDirectory.appending(path: "v2t-ui-test-history.json")
       try? Data(seed.utf8).write(to: file)
@@ -179,6 +181,7 @@ struct HomeView: View {
       keyboardSeen = Settings.shared.keyboardFullAccessSeen
       dictation.refreshRecommendation()
       dictation.refreshModelStorage()
+      history.takeKeyboardDictations()
     }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
     .task {
@@ -299,7 +302,12 @@ struct WarmRow: View {
     }
   }
   var subtitle: String {
-    guard dictation.state != .needsApp else { return "Off: the keyboard's mic opens v2t once to turn it on." }
+    // where the keyboard dictates by itself (#243: Nemotron, the model it was measured with), off is the usual way
+    guard dictation.state != .needsApp else {
+      return dictation.recommendation.speech == .nemotron
+        ? "Off: the keyboard's mic records and transcribes in the keyboard, without opening v2t."
+        : "Off: the keyboard's mic opens v2t once to turn it on."
+    }
     if warmMinutes < 0 { return "On: turns off after each recording." }
     if let until = dictation.warmUntil { return "On: dictate from any app until \(until.formatted(date: .omitted, time: .shortened)), 15 minutes after your last dictation unless changed below. The orange dot shows while it's on; only what you say between the mic taps is kept." }
     return "Dictate from any app until you turn this off. The orange dot shows while it's on."

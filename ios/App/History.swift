@@ -1,68 +1,6 @@
 import Foundation
 import UIKit
 
-/// One finished dictation, kept on the device only.
-struct Dictation: Codable, Equatable, Identifiable, Sendable {
-  var id = UUID()
-  var text: String
-  /// What the recogniser heard, kept when cleanup or the dictionary changed it.
-  var heard: String? = nil
-  var date: Date
-  var language: String
-  /// How long it took, kept since #123; nil for dictations saved before that.
-  var timings: DictationTimings? = nil
-}
-
-/// How long one dictation took after Done, in seconds (#123).
-struct DictationTimings: Codable, Equatable, Sendable {
-  /// Length of the recording.
-  var audio: Double
-  /// From Done to the transcript (only the last piece, when the rest was transcribed while talking).
-  var speech: Double
-  /// Apple Intelligence's cleanup; nil when cleanup did not run.
-  var cleanup: Double?
-  /// From Done to the text being sent to the keyboard, dictionary included.
-  var total: Double
-  /// Pieces transcribed while recording (#112).
-  var piecesWhileRecording: Int = 0
-  /// Segments cleaned while recording and kept; nil when cleanup did not run, or before cleanup while recording.
-  var cleanedWhileRecording: Int? = nil
-
-  /// One line for the dictation log: "Ready in 1.4 s · speech 0.1 s, cleanup 1.2 s · 45 s spoken".
-  var summary: String {
-    func s(_ x: Double) -> String { "\(Self.number(x)) s" }
-    var parts = ["speech \(s(speech))"]
-    if let cleanup { parts.append("cleanup \(s(cleanup))") }
-    return "Ready in \(s(total)) · \(parts.joined(separator: ", ")) · \(s(audio)) spoken"
-  }
-
-  /// "0.1", "45": a tenth of a second under 10 s, whole seconds above.
-  static func number(_ x: Double) -> String { x < 10 ? String(format: "%.1f", x) : String(format: "%.0f", x) }
-}
-
-/// One figure on a History card: its SF Symbol, what it shows, and what VoiceOver reads instead.
-struct DictationStat: Equatable, Sendable {
-  var symbol: String
-  var text: String
-  var spoken: String
-}
-
-extension Dictation {
-  /// The History card's figures: the words, then speech, cleanup (when it ran) and spoken time when the dictation
-  /// has timings; one saved before timings has its words only.
-  var stats: [DictationStat] {
-    let words = text.split(whereSeparator: \.isWhitespace).count
-    let w = words == 1 ? "1 word" : "\(words) words"
-    var out = [DictationStat(symbol: "text.alignleft", text: w, spoken: w)]
-    guard let t = timings else { return out }
-    func n(_ x: Double) -> String { DictationTimings.number(x) }
-    out.append(DictationStat(symbol: "waveform", text: "\(n(t.speech)) s", spoken: "speech \(n(t.speech)) seconds"))
-    if let c = t.cleanup { out.append(DictationStat(symbol: "sparkles", text: "\(n(c)) s", spoken: "cleanup \(n(c)) seconds")) }
-    out.append(DictationStat(symbol: "mic", text: "\(n(t.audio)) s", spoken: "\(n(t.audio)) seconds spoken"))
-    return out
-  }
-}
-
 /// Past dictations, newest first, saved as one JSON file. A missing file or one that does not decode starts an
 /// empty history rather than failing the launch; one that does not decode is kept beside it for inspection.
 ///
@@ -76,9 +14,19 @@ extension Dictation {
   private(set) var loaded = false
   private var unlockObserver: NSObjectProtocol?
 
-  init(file: URL = History.defaultFile) {
+  /// The keyboard's dictations waiting to join History (#243); nil for a History of its own (UI tests' seeded one),
+  /// which never takes the real ones.
+  let inbox: URL?
+  private var keptObserver: DarwinObserver?
+
+  init(file: URL = History.defaultFile, inbox: URL? = nil) {
     self.file = file
+    self.inbox = inbox
     load()
+    if inbox != nil {
+      // a dictation the keyboard finishes while v2t is in front (its Try it field) joins at once
+      keptObserver = DictationChannel.observe(KeyboardDictationInbox.kept) { [weak self] in self?.takeKeyboardDictations() }
+    }
     unlockObserver = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
                                                             object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.load() }
@@ -104,6 +52,25 @@ extension Dictation {
     try save()
   }
 
+  /// Adds the dictations the keyboard finished by itself (#243) in date order, then removes them from its inbox; only
+  /// after History is saved, so a failed save keeps them waiting. Ids History already has are not added twice (a quit
+  /// between the save and the removal). Waits while the file cannot be read yet (locked).
+  func takeKeyboardDictations() {
+    guard let inbox else { return }
+    load()
+    guard loaded else { return }
+    let waiting = KeyboardDictationInbox.read(from: inbox)
+    guard !waiting.isEmpty else { return }
+    let have = Set(items.map(\.id))
+    let new = waiting.filter { !have.contains($0.id) }
+    if !new.isEmpty {
+      let before = items
+      items = (items + new).sorted { $0.date > $1.date }
+      do { try save() } catch { items = before; return }
+    }
+    KeyboardDictationInbox.remove(Set(waiting.map(\.id)), from: inbox)
+  }
+
   func delete(_ id: Dictation.ID) throws {
     try loadBeforeSaving()
     items.removeAll { $0.id == id }
@@ -120,6 +87,7 @@ extension Dictation {
   func clear() throws {
     // the files first: if one cannot be removed, the list stays as it is on disk and Clear can be tried again
     for f in files where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
+    try KeyboardDictationInbox.clear(inbox)  // the keyboard's dictations not yet added hold text too
     items = []
     objectWillChange.send()  // Storage re-reads bytes and hasFiles
   }
@@ -127,12 +95,15 @@ extension Dictation {
   /// The history file and, if it once failed to decode, the copy kept beside it: both hold dictation text.
   private var files: [URL] { [file, file.appendingPathExtension("unreadable")] }
 
+  /// Those files and the keyboard's dictations waiting to be added: all of it is dictation text.
+  private var filesOnDisk: [URL] { files + [inbox].compactMap { $0 } }
+
   /// Something to clear: dictations, or an unreadable earlier history still on disk.
-  var hasFiles: Bool { !items.isEmpty || files.contains { FileManager.default.fileExists(atPath: $0.path) } }
+  var hasFiles: Bool { !items.isEmpty || filesOnDisk.contains { FileManager.default.fileExists(atPath: $0.path) } }
 
   /// The bytes the history files take; dictations are kept as text only, never audio.
   var bytes: Int64 {
-    files.reduce(0) { total, f in
+    filesOnDisk.reduce(0) { total, f in
       let v = try? f.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey])
       return total + Int64(v?.totalFileAllocatedSize ?? v?.fileSize ?? 0)
     }
@@ -146,12 +117,4 @@ extension Dictation {
   static var defaultFile: URL {
     URL.applicationSupportDirectory.appending(path: "history.json")
   }
-}
-
-extension JSONEncoder {
-  static let v2t: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }()
-}
-
-extension JSONDecoder {
-  static let v2t: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 }

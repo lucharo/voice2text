@@ -43,7 +43,9 @@ import V2TSpeech
   /// The time now; unit tests move it on to reach the session's expiry.
   private let now: () -> Date
   private static func defaultRecorder() -> AudioSource {
-    guard let path = ProcessInfo.processInfo.environment["V2T_FIXTURE_AUDIO"] else { return Recorder() }
+    // a keyboard UI test's clip counts too: its mic key may still open the app (a model the keyboard cannot load)
+    let env = ProcessInfo.processInfo.environment
+    guard let path = env["V2T_FIXTURE_AUDIO"] ?? env["V2T_KEYBOARD_FIXTURE_AUDIO"] else { return Recorder() }
     // a test asked for the synthetic clip: never fall back to the real microphone
     guard let f = FixtureAudio(path: path) else { preconditionFailure("V2T_FIXTURE_AUDIO is set but unreadable: \(path)") }
     return f
@@ -146,6 +148,7 @@ import V2TSpeech
 
   private func publishCanDictate() {
     defaults.set(!canDictate, forKey: DictationChannel.modelMissingKey)
+    defaults.set(recommendation.speech.rawValue, forKey: DictationChannel.speechModelKey)
   }
 
   /// Dictation can record: the device's tier supports it, the model is on the device, did not fail to load
@@ -180,9 +183,14 @@ import V2TSpeech
     modelBytes > 0 && !deletingModel && pendingTranscriptions == 0 && !engineState.isPreparing && state != .listening && state != .transcribing
   }
 
+  /// Shown when Delete is tapped while the keyboard reads the model's files for a dictation of its own (#243).
+  static let keyboardLoadingMessage = "The keyboard is loading the speech model for a dictation. Try again in a moment."
+
   /// Deletes the model's files and its compiled copy; dictation then needs a new download.
   func deleteModel() async {
     guard canDeleteModel else { return }
+    // the keyboard is loading the model for a dictation it recorded itself: deleting now would lose that recording
+    guard !DictationChannel.keyboardIsLoading(defaults, now: now()) else { storageError = Self.keyboardLoadingMessage; return }
     deletingModel = true
     defer { deletingModel = false }
     storageError = nil
@@ -353,10 +361,9 @@ import V2TSpeech
     }
   }
 
-  /// Appends the level, as 0...1 over a 45 dB range from near silence to loud speech.
+  /// Appends the level for the keyboard's waveform.
   private func sampleLevel() {
-    let db = 20 * log10(max(recorder.level, 1e-6))
-    levels.append(min(1, max(0, (db + 55) / 45)))
+    levels.append(DictationChannel.meterLevel(rms: recorder.level))
     if levels.count > DictationChannel.levelHistory { levels.removeFirst(levels.count - DictationChannel.levelHistory) }
     DictationChannel.writeLevels(levels)
   }
@@ -528,10 +535,6 @@ import V2TSpeech
     defaults.set(s.rawValue, forKey: DictationChannel.stateKey)
     DictationChannel.post(DictationChannel.changed)
   }
-}
-
-extension Duration {
-  var seconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
 }
 
 private final class NotificationObserver {

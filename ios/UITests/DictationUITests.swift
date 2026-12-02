@@ -121,4 +121,76 @@ import XCTest
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Heard: '")).firstMatch.waitForExistence(timeout: 5))
     shot("16-history-heard")
   }
+
+  /// With no warm session the keyboard records and transcribes by itself (#243): the mic key shows the recording strip
+  /// instead of opening v2t, Done types the text with the dictionary's replacement, and History keeps it. The clip
+  /// stands in for the keyboard's microphone (V2T_KEYBOARD_FIXTURE_AUDIO), so the Simulator never records the room.
+  func testKeyboardMicDictatesByItselfWithNoSession() throws {
+    continueAfterFailure = false
+    XCTAssertTrue(FileManager.default.fileExists(atPath: Self.fixture), "run ios/setup.sh to make \(Self.fixture)")
+    allowFullAccess()
+
+    let app = XCUIApplication.v2t()
+    app.launchEnvironment["V2T_LAYOUT"] = "en"
+    app.launchEnvironment["V2T_KEYBOARD_FIXTURE_AUDIO"] = Self.fixture
+    app.launch()
+    downloadModelIfNeeded(app)
+    let dictionary = app.buttons["Dictionary"]
+    reveal(dictionary, in: app)
+    dictionary.tap()
+    if !app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 2) {
+      typeWithAppleKeyboard("simulator", into: app.textFields["v2t.dict.heard"], app: app)
+      app.textFields["v2t.dict.written"].tap()
+      app.textFields["v2t.dict.written"].typeText("iPhone Simulator")
+      app.buttons["v2t.dict.addReplacement"].tap()
+    }
+    XCTAssertTrue(app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 5))
+    app.terminate()
+    app.launch()  // no mic session: the switch stays off
+    XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
+    let warm = app.switches["v2t.warm"].firstMatch
+    reveal(warm, in: app)
+    XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is on; this test is for the keyboard on its own")
+
+    let field = app.textFields["v2t.try"]
+    revealAbove(field, in: app)
+    sleep(1)
+    let key = { (id: String) in app.descendants(matching: .any)["key.\(id)"] }
+    for _ in 0..<2 where !key("letters-q").exists {
+      field.tap()
+      for _ in 0..<5 where !key("letters-q").waitForExistence(timeout: 3) {
+        if app.buttons["Continue"].exists { app.buttons["Continue"].tap(); continue }
+        if app.buttons["Next keyboard"].exists { app.buttons["Next keyboard"].tap() }
+      }
+    }
+    let mic = key("mic")
+    XCTAssertTrue(mic.waitForExistence(timeout: 10), app.debugDescription)
+    sleep(2)  // the keyboard readies its microphone and starts loading the model as it appears
+    mic.tap()
+    let done = app.buttons["v2t.recording.done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 10), "no recording strip: \(app.debugDescription)")
+    XCTAssertFalse(app.buttons["Stop and stay here"].exists, "the mic key opened v2t instead of recording in the keyboard")
+    sleep(4)  // the clip is about 3 s
+    shot("21-keyboard-recording-by-itself")
+    done.tap()
+    let deadline = Date().addingTimeInterval(180)  // the keyboard's first load of the model on the Simulator's CPU
+    while !((field.value as? String) ?? "").contains("iPhone Simulator"), Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    }
+    shot("22-keyboard-dictated-by-itself")
+    let typed = (field.value as? String) ?? ""
+    XCTAssertTrue(typed.lowercased().contains("keyboard"), "field: \(typed)")
+    XCTAssertTrue(typed.contains("iPhone Simulator"), "replacement not applied: \(typed)")
+    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 5), "the typing keyboard did not come back after Done")
+
+    // History keeps it: the app takes the keyboard's dictations when it comes forward
+    app.terminate()
+    app.launch()
+    let history = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch
+    reveal(history, in: app)
+    history.tap()
+    let card = app.buttons.matching(NSPredicate(format: "identifier == 'v2t.history.text' AND label CONTAINS 'iPhone Simulator'")).firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
+    shot("23-history-keyboard-dictation")
+  }
 }

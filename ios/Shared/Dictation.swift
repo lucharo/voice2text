@@ -3,7 +3,7 @@ import Foundation
 public enum DictationState: String, Sendable {
   /// The app's mic session is warm: the mic key records without leaving the host app.
   case idle
-  /// No warm session: the mic key opens v2t once to start one.
+  /// No warm session: the keyboard records by itself where it can (#243), else the mic key opens v2t once to start one.
   case needsApp
   case listening
   case transcribing
@@ -79,10 +79,33 @@ enum DictationChannel {
   /// first time. The mic key then opens the app, which offers the download, Try again, or shows it preparing.
   static let modelMissingKey = "dictation.modelMissing"
 
+  /// The speech model the app downloaded for this device (`SpeechEngine.Model` raw value), so the keyboard loads the
+  /// same one when it dictates by itself (#243).
+  static let speechModelKey = "dictation.speechModel"
+
+  /// When the keyboard began loading the speech model from its files (seconds since 1970), removed when the load
+  /// ends: the app does not delete the model meanwhile (#243). Older than `keyboardLoadTimeout` means the keyboard
+  /// ended mid-load and the mark is stale.
+  static let keyboardLoadingKey = "dictation.keyboardLoading"
+  /// The slowest load measured inside the keyboard was 31 s (iPhone 16 Pro, first open after an install).
+  static let keyboardLoadTimeout: TimeInterval = 120
+
+  static func keyboardIsLoading(_ defaults: UserDefaults, now: Date = Date()) -> Bool {
+    let since = defaults.double(forKey: keyboardLoadingKey)
+    return since > 0 && now.timeIntervalSince1970 - since < keyboardLoadTimeout
+  }
+
   /// How many levels the app keeps (12.8 s at 20 a second): one per bar of the keyboard's waveform, which draws a bar
   /// every 6 pt. The widest keyboard, a 13-inch iPad in landscape (1,376 pt), draws 225; with fewer levels than bars
   /// the left part of the waveform stayed flat (#227). 256 covers a keyboard up to 1,560 pt wide.
   static let levelHistory = 256
+
+  /// A microphone level for the waveform: the latest audio's root-mean-square as 0...1 over a 45 dB range, from near
+  /// silence to loud speech.
+  static func meterLevel(rms: Float) -> Float {
+    let db = 20 * log10(max(rms, 1e-6))
+    return min(1, max(0, (db + 55) / 45))
+  }
 
   /// The microphone level while listening, newest last, each 0...1, written by the app 20 times a second for
   /// the keyboard's waveform. A file in the App Group rather than defaults, which are not meant for that rate.

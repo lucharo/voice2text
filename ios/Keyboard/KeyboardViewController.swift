@@ -1,6 +1,7 @@
 import OSLog
 import UIKit
 import V2TKeyboardCore
+import V2TSpeech
 
 let latencyLog = Logger(subsystem: "es.luischav.v2t.keyboard", category: "latency")
 
@@ -55,6 +56,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// True while the engine edits the document, so our own edits don't trigger a resync.
   private var engineEditing = false
   private lazy var dictation = DictationClient(controller: self)
+  /// The speech model inside the keyboard (#243), loaded once per keyboard process and kept across opens.
+  private static var speech: SpeechLoader?
+  /// The keyboard's own microphone, a hidden web view (#243).
+  private var webCapture: WebAudioCapture?
   /// Made when the emoji key is tapped, dropped when the panel closes.
   private var emojiPanel: EmojiPanel?
   /// Contact names and no-shortcut phrases from the system's supplementary lexicon.
@@ -127,6 +132,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     // the app may end without another notification (quit or crashed): the panel checks the heartbeat itself
     panel.liveState = { [weak self] in self?.dictation.state }
+    panel.levelsSource = { [weak self] in self?.dictation.levels() }
+    panel.microphoneSource = { [weak self] in self?.dictation.microphone() }
+    dictation.onNotice = { [weak self] in self?.bar.showNotice($0) }
     panel.onStateChange = { [weak self] state in self?.showDictation(state) }
     panel.isHidden = true
     for v in [bar, keyboardView!, panel] as [UIView] {
@@ -159,6 +167,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       guard let self else { return }
       // the log keeps a dictation's length, not its words: History already holds them, in the app
       dlog("dictation", [.init("chars", .i(text.count)), .init("words", .i(text.split(whereSeparator: \.isWhitespace).count))])
+      logLocalDictation()
       if let id = documentID { dictatedFields.insert(id) }
       edit("dictation") { $0.insertFinished(text) }
       // the text usually comes while the panel still shows the wait; the stop time is then the panel's
@@ -199,6 +208,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     releaseEdgeTouches()
+    setUpLocalDictation()
   }
 
   /// iOS holds back touches within about 30 pt of the screen's left and right edges while its own edge gestures
@@ -221,6 +231,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     super.viewDidDisappear(animated)
     dictation.detach()
     panel.stopTimer()
+    webCapture?.tearDown()
     frameProbe.stop()
     keyboardView.frameBoost.stop()
     dlog("disappear")
@@ -762,6 +773,75 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   // MARK: dictation
+
+  /// Lets the mic key dictate inside the keyboard when there is no warm session (#243): with Full Access, the model on
+  /// the device and memory to spare, it loads the model in the background (once per keyboard process) and readies the
+  /// hidden web view that records. Otherwise the mic key opens the app, as before.
+  private func setUpLocalDictation() {
+    func off(_ reason: String) {
+      dictation.local = nil
+      dlog("local-dictation-off", [.init("reason", .s(reason)), .init("avail_mb", .i(SpeechLoader.availableMB))])
+    }
+    // a UI test's clip: checked before anything else, so an unreadable one stops the test whatever path it takes
+    let fixture = Settings.shared.keyboardFixtureAudio.map { path in
+      FixtureAudio(path: path) ?? { preconditionFailure("V2T_KEYBOARD_FIXTURE_AUDIO is set but unreadable: \(path)") }()
+    }
+    guard hasFullAccess else { return off("no full access") }
+    guard !Settings.shared.defaults.bool(forKey: DictationChannel.modelMissingKey) else { return off("no model") }
+    if Self.speech == nil {
+      guard SpeechLoader.hasRoom else { return off("memory") }
+      Self.speech = SpeechLoader.forThisDevice()
+    }
+    guard let speech = Self.speech else { return off("model not usable here") }
+    guard !speech.failed else { return off("load failed") }
+    speech.preload()
+    let source: AudioSource
+    if let fixture {
+      source = fixture  // a UI test's clip; the app records it too, should the mic key open the app
+    } else {
+      let capture = webCapture ?? WebAudioCapture()
+      webCapture = capture
+      capture.onFailure = { [weak self] reason, heardAudio in
+        guard let self else { return }
+        dlog("local-dictation-failed", [.init("reason", .s(reason)), .init("heard", .b(heardAudio))])
+        if heardAudio { dictation.local?.microphoneStopped() } else { dictation.localCouldNotRecord() }
+      }
+      capture.prepare(in: view)
+      source = capture
+    }
+    guard dictation.local == nil else { return }
+    dictation.local = LocalDictation(source: source, speech: speech, cleaner: {
+      let r = Recommendation.current
+      return Settings.shared.cleanupEnabled && r.cleanup == .appleIntelligence ? Cleaner(kind: r.cleanup) : nil
+    })
+    dictation.local?.onNothingTyped = { [weak self] in self?.logLocalDictation() }
+  }
+
+  /// The debug log's line for a dictation the keyboard did by itself: how long each part took and its memory.
+  private func logLocalDictation() {
+    guard let r = dictation.local?.takeReport() else { return }
+    var fields: [LogField] = [
+      .init("typed", .b(r.typed)), .init("peak", .d(Double(r.peak))), .init("audio_s", .d(r.audio)), .init("total_ms", .i(Int(r.total * 1000))), .init("load_wait_ms", .i(Int(r.loadWait * 1000))),
+      .init("mem_mb", .i(Self.footprint().now)), .init("mem_peak_mb", .i(Self.footprint().peak)), .init("avail_mb", .i(SpeechLoader.availableMB)),
+    ]
+    if let c = r.cleanup { fields.append(.init("cleanup_ms", .i(Int(c * 1000)))) }
+    if let a = webCapture?.firstAudioAfter { fields.append(.init("first_audio_ms", .i(Int(a * 1000)))) }
+    if let l = Self.speech?.loadSeconds { fields.append(.init("load_s", .d(l))) }
+    // whether Apple Intelligence answers inside the keyboard, where cleanup runs for this path
+    fields.append(.init("ai_available", .b(AppleIntelligenceStatus.current.available)))
+    dlog("local-dictation", fields)
+  }
+
+  /// This process's memory footprint now and at its peak, in MB.
+  static func footprint() -> (now: Int, peak: Int) {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+    let kr = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+    }
+    guard kr == KERN_SUCCESS else { return (-1, -1) }
+    return (Int(info.phys_footprint / 1_048_576), Int(info.ledger_phys_footprint_peak / 1_048_576))
+  }
 
   private func startDictation() {
     // a new request, whether or not its listening state is ever seen here (the app hand-off): no old timing
