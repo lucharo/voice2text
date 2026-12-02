@@ -298,6 +298,20 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(await speech.loads == 0)
   }
 
+  /// Held over a second while the microphone gave nothing (WebKit starting late): nothing to type, and the user is
+  /// told instead of seeing nothing happen. A quick tap stays silent (aStrayTapTypesNothing).
+  @Test func aRecordingTheMicrophoneMissedSaysSo() async throws {
+    let (d, box) = try dictation(WordsSpeech("hello"), mic: KeyboardMic(seconds: 0))
+
+    d.start()
+    try await Task.sleep(for: .milliseconds(1100))
+    d.stop()
+    try await waitUntilIdle(d)
+
+    #expect(box.texts == [])
+    #expect(box.errors == [LocalDictation.noAudioMessage])
+  }
+
   @Test func aStrayTapTypesNothing() async throws {
     let speech = WordsSpeech("hello")
     let (d, box) = try dictation(speech, mic: KeyboardMic(seconds: 0.2))
@@ -307,6 +321,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     try await waitUntilIdle(d)
 
     #expect(box.texts == [])
+    #expect(box.errors == [])
     #expect(await speech.decodes == 0)
     #expect(d.takeReport()?.typed == false)
   }

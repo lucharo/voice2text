@@ -257,7 +257,8 @@ import V2TSpeech
       liveCleanup?.stop()
       let samples = source.end()
       sourceOpen = false
-      await finish(samples, id: id, live: live, liveCleanup: liveCleanup, language: language, stoppedAt: stoppedAt)
+      await finish(samples, id: id, live: live, liveCleanup: liveCleanup, language: language, stoppedAt: stoppedAt,
+                   held: stoppedAt - startedAt)
       if id == generation { finishing = nil; finishingParts = nil; state = .idle }
     }
   }
@@ -285,8 +286,14 @@ import V2TSpeech
   /// The microphone stopped mid-recording (a call, Siri): what was recorded is transcribed, as after Done.
   func microphoneStopped() { stop() }
 
+  /// Shown when the mic key was held a while but the microphone gave no audio before Done (WebKit can take up to about
+  /// 0.7 s to start): what was said is gone, so the user is told rather than seeing nothing happen.
+  static let noAudioMessage = "The microphone didn't start in time, so nothing was recorded. Try again."
+  /// A recording held at least this long is not a stray tap.
+  static let strayTap: Duration = .seconds(1)
+
   private func finish(_ samples: [Float], id: Int, live: LiveTranscription?, liveCleanup: LiveCleanup?, language: String,
-                      stoppedAt: ContinuousClock.Instant) async {
+                      stoppedAt: ContinuousClock.Instant, held: Duration) async {
     defer { liveCleanup?.abandon() }
     let audio = Double(samples.count) / 16_000
     let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
@@ -294,7 +301,13 @@ import V2TSpeech
       report = Report(typed: false, peak: peak, audio: audio, total: (ContinuousClock.now - stoppedAt).seconds, loadWait: loadWait)
       onNothingTyped?()
     }
-    guard samples.count > 16_000 / 4 else { live?.abandon(); nothingTyped(); return }  // under a quarter second: a stray tap
+    guard samples.count > 16_000 / 4 else {  // under a quarter second of audio
+      live?.abandon()
+      nothingTyped()
+      // held a while yet almost nothing came: the microphone was late, not a stray tap
+      if held >= Self.strayTap, id == generation { onError?(Self.noAudioMessage) }
+      return
+    }
     let waitStarted = ContinuousClock.now
     do {
       try await speech.ready()
