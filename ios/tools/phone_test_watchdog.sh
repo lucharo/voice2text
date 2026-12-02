@@ -13,6 +13,7 @@ pid=$!
 started=$SECONDS locked_since=
 while kill -0 "$pid" 2> /dev/null; do
   sleep 15
+  kill -0 "$pid" 2> /dev/null || break  # it ended during the sleep: its own status, never a timeout
   # locked when the newest unlock request comes after the newest sign of progress (a test or a step starting): a
   # phone that locks between a test's launches is caught too
   lock=$(grep -n "Unlock .* to Continue" "$log" | tail -1 | cut -d: -f1)
