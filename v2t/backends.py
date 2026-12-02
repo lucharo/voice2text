@@ -1852,8 +1852,10 @@ def keep_spoken_words(
             return False
         runs, said = [], runs_in(i1, i2, written_bare)
         for run in said:
-            # "second" after a number may be the unit of time ("one second" -> "1s"), not "two"
-            spans = [run] + ([run[:-1]] if len(run) > 1 and raw_bare[run[-1]] == "second" else [])
+            # "second" after one may be the unit of time ("one second" -> "1s"), not "two"; after
+            # any other amount it is plural as a unit, so "twenty second" is the 22nd
+            spans = [run] + ([run[:-1]] if len(run) > 1 and raw_bare[run[-1]] == "second"
+                             and _amount_of(amount_words(run[:-1])) == "1" else [])
             variants = [amount_words(span) for span in spans]
             if repeats:  # as `unwritten` below: a repeat of the word before, or of a kept word after
                 for span in spans:
@@ -1875,15 +1877,17 @@ def keep_spoken_words(
                          cents, after in ("o'clock", "am", "pm")))
         # a whole amount and its cents joined by a unit of money said, not written ("one dollar and fifty
         # cents" -> "$1.50"), may be one number; never two amounts of the major unit ("one dollar and
-        # fifty dollars")
+        # fifty dollars"), nor a total in the major unit beside "cents" kept ("$1.50 cents")
         compounds = {}
         for r, (a, b) in enumerate(zip(said, said[1:])):
             between = [k for k in range(a[-1] + 1, b[0]) if raw_bare[k] not in CASUAL_DROPPABLE]
-            unit = next((raw_bare[k] for k in range(b[-1] + 1, len(raw_bare)) if raw_bare[k] not in CASUAL_DROPPABLE), "")
+            k = next((k for k in range(b[-1] + 1, len(raw_bare)) if raw_bare[k] not in CASUAL_DROPPABLE), None)
+            unit = raw_bare[k] if k is not None else ""
+            kept = unit in ("cents", "pence") and not (k < i2 and unit not in written_bare)
             cents = amount_words(b)[1:] if raw_bare[b[0]] == "and" else amount_words(b)
             whole, part = _piece_amount(amount_words(a)), _amount_of(cents)
             if (len(between) == 1 and raw_bare[between[0]] in MONEY_WORDS and raw_bare[between[0]] not in written_bare
-                    and unit not in MONEY_WORDS
+                    and unit not in MONEY_WORDS and not kept
                     and not raw_marks[a[-1]] and not raw_marks[between[0]] and not runs[r][1]
                     and whole is not None and "." not in whole and part is not None and "." not in part and int(part) < 100):
                 compounds[r] = _canonical(f"{whole}.{part:0>2}")

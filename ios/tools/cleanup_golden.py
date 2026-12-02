@@ -168,6 +168,10 @@ KEEP = [
     ("wait one second", "Wait 1s.", []),
     ("the second of may", "The 2nd of May.", []),
     ("one second", "2.", []),
+    # the third review of #258: a total beside the cents kept, "twenty second" as time
+    ("one dollar and fifty cents", "$1.50 cents.", []),
+    ("the twenty second of may", "The 20th of May.", []),
+    ("the twenty second of may", "The 22nd of May.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),

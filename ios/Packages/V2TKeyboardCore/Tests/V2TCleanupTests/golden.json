@@ -3347,6 +3347,78 @@
    }
   },
   {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1.50 cents.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1.50 cents.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the twenty second of may",
+   "clean": "The 20th of May.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "The twenty second of May.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the twenty second of may",
+   "clean": "The 20th of May.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The twenty second of May.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the twenty second of may",
+   "clean": "The 22nd of May.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "The 22nd of May.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the twenty second of may",
+   "clean": "The 22nd of May.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The 22nd of May.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],

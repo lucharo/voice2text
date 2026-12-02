@@ -1020,8 +1020,10 @@ public func keepSpokenWords(
     var runs: [(variants: [[PyStr]], minus: Bool, cents: CentsWord, clock: Bool)] = []
     let said = runsIn(i1, i2, writtenBare)
     for run in said {
-      // "second" after a number may be the unit of time ("one second" -> "1s"), not "two"
-      let spans = [run] + (run.count > 1 && rawBare[run[run.count - 1]] == "second".py ? [Array(run.dropLast())] : [])
+      // "second" after one may be the unit of time ("one second" -> "1s"), not "two"; after any other amount
+      // it is plural as a unit, so "twenty second" is the 22nd
+      let spans = [run] + (run.count > 1 && rawBare[run[run.count - 1]] == "second".py
+        && reader.amount(amountWordsOf(Array(run.dropLast()))[...]) == "1".py ? [Array(run.dropLast())] : [])
       var variants = spans.map(amountWordsOf)
       if repeats {  // as `unwritten` below: a repeat of the word before, or of a kept word after
         for span in spans {
@@ -1047,11 +1049,13 @@ public func keepSpokenWords(
     var compounds: [Int: PyStr] = [:]
     for (r, (a, b)) in zip(said, said.dropFirst()).enumerated() {
       let between = ((a[a.count - 1] + 1)..<b[0]).filter { !casualDroppable.contains(rawBare[$0]) }
-      let unit = ((b[b.count - 1] + 1)..<max(b[b.count - 1] + 1, rawBare.count))
-        .first { !casualDroppable.contains(rawBare[$0]) }.map { rawBare[$0] } ?? []
+      let next = ((b[b.count - 1] + 1)..<max(b[b.count - 1] + 1, rawBare.count)).first { !casualDroppable.contains(rawBare[$0]) }
+      let unit = next.map { rawBare[$0] } ?? []
+      // never a total in the major unit beside "cents" kept ("$1.50 cents")
+      let kept = (unit == "cents".py || unit == "pence".py) && !(next! < i2 && !writtenBare.contains(unit))
       let centsWords = rawBare[b[0]] == "and".py ? Array(amountWordsOf(b).dropFirst()) : amountWordsOf(b)
       guard between.count == 1, moneyWords.contains(rawBare[between[0]]), !writtenBare.contains(rawBare[between[0]]),
-        !moneyWords.contains(unit),
+        !moneyWords.contains(unit), !kept,
         !rawMarks[a[a.count - 1]], !rawMarks[between[0]], !runs[r].minus,
         let whole = reader.pieceAmount(amountWordsOf(a)[...]), !whole.contains("."),
         let part = reader.amount(centsWords[...]), !part.contains("."), let cents = Int(String(py: part)), cents < 100
