@@ -203,6 +203,10 @@ KEEP = [
     ("the balance is minus forty dollars today", "The balance is US$-40 today.", []),
     ("we ranked first and second", "We ranked 1st.", []),
     ("we ranked first and second", "We ranked 1st and 2nd.", []),
+    # the tenth review of #258: an ordinal joined digit by digit; a range between two amounts of money
+    ("wait one second", "Wait 12th.", []),
+    ("one third", "13th.", []),
+    ("one dollar and fifty cents", "$1-$0.50.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),

@@ -1214,12 +1214,16 @@ _amounts: dict[tuple[str, ...], str | None] = {}
 
 
 def _amount_of(words: list[str]) -> str | None:
-    """_spoken_amount, remembered: the value checks below ask it about the same few words often."""
+    """_spoken_amount, remembered (the value checks below ask it about the same few words often), with an
+    ordinal read as its amount only at the end ("twenty second" -> "22"; "second and" is none)."""
     key = tuple(words)
     if key not in _amounts:
         if len(_amounts) >= _MAX_AMOUNTS:
             _amounts.clear()
-        _amounts[key] = _spoken_amount(words)
+        if any(w in _ORDINALS for w in words[:-1]):
+            _amounts[key] = None
+        else:
+            _amounts[key] = _spoken_amount([*words[:-1], _ORDINALS.get(words[-1], words[-1])] if words else words)
     return _amounts[key]
 
 
@@ -1307,16 +1311,19 @@ def _whole_digits(words: list[str]) -> str | None:
     return value if value is not None and "." not in value else None
 
 
-def _reads_as(words: list[str], digits: str) -> bool:
+def _reads_as(words: list[str], digits: str, alone: bool = True) -> bool:
     """Whether number words read as `digits`: one whole amount or several back to back, as numbers are
     said digit by digit or in pairs ("three five nine" -> "359", "nineteen eighty four" -> "1984", "two
-    oh four" -> "204"), never splitting an amount ("fifty three" is "53", never "503")."""
+    oh four" -> "204"), never splitting an amount ("fifty three" is "53", never "503"). An ordinal counts
+    only in one whole amount `alone` ("twenty second" -> "22", never "one second" -> "12")."""
     if not words:
         return not digits
     for end in range(1, len(words) + 1):
+        if any(w in _ORDINALS for w in words[:end]) and not (alone and end == len(words)):
+            continue
         part = _whole_digits(words[:end])
         if (part is not None and digits.startswith(part) and (end == len(words) or not _crosses(words, end))
-                and _reads_as(words[end:], digits[len(part):])):
+                and _reads_as(words[end:], digits[len(part):], alone=False)):
             return True
     return False
 
@@ -1325,9 +1332,10 @@ def _reads_in_parts(words: list[str], parts: list[str]) -> bool:
     """Whether number words, cut where no amount runs across, read as `parts` in order ("three thirty" ->
     3, 30)."""
     if len(parts) == 1:
-        return _reads_as(words, parts[0])
+        return _reads_as(words, parts[0], alone=False)
     return any(
-        not _crosses(words, end) and _reads_as(words[:end], parts[0]) and _reads_in_parts(words[end:], parts[1:])
+        not _crosses(words, end) and _reads_as(words[:end], parts[0], alone=False)
+        and _reads_in_parts(words[end:], parts[1:])
         for end in range(1, len(words))
     )
 
@@ -1382,7 +1390,7 @@ def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: s
     if plain and value is not None and _canonical(value) == _canonical(text):
         return True
     parts, seps = re.split(r"[.,:]", text), re.findall(r"[.,:]", text)
-    if clock and seps == [":"] and parts[1] == "00" and _reads_as(words, parts[0]):
+    if clock and seps == [":"] and parts[1] == "00" and _reads_as(words, parts[0], alone=False):
         return True
     if "point" in words:
         segments, segment = [], []
@@ -1395,7 +1403,7 @@ def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: s
         segments.append(segment)
         # "point" is written as a point: "one point five" is never "1:5"
         return (set(seps) == {"."} and len(segments) == len(parts)
-                and all(_reads_as(s, p) for s, p in zip(segments, parts)))
+                and all(_reads_as(s, p, alone=False) for s, p in zip(segments, parts)))
     return "" not in parts and _reads_in_parts(words, parts)
 
 
@@ -1847,7 +1855,7 @@ def keep_spoken_words(
         return runs + [run] if run else runs
 
     def amount_words(run: list[int]) -> list[str]:
-        return [_ORDINALS.get(raw_bare[i], raw_bare[i]) for i in run]
+        return [raw_bare[i] for i in run]
 
     def cuts(at: int) -> bool:
         """Whether raw position `at` falls inside an amount said ("fifty | three")."""

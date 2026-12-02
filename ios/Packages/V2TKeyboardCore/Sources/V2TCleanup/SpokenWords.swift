@@ -437,10 +437,14 @@ func ungrouped(_ text: PyStr) -> PyStr { groupedInThousands(text) ? text.filter 
 final class AmountReader {
   private var amounts: [[PyStr]: PyStr?] = [:]
 
+  /// spokenAmount, remembered, with an ordinal read as its amount only at the end (backends._amount_of).
   func amount(_ words: ArraySlice<PyStr>) -> PyStr? {
     let key = Array(words)
     if let known = amounts[key] { return known }
-    let value = spokenAmount(key)
+    var value: PyStr? = nil
+    if !key.dropLast().contains(where: { ordinals[$0] != nil }) {
+      value = spokenAmount(key.isEmpty ? key : Array(key.dropLast()) + [ordinals[key[key.count - 1]] ?? key[key.count - 1]])
+    }
     amounts[key] = .some(value)
     return value
   }
@@ -465,13 +469,15 @@ final class AmountReader {
   }
 
   /// Whether number words read as `digits`, one whole amount or several back to back (backends._reads_as).
-  func readsAs(_ words: ArraySlice<PyStr>, _ digits: ArraySlice<Unicode.Scalar>) -> Bool {
+  func readsAs(_ words: ArraySlice<PyStr>, _ digits: ArraySlice<Unicode.Scalar>, alone: Bool = true) -> Bool {
     if words.isEmpty { return digits.isEmpty }
     let base = words.startIndex
     for end in 1...words.count {
+      // an ordinal counts only in one whole amount alone
+      if words[base..<(base + end)].contains(where: { ordinals[$0] != nil }) && !(alone && end == words.count) { continue }
       guard let part = wholeDigits(words[base..<(base + end)]), digits.starts(with: part) else { continue }
       if end < words.count && crosses(words, end) { continue }
-      if readsAs(words[(base + end)...], digits.dropFirst(part.count)) { return true }
+      if readsAs(words[(base + end)...], digits.dropFirst(part.count), alone: false) { return true }
     }
     return false
   }
@@ -479,10 +485,10 @@ final class AmountReader {
   /// Whether number words, cut where no amount runs across, read as `parts` in order (backends._reads_in_parts).
   func readsInParts(_ words: ArraySlice<PyStr>, _ parts: ArraySlice<PyStr>) -> Bool {
     guard let first = parts.first else { return false }
-    if parts.count == 1 { return readsAs(words, first[...]) }
+    if parts.count == 1 { return readsAs(words, first[...], alone: false) }
     let base = words.startIndex
     for end in 1..<max(1, words.count) {
-      if !crosses(words, end) && readsAs(words[base..<(base + end)], first[...])
+      if !crosses(words, end) && readsAs(words[base..<(base + end)], first[...], alone: false)
         && readsInParts(words[(base + end)...], parts.dropFirst())
       {
         return true
@@ -526,12 +532,12 @@ final class AmountReader {
     if plain, let value, canonicalNumber(value) == canonicalNumber(text) { return true }
     let parts = text.split(omittingEmptySubsequences: false, whereSeparator: separators.contains).map(Array.init)
     let seps = text.filter(separators.contains)
-    if clock && seps == [":"] && parts[1] == "00".py && readsAs(words, parts[0][...]) { return true }
+    if clock && seps == [":"] && parts[1] == "00".py && readsAs(words, parts[0][...], alone: false) { return true }
     if words.contains("point".py) {
       let segments = words.split(separator: "point".py, omittingEmptySubsequences: false)
       // "point" is written as a point: "one point five" is never "1:5"
       return seps.allSatisfy { $0 == "." } && segments.count == parts.count
-        && zip(segments, parts).allSatisfy { readsAs($0, $1[...]) }
+        && zip(segments, parts).allSatisfy { readsAs($0, $1[...], alone: false) }
     }
     return !parts.contains([]) && readsInParts(words, parts[...])
   }
@@ -1016,7 +1022,7 @@ public func keepSpokenWords(
     return run.isEmpty ? runs : runs + [run]
   }
 
-  func amountWordsOf(_ run: [Int]) -> [PyStr] { run.map { ordinals[rawBare[$0]] ?? rawBare[$0] } }
+  func amountWordsOf(_ run: [Int]) -> [PyStr] { run.map { rawBare[$0] } }
 
   let amountRuns = runsIn(0, rawTokens.count, [])
 

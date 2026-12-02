@@ -5254,6 +5254,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("one dollar and fifty cents", "$1+$50.", "one dollar and fifty cents."),
             ("the balance is forty dollars today", "The balance is US$-40 today.", "The balance is Forty dollars today."),
             ("we ranked first and second", "We ranked 1st.", "We ranked first and second."),
+            ("wait one second", "Wait 12th.", "Wait one second."),
             ("the twenty second of may", "The 20 of May.", "The twenty second of May."),
             ("one dollar and fifty cents", "1.50\u00a2.", "one dollar and fifty cents."),
             ("one point five litres", "1:5 litres.", "one point five litres."),

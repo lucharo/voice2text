@@ -3995,6 +3995,78 @@
    }
   },
   {
+   "raw": "wait one second",
+   "clean": "Wait 12th.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Wait one second.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "wait one second",
+   "clean": "Wait 12th.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Wait one second.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one third",
+   "clean": "13th.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one third.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one third",
+   "clean": "13th.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one third.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1-$0.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$1-$0.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1-$0.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$1-$0.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],
