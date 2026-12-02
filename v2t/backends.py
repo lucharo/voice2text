@@ -1036,6 +1036,9 @@ SPOKEN_SYMBOLS = frozenset(SYMBOL_FOR)
 # never ends on one or starts on one right after another join; a dash may start a flag ("-e -o") and a
 # slash may end a path ("/tmp/")
 GLUE_SYMBOLS = frozenset({"at", "dot", "underscore"})
+# words that can go on an amount said in words, so an amount with a slang unit never starts right after one
+# ("twenty [five bucks]" -> "$2, $5")
+AMOUNT_EDGE = CARDINALS | {"a", "and", "point", "half", "quarter", "minus"}
 _SYMBOL_CHARS = frozenset(SYMBOL_FOR.values())
 # An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
 # amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB");
@@ -1620,10 +1623,17 @@ def keep_spoken_words(
                         and not (worded and joined and raw_bare[i] in GLUE_SYMBOLS)
                         # "@" never starts a joined word after a word: "jo @brightline.co"
                         and not (worded and raw_bare[i] == "at" and i > 0 and raw_bare[i - 1] not in SYMBOL_FOR)
+                        # nor stands alone between two words: "jo @ brightline.co"
+                        and not (
+                            not worded and any(raw_bare[k] in GLUE_SYMBOLS for k in range(i, e))
+                            and 0 < i and e < len(raw_bare)
+                            and raw_bare[i - 1] and raw_bare[i - 1] not in SYMBOL_FOR
+                            and raw_bare[e] and raw_bare[e] not in SYMBOL_FOR
+                        )
                     ):
                         yield e, f, worded
                     elif e - i <= PIECE_WORDS and (
-                        plan.unit(i, e, written)
+                        (plan.unit(i, e, written) and not (i > 0 and (raw_bare[i - 1] in AMOUNT_EDGE or number(raw_tokens[i - 1]))))
                         or (all(license(t) for t in written) and licensed(written, i, e))
                     ):
                         yield e, f, False

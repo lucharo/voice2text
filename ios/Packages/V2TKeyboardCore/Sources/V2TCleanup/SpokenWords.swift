@@ -158,6 +158,8 @@ let spokenSymbols = Set(symbolFor.keys)
 /// Symbols that glue the words either side into one name, so a joined word never ends on one or starts on one
 /// right after another join; a dash may start a flag ("-e -o") and a slash may end a path ("/tmp/").
 let glueSymbols = words("at dot underscore")
+/// Words that can go on an amount said in words, so an amount with a slang unit never starts right after one.
+let amountEdge = cardinals.union(words("a and point half quarter minus"))
 private let symbolChars = Set(symbolFor.values)
 /// An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
 /// amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB"); the
@@ -780,10 +782,15 @@ public func keepSpokenWords(
             && !(worded && joined && glueSymbols.contains(rawBare[i]))
             // "@" never starts a joined word after a word: "jo @brightline.co"
             && !(worded && rawBare[i] == "at".py && i > 0 && symbolFor[rawBare[i - 1]] == nil)
+            // nor stands alone between two words: "jo @ brightline.co"
+            && !(!worded && (i..<e).contains { glueSymbols.contains(rawBare[$0]) } && i > 0 && e < rawBare.count
+              && !rawBare[i - 1].isEmpty && symbolFor[rawBare[i - 1]] == nil
+              && !rawBare[e].isEmpty && symbolFor[rawBare[e]] == nil)
           {
             found.append((e, f, worded))
           } else if e - i <= pieceWords
-            && (plan.unit(i, e, written) || (written.allSatisfy(license) && licensed(written, i, e)))
+            && ((plan.unit(i, e, written) && !(i > 0 && (amountEdge.contains(rawBare[i - 1]) || number(rawTokens[i - 1]))))
+              || (written.allSatisfy(license) && licensed(written, i, e)))
           {
             found.append((e, f, false))
           }

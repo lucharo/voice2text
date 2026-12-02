@@ -300,6 +300,10 @@ DISFLUENT = [
     ("a million and a half bucks", "$1,000,000.50."),
     ("one hundred and one half gigs", "101.5 GB."),
     ("one hundred and a half gigs", "100.5 GB."),
+    # the ninth review of #257: an amount split before its unit, "@" alone between words
+    ("twenty five bucks", "$2, $5."),
+    ("mail jo at brightline dot co", "Mail jo @ brightline.co."),
+    ("under legal slash 2025", "Under legal / 2025."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),
