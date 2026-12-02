@@ -126,20 +126,23 @@ def cmd_csv(a) -> None:
 class VertexJudge:
     """AMEND's judge interface (`fix_many`) on Claude via Vertex AI, cached by prompt."""
 
-    def __init__(self, model: str, effort: str, max_tokens: int, workers: int):
-        from anthropic import AnthropicVertex
+    def __init__(self, model: str, effort: str, max_tokens: int, workers: int,
+                 client=None, cache_path: Path | None = None):
+        if client is None:
+            from anthropic import AnthropicVertex
 
-        self.client = AnthropicVertex(
-            region=os.environ["CLOUD_ML_REGION"],
-            project_id=os.environ["ANTHROPIC_VERTEX_PROJECT_ID"],
-        )
+            client = AnthropicVertex(
+                region=os.environ["CLOUD_ML_REGION"],
+                project_id=os.environ["ANTHROPIC_VERTEX_PROJECT_ID"],
+            )
+        self.client = client
         self.model, self.effort, self.max_tokens, self.workers = (
             model,
             effort,
             max_tokens,
             workers,
         )
-        self.cache_path = ROOT / "judge_cache.jsonl"
+        self.cache_path = cache_path or ROOT / "judge_cache.jsonl"
         self.cache = {}
         if self.cache_path.exists():
             for line in self.cache_path.read_text().splitlines():
@@ -228,6 +231,8 @@ def cmd_judge(a) -> None:
     from amend.api import score_dataframe
     from amend.judge import Judge
 
+    if a.limit is not None and a.limit < 1:
+        sys.exit("--limit must be at least 1")
     df = pd.read_csv(ROOT / "data.csv", dtype=str, keep_default_na=False)
     if a.limit:
         df = df.head(a.limit)
@@ -262,6 +267,10 @@ def summarise(path: Path):
         edits = [float(r[f"{c}_edits"]) for r in ok]
         chars = [float(r[f"{c}_chars"]) for r in ok]
         n = len(ok)
+        if not n:
+            out[c] = {"rows": 0, "failed": len(rows), "ZER": None, "ZER_ci": None,
+                      "AMEND": None, "AMEND_ci": None}
+            continue
 
         def zer(idx):
             return sum(edits[i] == 0 for i in idx) / len(idx)
@@ -281,8 +290,9 @@ def summarise(path: Path):
     both = [r for r in rows if all(r[f"{c}_edits"] not in ("", None) for c in COLS)]
     d = [(float(r["v2t_clean_edits"]) == 0) - (float(r["v2t_raw_edits"]) == 0) for r in both]
     out["clean_minus_raw_ZER"] = (
-        sum(d) / len(d),
-        bootstrap(lambda idx: sum(d[i] for i in idx) / len(idx), len(d)),
+        (sum(d) / len(d), bootstrap(lambda idx: sum(d[i] for i in idx) / len(idx), len(d)))
+        if d
+        else (None, None)
     )
     return out
 
@@ -291,13 +301,19 @@ def cmd_report(a) -> None:
     s = summarise(ROOT / a.scored)
     for c in COLS:
         r = s[c]
+        if r["ZER"] is None:
+            print(f"{c:10s} n=0 failed={r['failed']}  no scored drafts")
+            continue
         print(
             f"{c:10s} n={r['rows']} failed={r['failed']}  "
             f"ZER {r['ZER']:.1%} [{r['ZER_ci'][0]:.1%}, {r['ZER_ci'][1]:.1%}]  "
             f"AMEND {r['AMEND']:.2%} [{r['AMEND_ci'][0]:.2%}, {r['AMEND_ci'][1]:.2%}]"
         )
-    m, (lo, hi) = s["clean_minus_raw_ZER"]
-    print(f"clean - raw ZER: {m:+.1%} [{lo:+.1%}, {hi:+.1%}]")
+    m, ci = s["clean_minus_raw_ZER"]
+    if m is None:
+        print("clean - raw ZER: no clip scored in both columns")
+    else:
+        print(f"clean - raw ZER: {m:+.1%} [{ci[0]:+.1%}, {ci[1]:+.1%}]")
     (ROOT / "summary.json").write_text(json.dumps(s, indent=2))
 
 
