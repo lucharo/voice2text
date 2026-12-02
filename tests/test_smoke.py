@@ -5251,6 +5251,39 @@ class V2TSmokeTests(unittest.TestCase):
                 text, _counts = backends.keep_spoken_words(raw, clean, vocabulary)
                 self.assertEqual(text, expected)
 
+    def test_keep_spoken_words_with_disfluencies_lets_restarts_fillers_and_retractions_go(self):
+        cases = [
+            # a restart, also when the alignment puts the repeat after the dropped words
+            ("Can you can you grab the keys?", "Can you grab the keys?", "Can you grab the keys?"),
+            ("So would you would anyone mind?", "So would anyone mind?", "So would anyone mind?"),
+            ("I was going to I figured we could go", "I figured we could go.", "I figured we could go."),
+            # filler phrases, but not "like" as a verb or a comparison
+            ("it's like really cold you know", "It's really cold.", "It's really cold."),
+            ("it looks like rain", "It looks rain.", "It looks like rain."),
+            # what a correction cue takes back, but not a cue on its own
+            ("on Thursday no wait on Friday", "On Friday.", "On Friday."),
+            ("room 204. Sorry, room 214 please", "Room 214 please.", "Room 214 please."),
+            ("sorry for the delay", "For the delay.", "sorry For the delay."),
+            # spoken symbols joined, slang units after a number
+            ("mail jo at brightline dot co", "Mail jo@brightline.co.", "Mail jo@brightline.co."),
+            ("call get user profile", "Call getUserProfile.", "Call getUserProfile."),
+            ("it was forty bucks", "It was $40.", "It was $40."),
+            ("it needs 256 megs", "It needs 256 MB.", "It needs 256 MB."),
+            # any other dropped or changed word still comes back
+            ("send the blue report today", "Send the report today.", "Send the blue report today."),
+            ("buy three apples", "Buy 3 pears.", "Buy 3 apples."),
+        ]
+        for raw, clean, expected in cases:
+            with self.subTest(raw=raw):
+                text, _counts = backends.keep_spoken_words(raw, clean, (), disfluencies=True)
+                self.assertEqual(text, expected)
+
+    def test_disfluencies_lower_the_casual_length_floor(self):
+        raw, clean = "I'm so I'm so I'm so proud of you", "I'm so proud of you."
+        self.assertFalse(backends.within_length_guard(raw, clean, "casual"))
+        self.assertTrue(backends.within_length_guard(raw, clean, "casual", disfluencies=True))
+        self.assertFalse(backends.within_length_guard(raw, "Proud.", "casual", disfluencies=True))
+
     def test_parakeet_picks_the_loader_by_the_repos_file_layout(self):
         def cached(files):
             return lambda repo, name: f"/cache/{name}" if name in files else None

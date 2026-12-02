@@ -633,18 +633,32 @@ PROMPTS = {
         "version. Keep the meaning and the speaker's own words and tone; do not "
         "summarise, expand or add anything. " + _SHARED_RULES
     ),
+    # Hill-climbed on 600 synthetic dictations, then tested on Voice Arena's 151 public clips (#253):
+    # with the disfluency guard (keep_spoken_words), drafts needing no edit went from 47.7% raw to
+    # 52.3% (+4.6 points, 95% CI +1.3 to +8.6), against 49.7% with the prompt before it.
     "casual": (
-        "You lightly clean up dictated speech-to-text so it can be pasted. Add "
-        "punctuation, capitalisation and sentence breaks. Remove only the fillers um "
-        "and uh, and repeated words. Keep every other word in the original order. "
-        "Keep the original phrasing; do not restructure, summarise or add anything. "
-        + _SHARED_RULES
+        "You lightly clean up dictated speech-to-text so it can be pasted. Add punctuation, "
+        "capitalisation and sentence breaks, and make only these edits:\n"
+        "- Remove fillers: um, uh, er, and like, you know, I mean, kind of, sort of when they are "
+        "fillers. Keep like when it compares or means to enjoy (looks like rain, I'd like).\n"
+        "- Remove a false start the speaker began again: keep only the second try "
+        "(\"can you could you grab\" -> \"could you grab\").\n"
+        "- Write spoken symbols as symbols: at -> @ in emails, dot -> . in web addresses and file "
+        "names, slash -> /, underscore -> _, dash -> - in names and command flags; join a code "
+        "name said as words (get user profile -> getUserProfile).\n"
+        "- Write slang amounts properly: forty bucks -> $40, two grand -> $2,000, 256 gigs -> "
+        "256 GB, 512 megs -> 512 MB, fifty quid -> £50.\n"
+        "- Keep self-corrections as spoken (\"at ten, no wait, at eleven\").\n"
+        "Keep every other word as spoken, in the original order; do not rephrase, summarise or "
+        "add anything. " + _SHARED_RULES
     ),
 }
 
-# (raw, cleaned) demonstrations, sent as prior turns. The third one shows a
-# question being cleaned rather than answered; the fourth, numbers as digits and
-# PR/issue references with a # (issue #23).
+# (raw, cleaned) demonstrations, sent as prior turns. Strict's third shows a question being
+# cleaned rather than answered; its fourth, numbers as digits and PR/issue references with a #
+# (issue #23). Casual's are the hill-climb's (#253): its own five, then three of each kind of edit
+# from the synthetic training split (utils/asr_grid/cleanup_hillclimb.py, `v2+train3`),
+# shortest first, including dictations that must stay as they are.
 EXAMPLES = {
     "strict": [
         (
@@ -666,12 +680,8 @@ EXAMPLES = {
     ],
     "casual": [
         (
-            "Hey um I'll see you tomorrow at 9 actually no make it 10",
-            "Hey, I'll see you tomorrow at 9, actually no, make it 10.",
-        ),
-        (
-            "So basically I was thinking we could um you know maybe try the other approach",
-            "So basically, I was thinking we could, you know, maybe try the other approach.",
+            "Can you can you grab the keys? It's like really cold out.",
+            "Can you grab the keys? It's really cold out.",
         ),
         (
             "um can you send me the the report by end of day thanks",
@@ -680,6 +690,82 @@ EXAMPLES = {
         (
             "so PR three five nine closes issue forty two and um ships version zero point one",
             "So PR #359 closes issue #42 and ships version 0.1.",
+        ),
+        (
+            "It looks like the build failed. Can you mail it to jo at brightline dot co?",
+            "It looks like the build failed. Can you mail it to jo@brightline.co?",
+        ),
+        (
+            "Hey Priya, I uh we pushed the hotfix last night and it seems stable, you know, but can someone keep an eye on the error dashboard today?",
+            "Hey Priya, we pushed the hotfix last night and it seems stable, but can someone keep an eye on the error dashboard today?",
+        ),
+        (
+            "I think we should I think we could push the release to Monday. Um QA found a couple of issues in the checkout flow that uh aren't fixed yet.",
+            "I think we could push the release to Monday. QA found a couple of issues in the checkout flow that aren't fixed yet.",
+        ),
+        (
+            "Can you can you push your branch to Git Lab before standup? I want to look through the changes to middleware dot go and check how you're handling expired tokens.",
+            "Can you push your branch to GitLab before standup? I want to look through the changes to middleware.go and check how you're handling expired tokens.",
+        ),
+        (
+            "Uh todo, renew passport and um book the dentist.",
+            "Todo, renew passport and book the dentist.",
+        ),
+        (
+            "Um are you uh still coming to dinner tonight?",
+            "Are you still coming to dinner tonight?",
+        ),
+        (
+            "Um, can you summarize this article in like three bullet points?",
+            "Can you summarize this article in three bullet points?",
+        ),
+        (
+            "Can you spot me twenty bucks till Friday?",
+            "Can you spot me $20 till Friday?",
+        ),
+        (
+            "New monitor was 300 bucks, return window is 30 days.",
+            "New monitor was $300, return window is 30 days.",
+        ),
+        (
+            "Um, I owe you 30 quid for the concert tickets, right?",
+            "I owe you £30 for the concert tickets, right?",
+        ),
+        (
+            "Rename get user profile to fetch user profile in user service.ts.",
+            "Rename getUserProfile to fetchUserProfile in userService.ts.",
+        ),
+        (
+            "Bump the memory limit to 512 megs in docker compose dot yml.",
+            "Bump the memory limit to 512 MB in docker-compose.yml.",
+        ),
+        (
+            "Run npm install date fns and lodash es before starting the dev server.",
+            "Run npm install date-fns and lodash-es before starting the dev server.",
+        ),
+        (
+            "Meeting notes: Dana will finalize the budget by Thursday.",
+            "Meeting notes: Dana will finalize the budget by Thursday.",
+        ),
+        (
+            "Renew passport before the Nairobi trip and book the yellow fever shot.",
+            "Renew passport before the Nairobi trip and book the yellow fever shot.",
+        ),
+        (
+            "Reminder to renew the car insurance before the end of the month.",
+            "Reminder to renew the car insurance before the end of the month.",
+        ),
+        (
+            "No, no, it's fine. Sorry I didn't reply sooner.",
+            "No, no, it's fine. Sorry I didn't reply sooner.",
+        ),
+        (
+            "No, no, it's fine. I'll cover the client call.",
+            "No, no, it's fine. I'll cover the client call.",
+        ),
+        (
+            "No, no, it's fine. I'd like to walk anyway.",
+            "No, no, it's fine. I'd like to walk anyway.",
         ),
     ],
 }
@@ -820,8 +906,20 @@ class CleanupStream:
         return " ".join(words[len(self.taken) :])
 
 
-def within_length_guard(raw: str, clean: str, mode: str) -> bool:
+# With `disfluencies` a cleanup may drop restarts and retractions, which can be half a short
+# dictation ("I'm so, I'm so proud of you"), and join spoken words into one ("get user profile"
+# -> "getUserProfile"), so the floor counts letters, not words; keep_spoken_words still puts back
+# any other word it dropped, so the floor only catches a reply that lost most of the text.
+DISFLUENT_FLOOR = 0.5
+
+
+def within_length_guard(raw: str, clean: str, mode: str, disfluencies: bool = False) -> bool:
     low, high = LENGTH_GUARD[mode]
+    if disfluencies and mode == "casual":
+        letters = sum(len(_bare(w)) for w in _WORDS.findall(raw) if _bare(w) not in SPOKEN_SYMBOLS)
+        if sum(len(_bare(w)) for w in _WORDS.findall(clean)) < DISFLUENT_FLOOR * letters:
+            return False
+        low = 0.0
     raw_words = len(_WORDS.findall(raw))
     clean_words = len(_WORDS.findall(clean))
     if raw_words == 0:
@@ -861,6 +959,92 @@ def _bare(token: str) -> str:
     return _BARE.sub("", token).lower()
 
 
+# What casual cleanup may also leave out with `disfluencies` (#253): on Voice Arena's dictation
+# clips the edits a reader still made to cleaned drafts were mostly these, and the guard above
+# put every one of them back. A filler phrase, a restart ("can you can you grab", "would you
+# would anyone") or a retracted stretch before a correction cue ("on Thursday, no wait, on
+# Friday") may go when the model drops it whole; spoken symbols may join the words around
+# them ("jo at brightline dot co" -> "jo@brightline.co", "git hub" -> "GitHub"); and slang
+# units may go with the number they follow ("forty bucks" -> "$40").
+FILLER_PHRASES = tuple((w,) for w in sorted(CASUAL_DROPPABLE)) + (
+    ("like",), ("you", "know"), ("i", "mean"), ("kind", "of"), ("sort", "of"),
+)
+CORRECTION_CUES = (
+    ("wait", "no"), ("no", "wait"), ("no", "sorry"), ("actually", "no"), ("sorry",),
+    ("i", "mean"), ("scratch", "that"), ("or", "rather"), ("make", "that"), ("make", "it"),
+    ("correction",), ("wait",), ("no",),
+)
+RESTART_WORDS = 6  # a restart longer than this is a new sentence, not a false start
+RETRACTED_WORDS = 15  # the most words a correction cue may take back with it
+_SYMBOL = re.compile(r"[@./\\_:-]")
+SPOKEN_SYMBOLS = frozenset("at dot slash dash hyphen underscore colon backslash".split())
+SLANG_UNITS = frozenset("bucks buck grand k megs meg gigs gig quid".split())
+WRITTEN_UNITS = frozenset("k m bn mb gb kb tb".split())
+# "like" after these is a verb or a comparison, never a filler ("looks like rain", "I'd like")
+LIKE_KEPT_AFTER = frozenset(
+    "look looks looked looking sound sounds sounded feel feels felt seem seems seemed would i'd "
+    "you'd we'd they'd he'd she'd i you we they really more less just much something anything "
+    "nothing exactly kind sort be".split()
+)
+
+
+def _phrases_only(words: list[str], phrases) -> bool:
+    """Whether `words` is one or more of `phrases` back to back."""
+    i = 0
+    while i < len(words):
+        for p in phrases:
+            if tuple(words[i : i + len(p)]) == p:
+                i += len(p)
+                break
+        else:
+            return False
+    return bool(words)
+
+
+def _cue_end(words: list[str], start: int = 1) -> int | None:
+    """Where the first correction cue at or after `start` ends in `words`, or None."""
+    for i in range(start, len(words)):
+        for cue in CORRECTION_CUES:
+            if tuple(words[i : i + len(cue)]) == cue:
+                return i + len(cue)
+    return None
+
+
+def disfluent_stretch(bare: list[str], i1: int, i2: int) -> bool:
+    """Whether the words bare[i1:i2], dropped whole, are a filler phrase, a restart or a retraction.
+
+    A restart is a stretch the speaker began again: the word after it is the stretch's first
+    word, also when the alignment put the repeat on the other side ("so would [you would]
+    anyone" is "so [would you] would anyone"). A retraction holds a correction cue after at
+    least one word it takes back ("twelve sorry"); a cue alone ("sorry") is not one.
+    """
+    n = i2 - i1
+    stretch = bare[i1:i2]
+    if not stretch or not all(stretch):
+        return False
+    if _phrases_only(stretch, FILLER_PHRASES):
+        return not (stretch[0] == "like" and i1 > 0 and bare[i1 - 1] in LIKE_KEPT_AFTER)
+    if n <= RESTART_WORDS:
+        for k in range(min(n, i1) + 1):
+            if bare[i1 - k : i1] == bare[i2 - k : i2] and i2 - k < len(bare) and bare[i2 - k] == bare[i1 - k]:
+                return True
+    return n <= RETRACTED_WORDS and _cue_end(stretch) is not None
+
+
+def _joined(words: Iterable[str]) -> str:
+    return "".join(w.replace("'", "").replace("’", "").replace("_", "") for w in words)
+
+
+def spoken_symbols_joined(spoken: list[str], written: list[str]) -> bool:
+    """Whether `written` is `spoken` (bare words) with its spoken symbols and spaces taken out:
+    "jo at brightline dot co" -> "jo@brightline.co", "get user profile" ->
+    "getUserProfile", "lodash es" -> "lodash-es"."""
+    if len(written) > len(spoken) or [_bare(t) for t in written] == spoken:
+        return False
+    letters = _joined(_bare(t) for t in written)
+    return bool(letters) and letters == _joined(w for w in spoken if w not in SPOKEN_SYMBOLS)
+
+
 def droppable_words(text: str) -> int:
     """How many words casual cleanup may drop: fillers, and a word said again right after itself, the
     same ones keep_spoken_words lets it leave out."""
@@ -886,7 +1070,9 @@ def sounds_alike(spoken: str, written: str) -> bool:
     return difflib.SequenceMatcher(a=skeleton(spoken), b=skeleton(written)).ratio() >= 0.5
 
 
-def keep_spoken_words(raw: str, clean: str, vocabulary: Iterable[str] = ()) -> tuple[str, dict]:
+def keep_spoken_words(
+    raw: str, clean: str, vocabulary: Iterable[str] = (), disfluencies: bool = False
+) -> tuple[str, dict]:
     """`clean` held to the words of `raw`: returns the text and counts of words
     `restored` (dropped, put back), `reverted` (changed, put back) and `removed`
     (added, taken out).
@@ -898,17 +1084,24 @@ def keep_spoken_words(raw: str, clean: str, vocabulary: Iterable[str] = ()) -> t
     written as digits), was said in that stretch or is a dictionary word standing in
     for a similar-sounding word said there (sounds_alike), in order, one for one.
     Words put back go before the punctuation that ended the cleaned word ahead of them.
+
+    With `disfluencies` (#253) it also lets the cleanup drop a disfluent stretch whole
+    (disfluent_stretch), write a stretch with its spoken symbols joined
+    (spoken_symbols_joined), drop a slang unit beside a number ("forty bucks" -> "$40") and,
+    where a correction cue falls inside a changed stretch, keep only what follows the cue.
     """
     import difflib
 
     allowed = {_bare(w) for term in vocabulary for w in term.split()}
+    unit_words = _NUMBER_WORDS | SLANG_UNITS if disfluencies else _NUMBER_WORDS
 
     def number(token: str) -> bool:
         return any(ch.isdigit() for ch in token) or "#" in token
 
     def license(token: str) -> bool:
-        """A word the cleanup may write: a number in digits or a dictionary word."""
-        return number(token) or _bare(token) in allowed
+        """A word the cleanup may write: a number in digits or a dictionary word (or, with
+        `disfluencies`, a unit written after a number, "512 MB")."""
+        return number(token) or _bare(token) in allowed or (disfluencies and _bare(token) in WRITTEN_UNITS)
 
     def licensed(tokens: list[str], i1: int, i2: int) -> bool:
         """Each written word licensed or said in this stretch, at least one licensed,
@@ -925,7 +1118,7 @@ def keep_spoken_words(raw: str, clean: str, vocabulary: Iterable[str] = ()) -> t
             w for i, w in enumerate(spoken, i1)
             if not (
                 w in written
-                or (digits and w in _NUMBER_WORDS)
+                or (digits and w in unit_words)
                 or w in CASUAL_DROPPABLE
                 or (i > 0 and raw_bare[i - 1] == w)
                 or (i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == w)
@@ -972,6 +1165,40 @@ def keep_spoken_words(raw: str, clean: str, vocabulary: Iterable[str] = ()) -> t
 
     raw_tokens, clean_tokens = raw.split(), clean.split()
     raw_bare = [_bare(t) for t in raw_tokens]
+
+    def symbol_written(i1: int, i2: int, j: int) -> bool:
+        """Whether raw words i1:i2 are spoken symbols written as symbols in the cleaned word
+        beside them ("set dash e" -> "set -e", "a dot b" aligned as "a" and "b" -> "a.b")."""
+        near = clean_tokens[max(0, j - 1) : j + 1]
+        return all(w in SPOKEN_SYMBOLS for w in raw_bare[i1:i2]) and any(
+            _SYMBOL.search(t.rstrip(".,;:!?")) for t in near
+        )
+
+    def slang_unit(i1: int, i2: int) -> bool:
+        """Whether raw words i1:i2 are slang units right after a number ("40 bucks")."""
+        return (
+            i1 > 0
+            and all(w in SLANG_UNITS for w in raw_bare[i1:i2])
+            and (number(raw_tokens[i1 - 1]) or raw_bare[i1 - 1] in _NUMBER_WORDS)
+        )
+
+    def disfluent_replacement(i1: int, i2: int, j1: int, j2: int) -> bool:
+        """A changed stretch the cleanup may write as it did: spoken symbols joined, or what
+        follows a correction cue, written as said, joined or licensed."""
+        written = clean_tokens[j1:j2]
+        if spoken_symbols_joined(raw_bare[i1:i2], written):
+            return True
+        if slang_unit(i1, i2) and all(_bare(t) in WRITTEN_UNITS for t in written):
+            return True  # "256 megs" -> "256 MB"
+        end = _cue_end(raw_bare[i1:i2])
+        if end is None or i1 + end >= i2 or end > RETRACTED_WORDS:
+            return False
+        rest = i1 + end
+        return (
+            [_bare(t) for t in written] == raw_bare[rest:i2]
+            or spoken_symbols_joined(raw_bare[rest:i2], written)
+            or licensed(written, rest, i2)
+        )
     out: list[str] = []
     counts = {"restored": 0, "reverted": 0, "removed": 0}
     matcher = difflib.SequenceMatcher(a=raw_bare, b=[_bare(t) for t in clean_tokens], autojunk=False)
@@ -985,6 +1212,8 @@ def keep_spoken_words(raw: str, clean: str, vocabulary: Iterable[str] = ()) -> t
                 out.extend(clean_tokens[j1:j2])
             elif j2 == len(clean_tokens) and out and not _END.search(out[-1]) and (mark := _END.search(clean_tokens[j2 - 1])):
                 out[-1] += mark.group()  # the text still ends where the cleanup ended it
+        elif tag == "replace" and disfluencies and disfluent_replacement(i1, i2, j1, j2):
+            out.extend(clean_tokens[j1:j2])
         elif tag == "replace":
             # peel word-for-word edits off both ends ("says twenty five" -> "said 25":
             # "says" comes back, "25" stays), then keep or revert what is left
@@ -1018,6 +1247,10 @@ def keep_spoken_words(raw: str, clean: str, vocabulary: Iterable[str] = ()) -> t
                     counts["reverted"] += i2 - i1
             out.extend(tail)
             counts["reverted"] += len(head) + len(tail)
+        elif disfluencies and (
+            disfluent_stretch(raw_bare, i1, i2) or slang_unit(i1, i2) or symbol_written(i1, i2, j1)
+        ):  # delete
+            pass
         else:  # delete
             kept = []
             for i in range(i1, i2):
@@ -1074,11 +1307,11 @@ class _ChunkedCleanup:
             if limited:
                 stats["limited"] += 1
                 clean = chunk
-            elif not clean or not within_length_guard(chunk, clean, mode):
+            elif not clean or not within_length_guard(chunk, clean, mode, disfluencies=mode == "casual"):
                 stats["guarded"] += 1
                 clean = chunk
             elif mode == "casual":
-                clean, counts = keep_spoken_words(chunk, clean, self.vocabulary)
+                clean, counts = keep_spoken_words(chunk, clean, self.vocabulary, disfluencies=True)
                 for key, n in counts.items():
                     stats[key] += n
             parts.append(clean)
@@ -1449,7 +1682,7 @@ if __name__ == "__main__":
     assert short_model("ConwayResearch/Underdog-Bark-3.0-Pro") == "bark-3.0-pro"
     assert (
         "filler" in PROMPTS["strict"]
-        and "Keep the original phrasing" in PROMPTS["casual"]
+        and "Keep every other word as spoken" in PROMPTS["casual"]
     )
     messages = cleanup_messages("raw words", "strict")
     assert messages[0]["role"] == "system" and messages[-1] == {

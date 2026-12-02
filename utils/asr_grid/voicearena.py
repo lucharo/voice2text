@@ -22,6 +22,8 @@ they live under ~/.v2t/eval/voicearena, never in this repo.
     uv run utils/asr_grid/voicearena.py judge --limit 5       # price it on 10 calls first
     uv run utils/asr_grid/voicearena.py judge                 # the rest (cached calls are reused)
     uv run utils/asr_grid/voicearena.py report                # ZER and AMEND with bootstrap CIs
+    uv run utils/asr_grid/voicearena.py judge --data data-<run>.csv   # another cleanup (cleanup_hillclimb.py)
+    uv run utils/asr_grid/voicearena.py report --scored scored-<run>.csv
 
 `transcribe` runs once with cleanup: its history keeps both the raw transcript and the cleaned
 text for each clip, so one pass gives both columns. Give that home a config.toml with
@@ -234,7 +236,7 @@ def cmd_judge(a) -> None:
 
     if a.limit is not None and a.limit < 1:
         sys.exit("--limit must be at least 1")
-    df = pd.read_csv(ROOT / "data.csv", dtype=str, keep_default_na=False)
+    df = pd.read_csv(ROOT / a.data, dtype=str, keep_default_na=False)
     if a.limit:
         df = df.head(a.limit)
     if a.provider == "vertex":
@@ -243,7 +245,9 @@ def cmd_judge(a) -> None:
         judge = Judge(model=f"anthropic/{a.model.replace('-5-5', '-5.5')}", effort=a.effort,
                       max_tokens=a.max_tokens, workers=a.workers, verbose=True)
     out = score_dataframe(df, list(COLS), judge=judge, retries=a.retries)
-    name = f"scored-{a.limit}.csv" if a.limit else "scored.csv"
+    # data.csv scores as scored.csv; another cleanup's data-<run>.csv (cleanup_hillclimb.py) as scored-<run>.csv
+    stem = Path(a.data).stem.removeprefix("data")
+    name = f"scored{stem}-{a.limit}.csv" if a.limit else f"scored{stem}.csv"
     out.to_csv(ROOT / name, index=False)
     print(f"wrote {ROOT / name}")
     if isinstance(judge, VertexJudge):
@@ -315,7 +319,7 @@ def cmd_report(a) -> None:
         print("clean - raw ZER: no clip scored in both columns")
     else:
         print(f"clean - raw ZER: {m:+.1%} [{ci[0]:+.1%}, {ci[1]:+.1%}]")
-    (ROOT / "summary.json").write_text(json.dumps(s, indent=2))
+    (ROOT / Path(a.scored).stem.replace("scored", "summary", 1)).with_suffix(".json").write_text(json.dumps(s, indent=2))
 
 
 def main() -> None:
@@ -331,6 +335,7 @@ def main() -> None:
     j.add_argument("--workers", type=int, default=4)
     j.add_argument("--retries", type=int, default=3)
     j.add_argument("--limit", type=int)
+    j.add_argument("--data", default="data.csv", help="another cleanup's drafts, e.g. data-<run>.csv")
     j.set_defaults(fn=cmd_judge)
     r = sub.add_parser("report")
     r.add_argument("--scored", default="scored.csv")
