@@ -122,8 +122,20 @@ NOTICE_S = 4.0
 
 
 # The helper process _prime_stt starts: it loads Core ML's speech model (argv[1] is
-# transcription.model) and exits, leaving Core ML's cache prepared for the engine's own load.
-STT_PRIMER = "import sys; from v2t import backends; backends.make_stt('parakeet-coreml', sys.argv[1])"
+# transcription.model) and, when argv[2] names a language, Nemotron's preview models (Core ML
+# on the Neural Engine too), then exits, leaving Core ML's cache prepared for the engine's own
+# loads. A preview that fails here is only logged: the engine loads it as before.
+STT_PRIMER = """\
+import sys
+from v2t import backends
+backends.make_stt("parakeet-coreml", sys.argv[1])
+if sys.argv[2]:
+    try:
+        from v2t import nemotron
+        nemotron.NemotronStream(language=sys.argv[2])
+    except Exception as error:
+        print(f"The helper did not prepare Nemotron's preview: {error}", file=sys.stderr)
+"""
 
 
 def cleanup_stall_s(text: str) -> float:
@@ -2458,7 +2470,8 @@ class VoiceToText:
             return False
         try:
             self.stt_primer = subprocess.Popen(
-                [sys.executable, "-c", STT_PRIMER, self.cfg.stt_model],
+                [sys.executable, "-c", STT_PRIMER, self.cfg.stt_model,
+                 self.cfg.preview_language if self.cfg.preview == "nemotron" else ""],
                 stdin=subprocess.DEVNULL,  # stdout and stderr: v2t.log, as this process's
             )
         except OSError as error:

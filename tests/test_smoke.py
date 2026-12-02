@@ -15,6 +15,7 @@ import signal
 import socket
 import sqlite3
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -7178,8 +7179,39 @@ class V2TSmokeTests(unittest.TestCase):
             popen.assert_not_called()
             self.assertTrue(self.real_prime_stt(coreml))
 
-        self.assertEqual(popen.call_args.args[0], [sys.executable, "-c", app.STT_PRIMER, ""])
+        self.assertEqual(popen.call_args.args[0], [sys.executable, "-c", app.STT_PRIMER, "", ""])
         self.assertIs(coreml.stt_primer, popen.return_value)
+
+        # with Nemotron's preview on, the helper prepares it too (Core ML as well)
+        preview = app.VoiceToText(config.Config(backend="parakeet-coreml", stt_model="", preview="nemotron",
+                                                preview_language="es"))
+        with mock.patch.object(app.subprocess, "Popen", return_value=self._Helper()) as popen:
+            self.real_prime_stt(preview)
+        self.assertEqual(popen.call_args.args[0], [sys.executable, "-c", app.STT_PRIMER, "", "es"])
+
+    def test_the_helper_script_prepares_the_speech_model_and_the_preview_it_is_given(self):
+        """STT_PRIMER run as the helper runs it, with the models faked: the speech model
+        always, Nemotron only with a language, and a failed preview is not fatal."""
+        fake = (
+            "import sys, types\n"
+            "calls = []\n"
+            "backends = types.SimpleNamespace(make_stt=lambda *a: calls.append(('stt',) + a))\n"
+            "def stream(language):\n"
+            "    calls.append(('nemotron', language))\n"
+            "    if language == 'xx': raise RuntimeError('no such language')\n"
+            "nemotron = types.SimpleNamespace(NemotronStream=stream)\n"
+            "import v2t\n"
+            "sys.modules['v2t.backends'], sys.modules['v2t.nemotron'] = backends, nemotron\n"
+            "v2t.backends, v2t.nemotron = backends, nemotron\n"
+            "import atexit; atexit.register(lambda: print(calls))\n"
+        )
+        for language, expected in (("", "[('stt', 'parakeet-coreml', 'm')]"),
+                                   ("es", "[('stt', 'parakeet-coreml', 'm'), ('nemotron', 'es')]"),
+                                   ("xx", "[('stt', 'parakeet-coreml', 'm'), ('nemotron', 'xx')]")):
+            ran = subprocess.run([sys.executable, "-c", fake + app.STT_PRIMER, "m", language],
+                                 capture_output=True, text=True)
+            self.assertEqual((ran.returncode, ran.stdout.strip()), (0, expected))
+            self.assertEqual("did not prepare" in ran.stderr, language == "xx")
 
     def test_the_hotkey_goes_live_while_a_helper_prepares_the_speech_model(self):
         """#244: Core ML's preparation holds the GIL for up to 28 s, so it runs in a helper
