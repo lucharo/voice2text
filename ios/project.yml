@@ -115,6 +115,7 @@ targets:
       - Tests
       # the keyboard's key area, compiled in so its iPad layouts can be rendered off-screen (no iPad Simulator)
       - Keyboard/KeyboardView.swift
+      - Keyboard/FrameRateBoost.swift  # KeyboardView holds one
       - Keyboard/V2TMark.swift
       - Keyboard/EmojiPanel.swift
     dependencies:
