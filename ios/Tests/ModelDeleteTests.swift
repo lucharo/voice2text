@@ -86,7 +86,7 @@ final class SilentAudio: AudioSource, @unchecked Sendable {
 
     #expect(dictation.modelOnDevice == false)
     #expect(dictation.modelBytes == 0)
-    #expect(Settings.shared.defaults.bool(forKey: DictationChannel.modelMissingKey))
+    #expect(defaults.bool(forKey: DictationChannel.modelMissingKey))
   }
 
   /// A model whose files are there but failed to load (damaged weights) cannot dictate either: the keyboard's
