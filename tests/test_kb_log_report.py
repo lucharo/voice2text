@@ -456,8 +456,8 @@ class ExerciseTests(unittest.TestCase):
               {"t": 10, "e": "kt", "kind": "key", "engine": 1.0, "bar": 2.0, "bold": 0.5, "ms": 4.0},
               {"t": 20, "e": "kt", "kind": "key", "engine": 3.0, "bar": 4.0, "bold": 1.5, "ms": 9.0},
               {"t": 30, "e": "kt", "kind": "delete", "engine": 0.2, "bar": 0.3, "bold": 0.1, "ms": 0.8},
-              {"t": 25, "e": "frame", "kind": "key", "fromLift": 24.0, "fromEdit": 12.0},
-              {"t": 35, "e": "frame", "kind": "delete", "fromLift": None, "fromEdit": 6.0},
+              {"t": 25, "e": "frame", "kind": "key", "fromLift": 24.0, "fromEdit": 12.0, "period": 8.3},
+              {"t": 35, "e": "frame", "kind": "delete", "fromLift": None, "fromEdit": 6.0, "period": 8.3},
               {"t": 1000, "e": "act", "a": "mic"}, {"t": 1000, "e": "dictation-state", "state": "idle"},
               {"t": 1180, "e": "dictation-state", "state": "listening"},
               {"t": 4000, "e": "dictation-state", "state": "transcribing"},
@@ -473,6 +473,11 @@ class ExerciseTests(unittest.TestCase):
         text = rep.text_report(rep.analyse(ev))
         self.assertIn("  key (2): ms median 6.5 p95 9.0, engine median 2.0 p95 3.0", text)
         self.assertIn("Dictation start (mic key to recording panel, ms; 1): median 180.0 p95 180.0", text)
+        self.assertEqual((j["frame_edit_ms"], j["frame_period_ms"]),
+                         ({"key": {"median": 12.0, "p95": 12.0, "n": 1}, "delete": {"median": 6.0, "p95": 6.0, "n": 1}},
+                          {"median": 8.3, "p95": 8.3, "n": 2}))
+        self.assertIn("  key (1): median 12.0 p95 12.0", text)
+        self.assertIn("  frame period: median 8.3 ms (120 Hz; 2 frames)", text)
 
     def test_a_frame_a_second_or_more_after_its_lift_is_counted_apart(self):
         ev = [{"t": 0, "e": "appear"}, {"t": 10, "e": "frame", "kind": "swipe-apply", "fromLift": 40.0},

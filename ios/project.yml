@@ -102,6 +102,9 @@ targets:
         CFBundleDisplayName: v2t
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # lets the keyboard draw above 60 Hz on a ProMotion iPhone (FrameRateBoost, #237)
+        CADisableMinimumFrameDurationOnPhone: true
+        # the keyboard's own microphone, a web view, for dictation with no warm session (#243)
         NSMicrophoneUsageDescription: "v2t turns your speech into text on this device. Audio never leaves it."
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
@@ -121,6 +124,7 @@ targets:
       - Tests
       # the keyboard's key area, compiled in so its iPad layouts can be rendered off-screen (no iPad Simulator)
       - Keyboard/KeyboardView.swift
+      - Keyboard/FrameRateBoost.swift  # KeyboardView holds one
       - Keyboard/V2TMark.swift
       - Keyboard/EmojiPanel.swift
     dependencies:

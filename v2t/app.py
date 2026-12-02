@@ -121,6 +121,23 @@ INPUT_CHECK_S = 0.5
 NOTICE_S = 4.0
 
 
+# The helper process _prime_stt starts: it loads Core ML's speech model (argv[1] is
+# transcription.model) and, when argv[2] names a language, Nemotron's preview models (Core ML
+# on the Neural Engine too), then exits, leaving Core ML's cache prepared for the engine's own
+# loads. A preview that fails here is only logged: the engine loads it as before.
+STT_PRIMER = """\
+import sys
+from v2t import backends
+backends.make_stt("parakeet-coreml", sys.argv[1])
+if sys.argv[2]:
+    try:
+        from v2t import nemotron
+        nemotron.NemotronStream(language=sys.argv[2])
+    except Exception as error:
+        print(f"The helper did not prepare Nemotron's preview: {error}", file=sys.stderr)
+"""
+
+
 def cleanup_stall_s(text: str) -> float:
     """Seconds after which a cleanup of `text` counts as stalled."""
     return CLEANUP_STALL_BASE_S + len(text) / CLEANUP_STALL_CHARS_PER_S
@@ -779,6 +796,11 @@ class VoiceToText:
         # The cleanup model is still loading after the hotkey went live (#212): set by
         # warmup, cleared by _load_deferred_cleanup once it is ready.
         self.cleanup_pending = False
+        # The speech model is still loading after the hotkey went live (#244): a helper
+        # process prepares Core ML's encoder meanwhile (stt_primer); set by warmup, cleared
+        # by _load_deferred_stt once the model is ready.
+        self.stt_pending = False
+        self.stt_primer: subprocess.Popen | None = None
         self.stop_exit = False  # _handle_signal raised SystemExit to stop (not a load error)
         self.cleanup_failed = ""  # why that load failed: dictations in hand are kept, not pasted
         self.state = ""  # the last state published by _set_state
@@ -878,6 +900,8 @@ class VoiceToText:
                 # the hotkey works, but the cleanup model is still loading (#212): a dictation
                 # released meanwhile waits for it ("loading-cleanup") before it pastes
                 "cleanup_loading": self.cleanup_pending,
+                # the same for the speech model (#244): a dictation waits for it ("loading-stt")
+                "stt_loading": self.stt_pending,
                 "config": str(config.config_path()),
                 "error": clean_error,
                 "warning": self.warning,
@@ -1359,6 +1383,8 @@ class VoiceToText:
                     subprocess.run(["nowplaying-cli", "pause"], check=False)
             self._set_state("recording")
             logger.info("Recording...")
+            # the cleanup model's memory comes back while the user speaks, not after (#168)
+            getattr(self.cleaner, "prefetch", lambda: None)()
             if self.can_stream():
                 self.live = LiveTranscription(self.frames)
                 self.jobs.put(self.live)
@@ -1448,9 +1474,12 @@ class VoiceToText:
                 self.finalizing_recording = False
 
     def _await_cleanup_shown(self) -> None:
-        """A dictation released before the cleanup model is ready waits in the queue for
-        it (the model thread is loading it, #212): say so until its transcription starts."""
-        if self.cleanup_pending:
+        """A dictation released before the speech or cleanup model is ready waits in the
+        queue for it (the model thread is loading it, #212, #244): say so until its
+        transcription starts."""
+        if self.stt_pending:
+            self._set_state("loading-stt")
+        elif self.cleanup_pending:
             self._set_state("loading-cleanup")
 
     def process_audio(self, frames: list[np.ndarray], audio_s: float):
@@ -2416,12 +2445,111 @@ class VoiceToText:
     def warmup(self):
         """Load what a dictation needs before the hotkey goes live: the dictionary, the
         speech model and Nemotron's preview. The cleanup model loads once the hotkey is
-        live, in _load_deferred_cleanup, while the first dictation can already record (#212)."""
+        live, in _load_deferred_cleanup, while the first dictation can already record (#212).
+        So does Core ML's speech model, in _load_deferred_stt, once a helper process has
+        prepared it (#244)."""
         self.refresh_dictionary()
-        self._load_stt()
+        self.stt_pending = self._prime_stt()
+        if not self.stt_pending:
+            self._load_stt()
+            self._load_preview_if_on()
+        self.cleanup_pending = self.cfg.cleanup_enabled
+
+    def _load_preview_if_on(self) -> None:
         if self.cfg.preview == "nemotron" and self.can_stream():
             self.preview = self._load_preview()
-        self.cleanup_pending = self.cfg.cleanup_enabled
+
+    def _prime_stt(self) -> bool:
+        """Start a helper process that loads Core ML's speech model once, so the engine's
+        own load reads Core ML's cache; True when it started.
+
+        When macOS has emptied that cache, Core ML prepares the encoder for the Neural
+        Engine again, 12 to 28 s in v2t.log (10 of 21 starts, 6 Nov to 26 Nov), in one call
+        that holds Python's GIL throughout: in this process no other thread (the hotkey,
+        the audio callback) could run (#244). In a helper it holds only the helper, and the
+        hotkey works meanwhile. From the cache the load takes about 0.3 s."""
+        if self.cfg.backend != "parakeet-coreml":
+            return False
+        try:
+            self.stt_primer = subprocess.Popen(
+                [sys.executable, "-c", STT_PRIMER, self.cfg.stt_model,
+                 self.cfg.preview_language if self.cfg.preview == "nemotron" else ""],
+                stdin=subprocess.DEVNULL,  # stdout and stderr: v2t.log, as this process's
+            )
+        except OSError as error:
+            logger.warning(f"Could not start the helper that prepares the speech model ({error})")
+            return False
+        logger.info(
+            f"Preparing the speech model in a helper process (pid {self.stt_primer.pid}); "
+            "the hotkey works meanwhile"
+        )
+        return True
+
+    def _load_deferred_stt(self) -> None:
+        """Load the speech model warmup left for later, once the helper has prepared it, on
+        the model-owning thread with the hotkey already live (#244). A dictation released
+        meanwhile waits in the job queue; the load itself waits for no recording to be
+        open, since Core ML's load holds the GIL and would stall the audio callback. A
+        failed load stops the engine, as it did when the load came before the hotkey, and
+        keeps the dictations in hand first."""
+        if not self.stt_pending:
+            return
+        try:
+            self._finish_stt_load()
+        except (Exception, SystemExit) as error:
+            if self.stop_exit:
+                raise  # a Stop during the load (_handle_signal): exit now, not a failed load
+            self._keep_dictations_without_stt(error)
+            raise
+
+    def _keep_dictations_without_stt(self, error: BaseException) -> None:
+        """The deferred speech model load failed with the hotkey already live: refuse new
+        recordings, end one in progress as if released, and keep each dictation in hand in
+        history (an error outcome) and its audio in last-recording.wav, for
+        `v2t transcribe` once the model loads (#244). Nothing can be transcribed."""
+        logger.error(f"The speech model did not load ({error}); keeping the dictations in hand")
+        with self.lifecycle_lock:
+            self.stopping = True  # start_recording refuses from here
+        self.stop_recording()
+        while True:
+            try:
+                job = self.jobs.get_nowait()
+            except queue.Empty:
+                break
+            if not isinstance(job, tuple):  # the shutdown sentinel; no streamed jobs without a model
+                continue
+            frames, duration = job
+            audio = self._measured_audio(frames)
+            self._keep_audio(audio)
+            self._record(duration, audio_levels(audio, self.cfg.sample_rate),
+                         outcome=f"error: speech model failed to load: {error}")
+        self.processing = False
+        self.current_audio = None
+
+    def _finish_stt_load(self) -> None:
+        began = time.perf_counter()
+        code = self.stt_primer.wait()
+        self.stt_primer = None
+        if code:
+            logger.warning(f"The helper that prepares the speech model exited with {code}; loading it here")
+        else:
+            logger.info(f"The helper prepared the speech model in {time.perf_counter() - began:.1f}s")
+        while True:
+            with self.lifecycle_lock:  # start_recording takes it: no recording opens during the load
+                if not (self.recording or self.starting):
+                    self._load_stt(announce=False)
+                    self._load_preview_if_on()  # Nemotron is Core ML too: same guard
+                    break
+            time.sleep(0.05)
+        from . import LOADING_STARTED
+
+        logger.info(f"Speech model ready {time.perf_counter() - LOADING_STARTED:.1f}s after v2t began loading")
+        with self.lifecycle_lock:
+            self.stt_pending = False
+            if not self.jobs.empty() and self.cleanup_pending:
+                self._set_state("loading-cleanup")  # the dictation in hand now waits for that
+            elif self.state == "idle":  # nothing in hand: the menu's Ready loses "loading"
+                self._set_state("idle")
 
     def _load_deferred_cleanup(self) -> None:
         """Load the cleanup model warmup left for later, on the model-owning thread with
@@ -2443,10 +2571,12 @@ class VoiceToText:
             if self.state == "idle":  # nothing in hand: the menu's Ready loses "loading"
                 self._set_state("idle")
 
-    def _load_stt(self) -> None:
-        """Load the speech model and run a second of silence through it."""
+    def _load_stt(self, announce: bool = True) -> None:
+        """Load the speech model and run a second of silence through it; with `announce`,
+        the status says "loading-stt" meanwhile (not once the hotkey is live, #244)."""
         logger.info("Loading transcription model...")
-        self._set_state("loading-stt")
+        if announce:
+            self._set_state("loading-stt")
         t0 = time.perf_counter()
         self.stt = backends.make_stt(self.cfg.backend, self.cfg.stt_model)
         # one second of silence through the path dictations take
@@ -2472,6 +2602,7 @@ class VoiceToText:
         with self.lifecycle_lock:
             self.stopping = True  # start_recording refuses from here
         self.stop_recording()
+        self._load_deferred_stt()  # still with its helper (#244): the dictations need it
         while self.process_next(timeout=0) and not self.jobs.empty():
             pass
 
@@ -2507,7 +2638,11 @@ class VoiceToText:
             sys.exit(1)
         config.clear_last_error()
         config.ensure_dirs()
+        started = time.perf_counter()
         self.hotkey = _resolve_hotkey(self.cfg.hotkey)
+        # the hotkey library loads the Quartz bindings: 0.15 s warm, 4.5 s on a start that
+        # compiled their bytecode, the one part of a start the log did not name yet (#244)
+        logger.info(f"import pynput {time.perf_counter() - started:.1f}s")
         self._start_shutdown_watcher()
         signal.signal(signal.SIGTERM, self._handle_signal)
         signal.signal(signal.SIGINT, self._handle_signal)
@@ -2532,8 +2667,10 @@ class VoiceToText:
             with _listener(
                 self.key_down, self.key_up, self.consume_escape, self.take_undo_shortcut
             ) as listener:
-                # with the hotkey live: the first dictation records while this loads (#212)
+                # with the hotkey live: the first dictation records while these load (#212,
+                # #244); the cleanup model loads while the helper prepares the speech model
                 self._load_deferred_cleanup()
+                self._load_deferred_stt()
                 while listener.is_alive() and self._keep_running():
                     if not self.process_next(timeout=0.25):
                         break
@@ -2576,7 +2713,7 @@ class VoiceToText:
             # still loading, at start (the cleanup model included, #212) or in a settings
             # change: stop now, not after the load. A recording in progress is dropped, as
             # any Stop mid-recording drops it; a released one (processing) is pasted first.
-            (not self.startup_complete or self.reloading or self.cleanup_pending)
+            (not self.startup_complete or self.reloading or self.cleanup_pending or self.stt_pending)
             and not self.finalizing_recording
             and not self.processing
         ):
@@ -2592,6 +2729,9 @@ class VoiceToText:
                 pass
         if self.shutdown_watcher is not None:
             self.shutdown_watcher.join()
+        if self.stt_primer is not None and self.stt_primer.poll() is None:
+            self.stt_primer.kill()  # a Stop while it prepares: nothing will use its work
+            self.stt_primer.wait()
         self._set_state("stopping")
         self.jobs.put(None)
         with self.lifecycle_lock:

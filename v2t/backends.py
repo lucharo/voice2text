@@ -10,9 +10,12 @@ mlx-lm, default — no daemon) or ollama. Heavy MLX imports are lazy so
 from __future__ import annotations
 
 import copy
+import ctypes
 import json
+import mmap
 import re
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -235,6 +238,77 @@ def release_cache() -> None:
     import mlx.core as mx
 
     mx.clear_cache()
+
+
+class _PyBuffer(ctypes.Structure):  # Py_buffer, for the address of an array's memory
+    _fields_ = [
+        ("buf", ctypes.c_void_p), ("obj", ctypes.py_object), ("len", ctypes.c_ssize_t),
+        ("itemsize", ctypes.c_ssize_t), ("readonly", ctypes.c_int), ("ndim", ctypes.c_int),
+        ("format", ctypes.c_char_p), ("shape", ctypes.c_void_p), ("strides", ctypes.c_void_p),
+        ("suboffsets", ctypes.c_void_p), ("internal", ctypes.c_void_p),
+    ]
+
+
+_get_buffer = ctypes.pythonapi.PyObject_GetBuffer
+_get_buffer.argtypes = [ctypes.py_object, ctypes.POINTER(_PyBuffer), ctypes.c_int]
+_release_buffer = ctypes.pythonapi.PyBuffer_Release
+_release_buffer.argtypes = [ctypes.POINTER(_PyBuffer)]
+
+
+def buffer_spans(arrays: Iterable) -> list[tuple[int, int]]:
+    """(address, bytes) of the memory each array's elements lie in, through the buffer
+    protocol: no copy. MLX arrays export theirs this way, whatever their dtype (bfloat16
+    included). A strided view (a KV cache's keys up to its offset, a slice of a larger
+    buffer) spans from its lowest to its highest element, not just its length."""
+    spans = []
+    for array in arrays:
+        view = _PyBuffer()
+        _get_buffer(array, ctypes.byref(view), 0x18)  # PyBUF_STRIDES: shape and strides
+        try:
+            if not view.len:
+                continue
+            low = high = 0
+            shape = ctypes.cast(view.shape, ctypes.POINTER(ctypes.c_ssize_t))
+            strides = ctypes.cast(view.strides, ctypes.POINTER(ctypes.c_ssize_t))
+            for axis in range(view.ndim):
+                reach = (shape[axis] - 1) * strides[axis]
+                low, high = low + min(reach, 0), high + max(reach, 0)
+            spans.append((view.buf + low, high - low + view.itemsize))
+        finally:
+            _release_buffer(ctypes.byref(view))
+    return spans
+
+
+_libc = ctypes.CDLL(None, use_errno=True)
+_libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p]
+_libc.mlock.argtypes = _libc.munlock.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+_ODD = bytes(range(1, 256, 2))  # mincore flags with MINCORE_INCORE set
+
+
+def touch_pages(spans: Iterable[tuple[int, int]]) -> int:
+    """Bring every memory page in `spans` back into memory, those macOS compressed or
+    swapped out while they sat unused. Returns the bytes covered.
+
+    Each step is a call into libc, which ctypes makes without the GIL, so a page that
+    takes a while to come back holds up no other Python thread (the audio callback, which
+    needs the GIL for every block). mincore finds the spans with pages out; mlock then
+    munlock faults those in from the kernel. NumPy's strided read is the fallback where
+    mlock is refused: it releases the GIL only over 500 elements, one per page here, so
+    most weight arrays (a few MB each) would keep it while their pages came back."""
+    page, total = mmap.PAGESIZE, 0
+    for address, size in spans:
+        start = address - address % page
+        length = address + size - start
+        total += size
+        flags = ctypes.create_string_buffer((length + page - 1) // page)
+        if _libc.mincore(start, length, flags) == 0 and not flags.raw.translate(None, _ODD):
+            continue  # every page already in memory
+        if _libc.mlock(start, length) == 0:
+            _libc.munlock(start, length)
+        else:
+            pages = np.frombuffer((ctypes.c_uint8 * length).from_address(start), np.uint8)
+            int(pages[::page].sum())
+    return total
 
 
 def _load_parakeet(repo: str, from_pretrained):
@@ -1111,6 +1185,10 @@ class _MLXDecoder:
                 self.cache[i] = saved
 
 
+# A prefetch slower than this had pages to bring back, and says so in v2t.log (#168).
+PREFETCH_LOG_S = 0.5
+
+
 class MLXCleanup(_ChunkedCleanup):
     """In-process cleanup via mlx-lm — no daemon, no HTTP. The default. Pick a
     non-thinking instruct model (the default Qwen2.5-Instruct doesn't think)."""
@@ -1121,6 +1199,11 @@ class MLXCleanup(_ChunkedCleanup):
     _prefix_key: tuple | None = None
     _prefix_tokens: list[int] = []
     _prefix_cache = None
+    # The arrays a cleanup reads (the weights, the prefix's cache) and their memory, kept
+    # after each cleanup for prefetch, which holds the arrays while it reads them.
+    _pages: tuple[list, list[tuple[int, int]]] = ([], [])
+    _pages_for = None  # the prefix cache _pages was taken with
+    _prefetching: threading.Thread | None = None
 
     def __init__(self, model: str = "", url: str = ""):
         try:
@@ -1144,6 +1227,51 @@ class MLXCleanup(_ChunkedCleanup):
             return super().cleanup(text, mode)
         finally:
             release_cache()
+            try:
+                self._remember_pages()
+            except Exception:  # prefetch is only a head start: never a cleanup's failure
+                self._pages = ([], [])
+
+    def _remember_pages(self) -> None:
+        """Note where the weights and the prefix's cache sit in memory, for prefetch.
+        Runs on the thread that owns the model, after a cleanup; the weights never move,
+        so it is redone only when the prefix's cache was rebuilt."""
+        if self._pages_for is self._prefix_cache and self._pages[1]:
+            return
+        import mlx.core as mx
+        from mlx.utils import tree_flatten
+
+        arrays = [a for _, a in tree_flatten(self.model.parameters())]
+        for layer in self._prefix_cache or []:
+            arrays += [a for _, a in tree_flatten(layer.state) if isinstance(a, mx.array)]
+        self._pages, self._pages_for = (arrays, buffer_spans(arrays)), self._prefix_cache
+
+    def prefetch(self) -> None:
+        """Bring the model's memory back in the background before it is needed (#168).
+
+        Idle for hours, an engine's weights get compressed or swapped out by macOS, and the
+        next cleanup waited for them on its first model call: 9.2 s for 464 characters
+        after 24.8 h idle on 25 Nov, against about 1 s. Called when a recording starts, so
+        the reading overlaps the speech. With the pages in memory it only checks them, a
+        few ms for Qwen3.5-2B's 1.0 GB; it brings back only what the next cleanup reads."""
+        arrays, spans = self._pages
+        if not spans or (self._prefetching is not None and self._prefetching.is_alive()):
+            return
+
+        def run(arrays=arrays) -> None:  # the arrays stay alive while their memory is read
+            began = time.perf_counter()
+            size = touch_pages(spans)
+            seconds = time.perf_counter() - began
+            if seconds >= PREFETCH_LOG_S:
+                from loguru import logger
+
+                logger.info(
+                    f"Brought the cleanup model back into memory ({size / 2**30:.1f} GB "
+                    f"in {seconds:.1f}s, while recording)"
+                )
+
+        self._prefetching = threading.Thread(target=run, name="cleanup prefetch", daemon=True)
+        self._prefetching.start()
 
     def _prompt(self, chunk: str, mode: str) -> list[int]:
         # enable_thinking=False keeps hybrid Qwen3-family templates in

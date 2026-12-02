@@ -13,13 +13,18 @@ signal until the status file says idle with the new setting:
 then sends SIGTERM and times it until the process exits. The start is timed twice:
 "live" until the status first says idle (the hotkey listener starts right after;
 since 0.6.1 that is before the cleanup model loads, #212) and "start" until it says
-idle with no cleanup model still loading (`cleanup_loading`, which older engines
-never set, so for them the two are the same). The start and Stop always run;
+idle with no model still loading (`cleanup_loading` and, since #244, `stt_loading`,
+which older engines never set, so for them the two are the same). The start and Stop always run;
 `--arms stop` runs only those, with the first speech and cleanup model (`--cleanup` picks another), so a scratch
 folder needs just those two models. Every engine runs with
 its own temporary V2T_HOME, and HOME / HF_HOME pointing at a scratch folder that
 already holds the models (HF_HUB_OFFLINE=1), so nothing under ~ is read or written.
 The 1-minute load is recorded with every timing.
+
+`--cold` gives every start a fresh APFS clone of the Core ML model folder (no extra
+disk space), so Core ML prepares the encoder for the Neural Engine again, as after
+macOS has emptied its cache (#244). Each such start leaves about 35 MB in Core ML's own
+cache folder (~/Library/Caches/python/com.apple.e5rt.e5bundlecache), whatever HOME is.
 
     .venv/bin/python utils/reload_bench/bench.py --scratch DIR --rounds 6 \
         --checkout before=/path/to/main --checkout after=.
@@ -70,7 +75,7 @@ def wait_start(home: Path, expect: dict, proc: subprocess.Popen, since: float) -
         if s and s.get("state") == "idle" and all(s.get(k) == v for k, v in expect.items()):
             now = time.perf_counter() - since
             live = now if live is None else live
-            if not s.get("cleanup_loading"):
+            if not s.get("cleanup_loading") and not s.get("stt_loading"):
                 return live, now
         time.sleep(0.01)
     raise TimeoutError(f"not idle with {expect} after {TIMEOUT_S:.0f}s")
@@ -95,8 +100,33 @@ def write(home: Path, pairs: list[tuple[str, str]]) -> None:
     config.set_values(pairs)
 
 
+FLUID = Path("Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3")
+
+
+def fresh_coreml_copy(scratch: Path) -> None:
+    """Replace the scratch home's Core ML folder with a new clone of it, newly dated, so
+    Core ML finds nothing prepared for it."""
+    target, source = scratch / "home" / FLUID, scratch / "coreml-source"
+    if not source.exists():  # the first time: keep the models, never delete them
+        if target.is_symlink():
+            source.symlink_to(target.resolve())
+            target.unlink()
+        elif target.is_dir():
+            target.rename(source)
+        else:
+            raise SystemExit(f"--cold needs Parakeet v3's Core ML folder at {target}")
+    elif target.exists():  # a clone from the round before
+        subprocess.run(["rm", "-rf", str(target)], check=True)
+    subprocess.run(["cp", "-cR", str(source.resolve()) + "/", str(target)], check=True)
+    for model in target.glob("*.mlmodelc"):
+        for path in model.rglob("*"):
+            os.utime(path)
+
+
 def run_checkout(name: str, source: Path, scratch: Path, rnd: int, log, arms: set[str],
-                 cleanups: tuple[str, str], named_cleanup: bool = False) -> list[dict]:
+                 cleanups: tuple[str, str], named_cleanup: bool = False, cold: bool = False) -> list[dict]:
+    if cold:
+        fresh_coreml_copy(scratch)
     home = Path(tempfile.mkdtemp(prefix=f"v2t-bench-{name}-", dir=scratch))
     cleanup, speech, mode = rnd % 2, rnd % 2, rnd % 2  # alternate the direction per round
     if "cleanup" not in arms or named_cleanup:
@@ -190,6 +220,8 @@ def main() -> int:
     p.add_argument("--max-load", type=float, default=25.0, help="wait while the 1-minute load is above this")
     p.add_argument("--arms", default=",".join(ARMS[2:]),
                    help="comma-separated: cleanup, speech, setting (start and stop always run)")
+    p.add_argument("--cold", action="store_true",
+                   help="a fresh copy of the Core ML model for every start: Core ML prepares it again")
     p.add_argument("--cleanup", choices=CLEANUP,
                    help="start every round with this cleanup model (default: alternate between the two)")
     a = p.parse_args()
@@ -207,7 +239,7 @@ def main() -> int:
             for name, source in order:
                 while os.getloadavg()[0] > a.max_load:
                     time.sleep(30)
-                rows += run_checkout(name, source, a.scratch, rnd, log, arms, cleanups, bool(a.cleanup))
+                rows += run_checkout(name, source, a.scratch, rnd, log, arms, cleanups, bool(a.cleanup), a.cold)
     print("\nmedian seconds (n)")
     for arm in (arm for arm in ARMS if arm in arms):
         cells = []
