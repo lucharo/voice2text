@@ -188,8 +188,7 @@ let likeApproximators = words("almost about around roughly nearly approximately"
 /// ... only where "like" cannot be the verb (backends.LIKE_AMOUNT_AFTER).
 let likeAmountAfter = words(
   "been being have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends "
-    + "got get gets wait waits lasts last weighs weigh at for in of from by over under around after before until "
-    + "within than")
+    + "got get gets wait waits lasts last weighs weigh at for")
 
 /// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
 /// (backends._LIKE_NUMBER: an optional sign, a digit, digits with ",", "." or ":", an optional "%", "k" or "m").

@@ -5310,6 +5310,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("They behaved like two children", "They behaved two children.", "They behaved like two children."),
             ("Like two of my posts", "Two of my posts.", "Like Two of my posts."),
             ("They are like two peas in a pod", "They are two peas in a pod.", "They are like two peas in a pod."),
+            ("The drones flew by like two birds", "The drones flew by two birds.", "The drones flew by like two birds."),
             ("it was like a dream", "It was a dream.", "It was like a dream."),
             ("it tastes like 7up", "It tastes 7up.", "It tastes like 7up."),
         ]

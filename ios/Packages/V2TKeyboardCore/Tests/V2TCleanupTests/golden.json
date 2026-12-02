@@ -10815,6 +10815,30 @@
    }
   },
   {
+   "raw": "The drones flew by like two birds",
+   "clean": "The drones flew by two birds.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The drones flew by like two birds.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we waited for like two hours",
+   "clean": "We waited for two hours.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We waited for two hours.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it's been like almost 10 years",
    "clean": "It's been almost 10 years.",
    "vocabulary": [],
