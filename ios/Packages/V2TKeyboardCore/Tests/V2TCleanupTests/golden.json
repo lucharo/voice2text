@@ -3563,6 +3563,102 @@
    }
   },
   {
+   "raw": "set a twenty second timeout",
+   "clean": "Set a 20s timeout.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Set a 20s timeout.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "set a twenty second timeout",
+   "clean": "Set a 20s timeout.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Set a 20s timeout.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "set a twenty second timeout",
+   "clean": "Set a 22s timeout.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Set a twenty second timeout.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "set a twenty second timeout",
+   "clean": "Set a 22s timeout.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Set a twenty second timeout.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1.50\u00a2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1.50\u00a2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "$0.53\u00a2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "$0.53\u00a2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],

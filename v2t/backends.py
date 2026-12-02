@@ -1198,6 +1198,7 @@ def _canonical(number: str) -> str:
 
 _ORDINALS = dict(zip("first second third fourth fifth sixth seventh eighth ninth tenth".split(),
                      "one two three four five six seven eight nine ten".split()))
+_ORDINAL_SUFFIXES = ("st", "nd", "rd", "th")
 # The number words that say an amount, or join one ("and", "a", "point"): a number written in digits for
 # them must say the same amount (#258). The other number words ("percent", "dollars", "o'clock", "minus")
 # may go when a number is written beside them.
@@ -1242,13 +1243,14 @@ def _ascii_letter(ch: str) -> bool:
 class WrittenNumber(NamedTuple):
     """A number written in digits: its digits with any ".", "," or ":", whether it is negative, the power
     of ten a scale letter after it stands for ("2M"), whether a currency symbol comes before it ("$53")
-    and whether a cent sign follows it ("53\u00a2")."""
+    whether a cent sign follows it ("53\u00a2") and whether an ordinal suffix does ("22nd")."""
 
     text: str
     negative: bool
     scale: int
     money: bool
     cent: bool
+    ordinal: bool
 
 
 def _written_numbers(token: str) -> list[WrittenNumber] | None:
@@ -1273,7 +1275,9 @@ def _written_numbers(token: str) -> list[WrittenNumber] | None:
                 if token[i:end].lower() == suffix and not (end < n and _ascii_letter(token[end])):
                     scale = power
             out.append(WrittenNumber(token[start:i], lead and any(c in "-\u2212" for c in prefix), scale,
-                                     lead and any(c in "$\u00a3\u20ac" for c in prefix), token[i:i + 1] == "\u00a2"))
+                                     lead and any(c in "$\u00a3\u20ac" for c in prefix), token[i:i + 1] == "\u00a2",
+                                     token[i:i + 2].lower() in _ORDINAL_SUFFIXES
+                                     and not (i + 2 < n and _ascii_letter(token[i + 2]))))
         elif ch.isdigit():
             return None
         else:
@@ -1338,7 +1342,8 @@ def _ungrouped(text: str) -> str:
     return text.replace(",", "") if re.fullmatch(r"[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?", text) else text
 
 
-def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: str, clock: bool) -> bool:
+def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: str, clock: bool,
+                 second: str = "") -> bool:
     """Whether number words say the number `written` (from _written_numbers): its amount ("twenty five" ->
     25, "one and a half" -> 1.5, "two million" -> 2M, "one point five million" -> 1,500,000), digit by
     digit ("three five nine" -> 359), or in parts ("three thirty" -> 3:30, "five point one point two" ->
@@ -1347,9 +1352,11 @@ def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: s
     behind a currency symbol is in the major unit and only when the word goes ("fifty three cents" ->
     "$0.53" or "53 cents", never "$53", "0.53 cents" or "$0.53 cents"), and a number with a cent sign
     only stands for cents said and left out ("53\u00a2", never for "fifty three dollars"). With `clock`
-    ("o'clock", "pm") a time may be on the hour ("three o'clock" -> 3:00)."""
-    text, negative, scale, money, cent = written
-    if negative != minus or (cent and cents != "dropped"):
+    ("o'clock", "pm") a time may be on the hour ("three o'clock" -> 3:00). With `second` the words ended
+    on "second", read as "two" ("ordinal": "twenty second" -> "22nd") or left out as the unit of time
+    ("unit": "twenty second" -> "20s"), which the written number's ordinal suffix decides."""
+    text, negative, scale, money, cent, ordinal = written
+    if negative != minus or (cent and (money or cents != "dropped")) or (second and ordinal != (second == "ordinal")):
         return False
     text = _ungrouped(text)
     plain = not any(c in text for c in ",:") and text.count(".") <= 1
@@ -1382,13 +1389,13 @@ def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: s
 
 
 def numbers_said(
-    runs: list[tuple[list[list[str]], bool, str, bool]],
+    runs: list[tuple[list[tuple[list[str], str]], bool, str, bool]],
     written: list[tuple[WrittenNumber, bool]],
     compounds: dict[int, str] | None = None,
 ) -> bool:
     """Whether the numbers `written` in digits, in order, are the amounts said in `runs`, in order (#258).
-    Each run is the number words said in a row, as (the ways it may be read, each a list of words, then
-    whether "minus" comes before it, whether "cents" after it is "dropped" or "kept" (or ""), whether
+    Each run is the number words said in a row, as (the ways it may be read, each a list of words and
+    how a "second" it ended on is read (`_says_number`), then whether "minus" comes before it, whether "cents" after it is "dropped" or "kept" (or ""), whether
     "o'clock" or "am" or "pm" comes after it); each
     written number is (the number, whether it may be left unsaid: one in a dictionary word, "GPT-4");
     `compounds` maps a run to the amount it says with the next one when a unit of money joins them ("one
@@ -1399,7 +1406,7 @@ def numbers_said(
     compounds = compounds or {}
     reach: list[set[int]] = [{0}] + [set() for _ in runs]
     for r, (variants, minus, cents, clock) in enumerate(runs):
-        for words in variants:
+        for words, second in variants:
             for start in reach[r]:
                 seen, todo = set(), [(0, start)]
                 while todo:
@@ -1419,7 +1426,8 @@ def numbers_said(
                             continue
                         for m in range(k, len(written)):
                             if _says_number(words[s:e], written[m][0], minus and s == 0,
-                                            cents if e == len(words) else "", clock and e == len(words)):
+                                            cents if e == len(words) else "", clock and e == len(words),
+                                            second if e == len(words) else ""):
                                 todo.append((e, m + 1))
                             if not written[m][1]:
                                 break
@@ -1427,7 +1435,7 @@ def numbers_said(
             for start in reach[r]:
                 for m in range(start, len(written)):
                     number = written[m][0]
-                    if (number.money and not (number.negative or number.scale)
+                    if (number.money and not (number.cent or number.negative or number.scale)
                             and _canonical(_ungrouped(number.text)) == compounds[r]):
                         reach[r + 2].add(m + 1)
                     if not written[m][1]:
@@ -1858,19 +1866,19 @@ def keep_spoken_words(
             return False
         runs, said = [], runs_in(i1, i2, written_bare)
         for run in said:
-            # "second" after one is the unit of time ("one second" -> "1s", never "12s"); after any other
-            # amount it is plural as a unit, so "twenty second" is the 22nd
-            time = len(run) > 1 and raw_bare[run[-1]] == "second" and _amount_of(amount_words(run[:-1])) == "1"
-            spans = [run[:-1]] if time else [run]
-            variants = [amount_words(span) for span in spans]
-            if repeats:  # as `unwritten` below: a repeat of the word before, or of a kept word after
-                for span in spans:
-                    once = amount_words([i for i in span if not (
+            # "second" at the end is "two" before an ordinal suffix ("22nd") or else the unit of time ("20s")
+            spans = [(run, "ordinal"), (run[:-1], "unit")] if raw_bare[run[-1]] == "second" else [(run, "")]
+            variants = []
+            for span, second in spans:
+                readings = [span]
+                if repeats:  # as `unwritten` below: a repeat of the word before, or of a kept word after
+                    readings.append([i for i in span if not (
                         (i > 0 and raw_bare[i - 1] == raw_bare[i])
                         or (i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == raw_bare[i])
                     )])
-                    if once not in variants:
-                        variants.append(once)
+                for reading in readings:
+                    if (amount_words(reading), second) not in variants:
+                        variants.append((amount_words(reading), second))
             # "minus" said in this stretch and not written makes the first number negative; one kept
             # outside it ("minus [forty]" -> "minus 40") is written as said
             before = next((k for k in range(run[0] - 1, i1 - 1, -1) if raw_bare[k] not in CASUAL_DROPPABLE), None)

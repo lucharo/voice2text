@@ -180,6 +180,11 @@ KEEP = [
     # the fifth review of #258: a cent sign for dollars, "one second" read as twelve
     ("fifty three dollars", "53\u00a2.", []),
     ("wait one second", "Wait 12s.", []),
+    # the sixth review of #258: "second" as time after any amount, a cent sign beside a currency symbol
+    ("set a twenty second timeout", "Set a 20s timeout.", []),
+    ("set a twenty second timeout", "Set a 22s timeout.", []),
+    ("one dollar and fifty cents", "$1.50\u00a2.", []),
+    ("fifty three cents", "$0.53\u00a2.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),
