@@ -89,6 +89,8 @@ targets:
     dependencies:
       - package: V2TKeyboardCore
         product: V2TKeyboardCore
+      - package: V2TSpeech  # #243 probe only
+        product: V2TSpeech
     info:
       path: Keyboard/Info.plist
       properties:

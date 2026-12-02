@@ -203,6 +203,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in  // after MicProbe's 1.5 s
       if let self { WebMicProbe.runIfAsked(in: self.view) }
     }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 12) { SpeechProbe.runIfAsked() }  // after the web probe
   }
 
   /// iOS holds back touches within about 30 pt of the screen's left and right edges while its own edge gestures

@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     if env["V2T_MIC_PROBE"] == "1" {  // #243 probe
       Settings.shared.defaults.set(true, forKey: "micProbe")
       Settings.shared.defaults.set(true, forKey: "webMicProbe")
+      Settings.shared.defaults.set(true, forKey: "speechProbe")
       Settings.shared.defaults.removeObject(forKey: "micProbeResult")
     }
     if env["V2T_RESET_DICTIONARY"] == "1" { try? PersonalDictionary().save(PersonalDictionary.header) }
