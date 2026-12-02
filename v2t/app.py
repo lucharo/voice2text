@@ -2507,7 +2507,11 @@ class VoiceToText:
             sys.exit(1)
         config.clear_last_error()
         config.ensure_dirs()
+        started = time.perf_counter()
         self.hotkey = _resolve_hotkey(self.cfg.hotkey)
+        # the hotkey library loads the Quartz bindings: 0.15 s warm, 4.5 s on a start that
+        # compiled their bytecode, the one part of a start the log did not name yet (#244)
+        logger.info(f"import pynput {time.perf_counter() - started:.1f}s")
         self._start_shutdown_watcher()
         signal.signal(signal.SIGTERM, self._handle_signal)
         signal.signal(signal.SIGINT, self._handle_signal)
