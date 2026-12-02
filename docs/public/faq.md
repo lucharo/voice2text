@@ -84,7 +84,13 @@ The [release guide](maintainers/index.md#how-do-i-promote-a-testflight-build-to-
 
 ## Which step made a dictation slow?
 
-The log times transcription, cleanup and pasting separately. Transcription runs while you speak, so after you stop only the last piece is left. Cleanup also runs while you speak once 80 or more words have settled up to a sentence end, so on a long dictation only the rest is cleaned after you stop, and the log line then says how many words were cleaned while recording; a short dictation is still cleaned whole after you stop ([#183](https://github.com/lucharo/voice2text/pull/183)). For an unusually slow cleanup, include the **stall mark** warning and nearby thread stacks in [#168](https://github.com/lucharo/voice2text/issues/168), after removing personal text. That investigation is still open.
+The log times transcription, cleanup and pasting separately. Transcription runs while you speak, so after you stop only the last piece is left. Cleanup also runs while you speak once 80 or more words have settled up to a sentence end, so on a long dictation only the rest is cleaned after you stop, and the log line then says how many words were cleaned while recording; a short dictation is still cleaned whole after you stop ([#183](https://github.com/lucharo/voice2text/pull/183)). A cleanup past its **stall mark** writes every thread's stack to the log; include that warning and the stacks when reporting it, after removing personal text.
+
+The first cleanup after hours of idle used to be the slow one: macOS had moved the idle cleanup model's weights out of memory, and that cleanup read them back first ([#168](https://github.com/lucharo/voice2text/issues/168)). v2t now reads them back while you speak, from the moment a recording shows ([#245](https://github.com/lucharo/voice2text/pull/245)).
+
+## Why does a restart sometimes take 20 seconds?
+
+macOS empties Core ML's cache by itself, and when it has, loading the speech model prepares it for the Neural Engine again: 12 to 28 s, in about half of one Mac's restarts. The hotkey works within a second anyway: a helper process does that preparation, and a dictation made meanwhile is pasted once the model is ready, with the menu reading **Ready · speech model loading…** ([#244](https://github.com/lucharo/voice2text/issues/244)). The log says `Core ML prepared Encoder_v2 for the Neural Engine` when it happens; the rest of a restart takes about 1.6 s.
 
 ---
 <!-- doc-audit:last-reviewed -->
