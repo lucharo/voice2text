@@ -67,13 +67,12 @@ public func chunkText(_ text: String, maxWords: Int = chunkWords) -> [String] {
 /// "getUserProfile"); numbers, units, fillers and spoken symbols count on neither side.
 let disfluentFloor = 0.5
 
-/// Letters in the words of `text` that are not numbers, units, fillers or spoken symbols; digits, apostrophes
+/// Letters in the words of `text` that are not numbers, units, fillers, filler phrases or spoken symbols; digits, apostrophes
 /// and underscores do not count ("report2026.csv" has the letters of "report", "csv").
 func contentLetters(_ text: String) -> Int {
-  Py.split(text.py).reduce(0) { total, w in
-    let b = bare(w)
+  withoutFillers(Py.split(text.py).map { bare($0) }.filter { !$0.isEmpty }).reduce(0) { total, b in
     let skip =
-      b.isEmpty || numberWords.contains(b) || slangUnits.contains(b) || writtenUnits.contains(b)
+      numberWords.contains(b) || slangUnits.contains(b) || writtenUnits.contains(b)
       || casualDroppable.contains(b) || spokenSymbols.contains(b)
     return total + (skip ? 0 : b.filter { !Py.isDigit($0) && $0 != "'" && $0 != "_" }.count)
   }
@@ -473,9 +472,16 @@ public func keepSpokenWords(
   func symbolWritten(_ i1: Int, _ i2: Int, _ j: Int) -> Bool {
     guard rawBare[i1..<i2].allSatisfy({ symbolFor[$0] != nil }) else { return false }
     let written = rawBare[i1..<i2].map { symbolFor[$0]! }
+    // on top of the symbols the raw word beside it already had ("dash -version" -> "--version")
+    let afterRaw = i2 < rawTokens.count ? rawTokens[i2] : []
+    let beforeRaw = i1 > 0 ? stripTrailing(rawTokens[i1 - 1]) : []
+    let leading = Array(afterRaw.prefix { symbolChars.contains($0) })
+    let trailingRun = Array(beforeRaw.reversed().prefix { symbolChars.contains($0) }.reversed())
     let after = j < cleanTokens.count ? cleanTokens[j] : []
     let before = j > 0 ? stripTrailing(cleanTokens[j - 1]) : []
-    return after.starts(with: written) || (before.count >= written.count && Array(before.suffix(written.count)) == written)
+    let suffix = trailingRun + written
+    return after.starts(with: written + leading)
+      || (before.count >= suffix.count && Array(before.suffix(suffix.count)) == suffix)
   }
 
   /// Whether raw words i1..<i2 are slang units right after a number ("40 bucks"), each shown in `shownIn`,

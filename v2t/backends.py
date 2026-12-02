@@ -916,14 +916,12 @@ DISFLUENT_FLOOR = 0.5
 
 
 def _content_letters(text: str) -> int:
-    """Letters in the words of `text` that are not numbers, units, fillers or spoken symbols; digits,
-    apostrophes and underscores do not count ("report2026.csv" has the letters of "report", "csv")."""
+    """Letters in the words of `text` that are not numbers, units, fillers or filler phrases ("you
+    know") or spoken symbols; digits, apostrophes and underscores do not count ("report2026.csv" has
+    the letters of "report", "csv")."""
     skip = _NUMBER_WORDS | SLANG_UNITS | WRITTEN_UNITS | CASUAL_DROPPABLE | SPOKEN_SYMBOLS
-    return sum(
-        sum(not ch.isdigit() and ch not in "'_" for ch in b)
-        for w in _WORDS.findall(text)
-        if (b := _bare(w)) and b not in skip
-    )
+    words = _without_fillers([b for w in _WORDS.findall(text) if (b := _bare(w))])
+    return sum(sum(not ch.isdigit() and ch not in "'_" for ch in b) for b in words if b not in skip)
 
 
 def within_length_guard(raw: str, clean: str, mode: str, disfluencies: bool = False) -> bool:
@@ -1355,9 +1353,14 @@ def keep_spoken_words(
         if not all(w in SYMBOL_FOR for w in raw_bare[i1:i2]):
             return False
         written = "".join(SYMBOL_FOR[w] for w in raw_bare[i1:i2])
+        # on top of the symbols the raw word beside it already had ("dash -version" -> "--version")
+        after_raw = raw_tokens[i2] if i2 < len(raw_tokens) else ""
+        before_raw = _TRAILING.sub("", raw_tokens[i1 - 1]) if i1 > 0 else ""
+        leading = after_raw[: len(after_raw) - len(after_raw.lstrip("".join(_SYMBOL_CHARS)))]
+        trailing = before_raw[len(before_raw.rstrip("".join(_SYMBOL_CHARS))) :]
         after = clean_tokens[j] if j < len(clean_tokens) else ""
         before = _TRAILING.sub("", clean_tokens[j - 1]) if j > 0 else ""
-        return after.startswith(written) or before.endswith(written)
+        return after.startswith(written + leading) or before.endswith(trailing + written)
 
     def slang_unit(i1: int, i2: int, shown_in: list[str]) -> bool:
         """Whether raw words i1:i2 are slang units right after a number ("40 bucks"), each shown in

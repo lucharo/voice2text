@@ -5292,6 +5292,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("I don't like coffee", "I don't coffee.", "I don't like coffee."),
             ("I did it, I regret it.", "I regret it.", "I did it, I regret it."),
             ("The file is now here", "The file is nowhere.", "The file is now here."),
+            ("run git dash -version", "Run git -version.", "Run git dash -version."),
+            ("run git dash -version", "Run git --version.", "Run git --version."),
             # restarts that begin differently
             ("Can you could you grab the keys", "Could you grab the keys.", "Could you grab the keys."),
             ("I uh we pushed it", "We pushed it.", "We pushed it."),
@@ -5313,6 +5315,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(backends.within_length_guard("it was forty dollars", "It was $40.", "casual", disfluencies=True))
         self.assertTrue(backends.within_length_guard("um um um hello", "Hello.", "casual", disfluencies=True))
         self.assertTrue(backends.within_length_guard("open report 2026 dot csv", "Open report2026.csv.", "casual", disfluencies=True))
+        self.assertTrue(backends.within_length_guard("It's like, you know, cold.", "It's cold.", "casual", disfluencies=True))
 
     def test_parakeet_picks_the_loader_by_the_repos_file_layout(self):
         def cached(files):

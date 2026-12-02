@@ -5079,6 +5079,42 @@
    }
   },
   {
+   "raw": "run git dash -version",
+   "clean": "Run git -version.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Run git dash -version.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "run git dash -version",
+   "clean": "Run git --version.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Run git --version.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "It's like, you know, cold.",
+   "clean": "It's cold.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It's cold.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it bucks forty i no like grand like i sorry",
    "clean": "it.forty i no like? grand like i sorry",
    "vocabulary": [],
@@ -6480,6 +6516,20 @@
   {
    "raw": "open report 2026 dot csv",
    "clean": "Open report2026.csv.",
+   "mode": "casual",
+   "disfluencies": true,
+   "ok": true
+  },
+  {
+   "raw": "It's like, you know, cold.",
+   "clean": "It's cold.",
+   "mode": "casual",
+   "disfluencies": false,
+   "ok": false
+  },
+  {
+   "raw": "It's like, you know, cold.",
+   "clean": "It's cold.",
    "mode": "casual",
    "disfluencies": true,
    "ok": true

@@ -212,6 +212,10 @@ DISFLUENT = [
     ("We shipped seven. Sorry, eight packages are delayed.", "Eight packages are delayed."),
     ("The file is now here", "The file is nowhere."),
     ("push it to git hub now", "Push it to GitHub now."),
+    # the sixth review: a symbol already in the raw word, filler phrases against the length floor
+    ("run git dash -version", "Run git -version."),
+    ("run git dash -version", "Run git --version."),
+    ("It's like, you know, cold.", "It's cold."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 
@@ -307,6 +311,7 @@ GUARD_DISFLUENT = [
     ("um um um hello", "Hello.", "casual"),
     ("it was forty bucks", "It was $40.", "casual"),
     ("open report 2026 dot csv", "Open report2026.csv.", "casual"),
+    ("It's like, you know, cold.", "It's cold.", "casual"),
 ]
 
 GUARD = [
