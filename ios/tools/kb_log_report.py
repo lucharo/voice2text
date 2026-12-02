@@ -23,7 +23,9 @@ Reports:
 - edit time (`kt` lines): the keyboard's own handling of each key, split into the engine and the document, the
   bar's words and the bold slot, by kind (key, delete, pick, swipe-apply, emoji);
 - frame time (`frame` lines): from a finger's lift to the first frame showing what it typed, an estimate read
-  from a display link (the host app draws the typed text itself, maybe a frame later);
+  from a display link (the host app draws the typed text itself, maybe a frame later); from the start of the
+  keyboard's handling to that frame; and the display link's frame period, which says whether the keyboard's
+  frames ran at 120 Hz or 60 Hz (#237);
 - dictation start: from the mic key to the keyboard showing the recording panel (`dictation-state` listening);
 - exercises (the app's Debugging › Typing exercise, `exercise` lines): for the keyboard's events while each
   sentence was on screen, the words that ended up different from the sentence, whether autocorrect made the
@@ -145,6 +147,8 @@ class Report:
     edit_ms: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(list)))
     frame_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromLift by kind
     frame_late: Counter = field(default_factory=Counter)  # frame lines 1 s or more after their lift, by kind
+    frame_edit_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromEdit by kind
+    frame_period_ms: list = field(default_factory=list)  # frame lines' period: the display link's frame length
     mic_to_panel_ms: list = field(default_factory=list)
     decode_ms: list = field(default_factory=list)  # swipe lines' decodeMs: the decoder's own time per swipe
     exercises: ExerciseReport | None = None
@@ -515,6 +519,10 @@ def analyse(events: list[dict]) -> Report:
                     r.frame_ms[ev.get("kind", "key")].append(ev["fromLift"])
                 else:
                     r.frame_late[ev.get("kind", "key")] += 1
+            if isinstance(ev.get("fromEdit"), (int, float)) and 0 <= ev["fromEdit"] < 1000:
+                r.frame_edit_ms[ev.get("kind", "key")].append(ev["fromEdit"])
+            if isinstance(ev.get("period"), (int, float)) and ev["period"] > 0:
+                r.frame_period_ms.append(ev["period"])
         elif e == "act" and ev.get("a") == "mic":
             mic_at = t
         elif e == "dictation-state":
@@ -725,6 +733,12 @@ def text_report(r: Report) -> str:
         out += ["", "Lift to frame (estimate, ms)"] + [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.frame_ms.items())]
     if r.frame_late:
         out += ["  1 s or more after the lift: " + ", ".join(f"{k} {n}" for k, n in sorted(r.frame_late.items()))]
+    if r.frame_edit_ms:
+        out += ["", "Edit to frame (start of the keyboard's handling to the frame showing it, ms)"]
+        out += [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.frame_edit_ms.items())]
+    if r.frame_period_ms:
+        period = statistics.median(r.frame_period_ms)
+        out += [f"  frame period: median {period:.1f} ms ({1000 / period:.0f} Hz; {len(r.frame_period_ms)} frames)"]
     if r.decode_ms:
         out += ["", f"Swipe decode (the decoder's own time, ms; {len(r.decode_ms)}): {spread(r.decode_ms)}"]
     if r.mic_to_panel_ms:
@@ -795,6 +809,8 @@ def json_report(r: Report) -> dict:
         "edit_ms": {kind: {part: spread_json(v) for part, v in parts.items()} for kind, parts in r.edit_ms.items()},
         "frame_ms": {kind: spread_json(v) for kind, v in r.frame_ms.items()},
         "frame_late": dict(r.frame_late),
+        "frame_edit_ms": {kind: spread_json(v) for kind, v in r.frame_edit_ms.items()},
+        "frame_period_ms": spread_json(r.frame_period_ms),
         "mic_to_panel_ms": spread_json(r.mic_to_panel_ms),
         "decode_ms": spread_json(r.decode_ms),
         "exercises": exercise_json(r.exercises) if r.exercises else None,
