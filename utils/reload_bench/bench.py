@@ -106,13 +106,16 @@ FLUID = Path("Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3
 def fresh_coreml_copy(scratch: Path) -> None:
     """Replace the scratch home's Core ML folder with a new clone of it, newly dated, so
     Core ML finds nothing prepared for it."""
-    target = scratch / "home" / FLUID
-    source = target.resolve() if target.is_symlink() else scratch / "coreml-source"
-    if target.is_symlink():  # the first time: keep the real folder's path
-        (scratch / "coreml-source").unlink(missing_ok=True)
-        (scratch / "coreml-source").symlink_to(source)
-        target.unlink()
-    elif target.exists():
+    target, source = scratch / "home" / FLUID, scratch / "coreml-source"
+    if not source.exists():  # the first time: keep the models, never delete them
+        if target.is_symlink():
+            source.symlink_to(target.resolve())
+            target.unlink()
+        elif target.is_dir():
+            target.rename(source)
+        else:
+            raise SystemExit(f"--cold needs Parakeet v3's Core ML folder at {target}")
+    elif target.exists():  # a clone from the round before
         subprocess.run(["rm", "-rf", str(target)], check=True)
     subprocess.run(["cp", "-cR", str(source.resolve()) + "/", str(target)], check=True)
     for model in target.glob("*.mlmodelc"):

@@ -1469,7 +1469,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // the window's model rows and download progress treat a speech model still loading
         // behind a live hotkey (#244) as loading, as before the hotkey went live first
-        assign(\.phase, phase == "idle" && status["stt_loading"] as? Bool == true ? "loading-stt" : phase)
+        let windowPhase = phase == "idle" && status["stt_loading"] as? Bool == true ? "loading-stt" : phase
+        assign(\.phase, windowPhase)
         assign(\.engineInstalled, pythonExecutable != nil)
         assign(\.microphone, microphoneGranted)
         assign(\.accessibility, AXIsProcessTrusted())
@@ -1482,7 +1483,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.cleanup, (models["cleanup"] as? [[String: Any]] ?? []).map(ModelRow.init))
         assign(\.cleanupCustom, models["cleanup_custom"] as? String ?? "")
         var bytes: Int64?
-        if shown, ["starting", "permissions", "loading-stt"].contains(phase),
+        if shown, ["starting", "permissions", "loading-stt"].contains(windowPhase),
            let folder = state.speech.first(where: \.current)?.downloadDir {
             bytes = Self.folderSize(URL(fileURLWithPath: folder))
         }
