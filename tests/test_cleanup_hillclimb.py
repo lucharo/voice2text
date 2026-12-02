@@ -13,11 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "utils/asr_grid"))
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "utils/asr_grid"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cleanup_hillclimb as hc
 import cleanup_optimize as co
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class FakeLlamaServer:
