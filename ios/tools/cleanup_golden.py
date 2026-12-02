@@ -144,6 +144,22 @@ KEEP = [
     ("one two three four", "1,234.", []),
     ("three hundred", "3OO.", []),
     ("three thousand", "3,0000.", []),
+    # the first review of #258: a sign dropped, cents kept beside the major unit, a decimal before a scale in
+    # whole digits, a whole amount and its cents, trillions, "a" alone
+    ("minus forty degrees", "40 degrees.", []),
+    ("minus forty degrees", "minus 40 degrees.", []),
+    ("minus a hundred", "100.", []),
+    ("minus a hundred", "-100.", []),
+    ("fifty three cents", "0.53 cents.", []),
+    ("one point five million", "$1,500,000.", []),
+    ("one dollar and fifty cents", "$1.50.", []),
+    ("one dollar fifty", "$1.50.", []),
+    ("one dollar and fifty cents", "$1.60.", []),
+    ("two dollars and five cents", "$2.05.", []),
+    ("two dollars and five cents", "$2.5.", []),
+    ("one trillion", "1,000,000,000,000.", []),
+    ("ninety nine hundred ninety nine trillion", "9,999,000,000,000,000.", []),
+    ("buy a ticket", "Buy 1 ticket.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),
@@ -385,6 +401,8 @@ DISFLUENT = [
     ("The quote came in at 15 grand. Sorry, 12 grand, under budget.", "The quote came in at $15,000. Sorry, $12,000, under budget."),
     ("Could you could you um review my PR?", "Could you review my PR?"),
     ("at um staging dot fernhill.io slash admin", "At staging.fernhill.io/admin."),
+    # #258: an amount in trillions before a slang unit
+    ("two trillion bucks", "$2,000,000,000,000."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 

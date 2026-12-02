@@ -2843,6 +2843,342 @@
    }
   },
   {
+   "raw": "minus forty degrees",
+   "clean": "40 degrees.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "minus forty degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus forty degrees",
+   "clean": "40 degrees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "minus forty degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus forty degrees",
+   "clean": "minus 40 degrees.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "minus 40 degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus forty degrees",
+   "clean": "minus 40 degrees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "minus 40 degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus a hundred",
+   "clean": "100.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "minus a hundred.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus a hundred",
+   "clean": "100.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "minus a hundred.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus a hundred",
+   "clean": "-100.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "-100.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus a hundred",
+   "clean": "-100.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "-100.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "0.53 cents.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "0.53 cents.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one point five million",
+   "clean": "$1,500,000.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$1,500,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one point five million",
+   "clean": "$1,500,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$1,500,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$1.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$1.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar fifty",
+   "clean": "$1.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$1.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar fifty",
+   "clean": "$1.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$1.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1.60.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "$1.60.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two dollars and five cents",
+   "clean": "$2.05.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$2.05.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two dollars and five cents",
+   "clean": "$2.05.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$2.05.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two dollars and five cents",
+   "clean": "$2.5.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "two dollars and five cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two dollars and five cents",
+   "clean": "$2.5.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "two dollars and five cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one trillion",
+   "clean": "1,000,000,000,000.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "1,000,000,000,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one trillion",
+   "clean": "1,000,000,000,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "1,000,000,000,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ninety nine hundred ninety nine trillion",
+   "clean": "9,999,000,000,000,000.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "9,999,000,000,000,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ninety nine hundred ninety nine trillion",
+   "clean": "9,999,000,000,000,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "9,999,000,000,000,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "buy a ticket",
+   "clean": "Buy 1 ticket.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Buy a ticket.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "buy a ticket",
+   "clean": "Buy 1 ticket.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Buy a ticket.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],
@@ -9404,6 +9740,18 @@
    "vocabulary": [],
    "disfluencies": true,
    "text": "At staging.fernhill.io/admin.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two trillion bucks",
+   "clean": "$2,000,000,000,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$2,000,000,000,000.",
    "counts": {
     "restored": 0,
     "reverted": 0,
