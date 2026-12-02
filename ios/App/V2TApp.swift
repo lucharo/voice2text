@@ -38,10 +38,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     let env = ProcessInfo.processInfo.environment
     // the keyboard UI tests start with an empty dictionary: a word an earlier test kept ("Teh") would stop
     // the next one's autocorrect (#147)
-    if env["V2T_MIC_PROBE"] == "1" {  // #243 probe
-      Settings.shared.defaults.set(true, forKey: "micProbe")
-      Settings.shared.defaults.set(true, forKey: "webMicProbe")
-      Settings.shared.defaults.set(true, forKey: "speechProbe")
+    if env["V2T_LOAD_PROBE"] == "1" {  // #243 probe
+      Settings.shared.defaults.set(4, forKey: "loadProbeOpens")
+      Settings.shared.defaults.set(0, forKey: "loadProbeOpen")
+      Settings.shared.defaults.set([2, 3], forKey: "loadProbeExitAfter")
       Settings.shared.defaults.removeObject(forKey: "micProbeResult")
     }
     if env["V2T_RESET_DICTIONARY"] == "1" { try? PersonalDictionary().save(PersonalDictionary.header) }

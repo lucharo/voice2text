@@ -199,11 +199,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     releaseEdgeTouches()
-    MicProbe.runIfAsked(fullAccess: hasFullAccess)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in  // after MicProbe's 1.5 s
-      if let self { WebMicProbe.runIfAsked(in: self.view) }
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 12) { SpeechProbe.runIfAsked() }  // after the web probe
+    SpeechProbe.runIfAsked()  // #243 probe
   }
 
   /// iOS holds back touches within about 30 pt of the screen's left and right edges while its own edge gestures
@@ -226,6 +222,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     super.viewDidDisappear(animated)
     dictation.detach()
     panel.stopTimer()
+    SpeechProbe.closed()  // #243 probe
     frameProbe.stop()
     dlog("disappear")
     debugLog?.flush(wait: true)  // iOS may end a closed keyboard before a queued write runs
