@@ -187,9 +187,8 @@ let likeFillerBefore = words("really so totally literally just very super way ba
 let likeApproximators = words("almost about around roughly nearly approximately")
 /// ... only where "like" cannot be the verb (backends.LIKE_AMOUNT_AFTER).
 let likeAmountAfter = words(
-  "is are was were be been being am it's that's there's here's what's who's he's she's we're you're they're "
-    + "i'm have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends got "
-    + "get gets wait waits lasts last weighs weigh at for in of from by over under around after before until "
+  "been being have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends "
+    + "got get gets wait waits lasts last weighs weigh at for in of from by over under around after before until "
     + "within than")
 
 /// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
@@ -721,7 +720,7 @@ struct DisfluencyPlan {
 
   /// Whether "like" at `at` cannot be the verb, as the word before it shows (backends.DisfluencyPlan._not_a_verb).
   private func notAVerb(_ at: Int) -> Bool {
-    if at == 0 || ends[at - 1] { return true }
+    if at == 0 || ends[at - 1] { return false }
     let word = bareTokens[at - 1]
     return likeAmountAfter.contains(word)
       || (word.count > 4 && word.suffix(3) == ArraySlice("ing".py))

@@ -10687,9 +10687,9 @@
    "clean": "There were a hundred people.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "There were a hundred people.",
+   "text": "There were like a hundred people.",
    "counts": {
-    "restored": 0,
+    "restored": 1,
     "reverted": 0,
     "removed": 0
    }
@@ -10783,9 +10783,33 @@
    "clean": "15 people came.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "15 people came.",
+   "text": "Like 15 people came.",
    "counts": {
-    "restored": 0,
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Like two of my posts",
+   "clean": "Two of my posts.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Like Two of my posts.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "They are like two peas in a pod",
+   "clean": "They are two peas in a pod.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "They are like two peas in a pod.",
+   "counts": {
+    "restored": 1,
     "reverted": 0,
     "removed": 0
    }

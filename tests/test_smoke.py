@@ -5299,7 +5299,8 @@ class V2TSmokeTests(unittest.TestCase):
         cases = [
             ("I was running like 15 miles a day", "I was running 15 miles a day.", "I was running 15 miles a day."),
             ("it's been like almost 10 years", "It's been almost 10 years.", "It's been almost 10 years."),
-            ("there were like a hundred people", "There were a hundred people.", "There were a hundred people."),
+            ("it took like a hundred tries", "It took a hundred tries.", "It took a hundred tries."),
+            ("there were like a hundred people", "There were a hundred people.", "There were like a hundred people."),
             # "like" kept: a comparison, a verb, or an approximator with no amount after it
             ("what people like about it", "What people about it.", "What people like about it."),
             ("I'd like two coffees", "I'd two coffees.", "I'd like two coffees."),
@@ -5307,6 +5308,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("I would also like two coffees", "I would also two coffees.", "I would also like two coffees."),
             ("Does it like two scoops?", "Does it two scoops?", "Does it like two scoops?"),
             ("They behaved like two children", "They behaved two children.", "They behaved like two children."),
+            ("Like two of my posts", "Two of my posts.", "Like Two of my posts."),
+            ("They are like two peas in a pod", "They are two peas in a pod.", "They are like two peas in a pod."),
             ("it was like a dream", "It was a dream.", "It was like a dream."),
             ("it tastes like 7up", "It tastes 7up.", "It tastes like 7up."),
         ]

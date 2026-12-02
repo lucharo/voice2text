@@ -1139,16 +1139,16 @@ _SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000, "trillio
 # approximators that may stand between "like" and the amount
 LIKE_AMOUNT_WORDS = (frozenset(_ONES) - {"oh"}) | frozenset(_TENS) | frozenset(_SCALES) | {"hundred", "dozen"}
 LIKE_APPROXIMATORS = frozenset("almost about around roughly nearly approximately".split())
-# ... but only where "like" cannot be the verb: at a sentence start, or after a form of "be" or "have", a verb
+# ... but only where "like" cannot be the verb nor start a comparison: after "been", a form of "have", a verb
 # that takes an amount, a preposition, or a word ending in -ing ("running like 15 miles", "it's been like
-# almost 10 years"), never after a subject or an adverb ("the kids like five minutes of TV", "I would also
+# almost 10 years"); never at a sentence start ("Like two of my posts"), after "is" or "are" ("they are like
+# two peas in a pod"), after a subject or an adverb ("the kids like five minutes of TV", "I would also
 # like two coffees", "does it like two scoops") nor after a past verb, where it compares more often ("they
 # behaved like two children")
 LIKE_AMOUNT_AFTER = frozenset(
-    "is are was were be been being am it's that's there's here's what's who's he's she's we're you're they're "
-    "i'm have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends got "
-    "get gets wait waits lasts last weighs weigh at for in of from by over under around after before until "
-    "within than".split()
+    "been being have has had i've we've you've they've took take takes cost costs paid pay pays spent spend "
+    "spends got get gets wait waits lasts last weighs weigh at for in of from by over under around after before "
+    "until within than".split()
 )
 _LIKE_NUMBER = re.compile(r"[-$\u00a3\u20ac~]?[0-9][0-9,.:]*[%kKmM]?")
 
@@ -1589,7 +1589,7 @@ class DisfluencyPlan:
     def _not_a_verb(self, at: int) -> bool:
         """Whether "like" at `at` cannot be the verb, as the word before it shows (LIKE_AMOUNT_AFTER)."""
         if at == 0 or self.ends[at - 1]:
-            return True
+            return False
         word = self.bare[at - 1]
         return word in LIKE_AMOUNT_AFTER or (len(word) > 4 and word.endswith("ing"))
 
