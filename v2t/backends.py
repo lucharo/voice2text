@@ -1019,6 +1019,9 @@ BROKEN_OFF = frozenset(
 # Filler phrases that are fillers only at a pause, with punctuation before or after them ("I mean,
 # it works"), not as a verb ("I mean business")
 PAUSED_FILLERS = frozenset({("i", "mean")})
+# ... and ones that open a sentence as a verb unless a pause follows ("You know my address", but
+# "You know, it works")
+OPENING_VERBS = frozenset({("you", "know")})
 RETRACTED_WORDS = 15  # the most words a correction cue may take back with it
 SYMBOL_FOR = {"at": "@", "dot": ".", "slash": "/", "dash": "-", "hyphen": "-", "underscore": "_",
               "colon": ":", "backslash": "\\"}
@@ -1092,6 +1095,8 @@ def disfluent_stretch(bare: list[str], i1: int, i2: int, marks: list[bool], ends
             if at > 0 and bare[at - 1] in FILLER_KEPT_AFTER.get(p, ()):
                 return False
             if p in PAUSED_FILLERS and not ((at > 0 and marks[at - 1]) or marks[at + len(p) - 1]):
+                return False
+            if p in OPENING_VERBS and (at == 0 or ends[at - 1]) and not marks[at + len(p) - 1]:
                 return False
             at += len(p)
         return True
@@ -1201,9 +1206,14 @@ def keep_spoken_words(
         return any(ch.isdigit() for ch in token) or "#" in token
 
     def license(token: str) -> bool:
-        """A word the cleanup may write: a number in digits or a dictionary word (or, with
-        `disfluencies`, a unit written after a number, "512 MB")."""
-        return number(token) or _bare(token) in allowed or (disfluencies and _bare(token) in WRITTEN_UNITS)
+        """A word the cleanup may write: a number in digits or a dictionary word."""
+        return number(token) or _bare(token) in allowed
+
+    def unit_for(token: str, spoken: list[str]) -> bool:
+        """With `disfluencies`, whether `token` is a written unit standing for a slang unit said
+        in `spoken` ("two gigs" -> "2 GB"; never "twenty percent" -> "20 MB")."""
+        b = _bare(token)
+        return disfluencies and b in WRITTEN_UNITS and any(b in UNIT_SHOWN.get(w, ()) for w in spoken)
 
     def licensed(tokens: list[str], i1: int, i2: int) -> bool:
         """Each written word licensed or said in this stretch, at least one licensed,
@@ -1250,7 +1260,7 @@ def keep_spoken_words(
             return pending is None
 
         return (
-            all(license(t) or _bare(t) in set(spoken) for t in tokens)
+            all(license(t) or _bare(t) in set(spoken) or unit_for(t, spoken) for t in tokens)
             and any(license(t) for t in tokens)
             and pairs_up()
         )
@@ -1277,10 +1287,15 @@ def keep_spoken_words(
         return any(mark.replace(",", "") in text for mark in UNIT_SHOWN[unit])
 
     def symbol_written(i1: int, i2: int, j: int) -> bool:
-        """Whether raw words i1:i2 are spoken symbols, each written as its symbol in the cleaned
-        words beside them ("set dash e" -> "set -e", "a dot b" aligned as "a" and "b" -> "a.b")."""
-        near = [c for t in clean_tokens[max(0, j - 1) : j + 1] for c in _symbols(t)]
-        return all(w in SYMBOL_FOR and SYMBOL_FOR[w] in near for w in raw_bare[i1:i2])
+        """Whether raw words i1:i2 are spoken symbols written as their symbols at that place: at
+        the start of the cleaned word after them or the end of the one before ("set dash e" ->
+        "set -e"; in "set -e o" the second "dash" is not written)."""
+        if not all(w in SYMBOL_FOR for w in raw_bare[i1:i2]):
+            return False
+        written = "".join(SYMBOL_FOR[w] for w in raw_bare[i1:i2])
+        after = clean_tokens[j] if j < len(clean_tokens) else ""
+        before = _TRAILING.sub("", clean_tokens[j - 1]) if j > 0 else ""
+        return after.startswith(written) or before.endswith(written)
 
     def slang_unit(i1: int, i2: int, shown_in: list[str]) -> bool:
         """Whether raw words i1:i2 are slang units right after a number ("40 bucks"), each shown in
@@ -1328,12 +1343,17 @@ def keep_spoken_words(
             # "says" comes back, "25" stays), then keep or revert what is left
             head, tail = [], []
             pending = ""  # punctuation of a peeled word, for the end of what comes back
-            while i1 < i2 and j1 < j2 and not number(raw_tokens[i1]) and not license(clean_tokens[j1]):
+            stretch = raw_bare[i1:i2]
+            while i1 < i2 and j1 < j2 and not number(raw_tokens[i1]) and not (
+                license(clean_tokens[j1]) or unit_for(clean_tokens[j1], stretch)
+            ):
                 mark = _TRAILING.search(clean_tokens[j1])
                 head.append(cased(raw_tokens[i1], clean_tokens[j1]))
                 pending = mark.group() if mark and not _TRAILING.search(raw_tokens[i1]) else ""
                 i1, j1 = i1 + 1, j1 + 1
-            while i1 < i2 and j1 < j2 and not number(raw_tokens[i2 - 1]) and not license(clean_tokens[j2 - 1]):
+            while i1 < i2 and j1 < j2 and not number(raw_tokens[i2 - 1]) and not (
+                license(clean_tokens[j2 - 1]) or unit_for(clean_tokens[j2 - 1], stretch)
+            ):
                 mark = _TRAILING.search(clean_tokens[j2 - 1])
                 tail.insert(0, raw_tokens[i2 - 1] + (mark.group() if mark and not _TRAILING.search(raw_tokens[i2 - 1]) else ""))
                 i2, j2 = i2 - 1, j2 - 1

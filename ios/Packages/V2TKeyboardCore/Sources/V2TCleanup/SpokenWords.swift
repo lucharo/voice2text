@@ -142,6 +142,8 @@ let brokenOff = words(
     + "could can should gonna wanna i we you they he she it my your our their this so just")
 /// Filler phrases that are fillers only at a pause, with punctuation before or after them.
 let pausedFillers: Set<[PyStr]> = [["i".py, "mean".py]]
+/// ... and ones that open a sentence as a verb unless a pause follows ("You know my address").
+let openingVerbs: Set<[PyStr]> = [["you".py, "know".py]]
 let retractedWords = 15
 let symbolFor: [PyStr: Unicode.Scalar] = [
   "at".py: "@", "dot".py: ".", "slash".py: "/", "dash".py: "-", "hyphen".py: "-", "underscore".py: "_",
@@ -209,6 +211,7 @@ func disfluentStretch(_ w: [PyStr], _ i1: Int, _ i2: Int, _ marks: [Bool], _ end
     for p in phrases {
       if at > 0, let kept = fillerKeptAfter[p], kept.contains(w[at - 1]) { return false }
       if pausedFillers.contains(p) && !((at > 0 && marks[at - 1]) || marks[at + p.count - 1]) { return false }
+      if openingVerbs.contains(p) && (at == 0 || ends[at - 1]) && !marks[at + p.count - 1] { return false }
       at += p.count
     }
     return true
@@ -239,7 +242,7 @@ func symbols(_ token: PyStr) -> [Unicode.Scalar] {
   stripTrailing(token).filter { symbolChars.contains($0) }
 }
 
-private func stripTrailing(_ token: PyStr) -> PyStr {
+func stripTrailing(_ token: PyStr) -> PyStr {
   Py.trailingRun(token, of: trailingMarks).map { Array(token[..<$0.start]) } ?? token
 }
 
@@ -359,10 +362,13 @@ public func keepSpokenWords(
 
   func number(_ token: PyStr) -> Bool { token.contains { Py.isDigit($0) } || token.contains("#") }
 
-  /// A word the cleanup may write: a number in digits or a dictionary word (or, with `disfluencies`, a unit
-  /// written after a number, "512 MB").
-  func license(_ token: PyStr) -> Bool {
-    number(token) || allowed.contains(bare(token)) || (disfluencies && writtenUnits.contains(bare(token)))
+  /// A word the cleanup may write: a number in digits or a dictionary word.
+  func license(_ token: PyStr) -> Bool { number(token) || allowed.contains(bare(token)) }
+
+  /// With `disfluencies`, whether `token` is a written unit standing for a slang unit said in `spoken`.
+  func unitFor(_ token: PyStr, _ spoken: ArraySlice<PyStr>) -> Bool {
+    let b = bare(token)
+    return disfluencies && writtenUnits.contains(b) && spoken.contains { unitShown[$0]?.contains(b) == true }
   }
 
   func trailing(_ token: PyStr) -> PyStr? { Py.trailingRun(token, of: trailingMarks)?.run }
@@ -402,7 +408,7 @@ public func keepSpokenWords(
       return pending == nil
     }
 
-    return tokens.allSatisfy { license($0) || spoken.contains(bare($0)) }
+    return tokens.allSatisfy { license($0) || spoken.contains(bare($0)) || unitFor($0, rawBare[i1..<i2]) }
       && tokens.contains(where: license)
       && pairsUp()
   }
@@ -424,8 +430,11 @@ public func keepSpokenWords(
 
   /// Whether raw words i1..<i2 are spoken symbols, each written as its symbol in the cleaned words beside them.
   func symbolWritten(_ i1: Int, _ i2: Int, _ j: Int) -> Bool {
-    let near = cleanTokens[max(0, j - 1)..<min(j + 1, cleanTokens.count)].flatMap(symbols)
-    return rawBare[i1..<i2].allSatisfy { w in symbolFor[w].map(near.contains) == true }
+    guard rawBare[i1..<i2].allSatisfy({ symbolFor[$0] != nil }) else { return false }
+    let written = rawBare[i1..<i2].map { symbolFor[$0]! }
+    let after = j < cleanTokens.count ? cleanTokens[j] : []
+    let before = j > 0 ? stripTrailing(cleanTokens[j - 1]) : []
+    return after.starts(with: written) || (before.count >= written.count && Array(before.suffix(written.count)) == written)
   }
 
   /// Whether raw words i1..<i2 are slang units right after a number ("40 bucks"), each shown in `shownIn`,
@@ -474,13 +483,16 @@ public func keepSpokenWords(
       // stays), then keep or revert what is left
       var head: [PyStr] = [], tail: [PyStr] = []
       var pending: PyStr = []  // punctuation of a peeled word, for the end of what comes back
-      while i1 < i2 && j1 < j2 && !number(rawTokens[i1]) && !license(cleanTokens[j1]) {
+      let stretch = rawBare[i1..<i2]
+      while i1 < i2 && j1 < j2 && !number(rawTokens[i1]) && !(license(cleanTokens[j1]) || unitFor(cleanTokens[j1], stretch)) {
         let mark = trailing(cleanTokens[j1])
         head.append(cased(rawTokens[i1], like: cleanTokens[j1]))
         pending = mark != nil && trailing(rawTokens[i1]) == nil ? mark! : []
         (i1, j1) = (i1 + 1, j1 + 1)
       }
-      while i1 < i2 && j1 < j2 && !number(rawTokens[i2 - 1]) && !license(cleanTokens[j2 - 1]) {
+      while i1 < i2 && j1 < j2 && !number(rawTokens[i2 - 1])
+        && !(license(cleanTokens[j2 - 1]) || unitFor(cleanTokens[j2 - 1], stretch))
+      {
         let mark = trailing(cleanTokens[j2 - 1])
         let word = rawTokens[i2 - 1]
         tail.insert(word + (mark != nil && trailing(word) == nil ? mark! : []), at: 0)

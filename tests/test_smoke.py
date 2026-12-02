@@ -5281,6 +5281,10 @@ class V2TSmokeTests(unittest.TestCase):
             ("I hope I can help", "I can help.", "I hope I can help."),
             ("we were there", "We're there.", "We were there."),
             ("I mean business today", "Business today.", "I mean Business today."),
+            ("use set dash e dash o", "Use set -e o.", "Use set -e dash o."),
+            ("allocate twenty percent", "Allocate 20 MB.", "Allocate 20 percent."),
+            ("You know my address", "My address.", "You know My address."),
+            ("under two gigs", "Under 2 GB.", "Under 2 GB."),
             # restarts that begin differently
             ("Can you could you grab the keys", "Could you grab the keys.", "Could you grab the keys."),
             ("I uh we pushed it", "We pushed it.", "We pushed it."),

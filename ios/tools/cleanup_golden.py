@@ -189,6 +189,13 @@ DISFLUENT = [
     ("open report 2026 dot csv", "Open report2026.csv."),
     ("in billing.t's the thing", "In billing.ts the thing"),
     ("Café au lait at Zoë’s dot com", "Café au lait at zoës.com."),
+    # the third review: a symbol borrowed from the wrong place, a unit put in for a percentage, a
+    # sentence opening with "you know" as a verb
+    ("use set dash e dash o pipefail", "Use set -e o pipefail."),
+    ("we should allocate twenty percent of the budget", "We should allocate 20 MB of the budget."),
+    ("Compress it under two gigs", "Compress it under 2 GB."),
+    ("You know my address", "My address."),
+    ("You know, it works", "It works."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 

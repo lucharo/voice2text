@@ -4863,6 +4863,66 @@
    }
   },
   {
+   "raw": "use set dash e dash o pipefail",
+   "clean": "Use set -e o pipefail.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Use set -e dash o pipefail.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we should allocate twenty percent of the budget",
+   "clean": "We should allocate 20 MB of the budget.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We should allocate 20 percent of the budget.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Compress it under two gigs",
+   "clean": "Compress it under 2 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Compress it under 2 GB.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "You know my address",
+   "clean": "My address.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "You know My address.",
+   "counts": {
+    "restored": 2,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "You know, it works",
+   "clean": "It works.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It works.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it bucks forty i no like grand like i sorry",
    "clean": "it.forty i no like? grand like i sorry",
    "vocabulary": [],

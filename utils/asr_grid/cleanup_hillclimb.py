@@ -565,7 +565,7 @@ def cmd_apple_import(a) -> None:
                         out, _ = backends.keep_spoken_words(chunk, out, (), v.disfluencies)
                     parts.append(out)
                 f.write(json.dumps({"id": it["id"], "clean": " ".join(parts), "model": " ".join(model_parts),
-                                    "seconds": round(secs, 3), "stats": stats}) + "\n")
+                                    "model_parts": model_parts, "seconds": round(secs, 3), "stats": stats}) + "\n")
         print(f"wrote {path}")
 
 
