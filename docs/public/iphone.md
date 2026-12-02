@@ -82,8 +82,8 @@ leaves the device. The keyboard needs Full Access for this. It uses its own copy
 closed the keyboard for a while, that load takes about 20 to 30 seconds (on an iPhone 16 Pro). The
 mic key records at once meanwhile, and the text comes once the model is ready.
 
-On other devices, or when the keyboard can't record (Lockdown Mode, the speech model not
-downloaded yet), the v2t app opens instead. It is already listening: go back to your app (tap ◀ at
+On other devices, or when the keyboard can't record (Lockdown Mode, or the microphone refused), the
+v2t app opens instead. It is already listening: go back to your app (tap ◀ at
 the top left, or swipe right along the bottom edge) and keep talking. iOS gives v2t no way to send
 you back. From then on the [microphone session](#the-microphone-session) stays on, and the mic key
 records without leaving your app.
@@ -111,8 +111,8 @@ While you talk on iPhone, the keyboard shrinks to a strip with a timer, waveform
 "Transcribing…", then "Cleaning up…" if cleanup is on, then
 types the text and brings the keys back. A dictation over about
 15 seconds is transcribed in pieces while you talk, so only the last piece is left after Done.
-**Cancel** stops without typing anything, though v2t still saves the dictation in History. Cancel
-stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
+**Cancel** stops without typing anything. When the keyboard records by itself, v2t keeps nothing of
+it; when the app records, v2t still saves the dictation in History. Cancel stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
 nothing of the dictation.
 
 <figure markdown>
@@ -220,8 +220,10 @@ iOS limits every third-party keyboard, v2t's included:
 - Apple's keyboard takes over in password and phone-number fields, and in apps that refuse other
   keyboards.
 - Key previews on the top row draw over the suggestion bar, not above the keyboard.
-- A keyboard cannot use the microphone or open its own app on request, so the first dictation of a
-  session goes through the v2t app.
+- iOS gives a keyboard no microphone of its own and no way to open its app. v2t's keyboard records
+  through a hidden web page instead, on devices that can run Apple Intelligence; elsewhere the
+  first dictation of a session goes through the v2t app. This rests on WebKit behaviour Apple does
+  not promise, and a later iOS may change it.
 - A keyboard never sees taps outside itself, so it cannot hide when you tap away; the app you type
   in decides that. Use the chevron.
 - The globe and microphone below the keys on Face ID iPhones belong to iOS. v2t asks iOS to
@@ -247,7 +249,8 @@ longer than usual to start, and nothing you said was recorded. Tap the mic again
 
 **The text never appeared.** v2t types the text once, into the field where you tapped Done. You can
 go to the v2t app and back before then. If you left the field before the text arrived, or tapped
-Cancel while recording, find the text in the app's **History**. Cancel after Done keeps nothing.
+Cancel while the app was recording, find the text in the app's **History**. Cancel after Done, or
+while the keyboard recorded by itself, keeps nothing.
 
 **The orange dot stays on.** The microphone session is waiting for your next dictation. Open v2t and
 tap **Stop microphone session**.
