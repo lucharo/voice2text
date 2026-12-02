@@ -5144,6 +5144,11 @@ class V2TSmokeTests(unittest.TestCase):
         spans = backends.buffer_spans([weights, cache])
         self.assertEqual(spans, [(weights.ctypes.data, weights.nbytes), (cache.ctypes.data, 28)])
         self.assertEqual(backends.touch_pages(spans), weights.nbytes + 28)
+        # a KV cache's state is a slice of a larger buffer: every head's rows are spanned
+        buffer = np.zeros((1, 4, 256, 8), dtype=np.float32)
+        keys = buffer[..., :10, :]
+        self.assertEqual(backends.buffer_spans([keys]),
+                         [(buffer.ctypes.data, (3 * 256 * 8 + 9 * 8 + 8) * 4)])
 
         cleaner = backends.MLXCleanup.__new__(backends.MLXCleanup)
         cleaner._pages = ([weights, cache], spans)

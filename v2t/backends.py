@@ -256,15 +256,24 @@ _release_buffer.argtypes = [ctypes.POINTER(_PyBuffer)]
 
 
 def buffer_spans(arrays: Iterable) -> list[tuple[int, int]]:
-    """(address, bytes) of each array's memory, through the buffer protocol: no copy.
-    MLX arrays export theirs this way, whatever their dtype (bfloat16 included)."""
+    """(address, bytes) of the memory each array's elements lie in, through the buffer
+    protocol: no copy. MLX arrays export theirs this way, whatever their dtype (bfloat16
+    included). A strided view (a KV cache's keys up to its offset, a slice of a larger
+    buffer) spans from its lowest to its highest element, not just its length."""
     spans = []
     for array in arrays:
         view = _PyBuffer()
-        _get_buffer(array, ctypes.byref(view), 0)  # PyBUF_SIMPLE
+        _get_buffer(array, ctypes.byref(view), 0x18)  # PyBUF_STRIDES: shape and strides
         try:
-            if view.len:
-                spans.append((view.buf, view.len))
+            if not view.len:
+                continue
+            low = high = 0
+            shape = ctypes.cast(view.shape, ctypes.POINTER(ctypes.c_ssize_t))
+            strides = ctypes.cast(view.strides, ctypes.POINTER(ctypes.c_ssize_t))
+            for axis in range(view.ndim):
+                reach = (shape[axis] - 1) * strides[axis]
+                low, high = low + min(reach, 0), high + max(reach, 0)
+            spans.append((view.buf + low, high - low + view.itemsize))
         finally:
             _release_buffer(ctypes.byref(view))
     return spans
