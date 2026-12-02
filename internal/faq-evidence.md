@@ -517,8 +517,9 @@ _Created: 2026-10-19 · Unresolved until #52 has iPhone timings._
 ## Is the iPhone keyboard slow to type on?
 
 **Short answer:** no. A tap's own handling (engine, suggestion bar, bold slot) is about 5 ms median and 10 ms p95 on an
-iPhone 16 Pro, most of it the suggestion bar's search, and the character goes to the app before that search. From
-lift to the frame that shows the letter is about 34 ms median since #251: about 17 ms from the touch's timestamp to the
+iPhone 16 Pro, most of it the suggestion bar's search, and the character goes to the app before that search. The
+debug log estimates lift to the keyboard's next frame at about 34 ms median since #251 (the host app's own drawing
+of the letter is not measured): about 17 ms from the touch's timestamp to the
 key's handling, then 17.1 ms from handling to the frame. Before #251 the second part was a steady 33.5 ms: the keyboard
 extension drew at 60 Hz, its change was committed to Core Animation within a few ms and then rendered on the next vsync
 and shown on the one after, two 16.7 ms frames. A keyboard extension, like an app, stays at 60 Hz on a ProMotion iPhone

@@ -66,7 +66,7 @@ In the app, scroll to **Debugging → Keyboard debug log** on the first page (Te
 
 ## Is the iPhone keyboard slow to type on?
 
-No. On an iPhone 16 Pro the keyboard's own work for a tap is about 5 ms, and the letter reaches the app before the suggestion bar updates. From lifting a finger to the frame that shows the letter is about 34 ms. Until [#237](https://github.com/lucharo/voice2text/issues/237) it was about 51 ms, because the keyboard drew at 60 Hz, so a change waited two 16.7 ms frames; it now draws at 120 Hz while you type, and the same two frames take 17 ms.
+No. On an iPhone 16 Pro the keyboard's own work for a tap is about 5 ms, and the letter reaches the app before the suggestion bar updates. The keyboard's debug log estimates about 34 ms from lifting a finger to the keyboard's next frame; the app you type into draws the letter itself, maybe a frame later, and that is not measured. Until [#237](https://github.com/lucharo/voice2text/issues/237) the estimate was about 51 ms, because the keyboard drew at 60 Hz, so a change waited two 16.7 ms frames; it now draws at 120 Hz while you type, and the same two frames take 17 ms.
 
 ## Does my dictionary sync between the Mac and the iPhone?
 
