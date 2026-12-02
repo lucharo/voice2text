@@ -36,9 +36,9 @@ import V2TSpeech
       return
     }
     // while this reads the model's files, the app's Delete waits (DictationService.deleteModel)
-    defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.keyboardLoadingKey)
+    beginReading()
     loading = Task { [weak self] in
-      defer { defaults.removeObject(forKey: DictationChannel.keyboardLoadingKey) }
+      defer { self?.endReading() }
       do {
         try await model.prepare(language: language, allowDownload: false) { _ in }
         self?.isReady = true
@@ -48,6 +48,20 @@ import V2TSpeech
         throw error
       }
     }
+  }
+
+  /// Loads and transcriptions under way that may read the model's files: a transcription reloads them when the speech
+  /// language changed. While any runs, the App Group holds `keyboardLoadingKey`, so the app's Delete waits.
+  private var reading = 0
+
+  func beginReading() {
+    reading += 1
+    defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.keyboardLoadingKey)
+  }
+
+  func endReading() {
+    reading = max(0, reading - 1)
+    if reading == 0 { defaults.removeObject(forKey: DictationChannel.keyboardLoadingKey) }
   }
 
   /// Returns once the model is loaded, starting the load if it has not started.
@@ -237,6 +251,9 @@ import V2TSpeech
   private func finish(_ samples: [Float], id: Int, live: LiveTranscription?, liveCleanup: LiveCleanup?, language: String,
                       stoppedAt: ContinuousClock.Instant) async {
     defer { liveCleanup?.abandon() }
+    // from the load to the text, the model's files may be read (a language change reloads them): Delete waits
+    speech.beginReading()
+    defer { speech.endReading() }
     let audio = Double(samples.count) / 16_000
     let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
     func nothingTyped(_ loadWait: Double = 0) {
