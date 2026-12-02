@@ -6,8 +6,9 @@ weights out on its own: nothing here forces memory out or loads the Mac. At each
 it runs, for both copies in alternating order:
 
 - cold: a cleanup straight away, as the engine does today;
-- touch: one read per memory page of the weights first (what a recording's start would do in the
-  background), then the cleanup.
+- touch: v2t's own prefetch first (backends.touch_pages over the pages MLXCleanup noted, what a
+  recording's start does in the background), with a thread that wakes every millisecond beside
+  it to show any wait for the GIL, then the cleanup.
 
 Each copy then runs a second, warm cleanup as its own control. Before anything it records the
 share of that copy's weight pages not in memory (mincore), and around each step the process's
@@ -24,6 +25,7 @@ import ctypes
 import json
 import mmap
 import os
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -102,39 +104,6 @@ def delta(a: dict, b: dict) -> dict:
     return {k: round(b[k] - a[k], 1) for k in a}
 
 
-class PyBuffer(ctypes.Structure):
-    _fields_ = [
-        ("buf", ctypes.c_void_p), ("obj", ctypes.py_object), ("len", ctypes.c_ssize_t),
-        ("itemsize", ctypes.c_ssize_t), ("readonly", ctypes.c_int), ("ndim", ctypes.c_int),
-        ("format", ctypes.c_char_p), ("shape", ctypes.c_void_p), ("strides", ctypes.c_void_p),
-        ("suboffsets", ctypes.c_void_p), ("internal", ctypes.c_void_p),
-    ]
-
-
-_get = ctypes.pythonapi.PyObject_GetBuffer
-_get.argtypes = [ctypes.py_object, ctypes.POINTER(PyBuffer), ctypes.c_int]
-_release = ctypes.pythonapi.PyBuffer_Release
-_release.argtypes = [ctypes.POINTER(PyBuffer)]
-
-
-def spans(cleaner) -> list[tuple[int, int]]:
-    """(address, bytes) of every weight array and of the prompt prefix's cache, from the
-    buffer protocol: no copy."""
-    import mlx.core as mx
-    from mlx.utils import tree_flatten
-
-    arrays = [a for _, a in tree_flatten(cleaner.model.parameters())]
-    for cache in cleaner._prefix_cache or []:
-        arrays += [a for _, a in tree_flatten(cache.state) if isinstance(a, mx.array)]
-    out = []
-    for array in arrays:
-        b = PyBuffer()
-        _get(array, ctypes.byref(b), 0)
-        out.append((b.buf, b.len))
-        _release(ctypes.byref(b))
-    return out
-
-
 def not_resident(regions: list[tuple[int, int]]) -> float:
     """Share of the regions' pages not in memory (compressed or swapped), from mincore."""
     total = out = 0
@@ -149,12 +118,29 @@ def not_resident(regions: list[tuple[int, int]]) -> float:
     return out / total if total else 0.0
 
 
-def touch(regions: list[tuple[int, int]]) -> None:
-    """Read one byte of every page, so each comes back into memory."""
-    for addr, size in regions:
-        start = addr - addr % PAGE
-        for page in range(start, addr + size, PAGE):
-            ctypes.c_char.from_address(page).value
+class Ticker:
+    """A thread that wakes every millisecond; its longest gap shows whether the step it
+    runs beside held the GIL (the audio callback needs it for every block)."""
+
+    def __enter__(self):
+        self.gaps, self.stop = [0.0], False
+        self.thread = threading.Thread(target=self.run)
+        self.thread.start()
+        time.sleep(0.02)
+        return self
+
+    def run(self):
+        last = time.perf_counter()
+        while not self.stop:
+            time.sleep(0.001)
+            now = time.perf_counter()
+            self.gaps.append(now - last)
+            last = now
+
+    def __exit__(self, *_):
+        self.stop = True
+        self.thread.join()
+        self.longest_ms = round(max(self.gaps) * 1000, 1)
 
 
 def main() -> None:
@@ -164,13 +150,17 @@ def main() -> None:
     ap.add_argument("--at", default="30,90,180,300,480", help="minutes after start")
     args = ap.parse_args()
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    from v2t.backends import MLXCleanup
+    from v2t.backends import MLXCleanup, touch_pages
 
     arms = {name: MLXCleanup(args.model) for name in ("cold", "touch")}
     for c in arms.values():
         for _ in range(2):  # build the prefix cache and warm up
             c.cleanup(TEXT, "casual")
     import mlx.core as mx
+
+    def spans(cleaner) -> list[tuple[int, int]]:
+        return cleaner._pages[1]  # what the shipped prefetch reads, noted after each cleanup
+
     start = time.time()
     last = {name: time.time() for name in arms}
     with open(args.out, "a") as out:
@@ -189,9 +179,11 @@ def main() -> None:
                 before = counters()
                 row["before"] = before
                 if name == "touch":
-                    t0 = time.perf_counter()
-                    touch(spans(c))
-                    row["touch_s"] = round(time.perf_counter() - t0, 3)
+                    with Ticker() as ticker:
+                        t0 = time.perf_counter()
+                        touch_pages(spans(c))  # the code the prefetch thread runs
+                        row["touch_s"] = round(time.perf_counter() - t0, 3)
+                    row["touch_longest_gil_wait_ms"] = ticker.longest_ms
                     mid = counters()
                     row["touch_delta"] = delta(before, mid)
                     row["not_resident_after_touch"] = round(not_resident(spans(c)), 3)

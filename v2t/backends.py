@@ -270,18 +270,35 @@ def buffer_spans(arrays: Iterable) -> list[tuple[int, int]]:
     return spans
 
 
+_libc = ctypes.CDLL(None, use_errno=True)
+_libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p]
+_libc.mlock.argtypes = _libc.munlock.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+_ODD = bytes(range(1, 256, 2))  # mincore flags with MINCORE_INCORE set
+
+
 def touch_pages(spans: Iterable[tuple[int, int]]) -> int:
-    """Read one byte of every memory page in `spans`, so the pages macOS compressed or
-    swapped out while they sat unused come back now. NumPy releases the GIL for the
-    reads, so a page that takes a while to come back holds up no other Python thread
-    (the audio callback). Returns the bytes covered."""
+    """Bring every memory page in `spans` back into memory, those macOS compressed or
+    swapped out while they sat unused. Returns the bytes covered.
+
+    Each step is a call into libc, which ctypes makes without the GIL, so a page that
+    takes a while to come back holds up no other Python thread (the audio callback, which
+    needs the GIL for every block). mincore finds the spans with pages out; mlock then
+    munlock faults those in from the kernel. NumPy's strided read is the fallback where
+    mlock is refused: it releases the GIL only over 500 elements, one per page here, so
+    most weight arrays (a few MB each) would keep it while their pages came back."""
     page, total = mmap.PAGESIZE, 0
     for address, size in spans:
         start = address - address % page
         length = address + size - start
-        pages = np.frombuffer((ctypes.c_uint8 * length).from_address(start), np.uint8)
-        int(pages[::page].sum())
         total += size
+        flags = ctypes.create_string_buffer((length + page - 1) // page)
+        if _libc.mincore(start, length, flags) == 0 and not flags.raw.translate(None, _ODD):
+            continue  # every page already in memory
+        if _libc.mlock(start, length) == 0:
+            _libc.munlock(start, length)
+        else:
+            pages = np.frombuffer((ctypes.c_uint8 * length).from_address(start), np.uint8)
+            int(pages[::page].sum())
     return total
 
 
@@ -1226,9 +1243,8 @@ class MLXCleanup(_ChunkedCleanup):
         Idle for hours, an engine's weights get compressed or swapped out by macOS, and the
         next cleanup waited for them on its first model call: 9.2 s for 464 characters
         after 24.8 h idle on 25 Nov, against about 1 s. Called when a recording starts, so
-        the reading overlaps the speech. With the pages in memory it takes about 0.1 s of
-        one core for Qwen3.5-2B's 1.0 GB; it reads, and so keeps in memory, only what the
-        next cleanup reads anyway."""
+        the reading overlaps the speech. With the pages in memory it only checks them, a
+        few ms for Qwen3.5-2B's 1.0 GB; it brings back only what the next cleanup reads."""
         arrays, spans = self._pages
         if not spans or (self._prefetching is not None and self._prefetching.is_alive()):
             return
