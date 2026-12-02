@@ -635,6 +635,11 @@ def cmd_reguard(a) -> None:
     for path in sorted((ROOT / "runs" / a.set).glob("*.jsonl")):
         name = path.stem.rsplit("@", 1)[0]
         v = variants.get(name)
+        if v is None and name.startswith("opt-"):  # opt:<campaign>, maybe with a +sampling suffix
+            try:
+                v = get_variant("opt:" + name[4:].split("+")[0])
+            except FileNotFoundError:
+                v = None
         if v is None:
             continue
         rows, redone = [json.loads(line) for line in path.read_text().splitlines()], 0
