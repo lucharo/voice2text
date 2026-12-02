@@ -157,7 +157,8 @@ let symbolFor: [PyStr: Unicode.Scalar] = [
 let spokenSymbols = Set(symbolFor.keys)
 private let symbolChars = Set(symbolFor.values)
 /// An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
-/// amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB").
+/// amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB"); the
+/// suffix "000" stands for the amount times a thousand in digits ("1.5 grand" -> "1,500", never "1.5000").
 let unitForms: [PyStr: (prefixes: [PyStr], suffixes: [PyStr])] = {
   func form(_ prefixes: [String], _ suffixes: [String]) -> (prefixes: [PyStr], suffixes: [PyStr]) {
     (prefixes.map(\.py), suffixes.map(\.py))
@@ -175,8 +176,10 @@ let writtenUnits = words("k m bn mb gb kb tb")
 let unitWritten: [PyStr: PyStr] = [
   "grand".py: "k".py, "k".py: "k".py, "megs".py: "mb".py, "meg".py: "mb".py, "gigs".py: "gb".py, "gig".py: "gb".py,
 ]
-/// Words an amount said with a slang unit is made of, besides one written number ("four point five gigs").
-let amountWords = cardinals.union(words("a and point"))
+/// Words an amount said with a slang unit is made of, besides one written number ("four point five gigs", "one
+/// and a half gigs"); "a" alone is one ("a grand" -> "$1,000").
+let fractions = words("half quarter")
+let amountWords = cardinals.union(fractions).union(words("a and point"))
 /// "like" is a filler only where something shows it: a pause beside it, or one of these after it.
 let likeFillerBefore = words("really so totally literally just very super way basically actually honestly pretty kinda")
 /// The most raw words one written form may stand for, and how many kept words either side of a change a
@@ -230,11 +233,36 @@ func corrects(_ retracted: [PyStr], _ correction: [PyStr], _ cue: [PyStr]) -> Bo
 
 private func isASCIIDigit(_ c: Unicode.Scalar) -> Bool { c.value >= 48 && c.value <= 57 }
 
+private func dropLeadingZeros(_ text: PyStr) -> PyStr { Array(text.drop { $0 == "0" }) }
+
+/// `digits` (a number written with at most one point) times a thousand, in digits with no leading zeros, or nil
+/// when that is not a whole number (backends._thousands).
+func thousands(_ digits: PyStr) -> PyStr? {
+  let point = digits.firstIndex(of: ".")
+  let whole = point.map { Array(digits[..<$0]) } ?? digits
+  let frac = point.map { Array(digits[($0 + 1)...]) } ?? []
+  if frac.count > 3 || frac.contains(".") { return nil }
+  let scaled = dropLeadingZeros(whole + frac + Array(repeating: "0", count: 3 - frac.count))
+  return scaled.isEmpty ? ["0"] : scaled
+}
+
 /// Whether `text` is a prefix of `forms`, the amount and a suffix: `digits` when the amount was said as a
-/// number, otherwise any number (backends._shows_amount).
+/// number, otherwise any number; the suffix "000" asks for the amount times a thousand in digits
+/// (backends._shows_amount).
 func showsAmount(_ text: PyStr, _ forms: (prefixes: [PyStr], suffixes: [PyStr]), _ digits: PyStr?) -> Bool {
   for p in forms.prefixes {
     for s in forms.suffixes {
+      if s == "000".py {
+        guard text.starts(with: p) else { continue }
+        let rest = Array(text[p.count...])
+        guard !rest.isEmpty, rest.allSatisfy(isASCIIDigit) else { continue }
+        if let digits {
+          if dropLeadingZeros(rest) == thousands(digits) { return true }
+        } else if dropLeadingZeros(rest).count >= 4 {
+          return true
+        }
+        continue
+      }
       guard text.count > p.count + s.count, text.starts(with: p), Array(text.suffix(s.count)) == s else { continue }
       let middle = Array(text[p.count..<text.count - s.count])
       if let digits {
@@ -397,7 +425,11 @@ struct DisfluencyPlan {
       said[0].allSatisfy({ isASCIIDigit($0) || $0 == "." })
     {
       digits = said[0]
-    } else if amount.allSatisfy(amountWords.contains) && amount.contains(where: cardinals.contains) {
+    } else if Array(amount) == ["a".py] {
+      digits = "1".py
+    } else if amount.allSatisfy(amountWords.contains)
+      && amount.contains(where: { cardinals.contains($0) || fractions.contains($0) })
+    {
       digits = nil
     } else {
       return false

@@ -1034,7 +1034,8 @@ SYMBOL_FOR = {"at": "@", "dot": ".", "slash": "/", "dash": "-", "hyphen": "-", "
 SPOKEN_SYMBOLS = frozenset(SYMBOL_FOR)
 _SYMBOL_CHARS = frozenset(SYMBOL_FOR.values())
 # An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
-# amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB")
+# amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB");
+# the suffix "000" stands for the amount times a thousand in digits ("1.5 grand" -> "1,500", never "1.5000")
 UNIT_FORMS = {
     "bucks": (("$",), ("",)), "buck": (("$",), ("",)), "quid": (("\u00a3",), ("",)),
     "grand": (("", "$", "\u00a3"), ("000", "k", " k")), "k": (("", "$", "\u00a3"), ("000", "k", " k")),
@@ -1045,8 +1046,10 @@ SLANG_UNITS = frozenset(UNIT_FORMS)
 WRITTEN_UNITS = frozenset("k m bn mb gb kb tb".split())
 # the written unit word a slang unit may become on its own ("two gigs" -> "2 GB")
 UNIT_WRITTEN = {"grand": "k", "k": "k", "megs": "mb", "meg": "mb", "gigs": "gb", "gig": "gb"}
-# words an amount said with a slang unit is made of, besides one written number ("four point five gigs")
-AMOUNT_WORDS = CARDINALS | {"a", "and", "point"}
+# words an amount said with a slang unit is made of, besides one written number ("four point five gigs",
+# "one and a half gigs"); "a" alone is one ("a grand" -> "$1,000")
+FRACTIONS = frozenset({"half", "quarter"})
+AMOUNT_WORDS = CARDINALS | FRACTIONS | {"a", "and", "point"}
 # "like" is a filler only where something shows it: a pause beside it, or one of these after it ("it's
 # like really cold"), not "tastes like coffee"
 LIKE_FILLER_BEFORE = frozenset(
@@ -1109,12 +1112,34 @@ def corrects(retracted: list[str], correction: list[str], cue: tuple) -> bool:
     )
 
 
+def _ascii_digits(text: str) -> bool:
+    return bool(text) and all("0" <= ch <= "9" for ch in text)
+
+
+def _thousands(digits: str) -> str | None:
+    """`digits` (a number written with at most one point) times a thousand, in digits with no leading
+    zeros ("1.5" -> "1500", "2" -> "2000"), or None when that is not a whole number ("1.2345")."""
+    whole, _, frac = digits.partition(".")
+    if len(frac) > 3 or "." in frac:
+        return None
+    return (whole + frac.ljust(3, "0")).lstrip("0") or "0"
+
+
 def _shows_amount(text: str, forms: tuple, digits: str | None) -> bool:
     """Whether `text` is a prefix of `forms`, the amount and a suffix: `digits` when the amount was
-    said as a number, otherwise any number ("4.5")."""
+    said as a number, otherwise any number ("4.5"). The suffix "000" asks for the amount times a
+    thousand in digits ("$1500" for "1.5 grand"; any whole number of at least 1000 when it was said
+    in words)."""
     prefixes, suffixes = forms
     for p in prefixes:
         for s in suffixes:
+            if s == "000":
+                rest = text[len(p) :]
+                if not text.startswith(p) or not _ascii_digits(rest):
+                    continue
+                if (rest.lstrip("0") == _thousands(digits)) if digits is not None else len(rest.lstrip("0")) >= 4:
+                    return True
+                continue
             if len(text) <= len(p) + len(s) or not text.startswith(p) or not text.endswith(s):
                 continue
             middle = text[len(p) : len(text) - len(s)]
@@ -1267,7 +1292,9 @@ class DisfluencyPlan:
         amount = self.bare[i1 : i2 - 1]
         if len(said) == 1 and said[0] and all("0" <= ch <= "9" or ch == "." for ch in said[0]) and "0" <= said[0][0] <= "9":
             digits = said[0]
-        elif all(w in AMOUNT_WORDS for w in amount) and any(w in CARDINALS for w in amount):
+        elif amount == ["a"]:
+            digits = "1"
+        elif all(w in AMOUNT_WORDS for w in amount) and any(w in CARDINALS or w in FRACTIONS for w in amount):
             digits = None
         else:
             return False

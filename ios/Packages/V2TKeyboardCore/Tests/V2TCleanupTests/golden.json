@@ -5319,6 +5319,102 @@
    }
   },
   {
+   "raw": "it costs 1.5 grand",
+   "clean": "It costs $1.5000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs 1.5 grand.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 1.5 grand",
+   "clean": "It costs $1,500.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs $1,500.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 1.5 grand",
+   "clean": "It costs 1.5K.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs 1.5K.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs a grand",
+   "clean": "It costs $1,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs $1,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs a grand",
+   "clean": "It costs $5,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs a grand.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one and a half gigs",
+   "clean": "1.5 GB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "1.5 GB.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two and a half grand",
+   "clean": "$2,500.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$2,500.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "about 2 grand",
+   "clean": "About 20.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "About 2 grand.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],

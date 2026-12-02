@@ -5304,6 +5304,12 @@ class V2TSmokeTests(unittest.TestCase):
             ("mail jo at brightline dot co", "Mail jo@bright line.co.", "Mail jo at brightline dot co."),
             ("It tastes like coffee.", "It tastes coffee.", "It tastes like coffee."),
             ("it was, like, cold", "It was cold.", "It was cold."),
+            # a thousand multiplied, not stuck on; "a" and fractions as amounts
+            ("it costs 1.5 grand", "It costs $1.5000.", "It costs 1.5 grand."),
+            ("it costs 1.5 grand", "It costs $1,500.", "It costs $1,500."),
+            ("it costs a grand", "It costs $1,000.", "It costs $1,000."),
+            ("it costs a grand", "It costs $5,000.", "It costs a grand."),
+            ("one and a half gigs", "1.5 GB.", "1.5 GB."),
             # one restart of a repeated one goes, not both
             ("Can you can you grab the keys", "Grab the keys.", "Can you can you Grab the keys."),
             # restarts that begin differently
