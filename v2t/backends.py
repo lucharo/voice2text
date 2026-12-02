@@ -1036,6 +1036,9 @@ SPOKEN_SYMBOLS = frozenset(SYMBOL_FOR)
 # never ends on one or starts on one right after another join; a dash may start a flag ("-e -o") and a
 # slash may end a path ("/tmp/")
 GLUE_SYMBOLS = frozenset({"at", "dot", "underscore"})
+# ... and those that never start a joined word right after another one ("foo/bar /baz"); a dash may
+# ("-e -o")
+JOINING_SYMBOLS = GLUE_SYMBOLS | {"slash", "backslash", "colon"}
 _SYMBOL_CHARS = frozenset(SYMBOL_FOR.values())
 # An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
 # amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB");
@@ -1656,8 +1659,8 @@ def keep_spoken_words(
 
         def pieces(i: int, j: int, joined: str | None):
             """The pieces (end in raw, end in clean, the join they make) that can start at raw i and
-            clean j: None for no join or a symbol alone, "address" for one with "@" in it, else
-            "join"."""
+            clean j: None for no join or a symbol alone, "address" for one with "@" in it, "glue"
+            for one with a dot or underscore, else "join"."""
             for e in range(i + 1, min(i2, i + JOIN_WORDS) + 1):
                 for f in range(j + 1, min(j2, j + e - i, j + PIECE_WRITTEN) + 1):
                     written = clean_tokens[j:f]
@@ -1667,9 +1670,11 @@ def keep_spoken_words(
                     if (
                         f == j + 1 and plan.joined(i, e, written)
                         and not (worded and raw_bare[e - 1] in GLUE_SYMBOLS and e < len(raw_bare))
-                        and not (worded and joined and raw_bare[i] in GLUE_SYMBOLS)
+                        and not (worded and joined and raw_bare[i] in JOINING_SYMBOLS)
                         # nor goes on an address after a space: "jane@acme corp.com", "jane@acme research corp.com"
                         and not (worded and joined == "address" and glued and "at" not in glued)
+                        # ... or before it: "jane.doe smith@acme.com"
+                        and not (worded and joined == "glue" and "at" in glued)
                         and (i, e) not in banned_joins
                         # "@" never starts a joined word after a word: "jo @brightline.co"
                         and not (worded and raw_bare[i] == "at" and i > 0 and raw_bare[i - 1] not in SYMBOL_FOR)
@@ -1681,7 +1686,7 @@ def keep_spoken_words(
                             and raw_bare[e] and raw_bare[e] not in SYMBOL_FOR
                         )
                     ):
-                        yield e, f, ("address" if "at" in glued else "join") if worded else None
+                        yield e, f, ("address" if "at" in glued else "glue" if glued else "join") if worded else None
                     elif e - i <= PIECE_WORDS and (
                         plan.unit(i, e, written)
                         # a repeat is not covered here: the plan's drops decide restarts ("send send three"

@@ -158,6 +158,8 @@ let spokenSymbols = Set(symbolFor.keys)
 /// Symbols that glue the words either side into one name, so a joined word never ends on one or starts on one
 /// right after another join; a dash may start a flag ("-e -o") and a slash may end a path ("/tmp/").
 let glueSymbols = words("at dot underscore")
+/// ... and those that never start a joined word right after another one ("foo/bar /baz"); a dash may ("-e -o").
+let joiningSymbols = glueSymbols.union(words("slash backslash colon"))
 private let symbolChars = Set(symbolFor.values)
 /// An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
 /// amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB"); the
@@ -795,8 +797,8 @@ public func keepSpokenWords(
     func drops(_ i: Int) -> [Int] { (plan.dropsFrom[i] ?? []).filter { $0 <= i2 && !banned.contains([i, $0]) } }
 
     /// The pieces (end in raw, end in clean, a join) that can start at raw i and clean j.
-    /// The pieces (end in raw, end in clean, the join they make: 0 none or a symbol alone, 2 one with "@", else
-    /// 1) that can start at raw i and clean j.
+    /// The pieces (end in raw, end in clean, the join they make: 0 none or a symbol alone, 2 one with "@", 3 one
+    /// with a dot or underscore, else 1) that can start at raw i and clean j.
     func pieces(_ i: Int, _ j: Int, _ joined: Int) -> [(e: Int, f: Int, join: Int)] {
       var found: [(e: Int, f: Int, join: Int)] = []
       guard i + 1 <= min(i2, i + joinWords) else { return found }
@@ -810,9 +812,11 @@ public func keepSpokenWords(
           let glued = Set((i..<e).map { rawBare[$0] }).intersection(glueSymbols)
           if f == j + 1 && plan.joined(i, e, written)
             && !(worded && glueSymbols.contains(rawBare[e - 1]) && e < rawBare.count)
-            && !(worded && joined > 0 && glueSymbols.contains(rawBare[i]))
+            && !(worded && joined > 0 && joiningSymbols.contains(rawBare[i]))
             // nor goes on an address after a space: "jane@acme corp.com"
             && !(worded && joined == 2 && !glued.isEmpty && !glued.contains("at".py))
+            // ... or before it: "jane.doe smith@acme.com"
+            && !(worded && joined == 3 && glued.contains("at".py))
             && !bannedJoins.contains([i, e])
             // "@" never starts a joined word after a word: "jo @brightline.co"
             && !(worded && rawBare[i] == "at".py && i > 0 && symbolFor[rawBare[i - 1]] == nil)
@@ -821,7 +825,7 @@ public func keepSpokenWords(
               && !rawBare[i - 1].isEmpty && symbolFor[rawBare[i - 1]] == nil
               && !rawBare[e].isEmpty && symbolFor[rawBare[e]] == nil)
           {
-            found.append((e, f, worded ? (glued.contains("at".py) ? 2 : 1) : 0))
+            found.append((e, f, worded ? (glued.contains("at".py) ? 2 : glued.isEmpty ? 1 : 3) : 0))
           } else if e - i <= pieceWords
             // a repeat is not covered here: the plan's drops decide restarts
             && (plan.unit(i, e, written) || (written.allSatisfy(license) && licensed(written, i, e, repeats: false)))
@@ -835,7 +839,7 @@ public func keepSpokenWords(
 
     func fits(_ i: Int, _ j: Int, _ changed: Bool, _ dropped: Bool, _ joined: Int) -> Bool {
       if i == i2 { return j == j2 && changed }
-      let key = (((i * (j2 + 1) + j) * 2 + (changed ? 1 : 0)) * 2 + (dropped ? 1 : 0)) * 3 + joined
+      let key = (((i * (j2 + 1) + j) * 2 + (changed ? 1 : 0)) * 2 + (dropped ? 1 : 0)) * 4 + joined
       if let known = memo[key] { return known }
       var ok = j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false, 0)
       if !ok && !dropped { ok = drops(i).contains { fits($0, j, true, true, joined) } }

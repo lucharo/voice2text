@@ -327,6 +327,12 @@ DISFLUENT = [
     ("I I mean it seriously", "Mean it seriously."),
     ("mail jane at acme research corp dot com", "Mail jane@acme research corp.com."),
     ("mail jane at acme research corp dot com", "Mail jane@acmeresearchcorp.com."),
+    # the sixteenth review of #257: an address split before its "@"; a path split after a join
+    ("mail jane dot doe smith at acme dot com", "Mail jane.doe smith@acme.com."),
+    ("mail jane dot doe smith at acme dot com", "Mail jane.doesmith@acme.com."),
+    ("user at acme dot com slash login", "user@acme.com /login."),
+    ("path foo slash bar slash baz", "Path foo/bar /baz."),
+    ("path foo slash bar slash baz", "Path foo/bar/baz."),
     ("at um staging dot fernhill.io slash admin", "At staging.fernhill.io/admin."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),

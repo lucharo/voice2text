@@ -6219,6 +6219,66 @@
    }
   },
   {
+   "raw": "mail jane dot doe smith at acme dot com",
+   "clean": "Mail jane.doe smith@acme.com.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jane dot doe smith at acme dot com.",
+   "counts": {
+    "restored": 0,
+    "reverted": 8,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jane dot doe smith at acme dot com",
+   "clean": "Mail jane.doesmith@acme.com.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jane.doesmith@acme.com.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "user at acme dot com slash login",
+   "clean": "user@acme.com /login.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "user at acme dot com slash /login.",
+   "counts": {
+    "restored": 0,
+    "reverted": 6,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "path foo slash bar slash baz",
+   "clean": "Path foo/bar /baz.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Path foo slash bar slash /baz.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "path foo slash bar slash baz",
+   "clean": "Path foo/bar/baz.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Path foo/bar/baz.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "at um staging dot fernhill.io slash admin",
    "clean": "At staging.fernhill.io/admin.",
    "vocabulary": [],
