@@ -2474,9 +2474,44 @@ class VoiceToText:
         """Load the speech model warmup left for later, once the helper has prepared it, on
         the model-owning thread with the hotkey already live (#244). A dictation released
         meanwhile waits in the job queue; the load itself waits for no recording to be
-        open, since Core ML's load holds the GIL and would stall the audio callback."""
+        open, since Core ML's load holds the GIL and would stall the audio callback. A
+        failed load stops the engine, as it did when the load came before the hotkey, and
+        keeps the dictations in hand first."""
         if not self.stt_pending:
             return
+        try:
+            self._finish_stt_load()
+        except (Exception, SystemExit) as error:
+            if self.stop_exit:
+                raise  # a Stop during the load (_handle_signal): exit now, not a failed load
+            self._keep_dictations_without_stt(error)
+            raise
+
+    def _keep_dictations_without_stt(self, error: BaseException) -> None:
+        """The deferred speech model load failed with the hotkey already live: refuse new
+        recordings, end one in progress as if released, and keep each dictation in hand in
+        history (an error outcome) and its audio in last-recording.wav, for
+        `v2t transcribe` once the model loads (#244). Nothing can be transcribed."""
+        logger.error(f"The speech model did not load ({error}); keeping the dictations in hand")
+        with self.lifecycle_lock:
+            self.stopping = True  # start_recording refuses from here
+        self.stop_recording()
+        while True:
+            try:
+                job = self.jobs.get_nowait()
+            except queue.Empty:
+                break
+            if not isinstance(job, tuple):  # the shutdown sentinel; no streamed jobs without a model
+                continue
+            frames, duration = job
+            audio = self._measured_audio(frames)
+            self._keep_audio(audio)
+            self._record(duration, audio_levels(audio, self.cfg.sample_rate),
+                         outcome=f"error: speech model failed to load: {error}")
+        self.processing = False
+        self.current_audio = None
+
+    def _finish_stt_load(self) -> None:
         began = time.perf_counter()
         code = self.stt_primer.wait()
         self.stt_primer = None
@@ -2488,9 +2523,9 @@ class VoiceToText:
             with self.lifecycle_lock:  # start_recording takes it: no recording opens during the load
                 if not (self.recording or self.starting):
                     self._load_stt(announce=False)
+                    self._load_preview_if_on()  # Nemotron is Core ML too: same guard
                     break
             time.sleep(0.05)
-        self._load_preview_if_on()
         from . import LOADING_STARTED
 
         logger.info(f"Speech model ready {time.perf_counter() - LOADING_STARTED:.1f}s after v2t began loading")

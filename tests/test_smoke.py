@@ -7253,9 +7253,11 @@ class V2TSmokeTests(unittest.TestCase):
         paste.assert_called_once_with("raw words")
         self.assertFalse(voice.stt_pending)
 
-    def test_the_speech_model_loads_only_once_no_recording_is_open(self):
-        """Core ML's load holds the GIL, which would stall an open recording's audio."""
+    def test_the_speech_model_and_preview_load_only_once_no_recording_is_open(self):
+        """Core ML's load holds the GIL, which would stall an open recording's audio; the
+        Nemotron preview is Core ML too."""
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.cfg.preview = "nemotron"
         voice.stt_pending, voice.stt_primer = True, self._Helper()
         voice.recording = True
         open_at_load = []
@@ -7264,17 +7266,42 @@ class V2TSmokeTests(unittest.TestCase):
             voice.recording = False
 
         def make_stt(*args):
-            open_at_load.append(voice.recording)
-            return self._stt(*args)
+            open_at_load.append(("stt", voice.recording))
+            return mock.Mock(sample_rate=16000, decode=mock.Mock(return_value=""), streaming=True)
+
+        def load_preview():
+            open_at_load.append(("preview", voice.recording))
 
         with (
             mock.patch.object(app.time, "sleep", side_effect=recording_ends) as sleep,
             mock.patch.object(backends, "make_stt", side_effect=make_stt),
+            mock.patch.object(voice, "_load_preview", side_effect=load_preview),
         ):
             voice._load_deferred_stt()
 
         sleep.assert_called_once()
-        self.assertEqual(open_at_load, [False])
+        self.assertEqual(open_at_load, [("stt", False), ("preview", False)])
+
+    def test_a_failed_speech_model_load_keeps_a_waiting_dictation_and_its_audio(self):
+        voice = app.VoiceToText(config.Config(save_history=True))
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice.stt_pending, voice.stt_primer = True, self._Helper(code=1)
+        voice.recording = True
+        voice.frames = [np.full((1600, 1), 0.1, dtype=np.float32)]
+        voice.stop_recording()
+
+        with (
+            mock.patch.object(backends, "make_stt", side_effect=SystemExit("no Core ML files")),
+            mock.patch.object(app.config, "append_history") as history,
+            self.assertRaises(SystemExit),
+        ):
+            voice._load_deferred_stt()
+
+        self.assertEqual(history.call_args.args[0]["outcome"], "error: speech model failed to load: no Core ML files")
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (1600,))
+        self.assertTrue(voice.jobs.empty())
+        self.assertTrue(voice.stopping)
 
     def test_a_failed_cleanup_load_while_the_helper_prepares_still_keeps_the_waiting_dictation(self):
         """The cleanup model loads while the helper prepares the speech model (#244); if it
