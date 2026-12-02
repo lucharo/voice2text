@@ -1664,6 +1664,8 @@ def keep_spoken_words(
             """The pieces (end in raw, end in clean, the join they make) that can start at raw i and
             clean j: None for no join or a symbol alone, "address" for one with "@" in it, "glue"
             for one with a dot or underscore, else "join"."""
+            if i > 0 and plan.marks[i - 1]:  # punctuation ends a run of joins ("jo@x.com, readme.md")
+                joined = None
             for e in range(i + 1, min(i2, i + JOIN_WORDS) + 1):
                 for f in range(j + 1, min(j2, j + e - i, j + PIECE_WRITTEN) + 1):
                     written = clean_tokens[j:f]

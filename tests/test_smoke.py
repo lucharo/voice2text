@@ -5333,6 +5333,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("path foo slash bar slash baz", "Path foo/bar /baz.", "Path foo slash bar slash /baz."),
             ("email jo at x dot com and open readme dot md", "Email jo@x.com and open readme.md.",
              "Email jo@x.com and open readme.md."),
+            ("jo at x dot com, readme dot md", "jo@x.com, readme.md.", "jo@x.com, readme.md."),
             # a plain space said inside an address stays a space: the guard keeps what was said
             ("mail jane at acme research corp dot com", "Mail jane@acme research corp.com.",
              "Mail jane@acme research corp.com."),

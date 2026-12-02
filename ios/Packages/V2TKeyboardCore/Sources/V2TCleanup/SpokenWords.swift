@@ -806,8 +806,9 @@ public func keepSpokenWords(
     /// The pieces (end in raw, end in clean, a join) that can start at raw i and clean j.
     /// The pieces (end in raw, end in clean, the join they make: 0 none or a symbol alone, 2 one with "@", 3 one
     /// with a dot or underscore, else 1) that can start at raw i and clean j.
-    func pieces(_ i: Int, _ j: Int, _ joined: Int) -> [(e: Int, f: Int, join: Int)] {
+    func pieces(_ i: Int, _ j: Int, _ after: Int) -> [(e: Int, f: Int, join: Int)] {
       var found: [(e: Int, f: Int, join: Int)] = []
+      let joined = i > 0 && plan.marks[i - 1] ? 0 : after  // punctuation ends a run of joins
       guard i + 1 <= min(i2, i + joinWords) else { return found }
       for e in (i + 1)...min(i2, i + joinWords) {
         let last = min(j2, j + e - i, j + pieceWritten)

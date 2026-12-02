@@ -336,6 +336,8 @@ DISFLUENT = [
     # the seventeenth review of #257: a file name after an address in the same sentence
     ("email jo at x dot com and open readme dot md", "Email jo@x.com and open readme.md."),
     ("mail jo at x dot co dot uk", "Mail jo@x.co .uk."),
+    # the eighteenth review of #257: identifiers separated by punctuation
+    ("jo at x dot com, readme dot md", "jo@x.com, readme.md."),
     ("at um staging dot fernhill.io slash admin", "At staging.fernhill.io/admin."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),

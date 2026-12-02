@@ -6303,6 +6303,18 @@
    }
   },
   {
+   "raw": "jo at x dot com, readme dot md",
+   "clean": "jo@x.com, readme.md.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "jo@x.com, readme.md.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "at um staging dot fernhill.io slash admin",
    "clean": "At staging.fernhill.io/admin.",
    "vocabulary": [],
