@@ -5285,6 +5285,11 @@ class V2TSmokeTests(unittest.TestCase):
             ("allocate twenty percent", "Allocate 20 MB.", "Allocate 20 percent."),
             ("You know my address", "My address.", "You know My address."),
             ("under two gigs", "Under 2 GB.", "Under 2 GB."),
+            ("I drink tea, I drink coffee.", "I drink coffee.", "I drink tea, I drink coffee."),
+            ("I sent it. Sorry, I missed your call.", "I missed your call.", "I sent it. Sorry, I missed your call."),
+            ("The Bucks won.", "The $40 won.", "The Bucks won."),
+            ("It costs two grand", "It costs 2KB.", "It costs two grand."),
+            ("I don't like coffee", "I don't coffee.", "I don't like coffee."),
             # restarts that begin differently
             ("Can you could you grab the keys", "Could you grab the keys.", "Could you grab the keys."),
             ("I uh we pushed it", "We pushed it.", "We pushed it."),

@@ -196,6 +196,17 @@ DISFLUENT = [
     ("Compress it under two gigs", "Compress it under 2 GB."),
     ("You know my address", "My address."),
     ("You know, it works", "It works."),
+    # the fourth review: finished clauses, an apology that corrects nothing, a unit without an amount,
+    # a unit inside another unit, a negated verb
+    ("I drink tea, I drink coffee.", "I drink coffee."),
+    ("I sent the report. Sorry, I missed your call this morning.", "I missed your call this morning."),
+    ("I sent it. Sorry, I missed your call.", "I missed your call."),
+    ("The Bucks won tonight.", "The $40 won tonight."),
+    ("It costs two grand", "It costs 2KB."),
+    ("It costs two grand", "It costs 2K."),
+    ("I don't like coffee", "I don't coffee."),
+    ("So could you could someone come", "So could someone come."),
+    ("We're down to down to eight bags", "We're down to eight bags."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 

@@ -10,8 +10,8 @@ slang units, spoken emails, paths and identifiers) plus drafts that must stay as
     uv run --no-project --with 'anthropic[vertex]' utils/asr_grid/cleanup_hillclimb.py synth --batches 24
     .venv/bin/python utils/asr_grid/cleanup_hillclimb.py run --variant casual --model 2b --set dev
     .venv/bin/python utils/asr_grid/cleanup_hillclimb.py score --set dev        # every run so far, free
-    .venv/bin/python utils/asr_grid/cleanup_hillclimb.py run --variant v3 --model 2b --set va
-    .venv/bin/python utils/asr_grid/cleanup_hillclimb.py va-csv --run v3@2b     # then voicearena.py judge
+    .venv/bin/python utils/asr_grid/cleanup_hillclimb.py run --variant v2+train3 --model 2b --set va
+    .venv/bin/python utils/asr_grid/cleanup_hillclimb.py va-csv --run v2+train3@2b   # then voicearena.py judge
 
 `run` cleans each draft as v2t would (chunks, the length guard, keep_spoken_words) with the
 variant's prompt, examples and guard, and keeps the model's own text too. `score` compares

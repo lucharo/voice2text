@@ -4923,6 +4923,114 @@
    }
   },
   {
+   "raw": "I drink tea, I drink coffee.",
+   "clean": "I drink coffee.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I drink tea, I drink coffee.",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I sent the report. Sorry, I missed your call this morning.",
+   "clean": "I missed your call this morning.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I sent the report. Sorry, I missed your call this morning.",
+   "counts": {
+    "restored": 5,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I sent it. Sorry, I missed your call.",
+   "clean": "I missed your call.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I sent it. Sorry, I missed your call.",
+   "counts": {
+    "restored": 4,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "The Bucks won tonight.",
+   "clean": "The $40 won tonight.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The Bucks won tonight.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "It costs two grand",
+   "clean": "It costs 2KB.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs two grand.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "It costs two grand",
+   "clean": "It costs 2K.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs 2K.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I don't like coffee",
+   "clean": "I don't coffee.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I don't like coffee.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "So could you could someone come",
+   "clean": "So could someone come.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "So could someone come.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "We're down to down to eight bags",
+   "clean": "We're down to eight bags.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We're down to eight bags.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it bucks forty i no like grand like i sorry",
    "clean": "it.forty i no like? grand like i sorry",
    "vocabulary": [],
@@ -5175,10 +5283,10 @@
    "clean": "i slash $33",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "i slash $33",
+   "text": "i slash bucks",
    "counts": {
     "restored": 0,
-    "reverted": 0,
+    "reverted": 1,
     "removed": 0
    }
   },

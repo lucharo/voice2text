@@ -988,7 +988,8 @@ FILLER_KEPT_AFTER = {
     ("like",): frozenset(
         "look looks looked looking sound sounds sounded feel feels felt seem seems seemed would i'd "
         "you'd we'd they'd he'd she'd i you we they really more less just much something anything "
-        "nothing exactly kind sort be".split()
+        "nothing exactly kind sort be don't doesn't didn't dont doesnt didnt do does did to will won't "
+        "wouldn't".split()
     ),
     ("you", "know"): frozenset(
         "do does did don't didn't dont didnt if will would could can should might may".split()
@@ -1023,6 +1024,12 @@ PAUSED_FILLERS = frozenset({("i", "mean")})
 # "You know, it works")
 OPENING_VERBS = frozenset({("you", "know")})
 RETRACTED_WORDS = 15  # the most words a correction cue may take back with it
+RETRACTED_WEAK = 3  # ... and a weak one ("sorry", "no"), which must also start the correction alike
+CARDINALS = frozenset(
+    "zero oh one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred "
+    "thousand million billion".split()
+)
 SYMBOL_FOR = {"at": "@", "dot": ".", "slash": "/", "dash": "-", "hyphen": "-", "underscore": "_",
               "colon": ":", "backslash": "\\"}
 SPOKEN_SYMBOLS = frozenset(SYMBOL_FOR)
@@ -1062,27 +1069,57 @@ def _without_fillers(words: list[str]) -> list[str]:
     return out
 
 
-def _cue_end(words: list[str], marks: list[bool], start: int = 1) -> int | None:
-    """Where the first correction cue at or after `start` ends in `words`, or None. `marks` says
-    which words carry punctuation; a weak cue counts only beside one."""
+def _cue(words: list[str], marks: list[bool], start: int = 1) -> tuple[int, int, tuple] | None:
+    """The first correction cue at or after `start` in `words`: where it starts and ends, and the
+    cue. `marks` says which words carry punctuation; a weak cue counts only beside one."""
     for i in range(start, len(words)):
         for cue in CORRECTION_CUES:
             end = i + len(cue)
             if tuple(words[i:end]) == cue and (cue in STRONG_CUES or marks[i - 1] or marks[end - 1]):
-                return end
+                return i, end, cue
     return None
+
+
+def _amount(word: str) -> bool:
+    return any(ch.isdigit() for ch in word) or word in CARDINALS
+
+
+def corrects(retracted: list[str], correction: list[str], cue: tuple) -> bool:
+    """Whether `correction`, said after `cue`, corrects `retracted`, said before it: a strong cue
+    says so itself; otherwise the retracted part is at most RETRACTED_WEAK words and the correction
+    starts with the same word, not a pronoun ("room 204, sorry, room 214"), or both are amounts
+    ("seven, sorry, eight"), so "I sent it. Sorry, I missed your call" retracts nothing."""
+    if cue in STRONG_CUES:
+        return True
+    said, then = _without_fillers(retracted), _without_fillers(correction)
+    if not said or not then or len(said) > RETRACTED_WEAK:
+        return False
+    return (said[0] == then[0] and said[0] not in PRONOUNS) or (any(_amount(w) for w in said) and _amount(then[0]))
+
+
+def unit_mark(mark: str, token: str) -> bool:
+    """Whether `token` (lowercase, commas and ending punctuation gone) shows `mark` beside a number:
+    a currency sign before digits, "000" ending the digits, or a unit or "k" right after them."""
+    if mark in ("$", "\u00a3"):
+        return re.search(re.escape(mark) + "[0-9]", token) is not None
+    if mark == "000":
+        return re.search("[0-9]000$", token) is not None
+    return token == mark or re.search("[0-9]" + re.escape(mark) + "$", token) is not None
 
 
 def disfluent_stretch(bare: list[str], i1: int, i2: int, marks: list[bool], ends: list[bool]) -> bool:
     """Whether the words bare[i1:i2], dropped whole, are a filler phrase, a restart or a retraction.
 
+    A restart is said again whole right after it ("did you, did you"), or breaks off on a word that
+    cannot end a clause (BROKEN_OFF) and begins again with the same first word, the same words after
+    a different first one ("can you could you") or a pronoun for a pronoun; a finished clause that
+    shares its first words with the next ("I drink tea, I drink coffee") is not one.
+
     `marks` and `ends` say which words carry punctuation and which end a sentence. A filler phrase
-    goes unless the word before it gives it meaning (FILLER_KEPT_AFTER). A restart ends no sentence
-    and the speaker begins again right after it: with its first two words, with the same first word
-    (up to 4 words), with the same words after a different first one ("can you could you"), or a
-    pronoun for a pronoun ("I we pushed"); filler phrases on either side are ignored, and the repeat may sit on
-    either side of the dropped words as the alignment fell ("so would [you would] anyone"). A
-    retraction ends with a correction cue (`_cue_end`) after at least one word it takes back.
+    goes unless the word before it gives it meaning (FILLER_KEPT_AFTER). A restart ends no sentence;
+    filler phrases on either side are ignored, and the repeat may sit on either side of the dropped
+    words as the alignment fell ("so would [you would] anyone"). A retraction ends with a correction
+    cue (`_cue`) after at least one word it takes back, and what follows corrects it (`corrects`).
     """
     n = i2 - i1
     stretch = bare[i1:i2]
@@ -1106,16 +1143,19 @@ def disfluent_stretch(bare: list[str], i1: int, i2: int, marks: list[bool], ends
             if bare[a:i1] != bare[b:i2] or any(ends[a:b]):
                 continue
             core, after = _without_fillers(bare[a:b]), _without_fillers(bare[b:])
-            m = min(2, len(core))
             broken = len(core) <= RESTART_OPENING_WORDS and core[-1:] and core[-1] in BROKEN_OFF
             if core and (
-                after[:m] == core[:m]
+                after[: len(core)] == core
                 or (broken and after[:1] == core[:1])
                 or (broken and len(core) >= 2 and after[1 : len(core)] == core[1:])
                 or (len(core) == 1 and core[0] in PRONOUNS and after[:1] and after[0] in PRONOUNS)
             ):
                 return True
-    return n <= RETRACTED_WORDS and _cue_end(stretch, marks[i1:i2]) == n
+    found = _cue(stretch, marks[i1:i2])
+    return (
+        n <= RETRACTED_WORDS and found is not None and found[1] == n
+        and corrects(stretch[: found[0]], bare[i2 : i2 + RETRACTED_WORDS], found[2])
+    )
 
 
 def _symbols(token: str) -> list[str]:
@@ -1231,7 +1271,8 @@ def keep_spoken_words(
             if not (
                 w in written
                 or (digits and w in _NUMBER_WORDS)
-                or (disfluencies and digits and w in SLANG_UNITS and unit_shown(w, tokens))
+                or (disfluencies and digits and w in SLANG_UNITS and unit_shown(w, tokens)
+                    and i > 0 and (number(raw_tokens[i - 1]) or raw_bare[i - 1] in _NUMBER_WORDS))
                 or w in CASUAL_DROPPABLE
                 or (i > 0 and raw_bare[i - 1] == w)
                 or (i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == w)
@@ -1282,9 +1323,10 @@ def keep_spoken_words(
     ends = [bool(_END.search(t)) for t in raw_tokens]  # a sentence end after the word
 
     def unit_shown(unit: str, tokens: list[str]) -> bool:
-        """Whether the cleaned `tokens` show what the slang `unit` stood for (UNIT_SHOWN)."""
-        text = "".join(tokens).lower().replace(",", "")
-        return any(mark.replace(",", "") in text for mark in UNIT_SHOWN[unit])
+        """Whether a cleaned token shows what the slang `unit` stood for beside its amount:
+        "$40" for bucks, "2,000" or "2K" for grand, "256 MB" or "256MB" for megs; never "2KB"."""
+        return any(unit_mark(mark, _TRAILING.sub("", t).lower().replace(",", ""))
+                   for mark in UNIT_SHOWN[unit] for t in tokens)
 
     def symbol_written(i1: int, i2: int, j: int) -> bool:
         """Whether raw words i1:i2 are spoken symbols written as their symbols at that place: at
@@ -1314,10 +1356,12 @@ def keep_spoken_words(
             return True
         if slang_unit(i1, i2, written) and all(_bare(t) in WRITTEN_UNITS for t in written):
             return True  # "256 megs" -> "256 MB"
-        end = _cue_end(raw_bare[i1:i2], marks[i1:i2])
-        if end is None or i1 + end >= i2 or end > RETRACTED_WORDS:
+        found = _cue(raw_bare[i1:i2], marks[i1:i2])
+        if found is None or i1 + found[1] >= i2 or found[1] > RETRACTED_WORDS:
             return False
-        rest = i1 + end
+        rest = i1 + found[1]
+        if not corrects(raw_bare[i1 : i1 + found[0]], raw_bare[rest:i2], found[2]):
+            return False
         return (
             [_bare(t) for t in written] == raw_bare[rest:i2]
             or spoken_symbols_joined(raw_tokens[rest:i2], written)

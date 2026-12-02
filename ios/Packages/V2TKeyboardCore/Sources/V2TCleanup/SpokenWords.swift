@@ -118,7 +118,8 @@ let fillerKeptAfter: [[PyStr]: Set<PyStr>] = [
   ["like".py]: words(
     "look looks looked looking sound sounds sounded feel feels felt seem seems seemed would i'd "
       + "you'd we'd they'd he'd she'd i you we they really more less just much something anything "
-      + "nothing exactly kind sort be"),
+      + "nothing exactly kind sort be don't doesn't didn't dont doesnt didnt do does did to will won't "
+      + "wouldn't"),
   ["you".py, "know".py]: words("do does did don't didn't dont didnt if will would could can should might may"),
   ["i".py, "mean".py]: words("what do does did"),
   ["kind".py, "of".py]: kindOfKeptAfter,
@@ -145,6 +146,11 @@ let pausedFillers: Set<[PyStr]> = [["i".py, "mean".py]]
 /// ... and ones that open a sentence as a verb unless a pause follows ("You know my address").
 let openingVerbs: Set<[PyStr]> = [["you".py, "know".py]]
 let retractedWords = 15
+let retractedWeak = 3
+let cardinals = words(
+  "zero oh one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    + "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred "
+    + "thousand million billion")
 let symbolFor: [PyStr: Unicode.Scalar] = [
   "at".py: "@", "dot".py: ".", "slash".py: "/", "dash".py: "-", "hyphen".py: "-", "underscore".py: "_",
   "colon".py: ":", "backslash".py: "\\",
@@ -187,17 +193,27 @@ func withoutFillers(_ words: [PyStr]) -> [PyStr] {
 
 /// Where the first correction cue at or after `start` ends in `words`, or nil; a weak cue counts only beside
 /// a word that carries punctuation (`marks`).
-func cueEnd(_ words: [PyStr], _ marks: [Bool], start: Int = 1) -> Int? {
+func findCue(_ words: [PyStr], _ marks: [Bool], start: Int = 1) -> (start: Int, end: Int, cue: [PyStr])? {
   guard start < words.count else { return nil }
   for i in start..<words.count {
     for cue in correctionCues {
       let end = i + cue.count
       if end <= words.count && Array(words[i..<end]) == cue && (strongCues.contains(cue) || marks[i - 1] || marks[end - 1]) {
-        return end
+        return (i, end, cue)
       }
     }
   }
   return nil
+}
+
+func isAmount(_ word: PyStr) -> Bool { word.contains(where: Py.isDigit) || cardinals.contains(word) }
+
+/// Whether `correction`, said after `cue`, corrects `retracted`, said before it (backends.corrects).
+func corrects(_ retracted: [PyStr], _ correction: [PyStr], _ cue: [PyStr]) -> Bool {
+  if strongCues.contains(cue) { return true }
+  let said = withoutFillers(retracted), then = withoutFillers(correction)
+  guard let first = said.first, let next = then.first, said.count <= retractedWeak else { return false }
+  return (first == next && !pronouns.contains(first)) || (said.contains(where: isAmount) && isAmount(next))
 }
 
 /// Whether the words w[i1..<i2], dropped whole, are a filler phrase, a restart or a retraction
@@ -221,10 +237,9 @@ func disfluentStretch(_ w: [PyStr], _ i1: Int, _ i2: Int, _ marks: [Bool], _ end
       let (a, b) = (i1 - k, i2 - k)
       if Array(w[a..<i1]) != Array(w[b..<i2]) || ends[a..<b].contains(true) { continue }
       let core = withoutFillers(Array(w[a..<b])), after = withoutFillers(Array(w[b...]))
-      let m = min(2, core.count)
       let broken = core.count <= restartOpeningWords && core.last.map(brokenOff.contains) == true
       if !core.isEmpty
-        && (Array(after.prefix(m)) == Array(core.prefix(m))
+        && (Array(after.prefix(core.count)) == core
           || (broken && Array(after.prefix(1)) == Array(core.prefix(1)))
           || (broken && core.count >= 2
             && Array(after.dropFirst().prefix(core.count - 1)) == Array(core.dropFirst()))
@@ -234,7 +249,8 @@ func disfluentStretch(_ w: [PyStr], _ i1: Int, _ i2: Int, _ marks: [Bool], _ end
       }
     }
   }
-  return n <= retractedWords && cueEnd(stretch, Array(marks[i1..<i2])) == n
+  guard n <= retractedWords, let found = findCue(stretch, Array(marks[i1..<i2])), found.end == n else { return false }
+  return corrects(Array(stretch[..<found.start]), Array(w[i2..<min(i2 + retractedWords, w.count)]), found.cue)
 }
 
 /// The symbol characters written in a token, leaving out the punctuation that ends it.
@@ -292,11 +308,24 @@ func spokenSymbolsJoined(_ spoken: [PyStr], _ written: [PyStr]) -> Bool {
 
 /// Whether the cleaned `tokens` show what the slang `unit` stood for (unitShown).
 func isUnitShown(_ unit: PyStr, _ tokens: [PyStr]) -> Bool {
-  let text = Py.lower(tokens.flatMap { $0 }).filter { $0 != "," }
-  return (unitShown[unit] ?? []).contains { mark in
-    let m = mark.filter { $0 != "," }
-    return m.isEmpty || (m.count <= text.count && (0...(text.count - m.count)).contains { Array(text[$0..<$0 + m.count]) == m })
+  (unitShown[unit] ?? []).contains { mark in
+    tokens.contains { unitMark(mark, Py.lower(stripTrailing($0)).filter { $0 != "," }) }
   }
+}
+
+private func isASCIIDigit(_ c: Unicode.Scalar) -> Bool { c.value >= 48 && c.value <= 57 }
+
+/// Whether `token` (lowercase, commas and ending punctuation gone) shows `mark` beside a number
+/// (backends.unit_mark).
+func unitMark(_ mark: PyStr, _ token: PyStr) -> Bool {
+  if mark == "$".py || mark == "£".py {
+    return token.indices.dropLast().contains { token[$0] == mark[0] && isASCIIDigit(token[$0 + 1]) }
+  }
+  let n = mark.count
+  if mark == "000".py {
+    return token.count >= n + 1 && Array(token.suffix(n)) == mark && isASCIIDigit(token[token.count - n - 1])
+  }
+  return token == mark || (token.count >= n + 1 && Array(token.suffix(n)) == mark && isASCIIDigit(token[token.count - n - 1]))
 }
 
 /// Words a number written in digits can stand for ("twenty five percent" -> "25%").
@@ -384,7 +413,8 @@ public func keepSpokenWords(
       let accounted =
         written.contains(w)
         || (digits && numberWords.contains(w))
-        || (disfluencies && digits && slangUnits.contains(w) && isUnitShown(w, Array(tokens)))
+        || (disfluencies && digits && slangUnits.contains(w) && isUnitShown(w, Array(tokens)) && i > 0
+          && (number(rawTokens[i - 1]) || numberWords.contains(rawBare[i - 1])))
         || casualDroppable.contains(w)
         || (i > 0 && rawBare[i - 1] == w)
         || (i == i2 - 1 && i + 1 < rawBare.count && rawBare[i + 1] == w)
@@ -450,7 +480,11 @@ public func keepSpokenWords(
     let written = cleanTokens[j1..<j2]
     if spokenSymbolsJoined(Array(rawTokens[i1..<i2]), Array(written)) { return true }
     if slangUnit(i1, i2, Array(written)) && written.allSatisfy({ writtenUnits.contains(bare($0)) }) { return true }
-    guard let end = cueEnd(Array(rawBare[i1..<i2]), Array(marks[i1..<i2])), i1 + end < i2, end <= retractedWords else { return false }
+    guard let found = findCue(Array(rawBare[i1..<i2]), Array(marks[i1..<i2])), i1 + found.end < i2,
+      found.end <= retractedWords
+    else { return false }
+    let end = found.end
+    guard corrects(Array(rawBare[i1..<i1 + found.start]), Array(rawBare[(i1 + end)..<i2]), found.cue) else { return false }
     let rest = i1 + end
     return written.map { bare($0) } == Array(rawBare[rest..<i2])
       || spokenSymbolsJoined(Array(rawTokens[rest..<i2]), Array(written))
