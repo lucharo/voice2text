@@ -13,8 +13,8 @@ signal until the status file says idle with the new setting:
 then sends SIGTERM and times it until the process exits. The start is timed twice:
 "live" until the status first says idle (the hotkey listener starts right after;
 since 0.6.1 that is before the cleanup model loads, #212) and "start" until it says
-idle with no cleanup model still loading (`cleanup_loading`, which older engines
-never set, so for them the two are the same). The start and Stop always run;
+idle with no model still loading (`cleanup_loading` and, since #244, `stt_loading`,
+which older engines never set, so for them the two are the same). The start and Stop always run;
 `--arms stop` runs only those, with the first speech and cleanup model (`--cleanup` picks another), so a scratch
 folder needs just those two models. Every engine runs with
 its own temporary V2T_HOME, and HOME / HF_HOME pointing at a scratch folder that
@@ -70,7 +70,7 @@ def wait_start(home: Path, expect: dict, proc: subprocess.Popen, since: float) -
         if s and s.get("state") == "idle" and all(s.get(k) == v for k, v in expect.items()):
             now = time.perf_counter() - since
             live = now if live is None else live
-            if not s.get("cleanup_loading"):
+            if not s.get("cleanup_loading") and not s.get("stt_loading"):
                 return live, now
         time.sleep(0.01)
     raise TimeoutError(f"not idle with {expect} after {TIMEOUT_S:.0f}s")

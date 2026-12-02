@@ -202,6 +202,12 @@ class V2TSmokeTests(unittest.TestCase):
         notify = mock.patch.object(app, "_notify")
         notify.start()
         self.addCleanup(notify.stop)
+        # Nor start the helper process that prepares Core ML's speech model (#244): warmup
+        # loads in this process, as for every other backend; the helper's tests use the real one.
+        self.real_prime_stt = app.VoiceToText._prime_stt
+        prime = mock.patch.object(app.VoiceToText, "_prime_stt", return_value=False)
+        prime.start()
+        self.addCleanup(prime.stop)
         # Each engine opens a pill socket; close it with the test. Left to the
         # garbage collector, its ResourceWarning prints into whichever later
         # test is capturing stderr (CI, 2026-10-06: a dictionary-apply test).
@@ -3072,6 +3078,7 @@ class V2TSmokeTests(unittest.TestCase):
                     "reload": True,
                     "restart_signal": "USR2",
                     "cleanup_loading": False,
+                    "stt_loading": False,
                     "config": str(config.config_path()),
                     "error": "",
                     "warning": "",
@@ -3100,6 +3107,7 @@ class V2TSmokeTests(unittest.TestCase):
                 "reload": True,
                 "restart_signal": "USR2",
                 "cleanup_loading": False,
+                "stt_loading": False,
                 "config": str(config.config_path()),
                 "error": "",
                 "warning": "",
@@ -3134,6 +3142,7 @@ class V2TSmokeTests(unittest.TestCase):
                     "reload": True,
                     "restart_signal": "USR2",
                     "cleanup_loading": False,
+                    "stt_loading": False,
                     "config": str(config.config_path()),
                     "error": "",
                     "warning": "",
@@ -7143,6 +7152,152 @@ class V2TSmokeTests(unittest.TestCase):
     @staticmethod
     def _stt(*_args):
         return mock.Mock(sample_rate=16000, decode=mock.Mock(return_value=""), streaming=False)
+
+    class _Helper:
+        """Stands in for the helper process that prepares Core ML's speech model (#244)."""
+
+        def __init__(self, code=0, on_wait=None):
+            self.pid, self.code, self.on_wait, self.killed = 4242, code, on_wait, False
+
+        def wait(self):
+            if self.on_wait:
+                self.on_wait()
+            return self.code
+
+        def poll(self):
+            return None if not self.killed and self.on_wait else self.code
+
+        def kill(self):
+            self.killed = True
+
+    def test_only_core_ml_prepares_its_speech_model_in_a_helper_process(self):
+        coreml = app.VoiceToText(config.Config(backend="parakeet-coreml", stt_model=""))
+        mlx = app.VoiceToText(config.Config(backend="parakeet"))
+        with mock.patch.object(app.subprocess, "Popen", return_value=self._Helper()) as popen:
+            self.assertFalse(self.real_prime_stt(mlx))
+            popen.assert_not_called()
+            self.assertTrue(self.real_prime_stt(coreml))
+
+        self.assertEqual(popen.call_args.args[0], [sys.executable, "-c", app.STT_PRIMER, ""])
+        self.assertIs(coreml.stt_primer, popen.return_value)
+
+    def test_the_hotkey_goes_live_while_a_helper_prepares_the_speech_model(self):
+        """#244: Core ML's preparation holds the GIL for up to 28 s, so it runs in a helper
+        process while the status says idle (with stt_loading) and the listener runs; the
+        engine loads the model after the helper, then the cleanup model."""
+        config.ensure_dirs()
+        voice = app.VoiceToText(config.Config())
+        voice.cfg.preview = ""
+        events = []
+
+        class Listener:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def __enter__(self):
+                events.append("listener")
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def is_alive(self):
+                return True
+
+        def helper_waits():
+            status = config.read_status()
+            events.append(("helper", status["state"], status["stt_loading"], voice.stt is None))
+
+        def make_stt(*args):
+            events.append("stt")
+            return self._stt(*args)
+
+        def make_cleanup(*args):
+            events.append(("cleanup", config.read_status()["stt_loading"]))
+            voice.stopping = True  # leave the loop
+            return self._cleaner(*args)
+
+        with (
+            mock.patch.object(app, "_listener", Listener),
+            mock.patch.object(app, "_resolve_hotkey", return_value=object()),
+            mock.patch.object(app, "globe_key_warning", return_value=""),
+            mock.patch.object(app.signal, "signal"),
+            mock.patch.object(voice, "_start_hotkey_thread"),
+            mock.patch.object(app.VoiceToText, "_prime_stt", self.real_prime_stt),
+            mock.patch.object(app.subprocess, "Popen", return_value=self._Helper(on_wait=helper_waits)),
+            mock.patch.object(backends, "make_stt", side_effect=make_stt),
+            mock.patch.object(backends, "make_cleanup", side_effect=make_cleanup),
+        ):
+            voice.run()
+
+        self.assertEqual(events, ["listener", ("helper", "idle", True, True), "stt", ("cleanup", False)])
+
+    def test_a_dictation_released_while_the_speech_model_loads_waits_for_it_then_pastes(self):
+        voice = app.VoiceToText(config.Config(save_history=False, cleanup_enabled=False))
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice.stt_pending, voice.stt_primer = True, self._Helper()
+        voice.recording = True
+        voice.frames = [np.ones((8, 1), dtype=np.float32)]
+
+        voice.stop_recording()
+
+        self.assertEqual(config.read_status()["state"], "loading-stt")
+        stt = mock.Mock(sample_rate=16000, streaming=False, decode=mock.Mock(side_effect=["", "raw words"]))
+        with mock.patch.object(backends, "make_stt", return_value=stt):
+            voice._load_deferred_stt()
+        self.assertEqual(config.read_status()["state"], "loading-stt")  # not Ready meanwhile
+        with mock.patch.object(voice, "paste_to_cursor") as paste:
+            voice.process_next(timeout=0)
+
+        paste.assert_called_once_with("raw words")
+        self.assertFalse(voice.stt_pending)
+
+    def test_the_speech_model_loads_only_once_no_recording_is_open(self):
+        """Core ML's load holds the GIL, which would stall an open recording's audio."""
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.stt_pending, voice.stt_primer = True, self._Helper()
+        voice.recording = True
+        open_at_load = []
+
+        def recording_ends(_seconds):
+            voice.recording = False
+
+        def make_stt(*args):
+            open_at_load.append(voice.recording)
+            return self._stt(*args)
+
+        with (
+            mock.patch.object(app.time, "sleep", side_effect=recording_ends) as sleep,
+            mock.patch.object(backends, "make_stt", side_effect=make_stt),
+        ):
+            voice._load_deferred_stt()
+
+        sleep.assert_called_once()
+        self.assertEqual(open_at_load, [False])
+
+    def test_a_failed_helper_leaves_the_engine_to_load_the_speech_model_itself(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.stt_pending, voice.stt_primer = True, self._Helper(code=1)
+        with mock.patch.object(backends, "make_stt", side_effect=self._stt) as make_stt:
+            voice._load_deferred_stt()
+
+        make_stt.assert_called_once()
+        self.assertIsNotNone(voice.stt)
+        self.assertFalse(voice.stt_pending)
+
+    def test_a_stop_while_the_helper_prepares_exits_at_once_and_ends_the_helper(self):
+        config.ensure_dirs()
+        voice = app.VoiceToText(config.Config())
+        voice.startup_complete = True
+        voice.stt_pending = True
+        helper = voice.stt_primer = self._Helper(on_wait=lambda: None)
+        with self.assertRaises(SystemExit):
+            voice._handle_signal(signal.SIGTERM)
+
+        voice.shutdown()
+
+        self.assertTrue(helper.killed)
 
     def test_a_cleanup_model_that_fails_to_load_still_stops_the_engine(self):
         with self.assertRaises(SystemExit):

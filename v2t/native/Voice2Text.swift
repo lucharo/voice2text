@@ -895,15 +895,17 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let heardTail = phase == "recording" ? status["partial"] as? String ?? "" : ""
         // the hotkey already works while the cleanup model loads after a start (#212)
         let cleanupLoading = status["cleanup_loading"] as? Bool == true
+        // likewise the speech model, prepared by a helper process meanwhile (#244)
+        let sttLoading = status["stt_loading"] as? Bool == true
         let other = otherCopy
-        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(engineRestartsOnSignal)|\(cleanupLoading)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
         case "permissions": ("hourglass", "Checking permissions…", nil)
         case "starting", "loading-stt": ("hourglass", "Loading transcription model…", nil)
         case "loading-cleanup": ("hourglass", "Loading cleanup model…", nil)
-        case "idle": ("waveform", cleanupLoading ? "Ready · cleanup model loading…" : "Ready", nil)
+        case "idle": ("waveform", sttLoading ? "Ready · speech model loading…" : cleanupLoading ? "Ready · cleanup model loading…" : "Ready", nil)
         case "cancelled": ("arrow.uturn.backward", "Dictation cancelled · Undo available", nil)
         case "recording": ("waveform.circle.fill", heardWords > 0 ? "Recording… \(heardWords) words" : "Recording…", .systemRed)
         case "transcribing": ("ellipsis.circle", "Transcribing…", nil)
@@ -1465,7 +1467,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settingsReadForWindowAt = Date()
             runConfig([])
         }
-        assign(\.phase, phase)
+        // the window's model rows and download progress treat a speech model still loading
+        // behind a live hotkey (#244) as loading, as before the hotkey went live first
+        assign(\.phase, phase == "idle" && status["stt_loading"] as? Bool == true ? "loading-stt" : phase)
         assign(\.engineInstalled, pythonExecutable != nil)
         assign(\.microphone, microphoneGranted)
         assign(\.accessibility, AXIsProcessTrusted())
