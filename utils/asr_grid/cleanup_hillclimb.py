@@ -503,9 +503,12 @@ def clean_many(cleaner, variant: Variant, mode_key: str, items: list[dict]):
 
 
 def get_variant(name: str) -> Variant | None:
-    """A named variant, or `opt:<campaign>`, the harness cleanup_optimize.py kept for a campaign."""
+    """A named variant, or `opt:<campaign>`, the harness cleanup_optimize.py kept for a campaign: its
+    live state under ROOT/opt, else the copy committed in cleanup_harnesses/ (#253's campaigns)."""
     if name.startswith("opt:"):
-        h = json.loads((ROOT / "opt" / name[4:] / "harness.json").read_text())["harness"]
+        live = ROOT / "opt" / name[4:] / "harness.json"
+        path = live if live.exists() else Path(__file__).parent / "cleanup_harnesses" / f"{name[4:]}.json"
+        h = json.loads(path.read_text())["harness"]
         return Variant(h["system"], [tuple(e) for e in h["examples"]], True, h.get("sampling") or {})
     variants = _variants()
     if name not in variants:
@@ -654,12 +657,23 @@ def cmd_va_csv(a) -> None:
     missing = [r["id"] for r in rows if r["id"] not in got]
     if missing:
         sys.exit(f"{len(missing)} clips not run yet")
-    name = a.run + ("+model" if a.model_text else "")
+    from v2t import backends
+
+    name = a.run + ("+model" if a.model_text else "+length" if a.length_guard_only else "")
     for r in rows:
         # --model-text: the small model's own text, before v2t's guard; a draft with a chunk that hit
-        # its token limit keeps the guarded text, which has that chunk as spoken
+        # its token limit keeps the guarded text, which has that chunk as spoken.
+        # --length-guard-only: the model's text where it passes the length guard, the chunk where it
+        # fails, and no keep_spoken_words (which puts back words the model dropped or changed)
         rec = got[r["id"]]
-        r["v2t_clean"] = rec["model"] if a.model_text and not rec.get("stats", {}).get("limited") else rec["clean"]
+        limited = rec.get("stats", {}).get("limited")
+        chunks, parts = backends.chunk_text(r["v2t_raw"]), rec.get("model_parts") or []
+        if a.length_guard_only and not limited and len(parts) == len(chunks):
+            r["v2t_clean"] = " ".join(
+                m.strip() if m.strip() and backends.within_length_guard(c, m.strip(), "casual", True) else c
+                for c, m in zip(chunks, parts)).strip()
+        else:
+            r["v2t_clean"] = rec["model"] if a.model_text and not limited else rec["clean"]
         r["cleanup_model"] = name
         r["cleanup_s"] = rec["seconds"]
     out = VA / f"data-{name}.csv"
@@ -802,6 +816,7 @@ def main() -> None:
     v = sub.add_parser("va-csv")
     v.add_argument("--run", required=True)
     v.add_argument("--model-text", action="store_true", help="the model's text before the guard")
+    v.add_argument("--length-guard-only", action="store_true", help="the length guard without keep_spoken_words")
     v.set_defaults(fn=cmd_va_csv)
     g = sub.add_parser("reguard")
     g.add_argument("--set", default="dev", choices=["train", "dev", "va"])

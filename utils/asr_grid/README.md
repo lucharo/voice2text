@@ -170,6 +170,46 @@ va`, `va-csv`, then `voicearena.py judge --data data-<run>.csv`. `apple-export` 
 | `v2+train3` (shipped), Qwen3.5 0.8B | 50.3% | +2.6 (−0.7 to +6.0) |
 | `v2r+train5`, Qwen3.5 2B | 51.0% | +3.3 (−0.7 to +7.3) |
 
+### Searching the cleanup prompt automatically
+
+[`cleanup_optimize.py`](cleanup_optimize.py) searches the casual cleanup's prompt, worked examples
+and decoding (temperature, top_p, repeat_penalty) with Harness²'s propose, probe, compose, select
+and reflect loop: Claude Opus 5.5 proposes, the small model cleans the 150 training drafts, the
+best goes to the 450 dev drafts, and Voice Arena is judged only at the end. It stays one call per
+chunk. Without MLX, both scripts run GGUF builds of the same models through llama.cpp's
+llama-server (`cleanup_hillclimb.py serve`), one request per server: with several requests per
+server its batching changed 52 of 450 greedy drafts between identical runs.
+
+On a 96-core Linux node (Q4_K_M builds, 2 Dec 2026), the shipped prompt scored on dev: Qwen3.5
+0.8B 41.3%, 2B 52.0%, 4B 58.2%, MiniCPM5 2B 50.7%, Granite 4.2 3B 56.9% (its Q4_K_M keeps writing
+after the answer on 63% of chunks, so Granite ran at Q8_0). Eight steps each (the cost is the
+editor's tokens; the search kept the greedy decoding every time, and on the 2B harness every
+sampling setting tried scored 1.6 to 5.3 points lower on dev):
+
+| Searched harness ([`cleanup_harnesses/`](cleanup_harnesses)) | Dev, shipped → searched | Voice Arena ZER | Change from raw (95% CI) | Editor cost |
+|---|---|---|---|---|
+| Raw transcript | | 48.3% | | |
+| Qwen3.5 0.8B, shipped prompt | | 51.0% | +2.6 (−0.7 to +6.6) | |
+| Qwen3.5 0.8B, `opt:cpu-q08b` | 41.3% → 50.0% | 53.0% | +4.6 (+0.7 to +9.3) | $7.70 |
+| Qwen3.5 2B, shipped prompt | | 53.0% | +4.6 (+0.7 to +9.3) | |
+| Qwen3.5 2B, `opt:cpu-q2b` | 52.0% → 60.0% | 53.6% | +5.3 (+1.3 to +9.9) | $10.09 |
+| Qwen3.5 4B, shipped prompt | | 53.6% | +5.3 (0.0 to +10.6) | |
+| Qwen3.5 4B, `opt:cpu-q4b` | 58.2% → 68.0% | 57.6% | +9.3 (+4.0 to +14.6) | $7.52 |
+
+Paired against the shipped prompt on the same model, on Voice Arena: 4B +4.0 points (0.0 to +7.9;
+8 clips better, 2 worse), 0.8B +2.0 (0.0 to +4.6; 3 better), 2B +0.7 (0.0 to +2.0; 1 better).
+The dev gains come mostly from disfluencies the synthetic set is full of; most Voice Arena clips
+are fluent. The searched prompts are 911 to 1,024 words against the shipped 797.
+
+v2t's word guard (`keep_spoken_words`) costs little ZER and saves a lot of edits. Judged on the
+model's own text: 2B shipped 55.0% ZER without it against 53.0% with it (paired +2.0, −1.3 to
++5.3), but AMEND 3.37% against 1.16%, because the model now and then answers or rewrites the
+dictation; 4B searched 60.3% against 57.6% (+2.6, −0.7 to +6.6), AMEND 1.58% against 0.94%. The
+length guard alone catches one or two of those rewrites (2B shipped: AMEND 1.94%). What the word
+guard reverts that the judge wanted: a filler `like`, a misheard word (`Gift ideals` → `ideas`),
+`playin'` → `playing`, and a restart (`is it's due`). Voice Arena judging cost $30.29 over these
+runs (528 calls, raw re-scored once).
+
 ## Reading the numbers
 
 - **Wait** is seconds from release to the final text: the whole-file decode for an offline

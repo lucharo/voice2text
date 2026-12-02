@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -162,6 +163,15 @@ class HarnessSampling(unittest.TestCase):
                                "sampling": {"temperature": 9, "top_p": 0, "repeat_penalty": 0.1}})
         self.assertEqual(h, {"system": "s", "examples": [["a", "A"]],
                              "sampling": {"temperature": 1.5, "top_p": 0.05, "repeat_penalty": 0.8}})
+
+    def test_a_committed_campaign_harness_loads_when_no_live_state_exists(self):
+        empty = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, empty)
+        committed = json.loads((ROOT / "utils/asr_grid/cleanup_harnesses/cpu-q4b.json").read_text())["harness"]
+        with unittest.mock.patch.object(hc, "ROOT", empty):
+            v = hc.get_variant("opt:cpu-q4b")
+        self.assertEqual((v.system, v.examples, v.sampling),
+                         (committed["system"], [tuple(e) for e in committed["examples"]], committed["sampling"]))
 
     def test_an_opt_campaign_without_sampling_loads_as_greedy(self):
         self.assertEqual(co._variant({"system": "s", "examples": [["a", "A"]]}).sampling, {})
