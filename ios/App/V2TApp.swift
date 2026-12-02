@@ -38,6 +38,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     let env = ProcessInfo.processInfo.environment
     // the keyboard UI tests start with an empty dictionary: a word an earlier test kept ("Teh") would stop
     // the next one's autocorrect (#147)
+    if env["V2T_MIC_PROBE"] == "1" {  // #243 probe
+      Settings.shared.defaults.set(true, forKey: "micProbe")
+      Settings.shared.defaults.removeObject(forKey: "micProbeResult")
+    }
     if env["V2T_RESET_DICTIONARY"] == "1" { try? PersonalDictionary().save(PersonalDictionary.header) }
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
     Settings.shared.previewGlobeKey = env["V2T_PREVIEW_GLOBE"].map { $0 == "1" }
@@ -143,6 +147,9 @@ struct HomeView: View {
               }
             }
             .accessibilityIdentifier("v2t.try")
+          if ProcessInfo.processInfo.environment["V2T_MIC_PROBE_READ"] == "1" {  // #243 probe
+            Text("probe: " + (Settings.shared.defaults.string(forKey: "micProbeResult") ?? "none")).accessibilityIdentifier("v2t.micprobe")
+          }
         }
         Section("Dictation") {
           WarmRow()

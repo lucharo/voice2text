@@ -199,6 +199,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     releaseEdgeTouches()
+    MicProbe.runIfAsked(fullAccess: hasFullAccess)
   }
 
   /// iOS holds back touches within about 30 pt of the screen's left and right edges while its own edge gestures
