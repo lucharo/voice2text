@@ -6015,6 +6015,54 @@
    }
   },
   {
+   "raw": "twenty uh five bucks",
+   "clean": "$2, $5.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "twenty uh five bucks.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty uh five bucks",
+   "clean": "$25.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$25.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "forty bucks and ten quid",
+   "clean": "$40 and \u00a310.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$40 and \u00a310.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "spend a grand",
+   "clean": "Spend $1,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Spend $1,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],

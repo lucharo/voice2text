@@ -158,8 +158,6 @@ let spokenSymbols = Set(symbolFor.keys)
 /// Symbols that glue the words either side into one name, so a joined word never ends on one or starts on one
 /// right after another join; a dash may start a flag ("-e -o") and a slash may end a path ("/tmp/").
 let glueSymbols = words("at dot underscore")
-/// Words that can go on an amount said in words, so an amount with a slang unit never starts right after one.
-let amountEdge = cardinals.union(words("a and point half quarter minus"))
 private let symbolChars = Set(symbolFor.values)
 /// An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
 /// amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB"); the
@@ -305,7 +303,7 @@ func spokenAmount(_ words: [PyStr]) -> PyStr? {
       frac = Int(digits + String(repeating: "0", count: 3 - places.count))!
       said = true
       break
-    } else if w != "and".py {
+    } else if w != "and".py || !said || i == words.count - 1 {  // "and" only inside an amount
       return nil
     }
     said = true
@@ -363,6 +361,8 @@ struct DisfluencyPlan {
   private(set) var dropsFrom: [Int: [Int]] = [:]
   /// The word whose repeat lets a restart go; keepSpokenWords never lets a restart and its witness both go.
   private(set) var witness: [[Int]: Int] = [:]
+  /// Where the whole amount said before each slang unit starts, fillers aside, so its written form is never split.
+  private(set) var amountStart: [Int: Int] = [:]
   private var after: [Int: [PyStr]] = [:]
 
   init(_ tokens: [PyStr]) {
@@ -375,6 +375,9 @@ struct DisfluencyPlan {
     drops = licensedAlone.union(restartSpans)
     for span in restartSpans.subtracting(licensedAlone) {
       if let w = witnessOf(span[0], span[1]) { witness[span] = w }
+    }
+    for (u, w) in bareTokens.enumerated() where unitForms[w] != nil {
+      if u > 0, let s = (max(0, u - pieceWords)..<u).first(where: { amount($0, u) != nil }) { amountStart[u] = s }
     }
     for span in drops.sorted(by: { ($0[0], $0[1]) < ($1[0], $1[1]) }) { dropsFrom[span[0], default: []].append(span[1]) }
   }
@@ -527,34 +530,38 @@ struct DisfluencyPlan {
     return out
   }
 
-  /// Whether `written` is raw words i1..<i2, an amount and a slang unit after it, written in one of the unit's
-  /// forms with the same number (backends.DisfluencyPlan.unit).
+  /// The amount said in raw words i..<e, fillers aside, as (negative, digits), or nil
+  /// (backends.DisfluencyPlan._amount).
+  func amount(_ i: Int, _ e: Int) -> (negative: Bool, digits: PyStr)? {
+    let idx = (i..<e).filter { !fillerWord($0) }
+    guard let first = idx.first, first == i else { return nil }
+    var said = idx.map { Py.lower(stripTrailing(tokens[$0])).filter { $0 != "," } }
+    var words = idx.map { bareTokens[$0] }
+    let negative = words[0] == "minus".py || said[0].first == "-"
+    if said[0].first == "-" {
+      said[0] = Array(said[0].dropFirst())
+    } else if negative {
+      (said, words) = (Array(said.dropFirst()), Array(words.dropFirst()))
+    }
+    if words.isEmpty { return nil }
+    if said.count == 1, let lead = said[0].first, isASCIIDigit(lead), said[0].allSatisfy({ isASCIIDigit($0) || $0 == "." }) {
+      return (negative, said[0])
+    }
+    return spokenAmount(words).map { (negative, $0) }
+  }
+
+  /// Whether `written` is raw words i1..<i2, the whole amount said before a slang unit (amountStart) and the
+  /// unit, written in one of the unit's forms with the same number (backends.DisfluencyPlan.unit).
   func unit(_ i1: Int, _ i2: Int, _ written: ArraySlice<PyStr>) -> Bool {
-    guard i2 - i1 >= 2, let forms = unitForms[bareTokens[i2 - 1]], (1...2).contains(written.count) else { return false }
-    var said = tokens[i1..<i2 - 1].map { Py.lower(stripTrailing($0)).filter { $0 != "," } }
-    var amount = Array(bareTokens[i1..<i2 - 1])
+    guard let forms = unitForms[bareTokens[i2 - 1]], amountStart[i2 - 1] == i1, (1...2).contains(written.count),
+      let said = amount(i1, i2 - 1)
+    else { return false }
     var text = Array(written.map { Py.lower(stripTrailing($0)).filter { $0 != "," } }.joined(separator: [" "]))
-    if amount[0] == "minus".py || said[0].first == "-" {  // "minus forty bucks" -> "-$40"
+    if said.negative {  // "minus forty bucks" -> "-$40"
       guard text.first == "-" else { return false }
       text.removeFirst()
-      if said[0].first == "-" {
-        said = [Array(said[0].dropFirst())] + said.dropFirst()
-      } else {
-        (said, amount) = (Array(said.dropFirst()), Array(amount.dropFirst()))
-      }
-      if amount.isEmpty { return false }
     }
-    let digits: PyStr
-    if said.count == 1, let first = said[0].first, isASCIIDigit(first),
-      said[0].allSatisfy({ isASCIIDigit($0) || $0 == "." })
-    {
-      digits = said[0]
-    } else if let spoken = spokenAmount(amount) {
-      digits = spoken
-    } else {
-      return false
-    }
-    return showsAmount(text, forms, digits)
+    return showsAmount(text, forms, said.digits)
   }
 
   /// Whether `written` is one word, raw words i1..<i2 joined up (spokenSymbolsJoined).
@@ -789,8 +796,7 @@ public func keepSpokenWords(
           {
             found.append((e, f, worded))
           } else if e - i <= pieceWords
-            && ((plan.unit(i, e, written) && !(i > 0 && (amountEdge.contains(rawBare[i - 1]) || number(rawTokens[i - 1]))))
-              || (written.allSatisfy(license) && licensed(written, i, e)))
+            && (plan.unit(i, e, written) || (written.allSatisfy(license) && licensed(written, i, e)))
           {
             found.append((e, f, false))
           }

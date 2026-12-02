@@ -304,6 +304,11 @@ DISFLUENT = [
     ("twenty five bucks", "$2, $5."),
     ("mail jo at brightline dot co", "Mail jo @ brightline.co."),
     ("under legal slash 2025", "Under legal / 2025."),
+    # the tenth review of #257: the whole amount before a unit, fillers aside; "and" between two amounts
+    ("twenty uh five bucks", "$2, $5."),
+    ("twenty uh five bucks", "$25."),
+    ("forty bucks and ten quid", "$40 and £10."),
+    ("spend a grand", "Spend $1,000."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),

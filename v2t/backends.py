@@ -1036,9 +1036,6 @@ SPOKEN_SYMBOLS = frozenset(SYMBOL_FOR)
 # never ends on one or starts on one right after another join; a dash may start a flag ("-e -o") and a
 # slash may end a path ("/tmp/")
 GLUE_SYMBOLS = frozenset({"at", "dot", "underscore"})
-# words that can go on an amount said in words, so an amount with a slang unit never starts right after one
-# ("twenty [five bucks]" -> "$2, $5")
-AMOUNT_EDGE = CARDINALS | {"a", "and", "point", "half", "quarter", "minus"}
 _SYMBOL_CHARS = frozenset(SYMBOL_FOR.values())
 # An amount said with a slang unit, and how it may be written when the unit goes: one of `prefixes`, the
 # amount, one of `suffixes` ("forty bucks" -> "$40", "two grand" -> "2,000" or "2K", "256 megs" -> "256 MB");
@@ -1179,7 +1176,7 @@ def _spoken_amount(words: list[str]) -> str | None:
             frac = int("".join(str(_ONES[d]) for d in places).ljust(3, "0"))
             said = True
             break
-        elif w != "and":
+        elif w != "and" or not said or i == len(words) - 1:  # "and" only inside an amount
             return None
         said = True
     if not said:
@@ -1245,6 +1242,14 @@ class DisfluencyPlan:
         # the word whose repeat lets a restart go: "I" at 2 for [I] in "I uh I uh went", "I" at 0 for
         # [I uh] two words later; keep_spoken_words never lets a restart and its witness both go
         self.witness = {span: w for span in restarts - licensed_alone if (w := self._witness(*span)) is not None}
+        # where the whole amount said before each slang unit starts, fillers aside ("twenty uh five
+        # bucks" from "twenty"; "forty bucks and ten quid" from "ten"), so its written form is never
+        # split ("$2, $5")
+        self.amount_start = {
+            u: s for u, w in enumerate(self.bare) if w in UNIT_FORMS
+            for s in [next((s for s in range(max(0, u - PIECE_WORDS), u) if self._amount(s, u) is not None), None)]
+            if s is not None
+        }
 
     def _filler_at(self, at: int) -> tuple | None:
         return next((p for p in FILLER_PHRASES if tuple(self.bare[at : at + len(p)]) == p), None)
@@ -1382,27 +1387,40 @@ class DisfluencyPlan:
                 out.add((a - t, b - t))
         return out
 
+    def _amount(self, i: int, e: int) -> tuple[bool, str] | None:
+        """The amount said in raw words i:e, fillers aside, as (negative, digits), or None: one number
+        written in digits ("89", "-40") or an amount in words (`_spoken_amount`), "minus" before it."""
+        idx = [k for k in range(i, e) if not self._filler_word(k)]
+        if not idx or idx[0] != i:
+            return None
+        said = [_TRAILING.sub("", self.tokens[k]).lower().replace(",", "") for k in idx]
+        amount = [self.bare[k] for k in idx]
+        negative = amount[0] == "minus" or said[0].startswith("-")
+        if said[0].startswith("-"):
+            said[0] = said[0][1:]
+        elif negative:
+            said, amount = said[1:], amount[1:]
+        if not amount:
+            return None
+        if len(said) == 1 and said[0] and "0" <= said[0][0] <= "9" and all("0" <= ch <= "9" or ch == "." for ch in said[0]):
+            return negative, said[0]
+        digits = _spoken_amount(amount)
+        return None if digits is None else (negative, digits)
+
     def unit(self, i1: int, i2: int, written: list[str]) -> bool:
-        """Whether `written` is raw words i1:i2, an amount and a slang unit after it, written in one of
-        the unit's forms (UNIT_FORMS) with the same number: "$40" or "$89" for "forty bucks" or "89
-        bucks", "2,000" or "2K" for "two grand", "256 MB" for "256 megs"; never "2KB" or "40 GB"."""
-        forms = UNIT_FORMS.get(self.bare[i2 - 1]) if i2 - i1 >= 2 else None
-        if forms is None or not 1 <= len(written) <= 2:
+        """Whether `written` is raw words i1:i2, the whole amount said before a slang unit
+        (`amount_start`) and the unit, written in one of the unit's forms (UNIT_FORMS) with the same
+        number: "$40" or "$89" for "forty bucks" or "89 bucks", "2,000" or "2K" for "two grand",
+        "256 MB" for "256 megs"; never "2KB", "40 GB" or "$5" for "twenty five bucks"."""
+        forms = UNIT_FORMS.get(self.bare[i2 - 1])
+        if forms is None or self.amount_start.get(i2 - 1) != i1 or not 1 <= len(written) <= 2:
             return False
-        said = [_TRAILING.sub("", t).lower().replace(",", "") for t in self.tokens[i1 : i2 - 1]]
-        amount = self.bare[i1 : i2 - 1]
+        negative, digits = self._amount(i1, i2 - 1)
         text = " ".join(_TRAILING.sub("", t).lower().replace(",", "") for t in written)
-        if amount[0] == "minus" or said[0].startswith("-"):  # "minus forty bucks" -> "-$40"
+        if negative:  # "minus forty bucks" -> "-$40"
             if not text.startswith("-"):
                 return False
             text = text[1:]
-            said, amount = ([said[0][1:], *said[1:]], amount) if said[0].startswith("-") else (said[1:], amount[1:])
-            if not amount:
-                return False
-        if len(said) == 1 and said[0] and all("0" <= ch <= "9" or ch == "." for ch in said[0]) and "0" <= said[0][0] <= "9":
-            digits = said[0]
-        elif (digits := _spoken_amount(amount)) is None:
-            return False
         return _shows_amount(text, forms, digits)
 
     def joined(self, i1: int, i2: int, written: list[str]) -> bool:
@@ -1633,7 +1651,7 @@ def keep_spoken_words(
                     ):
                         yield e, f, worded
                     elif e - i <= PIECE_WORDS and (
-                        (plan.unit(i, e, written) and not (i > 0 and (raw_bare[i - 1] in AMOUNT_EDGE or number(raw_tokens[i - 1]))))
+                        plan.unit(i, e, written)
                         or (all(license(t) for t in written) and licensed(written, i, e))
                     ):
                         yield e, f, False
