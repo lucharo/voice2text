@@ -149,6 +149,27 @@ Vertex AI by default (`--provider openrouter` for AMEND's own route); calls are 
 so a rerun after a cleanup change pays only for the drafts that changed (about $9 for a full run,
 2 Dec 2026). The steps are in the script's docstring.
 
+### Hill-climbing the casual cleanup
+
+[`cleanup_hillclimb.py`](cleanup_hillclimb.py) tunes the casual cleanup without tuning on Voice
+Arena (#253). `synth` writes spoken drafts and the text the speaker meant with Claude Opus 5.5
+(600 drafts in 24 calls, $5.19, 2 Dec 2026), split by batch into a training pool, which worked
+examples come from, and a dev set. `run` cleans a set as v2t would, with a variant's prompt,
+examples and guard; `score` compares every run on a set with the intended text after the Open ASR
+Leaderboard's normalisation, a free stand-in for the judge; `reguard` redoes the guards from the
+kept model text after a change to them. Only a variant worth it goes to Voice Arena: `run --set
+va`, `va-csv`, then `voicearena.py judge --data data-<run>.csv`. `apple-export` and
+`apple-import` run a variant through Apple's on-device model with
+[`apple_cleanup.swift`](apple_cleanup.swift) on a Mac with Apple Intelligence on.
+
+| Casual cleanup, Voice Arena's 151 clips | ZER | Change from raw (95% CI) |
+|---|---|---|
+| Raw transcript (Parakeet v3, Core ML) | 47.7% | |
+| Cleanup up to 0.6.2, Qwen3.5 2B | 49.7% | +2.0 (0.0 to +4.6) |
+| `v2+train3` (shipped), Qwen3.5 2B | 52.3% | +4.6 (+1.3 to +8.6) |
+| `v2+train3` (shipped), Qwen3.5 0.8B | 50.3% | +2.6 (−0.7 to +6.0) |
+| `v2r+train5`, Qwen3.5 2B | 51.0% | +3.3 (−0.7 to +7.3) |
+
 ## Reading the numbers
 
 - **Wait** is seconds from release to the final text: the whole-file decode for an offline

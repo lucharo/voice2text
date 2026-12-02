@@ -12,7 +12,9 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "cleanup")
 /// quoted block (CleanupPrompt.appleFrame, #126) under the permissive content guardrails (0 refusals in
 /// 600), greedy, at most 3x the chunk's words, 30 s per chunk. Every chunk then passes the Mac's guards: a length guard, and keep_spoken_words,
 /// which puts back any word the model dropped or changed that it had no licence to (fillers, repeats,
-/// numbers in digits and dictionary spellings excepted). Any failure keeps the words as heard.
+/// numbers in digits and dictionary spellings excepted; since #253 also restarts, filler phrases, spoken
+/// symbols joined and slang units, as on the Mac, where it was measured with Qwen3.5 2B, not yet with
+/// Apple's model). Any failure keeps the words as heard.
 struct Cleaner: Sendable {
   let kind: Recommendation.Cleanup
 
@@ -55,10 +57,10 @@ struct Cleaner: Sendable {
         continue
       }
       let c = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-      if c.isEmpty || !withinLengthGuard(raw: chunk, clean: c, mode: mode) {
+      if c.isEmpty || !withinLengthGuard(raw: chunk, clean: c, mode: mode, disfluencies: mode == .casual) {
         parts.append(chunk)
       } else {
-        parts.append(mode == .casual ? keepSpokenWords(raw: chunk, clean: c, vocabulary: terms).text : c)
+        parts.append(mode == .casual ? keepSpokenWords(raw: chunk, clean: c, vocabulary: terms, disfluencies: true).text : c)
       }
     }
     let out = parts.joined(separator: " ").trimmingCharacters(in: .whitespaces)
