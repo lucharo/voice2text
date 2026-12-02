@@ -6183,6 +6183,54 @@
    }
   },
   {
+   "raw": "I I mean it seriously",
+   "clean": "Mean it seriously.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I Mean it seriously.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jane at acme research corp dot com",
+   "clean": "Mail jane@acme research corp.com.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jane at acme research corp.com.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jane at acme research corp dot com",
+   "clean": "Mail jane@acmeresearchcorp.com.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jane@acmeresearchcorp.com.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at um staging dot fernhill.io slash admin",
+   "clean": "At staging.fernhill.io/admin.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "At staging.fernhill.io/admin.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],

@@ -1238,10 +1238,24 @@ class DisfluencyPlan:
         self.filler_words = {k for a, b in fillers for k in range(a, b)}
         # ... and those a restart is compared without: a filler phrase where it is one, a pause aside
         # ("was I mean it was" restarts; "do you know, do they" is two questions)
-        self.restart_fillers = {
-            k for at in range(len(self.bare)) if (p := self._filler_at(at)) and self._is_filler(p, at, pause=False)
-            for k in range(at, at + len(p))
-        }
+        phrases = [
+            (at, at + len(p)) for at in range(len(self.bare))
+            if (p := self._filler_at(at)) and self._is_filler(p, at, pause=False)
+        ]
+        self.restart_fillers = {k for a, b in phrases for k in range(a, b)}
+        # a restart never starts or ends inside one of those ("I [I] mean it" is no restart of "I")
+        self._inside = {k for a, b in phrases for k in range(a + 1, b)}
+        # the "at" an address's later dot or underscore belongs to, back over words with no pause
+        # ("jane at acme research corp dot com"): when that "at" is written "@", the dot is written in
+        # the same joined word (keep_spoken_words checks it after its pass)
+        self.address_head: dict[int, int] = {}
+        for g, w in enumerate(self.bare):
+            if w in ("dot", "underscore"):
+                k = g - 1
+                while k >= max(0, g - PIECE_WORDS) and not self.marks[k] and self.bare[k] != "at":
+                    k -= 1
+                if k >= max(0, g - PIECE_WORDS) and self.bare[k] == "at" and not self.marks[k]:
+                    self.address_head[g] = k
         licensed_alone = self._same_words(fillers | self._retractions())
         restarts = self._same_words(self._restarts())
         self.drops = licensed_alone | restarts
@@ -1314,7 +1328,7 @@ class DisfluencyPlan:
             for b in range(a + 1, min(a + RESTART_WORDS, len(bare)) + 1):
                 if any(self.ends[a:b]):
                     break
-                if not self._plain(a, b):
+                if not self._plain(a, b) or a in self._inside or b in self._inside:
                     continue
                 # fillers aside, where they are fillers: "do you know, do they" is two questions
                 core = [bare[k] for k in range(a, b) if k not in self.restart_fillers]
@@ -1617,11 +1631,14 @@ def keep_spoken_words(
     plan = DisfluencyPlan(raw_tokens) if disfluencies else None
 
     banned: set[tuple[int, int]] = set()  # restarts whose witness also went (see the loop below)
+    banned_joins: set[tuple[int, int]] = set()  # "@" joins that left their address's dot outside
     taken: list[tuple[int, int]] = []  # the marked stretches let go so far
+    taken_joins: list[tuple[int, int]] = []  # the raw spans written as one joined word so far
 
-    def written_as(i1: int, i2: int, j1: int, j2: int) -> list[tuple[int, int]] | None:
-        """With `disfluencies`, the marked stretches clean words j1:j2 leave out when they are raw
-        words i1:i2 cut into pieces in order, or None when they are not. Each piece is a stretch
+    def written_as(i1: int, i2: int, j1: int, j2: int) -> tuple[list, list] | None:
+        """With `disfluencies`, the marked stretches clean words j1:j2 leave out and the raw spans
+        they write as one joined word, when they are raw words i1:i2 cut into pieces in order, or
+        None when they are not. Each piece is a stretch
         the plan marks droppable written as nothing (never two back to back: "can you can you
         grab" loses one restart, not both), a word kept as said, or a form compiled from the
         piece's raw words: spoken symbols joined into one word (one with a word in it not ending on
@@ -1651,8 +1668,9 @@ def keep_spoken_words(
                         f == j + 1 and plan.joined(i, e, written)
                         and not (worded and raw_bare[e - 1] in GLUE_SYMBOLS and e < len(raw_bare))
                         and not (worded and joined and raw_bare[i] in GLUE_SYMBOLS)
-                        # nor goes on an address after a space: "jane@acme corp.com"
+                        # nor goes on an address after a space: "jane@acme corp.com", "jane@acme research corp.com"
                         and not (worded and joined == "address" and glued and "at" not in glued)
+                        and (i, e) not in banned_joins
                         # "@" never starts a joined word after a word: "jo @brightline.co"
                         and not (worded and raw_bare[i] == "at" and i > 0 and raw_bare[i - 1] not in SYMBOL_FOR)
                         # nor stands alone between two words: "jo @ brightline.co"
@@ -1686,7 +1704,7 @@ def keep_spoken_words(
 
         if not fits(i1, j1, False, False, None):
             return None
-        let_go, i, j, changed, dropped, joined = [], i1, j1, False, False, None
+        let_go, joins, i, j, changed, dropped, joined = [], [], i1, j1, False, False, None
         while i < i2:  # the way fits found, for the stretches it leaves out
             if j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, None):
                 i, j, dropped, joined = i + 1, j + 1, False, None
@@ -1696,9 +1714,11 @@ def keep_spoken_words(
                 let_go.append((i, e))
                 i, changed, dropped = e, True, True
                 continue
-            i, j, joined = next((e, f, join) for e, f, join in pieces(i, j, joined) if fits(e, f, True, False, join))
-            changed, dropped = True, False
-        return let_go
+            e, f, join = next((e, f, join) for e, f, join in pieces(i, j, joined) if fits(e, f, True, False, join))
+            if join:
+                joins.append((i, e))
+            i, j, joined, changed, dropped = e, f, join, True, False
+        return let_go, joins
 
     def window(at: int, hops: int) -> tuple[int, int, int, int]:
         """Opcode `at` with up to TEMPLATE_REACH words of the kept stretches either side, and with
@@ -1727,17 +1747,19 @@ def keep_spoken_words(
         """written_as for opcode `at` in its window ("40 [bucks]" -> "$40", "[dash] e" -> "-e"), or
         failing that in the window one change wider ("open [slash] tmp [slash]" -> "Open /tmp/")."""
         for hops in (0, 1):
-            let_go = written_as(*window(at, hops))
-            if let_go is not None:
-                taken.extend(let_go)
+            found = written_as(*window(at, hops))
+            if found is not None:
+                taken.extend(found[0])
+                taken_joins.extend(found[1])
                 return True
         return False
 
     def kept_as(i1: int, i2: int, j1: int, j2: int) -> bool:
-        let_go = written_as(i1, i2, j1, j2)
-        if let_go is None:
+        found = written_as(i1, i2, j1, j2)
+        if found is None:
             return False
-        taken.extend(let_go)
+        taken.extend(found[0])
+        taken_joins.extend(found[1])
         return True
 
     def dropped_whole(i1: int, i2: int) -> bool:
@@ -1831,14 +1853,21 @@ def keep_spoken_words(
         out.clear()
         counts.update(restored=0, reverted=0, removed=0)
         taken.clear()
+        taken_joins.clear()
         guard_opcodes()
         # a restart goes only while the word it repeats stays ("I uh I uh went" -> "uh went" lost
         # both "I"s); one whose witness went too comes back, and the opcodes are guarded again
         gone = {k for a, b in taken for k in range(a, b)}
         lost = {span for span in taken if plan and plan.witness.get(span) in gone} - banned
-        if not lost:
+        # ... as does an "@" written without the rest of its address ("jane@acme research corp.com")
+        split = {
+            (a, b) for a, b in taken_joins
+            if any(a <= h < b and not a <= g < b for g, h in plan.address_head.items())
+        } - banned_joins
+        if not lost and not split:
             return " ".join(out), counts
         banned.update(lost)
+        banned_joins.update(split)
 
 
 class _ChunkedCleanup:

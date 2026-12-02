@@ -323,6 +323,11 @@ DISFLUENT = [
     ("mail jane at acme corp dot com", "Mail jane@acme corp.com."),
     ("mail jane at acme corp dot com", "Mail jane@acmecorp.com."),
     ("mail jo at x dot com and bob at y dot com", "Mail jo@x.com and bob@y.com."),
+    # the fifteenth review of #257: a restart cutting a filler phrase, an address split by a kept word
+    ("I I mean it seriously", "Mean it seriously."),
+    ("mail jane at acme research corp dot com", "Mail jane@acme research corp.com."),
+    ("mail jane at acme research corp dot com", "Mail jane@acmeresearchcorp.com."),
+    ("at um staging dot fernhill.io slash admin", "At staging.fernhill.io/admin."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),

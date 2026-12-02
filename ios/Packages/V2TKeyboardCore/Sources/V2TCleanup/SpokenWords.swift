@@ -365,6 +365,10 @@ struct DisfluencyPlan {
   private(set) var amountStart: [Int: Int] = [:]
   private var fillerWords: Set<Int> = []
   private var restartFillers: Set<Int> = []
+  private var inside: Set<Int> = []  // inside one of those, where a restart never starts or ends
+  /// The "at" an address's later dot or underscore belongs to: when that "at" is written "@", the dot is written
+  /// in the same joined word (backends.DisfluencyPlan.address_head).
+  private(set) var addressHead: [Int: Int] = [:]
   private var after: [Int: [PyStr]] = [:]
 
   init(_ tokens: [PyStr]) {
@@ -377,7 +381,16 @@ struct DisfluencyPlan {
     fillerWords = Set(fillerSpans.flatMap { $0[0]..<$0[1] })
     // ... and those a restart is compared without: a filler phrase where it is one, a pause aside
     for at in bareTokens.indices {
-      if let p = fillerAt(at), isFiller(p, at, pause: false) { restartFillers.formUnion(at..<at + p.count) }
+      if let p = fillerAt(at), isFiller(p, at, pause: false) {
+        restartFillers.formUnion(at..<at + p.count)
+        inside.formUnion((at + 1)..<(at + p.count))
+      }
+    }
+    for (g, w) in bareTokens.enumerated() where w == "dot".py || w == "underscore".py {
+      let floor = max(0, g - pieceWords)
+      var k = g - 1
+      while k >= floor && !marks[k] && bareTokens[k] != "at".py { k -= 1 }
+      if k >= floor && bareTokens[k] == "at".py && !marks[k] { addressHead[g] = k }
     }
     let licensedAlone = sameWords(fillerSpans.union(retractions()))
     let restartSpans = sameWords(restarts())
@@ -436,7 +449,7 @@ struct DisfluencyPlan {
     for a in bareTokens.indices {
       for b in (a + 1)...min(a + restartWords, bareTokens.count) {
         if ends[a..<b].contains(true) { break }
-        if !plain(a, b) { continue }
+        if !plain(a, b) || inside.contains(a) || inside.contains(b) { continue }
         // fillers aside, where they are fillers: "do you know, do they" is two questions
         let core = (a..<b).filter { !restartFillers.contains($0) }.map { bareTokens[$0] }
         if after[b] == nil { after[b] = (b..<bareTokens.count).filter { !restartFillers.contains($0) }.map { bareTokens[$0] } }
@@ -765,6 +778,8 @@ public func keepSpokenWords(
 
   var banned: Set<[Int]> = []  // restarts whose witness also went (see the loop below)
   var taken: [[Int]] = []  // the marked stretches let go so far
+  var bannedJoins: Set<[Int]> = []  // "@" joins that left their address's dot outside
+  var takenJoins: [[Int]] = []  // the raw spans written as one joined word so far
 
   /// With `disfluencies`, the marked stretches clean words j1..<j2 leave out when they are raw words i1..<i2
   /// cut into pieces in order, or nil when they are not: each a stretch the plan marks droppable written as
@@ -773,7 +788,7 @@ public func keepSpokenWords(
   /// one right after another such join), an amount with its slang unit, or numbers in digits and dictionary
   /// words `licensed` lets the cleanup write for them; at least one piece is not a word kept
   /// (backends.keep_spoken_words.written_as).
-  func writtenAs(_ i1: Int, _ i2: Int, _ j1: Int, _ j2: Int) -> [[Int]]? {
+  func writtenAs(_ i1: Int, _ i2: Int, _ j1: Int, _ j2: Int) -> (letGo: [[Int]], joins: [[Int]])? {
     guard let plan, i2 - i1 <= templateWords, j2 - j1 <= templateWords else { return nil }
     var memo: [Int: Bool] = [:]
 
@@ -798,6 +813,7 @@ public func keepSpokenWords(
             && !(worded && joined > 0 && glueSymbols.contains(rawBare[i]))
             // nor goes on an address after a space: "jane@acme corp.com"
             && !(worded && joined == 2 && !glued.isEmpty && !glued.contains("at".py))
+            && !bannedJoins.contains([i, e])
             // "@" never starts a joined word after a word: "jo @brightline.co"
             && !(worded && rawBare[i] == "at".py && i > 0 && symbolFor[rawBare[i - 1]] == nil)
             // nor stands alone between two words: "jo @ brightline.co"
@@ -829,7 +845,7 @@ public func keepSpokenWords(
     }
 
     guard fits(i1, j1, false, false, 0) else { return nil }
-    var letGo: [[Int]] = [], i = i1, j = j1, changed = false, dropped = false, joined = 0
+    var letGo: [[Int]] = [], joins: [[Int]] = [], i = i1, j = j1, changed = false, dropped = false, joined = 0
     while i < i2 {  // the way fits found, for the stretches it leaves out
       if j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false, 0) {
         (i, j, dropped, joined) = (i + 1, j + 1, false, 0)
@@ -841,9 +857,10 @@ public func keepSpokenWords(
         continue
       }
       let piece = pieces(i, j, joined).first { fits($0.e, $0.f, true, false, $0.join) }!
+      if piece.join > 0 { joins.append([i, piece.e]) }
       (i, j, joined, changed, dropped) = (piece.e, piece.f, piece.join, true, false)
     }
-    return letGo
+    return (letGo, joins)
   }
 
   let opcodes = SequenceMatcher(a: rawBare, b: cleanBare, autojunk: false).opcodes()
@@ -871,8 +888,9 @@ public func keepSpokenWords(
   func templated(_ at: Int) -> Bool {
     for hops in [0, 1] {
       let (i1, i2, j1, j2) = window(at, hops)
-      if let letGo = writtenAs(i1, i2, j1, j2) {
-        taken += letGo
+      if let found = writtenAs(i1, i2, j1, j2) {
+        taken += found.letGo
+        takenJoins += found.joins
         return true
       }
     }
@@ -880,8 +898,9 @@ public func keepSpokenWords(
   }
 
   func keptAs(_ i1: Int, _ i2: Int, _ j1: Int, _ j2: Int) -> Bool {
-    guard let letGo = writtenAs(i1, i2, j1, j2) else { return false }
-    taken += letGo
+    guard let found = writtenAs(i1, i2, j1, j2) else { return false }
+    taken += found.letGo
+    takenJoins += found.joins
     return true
   }
 
@@ -989,12 +1008,18 @@ public func keepSpokenWords(
     out = []
     counts = SpokenWordCounts()
     taken = []
+    takenJoins = []
     guardOpcodes()
     // a restart goes only while the word it repeats stays; one whose witness went too comes back, and the
     // opcodes are guarded again
     let gone = Set(taken.flatMap { $0[0]..<$0[1] })
     let lost = Set(taken.filter { span in plan?.witness[span].map(gone.contains) == true }).subtracting(banned)
-    if lost.isEmpty { return (out.map { String(py: $0) }.joined(separator: " "), counts) }
+    // ... as does an "@" written without the rest of its address ("jane@acme research corp.com")
+    let split = Set(takenJoins.filter { join in
+      (plan?.addressHead ?? [:]).contains { g, h in (join[0]..<join[1]).contains(h) && !(join[0]..<join[1]).contains(g) }
+    }).subtracting(bannedJoins)
+    if lost.isEmpty && split.isEmpty { return (out.map { String(py: $0) }.joined(separator: " "), counts) }
     banned.formUnion(lost)
+    bannedJoins.formUnion(split)
   }
 }
