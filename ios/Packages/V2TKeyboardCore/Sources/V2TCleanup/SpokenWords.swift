@@ -185,6 +185,12 @@ let unitWritten: [PyStr: PyStr] = [
 let likeFillerBefore = words("really so totally literally just very super way basically actually honestly pretty kinda")
 /// "like" before an amount is a filler (backends.LIKE_AMOUNT_WORDS, LIKE_APPROXIMATORS).
 let likeApproximators = words("almost about around roughly nearly approximately")
+/// ... only where "like" cannot be the verb (backends.LIKE_AMOUNT_AFTER).
+let likeAmountAfter = words(
+  "is are was were be been being am it's that's there's here's what's who's he's she's we're you're they're "
+    + "i'm have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends got "
+    + "get gets wait waits lasts last weighs weigh at for in of from by over under around after before until "
+    + "within than it them him us me")
 
 /// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
 /// (backends._LIKE_NUMBER: an optional sign, a digit, digits with ",", "." or ":", an optional "%", "k" or "m").
@@ -706,11 +712,19 @@ struct DisfluencyPlan {
     if openingVerbs.contains(p) && (at == 0 || ends[at - 1]) && !marks[end] { return false }
     if p == ["like".py]
       && !(before || marks[end] || (end + 1 < bareTokens.count && likeFillerBefore.contains(bareTokens[end + 1]))
-        || (end + 1 < bareTokens.count && fillerAt(end + 1) != nil) || amountAhead(end + 1))
+        || (end + 1 < bareTokens.count && fillerAt(end + 1) != nil) || (amountAhead(end + 1) && notAVerb(at)))
     {
       return false
     }
     return true
+  }
+
+  /// Whether "like" at `at` cannot be the verb, as the word before it shows (backends.DisfluencyPlan._not_a_verb).
+  private func notAVerb(_ at: Int) -> Bool {
+    if at == 0 || ends[at - 1] { return true }
+    let word = bareTokens[at - 1]
+    return likeAmountAfter.contains(word)
+      || (word.count > 4 && (word.suffix(3) == ArraySlice("ing".py) || word.suffix(2) == ArraySlice("ed".py)))
   }
 
   /// Whether an amount starts at word k (backends.DisfluencyPlan._amount_ahead).

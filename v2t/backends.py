@@ -1139,6 +1139,16 @@ _SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000, "trillio
 # approximators that may stand between "like" and the amount
 LIKE_AMOUNT_WORDS = (frozenset(_ONES) - {"oh"}) | frozenset(_TENS) | frozenset(_SCALES) | {"hundred", "dozen"}
 LIKE_APPROXIMATORS = frozenset("almost about around roughly nearly approximately".split())
+# ... but only where "like" cannot be the verb: at a sentence start, or after a form of "be" or "have", a verb
+# that takes an amount, a preposition, an object pronoun, or a word ending in -ing or -ed ("running like 15 miles", "it's been
+# like almost 10 years"), never after a subject or an adverb ("the kids like five minutes of TV", "I would
+# also like two coffees")
+LIKE_AMOUNT_AFTER = frozenset(
+    "is are was were be been being am it's that's there's here's what's who's he's she's we're you're they're "
+    "i'm have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends got "
+    "get gets wait waits lasts last weighs weigh at for in of from by over under around after before until "
+    "within than it them him us me".split()
+)
 _LIKE_NUMBER = re.compile(r"[-$\u00a3\u20ac~]?[0-9][0-9,.:]*[%kKmM]?")
 
 
@@ -1570,10 +1580,17 @@ class DisfluencyPlan:
         if p == ("like",) and not (
             before or marks[end] or (end + 1 < len(bare) and bare[end + 1] in LIKE_FILLER_BEFORE)
             or (end + 1 < len(bare) and self._filler_at(end + 1) is not None)
-            or self._amount_ahead(end + 1)
+            or (self._amount_ahead(end + 1) and self._not_a_verb(at))
         ):
             return False
         return True
+
+    def _not_a_verb(self, at: int) -> bool:
+        """Whether "like" at `at` cannot be the verb, as the word before it shows (LIKE_AMOUNT_AFTER)."""
+        if at == 0 or self.ends[at - 1]:
+            return True
+        word = self.bare[at - 1]
+        return word in LIKE_AMOUNT_AFTER or (len(word) > 4 and word.endswith(("ing", "ed")))
 
     def _amount_ahead(self, k: int, approximator: bool = True) -> bool:
         """Whether an amount starts at word k: a number in digits ("15", "$40", "3:30"), a number word,

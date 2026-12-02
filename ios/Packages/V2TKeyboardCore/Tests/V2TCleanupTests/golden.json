@@ -10723,9 +10723,9 @@
    "clean": "The kids five minutes of TV.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "The kids five minutes of TV.",
+   "text": "The kids like five minutes of TV.",
    "counts": {
-    "restored": 0,
+    "restored": 1,
     "reverted": 0,
     "removed": 0
    }
@@ -10738,6 +10738,54 @@
    "text": "I'd like two coffees.",
    "counts": {
     "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I would also like two coffees",
+   "clean": "I would also two coffees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I would also like two coffees.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Like 15 people came",
+   "clean": "15 people came.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "15 people came.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it's been like almost 10 years",
+   "clean": "It's been almost 10 years.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It's been almost 10 years.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it's due at like 42,000 miles",
+   "clean": "It's due at 42,000 miles.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It's due at 42,000 miles.",
+   "counts": {
+    "restored": 0,
     "reverted": 0,
     "removed": 0
    }

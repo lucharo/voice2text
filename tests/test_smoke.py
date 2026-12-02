@@ -5304,6 +5304,8 @@ class V2TSmokeTests(unittest.TestCase):
             # "like" kept: a comparison, a verb, or an approximator with no amount after it
             ("what people like about it", "What people about it.", "What people like about it."),
             ("I'd like two coffees", "I'd two coffees.", "I'd like two coffees."),
+            ("the kids like five minutes of TV", "The kids five minutes of TV.", "The kids like five minutes of TV."),
+            ("I would also like two coffees", "I would also two coffees.", "I would also like two coffees."),
             ("it was like a dream", "It was a dream.", "It was like a dream."),
             ("it tastes like 7up", "It tastes 7up.", "It tastes like 7up."),
         ]
