@@ -1010,12 +1010,14 @@ STRONG_CUES = frozenset({("wait", "no"), ("no", "wait"), ("no", "sorry"), ("actu
 PRONOUNS = frozenset("i we you they he she it".split())
 RESTART_WORDS = 6  # a restart longer than this is a new sentence, not a false start
 RESTART_OPENING_WORDS = 4  # the most words a restart that begins differently may take back
-# A restart that does not repeat its first two words must break off on one of these: a word that
-# cannot end a clause ("I was going to | I figured", "can you | could you"), so "I hope | I can"
-# is a clause, not a false start
+# A restart that is not said again whole must break off on a word that cannot end a clause ("I was
+# going to | I figured"), or be a question opener and its subject ("can you | could you"), so
+# "I hope | I can" and "I did it, | I regret it" are clauses, not false starts
 BROKEN_OFF = frozenset(
-    "to the a an of for with at in on and but or that if is was are were be have has had will would "
-    "could can should gonna wanna i we you they he she it my your our their this so just".split()
+    "to the a an of for with at in on and but or if my your our their gonna wanna".split()
+)
+QUESTION_OPENERS = frozenset(
+    "can could would will do does did should shall may might are is was were have has".split()
 )
 # Filler phrases that are fillers only at a pause, with punctuation before or after them ("I mean,
 # it works"), not as a verb ("I mean business")
@@ -1024,7 +1026,7 @@ PAUSED_FILLERS = frozenset({("i", "mean")})
 # "You know, it works")
 OPENING_VERBS = frozenset({("you", "know")})
 RETRACTED_WORDS = 15  # the most words a correction cue may take back with it
-RETRACTED_WEAK = 3  # ... and a weak one ("sorry", "no"), which must also start the correction alike
+RETRACTED_WEAK = 2  # ... and a weak one ("sorry", "no"), which must also start the correction alike
 CARDINALS = frozenset(
     "zero oh one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
     "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred "
@@ -1088,7 +1090,8 @@ def corrects(retracted: list[str], correction: list[str], cue: tuple) -> bool:
     """Whether `correction`, said after `cue`, corrects `retracted`, said before it: a strong cue
     says so itself; otherwise the retracted part is at most RETRACTED_WEAK words and the correction
     starts with the same word, not a pronoun ("room 204, sorry, room 214"), or both are amounts
-    ("seven, sorry, eight"), so "I sent it. Sorry, I missed your call" retracts nothing."""
+    ("seven, sorry, eight"), so "I sent it. Sorry, I missed your call" and "We shipped seven.
+    Sorry, eight are delayed" retract nothing."""
     if cue in STRONG_CUES:
         return True
     said, then = _without_fillers(retracted), _without_fillers(correction)
@@ -1143,7 +1146,10 @@ def disfluent_stretch(bare: list[str], i1: int, i2: int, marks: list[bool], ends
             if bare[a:i1] != bare[b:i2] or any(ends[a:b]):
                 continue
             core, after = _without_fillers(bare[a:b]), _without_fillers(bare[b:])
-            broken = len(core) <= RESTART_OPENING_WORDS and core[-1:] and core[-1] in BROKEN_OFF
+            broken = len(core) <= RESTART_OPENING_WORDS and bool(core) and (
+                core[-1] in BROKEN_OFF
+                or (len(core) == 2 and core[0] in QUESTION_OPENERS and core[1] in PRONOUNS)
+            )
             if core and (
                 after[: len(core)] == core
                 or (broken and after[:1] == core[:1])
@@ -1163,6 +1169,16 @@ def _symbols(token: str) -> list[str]:
     return [ch for ch in _TRAILING.sub("", token) if ch in _SYMBOL_CHARS]
 
 
+def _code_like(token: str) -> bool:
+    """Whether a written token looks like a name or code rather than an ordinary word."""
+    t = _TRAILING.sub("", token)
+    return (
+        any(ch in _SYMBOL_CHARS for ch in t)
+        or any(ch.isupper() for ch in t[1:])
+        or (any(ch.isdigit() for ch in t) and any(ch.isupper() or ch.islower() for ch in t))
+    )
+
+
 def _written_form(token: str) -> str:
     """A token as compared for joining: lowercase, straight apostrophes, no ending punctuation."""
     return _TRAILING.sub("", token).lower().replace("\u2019", "'")
@@ -1175,6 +1191,10 @@ def spoken_symbols_joined(spoken: list[str], written: list[str]) -> bool:
     underscore may be added, and an apostrophe said may go but none may be added ("were" never
     becomes "we're")."""
     if len(written) > len(spoken) or [_bare(t) for t in written] == [_bare(t) for t in spoken]:
+        return False
+    # only names and code: a symbol said or written, an inner capital ("GitHub", "getUserProfile")
+    # or letters beside digits ("report2026"); ordinary words never join ("now here" -> "nowhere")
+    if not any(_bare(t) in SYMBOL_FOR for t in spoken) and not any(_code_like(t) for t in written):
         return False
     pattern, prev_word = "", False
     for token in spoken:

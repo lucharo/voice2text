@@ -136,17 +136,16 @@ let strongCues: Set<[PyStr]> = Set(
 let pronouns = words("i we you they he she it")
 let restartWords = 6
 let restartOpeningWords = 4
-/// A restart that does not repeat its first two words must break off on one of these words, which cannot end
-/// a clause ("I was going to | I figured"), so "I hope | I can" is a clause, not a false start.
-let brokenOff = words(
-  "to the a an of for with at in on and but or that if is was are were be have has had will would "
-    + "could can should gonna wanna i we you they he she it my your our their this so just")
+/// A restart that is not said again whole must break off on a word that cannot end a clause, or be a question
+/// opener and its subject ("can you | could you"), so "I did it, | I regret it" is a clause, not a false start.
+let brokenOff = words("to the a an of for with at in on and but or if my your our their gonna wanna")
+let questionOpeners = words("can could would will do does did should shall may might are is was were have has")
 /// Filler phrases that are fillers only at a pause, with punctuation before or after them.
 let pausedFillers: Set<[PyStr]> = [["i".py, "mean".py]]
 /// ... and ones that open a sentence as a verb unless a pause follows ("You know my address").
 let openingVerbs: Set<[PyStr]> = [["you".py, "know".py]]
 let retractedWords = 15
-let retractedWeak = 3
+let retractedWeak = 2
 let cardinals = words(
   "zero oh one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
     + "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred "
@@ -237,7 +236,10 @@ func disfluentStretch(_ w: [PyStr], _ i1: Int, _ i2: Int, _ marks: [Bool], _ end
       let (a, b) = (i1 - k, i2 - k)
       if Array(w[a..<i1]) != Array(w[b..<i2]) || ends[a..<b].contains(true) { continue }
       let core = withoutFillers(Array(w[a..<b])), after = withoutFillers(Array(w[b...]))
-      let broken = core.count <= restartOpeningWords && core.last.map(brokenOff.contains) == true
+      let broken =
+        core.count <= restartOpeningWords && !core.isEmpty
+        && (brokenOff.contains(core[core.count - 1])
+          || (core.count == 2 && questionOpeners.contains(core[0]) && pronouns.contains(core[1])))
       if !core.isEmpty
         && (Array(after.prefix(core.count)) == core
           || (broken && Array(after.prefix(1)) == Array(core.prefix(1)))
@@ -262,6 +264,13 @@ func stripTrailing(_ token: PyStr) -> PyStr {
   Py.trailingRun(token, of: trailingMarks).map { Array(token[..<$0.start]) } ?? token
 }
 
+/// Whether a written token looks like a name or code rather than an ordinary word (backends._code_like).
+func codeLike(_ token: PyStr) -> Bool {
+  let t = stripTrailing(token)
+  return t.contains(where: symbolChars.contains) || t.dropFirst().contains(where: Py.isUpper)
+    || (t.contains(where: Py.isDigit) && t.contains { Py.isUpper($0) || Py.isLower($0) })
+}
+
 /// A token as compared for joining: lowercase, straight apostrophes, no ending punctuation.
 private func writtenForm(_ token: PyStr) -> PyStr {
   Py.lower(stripTrailing(token)).map { $0 == "’" ? "'" : $0 }
@@ -274,6 +283,8 @@ private enum JoinStep { case char(Unicode.Scalar), apostrophe, joiner }
 /// may go but none may be added (backends.spoken_symbols_joined, whose regex this matches step by step).
 func spokenSymbolsJoined(_ spoken: [PyStr], _ written: [PyStr]) -> Bool {
   if written.count > spoken.count || written.map({ bare($0) }) == spoken.map({ bare($0) }) { return false }
+  // only names and code: a symbol said or written, an inner capital or letters beside digits
+  if !spoken.contains(where: { symbolFor[bare($0)] != nil }) && !written.contains(where: codeLike) { return false }
   var steps: [JoinStep] = [], prevWord = false
   for token in spoken {
     if let symbol = symbolFor[bare(token)] {

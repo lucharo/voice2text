@@ -5290,6 +5290,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("The Bucks won.", "The $40 won.", "The Bucks won."),
             ("It costs two grand", "It costs 2KB.", "It costs two grand."),
             ("I don't like coffee", "I don't coffee.", "I don't like coffee."),
+            ("I did it, I regret it.", "I regret it.", "I did it, I regret it."),
+            ("The file is now here", "The file is nowhere.", "The file is now here."),
             # restarts that begin differently
             ("Can you could you grab the keys", "Could you grab the keys.", "Could you grab the keys."),
             ("I uh we pushed it", "We pushed it.", "We pushed it."),

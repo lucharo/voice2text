@@ -2339,10 +2339,10 @@
    "clean": "It's fine.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "It's fine.",
+   "text": "It\u2019s fine.",
    "counts": {
     "restored": 0,
-    "reverted": 0,
+    "reverted": 1,
     "removed": 0
    }
   },
@@ -5031,6 +5031,54 @@
    }
   },
   {
+   "raw": "I did it, I regret it.",
+   "clean": "I regret it.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I did it, I regret it.",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "We shipped seven. Sorry, eight packages are delayed.",
+   "clean": "Eight packages are delayed.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We shipped seven. Sorry, Eight packages are delayed.",
+   "counts": {
+    "restored": 4,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "The file is now here",
+   "clean": "The file is nowhere.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The file is now here.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "push it to git hub now",
+   "clean": "Push it to GitHub now.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Push it to GitHub now.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it bucks forty i no like grand like i sorry",
    "clean": "it.forty i no like? grand like i sorry",
    "vocabulary": [],
@@ -5245,9 +5293,9 @@
    "clean": "$45 sorry",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "sorry",
+   "text": "sorry can sorry",
    "counts": {
-    "restored": 0,
+    "restored": 2,
     "reverted": 0,
     "removed": 1
    }

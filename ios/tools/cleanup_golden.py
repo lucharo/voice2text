@@ -207,6 +207,11 @@ DISFLUENT = [
     ("I don't like coffee", "I don't coffee."),
     ("So could you could someone come", "So could someone come."),
     ("We're down to down to eight bags", "We're down to eight bags."),
+    # the fifth review: a finished clause ending in a pronoun, a separate quantity, ordinary words joined
+    ("I did it, I regret it.", "I regret it."),
+    ("We shipped seven. Sorry, eight packages are delayed.", "Eight packages are delayed."),
+    ("The file is now here", "The file is nowhere."),
+    ("push it to git hub now", "Push it to GitHub now."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 
