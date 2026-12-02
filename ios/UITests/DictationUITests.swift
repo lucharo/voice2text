@@ -189,7 +189,7 @@ import XCTest
     let history = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch
     reveal(history, in: app)
     history.tap()
-    let card = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'iPhone Simulator'")).firstMatch
+    let card = app.buttons.matching(NSPredicate(format: "identifier == 'v2t.history.text' AND label CONTAINS 'iPhone Simulator'")).firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
     shot("23-history-keyboard-dictation")
   }
