@@ -1,0 +1,326 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "amend-va==0.1.*",
+#   "anthropic[vertex]>=0.70",
+#   "datasets>=3",
+#   "soundfile",
+#   "matplotlib",
+# ]
+# ///
+"""Score v2t on Voice Arena's public dictation clips with their AMEND judge (#220).
+
+Maintainer-only. Voice Arena's Dictation Bench plays read-aloud prompts into dictation apps
+and has an LLM judge make the minimum edits each draft needs to serve what the speaker meant.
+ZER is the share of drafts that need no edit; AMEND is character edits over characters,
+pooled. 151 of its 759 clips are public (VoiceArena/Dictation_Dataset, CC BY-NC 4.0), so
+they live under ~/.v2t/eval/voicearena, never in this repo.
+
+    uv run utils/asr_grid/voicearena.py fetch                 # clips/ and meta.csv
+    V2T_HOME=~/.v2t/eval/voicearena/home v2t transcribe --casual ~/.v2t/eval/voicearena/clips/*.flac
+    uv run utils/asr_grid/voicearena.py csv                   # data.csv from that run's history
+    uv run utils/asr_grid/voicearena.py judge --limit 5       # price it on 10 calls first
+    uv run utils/asr_grid/voicearena.py judge                 # the rest (cached calls are reused)
+    uv run utils/asr_grid/voicearena.py report                # ZER and AMEND with bootstrap CIs
+
+`transcribe` runs once with cleanup: its history keeps both the raw transcript and the cleaned
+text for each clip, so one pass gives both columns. Give that home a config.toml with
+`save_history = true` (and no dictionary, unless you mean to score yours).
+
+The judge is AMEND's own prompt and metric (amend-va). AMEND sends it to OpenRouter; with
+`--provider vertex` the same model (Claude Opus 5.5, adaptive thinking at max effort, the
+same JSON schema) is called on Vertex AI instead, through the Anthropic SDK, reading
+ANTHROPIC_VERTEX_PROJECT_ID and CLOUD_ML_REGION. Every call is cached by prompt in
+judge_cache.jsonl with its token usage, so a rerun pays only for new prompts and the
+cost comes from the provider's own counts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import os
+import random
+import sqlite3
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(os.environ.get("V2T_VOICEARENA", "~/.v2t/eval/voicearena")).expanduser()
+COLS = ("v2t_raw", "v2t_clean")
+MODEL = "claude-opus-5-5"
+# USD per million tokens, Vertex AI global endpoint (regional endpoints are 10% more).
+PRICE = {"input": 4.0, "output": 20.0}
+SCHEMA = {
+    "type": "object",
+    "properties": {"fixed": {"type": "string"}},
+    "required": ["fixed"],
+    "additionalProperties": False,
+}
+
+
+def cmd_fetch(a) -> None:
+    from datasets import Audio, load_dataset
+
+    ds = load_dataset("VoiceArena/Dictation_Dataset", split="test").cast_column(
+        "audio", Audio(decode=False)
+    )
+    (ROOT / "clips").mkdir(parents=True, exist_ok=True)
+    rows = []
+    for r in ds:
+        ext = Path(r["audio"].get("path") or "x.flac").suffix or ".flac"
+        path = ROOT / "clips" / f"{r['id']}{ext}"
+        path.write_bytes(r["audio"]["bytes"])
+        keep = ("id", "domain", "spoken_text", "intended_text", "audio_length_s")
+        rows.append({k: r[k] for k in keep} | {"path": str(path)})
+    with open(ROOT / "meta.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    hours = sum(r["audio_length_s"] for r in rows) / 3600
+    print(f"{len(rows)} clips, {hours:.2f} h -> {ROOT}")
+
+
+def cmd_csv(a) -> None:
+    meta = list(csv.DictReader(open(ROOT / "meta.csv")))
+    con = sqlite3.connect(ROOT / "home" / "history" / "history.sqlite")
+    con.row_factory = sqlite3.Row
+    runs = {}
+    for row in con.execute("SELECT * FROM transcriptions ORDER BY id"):
+        runs[Path(row["source"]).stem] = dict(row)  # the latest run of each clip wins
+    out, missing = [], []
+    for m in meta:
+        h = runs.get(m["id"])
+        if h is None:
+            missing.append(m["id"])
+            continue
+        out.append(
+            {
+                "id": m["id"],
+                "domain": m["domain"],
+                "spoken_text": m["spoken_text"],
+                "intended_text": m["intended_text"],
+                "v2t_raw": h["raw"] or "",
+                "v2t_clean": h["clean"] or "",
+                "backend": h["backend"],
+                "model": h["model"],
+                "cleanup_model": h["cleanup_model"],
+                "version": h["version"],
+                "stt_s": h["stt_s"],
+                "cleanup_s": h["cleanup_s"],
+            }
+        )
+    if missing:
+        sys.exit(f"{len(missing)} clips have no transcript yet: {', '.join(missing[:5])}…")
+    with open(ROOT / "data.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(out[0]))
+        w.writeheader()
+        w.writerows(out)
+    print(f"wrote {ROOT / 'data.csv'} ({len(out)} rows)")
+
+
+class VertexJudge:
+    """AMEND's judge interface (`fix_many`) on Claude via Vertex AI, cached by prompt."""
+
+    def __init__(self, model: str, effort: str, max_tokens: int, workers: int):
+        from anthropic import AnthropicVertex
+
+        self.client = AnthropicVertex(
+            region=os.environ["CLOUD_ML_REGION"],
+            project_id=os.environ["ANTHROPIC_VERTEX_PROJECT_ID"],
+        )
+        self.model, self.effort, self.max_tokens, self.workers = (
+            model,
+            effort,
+            max_tokens,
+            workers,
+        )
+        self.cache_path = ROOT / "judge_cache.jsonl"
+        self.cache = {}
+        if self.cache_path.exists():
+            for line in self.cache_path.read_text().splitlines():
+                rec = json.loads(line)
+                if rec.get("fixed") is not None:
+                    self.cache[rec["key"]] = rec
+        self.lock = threading.Lock()
+        self.new_calls = []
+
+    def _key(self, prompt: str) -> str:
+        return hashlib.sha1(f"{self.model}|{self.effort}|{prompt}".encode()).hexdigest()
+
+    def _log(self, msg: str) -> None:
+        print(msg, file=sys.stderr, flush=True)
+
+    def fix(self, prompt: str) -> str | None:
+        key = self._key(prompt)
+        if key in self.cache:
+            return self.cache[key]["fixed"]
+        started = time.time()
+        for attempt in range(5):
+            try:
+                # streamed: the SDK refuses a plain call with AMEND's 64k output limit
+                with self.client.messages.stream(
+                    model=self.model,
+                    max_tokens=self.max_tokens,
+                    thinking={"type": "adaptive"},
+                    extra_body={
+                        "output_config": {
+                            "effort": self.effort,
+                            "format": {"type": "json_schema", "schema": SCHEMA},
+                        }
+                    },
+                    messages=[{"role": "user", "content": prompt}],
+                ) as stream:
+                    r = stream.get_final_message()
+                break
+            except (ValueError, TypeError):  # our own request is wrong: retrying won't help
+                raise
+            except Exception as error:  # rate limits and transient 5xx: back off
+                self._log(f"call failed ({type(error).__name__}: {error}); retry {attempt + 1}")
+                time.sleep(min(2**attempt * 5, 120))
+        else:
+            return None
+        text = "".join(b.text for b in r.content if b.type == "text")
+        fixed = None
+        if r.stop_reason == "end_turn":
+            try:
+                fixed = json.loads(text)["fixed"].strip()
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass
+        rec = {
+            "key": key,
+            "model": r.model,
+            "effort": self.effort,
+            "stop_reason": r.stop_reason,
+            "input_tokens": r.usage.input_tokens,
+            "output_tokens": r.usage.output_tokens,
+            "seconds": round(time.time() - started, 2),
+            "fixed": fixed,
+        }
+        with self.lock:
+            with open(self.cache_path, "a") as f:
+                f.write(json.dumps(rec) + "\n")
+            if fixed is not None:
+                self.cache[key] = rec
+            self.new_calls.append(rec)
+            self._log(f"call {len(self.new_calls)}: {r.stop_reason} {rec['output_tokens']} out tokens")
+        return fixed
+
+    def fix_many(self, prompts: list[str], mode: str = "sync") -> list[str | None]:
+        unique = list(dict.fromkeys(prompts))
+        with ThreadPoolExecutor(max_workers=self.workers) as ex:
+            lookup = dict(zip(unique, ex.map(self.fix, unique)))
+        return [lookup[p] for p in prompts]
+
+
+def cost(calls) -> float:
+    return sum(
+        c["input_tokens"] * PRICE["input"] + c["output_tokens"] * PRICE["output"] for c in calls
+    ) / 1e6
+
+
+def cmd_judge(a) -> None:
+    import pandas as pd
+    from amend.api import score_dataframe
+    from amend.judge import Judge
+
+    df = pd.read_csv(ROOT / "data.csv", dtype=str, keep_default_na=False)
+    if a.limit:
+        df = df.head(a.limit)
+    if a.provider == "vertex":
+        judge = VertexJudge(a.model, a.effort, a.max_tokens, a.workers)
+    else:  # AMEND's own route: OpenRouter, needs OPENROUTER_API_KEY
+        judge = Judge(model=f"anthropic/{a.model.replace('-5-5', '-5.5')}", effort=a.effort,
+                      max_tokens=a.max_tokens, workers=a.workers, verbose=True)
+    out = score_dataframe(df, list(COLS), judge=judge, retries=a.retries)
+    name = f"scored-{a.limit}.csv" if a.limit else "scored.csv"
+    out.to_csv(ROOT / name, index=False)
+    print(f"wrote {ROOT / name}")
+    if isinstance(judge, VertexJudge):
+        new = judge.new_calls
+        everything = [json.loads(line) for line in judge.cache_path.read_text().splitlines()]
+        print(f"new calls: {len(new)}, ${cost(new):.2f}; all calls so far: {len(everything)}, ${cost(everything):.2f}")
+        if new:
+            print(f"per call: ${cost(new) / len(new):.4f}; at 302 calls: ${cost(new) / len(new) * 302:.2f}")
+
+
+def bootstrap(stat, n: int, reps: int = 10000, seed: int = 0):
+    rng = random.Random(seed)
+    vals = sorted(stat([rng.randrange(n) for _ in range(n)]) for _ in range(reps))
+    return vals[int(0.025 * reps)], vals[int(0.975 * reps) - 1]
+
+
+def summarise(path: Path):
+    rows = list(csv.DictReader(open(path)))
+    out = {}
+    for c in COLS:
+        ok = [r for r in rows if r[f"{c}_edits"] not in ("", None)]
+        edits = [float(r[f"{c}_edits"]) for r in ok]
+        chars = [float(r[f"{c}_chars"]) for r in ok]
+        n = len(ok)
+
+        def zer(idx):
+            return sum(edits[i] == 0 for i in idx) / len(idx)
+
+        def amend(idx):
+            return sum(edits[i] for i in idx) / max(1.0, sum(chars[i] for i in idx))
+
+        out[c] = {
+            "rows": n,
+            "failed": len(rows) - n,
+            "ZER": zer(range(n)),
+            "ZER_ci": bootstrap(zer, n),
+            "AMEND": amend(range(n)),
+            "AMEND_ci": bootstrap(amend, n),
+        }
+    # paired difference, clean minus raw, over clips both columns scored
+    both = [r for r in rows if all(r[f"{c}_edits"] not in ("", None) for c in COLS)]
+    d = [(float(r["v2t_clean_edits"]) == 0) - (float(r["v2t_raw_edits"]) == 0) for r in both]
+    out["clean_minus_raw_ZER"] = (
+        sum(d) / len(d),
+        bootstrap(lambda idx: sum(d[i] for i in idx) / len(idx), len(d)),
+    )
+    return out
+
+
+def cmd_report(a) -> None:
+    s = summarise(ROOT / a.scored)
+    for c in COLS:
+        r = s[c]
+        print(
+            f"{c:10s} n={r['rows']} failed={r['failed']}  "
+            f"ZER {r['ZER']:.1%} [{r['ZER_ci'][0]:.1%}, {r['ZER_ci'][1]:.1%}]  "
+            f"AMEND {r['AMEND']:.2%} [{r['AMEND_ci'][0]:.2%}, {r['AMEND_ci'][1]:.2%}]"
+        )
+    m, (lo, hi) = s["clean_minus_raw_ZER"]
+    print(f"clean - raw ZER: {m:+.1%} [{lo:+.1%}, {hi:+.1%}]")
+    (ROOT / "summary.json").write_text(json.dumps(s, indent=2))
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("fetch").set_defaults(fn=cmd_fetch)
+    sub.add_parser("csv").set_defaults(fn=cmd_csv)
+    j = sub.add_parser("judge")
+    j.add_argument("--provider", choices=["vertex", "openrouter"], default="vertex")
+    j.add_argument("--model", default=MODEL)
+    j.add_argument("--effort", default="max")
+    j.add_argument("--max-tokens", type=int, default=64000)
+    j.add_argument("--workers", type=int, default=4)
+    j.add_argument("--retries", type=int, default=3)
+    j.add_argument("--limit", type=int)
+    j.set_defaults(fn=cmd_judge)
+    r = sub.add_parser("report")
+    r.add_argument("--scored", default="scored.csv")
+    r.set_defaults(fn=cmd_report)
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
