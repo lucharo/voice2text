@@ -290,6 +290,12 @@ DISFLUENT = [
     ("nineteen hundred bucks", "$1900."),
     ("two thousand five hundred bucks", "$2,500."),
     ("a hundred quid", "£100."),
+    # the seventh review of #257: a fraction after a number without "and", a filler between two joins
+    ("allocate one half gig", "Allocate 1.5 GB."),
+    ("allocate one half gig", "Allocate 0.5 GB."),
+    ("one and a half gigs", "1.5 GB."),
+    ("mail jo at brightline uh dot co", "Mail jo@brightline .co."),
+    ("mail jo at brightline uh dot co", "Mail jo@brightline.co."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),

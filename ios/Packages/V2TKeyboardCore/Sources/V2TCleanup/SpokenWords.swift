@@ -289,8 +289,8 @@ func spokenAmount(_ words: [PyStr]) -> PyStr? {
       if zero || (group == 0 && frac == 0) || (lastScale.map { scale >= $0 } ?? false) { return nil }
       total += (group * 1000 + frac) * scale / 1000
       (group, frac, hundred, kind, lastScale) = (0, 0, false, nil, scale)
-    } else if w == half || w == quarter {
-      if frac > 0 || zero { return nil }
+    } else if w == half || w == quarter {  // after a number only as "and a half": "one half" is 0.5
+      if frac > 0 || zero || ((total > 0 || group > 0) && !words[max(0, i - 2)..<i].contains("and".py)) { return nil }
       frac = w == half ? 500 : 250
     } else if w == "point".py {
       let places = Array(words[(i + 1)...])
@@ -793,7 +793,7 @@ public func keepSpokenWords(
       let key = (((i * (j2 + 1) + j) * 2 + (changed ? 1 : 0)) * 2 + (dropped ? 1 : 0)) * 2 + (joined ? 1 : 0)
       if let known = memo[key] { return known }
       var ok = j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false, false)
-      if !ok && !dropped { ok = drops(i).contains { fits($0, j, true, true, false) } }
+      if !ok && !dropped { ok = drops(i).contains { fits($0, j, true, true, joined) } }
       if !ok { ok = pieces(i, j, joined).contains { fits($0.e, $0.f, true, false, $0.join) } }
       memo[key] = ok
       return ok
@@ -806,9 +806,9 @@ public func keepSpokenWords(
         (i, j, dropped, joined) = (i + 1, j + 1, false, false)
         continue
       }
-      if !dropped, let e = drops(i).first(where: { fits($0, j, true, true, false) }) {
-        letGo.append([i, e])
-        (i, changed, dropped, joined) = (e, true, true, false)
+      if !dropped, let e = drops(i).first(where: { fits($0, j, true, true, joined) }) {
+        letGo.append([i, e])  // a join before the stretch still counts after it
+        (i, changed, dropped) = (e, true, true)
         continue
       }
       let piece = pieces(i, j, joined).first { fits($0.e, $0.f, true, false, $0.join) }!

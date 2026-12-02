@@ -1165,8 +1165,8 @@ def _spoken_amount(words: list[str]) -> str | None:
                 return None
             total += (group * 1000 + frac) * scale // 1000
             group, frac, hundred, kind, last_scale = 0, 0, False, None, scale
-        elif w in ("half", "quarter"):
-            if frac or zero:
+        elif w in ("half", "quarter"):  # after a number only as "and a half": "one half" is 0.5
+            if frac or zero or ((total or group) and "and" not in words[max(0, i - 2) : i]):
                 return None
             frac = 500 if w == "half" else 250
         elif w == "point":
@@ -1635,7 +1635,7 @@ def keep_spoken_words(
             if key not in memo:
                 memo[key] = (
                     (j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, False))
-                    or (not dropped and any(fits(e, j, True, True, False) for e in drops(i)))
+                    or (not dropped and any(fits(e, j, True, True, joined) for e in drops(i)))
                     or any(fits(e, f, True, False, join) for e, f, join in pieces(i, j, joined))
                 )
             return memo[key]
@@ -1647,10 +1647,10 @@ def keep_spoken_words(
             if j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, False):
                 i, j, dropped, joined = i + 1, j + 1, False, False
                 continue
-            e = next((e for e in drops(i) if fits(e, j, True, True, False)), None) if not dropped else None
-            if e is not None:
+            e = next((e for e in drops(i) if fits(e, j, True, True, joined)), None) if not dropped else None
+            if e is not None:  # a join before the stretch still counts after it ("jo@brightline [uh] .co")
                 let_go.append((i, e))
-                i, changed, dropped, joined = e, True, True, False
+                i, changed, dropped = e, True, True
                 continue
             i, j, joined = next((e, f, join) for e, f, join in pieces(i, j, joined) if fits(e, f, True, False, join))
             changed, dropped = True, False
