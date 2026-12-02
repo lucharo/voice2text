@@ -10663,9 +10663,9 @@
    "clean": "We've been at it almost 10 years.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "We've been at it almost 10 years.",
+   "text": "We've been at it like almost 10 years.",
    "counts": {
-    "restored": 0,
+    "restored": 1,
     "reverted": 0,
     "removed": 0
    }
@@ -10748,6 +10748,30 @@
    "vocabulary": [],
    "disfluencies": true,
    "text": "I would also like two coffees.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Does it like two scoops?",
+   "clean": "Does it two scoops?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Does it like two scoops?",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "They behaved like two children",
+   "clean": "They behaved two children.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "They behaved like two children.",
    "counts": {
     "restored": 1,
     "reverted": 0,

@@ -460,6 +460,8 @@ DISFLUENT = [
     ("the kids like five minutes of TV", "The kids five minutes of TV."),
     ("I'd like two coffees", "I'd two coffees."),
     ("I would also like two coffees", "I would also two coffees."),
+    ("Does it like two scoops?", "Does it two scoops?"),
+    ("They behaved like two children", "They behaved two children."),
     ("Like 15 people came", "15 people came."),
     ("it's been like almost 10 years", "It's been almost 10 years."),
     ("it's due at like 42,000 miles", "It's due at 42,000 miles."),

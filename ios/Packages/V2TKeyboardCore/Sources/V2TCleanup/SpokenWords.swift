@@ -190,7 +190,7 @@ let likeAmountAfter = words(
   "is are was were be been being am it's that's there's here's what's who's he's she's we're you're they're "
     + "i'm have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends got "
     + "get gets wait waits lasts last weighs weigh at for in of from by over under around after before until "
-    + "within than it them him us me")
+    + "within than")
 
 /// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
 /// (backends._LIKE_NUMBER: an optional sign, a digit, digits with ",", "." or ":", an optional "%", "k" or "m").
@@ -724,7 +724,7 @@ struct DisfluencyPlan {
     if at == 0 || ends[at - 1] { return true }
     let word = bareTokens[at - 1]
     return likeAmountAfter.contains(word)
-      || (word.count > 4 && (word.suffix(3) == ArraySlice("ing".py) || word.suffix(2) == ArraySlice("ed".py)))
+      || (word.count > 4 && word.suffix(3) == ArraySlice("ing".py))
   }
 
   /// Whether an amount starts at word k (backends.DisfluencyPlan._amount_ahead).

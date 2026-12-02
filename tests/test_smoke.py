@@ -5298,14 +5298,15 @@ class V2TSmokeTests(unittest.TestCase):
     def test_keep_spoken_words_with_disfluencies_lets_like_go_before_an_amount(self):
         cases = [
             ("I was running like 15 miles a day", "I was running 15 miles a day.", "I was running 15 miles a day."),
-            ("we've been at it like almost 10 years", "We've been at it almost 10 years.",
-             "We've been at it almost 10 years."),
+            ("it's been like almost 10 years", "It's been almost 10 years.", "It's been almost 10 years."),
             ("there were like a hundred people", "There were a hundred people.", "There were a hundred people."),
             # "like" kept: a comparison, a verb, or an approximator with no amount after it
             ("what people like about it", "What people about it.", "What people like about it."),
             ("I'd like two coffees", "I'd two coffees.", "I'd like two coffees."),
             ("the kids like five minutes of TV", "The kids five minutes of TV.", "The kids like five minutes of TV."),
             ("I would also like two coffees", "I would also two coffees.", "I would also like two coffees."),
+            ("Does it like two scoops?", "Does it two scoops?", "Does it like two scoops?"),
+            ("They behaved like two children", "They behaved two children.", "They behaved like two children."),
             ("it was like a dream", "It was a dream.", "It was like a dream."),
             ("it tastes like 7up", "It tastes 7up.", "It tastes like 7up."),
         ]
