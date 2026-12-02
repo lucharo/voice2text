@@ -5310,6 +5310,9 @@ class V2TSmokeTests(unittest.TestCase):
             ("it costs a grand", "It costs $1,000.", "It costs $1,000."),
             ("it costs a grand", "It costs $5,000.", "It costs a grand."),
             ("one and a half gigs", "1.5 GB.", "1.5 GB."),
+            ("minus forty bucks", "-$40.", "-$40."),
+            ("point five gigs", ".5 GB.", ".5 GB."),
+            ("half a grand", "$500.", "$500."),
             # one restart of a repeated one goes, not both
             ("Can you can you grab the keys", "Grab the keys.", "Can you can you Grab the keys."),
             # restarts that begin differently

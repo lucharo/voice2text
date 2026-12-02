@@ -258,7 +258,7 @@ func showsAmount(_ text: PyStr, _ forms: (prefixes: [PyStr], suffixes: [PyStr]),
         guard !rest.isEmpty, rest.allSatisfy(isASCIIDigit) else { continue }
         if let digits {
           if dropLeadingZeros(rest) == thousands(digits) { return true }
-        } else if dropLeadingZeros(rest).count >= 4 {
+        } else if !dropLeadingZeros(rest).isEmpty {
           return true
         }
         continue
@@ -267,7 +267,9 @@ func showsAmount(_ text: PyStr, _ forms: (prefixes: [PyStr], suffixes: [PyStr]),
       let middle = Array(text[p.count..<text.count - s.count])
       if let digits {
         if middle == digits { return true }
-      } else if isASCIIDigit(middle[0]) && middle.allSatisfy({ isASCIIDigit($0) || $0 == "." }) {
+      } else if middle.filter({ $0 == "." }).count <= 1 && middle.contains(where: isASCIIDigit)
+        && middle.allSatisfy({ isASCIIDigit($0) || $0 == "." })
+      {
         return true
       }
     }
@@ -418,14 +420,25 @@ struct DisfluencyPlan {
   /// forms with the same number (backends.DisfluencyPlan.unit).
   func unit(_ i1: Int, _ i2: Int, _ written: ArraySlice<PyStr>) -> Bool {
     guard i2 - i1 >= 2, let forms = unitForms[bareTokens[i2 - 1]], (1...2).contains(written.count) else { return false }
-    let said = tokens[i1..<i2 - 1].map { Py.lower(stripTrailing($0)).filter { $0 != "," } }
-    let amount = bareTokens[i1..<i2 - 1]
+    var said = tokens[i1..<i2 - 1].map { Py.lower(stripTrailing($0)).filter { $0 != "," } }
+    var amount = Array(bareTokens[i1..<i2 - 1])
+    var text = Array(written.map { Py.lower(stripTrailing($0)).filter { $0 != "," } }.joined(separator: [" "]))
+    if amount[0] == "minus".py || said[0].first == "-" {  // "minus forty bucks" -> "-$40"
+      guard text.first == "-" else { return false }
+      text.removeFirst()
+      if said[0].first == "-" {
+        said = [Array(said[0].dropFirst())]
+      } else {
+        (said, amount) = (Array(said.dropFirst()), Array(amount.dropFirst()))
+      }
+      if amount.isEmpty { return false }
+    }
     let digits: PyStr?
     if said.count == 1, let first = said[0].first, isASCIIDigit(first),
       said[0].allSatisfy({ isASCIIDigit($0) || $0 == "." })
     {
       digits = said[0]
-    } else if Array(amount) == ["a".py] {
+    } else if amount == ["a".py] {
       digits = "1".py
     } else if amount.allSatisfy(amountWords.contains)
       && amount.contains(where: { cardinals.contains($0) || fractions.contains($0) })
@@ -434,7 +447,6 @@ struct DisfluencyPlan {
     } else {
       return false
     }
-    let text = Array(written.map { Py.lower(stripTrailing($0)).filter { $0 != "," } }.joined(separator: [" "]))
     return showsAmount(text, forms, digits)
   }
 

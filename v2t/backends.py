@@ -1049,7 +1049,7 @@ UNIT_WRITTEN = {"grand": "k", "k": "k", "megs": "mb", "meg": "mb", "gigs": "gb",
 # words an amount said with a slang unit is made of, besides one written number ("four point five gigs",
 # "one and a half gigs"); "a" alone is one ("a grand" -> "$1,000")
 FRACTIONS = frozenset({"half", "quarter"})
-AMOUNT_WORDS = CARDINALS | FRACTIONS | {"a", "and", "point"}
+AMOUNT_WORDS = CARDINALS | FRACTIONS | {"a", "and", "point"}  # and "minus" before them, written "-"
 # "like" is a filler only where something shows it: a pause beside it, or one of these after it ("it's
 # like really cold"), not "tastes like coffee"
 LIKE_FILLER_BEFORE = frozenset(
@@ -1127,9 +1127,9 @@ def _thousands(digits: str) -> str | None:
 
 def _shows_amount(text: str, forms: tuple, digits: str | None) -> bool:
     """Whether `text` is a prefix of `forms`, the amount and a suffix: `digits` when the amount was
-    said as a number, otherwise any number ("4.5"). The suffix "000" asks for the amount times a
-    thousand in digits ("$1500" for "1.5 grand"; any whole number of at least 1000 when it was said
-    in words)."""
+    said as a number, otherwise any number ("4.5", ".5"). The suffix "000" asks for the amount times
+    a thousand in digits ("$1500" for "1.5 grand"; any whole number when it was said in words: "half a
+    grand" -> "$500")."""
     prefixes, suffixes = forms
     for p in prefixes:
         for s in suffixes:
@@ -1137,7 +1137,7 @@ def _shows_amount(text: str, forms: tuple, digits: str | None) -> bool:
                 rest = text[len(p) :]
                 if not text.startswith(p) or not _ascii_digits(rest):
                     continue
-                if (rest.lstrip("0") == _thousands(digits)) if digits is not None else len(rest.lstrip("0")) >= 4:
+                if (rest.lstrip("0") == _thousands(digits)) if digits is not None else rest.lstrip("0") != "":
                     return True
                 continue
             if len(text) <= len(p) + len(s) or not text.startswith(p) or not text.endswith(s):
@@ -1146,7 +1146,7 @@ def _shows_amount(text: str, forms: tuple, digits: str | None) -> bool:
             if digits is not None:
                 if middle == digits:
                     return True
-            elif "0" <= middle[0] <= "9" and all("0" <= ch <= "9" or ch == "." for ch in middle):
+            elif middle.count(".") <= 1 and _ascii_digits(middle.replace(".", "")):  # "4.5", ".5"
                 return True
     return False
 
@@ -1290,6 +1290,14 @@ class DisfluencyPlan:
             return False
         said = [_TRAILING.sub("", t).lower().replace(",", "") for t in self.tokens[i1 : i2 - 1]]
         amount = self.bare[i1 : i2 - 1]
+        text = " ".join(_TRAILING.sub("", t).lower().replace(",", "") for t in written)
+        if amount[0] == "minus" or said[0].startswith("-"):  # "minus forty bucks" -> "-$40"
+            if not text.startswith("-"):
+                return False
+            text = text[1:]
+            said, amount = ([said[0][1:]], amount) if said[0].startswith("-") else (said[1:], amount[1:])
+            if not amount:
+                return False
         if len(said) == 1 and said[0] and all("0" <= ch <= "9" or ch == "." for ch in said[0]) and "0" <= said[0][0] <= "9":
             digits = said[0]
         elif amount == ["a"]:
@@ -1298,7 +1306,6 @@ class DisfluencyPlan:
             digits = None
         else:
             return False
-        text = " ".join(_TRAILING.sub("", t).lower().replace(",", "") for t in written)
         return _shows_amount(text, forms, digits)
 
     def joined(self, i1: int, i2: int, written: list[str]) -> bool:
