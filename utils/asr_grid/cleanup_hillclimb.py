@@ -28,7 +28,9 @@ import csv
 import json
 import os
 import random
+import re
 import statistics
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -39,10 +41,19 @@ sys.path.insert(0, str(Path(__file__).parents[2]))
 
 ROOT = Path(os.environ.get("V2T_HILLCLIMB", "~/.v2t/eval/cleanup-hillclimb")).expanduser()
 VA = Path(os.environ.get("V2T_VOICEARENA", "~/.v2t/eval/voicearena")).expanduser()
+# Reasoning models whose chat template always opens a thinking block, and what closes it empty
+NO_THINK_SUFFIX = {"k2h-3.7b": "\n</ifm|think>\n", "k2h-0.9b": "\n</ifm|think>\n"}
+# Small models to try, named for run files. Picked from Artificial Analysis's tiny open-weights
+# list (<= 4B parameters, Progress Index v1, 2 Dec 2026) where an MLX build loads in mlx-lm.
 MODELS = {
     "0.8b": "mlx-community/Qwen3.5-0.8B-4bit",
     "2b": "mlx-community/Qwen3.5-2B-4bit",
     "4b": "mlx-community/Qwen3.5-4B-4bit",
+    "minicpm5-2b": "mlx-community/MiniCPM5-2B-mlx-4Bit",
+    "granite4.2-3b": "ibm-granite/granite-4.2-3b-q4-mlx",
+    "k2h-3.7b": "mlx-community/K2-Horizon-3.7B-4bit",
+    "k2h-0.9b": "mlx-community/K2-Horizon-0.9B-4bit",
+    "bonsai2-4b": "prism-ml/Ternary-Bonsai-2-4B-mlx-2bit",
 }
 SYNTH_MODEL = "claude-opus-5-5"
 PRICE = {"input": 4.0, "output": 20.0}  # USD per million tokens, Vertex AI global endpoint
@@ -330,6 +341,14 @@ def _cleaner(model: str, variant: Variant):
         return out + [{"role": "user", "content": chunk}]
 
     cleaner._messages = messages
+    suffix = NO_THINK_SUFFIX.get(model)
+    if suffix:  # a reasoning model with no switch: open and close its thinking block before it answers
+        prompt, enc = cleaner._prompt, cleaner.tokenizer.encode
+
+        def no_think(chunk: str, mode: str, prompt=prompt) -> list[int]:
+            return list(prompt(chunk, mode)) + list(enc(suffix, add_special_tokens=False))
+
+        cleaner._prompt = no_think
     return cleaner
 
 
@@ -362,15 +381,23 @@ def clean_one(cleaner, variant: Variant, mode_key: str, text: str) -> dict:
     }
 
 
-def cmd_run(a) -> None:
+def get_variant(name: str) -> Variant | None:
+    """A named variant, or `opt:<campaign>`, the harness cleanup_optimize.py kept for a campaign."""
+    if name.startswith("opt:"):
+        h = json.loads((ROOT / "opt" / name[4:] / "harness.json").read_text())["harness"]
+        return Variant(h["system"], [tuple(e) for e in h["examples"]], True)
     variants = _variants()
-    if a.variant not in variants:
-        sys.exit(f"unknown variant {a.variant!r}; choose: {', '.join(variants)}")
-    variant = variants[a.variant]
+    if name not in variants:
+        sys.exit(f"unknown variant {name!r}; choose: {', '.join(variants)} or opt:<campaign>")
+    return variants[name]
+
+
+def cmd_run(a) -> None:
+    variant = get_variant(a.variant)
     items = load_set(a.set)
     if a.limit:
         items = items[: a.limit]
-    path = ROOT / "runs" / a.set / f"{a.variant}@{a.model}.jsonl"
+    path = ROOT / "runs" / a.set / f"{a.variant.replace(':', '-')}@{a.model}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     done = {json.loads(line)["id"] for line in path.read_text().splitlines()} if path.exists() else set()
     todo = [i for i in items if i["id"] not in done]
@@ -390,6 +417,13 @@ def cmd_run(a) -> None:
             if n % 25 == 0:
                 print(f"{n}/{len(todo)}", flush=True)
     print(f"wrote {path}")
+    out = subprocess.run(["/usr/bin/footprint", "-p", str(os.getpid())], capture_output=True, text=True).stdout
+    m = re.search(r"Footprint: ([\d.]+) (KB|MB|GB)", out)
+    if m:  # what Activity Monitor calls Memory, the model's GPU buffers included
+        mb = float(m.group(1)) * {"KB": 1 / 1024, "MB": 1, "GB": 1024}[m.group(2)]
+        with open(path.with_suffix(".mem"), "w") as f:
+            f.write(f"{mb:.0f}\n")
+        print(f"footprint {mb:.0f} MB")
 
 
 # --- scoring -------------------------------------------------------------------------------
@@ -407,11 +441,13 @@ def score_run(items: list[dict], path: Path) -> dict:
     got = {json.loads(line)["id"]: json.loads(line) for line in path.read_text().splitlines()}
     rows = [(i, got[i["id"]]) for i in items if i["id"] in got]
     by_kind: dict[str, list[bool]] = {}
-    ok_all, ok_nc, errs, words, secs, changed_keep = [], [], 0, 0, [], []
+    ok_all, ok_nc, ok_model, errs, words, secs, changed_keep = [], [], [], 0, 0, [], []
     for it, r in rows:
         ref, hyp = _norm(it["intended"]), _norm(r["clean"])
         ok = ref == hyp
         ok_all.append(ok)
+        if r.get("model"):  # the model's own text, before v2t's guards
+            ok_model.append(_norm(r["model"]) == ref)
         if "correction" not in (it.get("kinds") or []):
             ok_nc.append(ok)  # AMEND accepts a self-correction kept whole; this proxy cannot tell
         errs += edits(ref, hyp)
@@ -426,6 +462,8 @@ def score_run(items: list[dict], path: Path) -> dict:
         "n": n,
         "zer": sum(ok_all) / n if n else 0,
         "zer_nc": sum(ok_nc) / len(ok_nc) if ok_nc else 0,
+        "zer_model": sum(ok_model) / len(ok_model) if ok_model else None,
+        "mem_mb": int(path.with_suffix(".mem").read_text()) if path.with_suffix(".mem").exists() else None,
         "wer": errs / max(1, words),
         "kinds": {k: (sum(v) / len(v), len(v)) for k, v in sorted(by_kind.items())},
         "keep_changed": (sum(changed_keep), len(changed_keep)),
@@ -438,12 +476,14 @@ def cmd_score(a) -> None:
     items = load_set(a.set)
     runs = sorted((ROOT / "runs" / a.set).glob("*.jsonl"))
     kinds = list(KINDS)
-    print(f"{'run':28s} {'n':>4s} {'ZER~':>6s} {'no-cor':>6s} {'WER':>6s} " + " ".join(f"{k[:7]:>7s}" for k in kinds) + "  keep-changed  med s  p90 s")
+    print(f"{'run':28s} {'n':>4s} {'ZER~':>6s} {'no-cor':>6s} {'model':>6s} {'WER':>6s} " + " ".join(f"{k[:7]:>7s}" for k in kinds) + "  keep-changed  med s  p90 s")
     for p in runs:
         s = score_run(items, p)
         cells = " ".join(f"{s['kinds'][k][0]:7.0%}" if k in s["kinds"] else f"{'-':>7s}" for k in kinds)
         kc = s["keep_changed"]
-        print(f"{p.stem:28s} {s['n']:4d} {s['zer']:6.1%} {s['zer_nc']:6.1%} {s['wer']:6.1%} {cells}  {kc[0]:3d}/{kc[1]:<3d}       {s['median_s']:.2f}  {s['p90_s']:.2f}")
+        zm = f"{s['zer_model']:6.1%}" if s["zer_model"] is not None else f"{'-':>6s}"
+        mem = f"  {s['mem_mb']} MB" if s["mem_mb"] else ""
+        print(f"{p.stem:28s} {s['n']:4d} {s['zer']:6.1%} {s['zer_nc']:6.1%} {zm} {s['wer']:6.1%} {cells}  {kc[0]:3d}/{kc[1]:<3d}       {s['median_s']:.2f}  {s['p90_s']:.2f}{mem}")
 
 
 def guard(variant: Variant, chunk: str, out: str) -> str:
