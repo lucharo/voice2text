@@ -43,13 +43,13 @@ import V2TSpeech
     try await loading?.value
   }
 
-  /// The keyboard's loader for this device, or nil when the keyboard should leave dictation to the app: no App Group,
-  /// or a model the keyboard was never measured with. Only Nemotron (int8 Core ML on the Neural Engine, which keeps its
+  /// The keyboard's loader for the model the app downloaded, or nil when the keyboard should leave dictation to the
+  /// app: no App Group, the model's files incomplete, or a model the keyboard was never measured with. Only Nemotron (int8 Core ML on the Neural Engine, which keeps its
   /// weights outside the keyboard's memory) was measured inside a keyboard: 54 MB footprint after loading on an
   /// iPhone 16 Pro, with 154 MB available. Parakeet devices keep opening the app.
-  static func forThisDevice() -> SpeechLoader? {
-    let speech = SpeechEngine.Model.forThisDevice
-    guard speech == .nemotron, let models = SpeechEngine.modelsDirectory(appGroup: Settings.group),
+  static func forThisDevice(defaults: UserDefaults = Settings.shared.defaults) -> SpeechLoader? {
+    guard let speech = SpeechEngine.Model(rawValue: defaults.string(forKey: DictationChannel.speechModelKey) ?? ""),
+          speech == .nemotron, let models = SpeechEngine.modelsDirectory(appGroup: Settings.group),
           SpeechEngine.isComplete(speech)(SpeechEngine.modelFolder(for: speech, in: models)) else { return nil }
     return SpeechLoader(model: SpeechEngine(speech: speech, modelsDirectory: models))
   }

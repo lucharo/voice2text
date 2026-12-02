@@ -146,6 +146,7 @@ import V2TSpeech
 
   private func publishCanDictate() {
     defaults.set(!canDictate, forKey: DictationChannel.modelMissingKey)
+    defaults.set(recommendation.speech.rawValue, forKey: DictationChannel.speechModelKey)
   }
 
   /// Dictation can record: the device's tier supports it, the model is on the device, did not fail to load

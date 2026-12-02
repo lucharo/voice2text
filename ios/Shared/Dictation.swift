@@ -79,6 +79,10 @@ enum DictationChannel {
   /// first time. The mic key then opens the app, which offers the download, Try again, or shows it preparing.
   static let modelMissingKey = "dictation.modelMissing"
 
+  /// The speech model the app downloaded for this device (`SpeechEngine.Model` raw value), so the keyboard loads the
+  /// same one when it dictates by itself (#243).
+  static let speechModelKey = "dictation.speechModel"
+
   /// How many levels the app keeps (12.8 s at 20 a second): one per bar of the keyboard's waveform, which draws a bar
   /// every 6 pt. The widest keyboard, a 13-inch iPad in landscape (1,376 pt), draws 225; with fewer levels than bars
   /// the left part of the waveform stayed flat (#227). 256 covers a keyboard up to 1,560 pt wide.

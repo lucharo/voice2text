@@ -1,6 +1,7 @@
 import OSLog
 import UIKit
 import V2TKeyboardCore
+import V2TSpeech
 
 let latencyLog = Logger(subsystem: "es.luischav.v2t.keyboard", category: "latency")
 
@@ -812,6 +813,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if let c = r.cleanup { fields.append(.init("cleanup_ms", .i(Int(c * 1000)))) }
     if let a = webCapture?.firstAudioAfter { fields.append(.init("first_audio_ms", .i(Int(a * 1000)))) }
     if let l = Self.speech?.loadSeconds { fields.append(.init("load_s", .d(l))) }
+    // whether Apple Intelligence answers inside the keyboard, where cleanup runs for this path
+    fields.append(.init("ai_available", .b(AppleIntelligenceStatus.current.available)))
     dlog("local-dictation", fields)
   }
 
