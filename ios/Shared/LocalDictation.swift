@@ -13,6 +13,18 @@ import V2TSpeech
   private(set) var failed = false
   /// How long the load took, for the debug log; nil until it ends.
   private(set) var loadSeconds: Double?
+  /// Called on the main actor once the load ends well, for the debug log.
+  var onLoaded: (() -> Void)?
+
+  /// Megabytes in this process's Core ML compile cache (`Caches/<bundle>/com.apple.e5rt.e5bundlecache`): whether a
+  /// load in a new keyboard process can reuse the copy Core ML prepared for the Neural Engine.
+  static var compileCacheMB: Int {
+    let dir = URL.cachesDirectory.appending(path: "\(Bundle.main.bundleIdentifier ?? "")/com.apple.e5rt.e5bundlecache")
+    guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) else { return 0 }
+    var bytes = 0
+    for case let u as URL in e { bytes += (try? u.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0 }
+    return bytes / 1_048_576
+  }
 
   init(model: any SpeechModel, language: @escaping () -> String = { Settings.shared.speechLanguage }) {
     self.model = model
@@ -30,6 +42,7 @@ import V2TSpeech
         try await model.prepare(language: language, allowDownload: false) { _ in }
         self?.isReady = true
         self?.loadSeconds = (ContinuousClock.now - started).seconds
+        self?.onLoaded?()
       } catch {
         self?.failed = true
         throw error
@@ -82,6 +95,8 @@ import V2TSpeech
   var onState: ((DictationState) -> Void)?
   /// The finished text, once, for the field the user was in when they stopped.
   var onText: ((String) -> Void)?
+  /// The dictation ended with nothing to type (silence, or a stray tap): its report is ready for the debug log.
+  var onNothingTyped: (() -> Void)?
   /// The transcription failed after Done (the model did not load); the recording is lost, so the user is told.
   var onError: ((String) -> Void)?
   /// The microphone levels while listening, newest last, each 0...1, as the app writes them for the warm path.
@@ -100,6 +115,10 @@ import V2TSpeech
   private var startedAt = ContinuousClock.now
 
   struct Report: Equatable {
+    /// The text typed; false when the model heard nothing (or the dictation was a stray tap), so nothing was typed.
+    var typed = true
+    /// The loudest sample of the recording, 0...1: near 0 means the microphone gave silence.
+    var peak: Float = 0
     var audio: Double
     /// From Done to the text.
     var total: Double
@@ -201,7 +220,13 @@ import V2TSpeech
   private func finish(_ samples: [Float], id: Int, live: LiveTranscription?, liveCleanup: LiveCleanup?, language: String,
                       stoppedAt: ContinuousClock.Instant) async {
     defer { liveCleanup?.abandon() }
-    guard samples.count > 16_000 / 4 else { live?.abandon(); return }  // under a quarter second: a stray tap
+    let audio = Double(samples.count) / 16_000
+    let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
+    func nothingTyped(_ loadWait: Double = 0) {
+      report = Report(typed: false, peak: peak, audio: audio, total: (ContinuousClock.now - stoppedAt).seconds, loadWait: loadWait)
+      onNothingTyped?()
+    }
+    guard samples.count > 16_000 / 4 else { live?.abandon(); nothingTyped(); return }  // under a quarter second: a stray tap
     let waitStarted = ContinuousClock.now
     do {
       try await speech.ready()
@@ -221,7 +246,8 @@ import V2TSpeech
       }
       let speechTime = ContinuousClock.now - stoppedAt
       var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !text.isEmpty, id == generation, !Task.isCancelled else { return }
+      guard id == generation, !Task.isCancelled else { return }
+      guard !text.isEmpty else { nothingTyped(loadWait); return }
       let heard = text
       dictionary.reload()  // the app or this keyboard may have added words since
       var cleanup: Double?
@@ -234,8 +260,7 @@ import V2TSpeech
       text = dictionary.applyReplacements(SpelledAcronyms.join(text))
       guard id == generation, !Task.isCancelled else { return }
       let total = (ContinuousClock.now - stoppedAt).seconds
-      let audio = Double(samples.count) / 16_000
-      report = Report(audio: audio, total: total, loadWait: loadWait, cleanup: cleanup)
+      report = Report(peak: peak, audio: audio, total: total, loadWait: loadWait, cleanup: cleanup)
       onText?(text)
       let timings = DictationTimings(audio: audio, speech: speechTime.seconds, cleanup: cleanup, total: total)
       KeyboardDictationInbox.append(Dictation(text: text, heard: text == heard ? nil : heard, date: Date(), language: language, timings: timings), to: inbox)

@@ -790,6 +790,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     guard let speech = Self.speech else { return off("model not usable here") }
     guard !speech.failed else { return off("load failed") }
+    if speech.loadSeconds == nil, speech.onLoaded == nil {
+      let cacheBefore = SpeechLoader.compileCacheMB
+      speech.onLoaded = { [weak self] in
+        self?.dlog("local-dictation-load", [.init("load_s", .d(speech.loadSeconds ?? -1)), .init("cache_mb_before", .i(cacheBefore)),
+                                            .init("cache_mb_after", .i(SpeechLoader.compileCacheMB)), .init("mem_mb", .i(Self.footprint().now))])
+      }
+    }
     speech.preload()
     let source: AudioSource
     if let path = Settings.shared.keyboardFixtureAudio, let clip = FixtureAudio(path: path) {
@@ -810,13 +817,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       let r = Recommendation.current
       return Settings.shared.cleanupEnabled && r.cleanup == .appleIntelligence ? Cleaner(kind: r.cleanup) : nil
     })
+    dictation.local?.onNothingTyped = { [weak self] in self?.logLocalDictation() }
   }
 
   /// The debug log's line for a dictation the keyboard did by itself: how long each part took and its memory.
   private func logLocalDictation() {
     guard let r = dictation.local?.takeReport() else { return }
     var fields: [LogField] = [
-      .init("audio_s", .d(r.audio)), .init("total_ms", .i(Int(r.total * 1000))), .init("load_wait_ms", .i(Int(r.loadWait * 1000))),
+      .init("typed", .b(r.typed)), .init("peak", .d(Double(r.peak))), .init("audio_s", .d(r.audio)), .init("total_ms", .i(Int(r.total * 1000))), .init("load_wait_ms", .i(Int(r.loadWait * 1000))),
       .init("mem_mb", .i(Self.footprint().now)), .init("mem_peak_mb", .i(Self.footprint().peak)), .init("avail_mb", .i(SpeechLoader.availableMB)),
     ]
     if let c = r.cleanup { fields.append(.init("cleanup_ms", .i(Int(c * 1000)))) }

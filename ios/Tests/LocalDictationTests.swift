@@ -159,6 +159,22 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
 
     #expect(box.texts == [])
     #expect(await speech.decodes == 0)
+    #expect(d.takeReport()?.typed == false)
+  }
+
+  /// Silence: the model hears nothing, nothing is typed or kept, and the report says so (with the recording's peak).
+  @Test func silenceTypesNothingAndTheReportSaysSo() async throws {
+    let (d, box) = try dictation(WordsSpeech(""), mic: KeyboardMic(seconds: 1))
+
+    d.start()
+    d.stop()
+    try await waitUntilIdle(d)
+
+    #expect(box.texts == [])
+    #expect(KeyboardDictationInbox.take(from: inbox) == [])
+    let report = d.takeReport()
+    #expect(report?.typed == false)
+    #expect(report?.peak == 0.1)
   }
 
   @Test func aModelThatFailsToLoadSaysSoAndTypesNothing() async throws {
