@@ -312,6 +312,9 @@ DISFLUENT = [
     # the eleventh review of #257: an amount across a sentence end
     ("Order twenty. Five bucks each.", "Order $25 each."),
     ("Order twenty. Five bucks each.", "Order 20. $5 each."),
+    # the twelfth review of #257: a repeat covered inside a number piece after its twin was dropped
+    ("Send send three packages tomorrow", "3 packages tomorrow."),
+    ("Send send three packages tomorrow", "Send 3 packages tomorrow."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),

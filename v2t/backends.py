@@ -1543,7 +1543,7 @@ def keep_spoken_words(
         b = _bare(token)
         return disfluencies and b in WRITTEN_UNITS and any(UNIT_WRITTEN.get(w) == b for w in spoken)
 
-    def licensed(tokens: list[str], i1: int, i2: int) -> bool:
+    def licensed(tokens: list[str], i1: int, i2: int, repeats: bool = True) -> bool:
         """Each written word licensed or said in this stretch, at least one licensed,
         and each word said there written or a number word ("three red" -> "3" loses
         "red", so it is not licensed) unless a dictionary word replaced it ("clod" ->
@@ -1560,8 +1560,8 @@ def keep_spoken_words(
                 w in written
                 or (digits and w in _NUMBER_WORDS)
                 or w in CASUAL_DROPPABLE
-                or (i > 0 and raw_bare[i - 1] == w)
-                or (i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == w)
+                or (repeats and i > 0 and raw_bare[i - 1] == w)
+                or (repeats and i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == w)
             )
         ]
         # dictionary words written here that were not said; one holding a digit is a
@@ -1653,7 +1653,9 @@ def keep_spoken_words(
                         yield e, f, worded
                     elif e - i <= PIECE_WORDS and (
                         plan.unit(i, e, written)
-                        or (all(license(t) for t in written) and licensed(written, i, e))
+                        # a repeat is not covered here: the plan's drops decide restarts ("send send three"
+                        # never loses both "send"s)
+                        or (all(license(t) for t in written) and licensed(written, i, e, repeats=False))
                     ):
                         yield e, f, False
 

@@ -6087,6 +6087,30 @@
    }
   },
   {
+   "raw": "Send send three packages tomorrow",
+   "clean": "3 packages tomorrow.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Send send three packages tomorrow.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Send send three packages tomorrow",
+   "clean": "Send 3 packages tomorrow.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Send 3 packages tomorrow.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],

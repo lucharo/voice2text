@@ -706,7 +706,7 @@ public func keepSpokenWords(
 
   /// Each written word licensed or said in this stretch, at least one licensed, and each word said there
   /// written or a number word unless a dictionary word replaced it.
-  func licensed(_ tokens: ArraySlice<PyStr>, _ i1: Int, _ i2: Int) -> Bool {
+  func licensed(_ tokens: ArraySlice<PyStr>, _ i1: Int, _ i2: Int, repeats: Bool = true) -> Bool {
     let written = Set(tokens.map { bare($0) })
     let spoken = Set(rawBare[i1..<i2])
     let digits = tokens.contains(where: number)
@@ -716,8 +716,8 @@ public func keepSpokenWords(
         written.contains(w)
         || (digits && numberWords.contains(w))
         || casualDroppable.contains(w)
-        || (i > 0 && rawBare[i - 1] == w)
-        || (i == i2 - 1 && i + 1 < rawBare.count && rawBare[i + 1] == w)
+        || (repeats && i > 0 && rawBare[i - 1] == w)
+        || (repeats && i == i2 - 1 && i + 1 < rawBare.count && rawBare[i + 1] == w)
       return accounted ? nil : w
     }
     let swapped = tokens.compactMap { t -> (word: PyStr, hasDigit: Bool)? in
@@ -797,7 +797,8 @@ public func keepSpokenWords(
           {
             found.append((e, f, worded))
           } else if e - i <= pieceWords
-            && (plan.unit(i, e, written) || (written.allSatisfy(license) && licensed(written, i, e)))
+            // a repeat is not covered here: the plan's drops decide restarts
+            && (plan.unit(i, e, written) || (written.allSatisfy(license) && licensed(written, i, e, repeats: false)))
           {
             found.append((e, f, false))
           }
