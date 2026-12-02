@@ -1236,6 +1236,12 @@ class DisfluencyPlan:
         fillers = self._fillers()
         # the words that are fillers where they stand ("kind of" in "one kind of gig" is not)
         self.filler_words = {k for a, b in fillers for k in range(a, b)}
+        # ... and those a restart is compared without: a filler phrase where it is one, a pause aside
+        # ("was I mean it was" restarts; "do you know, do they" is two questions)
+        self.restart_fillers = {
+            k for at in range(len(self.bare)) if (p := self._filler_at(at)) and self._is_filler(p, at, pause=False)
+            for k in range(at, at + len(p))
+        }
         licensed_alone = self._same_words(fillers | self._retractions())
         restarts = self._same_words(self._restarts())
         self.drops = licensed_alone | restarts
@@ -1257,7 +1263,7 @@ class DisfluencyPlan:
     def _filler_at(self, at: int) -> tuple | None:
         return next((p for p in FILLER_PHRASES if tuple(self.bare[at : at + len(p)]) == p), None)
 
-    def _is_filler(self, p: tuple, at: int) -> bool:
+    def _is_filler(self, p: tuple, at: int, pause: bool = True) -> bool:
         """Whether the filler phrase `p` at `at` is a filler there: not after a word that gives it a
         meaning (FILLER_KEPT_AFTER), at a pause if it needs one (PAUSED_FILLERS), not a sentence's
         opening verb (OPENING_VERBS), and for "like", with a pause or an intensifier beside it."""
@@ -1265,7 +1271,7 @@ class DisfluencyPlan:
         before = at > 0 and marks[at - 1]
         if at > 0 and bare[at - 1] in FILLER_KEPT_AFTER.get(p, ()):
             return False
-        if p in PAUSED_FILLERS and not (before or marks[end]):
+        if pause and p in PAUSED_FILLERS and not (before or marks[end]):
             return False
         if p in OPENING_VERBS and (at == 0 or self.ends[at - 1]) and not marks[end]:
             return False
@@ -1287,9 +1293,9 @@ class DisfluencyPlan:
         return spans
 
     def _following(self, b: int) -> list[str]:
-        """The words after b, filler phrases left out."""
+        """The words after b, leaving out `restart_fillers`."""
         if b not in self._after:
-            self._after[b] = _without_fillers(self.bare[b:])
+            self._after[b] = [self.bare[k] for k in range(b, len(self.bare)) if k not in self.restart_fillers]
         return self._after[b]
 
     def _plain(self, a: int, b: int) -> bool:
@@ -1310,7 +1316,9 @@ class DisfluencyPlan:
                     break
                 if not self._plain(a, b):
                     continue
-                core, after = _without_fillers(bare[a:b]), self._following(b)
+                # fillers aside, where they are fillers: "do you know, do they" is two questions
+                core = [bare[k] for k in range(a, b) if k not in self.restart_fillers]
+                after = self._following(b)
                 broken = len(core) <= RESTART_OPENING_WORDS and bool(core) and not self.marks[b - 1] and (
                     core[-1] in BROKEN_OFF
                     or (len(core) == 2 and core[0] in QUESTION_OPENERS and core[1] in PRONOUNS)
@@ -1624,22 +1632,27 @@ def keep_spoken_words(
         never becomes "dot send slash $83"); at least one piece is not a word kept."""
         if i2 - i1 > TEMPLATE_WORDS or j2 - j1 > TEMPLATE_WORDS:
             return None
-        memo: dict[tuple[int, int, bool, bool, bool], bool] = {}
+        memo: dict[tuple[int, int, bool, bool, str | None], bool] = {}
 
         def drops(i: int) -> list[int]:
             return [e for e in plan.drops_from.get(i, ()) if e <= i2 and (i, e) not in banned]
 
-        def pieces(i: int, j: int, joined: bool):
-            """The pieces (end in raw, end in clean, a join) that can start at raw i and clean j."""
+        def pieces(i: int, j: int, joined: str | None):
+            """The pieces (end in raw, end in clean, the join they make) that can start at raw i and
+            clean j: None for no join or a symbol alone, "address" for one with "@" in it, else
+            "join"."""
             for e in range(i + 1, min(i2, i + JOIN_WORDS) + 1):
                 for f in range(j + 1, min(j2, j + e - i, j + PIECE_WRITTEN) + 1):
                     written = clean_tokens[j:f]
                     # a symbol written on its own ("legal / 2025") may stand anywhere
                     worded = any(raw_bare[k] not in SYMBOL_FOR for k in range(i, e))
+                    glued = {raw_bare[k] for k in range(i, e)} & GLUE_SYMBOLS
                     if (
                         f == j + 1 and plan.joined(i, e, written)
                         and not (worded and raw_bare[e - 1] in GLUE_SYMBOLS and e < len(raw_bare))
                         and not (worded and joined and raw_bare[i] in GLUE_SYMBOLS)
+                        # nor goes on an address after a space: "jane@acme corp.com"
+                        and not (worded and joined == "address" and glued and "at" not in glued)
                         # "@" never starts a joined word after a word: "jo @brightline.co"
                         and not (worded and raw_bare[i] == "at" and i > 0 and raw_bare[i - 1] not in SYMBOL_FOR)
                         # nor stands alone between two words: "jo @ brightline.co"
@@ -1650,33 +1663,33 @@ def keep_spoken_words(
                             and raw_bare[e] and raw_bare[e] not in SYMBOL_FOR
                         )
                     ):
-                        yield e, f, worded
+                        yield e, f, ("address" if "at" in glued else "join") if worded else None
                     elif e - i <= PIECE_WORDS and (
                         plan.unit(i, e, written)
                         # a repeat is not covered here: the plan's drops decide restarts ("send send three"
                         # never loses both "send"s)
                         or (all(license(t) for t in written) and licensed(written, i, e, repeats=False))
                     ):
-                        yield e, f, False
+                        yield e, f, None
 
-        def fits(i: int, j: int, changed: bool, dropped: bool, joined: bool) -> bool:
+        def fits(i: int, j: int, changed: bool, dropped: bool, joined: str | None) -> bool:
             if i == i2:
                 return j == j2 and changed
             key = (i, j, changed, dropped, joined)
             if key not in memo:
                 memo[key] = (
-                    (j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, False))
+                    (j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, None))
                     or (not dropped and any(fits(e, j, True, True, joined) for e in drops(i)))
                     or any(fits(e, f, True, False, join) for e, f, join in pieces(i, j, joined))
                 )
             return memo[key]
 
-        if not fits(i1, j1, False, False, False):
+        if not fits(i1, j1, False, False, None):
             return None
-        let_go, i, j, changed, dropped, joined = [], i1, j1, False, False, False
+        let_go, i, j, changed, dropped, joined = [], i1, j1, False, False, None
         while i < i2:  # the way fits found, for the stretches it leaves out
-            if j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, False):
-                i, j, dropped, joined = i + 1, j + 1, False, False
+            if j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, None):
+                i, j, dropped, joined = i + 1, j + 1, False, None
                 continue
             e = next((e for e in drops(i) if fits(e, j, True, True, joined)), None) if not dropped else None
             if e is not None:  # a join before the stretch still counts after it ("jo@brightline [uh] .co")

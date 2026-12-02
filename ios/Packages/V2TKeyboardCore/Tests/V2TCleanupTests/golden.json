@@ -6123,6 +6123,66 @@
    }
   },
   {
+   "raw": "Do you know, do they deliver?",
+   "clean": "Do they deliver?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Do you know, Do they deliver?",
+   "counts": {
+    "restored": 3,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the first winter was I mean it was the hardest",
+   "clean": "The first winter was the hardest.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The first winter was the hardest.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jane at acme corp dot com",
+   "clean": "Mail jane@acme corp.com.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jane at acme corp dot com.",
+   "counts": {
+    "restored": 0,
+    "reverted": 6,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jane at acme corp dot com",
+   "clean": "Mail jane@acmecorp.com.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jane@acmecorp.com.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "mail jo at x dot com and bob at y dot com",
+   "clean": "Mail jo@x.com and bob@y.com.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Mail jo@x.com and bob@y.com.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "the dot send slash dot",
    "clean": "the dot send slash $83",
    "vocabulary": [],

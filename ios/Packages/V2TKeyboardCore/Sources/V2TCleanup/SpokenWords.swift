@@ -364,6 +364,7 @@ struct DisfluencyPlan {
   /// Where the whole amount said before each slang unit starts, fillers aside, so its written form is never split.
   private(set) var amountStart: [Int: Int] = [:]
   private var fillerWords: Set<Int> = []
+  private var restartFillers: Set<Int> = []
   private var after: [Int: [PyStr]] = [:]
 
   init(_ tokens: [PyStr]) {
@@ -374,6 +375,10 @@ struct DisfluencyPlan {
     let fillerSpans = fillers()
     // the words that are fillers where they stand ("kind of" in "one kind of gig" is not)
     fillerWords = Set(fillerSpans.flatMap { $0[0]..<$0[1] })
+    // ... and those a restart is compared without: a filler phrase where it is one, a pause aside
+    for at in bareTokens.indices {
+      if let p = fillerAt(at), isFiller(p, at, pause: false) { restartFillers.formUnion(at..<at + p.count) }
+    }
     let licensedAlone = sameWords(fillerSpans.union(retractions()))
     let restartSpans = sameWords(restarts())
     drops = licensedAlone.union(restartSpans)
@@ -391,11 +396,11 @@ struct DisfluencyPlan {
   }
 
   /// Whether the filler phrase `p` at `at` is a filler there (backends.DisfluencyPlan._is_filler).
-  private func isFiller(_ p: [PyStr], _ at: Int) -> Bool {
+  private func isFiller(_ p: [PyStr], _ at: Int, pause: Bool = true) -> Bool {
     let end = at + p.count - 1
     let before = at > 0 && marks[at - 1]
     if at > 0, let kept = fillerKeptAfter[p], kept.contains(bareTokens[at - 1]) { return false }
-    if pausedFillers.contains(p) && !(before || marks[end]) { return false }
+    if pause && pausedFillers.contains(p) && !(before || marks[end]) { return false }
     if openingVerbs.contains(p) && (at == 0 || ends[at - 1]) && !marks[end] { return false }
     if p == ["like".py]
       && !(before || marks[end] || (end + 1 < bareTokens.count && likeFillerBefore.contains(bareTokens[end + 1]))
@@ -432,8 +437,9 @@ struct DisfluencyPlan {
       for b in (a + 1)...min(a + restartWords, bareTokens.count) {
         if ends[a..<b].contains(true) { break }
         if !plain(a, b) { continue }
-        let core = withoutFillers(bareTokens[a..<b])
-        if after[b] == nil { after[b] = withoutFillers(bareTokens[b...]) }
+        // fillers aside, where they are fillers: "do you know, do they" is two questions
+        let core = (a..<b).filter { !restartFillers.contains($0) }.map { bareTokens[$0] }
+        if after[b] == nil { after[b] = (b..<bareTokens.count).filter { !restartFillers.contains($0) }.map { bareTokens[$0] } }
         let next = after[b]!
         let broken =
           core.count <= restartOpeningWords && !core.isEmpty && !marks[b - 1]
@@ -774,8 +780,10 @@ public func keepSpokenWords(
     func drops(_ i: Int) -> [Int] { (plan.dropsFrom[i] ?? []).filter { $0 <= i2 && !banned.contains([i, $0]) } }
 
     /// The pieces (end in raw, end in clean, a join) that can start at raw i and clean j.
-    func pieces(_ i: Int, _ j: Int, _ joined: Bool) -> [(e: Int, f: Int, join: Bool)] {
-      var found: [(e: Int, f: Int, join: Bool)] = []
+    /// The pieces (end in raw, end in clean, the join they make: 0 none or a symbol alone, 2 one with "@", else
+    /// 1) that can start at raw i and clean j.
+    func pieces(_ i: Int, _ j: Int, _ joined: Int) -> [(e: Int, f: Int, join: Int)] {
+      var found: [(e: Int, f: Int, join: Int)] = []
       guard i + 1 <= min(i2, i + joinWords) else { return found }
       for e in (i + 1)...min(i2, i + joinWords) {
         let last = min(j2, j + e - i, j + pieceWritten)
@@ -784,9 +792,12 @@ public func keepSpokenWords(
           let written = cleanTokens[j..<f]
           // a symbol written on its own ("legal / 2025") may stand anywhere
           let worded = (i..<e).contains { symbolFor[rawBare[$0]] == nil }
+          let glued = Set((i..<e).map { rawBare[$0] }).intersection(glueSymbols)
           if f == j + 1 && plan.joined(i, e, written)
             && !(worded && glueSymbols.contains(rawBare[e - 1]) && e < rawBare.count)
-            && !(worded && joined && glueSymbols.contains(rawBare[i]))
+            && !(worded && joined > 0 && glueSymbols.contains(rawBare[i]))
+            // nor goes on an address after a space: "jane@acme corp.com"
+            && !(worded && joined == 2 && !glued.isEmpty && !glued.contains("at".py))
             // "@" never starts a joined word after a word: "jo @brightline.co"
             && !(worded && rawBare[i] == "at".py && i > 0 && symbolFor[rawBare[i - 1]] == nil)
             // nor stands alone between two words: "jo @ brightline.co"
@@ -794,34 +805,34 @@ public func keepSpokenWords(
               && !rawBare[i - 1].isEmpty && symbolFor[rawBare[i - 1]] == nil
               && !rawBare[e].isEmpty && symbolFor[rawBare[e]] == nil)
           {
-            found.append((e, f, worded))
+            found.append((e, f, worded ? (glued.contains("at".py) ? 2 : 1) : 0))
           } else if e - i <= pieceWords
             // a repeat is not covered here: the plan's drops decide restarts
             && (plan.unit(i, e, written) || (written.allSatisfy(license) && licensed(written, i, e, repeats: false)))
           {
-            found.append((e, f, false))
+            found.append((e, f, 0))
           }
         }
       }
       return found
     }
 
-    func fits(_ i: Int, _ j: Int, _ changed: Bool, _ dropped: Bool, _ joined: Bool) -> Bool {
+    func fits(_ i: Int, _ j: Int, _ changed: Bool, _ dropped: Bool, _ joined: Int) -> Bool {
       if i == i2 { return j == j2 && changed }
-      let key = (((i * (j2 + 1) + j) * 2 + (changed ? 1 : 0)) * 2 + (dropped ? 1 : 0)) * 2 + (joined ? 1 : 0)
+      let key = (((i * (j2 + 1) + j) * 2 + (changed ? 1 : 0)) * 2 + (dropped ? 1 : 0)) * 3 + joined
       if let known = memo[key] { return known }
-      var ok = j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false, false)
+      var ok = j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false, 0)
       if !ok && !dropped { ok = drops(i).contains { fits($0, j, true, true, joined) } }
       if !ok { ok = pieces(i, j, joined).contains { fits($0.e, $0.f, true, false, $0.join) } }
       memo[key] = ok
       return ok
     }
 
-    guard fits(i1, j1, false, false, false) else { return nil }
-    var letGo: [[Int]] = [], i = i1, j = j1, changed = false, dropped = false, joined = false
+    guard fits(i1, j1, false, false, 0) else { return nil }
+    var letGo: [[Int]] = [], i = i1, j = j1, changed = false, dropped = false, joined = 0
     while i < i2 {  // the way fits found, for the stretches it leaves out
-      if j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false, false) {
-        (i, j, dropped, joined) = (i + 1, j + 1, false, false)
+      if j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false, 0) {
+        (i, j, dropped, joined) = (i + 1, j + 1, false, 0)
         continue
       }
       if !dropped, let e = drops(i).first(where: { fits($0, j, true, true, joined) }) {

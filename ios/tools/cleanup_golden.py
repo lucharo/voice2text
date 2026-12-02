@@ -317,6 +317,12 @@ DISFLUENT = [
     ("Send send three packages tomorrow", "Send 3 packages tomorrow."),
     # the thirteenth review of #257: a phrase that is no filler where it stands inside an amount
     ("They only play one kind of gig.", "They only play 1 GB."),
+    # the fourteenth review of #257: a protected phrase in a restart, an address split between words
+    ("Do you know, do they deliver?", "Do they deliver?"),
+    ("the first winter was I mean it was the hardest", "The first winter was the hardest."),
+    ("mail jane at acme corp dot com", "Mail jane@acme corp.com."),
+    ("mail jane at acme corp dot com", "Mail jane@acmecorp.com."),
+    ("mail jo at x dot com and bob at y dot com", "Mail jo@x.com and bob@y.com."),
     ("the dot send slash dot", "the dot send slash $83"),
     ("So would you would anyone mind?", "So anyone mind?"),
     ("on Thursday, no wait, um on Friday", "On Friday."),

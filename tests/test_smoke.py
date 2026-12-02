@@ -5325,6 +5325,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("Order twenty. Five bucks each.", "Order $25 each.", "Order twenty. Five bucks each."),
             ("Send send three packages tomorrow", "3 packages tomorrow.", "Send send three packages tomorrow."),
             ("They only play one kind of gig.", "They only play 1 GB.", "They only play one kind of gig."),
+            ("Do you know, do they deliver?", "Do they deliver?", "Do you know, Do they deliver?"),
+            ("mail jane at acme corp dot com", "Mail jane@acme corp.com.", "Mail jane at acme corp dot com."),
             ("mail jo at brightline dot co", "Mail jo @ brightline.co.", "Mail jo at brightline dot co."),
             ("mail jo at brightline uh dot co", "Mail jo@brightline .co.", "Mail jo at brightline uh dot .co."),
             ("half a million bucks", "$1,000,000.50.", "half a million bucks."),
