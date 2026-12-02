@@ -3419,6 +3419,102 @@
    }
   },
   {
+   "raw": "one dollar and fifty cents",
+   "clean": "1.50\u00a2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one dollar and fifty cents",
+   "clean": "1.50\u00a2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one dollar and fifty cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one point five litres",
+   "clean": "1:5 litres.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one point five litres.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one point five litres",
+   "clean": "1:5 litres.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one point five litres.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I have one dollar and fifty employees",
+   "clean": "I have $1.50 employees.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "I have one dollar and fifty employees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I have one dollar and fifty employees",
+   "clean": "I have $1.50 employees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I have one dollar and fifty employees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it was one dollar fifty.",
+   "clean": "It was $1.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It was $1.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it was one dollar fifty.",
+   "clean": "It was $1.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It was $1.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],

@@ -1372,7 +1372,9 @@ def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: s
             else:
                 segment.append(w)
         segments.append(segment)
-        return len(segments) == len(parts) and all(_reads_as(s, p) for s, p in zip(segments, parts))
+        # "point" is written as a point: "one point five" is never "1:5"
+        return (set(seps) == {"."} and len(segments) == len(parts)
+                and all(_reads_as(s, p) for s, p in zip(segments, parts)))
     return "" not in parts and _reads_in_parts(words, parts)
 
 
@@ -1387,7 +1389,7 @@ def numbers_said(
     "o'clock" or "am" or "pm" comes after it); each
     written number is (the number, whether it may be left unsaid: one in a dictionary word, "GPT-4");
     `compounds` maps a run to the amount it says with the next one when a unit of money joins them ("one
-    dollar and fifty" -> "1.5"), which one number may say. A run is cut into pieces where no amount runs
+    dollar and fifty cents" -> "1.5"), which one number behind a currency symbol may say ("$1.50"). A run is cut into pieces where no amount runs
     across (`_crosses`), each saying the next number written (`_says_number`); "and" may stand alone, as
     may "a" or "oh" first, but not after "minus". So "fifty three cents" is never "82 cents", "thirty
     nine employees" never "40 employees" and "five hundred" never "5 00"."""
@@ -1422,7 +1424,8 @@ def numbers_said(
             for start in reach[r]:
                 for m in range(start, len(written)):
                     number = written[m][0]
-                    if not (number.negative or number.scale) and _canonical(_ungrouped(number.text)) == compounds[r]:
+                    if (number.money and not (number.negative or number.scale)
+                            and _canonical(_ungrouped(number.text)) == compounds[r]):
                         reach[r + 2].add(m + 1)
                     if not written[m][1]:
                         break
@@ -1883,11 +1886,13 @@ def keep_spoken_words(
             between = [k for k in range(a[-1] + 1, b[0]) if raw_bare[k] not in CASUAL_DROPPABLE]
             k = next((k for k in range(b[-1] + 1, len(raw_bare)) if raw_bare[k] not in CASUAL_DROPPABLE), None)
             unit = raw_bare[k] if k is not None else ""
-            kept = unit in ("cents", "pence") and not (k < i2 and unit not in written_bare)
+            # the second amount is cents: "cents" or "pence" after it that the cleanup drops, or nothing more
+            # said in its sentence ("one dollar fifty."), never "one dollar and fifty employees"
+            cents_said = (unit in ("cents", "pence") and k < i2 and unit not in written_bare) or k is None or raw_marks[b[-1]]
             cents = amount_words(b)[1:] if raw_bare[b[0]] == "and" else amount_words(b)
             whole, part = _piece_amount(amount_words(a)), _amount_of(cents)
             if (len(between) == 1 and raw_bare[between[0]] in MONEY_WORDS and raw_bare[between[0]] not in written_bare
-                    and unit not in MONEY_WORDS and not kept
+                    and cents_said
                     and not raw_marks[a[-1]] and not raw_marks[between[0]] and not runs[r][1]
                     and whole is not None and "." not in whole and part is not None and "." not in part and int(part) < 100):
                 compounds[r] = _canonical(f"{whole}.{part:0>2}")

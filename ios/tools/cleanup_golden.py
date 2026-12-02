@@ -172,6 +172,11 @@ KEEP = [
     ("one dollar and fifty cents", "$1.50 cents.", []),
     ("the twenty second of may", "The 20th of May.", []),
     ("the twenty second of may", "The 22nd of May.", []),
+    # the fourth review of #258: a total in cents, a point written as a colon, a count taken for cents
+    ("one dollar and fifty cents", "1.50\u00a2.", []),
+    ("one point five litres", "1:5 litres.", []),
+    ("I have one dollar and fifty employees", "I have $1.50 employees.", []),
+    ("it was one dollar fifty.", "It was $1.50.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),

@@ -511,7 +511,9 @@ final class AmountReader {
     if clock && seps == [":"] && parts[1] == "00".py && readsAs(words, parts[0][...]) { return true }
     if words.contains("point".py) {
       let segments = words.split(separator: "point".py, omittingEmptySubsequences: false)
-      return segments.count == parts.count && zip(segments, parts).allSatisfy { readsAs($0, $1[...]) }
+      // "point" is written as a point: "one point five" is never "1:5"
+      return seps.allSatisfy { $0 == "." } && segments.count == parts.count
+        && zip(segments, parts).allSatisfy { readsAs($0, $1[...]) }
     }
     return !parts.contains([]) && readsInParts(words, parts[...])
   }
@@ -558,7 +560,7 @@ final class AmountReader {
         for start in reach[r] {
           for m in start..<max(start, written.count) {
             let number = written[m].number
-            if !number.negative && number.scale == 0 && canonicalNumber(ungrouped(number.text)) == compound {
+            if number.money && !number.negative && number.scale == 0 && canonicalNumber(ungrouped(number.text)) == compound {
               reach[r + 2].insert(m + 1)
             }
             if !written[m].optional { break }
@@ -1052,10 +1054,13 @@ public func keepSpokenWords(
       let next = ((b[b.count - 1] + 1)..<max(b[b.count - 1] + 1, rawBare.count)).first { !casualDroppable.contains(rawBare[$0]) }
       let unit = next.map { rawBare[$0] } ?? []
       // never a total in the major unit beside "cents" kept ("$1.50 cents")
-      let kept = (unit == "cents".py || unit == "pence".py) && !(next! < i2 && !writtenBare.contains(unit))
+      // the second amount is cents: "cents" or "pence" after it that the cleanup drops, or nothing more said in
+      // its sentence ("one dollar fifty."), never "one dollar and fifty employees"
+      let centsSaid = ((unit == "cents".py || unit == "pence".py) && next! < i2 && !writtenBare.contains(unit))
+        || next == nil || rawMarks[b[b.count - 1]]
       let centsWords = rawBare[b[0]] == "and".py ? Array(amountWordsOf(b).dropFirst()) : amountWordsOf(b)
       guard between.count == 1, moneyWords.contains(rawBare[between[0]]), !writtenBare.contains(rawBare[between[0]]),
-        !moneyWords.contains(unit), !kept,
+        centsSaid,
         !rawMarks[a[a.count - 1]], !rawMarks[between[0]], !runs[r].minus,
         let whole = reader.pieceAmount(amountWordsOf(a)[...]), !whole.contains("."),
         let part = reader.amount(centsWords[...]), !part.contains("."), let cents = Int(String(py: part)), cents < 100
