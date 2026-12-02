@@ -3,7 +3,7 @@ import Foundation
 public enum DictationState: String, Sendable {
   /// The app's mic session is warm: the mic key records without leaving the host app.
   case idle
-  /// No warm session: the mic key opens v2t once to start one.
+  /// No warm session: the keyboard records by itself where it can (#243), else the mic key opens v2t once to start one.
   case needsApp
   case listening
   case transcribing

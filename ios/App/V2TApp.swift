@@ -302,7 +302,12 @@ struct WarmRow: View {
     }
   }
   var subtitle: String {
-    guard dictation.state != .needsApp else { return "Off: the keyboard's mic opens v2t once to turn it on." }
+    // where the keyboard dictates by itself (#243: Nemotron, the model it was measured with), off is the usual way
+    guard dictation.state != .needsApp else {
+      return dictation.recommendation.speech == .nemotron
+        ? "Off: the keyboard's mic records and transcribes in the keyboard, without opening v2t."
+        : "Off: the keyboard's mic opens v2t once to turn it on."
+    }
     if warmMinutes < 0 { return "On: turns off after each recording." }
     if let until = dictation.warmUntil { return "On: dictate from any app until \(until.formatted(date: .omitted, time: .shortened)), 15 minutes after your last dictation unless changed below. The orange dot shows while it's on; only what you say between the mic taps is kept." }
     return "Dictate from any app until you turn this off. The orange dot shows while it's on."
