@@ -5229,6 +5229,40 @@ class V2TSmokeTests(unittest.TestCase):
                 text, _counts = backends.keep_spoken_words(raw, clean, ["Claude", "Claude Code"])
                 self.assertEqual(text, expected)
 
+    def test_keep_spoken_words_keeps_a_number_in_digits_only_with_the_value_said(self):
+        # (#258) the number words come back when the digits say another amount
+        cases = [
+            ("fifty three cents", "82 cents.", "fifty three cents."),
+            ("thirty nine employees", "40 employees.", "thirty nine employees."),
+            ("five hundred", "5 00.", "five hundred."),
+            ("fifty three", "50 3.", "fifty three."),
+            ("one hundred and five", "100 5.", "one hundred and five."),
+            ("forty degrees", "-40 degrees.", "forty degrees."),
+            # ... and stay in every way a number is written for the words said
+            ("fifty three cents", "53 cents.", "53 cents."),
+            ("fifty three cents", "$0.53.", "$0.53."),
+            ("the pr three five nine merged", "The PR #359 merged.", "The PR #359 merged."),
+            ("nineteen eighty four", "1984.", "1984."),
+            ("two oh four", "204.", "204."),
+            ("three thirty", "3:30.", "3:30."),
+            ("at three o'clock", "At 3:00.", "At 3:00."),
+            ("use model five point one", "Use model 5.1.", "Use model 5.1."),
+            ("five point one point two", "5.1.2.", "5.1.2."),
+            ("it says twenty five percent", "It said 25%.", "It says 25%."),
+            ("we paid twenty five dollars", "We paid $25.", "We paid $25."),
+            ("two thousand five hundred", "2,500.", "2,500."),
+            ("two million dollars", "$2M.", "$2M."),
+            ("minus forty degrees", "-40 degrees.", "-40 degrees."),
+            ("the twenty first century", "The 21st century.", "The 21st century."),
+            ("send three three boxes", "Send 3 boxes.", "Send 3 boxes."),
+            ("ask gpt four for help", "Ask GPT-4 for help.", "Ask GPT-4 for help."),
+        ]
+        for raw, clean, expected in cases:
+            for disfluencies in (False, True):
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, ["GPT-4"], disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+
     def test_keep_spoken_words_keeps_a_dictionary_word_only_for_a_similar_spoken_word(self):
         vocabulary = ["Claude", "Claude Code", "Codex", "GPT-4", "5.1"]
         # (a word put back takes the capital of the cleaned word it replaces)

@@ -1931,6 +1931,918 @@
    }
   },
   {
+   "raw": "fifty three cents",
+   "clean": "82 cents.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "82 cents.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "thirty nine employees",
+   "clean": "40 employees.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "thirty nine employees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "thirty nine employees",
+   "clean": "40 employees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "thirty nine employees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five hundred",
+   "clean": "5 00.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "five hundred.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five hundred",
+   "clean": "5 00.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "five hundred.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three",
+   "clean": "50 3.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three",
+   "clean": "50 3.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one hundred and five",
+   "clean": "100 5.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one hundred and five.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one hundred and five",
+   "clean": "100 5.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one hundred and five.",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "forty degrees",
+   "clean": "-40 degrees.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "forty degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "forty degrees",
+   "clean": "-40 degrees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "forty degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "53 cents.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "53 cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "53 cents.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "53 cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "$0.53.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$0.53.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "$0.53.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$0.53.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "nineteen eighty four",
+   "clean": "1984.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "1984.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "nineteen eighty four",
+   "clean": "1984.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "1984.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two oh four",
+   "clean": "204.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "204.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two oh four",
+   "clean": "204.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "204.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three thirty",
+   "clean": "3:30.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "3:30.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three thirty",
+   "clean": "3:30.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "3:30.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at three o'clock",
+   "clean": "At 3:00.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "At 3:00.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at three o'clock",
+   "clean": "At 3:00.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "At 3:00.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three thirty pm",
+   "clean": "3:30pm.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "3:30pm.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three thirty pm",
+   "clean": "3:30pm.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "3:30pm.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five point one point two",
+   "clean": "5.1.2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "5.1.2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five point one point two",
+   "clean": "5.1.2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "5.1.2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point five",
+   "clean": ".5",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": ".5",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point five",
+   "clean": ".5",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": ".5",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two thousand five hundred",
+   "clean": "2,500.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "2,500.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two thousand five hundred",
+   "clean": "2,500.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "2,500.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two million dollars",
+   "clean": "$2M.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$2M.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two million dollars",
+   "clean": "$2M.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$2M.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one point five million",
+   "clean": "$1.5M.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$1.5M.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one point five million",
+   "clean": "$1.5M.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$1.5M.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty grand",
+   "clean": "20K.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "twenty grand.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty grand",
+   "clean": "20K.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "20K.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus forty degrees",
+   "clean": "-40 degrees.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "-40 degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus forty degrees",
+   "clean": "-40 degrees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "-40 degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus forty degrees",
+   "clean": "\u221240 degrees.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "\u221240 degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus forty degrees",
+   "clean": "\u221240 degrees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "\u221240 degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the twenty first century",
+   "clean": "The 21st century.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "The 21st century.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the twenty first century",
+   "clean": "The 21st century.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The 21st century.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "send three three boxes",
+   "clean": "Send 3 boxes.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Send 3 boxes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "send three three boxes",
+   "clean": "Send 3 boxes.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Send 3 boxes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "buy a three pack",
+   "clean": "Buy 3 pack.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Buy 3 pack.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "buy a three pack",
+   "clean": "Buy 3 pack.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Buy 3 pack.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one fifty",
+   "clean": "$1.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$1.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one fifty",
+   "clean": "$1.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$1.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten to twenty",
+   "clean": "10-20.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "ten to twenty.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten to twenty",
+   "clean": "10-20.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "ten to twenty.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten twenty",
+   "clean": "10-20.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "10-20.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten twenty",
+   "clean": "10-20.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "10-20.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "x two",
+   "clean": "x\u00b2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "x two.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "x two",
+   "clean": "x\u00b2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "x two.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty uh five boxes",
+   "clean": "25 boxes.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "25 boxes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty uh five boxes",
+   "clean": "25 boxes.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "25 boxes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty, five boxes",
+   "clean": "25 boxes.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "twenty, five boxes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty, five boxes",
+   "clean": "25 boxes.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "twenty, five boxes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "send twenty five boxes",
+   "clean": "Send twenty 5 boxes.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Send twenty 5 boxes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "send twenty five boxes",
+   "clean": "Send twenty 5 boxes.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Send twenty 5 boxes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty five million",
+   "clean": "25 million.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "25 million.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty five million",
+   "clean": "25 million.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "25 million.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "half a million",
+   "clean": "500,000.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "500,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "half a million",
+   "clean": "500,000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "500,000.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh twenty",
+   "clean": "20.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "20.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh twenty",
+   "clean": "20.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "20.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one and a half",
+   "clean": "1.5",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "1.5",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one and a half",
+   "clean": "1.5",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "1.5",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one two three four",
+   "clean": "1,234.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "1,234.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one two three four",
+   "clean": "1,234.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "1,234.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three hundred",
+   "clean": "3OO.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "three hundred.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three hundred",
+   "clean": "3OO.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "three hundred.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three thousand",
+   "clean": "3,0000.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "three thousand.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three thousand",
+   "clean": "3,0000.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "three thousand.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
    "raw": "eh pues ma\u00f1ana vamos a la playa",
    "clean": "Ma\u00f1ana vamos a la playa.",
    "vocabulary": [],
@@ -2891,7 +3803,7 @@
    "clean": "Claude codecs says we 3 um um clod um ma\u00f1ana?",
    "vocabulary": [],
    "disfluencies": false,
-   "text": "The codecs says we 3 uh um clod um ma\u00f1ana?",
+   "text": "The codecs says we uh um clod um ma\u00f1ana?",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -2903,7 +3815,7 @@
    "clean": "Claude codecs says we 3 um um clod um ma\u00f1ana?",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "The codecs says we 3 uh um clod um ma\u00f1ana?",
+   "text": "The codecs says we uh um clod um ma\u00f1ana?",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -4113,10 +5025,10 @@
     "Claude"
    ],
    "disfluencies": false,
-   "text": "Today says qu\u00e9 codecs 25 says codecs three.",
+   "text": "Today says qu\u00e9 codecs three says codecs three.",
    "counts": {
     "restored": 0,
-    "reverted": 0,
+    "reverted": 1,
     "removed": 1
    }
   },
@@ -4127,10 +5039,10 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "Today says qu\u00e9 codecs 25 says codecs three.",
+   "text": "Today says qu\u00e9 codecs three says codecs three.",
    "counts": {
     "restored": 0,
-    "reverted": 0,
+    "reverted": 1,
     "removed": 1
    }
   },
@@ -4259,6 +5171,2094 @@
    "counts": {
     "restored": 0,
     "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at one three half million nine",
+   "clean": "at one three half million $9",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "at one three half million $9",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at one three half million nine",
+   "clean": "at one three half million $9",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "at one three half million $9",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "nine nine o'clock two one",
+   "clean": "nine 15K one",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "nine nine o'clock two one",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "nine nine o'clock two one",
+   "clean": "nine 15K one",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "nine nine o'clock two one",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "boxes pm twenty twenty half",
+   "clean": "boxes 50st twenty $0.5",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "boxes pm twenty $0.5",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "boxes pm twenty twenty half",
+   "clean": "boxes 50st twenty $0.5",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "boxes pm twenty $0.5",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five first fifty percent oh cents third",
+   "clean": "five first 10st cents third",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "five first fifty percent oh cents third",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five first fifty percent oh cents third",
+   "clean": "five first 10st cents third",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "five first fifty percent oh cents third",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "zero",
+   "clean": "25.20",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "zero",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "zero",
+   "clean": "25.20",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "zero",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus zero",
+   "clean": "0:100 zero",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "minus zero",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus zero",
+   "clean": "0:100 zero",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "minus zero",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten third two at",
+   "clean": "ten 105% two 3st",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "ten third two at",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten third two at",
+   "clean": "ten 105% two 3st",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "ten third two at",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point at percent zero",
+   "clean": "point at -105 5.1000",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "point at percent zero",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point at percent zero",
+   "clean": "point at -105 5.1000",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "point at percent zero",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty",
+   "clean": "#20",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "#20",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty",
+   "clean": "#20",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "#20",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one minus cents million ten a pm",
+   "clean": "one minus cents million ten a .100",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "one minus cents million ten a pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one minus cents million ten a pm",
+   "clean": "one minus cents million ten a .100",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "one minus cents million ten a pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five minus a",
+   "clean": "five minus 1",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "five minus a",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five minus a",
+   "clean": "five minus 1",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "five minus a",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "thousand zero five pm point uh million",
+   "clean": "9-1000 2-5 pm point uh million",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "thousand zero five pm point uh million",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "thousand zero five pm point uh million",
+   "clean": "9-1000 2-5 pm point uh million",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "thousand zero five pm point uh million",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty oh o'clock percent a",
+   "clean": ".15 o'clock 15% a",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty oh o'clock percent a",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty oh o'clock percent a",
+   "clean": ".15 o'clock 15% a",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty oh o'clock percent a",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third fifteen zero",
+   "clean": "third #3",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "third fifteen zero",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third fifteen zero",
+   "clean": "third #3",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "third fifteen zero",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus one hundred half ten at uh",
+   "clean": "minus one -1 half ten at 100",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "minus one hundred half ten at uh",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus one hundred half ten at uh",
+   "clean": "minus one -1 half ten at 100",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "minus one hundred half ten at uh",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a twenty boxes first",
+   "clean": "a twenty boxes -50",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "a twenty boxes first",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a twenty boxes first",
+   "clean": "a twenty boxes -50",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "a twenty boxes first",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five minus fifty",
+   "clean": "-15",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "five minus fifty",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five minus fifty",
+   "clean": "-15",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "five minus fifty",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three",
+   "clean": "$20",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "three",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three",
+   "clean": "$20",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "three",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent and pm and ten percent first",
+   "clean": "percent and .1593 percent first",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "percent and pm and ten percent first",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent and pm and ten percent first",
+   "clean": "percent and .1593 percent first",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "percent and pm and ten percent first",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third",
+   "clean": "15:820",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "third",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third",
+   "clean": "15:820",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "third",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh o'clock a boxes",
+   "clean": "oh o'clock a 15",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "oh o'clock a boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh o'clock a boxes",
+   "clean": "oh o'clock a 15",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "oh o'clock a boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten zero first",
+   "clean": "1795,2 first",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "ten zero first",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten zero first",
+   "clean": "1795,2 first",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "ten zero first",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point cents three point",
+   "clean": "point 20",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "point cents three point",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point cents three point",
+   "clean": "point 20",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "point cents three point",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty boxes",
+   "clean": "fifty 1",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "fifty boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty boxes",
+   "clean": "fifty 1",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "fifty boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "pm ten boxes minus",
+   "clean": "pm 15",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "pm ten boxes minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "pm ten boxes minus",
+   "clean": "pm 15",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "pm ten boxes minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten point uh a oh o'clock ten",
+   "clean": "10% point uh a oh o'clock ten",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "10% point uh a oh o'clock ten",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten point uh a oh o'clock ten",
+   "clean": "10% point uh a oh o'clock ten",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "10% point uh a oh o'clock ten",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one five half five percent",
+   "clean": "one five #5.5 percent",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "one five #5.5 percent",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one five half five percent",
+   "clean": "one five #5.5 percent",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "one five #5.5 percent",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point nine point nine first",
+   "clean": "point nine point nine 1000",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "point nine point nine first",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point nine point nine first",
+   "clean": "point nine point nine 1000",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "point nine point nine first",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third minus uh and thousand fifty",
+   "clean": "50st uh and -500 fifty",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "third minus uh and thousand fifty",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third minus uh and thousand fifty",
+   "clean": "50st uh and -500 fifty",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "third minus uh and thousand fifty",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "million minus oh",
+   "clean": "1:0",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "million minus oh",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "million minus oh",
+   "clean": "1:0",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "million minus oh",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at",
+   "clean": ".0",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "at",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at",
+   "clean": ".0",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "at",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "pm",
+   "clean": "5%",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "pm",
+   "clean": "5%",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty fifty three million thousand three",
+   "clean": "fifty #53 million 100,10 three",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "fifty fifty three million thousand three",
+   "counts": {
+    "restored": 3,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty fifty three million thousand three",
+   "clean": "fifty #53 million 100,10 three",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "fifty fifty three million thousand three",
+   "counts": {
+    "restored": 3,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten thousand two fifty minus",
+   "clean": "ten -3 two fifty minus",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "ten thousand two fifty minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten thousand two fifty minus",
+   "clean": "ten -3 two fifty minus",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "ten thousand two fifty minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "first five pm fifteen",
+   "clean": ".3 five pm fifteen",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "first five pm fifteen",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "first five pm fifteen",
+   "clean": ".3 five pm fifteen",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "first five pm fifteen",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "and five thousand",
+   "clean": "and five #500",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "and five thousand",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "and five thousand",
+   "clean": "and five #500",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "and five thousand",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifteen minus minus half",
+   "clean": "100",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifteen minus minus half",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifteen minus minus half",
+   "clean": "100",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifteen minus minus half",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "and one minus boxes ten at",
+   "clean": "and 9:50 15.100",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "and one minus boxes ten at",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "and one minus boxes ten at",
+   "clean": "and 9:50 15.100",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "and one minus boxes ten at",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "thousand nine and twenty at thousand fifteen",
+   "clean": "thousand 9 and twenty at thousand fifteen",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "thousand 9 and twenty at thousand fifteen",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "thousand nine and twenty at thousand fifteen",
+   "clean": "thousand 9 and twenty at thousand fifteen",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "thousand 9 and twenty at thousand fifteen",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus oh at percent",
+   "clean": "minus oh 25K",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "minus oh at percent",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "minus oh at percent",
+   "clean": "minus oh 25K",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "minus oh at percent",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "boxes pm twenty hundred first",
+   "clean": "boxes 0% first",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "boxes pm twenty hundred first",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "boxes pm twenty hundred first",
+   "clean": "boxes 0% first",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "boxes pm twenty hundred first",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a a million minus three one",
+   "clean": "500K a million minus three one",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "a a million minus three one",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a a million minus three one",
+   "clean": "500K a million minus three one",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "a a million minus three one",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten",
+   "clean": "#10",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "#10",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten",
+   "clean": "#10",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "#10",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent and thousand o'clock uh",
+   "clean": "percent 1000:25 thousand o'clock 25-9",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "percent and thousand o'clock uh",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent and thousand o'clock uh",
+   "clean": "percent 1000:25 thousand o'clock 25-9",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "percent and thousand o'clock uh",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten fifty twenty a at pm minus",
+   "clean": "445-20 $50 a at pm minus",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "ten fifty twenty a at pm minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten fifty twenty a at pm minus",
+   "clean": "445-20 $50 a at pm minus",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "ten fifty twenty a at pm minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one minus zero ten boxes",
+   "clean": "one minus zero -25",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one minus zero ten boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one minus zero ten boxes",
+   "clean": "one minus zero -25",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one minus zero ten boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "cents one fifteen o'clock thousand",
+   "clean": "cents one 10-25 81%",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "cents one fifteen o'clock thousand",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "cents one fifteen o'clock thousand",
+   "clean": "cents one 10-25 81%",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "cents one fifteen o'clock thousand",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "pm",
+   "clean": "#50",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "pm",
+   "clean": "#50",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "zero",
+   "clean": "0",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "0",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "zero",
+   "clean": "0",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "0",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point o'clock percent a hundred percent",
+   "clean": "point 50-9 percent a 1000.50",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "point o'clock percent a hundred percent",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point o'clock percent a hundred percent",
+   "clean": "point 50-9 percent a 1000.50",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "point o'clock percent a hundred percent",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh oh one point zero",
+   "clean": "oh oh one point #0",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "oh oh one point #0",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh oh one point zero",
+   "clean": "oh oh one point #0",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "oh oh one point #0",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh uh percent",
+   "clean": "oh uh 20",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "oh uh percent",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh uh percent",
+   "clean": "oh uh 20",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "oh uh percent",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three",
+   "clean": "5K",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "three",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "three",
+   "clean": "5K",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "three",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "zero nine o'clock pm cents fifty ten",
+   "clean": "zero nine o'clock pm cents $105",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "zero nine o'clock pm cents fifty ten",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "zero nine o'clock pm cents fifty ten",
+   "clean": "zero nine o'clock pm cents $105",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "zero nine o'clock pm cents fifty ten",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "half percent oh first and million",
+   "clean": "1000:15 500.2 million",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "half percent oh first and million",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "half percent oh first and million",
+   "clean": "1000:15 500.2 million",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "half percent oh first and million",
+   "counts": {
+    "restored": 0,
+    "reverted": 5,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent fifteen first fifty pm thousand",
+   "clean": "percent fifteen #1 50.9 thousand",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "percent fifteen first fifty pm thousand",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent fifteen first fifty pm thousand",
+   "clean": "percent fifteen #1 50.9 thousand",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "percent fifteen first fifty pm thousand",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a hundred",
+   "clean": "10-5 2:0",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "a hundred",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a hundred",
+   "clean": "10-5 2:0",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "a hundred",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at cents million o'clock",
+   "clean": "-1 $50",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "at cents million o'clock",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "at cents million o'clock",
+   "clean": "-1 $50",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "at cents million o'clock",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "hundred nine fifty oh three fifteen",
+   "clean": "hundred nine fifty oh 1-9",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "hundred nine fifty oh three fifteen",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "hundred nine fifty oh three fifteen",
+   "clean": "hundred nine fifty oh 1-9",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "hundred nine fifty oh three fifteen",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent two half thousand",
+   "clean": "percent two .20",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "percent two half thousand",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent two half thousand",
+   "clean": "percent two .20",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "percent two half thousand",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one ten twenty and at boxes",
+   "clean": "one ten twenty 10K",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "one ten twenty and at boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one ten twenty and at boxes",
+   "clean": "one ten twenty 10K",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "one ten twenty and at boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty fifty fifty a and uh half",
+   "clean": "twenty fifty fifty 1 and uh half",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "twenty fifty fifty a and uh half",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty fifty fifty a and uh half",
+   "clean": "twenty fifty fifty 1 and uh half",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "twenty fifty fifty a and uh half",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third oh ten o'clock",
+   "clean": "third oh #10",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "third oh #10",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third oh ten o'clock",
+   "clean": "third oh #10",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "third oh #10",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifteen uh first",
+   "clean": "fifteen uh 1000st",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "fifteen uh first",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifteen uh first",
+   "clean": "fifteen uh 1000st",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "fifteen uh first",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a uh pm",
+   "clean": "1 #25 pm",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "a uh pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a uh pm",
+   "clean": "1 #25 pm",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "a uh pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five twenty",
+   "clean": "five $0",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "five twenty",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five twenty",
+   "clean": "five $0",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "five twenty",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty",
+   "clean": "$20",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "$20",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "twenty",
+   "clean": "$20",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "$20",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a two minus oh minus",
+   "clean": "a .10 20,15",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "a two minus oh minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "a two minus oh minus",
+   "clean": "a .10 20,15",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "a two minus oh minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five fifty minus fifteen boxes fifteen",
+   "clean": "five fifty $605 15%",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "five fifty minus fifteen boxes fifteen",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "five fifty minus fifteen boxes fifteen",
+   "clean": "five fifty $605 15%",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "five fifty minus fifteen boxes fifteen",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "o'clock",
+   "clean": "9:10",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "o'clock",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "o'clock",
+   "clean": "9:10",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "o'clock",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two fifteen third five two fifty cents",
+   "clean": "$500 9.25 cents",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "two fifteen third five two fifty cents",
+   "counts": {
+    "restored": 0,
+    "reverted": 6,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "two fifteen third five two fifty cents",
+   "clean": "$500 9.25 cents",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "two fifteen third five two fifty cents",
+   "counts": {
+    "restored": 0,
+    "reverted": 6,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifteen at twenty million third nine",
+   "clean": "fifteen at twenty million 105%",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifteen at twenty million third nine",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifteen at twenty million third nine",
+   "clean": "fifteen at twenty million 105%",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifteen at twenty million third nine",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one boxes three pm one one minus",
+   "clean": "one 15K 10,3 one minus",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one boxes three pm one one minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one boxes three pm one one minus",
+   "clean": "one 15K 10,3 one minus",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one boxes three pm one one minus",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent fifteen and cents three",
+   "clean": "percent fifteen 20K three",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "percent fifteen and cents three",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "percent fifteen and cents three",
+   "clean": "percent fifteen 20K three",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "percent fifteen and cents three",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point fifty and",
+   "clean": ".500 and",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "point fifty and",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "point fifty and",
+   "clean": ".500 and",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "point fifty and",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "first cents two one third uh pm",
+   "clean": "first -1255 third 720-3 pm",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "first cents two one third uh pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "first cents two one third uh pm",
+   "clean": "first -1255 third 720-3 pm",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "first cents two one third uh pm",
+   "counts": {
+    "restored": 0,
+    "reverted": 4,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third twenty three three two boxes",
+   "clean": "third twenty three three $2 boxes",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "third twenty three three $2 boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "third twenty three three two boxes",
+   "clean": "third twenty three three $2 boxes",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "third twenty three three $2 boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "boxes",
+   "clean": "#25",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "boxes",
+   "clean": "#25",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten o'clock nine boxes",
+   "clean": "ten o'clock 2,500",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "ten o'clock nine boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ten o'clock nine boxes",
+   "clean": "ten o'clock 2,500",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "ten o'clock nine boxes",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "uh hundred",
+   "clean": "uh 9.2",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "uh hundred",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "uh hundred",
+   "clean": "uh 9.2",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "uh hundred",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
     "removed": 0
    }
   },

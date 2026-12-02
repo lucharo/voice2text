@@ -105,6 +105,45 @@ KEEP = [
     ("so basically we ship", "We ship.", []),
     ("we ship it it", "We ship it.", []),
     ("ship the migration and then test", "Ship the migration, then test.", []),
+    # a number in digits says the amount said (#258)
+    ("fifty three cents", "82 cents.", []),
+    ("thirty nine employees", "40 employees.", []),
+    ("five hundred", "5 00.", []),
+    ("fifty three", "50 3.", []),
+    ("one hundred and five", "100 5.", []),
+    ("forty degrees", "-40 degrees.", []),
+    ("fifty three cents", "53 cents.", []),
+    ("fifty three cents", "$0.53.", []),
+    ("nineteen eighty four", "1984.", []),
+    ("two oh four", "204.", []),
+    ("three thirty", "3:30.", []),
+    ("at three o'clock", "At 3:00.", []),
+    ("three thirty pm", "3:30pm.", []),
+    ("five point one point two", "5.1.2.", []),
+    ("point five", ".5", []),
+    ("two thousand five hundred", "2,500.", []),
+    ("two million dollars", "$2M.", []),
+    ("one point five million", "$1.5M.", []),
+    ("twenty grand", "20K.", []),
+    ("minus forty degrees", "-40 degrees.", []),
+    ("minus forty degrees", "\u221240 degrees.", []),
+    ("the twenty first century", "The 21st century.", []),
+    ("send three three boxes", "Send 3 boxes.", []),
+    ("buy a three pack", "Buy 3 pack.", []),
+    ("one fifty", "$1.50.", []),
+    ("ten to twenty", "10-20.", []),
+    ("ten twenty", "10-20.", []),
+    ("x two", "x\u00b2.", []),
+    ("twenty uh five boxes", "25 boxes.", []),
+    ("twenty, five boxes", "25 boxes.", []),
+    ("send twenty five boxes", "Send twenty 5 boxes.", []),
+    ("twenty five million", "25 million.", []),
+    ("half a million", "500,000.", []),
+    ("oh twenty", "20.", []),
+    ("one and a half", "1.5", []),
+    ("one two three four", "1,234.", []),
+    ("three hundred", "3OO.", []),
+    ("three thousand", "3,0000.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),
@@ -407,6 +446,33 @@ def fuzz_cases(n: int) -> list[tuple[str, str, list[str]]]:
     return cases
 
 
+NUMBER_FUZZ_WORDS = ("zero oh one two three five nine ten fifteen twenty fifty hundred thousand million point and a "
+                     "half first third minus percent cents o'clock pm uh boxes at").split()
+NUMBER_FUZZ_FORMS = ["{}", "{}", "${}", "#{}", "-{}", "{}%", "{}K", "{}.{}", "{}:{}", "{},{}", "{}st", "{}-{}", ".{}"]
+
+
+def number_fuzz(n: int) -> list[tuple[str, str, list[str]]]:
+    """Number words said, and a stretch of them written as digits that may or may not say them (#258)."""
+    rng = random.Random(258)
+    cases = []
+    for _ in range(n):
+        raw = [rng.choice(NUMBER_FUZZ_WORDS) for _ in range(rng.randint(1, 7))]
+        clean = list(raw)
+        for _ in range(rng.randint(1, 2)):
+            if not clean:
+                break
+            i, width = rng.randrange(len(clean)), rng.randint(1, 3)
+            form = rng.choice(NUMBER_FUZZ_FORMS)
+            values = [str(rng.choice([0, 1, 2, 3, 5, 9, 10, 15, 20, 25, 50, 100, 105, 500, 1000, rng.randint(0, 2000)]))
+                      for _ in range(form.count("{}"))]
+            said = backends._spoken_amount(clean[i : i + width])
+            if said is not None and rng.random() < 0.6:  # the amount said, so some stay
+                form, values = rng.choice(["{}", "${}", "{}%", "#{}"]), [said]
+            clean[i : i + width] = [form.format(*values)]
+        cases.append((" ".join(raw), " ".join(clean), rng.choice([[], ["GPT-4"]])))
+    return cases
+
+
 SOUNDS = [
     ("clock", "Claude"), ("clot", "Claude"), ("clod", "Claude"), ("the", "Claude"), ("codecs", "Codex"),
     ("gpt", "GPT-4"), ("four", "GPT-4"), ("him", "Claude"), ("uh", "Codex"), ("", ""), ("a", ""),
@@ -507,7 +573,7 @@ def ranges(pred) -> list[list[int]]:
 
 
 def main() -> None:
-    plain = KEEP + fuzz_cases(60)
+    plain = KEEP + fuzz_cases(60) + number_fuzz(80)
     # every plain case with and without disfluencies, then the disfluency cases with it on
     keep = [(r, c, v, d) for r, c, v in plain for d in (False, True)]
     keep += [(r, c, [], True) for r, c in DISFLUENT] + [(r, c, v, True) for r, c, v in disfluent_fuzz(60)]
