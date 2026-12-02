@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import fcntl
 import hashlib
 import io
@@ -5145,6 +5146,62 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertGreaterEqual(total, ttft)
         self.assertEqual(cleaner.last_stats, {"chunks": 1, "guarded": 0, "limited": 0, "restored": 0, "reverted": 0, "removed": 0})
 
+    def test_prefetch_reads_the_memory_of_the_arrays_a_cleanup_reads(self):
+        """#168: the cleanup model's prefetch finds each array's memory through the buffer
+        protocol and reads every page of it, on a thread of its own."""
+        weights = np.arange(3 * 16384, dtype=np.uint8)
+        cache = np.zeros(7, dtype=np.float32)
+        spans = backends.buffer_spans([weights, cache])
+        self.assertEqual(spans, [(weights.ctypes.data, weights.nbytes), (cache.ctypes.data, 28)])
+        self.assertEqual(backends.touch_pages(spans), weights.nbytes + 28)
+        # a KV cache's state is a slice of a larger buffer: every head's rows are spanned
+        buffer = np.zeros((1, 4, 256, 8), dtype=np.float32)
+        keys = buffer[..., :10, :]
+        self.assertEqual(backends.buffer_spans([keys]),
+                         [(buffer.ctypes.data, (3 * 256 * 8 + 9 * 8 + 8) * 4)])
+
+        cleaner = backends.MLXCleanup.__new__(backends.MLXCleanup)
+        cleaner._pages = ([weights, cache], spans)
+        with mock.patch.object(backends, "touch_pages", wraps=backends.touch_pages) as touch:
+            cleaner.prefetch()
+            cleaner._prefetching.join(5)
+        touch.assert_called_once_with(spans)
+
+    def test_prefetch_faults_in_spans_with_pages_out_without_the_gil_and_skips_the_rest(self):
+        """#168: pages out (mincore) are brought back by mlock then munlock, calls ctypes makes
+        without the GIL; a span already in memory is left alone; a refused mlock falls back
+        to reading each page."""
+        page = backends.mmap.PAGESIZE
+        resident = np.zeros(2 * page, dtype=np.uint8)
+        swapped = np.zeros(3 * page, dtype=np.uint8)
+        refused = np.zeros(page, dtype=np.uint8)
+        out = {swapped.ctypes.data - swapped.ctypes.data % page, refused.ctypes.data - refused.ctypes.data % page}
+        calls = []
+
+        class Libc:
+            def mincore(self, start, length, flags):
+                ctypes.memset(flags, 0 if start in out else 1, len(flags.raw))
+                return 0
+
+            def mlock(self, start, length):
+                calls.append(("mlock", start, length))
+                return -1 if start == refused.ctypes.data - refused.ctypes.data % page else 0
+
+            def munlock(self, start, length):
+                calls.append(("munlock", start, length))
+                return 0
+
+        spans = backends.buffer_spans([resident, swapped, refused])
+        with mock.patch.object(backends, "_libc", Libc()):
+            covered = backends.touch_pages(spans)
+
+        self.assertEqual(covered, resident.nbytes + swapped.nbytes + refused.nbytes)
+        start = swapped.ctypes.data - swapped.ctypes.data % page
+        length = swapped.ctypes.data + swapped.nbytes - start
+        self.assertEqual(calls, [("mlock", start, length), ("munlock", start, length),
+                                 ("mlock", refused.ctypes.data - refused.ctypes.data % page,
+                                  refused.ctypes.data + page - (refused.ctypes.data - refused.ctypes.data % page))])
+
     def test_keep_spoken_words_holds_each_edit_to_what_was_said(self):
         cases = [
             # a number in digits stays; a word changed beside it comes back
@@ -5588,6 +5645,22 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertTrue(voice.shown)
         self.assertEqual(config.read_status()["state"], "recording")
+
+    def test_the_cleanup_model_comes_back_into_memory_as_a_recording_shows_not_on_a_tap(self):
+        """#168: after a long idle the first cleanup waited seconds for its weights; they are
+        read back while the user speaks."""
+        voice, tap = self._tapper()
+        voice.cleaner = mock.Mock()
+
+        tap(at=100.0, held=0.1)
+        voice.cleaner.prefetch.assert_not_called()
+
+        app.time.perf_counter.return_value = 200.0
+        voice.on_press("HOTKEY")
+        voice.cleaner.prefetch.assert_not_called()
+        voice.hold_timer.fire()
+
+        voice.cleaner.prefetch.assert_called_once_with()
 
     def test_a_short_tap_leaves_no_trace(self):
         voice, tap = self._tapper()

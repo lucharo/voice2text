@@ -1383,6 +1383,8 @@ class VoiceToText:
                     subprocess.run(["nowplaying-cli", "pause"], check=False)
             self._set_state("recording")
             logger.info("Recording...")
+            # the cleanup model's memory comes back while the user speaks, not after (#168)
+            getattr(self.cleaner, "prefetch", lambda: None)()
             if self.can_stream():
                 self.live = LiveTranscription(self.frames)
                 self.jobs.put(self.live)
