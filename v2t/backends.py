@@ -1146,7 +1146,7 @@ LIKE_MEASURES = frozenset(
     "decades miles mile km kilometres kilometers kilometre kilometer metres meters metre meter feet foot inches "
     "inch pounds lbs kg kilos kilograms grams percent dollars dollar bucks quid euros grand k times".split()
 )
-_LIKE_RUN = frozenset("and a an half point")
+_LIKE_RUN = frozenset("and a an half point".split())
 # ... but only where "like" cannot be the verb and seldom compares: after "been", a form of "have", a verb
 # that takes an amount, "at" or "for", or a word ending in -ing ("running like 15 miles", "it's been like
 # almost 10 years", "due at like 42,000 miles"); never at a sentence start ("Like two of my posts"), after "is"

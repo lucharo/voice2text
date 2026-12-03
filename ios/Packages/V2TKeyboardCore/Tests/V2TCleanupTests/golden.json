@@ -10899,6 +10899,30 @@
    }
   },
   {
+   "raw": "it took like one point five hours",
+   "clean": "It took one point five hours.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It took one point five hours.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it took like two and a half hours",
+   "clean": "It took two and a half hours.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It took two and a half hours.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it's been like almost 10 years",
    "clean": "It's been almost 10 years.",
    "vocabulary": [],

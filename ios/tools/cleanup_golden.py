@@ -472,6 +472,8 @@ DISFLUENT = [
     ("They are fighting like two children", "They are fighting two children."),
     ("They have been like two peas in a pod", "They have been two peas in a pod."),
     ("it took like a hundred tries", "It took a hundred tries."),
+    ("it took like one point five hours", "It took one point five hours."),
+    ("it took like two and a half hours", "It took two and a half hours."),
     ("it's been like almost 10 years", "It's been almost 10 years."),
     ("it's due at like 42,000 miles", "It's due at 42,000 miles."),
     ("it was like a dream", "It was a dream."),
