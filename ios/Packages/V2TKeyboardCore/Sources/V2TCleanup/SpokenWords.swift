@@ -191,7 +191,6 @@ let likeMeasures = words(
     + "decades miles mile km kilometres kilometers kilometre kilometer metres meters metre meter feet foot inches "
     + "inch pounds lbs kg kilos kilograms grams percent dollars dollar bucks quid euros grand k times")
 private let likeRun = words("and a an half point")
-/// ... only where "like" cannot be the verb (backends.LIKE_AMOUNT_AFTER).
 /// "like" before an amount goes only in one closed template (backends.LIKE_AMOUNT_AFTER, LIKE_ING_VERBS,
 /// LIKE_ING_AFTER, LIKE_AFTER_UNIT).
 let likeAmountAfter = words(
