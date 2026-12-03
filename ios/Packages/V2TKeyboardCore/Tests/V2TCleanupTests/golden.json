@@ -10863,6 +10863,42 @@
    }
   },
   {
+   "raw": "They are fighting like two children",
+   "clean": "They are fighting two children.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "They are fighting like two children.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "They have been like two peas in a pod",
+   "clean": "They have been two peas in a pod.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "They have been like two peas in a pod.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it took like a hundred tries",
+   "clean": "It took a hundred tries.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It took like a hundred tries.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it's been like almost 10 years",
    "clean": "It's been almost 10 years.",
    "vocabulary": [],

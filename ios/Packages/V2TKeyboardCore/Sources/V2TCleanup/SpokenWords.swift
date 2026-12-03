@@ -185,6 +185,12 @@ let unitWritten: [PyStr: PyStr] = [
 let likeFillerBefore = words("really so totally literally just very super way basically actually honestly pretty kinda")
 /// "like" before an amount is a filler (backends.LIKE_AMOUNT_WORDS, LIKE_APPROXIMATORS).
 let likeApproximators = words("almost about around roughly nearly approximately")
+/// ... and only an amount of something measured (backends.LIKE_MEASURES).
+let likeMeasures = words(
+  "seconds second secs sec minutes minute mins min hours hour hrs hr days day weeks week months month years year "
+    + "decades miles mile km kilometres kilometers kilometre kilometer metres meters metre meter feet foot inches "
+    + "inch pounds lbs kg kilos kilograms grams percent dollars dollar bucks quid euros grand k times")
+private let likeRun = words("and a an half point")
 /// ... only where "like" cannot be the verb (backends.LIKE_AMOUNT_AFTER).
 let likeAmountAfter = words(
   "been being have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends "
@@ -732,15 +738,26 @@ struct DisfluencyPlan {
   /// Whether an amount starts at word k (backends.DisfluencyPlan._amount_ahead).
   private func amountAhead(_ k: Int, approximator: Bool = true) -> Bool {
     if k >= bareTokens.count || (k > 0 && marks[k - 1]) { return false }
-    let word = bareTokens[k]
-    let amountWord = (onesValue[word] != nil && word != "oh".py) || tensValue[word] != nil || scalesValue[word] != nil
-      || word == "hundred".py || word == "dozen".py
-    if likeNumber(tokens[k]) || amountWord { return true }
-    if (word == "a".py || word == "an".py) && !marks[k] && k + 1 < bareTokens.count {
-      let next = bareTokens[k + 1]
-      return scalesValue[next] != nil || next == "hundred".py || next == "dozen".py
+    func amountWord(_ w: PyStr) -> Bool {
+      (onesValue[w] != nil && w != "oh".py) || tensValue[w] != nil || scalesValue[w] != nil || w == "hundred".py
+        || w == "dozen".py
     }
-    return approximator && likeApproximators.contains(word) && !marks[k] && amountAhead(k + 1, approximator: false)
+    let word = bareTokens[k]
+    let number = likeNumber(tokens[k])
+    if number && tokens[k].contains(where: { "$\u{00a3}\u{20ac}%".unicodeScalars.contains($0) }) { return true }
+    let starts = number || amountWord(word)
+      || ((word == "a".py || word == "an".py) && !marks[k] && k + 1 < bareTokens.count
+        && (scalesValue[bareTokens[k + 1]] != nil || bareTokens[k + 1] == "hundred".py || bareTokens[k + 1] == "dozen".py))
+    if !starts {
+      return approximator && likeApproximators.contains(word) && !marks[k] && amountAhead(k + 1, approximator: false)
+    }
+    var end = k  // the amount's last word, then the word after it must be a measure
+    while end + 1 < bareTokens.count && !marks[end]
+      && (amountWord(bareTokens[end + 1]) || likeRun.contains(bareTokens[end + 1]) || likeNumber(tokens[end + 1]))
+    {
+      end += 1
+    }
+    return !marks[end] && end + 1 < bareTokens.count && likeMeasures.contains(bareTokens[end + 1])
   }
 
   /// Runs of filler phrases, each one a filler where it stands.

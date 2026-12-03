@@ -1139,6 +1139,14 @@ _SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000, "trillio
 # approximators that may stand between "like" and the amount
 LIKE_AMOUNT_WORDS = (frozenset(_ONES) - {"oh"}) | frozenset(_TENS) | frozenset(_SCALES) | {"hundred", "dozen"}
 LIKE_APPROXIMATORS = frozenset("almost about around roughly nearly approximately".split())
+# ... and only an amount of something measured: one of these after it ("like 15 miles", "like almost 10
+# years"), or a currency or percent sign on it ("like $40"); "fighting like two children" counts nothing
+LIKE_MEASURES = frozenset(
+    "seconds second secs sec minutes minute mins min hours hour hrs hr days day weeks week months month years year "
+    "decades miles mile km kilometres kilometers kilometre kilometer metres meters metre meter feet foot inches "
+    "inch pounds lbs kg kilos kilograms grams percent dollars dollar bucks quid euros grand k times".split()
+)
+_LIKE_RUN = frozenset("and a an half point")
 # ... but only where "like" cannot be the verb and seldom compares: after "been", a form of "have", a verb
 # that takes an amount, "at" or "for", or a word ending in -ing ("running like 15 miles", "it's been like
 # almost 10 years", "due at like 42,000 miles"); never at a sentence start ("Like two of my posts"), after "is"
@@ -1606,11 +1614,20 @@ class DisfluencyPlan:
         if k >= len(self.bare) or (k > 0 and self.marks[k - 1]):
             return False
         word = self.bare[k]
-        if _LIKE_NUMBER.fullmatch(_TRAILING.sub("", self.tokens[k])) or word in LIKE_AMOUNT_WORDS:
+        number = _LIKE_NUMBER.fullmatch(_TRAILING.sub("", self.tokens[k]))
+        if number and any(c in self.tokens[k] for c in "$\u00a3\u20ac%"):  # "$40", "25%"
             return True
-        if word in ("a", "an") and not self.marks[k] and k + 1 < len(self.bare):
-            return self.bare[k + 1] in _SCALES or self.bare[k + 1] in ("hundred", "dozen")
-        return approximator and word in LIKE_APPROXIMATORS and not self.marks[k] and self._amount_ahead(k + 1, False)
+        starts = number or word in LIKE_AMOUNT_WORDS or (
+            word in ("a", "an") and not self.marks[k] and k + 1 < len(self.bare)
+            and (self.bare[k + 1] in _SCALES or self.bare[k + 1] in ("hundred", "dozen")))
+        if not starts:
+            return approximator and word in LIKE_APPROXIMATORS and not self.marks[k] and self._amount_ahead(k + 1, False)
+        end = k  # the amount's last word, then the word after it must be a measure
+        while end + 1 < len(self.bare) and not self.marks[end] and (
+                self.bare[end + 1] in LIKE_AMOUNT_WORDS or self.bare[end + 1] in _LIKE_RUN
+                or _LIKE_NUMBER.fullmatch(_TRAILING.sub("", self.tokens[end + 1]))):
+            end += 1
+        return not self.marks[end] and end + 1 < len(self.bare) and self.bare[end + 1] in LIKE_MEASURES
 
     def _fillers(self) -> set[tuple[int, int]]:
         """Runs of filler phrases, each one a filler where it stands (`_is_filler`)."""
