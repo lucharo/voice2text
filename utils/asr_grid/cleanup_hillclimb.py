@@ -490,14 +490,15 @@ class LlamaServerCleanup:
     def _messages(self, chunk: str, mode: str) -> list[dict]:
         raise NotImplementedError  # set per variant by _cleaner
 
-    def check_model(self, file: str) -> None:
-        """Exit unless every server in the URL list serves the GGUF named `file`: a server left
-        running from another model would be scored under this one's name."""
+    def check_model(self, file: str, path: Path | None = None) -> None:
+        """Exit unless every server in the URL list serves the GGUF named `file` (and, given `path`,
+        that very file): a server left running from another model would be scored under this one's
+        name, and a gguf-local- run is stamped with the hash of the file at `path`."""
         for url in (u.strip().rstrip("/") for u in self.url.split(",") if u.strip()):
             body = _answers(f"{url}/props")
-            served = Path(json.loads(body).get("model_path", "")).name if body else None
-            if served != file:
-                sys.exit(f"{url} serves {served or 'nothing'}, not {file}")
+            served = json.loads(body).get("model_path", "") if body else ""
+            if Path(served).name != file or (path and Path(served).resolve() != path.resolve()):
+                sys.exit(f"{url} serves {served or 'nothing'}, not {path or file}")
 
     def _generate(self, chunk: str, mode: str) -> tuple[str, float | None, bool]:
         source = len(self._post("/tokenize", {"content": chunk, "add_special": False})["tokens"])
@@ -536,7 +537,8 @@ def _cleaner(model: str, variant: Variant):
             sys.exit(f"unknown GGUF model {model!r}; choose: {', '.join(GGUF)} or gguf-local-<name>")
         cleaner = LlamaServerCleanup(os.environ.get("V2T_LLAMA_URL", "http://127.0.0.1:8080"), variant.sampling,
                                      no_think_suffix=NO_THINK_SUFFIX.get(model, ""))
-        cleaner.check_model(gguf_source(model).rsplit("/", 1)[-1])
+        file = gguf_source(model).rsplit("/", 1)[-1]
+        cleaner.check_model(file, local_gguf_path(model) if model.startswith("gguf-local-") else None)
     else:
         if variant.sampling and GREEDY | variant.sampling != GREEDY:
             sys.exit("MLX cleanup decodes greedily only; run a sampling variant on a gguf- model")
@@ -642,12 +644,17 @@ def clean_many(cleaner, variant: Variant, mode_key: str, items: list[dict]):
         yield from zip(items, ex.map(lambda it: clean_one(local.cleaner, variant, mode_key, it["draft"]), items))
 
 
+def local_gguf_path(model: str) -> Path:
+    """Where a gguf-local- model's file is: V2T_GGUF_DIR, as for `serve`."""
+    return Path(os.environ.get("V2T_GGUF_DIR", ROOT / "gguf")).expanduser() / gguf_source(model).rsplit("/", 1)[1]
+
+
 def local_weights(model: str) -> str:
     """A short SHA-256 of a gguf-local- model's file in V2T_GGUF_DIR, or "" for a published model
     (its name pins its file)."""
     if not model.startswith("gguf-local-"):
         return ""
-    path = Path(os.environ.get("V2T_GGUF_DIR", ROOT / "gguf")).expanduser() / gguf_source(model).rsplit("/", 1)[1]
+    path = local_gguf_path(model)
     if not path.exists():
         sys.exit(f"{path} is missing: set V2T_GGUF_DIR to the folder that holds the model this server serves")
     digest = hashlib.sha256()

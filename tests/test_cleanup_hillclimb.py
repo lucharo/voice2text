@@ -169,8 +169,15 @@ class LlamaServerExecutor(unittest.TestCase):
         for fake in (right, wrong):
             self.addCleanup(fake.close)
         hc.LlamaServerCleanup(right.url).check_model("b.gguf")
-        with self.assertRaisesRegex(SystemExit, "serves a.gguf, not b.gguf"):
+        with self.assertRaisesRegex(SystemExit, "serves /g/a.gguf, not b.gguf"):
             hc.LlamaServerCleanup(f"{right.url},{wrong.url}").check_model("b.gguf")
+
+    def test_a_local_model_must_be_the_very_file_it_is_stamped_with(self):
+        fake = FakeLlamaServer(model_path="/old/student.gguf")
+        self.addCleanup(fake.close)
+        hc.LlamaServerCleanup(fake.url).check_model("student.gguf", Path("/old/student.gguf"))
+        with self.assertRaisesRegex(SystemExit, "not /new/student.gguf"):
+            hc.LlamaServerCleanup(fake.url).check_model("student.gguf", Path("/new/student.gguf"))
 
     def test_mlx_refuses_a_sampling_variant(self):
         with self.assertRaises(SystemExit):
@@ -454,6 +461,37 @@ class OptimiserLoop(unittest.TestCase):
         (campaign / "harness.json").write_text(json.dumps({"step": 3, "harness": h, "dev": {"zer": 0.99}}))
         state = self.run_main("--steps", "0")
         self.assertEqual((state["step"], state["dev"]["zer"]), (3, 0.5))
+
+
+class DistilData(unittest.TestCase):
+    def test_training_examples_come_from_training_splits_with_targets_the_guard_keeps(self):
+        long_draft = " ".join(["word"] * 200)  # more than one chunk
+        sets = {
+            "train": [{"id": "keep", "draft": "so um we ship it", "intended": "So we ship it."},
+                      {"id": "changed", "draft": "we ship it", "intended": "We ship it tomorrow."},
+                      {"id": "long", "draft": long_draft, "intended": long_draft}],
+            "v2-train": [{"id": "v2", "draft": "send the report", "intended": "Send the report."}],
+            "v2-train-extra": [],
+        }
+        asked = []
+        variant = hc.Variant("S", [], True)
+        with (unittest.mock.patch.object(hc, "load_set", lambda name: asked.append(name) or sets[name]),
+              unittest.mock.patch.object(hc, "get_variant", lambda name: variant)):
+            got = cd.examples("casual")
+        self.assertEqual(([r["id"] for r in got], asked), (["keep", "v2"], ["train", "v2-train", "v2-train-extra"]))
+
+    def test_labels_score_the_answer_and_its_end_of_turn_only(self):
+        class Tok:  # one id per character
+            def apply_chat_template(self, messages, **kw):
+                return f"<{len(messages)} messages>{messages[-1]['content']}|"
+
+            def encode(self, text, add_special_tokens=False):
+                return [ord(c) for c in text]
+
+        ids, labels = cd.encode(Tok(), hc.Variant("S", [("a", "A")], True), {"chunk": "hi", "target": "Hi."})
+        prompt = "<4 messages>hi|"
+        answer = [ord(c) for c in "Hi.<|im_end|>"]
+        self.assertEqual((ids, labels), ([ord(c) for c in prompt] + answer, [-100] * len(prompt) + answer))
 
 
 class DistilMerge(unittest.TestCase):
