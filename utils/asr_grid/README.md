@@ -170,6 +170,94 @@ va`, `va-csv`, then `voicearena.py judge --data data-<run>.csv`. `apple-export` 
 | `v2+train3` (shipped), Qwen3.5 0.8B | 50.3% | +2.6 (−0.7 to +6.0) |
 | `v2r+train5`, Qwen3.5 2B | 51.0% | +3.3 (−0.7 to +7.3) |
 
+### Searching the cleanup prompt automatically
+
+[`cleanup_optimize.py`](cleanup_optimize.py) searches the casual cleanup's prompt, worked examples
+and decoding (temperature, top_p, repeat_penalty) with Harness²'s propose, probe, compose, select
+and reflect loop: Claude Opus 5.5 proposes, the small model cleans the 150 training drafts, the
+best goes to the 450 dev drafts, and Voice Arena is judged only at the end. It stays one call per
+chunk. Without MLX, both scripts run GGUF builds of the same models through llama.cpp's
+llama-server (`cleanup_hillclimb.py serve`), one request per server: with several requests per
+server its batching changed 52 of 450 greedy drafts between identical runs.
+
+On a 96-core Linux node (Q4_K_M builds, 2 Dec 2026, scored with main's guard after #257 and #261), the
+shipped prompt scored on dev: Qwen3.5 0.8B 40.4%, 2B 52.2%, 4B 57.6%, MiniCPM5 2B 50.0%, Granite
+4.2 3B 55.8% (its Q4_K_M keeps writing after the answer on 63% of chunks, so Granite ran at Q8_0),
+Ternary-Bonsai-2 2B 42.7% and 4B 49.1% (2-bit ternary), LFM2.5 1.2B 39.6% and 2.6B 46.9% (its
+template always opens a thinking block, closed before it answers), and Qwen3.5 0.8B at 6 and 8 bits
+42.2% and 42.7%.
+Eight steps per Qwen model; the cost is the editor's tokens. The search kept greedy decoding every
+time, and on the 2B harness every sampling setting tried scored 0.7 to 4.7 points lower on dev.
+Voice Arena is scored with main's guard, and with the guard before #257 (e548dda) beside it:
+
+| Searched harness ([`cleanup_harnesses/`](cleanup_harnesses)) | Dev, shipped → searched | Voice Arena ZER | Change from raw (95% CI) | Before #257 | Editor cost |
+|---|---|---|---|---|---|
+| Raw transcript | | 48.3% | | 48.3% | |
+| Qwen3.5 0.8B, shipped prompt | | 50.3% | +2.0 (−1.3 to +5.3) | 51.0% | |
+| Qwen3.5 0.8B, `opt:cpu-q08b` | 40.4% → 49.1% | 51.7% | +3.3 (−0.7 to +7.3) | 53.0% | $7.70 |
+| Qwen3.5 2B, shipped prompt | | 51.7% | +3.3 (−0.7 to +7.3) | 53.0% | |
+| Qwen3.5 2B, `opt:cpu-q2b` | 52.2% → 59.1% | 52.3% | +4.0 (0.0 to +7.9) | 53.6% | $10.09 |
+| Qwen3.5 4B, shipped prompt | | 53.6% | +5.3 (+0.7 to +10.6) | 53.6% | |
+| Qwen3.5 4B, `opt:cpu-q4b` | 57.6% → 65.3% | 55.6% | +7.3 (+2.0 to +12.6) | 57.6% | $7.52 |
+
+Paired on Voice Arena with main's guard: the 4B harness against the shipped prompt on 2B, +4.0
+points (+0.7 to +7.9; 7 clips better, 1 worse), and against the shipped prompt on 4B, +2.0 (−1.3
+to +5.3; 5 better, 2 worse). The 0.8B and 2B harnesses gain 1.3 and 0.7 on their own model (2 and 1 clips better,
+none worse): their dev gains come from disfluencies, which fill the synthetic set but few Voice
+Arena clips. The searched prompts are 911 to 1,024 words against the shipped 797. Main's guard
+costs up to 2.0 points against the one before #257 (none on shipped 4B): it puts back a filler `like` the model
+dropped before a number or describing word (`running like 15 miles`, `like full width`).
+
+v2t's word guard (`keep_spoken_words`) gives up some ZER and saves edits. Judged on the model's
+own text: 2B shipped 55.0% without it against 51.7% with it (paired +3.3, −0.7 to +7.3), but AMEND
+3.37% against 1.23%, because the model now and then answers or rewrites the dictation; 4B searched
+60.3% against 55.6% (+4.6, +0.7 to +9.3), AMEND 1.58% against 1.09%. The length guard alone
+catches one or two of those rewrites (2B shipped: 55.0%, AMEND 1.94%). Besides the `like` fillers,
+the word guard reverts a misheard word (`Gift ideals` → `ideas`), `playin'` → `playing` and a
+restart (`is it's due`). Voice Arena judging cost $32.60 over these runs (552 calls, raw re-scored
+once).
+
+### Smaller models and distillation
+
+The aim: Qwen3.5 2B's cleanup at 0.8B's speed. A second synthetic set (`synth --version 2`, 675
+drafts, $3.95, 3 Dec 2026) follows Voice Arena's mix: about half need no edit, and some have a word
+the recogniser misheard, which the target keeps because v2t's guard puts a changed word back. Two
+differently worded generators make its dev splits (`v2-dev`, `v2-dev-b`). `rank` checks a set
+against Voice Arena: Spearman's rho between each judged arm's score on the set and its Voice Arena
+ZER. Over all 11 judged arms it is 0.47 and 0.52 (synth v1 dev: 0.76). Over the 6 arms with v2t's
+word guard it is 0.99 and 0.93 (synth v1: 0.93). The arms without the guard disagree by design:
+their model fixes the misheard words, which Voice Arena's judge rewards and synth v2's targets do
+not. The guard stays, so the guarded rho is the one that counts.
+
+No other small model beats Qwen at its size with the shipped prompt (dev scores above; synth v2
+agrees). Granite 4.2 3B scores below Qwen3.5 4B on both v2 splits at about the same speed, so no
+model was judged on Voice Arena.
+
+[`cleanup_distil.py`](cleanup_distil.py) distils the cleanup into Qwen3.5 0.8B with LoRA (rank 16,
+every linear layer), on the 192 synthetic training drafts (v1 `train` and v2 `v2-train`, never a
+dev split or Voice Arena) whose target, written by Claude Opus 5.5, the guard leaves unchanged.
+Opus's targets passed the guard more often than Qwen3.5 4B's own cleanups with its searched prompt
+(192 against 179 of 250). The student sees the shipped prompt, so v2t needs only the new weights.
+Three epochs took 55 minutes on 64 CPU threads; epoch 2 scored best on all three dev sets.
+
+| Shipped prompt, main's guard | Dev v1 / v2 a / v2 b | Voice Arena ZER | AMEND |
+|---|---|---|---|
+| Qwen3.5 0.8B | 40.4% / 69.0% / 67.6% | 50.3% | 1.61% |
+| Qwen3.5 0.8B, distilled (192 drafts) | 59.3% / 84.7% / 79.3% | 53.6% | 1.23% |
+| the same, MLX 4-bit on a Mac | 57.8% / - / - | 53.6% | 1.18% |
+| Qwen3.5 2B | 52.2% / 78.0% / 76.4% | 51.7% | 1.23% |
+| Qwen3.5 4B | 57.6% / 83.3% / 77.8% | 53.6% | 1.23% |
+
+Paired on Voice Arena, the distilled 0.8B against shipped 2B: +2.0 points (−0.7 to +5.3; 4 clips
+better, 1 worse); against shipped 0.8B, +3.3 (0.0 to +6.6). Its median cleanup took 1.24 s on this
+CPU against 1.71 s for 2B. The merged model converts with `mlx_lm.convert -q --q-bits 4` (4.5 bits
+per weight). On a Mac (3 Dec 2026) the MLX build gave the same Voice Arena ZER (raw 47.7% there:
++6.0, +2.0 to +10.6); 84% of its synth v1 dev outputs were identical to the GGUF build's, and on 60
+of the maintainer's own dictations its cleanup took 0.209 s median and 0.575 s p90, against 0.267 s
+and 1.002 s for the shipped 2B and 0.125 s and 0.394 s for the shipped 0.8B. A six-step prompt
+search on the distilled model (`opt:cpu-student`, $5.41) raised its dev score from 59.3% to 60.9%
+but not its Voice Arena ZER (53.6% either way), so it keeps the shipped prompt.
+
 ## Reading the numbers
 
 - **Wait** is seconds from release to the final text: the whole-file decode for an offline
