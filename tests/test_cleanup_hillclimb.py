@@ -307,6 +307,20 @@ class RunFiles(unittest.TestCase):
                          {"v2-train": ["a0", "a4"], "v2-dev": ["a1", "a2", "a3"], "v2-dev-b": ["b0", "b1", "b2", "b3", "b4"],
                           "v2-train-extra": ["at1", "at2", "bt1", "bt2"]})
 
+    def test_rank_leaves_out_an_arm_with_no_judged_drafts(self):
+        va = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, va)
+        rec = {"id": "a", "clean": "So we ship it.", "model": "So we ship it.", "model_parts": ["So we ship it."],
+               "limited_parts": [False], "stats": {"chunks": 1, "guarded": 0, "limited": 0}, "seconds": 0}
+        for run, zer in (("v@gguf-x", 0.5), ("w@gguf-x", None), ("u@gguf-x", 0.4)):
+            self.write_run(run, [rec])
+            (va / f"summary-{run}.json").write_text(json.dumps({"v2t_clean": {"ZER": zer}}))
+        out = io.StringIO()
+        with unittest.mock.patch.object(hc, "VA", va), contextlib.redirect_stdout(out):
+            hc.cmd_rank(SimpleNamespace(set="dev", only=None))
+        self.assertIn("w@gguf-x: no judged drafts in its summary, left out", out.getvalue())
+        self.assertEqual(sum("Voice Arena" in line for line in out.getvalue().splitlines()), 2)
+
     def test_model_chunks_keeps_each_chunks_token_limit(self):
         rec = {"model_parts": ["A.", "looping"], "limited_parts": [False, True], "stats": {"limited": 1}}
         self.assertEqual(hc.model_chunks(rec, ["a", "b"]), [("a", "A.", False), ("b", "looping", True)])
@@ -429,6 +443,15 @@ class Spearman(unittest.TestCase):
     def test_same_order_reversed_order_and_ties(self):
         self.assertEqual((hc.spearman([1, 2, 3], [10, 20, 30]), hc.spearman([1, 2, 3], [3, 2, 1])), (1.0, -1.0))
         self.assertAlmostEqual(hc.spearman([1, 2, 2, 3], [1, 2, 3, 4]), 0.9486832980505138)
+
+    def test_one_side_all_ties_is_undefined(self):
+        self.assertIsNone(hc.spearman([1, 1, 1], [1, 2, 3]))
+
+    def test_arm_names_split_into_run_and_export_mode(self):
+        self.assertEqual([hc.arm_parts(a) for a in ("v2+train3@gguf-2b+length", "v2+train3@gguf-2b+model",
+                                                     "v2+train3@gguf-2b", "v2+train3+t0.2p0.9rp1@gguf-2b")],
+                         [("v2+train3@gguf-2b", "length"), ("v2+train3@gguf-2b", "model"),
+                          ("v2+train3@gguf-2b", ""), ("v2+train3+t0.2p0.9rp1@gguf-2b", "")])
 
 
 class HarnessSampling(unittest.TestCase):

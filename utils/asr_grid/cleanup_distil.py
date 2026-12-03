@@ -1,8 +1,8 @@
 """Distil the casual cleanup into a small model with LoRA, for the cleanup search (#253, stage 4).
 
-Maintainer-only. The student sees exactly what v2t sends it (the shipped prompt: system message,
-worked examples as prior turns, then one chunk) and learns to answer with a target that v2t's word
-guard leaves unchanged, so nothing it learns is undone by the guard. Targets come from the synthetic
+Maintainer-only. The student sees exactly what v2t sends it (the shipped prompt, variant `casual`:
+system message, worked examples as prior turns, then one chunk) and learns to answer with a target
+that v2t's word guard leaves unchanged, so nothing it learns is undone by the guard. Targets come from the synthetic
 training splits only (synth v1 `train`, synth v2 `v2-train`), never Voice Arena. The intended text
 written by Claude Opus 5.5 passed the guard unchanged more often than Qwen3.5 4B's own cleanups with
 its searched prompt (192 against 179 of 250 drafts), so it is the teacher.
@@ -33,7 +33,7 @@ import cleanup_hillclimb as hc
 SETS = ("train", "v2-train", "v2-train-extra")  # synthetic training splits; never dev or Voice Arena
 
 
-def examples(variant_name: str = "v2+train3") -> list[dict]:
+def examples(variant_name: str = "casual") -> list[dict]:
     """(chunk, target) pairs whose target the guard leaves as it is: single-chunk drafts only, since
     a target is written for the whole draft."""
     from v2t import backends
@@ -170,12 +170,12 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("data")
-    d.add_argument("--variant", default="v2+train3")
+    d.add_argument("--variant", default="casual")
     d.add_argument("--out", default=str(hc.ROOT / "distil" / "train.jsonl"))
     d.set_defaults(fn=cmd_data)
     t = sub.add_parser("train")
     t.add_argument("--base", default="Qwen/Qwen3.5-0.8B")
-    t.add_argument("--variant", default="v2+train3")
+    t.add_argument("--variant", default="casual")
     t.add_argument("--data", default=str(hc.ROOT / "distil" / "train.jsonl"))
     t.add_argument("--out", required=True)
     t.add_argument("--epochs", type=int, default=3)

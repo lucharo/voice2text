@@ -224,7 +224,7 @@ drafts, $3.95, 3 Dec 2026) follows Voice Arena's mix: about half need no edit, a
 the recogniser misheard, which the target keeps because v2t's guard puts a changed word back. Two
 differently worded generators make its dev splits (`v2-dev`, `v2-dev-b`). `rank` checks a set
 against Voice Arena: Spearman's rho between each judged arm's score on the set and its Voice Arena
-ZER. Over all 11 judged arms it is 0.47 and 0.52 (synth v1 dev: 0.77). Over the 6 arms with v2t's
+ZER. Over all 11 judged arms it is 0.47 and 0.52 (synth v1 dev: 0.76). Over the 6 arms with v2t's
 word guard it is 0.99 and 0.93 (synth v1: 0.93). The arms without the guard disagree by design:
 their model fixes the misheard words, which Voice Arena's judge rewards and synth v2's targets do
 not. The guard stays, so the guarded rho is the one that counts.

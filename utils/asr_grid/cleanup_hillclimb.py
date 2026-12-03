@@ -789,7 +789,7 @@ def cmd_score(a) -> None:
         print(f"{p.stem:28s} {s['n']:4d} {s['zer']:6.1%} {s['zer_nc']:6.1%} {zm} {s['wer']:6.1%} {cells}  {kc[0]:3d}/{kc[1]:<3d}       {s['median_s']:.2f}  {s['p90_s']:.2f}{mem}")
 
 
-def spearman(xs: list[float], ys: list[float]) -> float:
+def spearman(xs: list[float], ys: list[float]) -> float | None:
     """Spearman's rank correlation, ties given their mean rank."""
     def ranks(v):
         order, r = sorted(range(len(v)), key=lambda i: v[i]), [0.0] * len(v)
@@ -805,7 +805,15 @@ def spearman(xs: list[float], ys: list[float]) -> float:
     rx, ry = ranks(xs), ranks(ys)
     mx, my = sum(rx) / len(rx), sum(ry) / len(ry)
     cov = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
-    return cov / (sum((a - mx) ** 2 for a in rx) * sum((b - my) ** 2 for b in ry)) ** 0.5
+    spread = (sum((a - mx) ** 2 for a in rx) * sum((b - my) ** 2 for b in ry)) ** 0.5
+    return cov / spread if spread else None  # undefined when either side has a single rank
+
+
+def arm_parts(arm: str) -> tuple[str, str]:
+    """(run, export mode) of a judged arm's name: `v2+train3@gguf-2b+length` is the run
+    `v2+train3@gguf-2b` exported with --length-guard-only; a name without such a suffix is a run."""
+    run, _, mode = arm.rpartition("+")
+    return (run, mode) if mode in ("model", "length") else (arm, "")
 
 
 def cmd_rank(a) -> None:
@@ -819,9 +827,7 @@ def cmd_rank(a) -> None:
     rows = []
     for summary in sorted(VA.glob("summary-*.json")):
         arm = summary.stem.removeprefix("summary-")
-        run, _, mode = arm.partition("+") if arm.count("+") and arm.rsplit("+", 1)[1] in ("model", "length") else (arm, "", "")
-        if mode:
-            run = arm.rsplit("+", 1)[0]
+        run, mode = arm_parts(arm)
         path = ROOT / "runs" / a.set / f"{run}.jsonl"
         if not path.exists() or (a.only and not any(o in arm for o in a.only.split(","))):
             continue
@@ -846,11 +852,15 @@ def cmd_rank(a) -> None:
             print(f"{arm}: not run on all of {a.set}, left out")
             continue
         va = json.loads(summary.read_text())["v2t_clean"]["ZER"]
+        if va is None:
+            print(f"{arm}: no judged drafts in its summary, left out")
+            continue
         rows.append((arm, sum(ok) / len(ok), va))
     for arm, dev, va in sorted(rows, key=lambda r: -r[2]):
         print(f"{arm:40s} {a.set} {dev:6.1%}   Voice Arena {va:6.1%}")
     if len(rows) >= 3:
-        print(f"Spearman rho over {len(rows)} arms: {spearman([r[1] for r in rows], [r[2] for r in rows]):.2f}")
+        rho = spearman([r[1] for r in rows], [r[2] for r in rows])
+        print(f"Spearman rho over {len(rows)} arms: " + (f"{rho:.2f}" if rho is not None else "undefined (one side is all ties)"))
 
 
 def guard(variant: Variant, chunk: str, out: str) -> str:
@@ -1108,8 +1118,9 @@ def main() -> None:
     c.set_defaults(fn=cmd_score)
     v = sub.add_parser("va-csv")
     v.add_argument("--run", required=True)
-    v.add_argument("--model-text", action="store_true", help="the model's text before the guard")
-    v.add_argument("--length-guard-only", action="store_true", help="the length guard without keep_spoken_words")
+    text = v.add_mutually_exclusive_group()
+    text.add_argument("--model-text", action="store_true", help="the model's text before the guard")
+    text.add_argument("--length-guard-only", action="store_true", help="the length guard without keep_spoken_words")
     v.set_defaults(fn=cmd_va_csv)
     g = sub.add_parser("reguard")
     g.add_argument("--set", default="dev", choices=SETS)
