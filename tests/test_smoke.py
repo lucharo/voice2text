@@ -5295,6 +5295,85 @@ class V2TSmokeTests(unittest.TestCase):
                     text, _counts = backends.keep_spoken_words(raw, clean, ["GPT-4"], disfluencies=disfluencies)
                     self.assertEqual(text, expected)
 
+    def test_keep_spoken_words_with_disfluencies_lets_like_go_before_an_amount(self):
+        cases = [
+            ("I was running like 15 miles a day", "I was running 15 miles a day.", "I was running 15 miles a day."),
+            ("it's been like almost 10 years", "It's been almost 10 years.", "It's been almost 10 years."),
+            ("it took like a hundred years", "It took a hundred years.", "It took a hundred years."),
+            ("it took like a hundred tries", "It took a hundred tries.", "It took like a hundred tries."),
+            ("it took like one point five hours", "It took one point five hours.", "It took one point five hours."),
+            ("it took like two and a half hours", "It took two and a half hours.", "It took two and a half hours."),
+            ("I'm feeling like a million bucks", "I'm feeling a million bucks.", "I'm feeling like a million bucks."),
+            ("What was dating like a hundred years ago?", "What was dating a hundred years ago?",
+             "What was dating like a hundred years ago?"),
+            ("Each minute has been like a hundred years.", "Each minute has been a hundred years.",
+             "Each minute has been like a hundred years."),
+            ("it has been like ten years", "It has been ten years.", "It has been ten years."),
+            ("He's spending like a million dollars total is nothing", "He's spending a million dollars total is nothing.",
+             "He's spending like a million dollars total is nothing."),
+            ("He's spending like a million dollars a year is nothing", "He's spending a million dollars a year is nothing.",
+             "He's spending like a million dollars a year is nothing."),
+            ("What's it been like ten years since you left?", "What's it been ten years since you left?",
+             "What's it been like ten years since you left?"),
+            ("He's talking like a million dollars is nothing", "He's talking a million dollars is nothing.",
+             "He's talking like a million dollars is nothing."),
+            ("since it's been like almost 10 years since graduation", "Since it's been almost 10 years since graduation.",
+             "Since it's been like almost 10 years since graduation."),
+            ("it's been like almost 10 years.", "It's been almost 10 years.", "It's been almost 10 years."),
+            ("They are fighting like two children", "They are fighting two children.", "They are fighting like two children."),
+            ("They have been like two peas in a pod", "They have been two peas in a pod.",
+             "They have been like two peas in a pod."),
+            ("there were like a hundred people", "There were a hundred people.", "There were like a hundred people."),
+            # "like" kept: a comparison, a verb, or an approximator with no amount after it
+            ("what people like about it", "What people about it.", "What people like about it."),
+            ("I'd like two coffees", "I'd two coffees.", "I'd like two coffees."),
+            ("the kids like five minutes of TV", "The kids five minutes of TV.", "The kids like five minutes of TV."),
+            ("I would also like two coffees", "I would also two coffees.", "I would also like two coffees."),
+            ("Does it like two scoops?", "Does it two scoops?", "Does it like two scoops?"),
+            ("They behaved like two children", "They behaved two children.", "They behaved like two children."),
+            ("Like two of my posts", "Two of my posts.", "Like two of my posts."),
+            ("They are like two peas in a pod", "They are two peas in a pod.", "They are like two peas in a pod."),
+            ("The drones flew by like two birds", "The drones flew by two birds.", "The drones flew by like two birds."),
+            ("Does your sibling like two scoops?", "Does your sibling two scoops?", "Does your sibling like two scoops?"),
+            ("it was like a dream", "It was a dream.", "It was like a dream."),
+            ("it tastes like 7up", "It tastes 7up.", "It tastes like 7up."),
+        ]
+        # which words come back, not their case: a word put back before a capitalised one leaves that capital
+        # ("Like Two of my posts."), as the guard does for any word put back at a sentence start
+        for raw, clean, expected in cases:
+            with self.subTest(raw=raw):
+                text, _counts = backends.keep_spoken_words(raw, clean, disfluencies=True)
+                self.assertEqual(text.lower(), expected.lower())
+
+    def test_like_before_an_amount_fires_only_in_its_closed_template(self):
+        # (#263) every (word before "like", word after the unit) pair the rule allows, and one step outside
+        # each list: the rule never fires outside the closed lists, so a meaningful "like" can only be lost
+        # in a pair listed here
+        def drops(before: str, after: str) -> bool:
+            words = f"we {before} like two hours {after}".split() if after else f"we {before} like two hours".split()
+            return backends.DisfluencyPlan(words)._amount_like(2)
+
+        for before in backends.LIKE_AMOUNT_AFTER - {"been"}:
+            for after in ["", *(f"{r} week" for r in backends.LIKE_RATE)]:
+                with self.subTest(before=before, after=after):
+                    self.assertTrue(drops(before, after))
+            for after in [*"is was and of now later that the or ago late since total".split(), "a year is", "a"]:
+                with self.subTest(before=before, after=after):
+                    self.assertFalse(drops(before, after))
+        for before in "like kids it them would also behaved talking feeling acting by in are is".split():
+            with self.subTest(before=before):
+                self.assertFalse(drops(before, ""))
+        for lead in [*backends.LIKE_BEEN_AFTER, "it has", "it had"]:
+            words = f"{lead} been like two hours".split()
+            self.assertTrue(backends.DisfluencyPlan(words)._amount_like(len(words) - 3), lead)
+        for lead in "we has each minute has they".split(","):
+            words = f"{lead} been like two hours".split()
+            self.assertFalse(backends.DisfluencyPlan(words)._amount_like(len(words) - 3), lead)
+        for verb in backends.LIKE_ING_VERBS:
+            plan = backends.DisfluencyPlan(f"I'm {verb} like two hours".split())
+            self.assertTrue(plan._amount_like(2), verb)
+            self.assertFalse(backends.DisfluencyPlan(f"your {verb} like two hours".split())._amount_like(2), verb)
+
     def test_keep_spoken_words_keeps_a_dictionary_word_only_for_a_similar_spoken_word(self):
         vocabulary = ["Claude", "Claude Code", "Codex", "GPT-4", "5.1"]
         # (a word put back takes the capital of the cleaned word it replaces)

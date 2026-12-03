@@ -183,6 +183,37 @@ let unitWritten: [PyStr: PyStr] = [
 ]
 /// "like" is a filler only where something shows it: a pause beside it, or one of these after it.
 let likeFillerBefore = words("really so totally literally just very super way basically actually honestly pretty kinda")
+/// "like" before an amount is a filler (backends.LIKE_AMOUNT_WORDS, LIKE_APPROXIMATORS).
+let likeApproximators = words("almost about around roughly nearly approximately")
+/// ... and only an amount of something measured (backends.LIKE_MEASURES).
+let likeMeasures = words(
+  "seconds second secs sec minutes minute mins min hours hour hrs hr days day weeks week months month years year "
+    + "decades miles mile km kilometres kilometers kilometre kilometer metres meters metre meter feet foot inches "
+    + "inch pounds lbs kg kilos kilograms grams percent dollars dollar bucks quid euros grand k times")
+private let likeRun = words("and a an half point")
+/// "like" before an amount goes only in one closed template (backends.LIKE_AMOUNT_AFTER, LIKE_ING_VERBS,
+/// LIKE_ING_AFTER, LIKE_RATE), ending at a pause.
+let likeAmountAfter = words(
+  "been have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends got "
+    + "get gets wait waits weighs weigh at for")
+let likeBeenAfter = words("it's its it'd it'll")
+let likeIngVerbs = words(
+  "running driving walking biking cycling riding hiking swimming commuting flying travelling traveling doing "
+    + "making earning paying spending saving waiting losing gaining lifting averaging charging")
+let likeIngAfter = words("am is are was were be been i'm he's she's it's we're you're they're")
+/// "what" and "how", also contracted with a curly apostrophe, which bare drops (backends._QUESTION_WORDS).
+let questionWords = words("what whats whatve how hows howve")
+let likeRate = words("a an per each")
+
+/// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
+/// (backends._LIKE_NUMBER: an optional sign, a digit, digits with ",", "." or ":", an optional "%", "k" or "m").
+func likeNumber(_ token: PyStr) -> Bool {
+  var t = stripTrailing(token)[...]
+  if let first = t.first, "-$\u{00a3}\u{20ac}~".unicodeScalars.contains(first) { t = t.dropFirst() }
+  guard let lead = t.first, lead.value >= 48 && lead.value <= 57 else { return false }
+  if let last = t.last, "%kKmM".unicodeScalars.contains(last) { t = t.dropLast() }
+  return t.allSatisfy { ($0.value >= 48 && $0.value <= 57) || $0 == "," || $0 == "." || $0 == ":" }
+}
 /// The most raw words one written form may stand for, and how many kept words either side of a change a
 /// form may take in ("40 [bucks]" -> "$40").
 let pieceWords = 12
@@ -694,11 +725,69 @@ struct DisfluencyPlan {
     if openingVerbs.contains(p) && (at == 0 || ends[at - 1]) && !marks[end] { return false }
     if p == ["like".py]
       && !(before || marks[end] || (end + 1 < bareTokens.count && likeFillerBefore.contains(bareTokens[end + 1]))
-        || (end + 1 < bareTokens.count && fillerAt(end + 1) != nil))
+        || (end + 1 < bareTokens.count && fillerAt(end + 1) != nil) || amountLike(at))
     {
       return false
     }
     return true
+  }
+
+  /// Whether "like" at `at` sits in the closed template where it only means "about" (backends.DisfluencyPlan._amount_like).
+  private func amountLike(_ at: Int) -> Bool {
+    let start = ((0..<at).last { ends[$0] }).map { $0 + 1 } ?? 0
+    if at == start || marks[at - 1] || (start..<at).contains(where: { w in
+      questionWords.contains(Array(bareTokens[w].prefix { $0 != "'" }))
+    }) {
+      return false
+    }
+    let word = bareTokens[at - 1]
+    if likeIngVerbs.contains(word) {
+      if !(at - 1 == start || likeIngAfter.contains(bareTokens[at - 2])) { return false }
+    } else if !likeAmountAfter.contains(word) {
+      return false
+    } else if word == "been".py
+      && !(at - 2 >= start
+        && (likeBeenAfter.contains(bareTokens[at - 2])
+          || (at - 3 >= start && bareTokens[at - 3] == "it".py
+            && ["has", "had", "will", "would"].map(\.py).contains(bareTokens[at - 2]))))
+    {
+      return false
+    }
+    guard let unit = measuredAmount(at + 1) else { return false }
+    return unitEnds(unit)
+  }
+
+  /// Whether the amount ends at the unit, at a pause or after a rate (backends.DisfluencyPlan._unit_ends).
+  private func unitEnds(_ unit: Int) -> Bool {
+    if marks[unit] || unit + 1 == bareTokens.count { return true }
+    return likeRate.contains(bareTokens[unit + 1]) && unit + 2 < bareTokens.count && !marks[unit + 1]
+      && likeMeasures.contains(bareTokens[unit + 2]) && unitEnds(unit + 2)
+  }
+
+  /// Where the unit of a measured amount starting at word k is, or nil (backends.DisfluencyPlan._measured_amount).
+  private func measuredAmount(_ k: Int, approximator: Bool = true) -> Int? {
+    if k >= bareTokens.count || (k > 0 && marks[k - 1]) { return nil }
+    func amountWord(_ w: PyStr) -> Bool {
+      (onesValue[w] != nil && w != "oh".py) || tensValue[w] != nil || scalesValue[w] != nil || w == "hundred".py
+        || w == "dozen".py
+    }
+    let word = bareTokens[k]
+    let number = likeNumber(tokens[k])
+    if number && tokens[k].contains(where: { "$\u{00a3}\u{20ac}%".unicodeScalars.contains($0) }) { return k }
+    let starts = number || amountWord(word)
+      || ((word == "a".py || word == "an".py) && !marks[k] && k + 1 < bareTokens.count
+        && (scalesValue[bareTokens[k + 1]] != nil || bareTokens[k + 1] == "hundred".py || bareTokens[k + 1] == "dozen".py))
+    if !starts {
+      return approximator && likeApproximators.contains(word) && !marks[k] ? measuredAmount(k + 1, approximator: false) : nil
+    }
+    var end = k  // the amount's last word, then the word after it must be a measure
+    while end + 1 < bareTokens.count && !marks[end]
+      && (amountWord(bareTokens[end + 1]) || likeRun.contains(bareTokens[end + 1]) || likeNumber(tokens[end + 1]))
+    {
+      end += 1
+    }
+    if marks[end] || end + 1 >= bareTokens.count || !likeMeasures.contains(bareTokens[end + 1]) { return nil }
+    return end + 1
   }
 
   /// Runs of filler phrases, each one a filler where it stands.

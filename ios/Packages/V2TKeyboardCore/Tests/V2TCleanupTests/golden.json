@@ -10647,6 +10647,522 @@
    }
   },
   {
+   "raw": "I was running like 15 miles a day",
+   "clean": "I was running 15 miles a day.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I was running 15 miles a day.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we've been at it like almost 10 years",
+   "clean": "We've been at it almost 10 years.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We've been at it like almost 10 years.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it took like about twenty minutes",
+   "clean": "It took about twenty minutes.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It took about twenty minutes.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "there were like a hundred people",
+   "clean": "There were a hundred people.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "There were like a hundred people.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs like $40",
+   "clean": "It costs $40.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs $40.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "what people like about it",
+   "clean": "What people about it.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "What people like about it.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the kids like five minutes of TV",
+   "clean": "The kids five minutes of TV.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The kids like five minutes of TV.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I'd like two coffees",
+   "clean": "I'd two coffees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I'd like two coffees.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I would also like two coffees",
+   "clean": "I would also two coffees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I would also like two coffees.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Does it like two scoops?",
+   "clean": "Does it two scoops?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Does it like two scoops?",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "They behaved like two children",
+   "clean": "They behaved two children.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "They behaved like two children.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Like 15 people came",
+   "clean": "15 people came.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Like 15 people came.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Like two of my posts",
+   "clean": "Two of my posts.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Like Two of my posts.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "They are like two peas in a pod",
+   "clean": "They are two peas in a pod.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "They are like two peas in a pod.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "The drones flew by like two birds",
+   "clean": "The drones flew by two birds.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "The drones flew by like two birds.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we waited for like two hours",
+   "clean": "We waited for two hours.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We waited for two hours.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Does your sibling like two scoops?",
+   "clean": "Does your sibling two scoops?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Does your sibling like two scoops?",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Running like ten minutes late",
+   "clean": "Running ten minutes late.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Running like ten minutes late.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "They are fighting like two children",
+   "clean": "They are fighting two children.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "They are fighting like two children.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "They have been like two peas in a pod",
+   "clean": "They have been two peas in a pod.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "They have been like two peas in a pod.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it took like a hundred tries",
+   "clean": "It took a hundred tries.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It took like a hundred tries.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it took like one point five hours",
+   "clean": "It took one point five hours.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It took one point five hours.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it took like two and a half hours",
+   "clean": "It took two and a half hours.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It took two and a half hours.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I'm feeling like a million bucks",
+   "clean": "I'm feeling a million bucks.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I'm feeling like a million bucks.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "What was dating like a hundred years ago?",
+   "clean": "What was dating a hundred years ago?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "What was dating like a hundred years ago?",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "He's talking like a million dollars is nothing",
+   "clean": "He's talking a million dollars is nothing.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "He's talking like a million dollars is nothing.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "He's spending like a million dollars a year is nothing",
+   "clean": "He's spending a million dollars a year is nothing.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "He's spending like a million dollars a year is nothing.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I've been waiting like two hours or I'd have left",
+   "clean": "I've been waiting two hours or I'd have left.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I've been waiting like two hours or I'd have left.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "He's spending like a million dollars total is nothing",
+   "clean": "He's spending a million dollars total is nothing.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "He's spending like a million dollars total is nothing.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Running like ten minutes late to stand up.",
+   "clean": "Running ten minutes late to stand up.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Running like ten minutes late to stand up.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Each minute has been like a hundred years.",
+   "clean": "Each minute has been a hundred years.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Each minute has been like a hundred years.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it has been like ten years",
+   "clean": "It has been ten years.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It has been ten years.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "since it's been like almost 10 years since graduation",
+   "clean": "Since it's been almost 10 years since graduation.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Since it's been like almost 10 years since graduation.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I'm running like 15 miles a week",
+   "clean": "I'm running 15 miles a week.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I'm running 15 miles a week.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it's been like ten years and counting",
+   "clean": "It's been ten years and counting.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It's been like ten years and counting.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "tell me what it's been like ten years on",
+   "clean": "Tell me what it's been ten years on.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Tell me what it's been like ten years on.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "What's it been like ten years since you left?",
+   "clean": "What's it been ten years since you left?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "What's it been like ten years since you left?",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "What\u2019s it been like ten years since you left?",
+   "clean": "What\u2019s it been ten years since you left?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "What\u2019s it been like ten years since you left?",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it's been like almost 10 years",
+   "clean": "It's been almost 10 years.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It's been almost 10 years.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it's due at like 42,000 miles",
+   "clean": "It's due at 42,000 miles.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It's due at 42,000 miles.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it was like a dream",
+   "clean": "It was a dream.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It was like a dream.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it tastes like 7up",
+   "clean": "It tastes 7up.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It tastes like 7up.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "oh my god it's like oh my god",
+   "clean": "Oh my god it's oh my god.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Oh my god it's like oh my god.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it bucks forty i no like grand like i sorry",
    "clean": "it.forty i no like? grand like i sorry",
    "vocabulary": [],

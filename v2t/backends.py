@@ -1053,8 +1053,8 @@ SLANG_UNITS = frozenset(UNIT_FORMS)
 WRITTEN_UNITS = frozenset("k m bn mb gb kb tb".split())
 # the written unit word a slang unit may become on its own ("two gigs" -> "2 GB")
 UNIT_WRITTEN = {"grand": "k", "k": "k", "megs": "mb", "meg": "mb", "gigs": "gb", "gig": "gb"}
-# "like" is a filler only where something shows it: a pause beside it, or one of these after it ("it's
-# like really cold"), not "tastes like coffee"
+# "like" is a filler only where something shows it: a pause beside it, one of these after it ("it's
+# like really cold") or a rough amount after it (`_amount_like`), not "tastes like coffee"
 LIKE_FILLER_BEFORE = frozenset(
     "really so totally literally just very super way basically actually honestly pretty kinda".split()
 )
@@ -1134,6 +1134,45 @@ _ONES = {w: n for n, w in enumerate(
     "seventeen eighteen nineteen".split())} | {"oh": 0}
 _TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 _SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000, "trillion": 1000000000000}
+# "like" before an amount is a filler ("running like 15 miles", "like a hundred people", "like almost 10
+# years"): the number words that start one ("oh" is left out: "like oh my god"), "a" before a scale, and the
+# approximators that may stand between "like" and the amount
+LIKE_AMOUNT_WORDS = (frozenset(_ONES) - {"oh"}) | frozenset(_TENS) | frozenset(_SCALES) | {"hundred", "dozen"}
+LIKE_APPROXIMATORS = frozenset("almost about around roughly nearly approximately".split())
+# ... and only an amount of something measured: one of these after it ("like 15 miles", "like almost 10
+# years"), or a currency or percent sign on it ("like $40"); "fighting like two children" counts nothing
+LIKE_MEASURES = frozenset(
+    "seconds second secs sec minutes minute mins min hours hour hrs hr days day weeks week months month years year "
+    "decades miles mile km kilometres kilometers kilometre kilometer metres meters metre meter feet foot inches "
+    "inch pounds lbs kg kilos kilograms grams percent dollars dollar bucks quid euros grand k times".split()
+)
+_LIKE_RUN = frozenset("and a an half point".split())
+# ... and only in one closed template, "L like [approximator] amount unit R", so it fires on a finite set of
+# (L, R) pairs a test lists in full (#263): the amount and its unit are one noun phrase, so what "like" means
+# depends on its neighbours alone. L, the word before "like", can be neither a subject, a modal, "to" nor
+# "do", so "like" is no verb: one of LIKE_AMOUNT_AFTER, or one of LIKE_ING_VERBS right after a form of "be"
+# or opening the sentence ("I'm running like 15 miles"). R, what follows the unit, is the end or a pause,
+# after at most a rate ("15 miles a week."), so nothing can follow that makes "like" an "as if" ("talking like
+# a million dollars is nothing" keeps it). Luis chose this strict ending over a few allowed tail words, which
+# kept two more Voice Arena clips ("ten minutes late to stand up") but left contrived clauses open. Never in a sentence with "what" or "how" before "like"
+# ("What was dating like a hundred years ago?").
+LIKE_AMOUNT_AFTER = frozenset(
+    "been have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends got "
+    "get gets wait waits weighs weigh at for".split()
+)
+# "been" only after a dummy "it" ("it's been like almost 10 years"), not after a subject that may be compared
+# ("each minute has been like a hundred years")
+LIKE_BEEN_AFTER = frozenset("it's its it'd it'll".split())
+LIKE_ING_VERBS = frozenset(
+    "running driving walking biking cycling riding hiking swimming commuting flying travelling traveling doing "
+    "making earning paying spending saving waiting losing gaining lifting averaging charging".split()
+)
+LIKE_ING_AFTER = frozenset("am is are was were be been i'm he's she's it's we're you're they're".split())
+# "what" and "how", also contracted with a curly apostrophe, which _bare drops ("What\u2019s" -> "whats")
+_QUESTION_WORDS = frozenset("what whats whatve how hows howve".split())
+# a rate between the unit and the pause ("15 miles a week.", "$40 an hour,")
+LIKE_RATE = frozenset("a an per each".split())
+_LIKE_NUMBER = re.compile(r"[-$\u00a3\u20ac~]?[0-9][0-9,.:]*[%kKmM]?")
 
 
 def _spoken_amount(words: list[str]) -> str | None:
@@ -1564,9 +1603,66 @@ class DisfluencyPlan:
         if p == ("like",) and not (
             before or marks[end] or (end + 1 < len(bare) and bare[end + 1] in LIKE_FILLER_BEFORE)
             or (end + 1 < len(bare) and self._filler_at(end + 1) is not None)
+            or self._amount_like(at)
         ):
             return False
         return True
+
+    def _amount_like(self, at: int) -> bool:
+        """Whether "like" at `at` sits in the template "L like [approximator] amount unit R" (LIKE_AMOUNT_AFTER,
+        LIKE_ING_VERBS), ending at a pause, where it can be neither a verb nor "as if" and only means "about"."""
+        start = next((k + 1 for k in range(at - 1, -1, -1) if self.ends[k]), 0)
+        if at == start or self.marks[at - 1] or any(self.bare[k].split("'")[0] in _QUESTION_WORDS for k in range(start, at)):
+            return False
+        word = self.bare[at - 1]
+        if word in LIKE_ING_VERBS:
+            if not (at - 1 == start or self.bare[at - 2] in LIKE_ING_AFTER):
+                return False
+        elif word not in LIKE_AMOUNT_AFTER:
+            return False
+        elif word == "been" and not (at - 2 >= start and (
+                self.bare[at - 2] in LIKE_BEEN_AFTER
+                or (at - 3 >= start and self.bare[at - 3] == "it" and self.bare[at - 2] in ("has", "had", "will", "would")))):
+            return False
+        unit = self._measured_amount(at + 1)
+        if unit is None:
+            return False
+        return self._unit_ends(unit)
+
+    def _unit_ends(self, unit: int) -> bool:
+        """Whether the amount ends at the unit at `unit`: a pause or the end right after it, or after a rate
+        ("a week"); any other word after it ("late to stand up", "total is nothing") does not."""
+        if self.marks[unit] or unit + 1 == len(self.bare):
+            return True
+        return (self.bare[unit + 1] in LIKE_RATE and unit + 2 < len(self.bare) and not self.marks[unit + 1]
+                and self.bare[unit + 2] in LIKE_MEASURES and self._unit_ends(unit + 2))
+
+    def _measured_amount(self, k: int, approximator: bool = True) -> int | None:
+        """Where the unit of a measured amount starting at word k is: a number or number word ("15", "ten",
+        "a hundred", "two and a half") followed by one of LIKE_MEASURES, or a number with a currency or
+        percent sign ("$40", the unit itself), with `approximator` one of LIKE_APPROXIMATORS before it; or
+        None ("fighting like two children" measures nothing)."""
+        if k >= len(self.bare) or (k > 0 and self.marks[k - 1]):
+            return None
+        word = self.bare[k]
+        number = _LIKE_NUMBER.fullmatch(_TRAILING.sub("", self.tokens[k]))
+        if number and any(c in self.tokens[k] for c in "$\u00a3\u20ac%"):  # "$40", "25%"
+            return k
+        starts = number or word in LIKE_AMOUNT_WORDS or (
+            word in ("a", "an") and not self.marks[k] and k + 1 < len(self.bare)
+            and (self.bare[k + 1] in _SCALES or self.bare[k + 1] in ("hundred", "dozen")))
+        if not starts:
+            if approximator and word in LIKE_APPROXIMATORS and not self.marks[k]:
+                return self._measured_amount(k + 1, False)
+            return None
+        end = k  # the amount's last word, then the word after it must be a measure
+        while end + 1 < len(self.bare) and not self.marks[end] and (
+                self.bare[end + 1] in LIKE_AMOUNT_WORDS or self.bare[end + 1] in _LIKE_RUN
+                or _LIKE_NUMBER.fullmatch(_TRAILING.sub("", self.tokens[end + 1]))):
+            end += 1
+        if self.marks[end] or end + 1 >= len(self.bare) or self.bare[end + 1] not in LIKE_MEASURES:
+            return None
+        return end + 1
 
     def _fillers(self) -> set[tuple[int, int]]:
         """Runs of filler phrases, each one a filler where it stands (`_is_filler`)."""
