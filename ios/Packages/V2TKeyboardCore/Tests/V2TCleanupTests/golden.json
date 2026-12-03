@@ -10855,9 +10855,9 @@
    "clean": "Running ten minutes late.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "Running ten minutes late.",
+   "text": "Running like ten minutes late.",
    "counts": {
-    "restored": 0,
+    "restored": 1,
     "reverted": 0,
     "removed": 0
    }
@@ -10999,9 +10999,9 @@
    "clean": "Running ten minutes late to stand up.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "Running ten minutes late to stand up.",
+   "text": "Running like ten minutes late to stand up.",
    "counts": {
-    "restored": 0,
+    "restored": 1,
     "reverted": 0,
     "removed": 0
    }
@@ -11035,9 +11035,9 @@
    "clean": "Since it's been almost 10 years since graduation.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "Since it's been almost 10 years since graduation.",
+   "text": "Since it's been like almost 10 years since graduation.",
    "counts": {
-    "restored": 0,
+    "restored": 1,
     "reverted": 0,
     "removed": 0
    }

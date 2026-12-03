@@ -5318,7 +5318,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("He's talking like a million dollars is nothing", "He's talking a million dollars is nothing.",
              "He's talking like a million dollars is nothing."),
             ("since it's been like almost 10 years since graduation", "Since it's been almost 10 years since graduation.",
-             "Since it's been almost 10 years since graduation."),
+             "Since it's been like almost 10 years since graduation."),
+            ("it's been like almost 10 years.", "It's been almost 10 years.", "It's been almost 10 years."),
             ("They are fighting like two children", "They are fighting two children.", "They are fighting like two children."),
             ("They have been like two peas in a pod", "They have been two peas in a pod.",
              "They have been like two peas in a pod."),
@@ -5353,10 +5354,10 @@ class V2TSmokeTests(unittest.TestCase):
             return backends.DisfluencyPlan(words)._amount_like(2)
 
         for before in backends.LIKE_AMOUNT_AFTER - {"been"}:
-            for after in [*backends.LIKE_AFTER_UNIT, "", *(f"{r} week" for r in backends.LIKE_RATE)]:
+            for after in ["", *(f"{r} week" for r in backends.LIKE_RATE)]:
                 with self.subTest(before=before, after=after):
                     self.assertTrue(drops(before, after))
-            for after in [*"is was and of now later that the or".split(), "a year is", "a", "total is", "late we"]:
+            for after in [*"is was and of now later that the or ago late since total".split(), "a year is", "a"]:
                 with self.subTest(before=before, after=after):
                     self.assertFalse(drops(before, after))
         for before in "like kids it them would also behaved talking feeling acting by in are is".split():
