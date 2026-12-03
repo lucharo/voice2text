@@ -4038,7 +4038,9 @@ class V2TSmokeTests(unittest.TestCase):
 
                 self.assertEqual(self._rows(rows), [
                     ("off", "Off", None, True, False, ""),
-                    ("mlx", "Qwen3.5 0.8B (default)", True, True, True, "0.65 GB, downloaded"),
+                    ("mlx", "v2t cleanup 0.8B (default)", True, True, True, "0.44 GB, downloaded"),
+                    (f"mlx:{backends.MLX_CLEANUP_SMALL}", "Qwen3.5 0.8B", False, True, False,
+                     "downloads 0.65 GB on first use"),
                     (f"mlx:{backends.MLX_CLEANUP_BALANCED}", "Qwen3.5 2B", False, True, False,
                      "downloads 1.7 GB on first use"),
                     (f"mlx:{backends.MLX_CLEANUP_QUALITY}", "Qwen3.5 4B", False, True, False,

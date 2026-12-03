@@ -82,7 +82,7 @@ Core ML also supports the English-only `ConwayResearch/Underdog-Bark-3.0-Pro` mo
 
 ## Cleanup models
 
-The MLX default is `mlx-community/Qwen3.5-0.8B-4bit`. The Ollama default is `qwen3:4b-instruct-2507-q4_K_M`; download it with `ollama pull qwen3:4b-instruct-2507-q4_K_M` before use.
+The MLX default is `lucharo/v2t-cleanup-0.8B-4bit`, Qwen3.5 0.8B fine-tuned for v2t's casual cleanup; `mlx-community/Qwen3.5-0.8B-4bit` was the default before it. The Ollama default is `qwen3:4b-instruct-2507-q4_K_M`; download it with `ollama pull qwen3:4b-instruct-2507-q4_K_M` before use.
 
 The default MLX pipeline runs locally. Choosing Ollama sends transcript text to the configured `ollama.url`.
 

@@ -44,7 +44,7 @@ to the grid.
 | STT (MLX) | `mlx-community/parakeet-tdt-0.6b-v3` | backend `parakeet`: the same model on MLX, multilingual (EN/ES/FR/DE…) |
 | STT (alt) | `mlx-community/parakeet-tdt-0.6b-v2` | English-only, slightly higher EN accuracy |
 | STT (fallback) | `mlx-community/whisper-large-v3-turbo` | the old default; best for rare languages/accents |
-| cleanup (default) | `mlx:mlx-community/Qwen3.5-0.8B-4bit` | in-process, non-thinking; half the time of the 2B, judged level with it (#129) |
+| cleanup (default) | `mlx:lucharo/v2t-cleanup-0.8B-4bit` | in-process; Qwen3.5 0.8B fine-tuned for the casual prompt, above the 2B on Voice Arena at about two thirds of its time (#253) |
 | cleanup (previous default) | `mlx:mlx-community/Qwen3.5-2B-4bit` | 98% of words kept on real dictations |
 | cleanup (older default) | `mlx:mlx-community/Qwen2.5-1.5B-Instruct-4bit` | 92% of words kept |
 | cleanup (quality alt) | `mlx:mlx-community/Qwen3.5-4B-4bit` | non-thinking by default; better instruction following, ~2.3 GB |
