@@ -11007,6 +11007,18 @@
    }
   },
   {
+   "raw": "What's it been like ten years since you left?",
+   "clean": "What's it been ten years since you left?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "What's it been like ten years since you left?",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it's been like almost 10 years",
    "clean": "It's been almost 10 years.",
    "vocabulary": [],

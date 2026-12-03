@@ -5306,6 +5306,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("I'm feeling like a million bucks", "I'm feeling a million bucks.", "I'm feeling like a million bucks."),
             ("What was dating like a hundred years ago?", "What was dating a hundred years ago?",
              "What was dating like a hundred years ago?"),
+            ("What's it been like ten years since you left?", "What's it been ten years since you left?",
+             "What's it been like ten years since you left?"),
             ("He's talking like a million dollars is nothing", "He's talking a million dollars is nothing.",
              "He's talking like a million dollars is nothing."),
             ("since it's been like almost 10 years since graduation", "Since it's been almost 10 years since graduation.",

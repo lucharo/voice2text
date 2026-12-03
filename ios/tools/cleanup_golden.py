@@ -450,7 +450,8 @@ DISFLUENT = [
     ("at um staging dot fernhill.io slash admin", "At staging.fernhill.io/admin."),
     # #258: an amount in trillions before a slang unit
     ("two trillion bucks", "$2,000,000,000,000."),
-    # "like" before an amount or an approximator is a filler; before other words, or after a verb, it is not
+    # "like" before an amount goes only in the closed template "L like [approximator] amount unit R" (see
+    # LIKE_AMOUNT_AFTER in v2t/backends.py); every other "like" here stays
     ("I was running like 15 miles a day", "I was running 15 miles a day."),
     ("we've been at it like almost 10 years", "We've been at it almost 10 years."),
     ("it took like about twenty minutes", "It took about twenty minutes."),
@@ -482,6 +483,7 @@ DISFLUENT = [
     ("I'm running like 15 miles a week", "I'm running 15 miles a week."),
     ("it's been like ten years and counting", "It's been ten years and counting."),
     ("tell me what it's been like ten years on", "Tell me what it's been ten years on."),
+    ("What's it been like ten years since you left?", "What's it been ten years since you left?"),
     ("it's been like almost 10 years", "It's been almost 10 years."),
     ("it's due at like 42,000 miles", "It's due at 42,000 miles."),
     ("it was like a dream", "It was a dream."),

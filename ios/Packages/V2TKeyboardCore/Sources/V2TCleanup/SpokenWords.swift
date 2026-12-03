@@ -732,7 +732,10 @@ struct DisfluencyPlan {
   /// Whether "like" at `at` sits in the closed template where it only means "about" (backends.DisfluencyPlan._amount_like).
   private func amountLike(_ at: Int) -> Bool {
     let start = ((0..<at).last { ends[$0] }).map { $0 + 1 } ?? 0
-    if at == start || marks[at - 1] || (start..<at).contains(where: { bareTokens[$0] == "what".py || bareTokens[$0] == "how".py }) {
+    if at == start || marks[at - 1] || (start..<at).contains(where: { w in
+      let head = Array(bareTokens[w].prefix { $0 != "'" })
+      return head == "what".py || head == "how".py
+    }) {
       return false
     }
     let word = bareTokens[at - 1]

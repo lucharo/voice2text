@@ -1605,7 +1605,7 @@ class DisfluencyPlan:
         """Whether "like" at `at` sits in the template "L like [approximator] amount unit R" (LIKE_AMOUNT_AFTER,
         LIKE_ING_VERBS, LIKE_AFTER_UNIT), where it can be neither a verb nor "as if" and only means "about"."""
         start = next((k + 1 for k in range(at - 1, -1, -1) if self.ends[k]), 0)
-        if at == start or self.marks[at - 1] or any(self.bare[k] in ("what", "how") for k in range(start, at)):
+        if at == start or self.marks[at - 1] or any(self.bare[k].split("'")[0] in ("what", "how") for k in range(start, at)):
             return False
         word = self.bare[at - 1]
         if word in LIKE_ING_VERBS:
