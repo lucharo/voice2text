@@ -386,6 +386,15 @@ class LlamaServerCleanup:
     def _messages(self, chunk: str, mode: str) -> list[dict]:
         raise NotImplementedError  # set per variant by _cleaner
 
+    def check_model(self, file: str) -> None:
+        """Exit unless every server in the URL list serves the GGUF named `file`: a server left
+        running from another model would be scored under this one's name."""
+        for url in (u.strip().rstrip("/") for u in self.url.split(",") if u.strip()):
+            body = _answers(f"{url}/props")
+            served = Path(json.loads(body).get("model_path", "")).name if body else None
+            if served != file:
+                sys.exit(f"{url} serves {served or 'nothing'}, not {file}")
+
     def _generate(self, chunk: str, mode: str) -> tuple[str, float | None, bool]:
         source = len(self._post("/tokenize", {"content": chunk, "add_special": False})["tokens"])
         max_tokens = int(source * 1.5) + 64
@@ -413,7 +422,10 @@ def _cleaner(model: str, variant: Variant):
     from v2t import backends
 
     if model.startswith("gguf-"):
+        if model not in GGUF:
+            sys.exit(f"unknown GGUF model {model!r}; choose: {', '.join(GGUF)}")
         cleaner = LlamaServerCleanup(os.environ.get("V2T_LLAMA_URL", "http://127.0.0.1:8080"), variant.sampling)
+        cleaner.check_model(GGUF[model].rsplit("/", 1)[-1])
     else:
         if variant.sampling and GREEDY | variant.sampling != GREEDY:
             sys.exit("MLX cleanup decodes greedily only; run a sampling variant on a gguf- model")
@@ -558,6 +570,9 @@ def cmd_run(a) -> None:
     stamp, print_ = path.with_suffix(".harness"), variant_fingerprint(variant)
     if path.exists() and stamp.exists() and stamp.read_text().strip() != print_:
         sys.exit(f"{path} was written with another harness; move it aside to run this one")
+    if path.exists() and path.stat().st_size and not stamp.exists():
+        sys.exit(f"{path} has no harness stamp, so it may hold another harness's drafts: move it aside, "
+                 f"or if you know it is this harness, write {print_} to {stamp}")
     stamp.write_text(print_ + "\n")
     done = {json.loads(line)["id"] for line in path.read_text().splitlines()} if path.exists() else set()
     todo = [i for i in items if i["id"] not in done]
@@ -576,8 +591,8 @@ def cmd_run(a) -> None:
             if n % 25 == 0:
                 print(f"{n}/{len(todo)}", flush=True)
     print(f"wrote {path}")
-    if not Path("/usr/bin/footprint").exists():  # macOS only; a gguf- model's memory is the server's
-        return
+    if isinstance(cleaner, LlamaServerCleanup) or not Path("/usr/bin/footprint").exists():
+        return  # macOS only, and a gguf- model's memory is llama-server's, not this process's
     out = subprocess.run(["/usr/bin/footprint", "-p", str(os.getpid())], capture_output=True, text=True).stdout
     m = re.search(r"Footprint: ([\d.]+) (KB|MB|GB)", out)
     if m:  # what Activity Monitor calls Memory, the model's GPU buffers included

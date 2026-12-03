@@ -34,8 +34,8 @@ class FakeLlamaServer:
     """/tokenize splits on spaces; /v1/chat/completions answers `reply` (a string, or a function of
     the last user message) with `finish`, after `delay(text)` seconds."""
 
-    def __init__(self, reply="Hello there.", finish="stop", delay=None, tracker=None):
-        self.requests, self.reply, self.finish = [], reply, finish
+    def __init__(self, reply="Hello there.", finish="stop", delay=None, tracker=None, model_path="/m/x.gguf"):
+        self.requests, self.reply, self.finish, self.model_path = [], reply, finish, model_path
         self.delay, self.tracker = delay or (lambda text: 0), tracker or Tracker()
         fake = self
 
@@ -65,9 +65,11 @@ class FakeLlamaServer:
                 self.wfile.write(data)
 
             def do_GET(self):
-                self.send_response(200 if self.path == "/health" else 404)
-                self.send_header("Content-Length", "0")
+                data = json.dumps({"model_path": fake.model_path}).encode() if self.path == "/props" else b""
+                self.send_response(200 if self.path in ("/health", "/props") else 404)
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
+                self.wfile.write(data)
 
             def log_message(self, *args):
                 pass
@@ -143,6 +145,14 @@ class LlamaServerExecutor(unittest.TestCase):
         self.assertNotEqual(drafts, [f"item {n} words" for n in range(12)], "replies finished out of order")
         self.assertGreaterEqual(tracker.peak, 3, "requests ran at once on both servers")
         self.assertTrue(all(f.chats() for f in fakes), "both servers took requests")
+
+    def test_every_server_must_serve_the_requested_model(self):
+        right, wrong = FakeLlamaServer(model_path="/g/b.gguf"), FakeLlamaServer(model_path="/g/a.gguf")
+        for fake in (right, wrong):
+            self.addCleanup(fake.close)
+        hc.LlamaServerCleanup(right.url).check_model("b.gguf")
+        with self.assertRaisesRegex(SystemExit, "serves a.gguf, not b.gguf"):
+            hc.LlamaServerCleanup(f"{right.url},{wrong.url}").check_model("b.gguf")
 
     def test_mlx_refuses_a_sampling_variant(self):
         with self.assertRaises(SystemExit):
@@ -239,6 +249,14 @@ class RunFiles(unittest.TestCase):
         (self.root / "opt" / "c" / "harness.json").write_text(json.dumps({"harness": {"system": "s", "examples": []}}))
         args = SimpleNamespace(variant="opt:c", model="gguf-x", set="dev", limit=None, sampling=None)
         with self.assertRaisesRegex(SystemExit, "another harness"):
+            hc.cmd_run(args)
+
+    def test_a_run_from_before_harness_stamps_is_not_resumed(self):
+        self.write_run("opt-c@gguf-x", [{"id": "z", "clean": "old"}])
+        (self.root / "opt" / "c").mkdir(parents=True)
+        (self.root / "opt" / "c" / "harness.json").write_text(json.dumps({"harness": {"system": "s", "examples": []}}))
+        args = SimpleNamespace(variant="opt:c", model="gguf-x", set="dev", limit=None, sampling=None)
+        with self.assertRaisesRegex(SystemExit, "no harness stamp"):
             hc.cmd_run(args)
 
     def test_model_chunks_keeps_each_chunks_token_limit(self):

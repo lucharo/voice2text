@@ -286,6 +286,13 @@ def _json_object(text: str) -> dict | None:
     return None
 
 
+def _save(path: Path, value) -> None:
+    """Write a checkpoint whole or not at all: to a file beside it, then renamed over it."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(value, indent=1))
+    os.replace(tmp, path)
+
+
 def _harness_text(h: dict) -> str:
     shots = "\n".join(f"  user: {r}\n  assistant: {c}" for r, c in h["examples"])
     return f"SAMPLING: {json.dumps(hc.GREEDY | (h.get('sampling') or {}))}\n\nSYSTEM:\n{h['system']}\n\nEXAMPLES:\n{shots}"
@@ -362,7 +369,7 @@ def main() -> None:
     # scored again at every start: a resumed campaign compares candidates with the incumbent under
     # today's guard, model and data, not under whatever held when it was saved
     state["dev"] = {k: v for k, v in score(dev, ex.run(cur, dev)).items() if k != "per"}
-    h_path.write_text(json.dumps(state, indent=1))
+    _save(h_path, state)
     print(f"start: probe ZER {cur_probe['zer']:.1%}, dev ZER {state['dev']['zer']:.1%}", flush=True)
 
     for _ in range(a.steps):
@@ -404,7 +411,7 @@ def main() -> None:
         if not cands:
             print("  no candidate within limits; step skipped")
             state["step"] = step
-            h_path.write_text(json.dumps(state, indent=1))
+            _save(h_path, state)
             continue
         by_id = {it["id"]: it for it in probe}
         evidence = []
@@ -450,7 +457,7 @@ def main() -> None:
             (sdir / "composed.json").write_text(json.dumps(composed, indent=1))
         print(f"step {step}: {'kept ' + kept if kept else 'kept the current harness'}; dev {state['dev']['zer']:.1%}", flush=True)
         state["step"] = step  # checkpointed before reflecting: a failed reflection loses only its lessons
-        h_path.write_text(json.dumps(state, indent=1))
+        _save(h_path, state)
 
         reflect_prompt = (
             f"{task}\n\nStep {step} of an automatic search. Candidates and their probe evidence:\n\n"
@@ -462,9 +469,7 @@ def main() -> None:
         )
         refl = editor.call(f"reflect-{step}", reflect_prompt, SCHEMA_REFLECT) or {"lessons": [], "drop": []}
         library = [les for i, les in enumerate(library) if i not in set(refl.get("drop") or [])] + list(refl.get("lessons") or [])
-        lib_path.write_text(json.dumps(library, indent=1))
-        state["step"] = step
-        h_path.write_text(json.dumps(state, indent=1))
+        _save(lib_path, library)
     calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
     print(f"editor calls so far: {len(calls)}, ${hc.cost(calls):.2f}")
 
