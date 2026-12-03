@@ -1162,6 +1162,9 @@ LIKE_AMOUNT_AFTER = frozenset(
 LIKE_ING_AFTER = frozenset(
     "am is are was were be been i'm he's she's it's we're you're they're".split()
 )
+# ... except the verbs that take a comparison ("I'm feeling like a million bucks"), as FILLER_KEPT_AFTER's
+# "feel", "look" and "sound" do
+LIKE_ING_KEPT = frozenset("feeling looking sounding seeming acting behaving".split())
 _LIKE_NUMBER = re.compile(r"[-$\u00a3\u20ac~]?[0-9][0-9,.:]*[%kKmM]?")
 
 
@@ -1604,7 +1607,8 @@ class DisfluencyPlan:
             return False
         word = self.bare[at - 1]
         if len(word) > 4 and word.endswith("ing"):  # a verb in -ing: after a form of "be", or opening the sentence
-            return at - 1 == 0 or self.ends[at - 2] or self.bare[at - 2] in LIKE_ING_AFTER
+            return word not in LIKE_ING_KEPT and (
+                at - 1 == 0 or self.ends[at - 2] or self.bare[at - 2] in LIKE_ING_AFTER)
         return word in LIKE_AMOUNT_AFTER
 
     def _amount_ahead(self, k: int, approximator: bool = True) -> bool:

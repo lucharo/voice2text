@@ -10923,6 +10923,18 @@
    }
   },
   {
+   "raw": "I'm feeling like a million bucks",
+   "clean": "I'm feeling a million bucks.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I'm feeling like a million bucks.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it's been like almost 10 years",
    "clean": "It's been almost 10 years.",
    "vocabulary": [],
