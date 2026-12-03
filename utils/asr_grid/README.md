@@ -254,7 +254,9 @@ CPU against 1.71 s for 2B. The merged model converts with `mlx_lm.convert -q --q
 per weight). On a Mac (3 Dec 2026) the MLX build gave the same Voice Arena ZER (raw 47.7% there:
 +6.0, +2.0 to +10.6); 84% of its synth v1 dev outputs were identical to the GGUF build's, and on 60
 of the maintainer's own dictations its cleanup took 0.209 s median and 0.575 s p90, against 0.267 s
-and 1.002 s for the shipped 2B and 0.125 s and 0.394 s for the shipped 0.8B.
+and 1.002 s for the shipped 2B and 0.125 s and 0.394 s for the shipped 0.8B. A six-step prompt
+search on the distilled model (`opt:cpu-student`, $5.41) raised its dev score from 59.3% to 60.9%
+but not its Voice Arena ZER (53.6% either way), so it keeps the shipped prompt.
 
 ## Reading the numbers
 
