@@ -5306,6 +5306,10 @@ class V2TSmokeTests(unittest.TestCase):
             ("I'm feeling like a million bucks", "I'm feeling a million bucks.", "I'm feeling like a million bucks."),
             ("What was dating like a hundred years ago?", "What was dating a hundred years ago?",
              "What was dating like a hundred years ago?"),
+            ("He's talking like a million dollars is nothing", "He's talking a million dollars is nothing.",
+             "He's talking like a million dollars is nothing."),
+            ("since it's been like almost 10 years since graduation", "Since it's been almost 10 years since graduation.",
+             "Since it's been almost 10 years since graduation."),
             ("They are fighting like two children", "They are fighting two children.", "They are fighting like two children."),
             ("They have been like two peas in a pod", "They have been two peas in a pod.",
              "They have been like two peas in a pod."),
@@ -5328,6 +5332,29 @@ class V2TSmokeTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 text, _counts = backends.keep_spoken_words(raw, clean, disfluencies=True)
                 self.assertEqual(text, expected)
+
+    def test_like_before_an_amount_fires_only_in_its_closed_template(self):
+        # (#263) every (word before "like", word after the unit) pair the rule allows, and one step outside
+        # each list: the rule never fires outside the closed lists, so a meaningful "like" can only be lost
+        # in a pair listed here
+        def drops(before: str, after: str) -> bool:
+            words = f"we {before} like two hours {after}".split() if after else f"we {before} like two hours".split()
+            return backends.DisfluencyPlan(words)._amount_like(2)
+
+        for before in backends.LIKE_AMOUNT_AFTER:
+            for after in [*backends.LIKE_AFTER_UNIT, ""]:
+                with self.subTest(before=before, after=after):
+                    self.assertTrue(drops(before, after))
+            for after in "is was and of now later that the".split():
+                with self.subTest(before=before, after=after):
+                    self.assertFalse(drops(before, after))
+        for before in "like kids it them would also behaved talking feeling acting by in are is".split():
+            with self.subTest(before=before):
+                self.assertFalse(drops(before, ""))
+        for verb in backends.LIKE_ING_VERBS:
+            plan = backends.DisfluencyPlan(f"I'm {verb} like two hours".split())
+            self.assertTrue(plan._amount_like(2), verb)
+            self.assertFalse(backends.DisfluencyPlan(f"your {verb} like two hours".split())._amount_like(2), verb)
 
     def test_keep_spoken_words_keeps_a_dictionary_word_only_for_a_similar_spoken_word(self):
         vocabulary = ["Claude", "Claude Code", "Codex", "GPT-4", "5.1"]

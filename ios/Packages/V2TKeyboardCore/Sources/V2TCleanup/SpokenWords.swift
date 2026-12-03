@@ -192,13 +192,16 @@ let likeMeasures = words(
     + "inch pounds lbs kg kilos kilograms grams percent dollars dollar bucks quid euros grand k times")
 private let likeRun = words("and a an half point")
 /// ... only where "like" cannot be the verb (backends.LIKE_AMOUNT_AFTER).
+/// "like" before an amount goes only in one closed template (backends.LIKE_AMOUNT_AFTER, LIKE_ING_VERBS,
+/// LIKE_ING_AFTER, LIKE_AFTER_UNIT).
 let likeAmountAfter = words(
   "been being have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends "
     + "got get gets wait waits lasts last weighs weigh at for")
-/// The forms of "be" that show a word in -ing before "like" is a verb (backends.LIKE_ING_AFTER).
+let likeIngVerbs = words(
+  "running driving walking biking cycling riding hiking swimming commuting flying travelling traveling doing "
+    + "making earning paying spending saving waiting losing gaining lifting averaging charging")
 let likeIngAfter = words("am is are was were be been i'm he's she's it's we're you're they're")
-/// ... except the verbs that take a comparison (backends.LIKE_ING_KEPT).
-let likeIngKept = words("feeling looking sounding seeming acting behaving")
+let likeAfterUnit = words("a an per each ago late early away old long or ish tops max total straight since")
 
 /// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
 /// (backends._LIKE_NUMBER: an optional sign, a digit, digits with ",", "." or ":", an optional "%", "k" or "m").
@@ -720,40 +723,44 @@ struct DisfluencyPlan {
     if openingVerbs.contains(p) && (at == 0 || ends[at - 1]) && !marks[end] { return false }
     if p == ["like".py]
       && !(before || marks[end] || (end + 1 < bareTokens.count && likeFillerBefore.contains(bareTokens[end + 1]))
-        || (end + 1 < bareTokens.count && fillerAt(end + 1) != nil) || (amountAhead(end + 1) && notAVerb(at)))
+        || (end + 1 < bareTokens.count && fillerAt(end + 1) != nil) || amountLike(at))
     {
       return false
     }
     return true
   }
 
-  /// Whether "like" at `at` cannot be the verb, as the word before it shows (backends.DisfluencyPlan._not_a_verb).
-  private func notAVerb(_ at: Int) -> Bool {
-    if at == 0 || ends[at - 1] { return false }
+  /// Whether "like" at `at` sits in the closed template where it only means "about" (backends.DisfluencyPlan._amount_like).
+  private func amountLike(_ at: Int) -> Bool {
     let start = ((0..<at).last { ends[$0] }).map { $0 + 1 } ?? 0
-    if bareTokens[start] == "what".py || bareTokens[start] == "how".py { return false }  // "What was dating like ..."
-    let word = bareTokens[at - 1]
-    if word.count > 4 && word.suffix(3) == ArraySlice("ing".py) {  // a verb in -ing: after "be", or opening the sentence
-      return !likeIngKept.contains(word) && (at - 1 == 0 || ends[at - 2] || likeIngAfter.contains(bareTokens[at - 2]))
+    if at == start || marks[at - 1] || (start..<at).contains(where: { bareTokens[$0] == "what".py || bareTokens[$0] == "how".py }) {
+      return false
     }
-    return likeAmountAfter.contains(word)
+    let word = bareTokens[at - 1]
+    if likeIngVerbs.contains(word) {
+      if !(at - 1 == start || likeIngAfter.contains(bareTokens[at - 2])) { return false }
+    } else if !likeAmountAfter.contains(word) {
+      return false
+    }
+    guard let unit = measuredAmount(at + 1) else { return false }
+    return marks[unit] || unit + 1 == bareTokens.count || likeAfterUnit.contains(bareTokens[unit + 1])
   }
 
-  /// Whether an amount starts at word k (backends.DisfluencyPlan._amount_ahead).
-  private func amountAhead(_ k: Int, approximator: Bool = true) -> Bool {
-    if k >= bareTokens.count || (k > 0 && marks[k - 1]) { return false }
+  /// Where the unit of a measured amount starting at word k is, or nil (backends.DisfluencyPlan._measured_amount).
+  private func measuredAmount(_ k: Int, approximator: Bool = true) -> Int? {
+    if k >= bareTokens.count || (k > 0 && marks[k - 1]) { return nil }
     func amountWord(_ w: PyStr) -> Bool {
       (onesValue[w] != nil && w != "oh".py) || tensValue[w] != nil || scalesValue[w] != nil || w == "hundred".py
         || w == "dozen".py
     }
     let word = bareTokens[k]
     let number = likeNumber(tokens[k])
-    if number && tokens[k].contains(where: { "$\u{00a3}\u{20ac}%".unicodeScalars.contains($0) }) { return true }
+    if number && tokens[k].contains(where: { "$\u{00a3}\u{20ac}%".unicodeScalars.contains($0) }) { return k }
     let starts = number || amountWord(word)
       || ((word == "a".py || word == "an".py) && !marks[k] && k + 1 < bareTokens.count
         && (scalesValue[bareTokens[k + 1]] != nil || bareTokens[k + 1] == "hundred".py || bareTokens[k + 1] == "dozen".py))
     if !starts {
-      return approximator && likeApproximators.contains(word) && !marks[k] && amountAhead(k + 1, approximator: false)
+      return approximator && likeApproximators.contains(word) && !marks[k] ? measuredAmount(k + 1, approximator: false) : nil
     }
     var end = k  // the amount's last word, then the word after it must be a measure
     while end + 1 < bareTokens.count && !marks[end]
@@ -761,7 +768,8 @@ struct DisfluencyPlan {
     {
       end += 1
     }
-    return !marks[end] && end + 1 < bareTokens.count && likeMeasures.contains(bareTokens[end + 1])
+    if marks[end] || end + 1 >= bareTokens.count || !likeMeasures.contains(bareTokens[end + 1]) { return nil }
+    return end + 1
   }
 
   /// Runs of filler phrases, each one a filler where it stands.

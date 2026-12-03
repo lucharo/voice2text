@@ -476,6 +476,12 @@ DISFLUENT = [
     ("it took like two and a half hours", "It took two and a half hours."),
     ("I'm feeling like a million bucks", "I'm feeling a million bucks."),
     ("What was dating like a hundred years ago?", "What was dating a hundred years ago?"),
+    # the closed template (#263): what follows the unit cannot start a clause, the -ing verb is a listed one
+    ("He's talking like a million dollars is nothing", "He's talking a million dollars is nothing."),
+    ("since it's been like almost 10 years since graduation", "Since it's been almost 10 years since graduation."),
+    ("I'm running like 15 miles a week", "I'm running 15 miles a week."),
+    ("it's been like ten years and counting", "It's been ten years and counting."),
+    ("tell me what it's been like ten years on", "Tell me what it's been ten years on."),
     ("it's been like almost 10 years", "It's been almost 10 years."),
     ("it's due at like 42,000 miles", "It's due at 42,000 miles."),
     ("it was like a dream", "It was a dream."),

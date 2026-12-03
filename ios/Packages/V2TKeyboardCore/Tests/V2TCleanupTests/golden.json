@@ -10947,6 +10947,66 @@
    }
   },
   {
+   "raw": "He's talking like a million dollars is nothing",
+   "clean": "He's talking a million dollars is nothing.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "He's talking like a million dollars is nothing.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "since it's been like almost 10 years since graduation",
+   "clean": "Since it's been almost 10 years since graduation.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Since it's been almost 10 years since graduation.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I'm running like 15 miles a week",
+   "clean": "I'm running 15 miles a week.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I'm running 15 miles a week.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it's been like ten years and counting",
+   "clean": "It's been ten years and counting.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It's been like ten years and counting.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "tell me what it's been like ten years on",
+   "clean": "Tell me what it's been ten years on.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Tell me what it's been like ten years on.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it's been like almost 10 years",
    "clean": "It's been almost 10 years.",
    "vocabulary": [],
