@@ -361,7 +361,7 @@ def main() -> None:
         state = {"step": 0, "harness": h0, "dev": None}
     params = {"0.8b": "0.8B parameters", "2b": "2B parameters", "4b": "4B parameters", "3b": "3B parameters"}
     params = next((v for k, v in params.items() if a.model.endswith("-" + k) or a.model == k), "1 to 4B parameters")
-    name = hc.MODELS.get(a.model) or hc.GGUF.get(a.model, a.model).rsplit("/", 1)[-1].removesuffix(".gguf")
+    name = hc.MODELS.get(a.model) or (hc.gguf_source(a.model) or a.model).rsplit("/", 1)[-1].removesuffix(".gguf")
     greedy_only = not a.model.startswith("gguf-")  # MLX decodes greedily only
     task = TASK.format(model=name, params=params, decoding=DECODING_GREEDY if greedy_only else DECODING_FREE,
                        max_examples=a.max_examples, max_words=a.max_words)

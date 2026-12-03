@@ -300,9 +300,12 @@ class RunFiles(unittest.TestCase):
 
     def test_synth_v2_splits_by_generator_and_batch(self):
         items = [{"id": f"{g}{b}", "generator": g, "batch": b} for g in "ab" for b in range(5)]
+        items += [{"id": f"{g}t{b}", "generator": g, "batch": b, "split": "train"} for g in "ab" for b in (1, 2)]
         (self.root / "synth2.jsonl").write_text("".join(json.dumps(i) + "\n" for i in items))
-        self.assertEqual({name: [i["id"] for i in hc.load_set(name)] for name in ("v2-train", "v2-dev", "v2-dev-b")},
-                         {"v2-train": ["a0", "a4"], "v2-dev": ["a1", "a2", "a3"], "v2-dev-b": ["b0", "b1", "b2", "b3", "b4"]})
+        names = ("v2-train", "v2-dev", "v2-dev-b", "v2-train-extra")
+        self.assertEqual({name: [i["id"] for i in hc.load_set(name)] for name in names},
+                         {"v2-train": ["a0", "a4"], "v2-dev": ["a1", "a2", "a3"], "v2-dev-b": ["b0", "b1", "b2", "b3", "b4"],
+                          "v2-train-extra": ["at1", "at2", "bt1", "bt2"]})
 
     def test_model_chunks_keeps_each_chunks_token_limit(self):
         rec = {"model_parts": ["A.", "looping"], "limited_parts": [False, True], "stats": {"limited": 1}}

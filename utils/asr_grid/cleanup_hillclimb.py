@@ -85,6 +85,14 @@ GGUF = {
     "gguf-lfm2.5-2.6b": "LiquidAI/LFM2.5-2.6B-GGUF/LFM2.5-2.6B-Q4_K_M.gguf",
 }
 GREEDY = {"temperature": 0.0, "top_p": 1.0, "repeat_penalty": 1.0}
+
+
+def gguf_source(model: str) -> str | None:
+    """`<repo>/<file>` for a gguf- model, or `local/<name>.gguf` for gguf-local-<name>: a GGUF of our
+    own (cleanup_distil.py's students) placed in V2T_GGUF_DIR by hand."""
+    if model.startswith("gguf-local-"):
+        return f"local/{model.removeprefix('gguf-local-')}.gguf"
+    return GGUF.get(model)
 SYNTH_MODEL = "claude-opus-5-5"
 PRICE = {"input": 4.0, "output": 20.0}  # USD per million tokens, Vertex AI global endpoint
 
@@ -247,7 +255,9 @@ def cmd_synth(a) -> None:
     v2 = a.version == 2
     out, log = (ROOT / "synth2.jsonl", ROOT / "synth2_calls.jsonl") if v2 else (ROOT / "synth.jsonl", ROOT / "synth_calls.jsonl")
     gen = a.generator if v2 else ""
-    done = ({json.loads(line)["batch"] for line in log.read_text().splitlines() if json.loads(line).get("generator", "") == gen}
+    split = a.split if v2 else ""
+    done = ({json.loads(line)["batch"] for line in log.read_text().splitlines()
+             if json.loads(line).get("generator", "") == gen and json.loads(line).get("split", "") == split}
             if log.exists() else set())
     kinds = KINDS_V2 if v2 else KINDS
     focuses = [k for k in kinds if k not in ("clean", "keep", "misheard")]
@@ -255,7 +265,7 @@ def cmd_synth(a) -> None:
     for b in range(a.start, a.start + a.batches):
         if b in done:
             continue
-        rng = random.Random(f"{gen}{b}" if v2 else b)
+        rng = random.Random(f"{gen}{split}{b}" if v2 else b)
         common = dict(n=a.per_batch, domains=", ".join(DOMAINS),
                       kinds="\n".join(f"  - {k}: {v}" for k, v in kinds.items()),
                       focus=" and ".join(rng.sample(focuses, 2)), domain=", ".join(rng.sample(DOMAINS, 3)),
@@ -278,6 +288,7 @@ def cmd_synth(a) -> None:
         rec = {
             "batch": b,
             **({"generator": gen} if v2 else {}),
+            **({"split": split} if split else {}),
             "model": r.model,
             "effort": a.effort,
             "stop_reason": r.stop_reason,
@@ -288,7 +299,8 @@ def cmd_synth(a) -> None:
         }
         with open(out, "a") as f:
             for i, it in enumerate(items):
-                head = {"id": f"{gen}{b:03d}_{i:02d}", "batch": b, "generator": gen} if v2 else {"id": f"s{b:03d}_{i:02d}", "batch": b}
+                head = ({"id": f"{gen}{'t' if split else ''}{b:03d}_{i:02d}", "batch": b, "generator": gen}
+                        | ({"split": split} if split else {})) if v2 else {"id": f"s{b:03d}_{i:02d}", "batch": b}
                 f.write(json.dumps(head | it) + "\n")
         with open(log, "a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -298,7 +310,7 @@ def cmd_synth(a) -> None:
     print(f"this run: {len(calls)} calls ${cost(calls):.2f}; all synth calls: {len(every)} ${cost(every):.2f}")
 
 
-SETS = ["train", "dev", "va", "v2-train", "v2-dev", "v2-dev-b"]
+SETS = ["train", "dev", "va", "v2-train", "v2-dev", "v2-dev-b", "v2-train-extra"]
 
 
 def load_set(name: str) -> list[dict]:
@@ -306,6 +318,10 @@ def load_set(name: str) -> list[dict]:
     by batch; `va` is Voice Arena's raw drafts, the held-out test."""
     if name.startswith("v2-"):  # synth v2: v2-train and v2-dev from generator a, v2-dev-b from generator b
         items = [json.loads(line) for line in (ROOT / "synth2.jsonl").read_text().splitlines()]
+        extra = [i for i in items if i.get("split") == "train"]  # synth --split train: training only
+        items = [i for i in items if i.get("split") != "train"]
+        if name == "v2-train-extra":
+            return extra
         if name == "v2-dev-b":
             return [i for i in items if i["generator"] == "b"]
         a_items = [i for i in items if i["generator"] == "a"]
@@ -516,11 +532,11 @@ def _cleaner(model: str, variant: Variant):
     from v2t import backends
 
     if model.startswith("gguf-"):
-        if model not in GGUF:
-            sys.exit(f"unknown GGUF model {model!r}; choose: {', '.join(GGUF)}")
+        if gguf_source(model) is None:
+            sys.exit(f"unknown GGUF model {model!r}; choose: {', '.join(GGUF)} or gguf-local-<name>")
         cleaner = LlamaServerCleanup(os.environ.get("V2T_LLAMA_URL", "http://127.0.0.1:8080"), variant.sampling,
                                      no_think_suffix=NO_THINK_SUFFIX.get(model, ""))
-        cleaner.check_model(GGUF[model].rsplit("/", 1)[-1])
+        cleaner.check_model(gguf_source(model).rsplit("/", 1)[-1])
     else:
         if variant.sampling and GREEDY | variant.sampling != GREEDY:
             sys.exit("MLX cleanup decodes greedily only; run a sampling variant on a gguf- model")
@@ -990,11 +1006,11 @@ def cmd_serve(a) -> None:
     import shutil
     import urllib.request
 
-    if a.model not in GGUF:
-        sys.exit(f"choose one of: {', '.join(GGUF)}")
+    if gguf_source(a.model) is None:
+        sys.exit(f"choose one of: {', '.join(GGUF)}, or gguf-local-<name> for <name>.gguf in V2T_GGUF_DIR")
     folder = Path(os.environ.get("V2T_GGUF_DIR", ROOT / "gguf")).expanduser()
     folder.mkdir(parents=True, exist_ok=True)
-    repo, file = GGUF[a.model].rsplit("/", 1)
+    repo, file = gguf_source(a.model).rsplit("/", 1)
     path = folder / file
     server = os.environ.get("LLAMA_SERVER") or shutil.which("llama-server")
     if not server:
@@ -1006,6 +1022,8 @@ def cmd_serve(a) -> None:
     busy = [p for p in ports if _port_taken(p)]
     if busy:  # another server there would be scored under this model's name
         sys.exit(f"ports already in use: {busy}")
+    if not path.exists() and repo == "local":
+        sys.exit(f"{path} is missing: a gguf-local- model is a file you place there")
     if not path.exists():
         print(f"downloading {repo}/{file}", flush=True)
         import tempfile
@@ -1076,6 +1094,7 @@ def main() -> None:
     s.add_argument("--effort", default="medium")
     s.add_argument("--version", type=int, default=1, choices=[1, 2])
     s.add_argument("--generator", default="a", choices=sorted(SYNTH2_PROMPTS), help="synth v2's prompt")
+    s.add_argument("--split", default="", choices=["", "train"], help="synth v2: train marks drafts for training only")
     s.set_defaults(fn=cmd_synth)
     r = sub.add_parser("run")
     r.add_argument("--variant", required=True)
