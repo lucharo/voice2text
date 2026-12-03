@@ -796,12 +796,15 @@ def cleanup_messages(
     return messages
 
 
-# Default since 2026-11-08 (#129): with the casual length guard no longer counting fillers and
-# repeats, an LLM judge (gpt-6.1-sol, utils/asr_grid/cleanup_judge.py) scored Qwen3.5-0.8B level
-# with Qwen3.5-2B on Earnings22 (4.38 vs 4.37 of 5) and on 208 real dictations (3.74 vs 3.75),
-# at 0.05 against 0.09 s per clip and 2.3 against 2.8 GB loaded. Qwen3.5-4B scored 4.06 on the
-# dictations, the better choice for punctuation. Non-thinking by default.
-MLX_CLEANUP_DEFAULT = "mlx-community/Qwen3.5-0.8B-4bit"
+# Default since #253: Qwen3.5-0.8B fine-tuned (LoRA) on 192 synthetic dictations whose targets the
+# casual guard leaves unchanged, for the casual prompt above, never on Voice Arena or real dictations
+# (utils/asr_grid/cleanup_distil.py). On Voice Arena's 151 public clips 53.6% of drafts need no edit,
+# against 47.7% raw (+6.0 points, 95% interval +2.0 to +10.6) and 52.3% for Qwen3.5-2B; on 60 real
+# dictations its cleanup took 0.21 s median, 0.57 s p90, against 0.27 / 1.00 s for the 2B.
+MLX_CLEANUP_DEFAULT = "lucharo/v2t-cleanup-0.8B-4bit"
+# The default from 2026-11-08 (#129) to #253: an LLM judge scored it level with Qwen3.5-2B on
+# Earnings22 and 208 real dictations, at half the time per clip.
+MLX_CLEANUP_SMALL = "mlx-community/Qwen3.5-0.8B-4bit"
 MLX_CLEANUP_BALANCED = "mlx-community/Qwen3.5-2B-4bit"  # the default up to 0.5.22
 MLX_CLEANUP_QUALITY = "mlx-community/Qwen3.5-4B-4bit"  # non-thinking by default
 # Ollama's library dropped the bare `qwen3:4b-instruct-2507` tag (pull: "file does not
@@ -2688,7 +2691,8 @@ CLEANUP = {"mlx": MLXCleanup, "ollama": OllamaCleanup}
 # The menu app's Cleanup Model picker, in menu order, smallest model first.
 CLEANUP_CHOICES = (
     ModelChoice("off", "", "Off", 0),
-    ModelChoice("mlx", "", "Qwen3.5 0.8B", 0.65),
+    ModelChoice("mlx", "", "v2t cleanup 0.8B", 0.44),
+    ModelChoice("mlx", MLX_CLEANUP_SMALL, "Qwen3.5 0.8B", 0.65),
     ModelChoice("mlx", MLX_CLEANUP_BALANCED, "Qwen3.5 2B", 1.7),
     ModelChoice("mlx", MLX_CLEANUP_QUALITY, "Qwen3.5 4B", 3.1),
     # Ollama pulls its own models: v2t never downloads this one
@@ -2716,6 +2720,7 @@ _LABELS = {
     "Qwen3-4B-Instruct-2507-4bit": "Qwen3-4B",
     "Qwen2.5-3B-Instruct-4bit": "Qwen2.5-3B",
     "Qwen3.5-0.8B-4bit": "Qwen3.5-0.8B",
+    "v2t-cleanup-0.8B-4bit": "v2t-cleanup-0.8B",
     "Qwen3.5-2B-4bit": "Qwen3.5-2B",
     "Qwen3.5-4B-4bit": "Qwen3.5-4B",
     "qwen3:4b-instruct-2507": "qwen3:4b",  # the tag Ollama's library no longer serves
