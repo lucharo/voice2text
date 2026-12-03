@@ -10983,6 +10983,30 @@
    }
   },
   {
+   "raw": "He's spending like a million dollars total is nothing",
+   "clean": "He's spending a million dollars total is nothing.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "He's spending like a million dollars total is nothing.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Running like ten minutes late to stand up.",
+   "clean": "Running ten minutes late to stand up.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Running ten minutes late to stand up.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "since it's been like almost 10 years since graduation",
    "clean": "Since it's been almost 10 years since graduation.",
    "vocabulary": [],

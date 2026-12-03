@@ -204,6 +204,7 @@ let likeIngAfter = words("am is are was were be been i'm he's she's it's we're y
 let questionWords = words("what whats whatve how hows howve")
 let likeAfterUnit = words("ago late early away old long ish tops max total straight since")
 let likeRate = words("a an per each")
+let likeAfterModifier = words("to for from at on in by with")
 
 /// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
 /// (backends._LIKE_NUMBER: an optional sign, a digit, digits with ",", "." or ":", an optional "%", "k" or "m").
@@ -751,14 +752,15 @@ struct DisfluencyPlan {
   }
 
   /// Whether nothing that could start a clause follows the unit (backends.DisfluencyPlan._unit_ends).
-  private func unitEnds(_ unit: Int) -> Bool {
+  private func unitEnds(_ unit: Int, modifier: Bool = false) -> Bool {
     if marks[unit] || unit + 1 == bareTokens.count { return true }
     let after = bareTokens[unit + 1]
     if likeRate.contains(after) {
       return unit + 2 < bareTokens.count && !marks[unit + 1] && likeMeasures.contains(bareTokens[unit + 2])
         && unitEnds(unit + 2)
     }
-    return likeAfterUnit.contains(after)
+    if after == "since".py || (modifier && likeAfterModifier.contains(after)) { return true }
+    return likeAfterUnit.contains(after) && unitEnds(unit + 1, modifier: true)
   }
 
   /// Where the unit of a measured amount starting at word k is, or nil (backends.DisfluencyPlan._measured_amount).
