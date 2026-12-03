@@ -475,6 +475,7 @@ DISFLUENT = [
     ("it took like one point five hours", "It took one point five hours."),
     ("it took like two and a half hours", "It took two and a half hours."),
     ("I'm feeling like a million bucks", "I'm feeling a million bucks."),
+    ("What was dating like a hundred years ago?", "What was dating a hundred years ago?"),
     ("it's been like almost 10 years", "It's been almost 10 years."),
     ("it's due at like 42,000 miles", "It's due at 42,000 miles."),
     ("it was like a dream", "It was a dream."),

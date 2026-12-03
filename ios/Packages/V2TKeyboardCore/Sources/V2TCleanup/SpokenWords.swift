@@ -730,6 +730,8 @@ struct DisfluencyPlan {
   /// Whether "like" at `at` cannot be the verb, as the word before it shows (backends.DisfluencyPlan._not_a_verb).
   private func notAVerb(_ at: Int) -> Bool {
     if at == 0 || ends[at - 1] { return false }
+    let start = ((0..<at).last { ends[$0] }).map { $0 + 1 } ?? 0
+    if bareTokens[start] == "what".py || bareTokens[start] == "how".py { return false }  // "What was dating like ..."
     let word = bareTokens[at - 1]
     if word.count > 4 && word.suffix(3) == ArraySlice("ing".py) {  // a verb in -ing: after "be", or opening the sentence
       return !likeIngKept.contains(word) && (at - 1 == 0 || ends[at - 2] || likeIngAfter.contains(bareTokens[at - 2]))

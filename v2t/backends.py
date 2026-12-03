@@ -1605,6 +1605,9 @@ class DisfluencyPlan:
         """Whether "like" at `at` cannot be the verb, as the word before it shows (LIKE_AMOUNT_AFTER)."""
         if at == 0 or self.ends[at - 1]:
             return False
+        start = next((k + 1 for k in range(at - 1, -1, -1) if self.ends[k]), 0)
+        if self.bare[start] in ("what", "how"):  # "What was dating like a hundred years ago?"
+            return False
         word = self.bare[at - 1]
         if len(word) > 4 and word.endswith("ing"):  # a verb in -ing: after a form of "be", or opening the sentence
             return word not in LIKE_ING_KEPT and (

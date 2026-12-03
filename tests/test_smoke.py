@@ -5304,6 +5304,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("it took like one point five hours", "It took one point five hours.", "It took one point five hours."),
             ("it took like two and a half hours", "It took two and a half hours.", "It took two and a half hours."),
             ("I'm feeling like a million bucks", "I'm feeling a million bucks.", "I'm feeling like a million bucks."),
+            ("What was dating like a hundred years ago?", "What was dating a hundred years ago?",
+             "What was dating like a hundred years ago?"),
             ("They are fighting like two children", "They are fighting two children.", "They are fighting like two children."),
             ("They have been like two peas in a pod", "They have been two peas in a pod.",
              "They have been like two peas in a pod."),

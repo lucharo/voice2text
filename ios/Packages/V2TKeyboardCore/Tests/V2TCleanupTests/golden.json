@@ -10935,6 +10935,18 @@
    }
   },
   {
+   "raw": "What was dating like a hundred years ago?",
+   "clean": "What was dating a hundred years ago?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "What was dating like a hundred years ago?",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it's been like almost 10 years",
    "clean": "It's been almost 10 years.",
    "vocabulary": [],
