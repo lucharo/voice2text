@@ -839,9 +839,16 @@ def cmd_serve(a) -> None:
     path = folder / file
     if not path.exists():
         print(f"downloading {repo}/{file}", flush=True)
-        part = path.with_suffix(".part")
-        urllib.request.urlretrieve(f"https://huggingface.co/{repo}/resolve/main/{file}", part)
-        part.rename(path)
+        import tempfile
+
+        # a file of its own, renamed into place whole: two serves of one model may download at once
+        fd, part = tempfile.mkstemp(dir=folder, prefix=file + ".", suffix=".part")
+        os.close(fd)
+        try:
+            urllib.request.urlretrieve(f"https://huggingface.co/{repo}/resolve/main/{file}", part)
+            os.replace(part, path)
+        finally:
+            Path(part).unlink(missing_ok=True)
     server = os.environ.get("LLAMA_SERVER") or shutil.which("llama-server")
     if not server:
         sys.exit("no llama-server: build llama.cpp and set LLAMA_SERVER to its path")

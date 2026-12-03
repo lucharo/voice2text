@@ -433,7 +433,9 @@ def main() -> None:
         answer = editor.call(f"compose-{step}", compose_prompt, SCHEMA_PROPOSE)
         composed = _clean_harness(answer["candidates"][0], greedy_only) if answer and answer.get("candidates") and answer["candidates"][0].get("system") else None
         best = max(cands, key=lambda c: c["probe_zer"])
-        finalists = ([("composed", composed)] if composed else []) + [("best candidate", best["harness"])]
+        finalists = [("best candidate", best["harness"])]
+        if composed and _key(composed) != _key(best["harness"]):  # the same harness is scored once
+            finalists.insert(0, ("composed", composed))
         results = []
         for name, h in finalists:
             if len(h["examples"]) > a.max_examples or _words(h) > a.max_words * 1.2:
@@ -449,7 +451,7 @@ def main() -> None:
                 cur, state["harness"] = h, h
                 state["dev"] = {k: v for k, v in d.items() if k != "per"}
                 # the best candidate was probed already; only a composed harness needs a probe run
-                cur_probe_out = best["out"] if name == "best candidate" else ex.run(cur, probe)
+                cur_probe_out = best["out"] if _key(h) == _key(best["harness"]) else ex.run(cur, probe)
                 cur_probe = score(probe, cur_probe_out)
         decision = {"step": step, "kept": kept, "dev": state["dev"]["zer"],
                     "finalists": [{"name": n, "dev": z, "dev_model": d["zer_model"], "median_s": d["median_s"]}

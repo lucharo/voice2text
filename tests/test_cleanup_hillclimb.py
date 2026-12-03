@@ -3,6 +3,7 @@ server on localhost that records each request and answers as llama-server does."
 
 import contextlib
 import csv
+import io
 import json
 import os
 import shutil
@@ -301,6 +302,93 @@ class Serve(unittest.TestCase):
         args = SimpleNamespace(model="gguf-2b", port=port, servers=1, parallel=1, threads=1, slot_ctx=64, start_timeout=5)
         with unittest.mock.patch.dict(os.environ, env), self.assertRaisesRegex(SystemExit, "already in use"):
             hc.cmd_serve(args)
+
+
+class OptimiserLoop(unittest.TestCase):
+    """cleanup_optimize.main with a fake small model and a fake editor: which harness a step keeps,
+    and what the campaign's checkpoint holds afterwards."""
+
+    START = "start"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        item = lambda i: {"id": i, "batch": 0, "kinds": ["filler"], "draft": "it works", "intended": "It works."}  # noqa: E731
+        sets = {"train": [item(f"p{n}") for n in range(10)], "dev": [item(f"d{n}") for n in range(20)]}
+        # (probe, dev) share of drafts each harness gets right, by its system message
+        self.quality = {self.START: (0.5, 0.5)}
+        quality = self.quality
+
+        class FakeExecutor:
+            def __init__(self, model):
+                pass
+
+            def run(self, h, items):
+                frac = quality[h["system"]][0 if items[0]["id"].startswith("p") else 1]
+                good = round(frac * len(items))
+                return {it["id"]: {"clean": it["intended"] if n < good else "Wrong.", "model": "Wrong.", "seconds": 0.1}
+                        for n, it in enumerate(items)}
+
+        self.replies = {}
+        replies = self.replies
+
+        class FakeEditor:
+            def __init__(self, root, effort):
+                (root / "calls.jsonl").touch()
+
+            def call(self, stage, prompt, schema):
+                return replies.get(stage.split("-")[0])
+
+        start = hc.Variant(self.START, [], True)
+        self.patches = [unittest.mock.patch.object(hc, "ROOT", self.root),
+                        unittest.mock.patch.object(hc, "load_set", sets.__getitem__),
+                        unittest.mock.patch.object(hc, "get_variant", lambda name: start),
+                        unittest.mock.patch.object(co, "Executor", FakeExecutor),
+                        unittest.mock.patch.object(co, "Editor", FakeEditor)]
+        for patcher in self.patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def harness(system):
+        return {"rationale": "r", "focus": "f", "system": system, "examples": [],
+                "sampling": {"temperature": 0, "top_p": 1, "repeat_penalty": 1}}
+
+    def run_main(self, *args):
+        with unittest.mock.patch.object(sys, "argv", ["cleanup_optimize.py", "--campaign", "c", "--model", "gguf-2b",
+                                                      "--k", "1", *args]), contextlib.redirect_stdout(io.StringIO()):
+            co.main()
+        return json.loads((self.root / "opt" / "c" / "harness.json").read_text())
+
+    def step_with(self, candidate, composed=None):
+        self.replies["propose"] = {"candidates": [self.harness("cand")]}
+        self.replies["compose"] = {"candidates": [self.harness("comp")]} if composed else None
+        self.quality["cand"] = candidate
+        if composed:
+            self.quality["comp"] = composed
+
+    def test_a_candidate_better_on_the_probe_but_worse_on_dev_is_not_kept(self):
+        self.step_with(candidate=(0.9, 0.4), composed=(0.8, 0.45))
+        state = self.run_main("--steps", "1")
+        self.assertEqual((state["step"], state["harness"]["system"], state["dev"]["zer"]), (1, self.START, 0.5))
+
+    def test_a_dev_gain_is_kept_and_saved_though_reflection_fails(self):
+        self.step_with(candidate=(0.6, 0.6))  # no composed harness, and reflect answers nothing
+        state = self.run_main("--steps", "1")
+        self.assertEqual((state["step"], state["harness"]["system"], state["dev"]["zer"]), (1, "cand", 0.6))
+
+    def test_a_gain_under_min_gain_is_not_kept(self):
+        self.step_with(candidate=(0.6, 0.55))
+        state = self.run_main("--steps", "1", "--min-gain", "0.1")
+        self.assertEqual(state["harness"]["system"], self.START)
+
+    def test_a_resumed_campaign_rescores_its_incumbent(self):
+        campaign = self.root / "opt" / "c"
+        campaign.mkdir(parents=True)
+        h = {"system": self.START, "examples": [], "sampling": dict(hc.GREEDY)}
+        (campaign / "harness.json").write_text(json.dumps({"step": 3, "harness": h, "dev": {"zer": 0.99}}))
+        state = self.run_main("--steps", "0")
+        self.assertEqual((state["step"], state["dev"]["zer"]), (3, 0.5))
 
 
 class HarnessSampling(unittest.TestCase):
