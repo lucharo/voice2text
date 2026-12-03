@@ -5306,6 +5306,9 @@ class V2TSmokeTests(unittest.TestCase):
             ("I'm feeling like a million bucks", "I'm feeling a million bucks.", "I'm feeling like a million bucks."),
             ("What was dating like a hundred years ago?", "What was dating a hundred years ago?",
              "What was dating like a hundred years ago?"),
+            ("Each minute has been like a hundred years.", "Each minute has been a hundred years.",
+             "Each minute has been like a hundred years."),
+            ("it has been like ten years", "It has been ten years.", "It has been ten years."),
             ("He's spending like a million dollars total is nothing", "He's spending a million dollars total is nothing.",
              "He's spending like a million dollars total is nothing."),
             ("He's spending like a million dollars a year is nothing", "He's spending a million dollars a year is nothing.",
@@ -5349,7 +5352,7 @@ class V2TSmokeTests(unittest.TestCase):
             words = f"we {before} like two hours {after}".split() if after else f"we {before} like two hours".split()
             return backends.DisfluencyPlan(words)._amount_like(2)
 
-        for before in backends.LIKE_AMOUNT_AFTER:
+        for before in backends.LIKE_AMOUNT_AFTER - {"been"}:
             for after in [*backends.LIKE_AFTER_UNIT, "", *(f"{r} week" for r in backends.LIKE_RATE)]:
                 with self.subTest(before=before, after=after):
                     self.assertTrue(drops(before, after))
@@ -5359,6 +5362,12 @@ class V2TSmokeTests(unittest.TestCase):
         for before in "like kids it them would also behaved talking feeling acting by in are is".split():
             with self.subTest(before=before):
                 self.assertFalse(drops(before, ""))
+        for lead in [*backends.LIKE_BEEN_AFTER, "it has", "it had"]:
+            words = f"{lead} been like two hours".split()
+            self.assertTrue(backends.DisfluencyPlan(words)._amount_like(len(words) - 3), lead)
+        for lead in "we has each minute has they".split(","):
+            words = f"{lead} been like two hours".split()
+            self.assertFalse(backends.DisfluencyPlan(words)._amount_like(len(words) - 3), lead)
         for verb in backends.LIKE_ING_VERBS:
             plan = backends.DisfluencyPlan(f"I'm {verb} like two hours".split())
             self.assertTrue(plan._amount_like(2), verb)

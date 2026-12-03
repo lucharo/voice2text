@@ -194,8 +194,9 @@ private let likeRun = words("and a an half point")
 /// "like" before an amount goes only in one closed template (backends.LIKE_AMOUNT_AFTER, LIKE_ING_VERBS,
 /// LIKE_ING_AFTER, LIKE_AFTER_UNIT).
 let likeAmountAfter = words(
-  "been being have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends "
-    + "got get gets wait waits lasts last weighs weigh at for")
+  "been have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends got "
+    + "get gets wait waits weighs weigh at for")
+let likeBeenAfter = words("it's its it'd it'll")
 let likeIngVerbs = words(
   "running driving walking biking cycling riding hiking swimming commuting flying travelling traveling doing "
     + "making earning paying spending saving waiting losing gaining lifting averaging charging")
@@ -745,6 +746,13 @@ struct DisfluencyPlan {
     if likeIngVerbs.contains(word) {
       if !(at - 1 == start || likeIngAfter.contains(bareTokens[at - 2])) { return false }
     } else if !likeAmountAfter.contains(word) {
+      return false
+    } else if word == "been".py
+      && !(at - 2 >= start
+        && (likeBeenAfter.contains(bareTokens[at - 2])
+          || (at - 3 >= start && bareTokens[at - 3] == "it".py
+            && ["has", "had", "will", "would"].map(\.py).contains(bareTokens[at - 2]))))
+    {
       return false
     }
     guard let unit = measuredAmount(at + 1) else { return false }

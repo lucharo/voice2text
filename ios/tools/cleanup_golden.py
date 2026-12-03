@@ -483,6 +483,8 @@ DISFLUENT = [
     ("I've been waiting like two hours or I'd have left", "I've been waiting two hours or I'd have left."),
     ("He's spending like a million dollars total is nothing", "He's spending a million dollars total is nothing."),
     ("Running like ten minutes late to stand up.", "Running ten minutes late to stand up."),
+    ("Each minute has been like a hundred years.", "Each minute has been a hundred years."),
+    ("it has been like ten years", "It has been ten years."),
     ("since it's been like almost 10 years since graduation", "Since it's been almost 10 years since graduation."),
     ("I'm running like 15 miles a week", "I'm running 15 miles a week."),
     ("it's been like ten years and counting", "It's been ten years and counting."),

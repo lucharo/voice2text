@@ -1156,9 +1156,12 @@ _LIKE_RUN = frozenset("and a an half point".split())
 # like a million dollars is nothing" keeps it). Never in a sentence with "what" or "how" before "like"
 # ("What was dating like a hundred years ago?").
 LIKE_AMOUNT_AFTER = frozenset(
-    "been being have has had i've we've you've they've took take takes cost costs paid pay pays spent spend "
-    "spends got get gets wait waits lasts last weighs weigh at for".split()
+    "been have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends got "
+    "get gets wait waits weighs weigh at for".split()
 )
+# "been" only after a dummy "it" ("it's been like almost 10 years"), not after a subject that may be compared
+# ("each minute has been like a hundred years")
+LIKE_BEEN_AFTER = frozenset("it's its it'd it'll".split())
 LIKE_ING_VERBS = frozenset(
     "running driving walking biking cycling riding hiking swimming commuting flying travelling traveling doing "
     "making earning paying spending saving waiting losing gaining lifting averaging charging".split()
@@ -1619,6 +1622,10 @@ class DisfluencyPlan:
             if not (at - 1 == start or self.bare[at - 2] in LIKE_ING_AFTER):
                 return False
         elif word not in LIKE_AMOUNT_AFTER:
+            return False
+        elif word == "been" and not (at - 2 >= start and (
+                self.bare[at - 2] in LIKE_BEEN_AFTER
+                or (at - 3 >= start and self.bare[at - 3] == "it" and self.bare[at - 2] in ("has", "had", "will", "would")))):
             return False
         unit = self._measured_amount(at + 1)
         if unit is None:

@@ -11007,6 +11007,30 @@
    }
   },
   {
+   "raw": "Each minute has been like a hundred years.",
+   "clean": "Each minute has been a hundred years.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Each minute has been like a hundred years.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it has been like ten years",
+   "clean": "It has been ten years.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It has been ten years.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "since it's been like almost 10 years since graduation",
    "clean": "Since it's been almost 10 years since graduation.",
    "vocabulary": [],
