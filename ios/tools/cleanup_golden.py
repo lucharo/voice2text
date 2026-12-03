@@ -484,6 +484,7 @@ DISFLUENT = [
     ("it's been like ten years and counting", "It's been ten years and counting."),
     ("tell me what it's been like ten years on", "Tell me what it's been ten years on."),
     ("What's it been like ten years since you left?", "What's it been ten years since you left?"),
+    ("What\u2019s it been like ten years since you left?", "What\u2019s it been ten years since you left?"),
     ("it's been like almost 10 years", "It's been almost 10 years."),
     ("it's due at like 42,000 miles", "It's due at 42,000 miles."),
     ("it was like a dream", "It was a dream."),

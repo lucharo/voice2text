@@ -1164,6 +1164,8 @@ LIKE_ING_VERBS = frozenset(
     "making earning paying spending saving waiting losing gaining lifting averaging charging".split()
 )
 LIKE_ING_AFTER = frozenset("am is are was were be been i'm he's she's it's we're you're they're".split())
+# "what" and "how", also contracted with a curly apostrophe, which _bare drops ("What\u2019s" -> "whats")
+_QUESTION_WORDS = frozenset("what whats whatve how hows howve".split())
 LIKE_AFTER_UNIT = frozenset("a an per each ago late early away old long or ish tops max total straight since".split())
 _LIKE_NUMBER = re.compile(r"[-$\u00a3\u20ac~]?[0-9][0-9,.:]*[%kKmM]?")
 
@@ -1605,7 +1607,7 @@ class DisfluencyPlan:
         """Whether "like" at `at` sits in the template "L like [approximator] amount unit R" (LIKE_AMOUNT_AFTER,
         LIKE_ING_VERBS, LIKE_AFTER_UNIT), where it can be neither a verb nor "as if" and only means "about"."""
         start = next((k + 1 for k in range(at - 1, -1, -1) if self.ends[k]), 0)
-        if at == start or self.marks[at - 1] or any(self.bare[k].split("'")[0] in ("what", "how") for k in range(start, at)):
+        if at == start or self.marks[at - 1] or any(self.bare[k].split("'")[0] in _QUESTION_WORDS for k in range(start, at)):
             return False
         word = self.bare[at - 1]
         if word in LIKE_ING_VERBS:

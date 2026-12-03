@@ -200,6 +200,8 @@ let likeIngVerbs = words(
   "running driving walking biking cycling riding hiking swimming commuting flying travelling traveling doing "
     + "making earning paying spending saving waiting losing gaining lifting averaging charging")
 let likeIngAfter = words("am is are was were be been i'm he's she's it's we're you're they're")
+/// "what" and "how", also contracted with a curly apostrophe, which bare drops (backends._QUESTION_WORDS).
+let questionWords = words("what whats whatve how hows howve")
 let likeAfterUnit = words("a an per each ago late early away old long or ish tops max total straight since")
 
 /// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
@@ -733,8 +735,7 @@ struct DisfluencyPlan {
   private func amountLike(_ at: Int) -> Bool {
     let start = ((0..<at).last { ends[$0] }).map { $0 + 1 } ?? 0
     if at == start || marks[at - 1] || (start..<at).contains(where: { w in
-      let head = Array(bareTokens[w].prefix { $0 != "'" })
-      return head == "what".py || head == "how".py
+      questionWords.contains(Array(bareTokens[w].prefix { $0 != "'" }))
     }) {
       return false
     }
