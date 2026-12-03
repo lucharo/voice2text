@@ -1149,6 +1149,11 @@ LIKE_AMOUNT_AFTER = frozenset(
     "been being have has had i've we've you've they've took take takes cost costs paid pay pays spent spend "
     "spends got get gets wait waits lasts last weighs weigh at for".split()
 )
+# the forms of "be" that show a word in -ing before "like" is a verb ("I'm running like 15 miles"), not a
+# noun ("does your sibling like two scoops")
+LIKE_ING_AFTER = frozenset(
+    "am is are was were be been i'm he's she's it's we're you're they're".split()
+)
 _LIKE_NUMBER = re.compile(r"[-$\u00a3\u20ac~]?[0-9][0-9,.:]*[%kKmM]?")
 
 
@@ -1590,7 +1595,9 @@ class DisfluencyPlan:
         if at == 0 or self.ends[at - 1]:
             return False
         word = self.bare[at - 1]
-        return word in LIKE_AMOUNT_AFTER or (len(word) > 4 and word.endswith("ing"))
+        if len(word) > 4 and word.endswith("ing"):  # a verb in -ing: after a form of "be", or opening the sentence
+            return at - 1 == 0 or self.ends[at - 2] or self.bare[at - 2] in LIKE_ING_AFTER
+        return word in LIKE_AMOUNT_AFTER
 
     def _amount_ahead(self, k: int, approximator: bool = True) -> bool:
         """Whether an amount starts at word k: a number in digits ("15", "$40", "3:30"), a number word,

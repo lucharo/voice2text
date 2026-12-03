@@ -467,6 +467,8 @@ DISFLUENT = [
     ("They are like two peas in a pod", "They are two peas in a pod."),
     ("The drones flew by like two birds", "The drones flew by two birds."),
     ("we waited for like two hours", "We waited for two hours."),
+    ("Does your sibling like two scoops?", "Does your sibling two scoops?"),
+    ("Running like ten minutes late", "Running ten minutes late."),
     ("it's been like almost 10 years", "It's been almost 10 years."),
     ("it's due at like 42,000 miles", "It's due at 42,000 miles."),
     ("it was like a dream", "It was a dream."),

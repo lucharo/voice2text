@@ -189,6 +189,8 @@ let likeApproximators = words("almost about around roughly nearly approximately"
 let likeAmountAfter = words(
   "been being have has had i've we've you've they've took take takes cost costs paid pay pays spent spend spends "
     + "got get gets wait waits lasts last weighs weigh at for")
+/// The forms of "be" that show a word in -ing before "like" is a verb (backends.LIKE_ING_AFTER).
+let likeIngAfter = words("am is are was were be been i'm he's she's it's we're you're they're")
 
 /// Whether a token, without its trailing marks, is a number in digits as "like" may come before it
 /// (backends._LIKE_NUMBER: an optional sign, a digit, digits with ",", "." or ":", an optional "%", "k" or "m").
@@ -721,8 +723,10 @@ struct DisfluencyPlan {
   private func notAVerb(_ at: Int) -> Bool {
     if at == 0 || ends[at - 1] { return false }
     let word = bareTokens[at - 1]
+    if word.count > 4 && word.suffix(3) == ArraySlice("ing".py) {  // a verb in -ing: after "be", or opening the sentence
+      return at - 1 == 0 || ends[at - 2] || likeIngAfter.contains(bareTokens[at - 2])
+    }
     return likeAmountAfter.contains(word)
-      || (word.count > 4 && word.suffix(3) == ArraySlice("ing".py))
   }
 
   /// Whether an amount starts at word k (backends.DisfluencyPlan._amount_ahead).

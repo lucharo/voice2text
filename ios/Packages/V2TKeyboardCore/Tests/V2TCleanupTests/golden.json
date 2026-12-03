@@ -10839,6 +10839,30 @@
    }
   },
   {
+   "raw": "Does your sibling like two scoops?",
+   "clean": "Does your sibling two scoops?",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Does your sibling like two scoops?",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "Running like ten minutes late",
+   "clean": "Running ten minutes late.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Running ten minutes late.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "it's been like almost 10 years",
    "clean": "It's been almost 10 years.",
    "vocabulary": [],
