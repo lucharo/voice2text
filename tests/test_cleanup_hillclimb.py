@@ -47,6 +47,11 @@ class FakeLlamaServer:
                 fake.requests.append((self.path, body))
                 if self.path == "/tokenize":
                     out = {"tokens": list(range(len(body["content"].split())))}
+                elif self.path == "/apply-template":
+                    out = {"prompt": "|".join(m["content"] for m in body["messages"]) + "|<think>"}
+                elif self.path == "/completion":
+                    out = {"content": fake.reply, "stop_type": "limit" if fake.finish == "length" else "eos",
+                           "timings": {"prompt_ms": 5.0}}
                 else:
                     text, t = body["messages"][-1]["content"], fake.tracker
                     with t.lock:
@@ -113,6 +118,16 @@ class LlamaServerExecutor(unittest.TestCase):
         })
         self.assertIsInstance(seed, int)
         self.assertEqual((text, ttft, limited), ("Hello there.", 0.012, False))
+
+    def test_a_model_that_always_thinks_gets_its_thinking_closed_before_it_answers(self):
+        fake = FakeLlamaServer(reply="Hi.", finish="length")
+        self.addCleanup(fake.close)
+        cleaner = self.cleaner(fake)
+        cleaner.no_think_suffix = "</think>\n"
+        got = cleaner._generate("um hi", "casual")
+        completion = next(b for p, b in fake.requests if p == "/completion")
+        self.assertEqual((completion["prompt"], completion["n_predict"], "messages" in completion, got),
+                         ("Clean it.|um hi|<think></think>\n", int(2 * 1.5) + 64, False, ("Hi.", 0.005, True)))
 
     def test_sampling_settings_reach_the_request_without_forcing_greedy(self):
         fake = FakeLlamaServer()
@@ -283,6 +298,12 @@ class RunFiles(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "no harness stamp"):
             hc.cmd_run(args)
 
+    def test_synth_v2_splits_by_generator_and_batch(self):
+        items = [{"id": f"{g}{b}", "generator": g, "batch": b} for g in "ab" for b in range(5)]
+        (self.root / "synth2.jsonl").write_text("".join(json.dumps(i) + "\n" for i in items))
+        self.assertEqual({name: [i["id"] for i in hc.load_set(name)] for name in ("v2-train", "v2-dev", "v2-dev-b")},
+                         {"v2-train": ["a0", "a4"], "v2-dev": ["a1", "a2", "a3"], "v2-dev-b": ["b0", "b1", "b2", "b3", "b4"]})
+
     def test_model_chunks_keeps_each_chunks_token_limit(self):
         rec = {"model_parts": ["A.", "looping"], "limited_parts": [False, True], "stats": {"limited": 1}}
         self.assertEqual(hc.model_chunks(rec, ["a", "b"]), [("a", "A.", False), ("b", "looping", True)])
@@ -399,6 +420,12 @@ class OptimiserLoop(unittest.TestCase):
         (campaign / "harness.json").write_text(json.dumps({"step": 3, "harness": h, "dev": {"zer": 0.99}}))
         state = self.run_main("--steps", "0")
         self.assertEqual((state["step"], state["dev"]["zer"]), (3, 0.5))
+
+
+class Spearman(unittest.TestCase):
+    def test_same_order_reversed_order_and_ties(self):
+        self.assertEqual((hc.spearman([1, 2, 3], [10, 20, 30]), hc.spearman([1, 2, 3], [3, 2, 1])), (1.0, -1.0))
+        self.assertAlmostEqual(hc.spearman([1, 2, 2, 3], [1, 2, 3, 4]), 0.9486832980505138)
 
 
 class HarnessSampling(unittest.TestCase):

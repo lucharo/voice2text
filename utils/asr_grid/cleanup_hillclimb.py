@@ -51,7 +51,7 @@ sys.path.insert(0, str(Path(__file__).parents[2]))
 ROOT = Path(os.environ.get("V2T_HILLCLIMB", "~/.v2t/eval/cleanup-hillclimb")).expanduser()
 VA = Path(os.environ.get("V2T_VOICEARENA", "~/.v2t/eval/voicearena")).expanduser()
 # Reasoning models whose chat template always opens a thinking block, and what closes it empty
-NO_THINK_SUFFIX = {"k2h-3.7b": "\n</ifm|think>\n", "k2h-0.9b": "\n</ifm|think>\n"}
+NO_THINK_SUFFIX = {"k2h-3.7b": "\n</ifm|think>\n", "k2h-0.9b": "\n</ifm|think>\n", "gguf-lfm2.5-2.6b": "</think>\n"}
 # Small models to try, named for run files. Picked from Artificial Analysis's tiny open-weights
 # list (<= 4B parameters, Progress Index v1, 2 Dec 2026) where an MLX build loads in mlx-lm.
 MODELS = {
@@ -69,6 +69,8 @@ MODELS = {
 # A model name starting with gguf- runs there, at V2T_LLAMA_URL.
 GGUF = {
     "gguf-0.8b": "bartowski/Qwen_Qwen3.5-0.8B-GGUF/Qwen_Qwen3.5-0.8B-Q4_K_M.gguf",
+    "gguf-0.8b-q6": "bartowski/Qwen_Qwen3.5-0.8B-GGUF/Qwen_Qwen3.5-0.8B-Q6_K.gguf",
+    "gguf-0.8b-q8": "bartowski/Qwen_Qwen3.5-0.8B-GGUF/Qwen_Qwen3.5-0.8B-Q8_0.gguf",
     "gguf-2b": "bartowski/Qwen_Qwen3.5-2B-GGUF/Qwen_Qwen3.5-2B-Q4_K_M.gguf",
     "gguf-4b": "bartowski/Qwen_Qwen3.5-4B-GGUF/Qwen_Qwen3.5-4B-Q4_K_M.gguf",
     "gguf-minicpm5-2b": "bartowski/MiniCPM5-2B-GGUF/MiniCPM5-2B-Q4_K_M.gguf",
@@ -76,6 +78,11 @@ GGUF = {
     # they hit the token limit; its Q8_0 stops as the 4-bit MLX build does
     "gguf-granite4.2-3b": "ibm-granite/granite-4.2-3b-GGUF/granite-4.2-3b-Q4_K_M.gguf",
     "gguf-granite4.2-3b-q8": "ibm-granite/granite-4.2-3b-GGUF/granite-4.2-3b-Q8_0.gguf",
+    # ternary weights; Q2_0 runs on upstream llama.cpp, the same weights as the 2-bit MLX builds
+    "gguf-bonsai2-2b": "prism-ml/Ternary-Bonsai-2-2B-gguf/Ternary-Bonsai-2-2B-Q2_0.gguf",
+    "gguf-bonsai2-4b": "prism-ml/Ternary-Bonsai-2-4B-gguf/Ternary-Bonsai-2-4B-Q2_0.gguf",
+    "gguf-lfm2.5-1.2b": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF/LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+    "gguf-lfm2.5-2.6b": "LiquidAI/LFM2.5-2.6B-GGUF/LFM2.5-2.6B-Q4_K_M.gguf",
 }
 GREEDY = {"temperature": 0.0, "top_p": 1.0, "repeat_penalty": 1.0}
 SYNTH_MODEL = "claude-opus-5-5"
@@ -135,6 +142,73 @@ This batch: mostly {focus} items, at least {n_clean} "clean" items and at least 
 items, and the rest spread over the other kinds. Domain emphasis for this batch: {domain}.
 Batch seed (for variety only): {seed}."""
 
+# Synth v2 (#253, plan stage 2): Voice Arena's mix, with about half the drafts needing no edit, and
+# drafts with words the recogniser misheard, whose target keeps the mishearing (v2t's guard puts a
+# changed word back, so a cleanup cannot fix one). Two generators worded differently: `a` makes
+# the training pool and one dev split, `b` a second dev split, so a ranking that holds on both is
+# not one prompt's quirk.
+KINDS_V2 = KINDS | {
+    "misheard": "one or two words the recogniser got wrong for words that sound alike (\"gift ideals\" "
+    "for \"gift ideas\", \"stand up\" for \"standup\", \"Kate\" for \"Cate\", \"they're\" for "
+    "\"their\", a name or product spelt as it sounds)",
+}
+
+SYNTH2_PROMPTS = {
+    "a": """You are writing test data for a dictation app's cleanup step, which turns what a \
+speech recogniser wrote into the text the speaker meant.
+
+Write {n} items. Each item has:
+- "domain": one of {domains}
+- "kinds": the kinds of edit in it, from this list (one to three per item):
+{kinds}
+- "spoken": exactly what the person said aloud, as a verbatim transcript with commas at pauses.
+- "draft": what a good speech recogniser (like Parakeet or Whisper) writes for those spoken words. \
+Every spoken word is there, in order, including fillers, restarts and correction cue words. \
+Recognisers guess sentence punctuation and capitals from pauses: they often leave out the commas \
+around a restart, may put a full stop where a comma belongs, and write numbers sometimes as digits \
+and sometimes as words. Emails, URLs and paths come out as spoken words, sometimes half formatted. \
+For a "misheard" item, one or two words in the draft are the recogniser's mistake for words that \
+sound alike; no other item has a misheard word.
+- "intended": the text the speaker meant to end up with, as they would have typed it, EXCEPT that \
+any misheard word stays exactly as the draft has it (the cleanup cannot know what was said). Remove \
+fillers and restarts; resolve a self-correction to its final version and drop the cue words; write \
+emails, URLs, paths, file names, identifiers and product names exactly; write slang units \
+properly. Keep everything else as the speaker said it: their own words, order and tone, no grammar \
+polish, no paraphrase. Numbers may be digits or words. For a "clean" or "keep" item the intended \
+text has the same words as the draft.
+
+Vary length: about half short (6 to 25 words), a third medium (25 to 60) and the rest long (60 to \
+140). Most real dictation is fluent: make {n_noedit} of the {n} items "clean" or "keep" items that \
+need no edit at all, {n_misheard} "misheard" items, and spread the rest over the other kinds, mostly \
+{focus}. Vary names, places, products and topics. Domain emphasis for this batch: {domain}.
+Batch seed (for variety only): {seed}.""",
+    "b": """Build an evaluation set for software that tidies up voice dictation before it is \
+pasted into an app. A person speaks; a recogniser transcribes; the tidy-up should leave exactly \
+what the person would have typed.
+
+Produce {n} records. In each record:
+- "domain" is where the text goes: one of {domains}.
+- "kinds" lists the phenomena the record contains, one to three of:
+{kinds}
+- "spoken" is the utterance word for word, pauses shown as commas.
+- "draft" is the recogniser's transcript of it. It contains every word that was spoken, in the \
+same order, hesitations and do-overs included; its punctuation is a recogniser's guess from \
+pauses, often imperfect, and numbers appear as digits or as words. Things meant to be typed \
+exactly (addresses, file names, code names) appear the way they were pronounced. Only records of \
+kind "misheard" contain transcription errors: one or two words replaced by similar-sounding ones.
+- "intended" is the text the person wanted. Hesitations, fillers and abandoned starts are gone, a \
+corrected detail appears only in its final form, things meant to be typed exactly are written \
+exactly, and casual amounts are written as amounts; everything else keeps the person's own \
+wording and order. A transcription error is NOT corrected in "intended": it is copied from the \
+draft unchanged. Records of kind "clean" or "keep" have the same words in "intended" as in the \
+draft. Numbers may be digits or words either way.
+
+About {n_noedit} of the {n} records need no change at all (kind "clean", or "keep" when something \
+merely looks like a disfluency), about {n_misheard} are "misheard", and the rest lean towards \
+{focus}. Lengths: mostly a sentence or two, some short paragraphs, a few long messages. Mix people, \
+places, products and subjects. Favour these domains this time: {domain}. Variation seed: {seed}.""",
+}
+
 SYNTH_SCHEMA = {
     "type": "object",
     "properties": {
@@ -170,24 +244,26 @@ def cmd_synth(a) -> None:
         region=os.environ["CLOUD_ML_REGION"], project_id=os.environ["ANTHROPIC_VERTEX_PROJECT_ID"]
     )
     ROOT.mkdir(parents=True, exist_ok=True)
-    out, log = ROOT / "synth.jsonl", ROOT / "synth_calls.jsonl"
-    done = {json.loads(line)["batch"] for line in log.read_text().splitlines()} if log.exists() else set()
-    focuses = [k for k in KINDS if k not in ("clean", "keep")]
+    v2 = a.version == 2
+    out, log = (ROOT / "synth2.jsonl", ROOT / "synth2_calls.jsonl") if v2 else (ROOT / "synth.jsonl", ROOT / "synth_calls.jsonl")
+    gen = a.generator if v2 else ""
+    done = ({json.loads(line)["batch"] for line in log.read_text().splitlines() if json.loads(line).get("generator", "") == gen}
+            if log.exists() else set())
+    kinds = KINDS_V2 if v2 else KINDS
+    focuses = [k for k in kinds if k not in ("clean", "keep", "misheard")]
     calls = []
     for b in range(a.start, a.start + a.batches):
         if b in done:
             continue
-        rng = random.Random(b)
-        prompt = SYNTH_PROMPT.format(
-            n=a.per_batch,
-            domains=", ".join(DOMAINS),
-            kinds="\n".join(f"  - {k}: {v}" for k, v in KINDS.items()),
-            focus=" and ".join(rng.sample(focuses, 2)),
-            n_clean=max(2, a.per_batch // 8),
-            n_keep=max(3, a.per_batch // 6),
-            domain=", ".join(rng.sample(DOMAINS, 3)),
-            seed=rng.randrange(10**6),
-        )
+        rng = random.Random(f"{gen}{b}" if v2 else b)
+        common = dict(n=a.per_batch, domains=", ".join(DOMAINS),
+                      kinds="\n".join(f"  - {k}: {v}" for k, v in kinds.items()),
+                      focus=" and ".join(rng.sample(focuses, 2)), domain=", ".join(rng.sample(DOMAINS, 3)),
+                      seed=rng.randrange(10**6))
+        if v2:
+            prompt = SYNTH2_PROMPTS[gen].format(**common, n_noedit=a.per_batch // 2, n_misheard=max(2, a.per_batch // 8))
+        else:
+            prompt = SYNTH_PROMPT.format(**common, n_clean=max(2, a.per_batch // 8), n_keep=max(3, a.per_batch // 6))
         started = time.time()
         with client.messages.stream(
             model=SYNTH_MODEL,
@@ -201,6 +277,7 @@ def cmd_synth(a) -> None:
         items = json.loads(text)["items"] if r.stop_reason == "end_turn" else []
         rec = {
             "batch": b,
+            **({"generator": gen} if v2 else {}),
             "model": r.model,
             "effort": a.effort,
             "stop_reason": r.stop_reason,
@@ -211,7 +288,8 @@ def cmd_synth(a) -> None:
         }
         with open(out, "a") as f:
             for i, it in enumerate(items):
-                f.write(json.dumps({"id": f"s{b:03d}_{i:02d}", "batch": b} | it) + "\n")
+                head = {"id": f"{gen}{b:03d}_{i:02d}", "batch": b, "generator": gen} if v2 else {"id": f"s{b:03d}_{i:02d}", "batch": b}
+                f.write(json.dumps(head | it) + "\n")
         with open(log, "a") as f:
             f.write(json.dumps(rec) + "\n")
         calls.append(rec)
@@ -220,9 +298,18 @@ def cmd_synth(a) -> None:
     print(f"this run: {len(calls)} calls ${cost(calls):.2f}; all synth calls: {len(every)} ${cost(every):.2f}")
 
 
+SETS = ["train", "dev", "va", "v2-train", "v2-dev", "v2-dev-b"]
+
+
 def load_set(name: str) -> list[dict]:
     """`train` (the pool few-shot examples come from) and `dev` (scored) split the synthetic set
     by batch; `va` is Voice Arena's raw drafts, the held-out test."""
+    if name.startswith("v2-"):  # synth v2: v2-train and v2-dev from generator a, v2-dev-b from generator b
+        items = [json.loads(line) for line in (ROOT / "synth2.jsonl").read_text().splitlines()]
+        if name == "v2-dev-b":
+            return [i for i in items if i["generator"] == "b"]
+        a_items = [i for i in items if i["generator"] == "a"]
+        return [i for i in a_items if (i["batch"] % 4 == 0) == (name == "v2-train")]
     if name == "va":
         rows = list(csv.DictReader(open(VA / "data.csv")))
         return [{"id": r["id"], "draft": r["v2t_raw"], "intended": r["intended_text"], "kinds": [], "domain": r["domain"]} for r in rows]
@@ -361,10 +448,11 @@ class LlamaServerCleanup:
 
     vocabulary: tuple[str, ...] = ()
 
-    def __init__(self, url: str, sampling: dict | None = None, timeout: float = 600):
+    def __init__(self, url: str, sampling: dict | None = None, timeout: float = 600, no_think_suffix: str = ""):
         # url: one server, or several comma-separated for clean_many; a single call uses the first
         self.url, self.timeout = url.rstrip("/"), timeout
         self.sampling = sampling or {}
+        self.no_think_suffix = no_think_suffix  # closes a thinking block the template always opens
 
     def _post(self, path: str, body: dict) -> dict:
         import urllib.request
@@ -411,6 +499,12 @@ class LlamaServerCleanup:
         }
         if s["temperature"] <= 0:
             body["top_k"] = 1  # greedy
+        if self.no_think_suffix:  # the template's prompt, then the close of its thinking block
+            prompt = self._post("/apply-template", {"messages": body.pop("messages")})["prompt"] + self.no_think_suffix
+            body.pop("chat_template_kwargs")
+            r = self._post("/completion", body | {"prompt": prompt, "n_predict": body.pop("max_tokens")})
+            ttft = (r.get("timings") or {}).get("prompt_ms")
+            return r.get("content") or "", ttft and ttft / 1000, r.get("stop_type") == "limit"
         r = self._post("/v1/chat/completions", body)
         choice = r["choices"][0]
         ttft = (r.get("timings") or {}).get("prompt_ms")
@@ -424,7 +518,8 @@ def _cleaner(model: str, variant: Variant):
     if model.startswith("gguf-"):
         if model not in GGUF:
             sys.exit(f"unknown GGUF model {model!r}; choose: {', '.join(GGUF)}")
-        cleaner = LlamaServerCleanup(os.environ.get("V2T_LLAMA_URL", "http://127.0.0.1:8080"), variant.sampling)
+        cleaner = LlamaServerCleanup(os.environ.get("V2T_LLAMA_URL", "http://127.0.0.1:8080"), variant.sampling,
+                                     no_think_suffix=NO_THINK_SUFFIX.get(model, ""))
         cleaner.check_model(GGUF[model].rsplit("/", 1)[-1])
     else:
         if variant.sampling and GREEDY | variant.sampling != GREEDY:
@@ -438,7 +533,7 @@ def _cleaner(model: str, variant: Variant):
         return out + [{"role": "user", "content": chunk}]
 
     cleaner._messages = messages
-    suffix = NO_THINK_SUFFIX.get(model)
+    suffix = NO_THINK_SUFFIX.get(model) if not isinstance(cleaner, LlamaServerCleanup) else None
     if suffix:  # a reasoning model with no switch: open and close its thinking block before it answers
         prompt, enc = cleaner._prompt, cleaner.tokenizer.encode
 
@@ -678,6 +773,70 @@ def cmd_score(a) -> None:
         print(f"{p.stem:28s} {s['n']:4d} {s['zer']:6.1%} {s['zer_nc']:6.1%} {zm} {s['wer']:6.1%} {cells}  {kc[0]:3d}/{kc[1]:<3d}       {s['median_s']:.2f}  {s['p90_s']:.2f}{mem}")
 
 
+def spearman(xs: list[float], ys: list[float]) -> float:
+    """Spearman's rank correlation, ties given their mean rank."""
+    def ranks(v):
+        order, r = sorted(range(len(v)), key=lambda i: v[i]), [0.0] * len(v)
+        i = 0
+        while i < len(order):
+            j = i
+            while j + 1 < len(order) and v[order[j + 1]] == v[order[i]]:
+                j += 1
+            for k in range(i, j + 1):
+                r[order[k]] = (i + j) / 2
+            i = j + 1
+        return r
+    rx, ry = ranks(xs), ranks(ys)
+    mx, my = sum(rx) / len(rx), sum(ry) / len(ry)
+    cov = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
+    return cov / (sum((a - mx) ** 2 for a in rx) * sum((b - my) ** 2 for b in ry)) ** 0.5
+
+
+def cmd_rank(a) -> None:
+    """Whether a synthetic set ranks the cleanups Voice Arena's judge scored in the judge's order: each
+    judged arm (summary-<run>[+model|+length].json) beside the same arm's score on `--set`, and
+    Spearman's rho over them. The +model arm scores the model's own text, +length the model's text
+    where it passes the length guard (as va-csv exports them)."""
+    from v2t import backends
+
+    items = load_set(a.set)
+    rows = []
+    for summary in sorted(VA.glob("summary-*.json")):
+        arm = summary.stem.removeprefix("summary-")
+        run, _, mode = arm.partition("+") if arm.count("+") and arm.rsplit("+", 1)[1] in ("model", "length") else (arm, "", "")
+        if mode:
+            run = arm.rsplit("+", 1)[0]
+        path = ROOT / "runs" / a.set / f"{run}.jsonl"
+        if not path.exists() or (a.only and not any(o in arm for o in a.only.split(","))):
+            continue
+        got = {json.loads(line)["id"]: json.loads(line) for line in path.read_text().splitlines()}
+        made_with = run_variant(run)
+        ok = []
+        for it in items:
+            rec = got.get(it["id"])
+            if rec is None:
+                break
+            if mode:
+                per = model_chunks(rec, backends.chunk_text(it["draft"]))
+                if per is None:
+                    break
+                text = " ".join(c if hit or not m.strip() or (mode == "length" and not backends.within_length_guard(
+                    c, m.strip(), "casual", made_with.disfluencies if made_with else True)) else m.strip()
+                    for c, m, hit in per)
+            else:
+                text = rec["clean"]
+            ok.append(_norm(text) == _norm(it["intended"]))
+        if len(ok) != len(items):
+            print(f"{arm}: not run on all of {a.set}, left out")
+            continue
+        va = json.loads(summary.read_text())["v2t_clean"]["ZER"]
+        rows.append((arm, sum(ok) / len(ok), va))
+    for arm, dev, va in sorted(rows, key=lambda r: -r[2]):
+        print(f"{arm:40s} {a.set} {dev:6.1%}   Voice Arena {va:6.1%}")
+    if len(rows) >= 3:
+        print(f"Spearman rho over {len(rows)} arms: {spearman([r[1] for r in rows], [r[2] for r in rows]):.2f}")
+
+
 def guard(variant: Variant, chunk: str, out: str) -> str:
     """v2t's guards on one chunk's model text (as clean_one applies them)."""
     from v2t import backends
@@ -915,16 +1074,18 @@ def main() -> None:
     s.add_argument("--start", type=int, default=0)
     s.add_argument("--per-batch", type=int, default=25)
     s.add_argument("--effort", default="medium")
+    s.add_argument("--version", type=int, default=1, choices=[1, 2])
+    s.add_argument("--generator", default="a", choices=sorted(SYNTH2_PROMPTS), help="synth v2's prompt")
     s.set_defaults(fn=cmd_synth)
     r = sub.add_parser("run")
     r.add_argument("--variant", required=True)
     r.add_argument("--model", default="2b")
-    r.add_argument("--set", default="dev", choices=["train", "dev", "va"])
+    r.add_argument("--set", default="dev", choices=SETS)
     r.add_argument("--limit", type=int)
     r.add_argument("--sampling", help="temperature=,top_p=,repeat_penalty= (gguf- models only)")
     r.set_defaults(fn=cmd_run)
     c = sub.add_parser("score")
-    c.add_argument("--set", default="dev", choices=["train", "dev", "va"])
+    c.add_argument("--set", default="dev", choices=SETS)
     c.set_defaults(fn=cmd_score)
     v = sub.add_parser("va-csv")
     v.add_argument("--run", required=True)
@@ -932,17 +1093,21 @@ def main() -> None:
     v.add_argument("--length-guard-only", action="store_true", help="the length guard without keep_spoken_words")
     v.set_defaults(fn=cmd_va_csv)
     g = sub.add_parser("reguard")
-    g.add_argument("--set", default="dev", choices=["train", "dev", "va"])
+    g.add_argument("--set", default="dev", choices=SETS)
     g.set_defaults(fn=cmd_reguard)
     e = sub.add_parser("apple-export")
     e.add_argument("--variants", default="casual")
-    e.add_argument("--set", default="dev", choices=["train", "dev", "va"])
+    e.add_argument("--set", default="dev", choices=SETS)
     e.add_argument("--examples", action="store_true")
     e.set_defaults(fn=cmd_apple_export)
     i = sub.add_parser("apple-import")
     i.add_argument("--output", required=True)
-    i.add_argument("--set", default="dev", choices=["train", "dev", "va"])
+    i.add_argument("--set", default="dev", choices=SETS)
     i.set_defaults(fn=cmd_apple_import)
+    rk = sub.add_parser("rank")
+    rk.add_argument("--set", default="v2-dev", choices=SETS)
+    rk.add_argument("--only", help="comma-separated parts an arm's name must contain (e.g. gguf-)")
+    rk.set_defaults(fn=cmd_rank)
     sv = sub.add_parser("serve")
     sv.add_argument("--model", required=True, help=", ".join(GGUF))
     sv.add_argument("--port", type=int, default=8080)
