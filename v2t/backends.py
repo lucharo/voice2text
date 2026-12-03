@@ -1133,7 +1133,7 @@ _ONES = {w: n for n, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
     "seventeen eighteen nineteen".split())} | {"oh": 0}
 _TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
-_SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000}
+_SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000, "trillion": 1000000000000}
 
 
 def _spoken_amount(words: list[str]) -> str | None:
@@ -1194,6 +1194,272 @@ def _canonical(number: str) -> str:
     whole, point, frac = number.partition(".")
     frac = frac.rstrip("0")
     return (whole.lstrip("0") or ("" if frac else "0")) + ("." + frac if frac else "")
+
+
+_ORDINALS = dict(zip("first second third fourth fifth sixth seventh eighth ninth tenth".split(),
+                     "one two three four five six seven eight nine ten".split()))
+_ORDINAL_SUFFIXES = ("st", "nd", "rd", "th")
+_SECOND_SUFFIXES = ("s", "sec", "secs", "second", "seconds", "-second", "-seconds")  # "20s", "20-second"
+# The number words that say an amount, or join one ("and", "a", "point"): a number written in digits for
+# them must say the same amount (#258). The other number words ("percent", "dollars", "o'clock", "minus")
+# may go when a number is written beside them.
+AMOUNT_WORDS = frozenset(_ONES) | frozenset(_TENS) | frozenset(_SCALES) | frozenset(_ORDINALS) | frozenset(
+    "hundred half quarter point and a".split()
+)
+_SCALE_SUFFIX = {"k": 3, "m": 6, "b": 9, "bn": 9}  # "2K", "$1.5M", "3bn"
+# the major units of money, which may join a whole amount and its cents ("one dollar and fifty cents" -> "$1.50")
+MONEY_WORDS = frozenset("dollar dollars pound pounds euro euros".split())
+_MAX_AMOUNTS = 4096
+_amounts: dict[tuple[str, ...], str | None] = {}
+
+
+def _amount_of(words: list[str]) -> str | None:
+    """_spoken_amount, remembered (the value checks below ask it about the same few words often), with an
+    ordinal read as its amount only at the end ("twenty second" -> "22"; "second and" is none)."""
+    key = tuple(words)
+    if key not in _amounts:
+        if len(_amounts) >= _MAX_AMOUNTS:
+            _amounts.clear()
+        if any(w in _ORDINALS for w in words[:-1]):
+            _amounts[key] = None
+        else:
+            _amounts[key] = _spoken_amount([*words[:-1], _ORDINALS.get(words[-1], words[-1])] if words else words)
+    return _amounts[key]
+
+
+def _shift(number: str, places: int) -> str:
+    """`number` (digits with at most one point) times ten to `places`, which may be negative ("1.5", 6 ->
+    "1500000"; "53", -2 -> "0.53"); compare it with _canonical."""
+    whole, _, frac = number.partition(".")
+    digits, point = whole + frac, len(whole) + places
+    if point <= 0:
+        return "0." + "0" * -point + digits
+    if point >= len(digits):
+        return digits + "0" * (point - len(digits))
+    return digits[:point] + "." + digits[point:]
+
+
+def _ascii_letter(ch: str) -> bool:
+    return "a" <= ch <= "z" or "A" <= ch <= "Z"
+
+
+class WrittenNumber(NamedTuple):
+    """A number written in digits: its digits with any ".", "," or ":", whether it is negative, the power
+    of ten a scale letter after it stands for ("2M"), whether a currency symbol comes before it ("$53")
+    whether a cent sign follows it ("53\u00a2", "53K\u00a2"), whether an ordinal suffix does ("22nd") and
+    whether a unit of seconds does ("20s", "20-second")."""
+
+    text: str
+    negative: bool
+    scale: int
+    money: bool
+    cent: bool
+    ordinal: bool
+    seconds: bool
+
+
+def _written_numbers(token: str) -> list[WrittenNumber] | None:
+    """The numbers written in digits in `token`, in order, each with the signs around it: those between the
+    number before and it ("$25" -> 25 in money, "$1+$50" -> two amounts in money), and those after it up to
+    the next ("3:30pm" -> 3:30, "53\u00a2" -> 53 cents, "$1.5M" -> 1.5 times a million). Only the first
+    may be negative, by a minus not right after a letter ("-40", "-US$40", "US$-40"; "GPT-4" -> 4, "10-20"
+    -> 10 and 20).
+    None when it holds another kind of digit ("x\u00b2", "\u0663"), which no number word is written as."""
+    spans, i, n = [], 0, len(token)
+    while i < n:
+        ch = token[i]
+        if _ascii_digits(ch) or (ch == "." and i + 1 < n and _ascii_digits(token[i + 1])
+                                 and not (i > 0 and _ascii_digits(token[i - 1]))):
+            start = i
+            while i < n and (_ascii_digits(token[i]) or (
+                    token[i] in ".,:" and i + 1 < n and _ascii_digits(token[i + 1]))):
+                i += 1
+            spans.append((start, i))
+        elif ch.isdigit():
+            return None
+        else:
+            i += 1
+    out = []
+    for k, (start, end) in enumerate(spans):
+        prefix = token[spans[k - 1][1] if k else 0 : start]
+        after = token[end : spans[k + 1][0] if k + 1 < len(spans) else n]
+
+        def suffix(words) -> bool:
+            return any(after[: len(w)].lower() == w and not (len(w) < len(after) and _ascii_letter(after[len(w)]))
+                       for w in words)
+
+        scale = next((power for word, power in _SCALE_SUFFIX.items() if suffix((word,))), 0)
+        out.append(WrittenNumber(
+            token[start:end],
+            k == 0 and any(c in "-\u2212" and not (j and _ascii_letter(prefix[j - 1])) for j, c in enumerate(prefix)), scale,
+            any(c in "$\u00a3\u20ac" for c in prefix), "\u00a2" in after,
+            suffix(_ORDINAL_SUFFIXES), suffix(_SECOND_SUFFIXES)))
+    return out
+
+
+def _crosses(words: list[str], at: int) -> bool:
+    """Whether an amount said in `words` runs across `at` ("fifty | three", "one hundred and | five"), so
+    the words either side of it are not two numbers."""
+    return any(_amount_of(words[a:b]) is not None for a in range(at) for b in range(at + 1, len(words) + 1))
+
+
+def _whole_digits(words: list[str]) -> str | None:
+    """A whole amount said in `words`, in digits, or "0" for "zero" or "oh"; never "a" alone."""
+    if words in (["zero"], ["oh"]):
+        return "0"
+    value = _amount_of(words) if words != ["a"] else None
+    return value if value is not None and "." not in value else None
+
+
+def _reads_as(words: list[str], digits: str, alone: bool = True) -> bool:
+    """Whether number words read as `digits`: one whole amount or several back to back, as numbers are
+    said digit by digit or in pairs ("three five nine" -> "359", "nineteen eighty four" -> "1984", "two
+    oh four" -> "204"), never splitting an amount ("fifty three" is "53", never "503"). An ordinal counts
+    only in one whole amount `alone` ("twenty second" -> "22", never "one second" -> "12")."""
+    if not words:
+        return not digits
+    for end in range(1, len(words) + 1):
+        if any(w in _ORDINALS for w in words[:end]) and not (alone and end == len(words)):
+            continue
+        part = _whole_digits(words[:end])
+        if (part is not None and digits.startswith(part) and (end == len(words) or not _crosses(words, end))
+                and _reads_as(words[end:], digits[len(part):], alone=False)):
+            return True
+    return False
+
+
+def _reads_in_parts(words: list[str], parts: list[str]) -> bool:
+    """Whether number words, cut where no amount runs across, read as `parts` in order ("three thirty" ->
+    3, 30)."""
+    if len(parts) == 1:
+        return _reads_as(words, parts[0], alone=False)
+    return any(
+        not _crosses(words, end) and _reads_as(words[:end], parts[0], alone=False)
+        and _reads_in_parts(words[end:], parts[1:])
+        for end in range(1, len(words))
+    )
+
+
+def _piece_amount(words: list[str]) -> str | None:
+    """The amount said in `words` (`_spoken_amount`), or a decimal before a scale ("one point five
+    million" -> "1500000"); never "a" alone ("buy a ticket" is no "buy 1 ticket")."""
+    if words == ["a"]:
+        return None
+    value = _amount_of(words)
+    if value is None and len(words) > 1 and words[-1] in _SCALES:
+        inner = _amount_of(words[:-1])
+        if inner is not None:
+            value = _shift(inner, len(str(_SCALES[words[-1]])) - 1)
+    return value
+
+
+def _ungrouped(text: str) -> str:
+    """Digits grouped in thousands by commas without them ("2,500" -> "2500"); any other text as it is."""
+    return text.replace(",", "") if re.fullmatch(r"[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?", text) else text
+
+
+def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: str, clock: bool,
+                 second: str = "") -> bool:
+    """Whether number words say the number `written` (from _written_numbers): its amount ("twenty five" ->
+    25, "one and a half" -> 1.5, "two million" -> 2M, "one point five million" -> 1,500,000), digit by
+    digit ("three five nine" -> 359), or in parts ("three thirty" -> 3:30, "five point one point two" ->
+    5.1.2). With `minus` said before them the number is negative and only then. With "cents" or "pence"
+    after them (`cents` "dropped" when the cleanup leaves that word out, "kept" when it stays), a number
+    behind a currency symbol is in the major unit and only when the word goes ("fifty three cents" ->
+    "$0.53" or "53 cents", never "$53", "0.53 cents" or "$0.53 cents"), and a number with a cent sign
+    only stands for cents said and left out ("53\u00a2", never for "fifty three dollars"). With `clock`
+    ("o'clock", "pm") a time may be on the hour ("three o'clock" -> 3:00). With `second` the words ended
+    on "second", read as "two" ("ordinal": "twenty second" -> "22nd") or left out as the unit of time
+    ("unit": "twenty second" -> "20s"), as the written number's suffix shows; with neither suffix it is
+    neither ("The 20 of May" is no reading of "the twenty second of May")."""
+    text, negative, scale, money, cent, ordinal, seconds = written
+    if negative != minus or (cent and (money or cents != "dropped")):
+        return False
+    if (second == "ordinal" and not ordinal) or (second == "unit" and not seconds):
+        return False
+    text = _ungrouped(text)
+    plain = not any(c in text for c in ",:") and text.count(".") <= 1
+    value = _piece_amount(words)
+    if cents and money:
+        return (cents == "dropped" and not scale and plain and value is not None
+                and _canonical(_shift(value, -2)) == _canonical(text))
+    if scale:
+        return plain and value is not None and _canonical(value) == _canonical(_shift(text, scale))
+    if not any(c in text for c in ".,:"):
+        return _reads_as(words, text) or (value is not None and _canonical(value) == _canonical(text))
+    if plain and value is not None and _canonical(value) == _canonical(text):
+        return True
+    parts, seps = re.split(r"[.,:]", text), re.findall(r"[.,:]", text)
+    if clock and seps == [":"] and parts[1] == "00" and _reads_as(words, parts[0], alone=False):
+        return True
+    if "point" in words:
+        segments, segment = [], []
+        for w in words:
+            if w == "point":
+                segments.append(segment)
+                segment = []
+            else:
+                segment.append(w)
+        segments.append(segment)
+        # "point" is written as a point: "one point five" is never "1:5"
+        return (set(seps) == {"."} and len(segments) == len(parts)
+                and all(_reads_as(s, p, alone=False) for s, p in zip(segments, parts)))
+    return "" not in parts and _reads_in_parts(words, parts)
+
+
+def numbers_said(
+    runs: list[tuple[list[tuple[list[str], str]], bool, str, bool]],
+    written: list[tuple[WrittenNumber, bool]],
+    compounds: dict[int, str] | None = None,
+) -> bool:
+    """Whether the numbers `written` in digits, in order, are the amounts said in `runs`, in order (#258).
+    Each run is the number words said in a row, as (the ways it may be read, each a list of words and
+    how a "second" it ended on is read (`_says_number`), then whether "minus" comes before it, whether "cents" after it is "dropped" or "kept" (or ""), whether
+    "o'clock" or "am" or "pm" comes after it); each
+    written number is (the number, whether it may be left unsaid: one in a dictionary word, "GPT-4");
+    `compounds` maps a run to the amount it says with the next one when a unit of money joins them ("one
+    dollar and fifty cents" -> "1.5"), which one number behind a currency symbol may say ("$1.50"). A run is cut into pieces where no amount runs
+    across (`_crosses`), each saying the next number written (`_says_number`); "and" may stand alone, as
+    may "a" or "oh" first, but not after "minus". So "fifty three cents" is never "82 cents", "thirty
+    nine employees" never "40 employees" and "five hundred" never "5 00"."""
+    compounds = compounds or {}
+    reach: list[set[int]] = [{0}] + [set() for _ in runs]
+    for r, (variants, minus, cents, clock) in enumerate(runs):
+        for words, second in variants:
+            for start in reach[r]:
+                seen, todo = set(), [(0, start)]
+                while todo:
+                    s, k = todo.pop()
+                    if (s, k) in seen:
+                        continue
+                    seen.add((s, k))
+                    if s == len(words):
+                        reach[r + 1].add(k)
+                        continue
+                    if words[s] == "and" or (s == 0 and not minus and words[s] in ("a", "oh")):
+                        todo.append((s + 1, k))
+                    if s and _crosses(words, s):
+                        continue
+                    for e in range(s + 1, len(words) + 1):
+                        if e < len(words) and _crosses(words, e):
+                            continue
+                        for m in range(k, len(written)):
+                            if _says_number(words[s:e], written[m][0], minus and s == 0,
+                                            cents if e == len(words) else "", clock and e == len(words),
+                                            second if e == len(words) else ""):
+                                todo.append((e, m + 1))
+                            if not written[m][1]:
+                                break
+        if r in compounds:
+            for start in reach[r]:
+                for m in range(start, len(written)):
+                    number = written[m][0]
+                    if (number.money and not (number.cent or number.negative or number.scale)
+                            and _canonical(_ungrouped(number.text)) == compounds[r]):
+                        reach[r + 2].add(m + 1)
+                    if not written[m][1]:
+                        break
+    return any(all(optional for _number, optional in written[k:]) for k in reach[-1])
 
 
 def _shows_amount(text: str, forms: tuple, digits: str) -> bool:
@@ -1571,15 +1837,115 @@ def keep_spoken_words(
         b = _bare(token)
         return disfluencies and b in WRITTEN_UNITS and any(UNIT_WRITTEN.get(w) == b for w in spoken)
 
-    def licensed(tokens: list[str], i1: int, i2: int, repeats: bool = True) -> bool:
+    def runs_in(i1: int, i2: int, skip: set[str]) -> list[list[int]]:
+        """The runs of amount words (AMOUNT_WORDS) said in raw words i1:i2, each a list of their
+        indices: fillers inside a run are passed over, and punctuation, any other word or one in
+        `skip` ends it ("twenty uh five" is one run, "twenty. Five" two)."""
+        runs, run = [], []
+        for i in range(i1, i2):
+            w = raw_bare[i]
+            if w in AMOUNT_WORDS and w not in skip:
+                run.append(i)
+            elif w not in CASUAL_DROPPABLE and run:
+                runs.append(run)
+                run = []
+            if raw_marks[i] and run:
+                runs.append(run)
+                run = []
+        return runs + [run] if run else runs
+
+    def amount_words(run: list[int]) -> list[str]:
+        return [raw_bare[i] for i in run]
+
+    def cuts(at: int) -> bool:
+        """Whether raw position `at` falls inside an amount said ("fifty | three")."""
+        for run in amount_runs:
+            before = sum(i < at for i in run)
+            if 0 < before < len(run) and _crosses(amount_words(run), before):
+                return True
+        return False
+
+    def amounts_said(tokens: list[str], i1: int, i2: int, repeats: bool, apart: bool) -> bool:
+        """Whether the numbers written in digits in `tokens` say the amounts said in raw words
+        i1:i2 (numbers_said, #258); a number word written as it was said, or a number written as
+        it was said ("204"), is no part of that. With `repeats` a number word said twice in a row
+        may be read once ("three three" -> "3"); with `apart` the stretch is one piece of a
+        longer change, so it must not cut an amount said across its ends ("fifty | three" -> "50
+        3")."""
+        spoken, written_bare = set(raw_bare[i1:i2]), {_bare(t) for t in tokens}
+        written = []
+        for t in tokens:
+            if not any(ch.isdigit() for ch in t) or _bare(t) in spoken:
+                continue
+            found = _written_numbers(t)
+            if found is None:
+                return False
+            written += [(n, _bare(t) in allowed) for n in found]
+        if apart and (cuts(i1) or cuts(i2)):
+            return False
+        runs, said = [], runs_in(i1, i2, written_bare)
+        for run in said:
+            # "second" at the end is "two" before an ordinal suffix ("22nd") or the unit of time before a
+            # seconds suffix ("20s"); read as time, the amount before it ends on a number ("first and second"
+            # is no "1st")
+            spans = [(run, "")]
+            if raw_bare[run[-1]] == "second":
+                unit = run[:-1]
+                while unit and raw_bare[unit[-1]] == "and":
+                    unit = unit[:-1]
+                spans = [(run, "ordinal")] + ([(unit, "unit")] if unit else [])
+            variants = []
+            for span, second in spans:
+                readings = [span]
+                if repeats:  # as `unwritten` below: a repeat of the word before, or of a kept word after
+                    readings.append([i for i in span if not (
+                        (i > 0 and raw_bare[i - 1] == raw_bare[i])
+                        or (i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == raw_bare[i])
+                    )])
+                for reading in readings:
+                    if (amount_words(reading), second) not in variants:
+                        variants.append((amount_words(reading), second))
+            # "minus" said in this stretch and not written makes the first number negative; one kept
+            # outside it ("minus [forty]" -> "minus 40") is written as said
+            before = next((k for k in range(run[0] - 1, i1 - 1, -1) if raw_bare[k] not in CASUAL_DROPPABLE), None)
+            k = next((k for k in range(run[-1] + 1, len(raw_bare)) if raw_bare[k] not in CASUAL_DROPPABLE), None)
+            after = raw_bare[k] if k is not None else ""
+            # "cents" left out by the cleanup lies in this stretch and is not written
+            cents = "" if after not in ("cents", "pence") else (
+                "dropped" if k < i2 and after not in written_bare else "kept")
+            runs.append((variants, before is not None and raw_bare[before] == "minus" and "minus" not in written_bare,
+                         cents, after in ("o'clock", "am", "pm")))
+        # a whole amount and its cents joined by a unit of money said, not written ("one dollar and fifty
+        # cents" -> "$1.50"), may be one number; never two amounts of the major unit ("one dollar and
+        # fifty dollars"), nor a total in the major unit beside "cents" kept ("$1.50 cents")
+        compounds = {}
+        for r, (a, b) in enumerate(zip(said, said[1:])):
+            between = [k for k in range(a[-1] + 1, b[0]) if raw_bare[k] not in CASUAL_DROPPABLE]
+            k = next((k for k in range(b[-1] + 1, len(raw_bare)) if raw_bare[k] not in CASUAL_DROPPABLE), None)
+            unit = raw_bare[k] if k is not None else ""
+            # the second amount is cents: "cents" or "pence" after it that the cleanup drops, or nothing more
+            # said in its sentence ("one dollar fifty."), never "one dollar and fifty employees"
+            cents_said = (unit in ("cents", "pence") and k < i2 and unit not in written_bare) or k is None or raw_marks[b[-1]]
+            cents = amount_words(b)[1:] if raw_bare[b[0]] == "and" else amount_words(b)
+            whole, part = _piece_amount(amount_words(a)), _amount_of(cents)
+            if (len(between) == 1 and raw_bare[between[0]] in MONEY_WORDS and raw_bare[between[0]] not in written_bare
+                    and cents_said
+                    and not raw_marks[a[-1]] and not raw_marks[between[0]] and not runs[r][1]
+                    and whole is not None and "." not in whole and part is not None and "." not in part and int(part) < 100):
+                compounds[r] = _canonical(f"{whole}.{part:0>2}")
+        return numbers_said(runs, written, compounds)
+
+    def licensed(tokens: list[str], i1: int, i2: int, repeats: bool = True, apart: bool = False) -> bool:
         """Each written word licensed or said in this stretch, at least one licensed,
         and each word said there written or a number word ("three red" -> "3" loses
         "red", so it is not licensed) unless a dictionary word replaced it ("clod" ->
-        "Claude")."""
+        "Claude"). Numbers written in digits say the amounts said (`amounts_said`)."""
         written, spoken = {_bare(t) for t in tokens}, raw_bare[i1:i2]
         digits = any(number(t) for t in tokens)
+        if digits and not amounts_said(tokens, i1, i2, repeats, apart):
+            return False
         # words said here that nothing written accounts for (number words count as
-        # written only when a number is written there; a filler, or a repeat of the
+        # written only when the numbers written there say them; a filler, or a repeat of the
         # word before it or of a kept word after the stretch, may be dropped, so one
         # of "clot clot" is still there for "Claude" to replace)
         unwritten = [
@@ -1633,6 +1999,8 @@ def keep_spoken_words(
 
     raw_tokens, clean_tokens = raw.split(), clean.split()
     raw_bare = [_bare(t) for t in raw_tokens]
+    raw_marks = [bool(_TRAILING.search(t)) for t in raw_tokens]
+    amount_runs = runs_in(0, len(raw_tokens), set())
     clean_bare = [_bare(t) for t in clean_tokens]
     plan = DisfluencyPlan(raw_tokens) if disfluencies else None
 
@@ -1696,7 +2064,7 @@ def keep_spoken_words(
                         plan.unit(i, e, written)
                         # a repeat is not covered here: the plan's drops decide restarts ("send send three"
                         # never loses both "send"s)
-                        or (all(license(t) for t in written) and licensed(written, i, e, repeats=False))
+                        or (all(license(t) for t in written) and licensed(written, i, e, repeats=False, apart=True))
                     ):
                         yield e, f, None
 

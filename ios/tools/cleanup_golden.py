@@ -105,6 +105,108 @@ KEEP = [
     ("so basically we ship", "We ship.", []),
     ("we ship it it", "We ship it.", []),
     ("ship the migration and then test", "Ship the migration, then test.", []),
+    # a number in digits says the amount said (#258)
+    ("fifty three cents", "82 cents.", []),
+    ("thirty nine employees", "40 employees.", []),
+    ("five hundred", "5 00.", []),
+    ("fifty three", "50 3.", []),
+    ("one hundred and five", "100 5.", []),
+    ("forty degrees", "-40 degrees.", []),
+    ("fifty three cents", "53 cents.", []),
+    ("fifty three cents", "$0.53.", []),
+    ("nineteen eighty four", "1984.", []),
+    ("two oh four", "204.", []),
+    ("three thirty", "3:30.", []),
+    ("at three o'clock", "At 3:00.", []),
+    ("three thirty pm", "3:30pm.", []),
+    ("five point one point two", "5.1.2.", []),
+    ("point five", ".5", []),
+    ("two thousand five hundred", "2,500.", []),
+    ("two million dollars", "$2M.", []),
+    ("one point five million", "$1.5M.", []),
+    ("twenty grand", "20K.", []),
+    ("minus forty degrees", "-40 degrees.", []),
+    ("minus forty degrees", "\u221240 degrees.", []),
+    ("the twenty first century", "The 21st century.", []),
+    ("send three three boxes", "Send 3 boxes.", []),
+    ("buy a three pack", "Buy 3 pack.", []),
+    ("one fifty", "$1.50.", []),
+    ("ten to twenty", "10-20.", []),
+    ("ten twenty", "10-20.", []),
+    ("x two", "x\u00b2.", []),
+    ("twenty uh five boxes", "25 boxes.", []),
+    ("twenty, five boxes", "25 boxes.", []),
+    ("send twenty five boxes", "Send twenty 5 boxes.", []),
+    ("twenty five million", "25 million.", []),
+    ("half a million", "500,000.", []),
+    ("oh twenty", "20.", []),
+    ("one and a half", "1.5", []),
+    ("one two three four", "1,234.", []),
+    ("three hundred", "3OO.", []),
+    ("three thousand", "3,0000.", []),
+    # the first review of #258: a sign dropped, cents kept beside the major unit, a decimal before a scale in
+    # whole digits, a whole amount and its cents, trillions, "a" alone
+    ("minus forty degrees", "40 degrees.", []),
+    ("minus forty degrees", "minus 40 degrees.", []),
+    ("minus a hundred", "100.", []),
+    ("minus a hundred", "-100.", []),
+    ("fifty three cents", "0.53 cents.", []),
+    ("one point five million", "$1,500,000.", []),
+    ("one dollar and fifty cents", "$1.50.", []),
+    ("one dollar fifty", "$1.50.", []),
+    ("one dollar and fifty cents", "$1.60.", []),
+    ("two dollars and five cents", "$2.05.", []),
+    ("two dollars and five cents", "$2.5.", []),
+    ("one trillion", "1,000,000,000,000.", []),
+    ("ninety nine hundred ninety nine trillion", "9,999,000,000,000,000.", []),
+    ("buy a ticket", "Buy 1 ticket.", []),
+    # the second review of #258: cents written as the major unit, the major unit twice, "second" as time
+    ("fifty three cents", "$53.", []),
+    ("fifty three cents", "$0.53 cents.", []),
+    ("fifty three cents", "53\u00a2.", []),
+    ("one dollar and fifty dollars", "$1.50.", []),
+    ("wait one second", "Wait 1s.", []),
+    ("the second of may", "The 2nd of May.", []),
+    ("one second", "2.", []),
+    # the third review of #258: a total beside the cents kept, "twenty second" as time
+    ("one dollar and fifty cents", "$1.50 cents.", []),
+    ("the twenty second of may", "The 20th of May.", []),
+    ("the twenty second of may", "The 22nd of May.", []),
+    # the fourth review of #258: a total in cents, a point written as a colon, a count taken for cents
+    ("one dollar and fifty cents", "1.50\u00a2.", []),
+    ("one point five litres", "1:5 litres.", []),
+    ("I have one dollar and fifty employees", "I have $1.50 employees.", []),
+    ("it was one dollar fifty.", "It was $1.50.", []),
+    # the fifth review of #258: a cent sign for dollars, "one second" read as twelve
+    ("fifty three dollars", "53\u00a2.", []),
+    ("wait one second", "Wait 12s.", []),
+    # the sixth review of #258: "second" as time after any amount, a cent sign beside a currency symbol
+    ("set a twenty second timeout", "Set a 20s timeout.", []),
+    ("set a twenty second timeout", "Set a 22s timeout.", []),
+    ("one dollar and fifty cents", "$1.50\u00a2.", []),
+    ("fifty three cents", "$0.53\u00a2.", []),
+    # the seventh review of #258: a currency code before the symbol, a cent sign after a scale, a date's day
+    # written without its suffix
+    ("fifty three cents", "US$53.", []),
+    ("fifty three thousand dollars", "53K\u00a2.", []),
+    ("fifty three thousand dollars", "$53K.", []),
+    ("the twenty second of may", "The 20 of May.", []),
+    ("a twenty second timeout", "A 20-second timeout.", []),
+    # the eighth review of #258: a minus before a currency code, signs that belong to the second number
+    ("the balance is forty dollars today", "The balance is -US$40 today.", []),
+    ("the balance is minus forty dollars today", "The balance is -US$40 today.", []),
+    ("one dollar and fifty cents", "$1+$50.", []),
+    ("one dollar and fifty cents", "$1+50\u00a2.", []),
+    ("ask gpt four", "Ask GPT-4.", []),
+    # the ninth review of #258: a minus after the currency sign, a time reading ending on "and"
+    ("the balance is forty dollars today", "The balance is US$-40 today.", []),
+    ("the balance is minus forty dollars today", "The balance is US$-40 today.", []),
+    ("we ranked first and second", "We ranked 1st.", []),
+    ("we ranked first and second", "We ranked 1st and 2nd.", []),
+    # the tenth review of #258: an ordinal joined digit by digit; a range between two amounts of money
+    ("wait one second", "Wait 12th.", []),
+    ("one third", "13th.", []),
+    ("one dollar and fifty cents", "$1-$0.50.", []),
     # Spanish: accents and ñ are word characters, number words are English only
     ("eh pues mañana vamos a la playa", "Mañana vamos a la playa.", []),
     ("él está aquí", "Él está aquí.", []),
@@ -346,6 +448,8 @@ DISFLUENT = [
     ("The quote came in at 15 grand. Sorry, 12 grand, under budget.", "The quote came in at $15,000. Sorry, $12,000, under budget."),
     ("Could you could you um review my PR?", "Could you review my PR?"),
     ("at um staging dot fernhill.io slash admin", "At staging.fernhill.io/admin."),
+    # #258: an amount in trillions before a slang unit
+    ("two trillion bucks", "$2,000,000,000,000."),
 ]
 DISFLUENT_FUZZ_WORDS = "can you like know i mean wait no sorry at dot slash bucks forty grand the send it".split()
 
@@ -404,6 +508,33 @@ def fuzz_cases(n: int) -> list[tuple[str, str, list[str]]]:
             clean[0] = clean[0][:1].upper() + clean[0][1:]
             clean[-1] += rng.choice(["", ".", "?"])
         cases.append((" ".join(raw), " ".join(clean), rng.choice([[], ["Claude"], VOCAB])))
+    return cases
+
+
+NUMBER_FUZZ_WORDS = ("zero oh one two three five nine ten fifteen twenty fifty hundred thousand million point and a "
+                     "half first third minus percent cents o'clock pm uh boxes at").split()
+NUMBER_FUZZ_FORMS = ["{}", "{}", "${}", "#{}", "-{}", "{}%", "{}K", "{}.{}", "{}:{}", "{},{}", "{}st", "{}-{}", ".{}"]
+
+
+def number_fuzz(n: int) -> list[tuple[str, str, list[str]]]:
+    """Number words said, and a stretch of them written as digits that may or may not say them (#258)."""
+    rng = random.Random(258)
+    cases = []
+    for _ in range(n):
+        raw = [rng.choice(NUMBER_FUZZ_WORDS) for _ in range(rng.randint(1, 7))]
+        clean = list(raw)
+        for _ in range(rng.randint(1, 2)):
+            if not clean:
+                break
+            i, width = rng.randrange(len(clean)), rng.randint(1, 3)
+            form = rng.choice(NUMBER_FUZZ_FORMS)
+            values = [str(rng.choice([0, 1, 2, 3, 5, 9, 10, 15, 20, 25, 50, 100, 105, 500, 1000, rng.randint(0, 2000)]))
+                      for _ in range(form.count("{}"))]
+            said = backends._spoken_amount(clean[i : i + width])
+            if said is not None and rng.random() < 0.6:  # the amount said, so some stay
+                form, values = rng.choice(["{}", "${}", "{}%", "#{}"]), [said]
+            clean[i : i + width] = [form.format(*values)]
+        cases.append((" ".join(raw), " ".join(clean), rng.choice([[], ["GPT-4"]])))
     return cases
 
 
@@ -507,7 +638,7 @@ def ranges(pred) -> list[list[int]]:
 
 
 def main() -> None:
-    plain = KEEP + fuzz_cases(60)
+    plain = KEEP + fuzz_cases(60) + number_fuzz(80)
     # every plain case with and without disfluencies, then the disfluency cases with it on
     keep = [(r, c, v, d) for r, c, v in plain for d in (False, True)]
     keep += [(r, c, [], True) for r, c in DISFLUENT] + [(r, c, v, True) for r, c, v in disfluent_fuzz(60)]

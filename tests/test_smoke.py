@@ -5229,6 +5229,72 @@ class V2TSmokeTests(unittest.TestCase):
                 text, _counts = backends.keep_spoken_words(raw, clean, ["Claude", "Claude Code"])
                 self.assertEqual(text, expected)
 
+    def test_keep_spoken_words_keeps_a_number_in_digits_only_with_the_value_said(self):
+        # (#258) the number words come back when the digits say another amount
+        cases = [
+            ("fifty three cents", "82 cents.", "fifty three cents."),
+            ("thirty nine employees", "40 employees.", "thirty nine employees."),
+            ("five hundred", "5 00.", "five hundred."),
+            ("fifty three", "50 3.", "fifty three."),
+            ("one hundred and five", "100 5.", "one hundred and five."),
+            ("forty degrees", "-40 degrees.", "forty degrees."),
+            ("minus forty degrees", "40 degrees.", "minus forty degrees."),
+            ("fifty three cents", "0.53 cents.", "fifty three cents."),
+            ("one dollar and fifty cents", "$1.60.", "one dollar and fifty cents."),
+            ("buy a ticket", "Buy 1 ticket.", "Buy a ticket."),
+            ("fifty three cents", "$53.", "fifty three cents."),
+            ("fifty three cents", "$0.53 cents.", "fifty three cents."),
+            ("one dollar and fifty dollars", "$1.50.", "one dollar and fifty dollars."),
+            ("one dollar and fifty cents", "$1.50 cents.", "one dollar and fifty cents."),
+            ("the twenty second of may", "The 20th of May.", "The twenty second of May."),
+            ("set a twenty second timeout", "Set a 22s timeout.", "Set a twenty second timeout."),
+            ("fifty three cents", "$0.53\u00a2.", "fifty three cents."),
+            ("fifty three cents", "US$53.", "Fifty three cents."),
+            ("the balance is forty dollars today", "The balance is -US$40 today.", "The balance is forty dollars today."),
+            ("one dollar and fifty cents", "$1+$50.", "one dollar and fifty cents."),
+            ("the balance is forty dollars today", "The balance is US$-40 today.", "The balance is Forty dollars today."),
+            ("we ranked first and second", "We ranked 1st.", "We ranked first and second."),
+            ("wait one second", "Wait 12th.", "Wait one second."),
+            ("the twenty second of may", "The 20 of May.", "The twenty second of May."),
+            ("one dollar and fifty cents", "1.50\u00a2.", "one dollar and fifty cents."),
+            ("one point five litres", "1:5 litres.", "one point five litres."),
+            ("fifty three dollars", "53\u00a2.", "fifty three dollars."),
+            ("wait one second", "Wait 12s.", "Wait one second."),
+            ("I have one dollar and fifty employees", "I have $1.50 employees.", "I have one dollar and fifty employees."),
+            # ... and stay in every way a number is written for the words said
+            ("fifty three cents", "53 cents.", "53 cents."),
+            ("fifty three cents", "$0.53.", "$0.53."),
+            ("fifty three cents", "53\u00a2.", "53\u00a2."),
+            ("the pr three five nine merged", "The PR #359 merged.", "The PR #359 merged."),
+            ("nineteen eighty four", "1984.", "1984."),
+            ("two oh four", "204.", "204."),
+            ("three thirty", "3:30.", "3:30."),
+            ("at three o'clock", "At 3:00.", "At 3:00."),
+            ("use model five point one", "Use model 5.1.", "Use model 5.1."),
+            ("five point one point two", "5.1.2.", "5.1.2."),
+            ("it says twenty five percent", "It said 25%.", "It says 25%."),
+            ("we paid twenty five dollars", "We paid $25.", "We paid $25."),
+            ("two thousand five hundred", "2,500.", "2,500."),
+            ("two million dollars", "$2M.", "$2M."),
+            ("minus forty degrees", "-40 degrees.", "-40 degrees."),
+            ("minus forty degrees", "minus 40 degrees.", "minus 40 degrees."),
+            ("one point five million", "$1,500,000.", "$1,500,000."),
+            ("one dollar and fifty cents", "$1.50.", "$1.50."),
+            ("one trillion", "1,000,000,000,000.", "1,000,000,000,000."),
+            ("wait one second", "Wait 1s.", "Wait 1s."),
+            ("set a twenty second timeout", "Set a 20s timeout.", "Set a 20s timeout."),
+            ("the twenty second of may", "The 22nd of May.", "The 22nd of May."),
+            ("the second of may", "The 2nd of May.", "The 2nd of May."),
+            ("the twenty first century", "The 21st century.", "The 21st century."),
+            ("send three three boxes", "Send 3 boxes.", "Send 3 boxes."),
+            ("ask gpt four for help", "Ask GPT-4 for help.", "Ask GPT-4 for help."),
+        ]
+        for raw, clean, expected in cases:
+            for disfluencies in (False, True):
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, ["GPT-4"], disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+
     def test_keep_spoken_words_keeps_a_dictionary_word_only_for_a_similar_spoken_word(self):
         vocabulary = ["Claude", "Claude Code", "Codex", "GPT-4", "5.1"]
         # (a word put back takes the capital of the cleaned word it replaces)
