@@ -217,6 +217,41 @@ the word guard reverts a misheard word (`Gift ideals` → `ideas`), `playin'` �
 restart (`is it's due`). Voice Arena judging cost $32.60 over these runs (552 calls, raw re-scored
 once).
 
+### Smaller models and distillation
+
+The aim: Qwen3.5 2B's cleanup at 0.8B's speed. A second synthetic set (`synth --version 2`, 675
+drafts, $3.95, 3 Dec 2026) follows Voice Arena's mix: about half need no edit, and some have a word
+the recogniser misheard, which the target keeps because v2t's guard puts a changed word back. Two
+differently worded generators make its dev splits (`v2-dev`, `v2-dev-b`). `rank` checks a set
+against Voice Arena: Spearman's rho between each judged arm's score on the set and its Voice Arena
+ZER. Over all 11 judged arms it is 0.47 and 0.52 (synth v1 dev: 0.77). Over the 6 arms with v2t's
+word guard it is 0.99 and 0.93 (synth v1: 0.93). The arms without the guard disagree by design:
+their model fixes the misheard words, which Voice Arena's judge rewards and synth v2's targets do
+not. The guard stays, so the guarded rho is the one that counts.
+
+No other small model beats Qwen at its size with the shipped prompt (dev scores above; synth v2
+agrees). Granite 4.2 3B scores below Qwen3.5 4B on both v2 splits at about the same speed, so no
+model was judged on Voice Arena.
+
+[`cleanup_distil.py`](cleanup_distil.py) distils the cleanup into Qwen3.5 0.8B with LoRA (rank 16,
+every linear layer), on the 192 synthetic training drafts (v1 `train` and v2 `v2-train`, never a
+dev split or Voice Arena) whose target, written by Claude Opus 5.5, the guard leaves unchanged.
+Opus's targets passed the guard more often than Qwen3.5 4B's own cleanups with its searched prompt
+(192 against 179 of 250). The student sees the shipped prompt, so v2t needs only the new weights.
+Three epochs took 55 minutes on 64 CPU threads; epoch 2 scored best on all three dev sets.
+
+| Shipped prompt, main's guard | Dev v1 / v2 a / v2 b | Voice Arena ZER | AMEND |
+|---|---|---|---|
+| Qwen3.5 0.8B | 40.4% / 69.0% / 67.6% | 50.3% | 1.61% |
+| Qwen3.5 0.8B, distilled (192 drafts) | 59.3% / 84.7% / 79.3% | 53.6% | 1.23% |
+| Qwen3.5 2B | 52.2% / 78.0% / 76.4% | 51.7% | 1.23% |
+| Qwen3.5 4B | 57.6% / 83.3% / 77.8% | 53.6% | 1.23% |
+
+Paired on Voice Arena, the distilled 0.8B against shipped 2B: +2.0 points (−0.7 to +5.3; 4 clips
+better, 1 worse); against shipped 0.8B, +3.3 (0.0 to +6.6). Its median cleanup took 1.24 s on this
+CPU against 1.71 s for 2B. The merged model converts with `mlx_lm.convert -q --q-bits 4` (4.5 bits
+per weight); Mac parity and latency are still to be measured.
+
 ## Reading the numbers
 
 - **Wait** is seconds from release to the final text: the whole-file decode for an offline
