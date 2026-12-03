@@ -10959,6 +10959,30 @@
    }
   },
   {
+   "raw": "He's spending like a million dollars a year is nothing",
+   "clean": "He's spending a million dollars a year is nothing.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "He's spending like a million dollars a year is nothing.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "I've been waiting like two hours or I'd have left",
+   "clean": "I've been waiting two hours or I'd have left.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "I've been waiting like two hours or I'd have left.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "since it's been like almost 10 years since graduation",
    "clean": "Since it's been almost 10 years since graduation.",
    "vocabulary": [],

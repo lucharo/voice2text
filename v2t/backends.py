@@ -1166,7 +1166,9 @@ LIKE_ING_VERBS = frozenset(
 LIKE_ING_AFTER = frozenset("am is are was were be been i'm he's she's it's we're you're they're".split())
 # "what" and "how", also contracted with a curly apostrophe, which _bare drops ("What\u2019s" -> "whats")
 _QUESTION_WORDS = frozenset("what whats whatve how hows howve".split())
-LIKE_AFTER_UNIT = frozenset("a an per each ago late early away old long or ish tops max total straight since".split())
+LIKE_AFTER_UNIT = frozenset("ago late early away old long ish tops max total straight since".split())
+# ... or a rate ("15 miles a week", "$40 an hour"), after which the same holds again
+LIKE_RATE = frozenset("a an per each".split())
 _LIKE_NUMBER = re.compile(r"[-$\u00a3\u20ac~]?[0-9][0-9,.:]*[%kKmM]?")
 
 
@@ -1618,7 +1620,18 @@ class DisfluencyPlan:
         unit = self._measured_amount(at + 1)
         if unit is None:
             return False
-        return self.marks[unit] or unit + 1 == len(self.bare) or self.bare[unit + 1] in LIKE_AFTER_UNIT
+        return self._unit_ends(unit)
+
+    def _unit_ends(self, unit: int) -> bool:
+        """Whether nothing that could start a clause follows the unit at `unit`: the end, a pause, one of
+        LIKE_AFTER_UNIT, or a rate ("a week") that itself ends so ("a year is nothing" does not)."""
+        if self.marks[unit] or unit + 1 == len(self.bare):
+            return True
+        after = self.bare[unit + 1]
+        if after in LIKE_RATE:
+            return (unit + 2 < len(self.bare) and not self.marks[unit + 1]
+                    and self.bare[unit + 2] in LIKE_MEASURES and self._unit_ends(unit + 2))
+        return after in LIKE_AFTER_UNIT
 
     def _measured_amount(self, k: int, approximator: bool = True) -> int | None:
         """Where the unit of a measured amount starting at word k is: a number or number word ("15", "ten",

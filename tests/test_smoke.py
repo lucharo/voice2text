@@ -5306,6 +5306,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("I'm feeling like a million bucks", "I'm feeling a million bucks.", "I'm feeling like a million bucks."),
             ("What was dating like a hundred years ago?", "What was dating a hundred years ago?",
              "What was dating like a hundred years ago?"),
+            ("He's spending like a million dollars a year is nothing", "He's spending a million dollars a year is nothing.",
+             "He's spending like a million dollars a year is nothing."),
             ("What's it been like ten years since you left?", "What's it been ten years since you left?",
              "What's it been like ten years since you left?"),
             ("He's talking like a million dollars is nothing", "He's talking a million dollars is nothing.",
@@ -5346,10 +5348,10 @@ class V2TSmokeTests(unittest.TestCase):
             return backends.DisfluencyPlan(words)._amount_like(2)
 
         for before in backends.LIKE_AMOUNT_AFTER:
-            for after in [*backends.LIKE_AFTER_UNIT, ""]:
+            for after in [*backends.LIKE_AFTER_UNIT, "", *(f"{r} week" for r in backends.LIKE_RATE)]:
                 with self.subTest(before=before, after=after):
                     self.assertTrue(drops(before, after))
-            for after in "is was and of now later that the".split():
+            for after in [*"is was and of now later that the or".split(), "a year is", "a"]:
                 with self.subTest(before=before, after=after):
                     self.assertFalse(drops(before, after))
         for before in "like kids it them would also behaved talking feeling acting by in are is".split():
