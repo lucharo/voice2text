@@ -475,7 +475,8 @@ def main() -> None:
         refl = editor.call(f"reflect-{step}", reflect_prompt, SCHEMA_REFLECT) or {"lessons": [], "drop": []}
         library = [les for i, les in enumerate(library) if i not in set(refl.get("drop") or [])] + list(refl.get("lessons") or [])
         _save(lib_path, library)
-    calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
+    log = root / "calls.jsonl"  # absent until the editor's first call
+    calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     print(f"editor calls so far: {len(calls)}, ${hc.cost(calls):.2f}")
 
 

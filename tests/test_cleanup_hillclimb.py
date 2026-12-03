@@ -291,17 +291,19 @@ class RunFiles(unittest.TestCase):
 
 
 class Serve(unittest.TestCase):
-    def test_serve_refuses_a_port_another_server_answers_on(self):
+    def test_serve_refuses_a_port_another_server_answers_on_before_downloading(self):
         fake = FakeLlamaServer()
         self.addCleanup(fake.close)
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
-        (folder / "Qwen_Qwen3.5-2B-Q4_K_M.gguf").write_bytes(b"")
+        # no GGUF in the folder: a download would start first if the port check came after it
         port = int(fake.url.rsplit(":", 1)[1])
         env = {"V2T_GGUF_DIR": str(folder), "LLAMA_SERVER": "/bin/true"}
         args = SimpleNamespace(model="gguf-2b", port=port, servers=1, parallel=1, threads=1, slot_ctx=64, start_timeout=5)
-        with unittest.mock.patch.dict(os.environ, env), self.assertRaisesRegex(SystemExit, "already in use"):
+        with (unittest.mock.patch.dict(os.environ, env), unittest.mock.patch("urllib.request.urlretrieve") as fetch,
+              self.assertRaisesRegex(SystemExit, "already in use")):
             hc.cmd_serve(args)
+        fetch.assert_not_called()
 
 
 class OptimiserLoop(unittest.TestCase):
@@ -334,7 +336,7 @@ class OptimiserLoop(unittest.TestCase):
 
         class FakeEditor:
             def __init__(self, root, effort):
-                (root / "calls.jsonl").touch()
+                pass  # like the real editor, writes no calls.jsonl until it calls
 
             def call(self, stage, prompt, schema):
                 return replies.get(stage.split("-")[0])
@@ -381,6 +383,10 @@ class OptimiserLoop(unittest.TestCase):
         self.step_with(candidate=(0.6, 0.55))
         state = self.run_main("--steps", "1", "--min-gain", "0.1")
         self.assertEqual(state["harness"]["system"], self.START)
+
+    def test_a_fresh_campaign_with_no_steps_scores_its_start_and_ends(self):
+        state = self.run_main("--steps", "0")
+        self.assertEqual((state["step"], state["harness"]["system"], state["dev"]["zer"]), (0, self.START, 0.5))
 
     def test_a_resumed_campaign_rescores_its_incumbent(self):
         campaign = self.root / "opt" / "c"

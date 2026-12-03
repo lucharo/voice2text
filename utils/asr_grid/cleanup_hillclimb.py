@@ -837,6 +837,16 @@ def cmd_serve(a) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     repo, file = GGUF[a.model].rsplit("/", 1)
     path = folder / file
+    server = os.environ.get("LLAMA_SERVER") or shutil.which("llama-server")
+    if not server:
+        sys.exit("no llama-server: build llama.cpp and set LLAMA_SERVER to its path")
+    import signal
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so `finally` stops the servers
+    ports = list(range(a.port, a.port + a.servers))
+    busy = [p for p in ports if _answers(f"http://127.0.0.1:{p}/health") is not None]
+    if busy:  # another server there would be scored under this model's name
+        sys.exit(f"ports already in use: {busy}")
     if not path.exists():
         print(f"downloading {repo}/{file}", flush=True)
         import tempfile
@@ -849,23 +859,13 @@ def cmd_serve(a) -> None:
             os.replace(part, path)
         finally:
             Path(part).unlink(missing_ok=True)
-    server = os.environ.get("LLAMA_SERVER") or shutil.which("llama-server")
-    if not server:
-        sys.exit("no llama-server: build llama.cpp and set LLAMA_SERVER to its path")
-    # each slot holds one chunk's prompt (about 1,300 tokens with the shipped examples, a long
-    # harness up to about 3,000) plus its reply
-    import signal
-
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so `finally` stops the servers
-    ports = list(range(a.port, a.port + a.servers))
-    busy = [p for p in ports if _answers(f"http://127.0.0.1:{p}/health") is not None]
-    if busy:  # another server there would be scored under this model's name
-        sys.exit(f"ports already in use: {busy}")
     logs = folder / "serve-logs"
     logs.mkdir(exist_ok=True)
     procs = []
     try:
         for port in ports:
+            # each slot holds one chunk's prompt (about 1,300 tokens with the shipped examples, a
+            # long harness up to about 3,000) plus its reply
             args = [server, "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-np", str(a.parallel),
                     "-c", str(a.parallel * a.slot_ctx), "-t", str(a.threads), "--no-ui"]
             procs.append(subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=open(logs / f"{port}.log", "w")))
