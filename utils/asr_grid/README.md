@@ -244,13 +244,17 @@ Three epochs took 55 minutes on 64 CPU threads; epoch 2 scored best on all three
 |---|---|---|---|
 | Qwen3.5 0.8B | 40.4% / 69.0% / 67.6% | 50.3% | 1.61% |
 | Qwen3.5 0.8B, distilled (192 drafts) | 59.3% / 84.7% / 79.3% | 53.6% | 1.23% |
+| the same, MLX 4-bit on a Mac | 57.8% / - / - | 53.6% | 1.18% |
 | Qwen3.5 2B | 52.2% / 78.0% / 76.4% | 51.7% | 1.23% |
 | Qwen3.5 4B | 57.6% / 83.3% / 77.8% | 53.6% | 1.23% |
 
 Paired on Voice Arena, the distilled 0.8B against shipped 2B: +2.0 points (−0.7 to +5.3; 4 clips
 better, 1 worse); against shipped 0.8B, +3.3 (0.0 to +6.6). Its median cleanup took 1.24 s on this
 CPU against 1.71 s for 2B. The merged model converts with `mlx_lm.convert -q --q-bits 4` (4.5 bits
-per weight); Mac parity and latency are still to be measured.
+per weight). On a Mac (3 Dec 2026) the MLX build gave the same Voice Arena ZER (raw 47.7% there:
++6.0, +2.0 to +10.6); 84% of its synth v1 dev outputs were identical to the GGUF build's, and on 60
+of the maintainer's own dictations its cleanup took 0.209 s median and 0.575 s p90, against 0.267 s
+and 1.002 s for the shipped 2B and 0.125 s and 0.394 s for the shipped 0.8B.
 
 ## Reading the numbers
 
