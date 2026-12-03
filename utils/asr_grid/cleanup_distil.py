@@ -19,7 +19,8 @@ written by Claude Opus 5.5 passed the guard unchanged more often than Qwen3.5 4B
 its searched prompt (192 against 179 of 250 drafts), so it is the teacher.
 
 Training dependencies stay out of the app: `uv run` reads them from the script block above (add
-`--index-url https://download.pytorch.org/whl/cpu` on a machine without a GPU).
+`--extra-index-url https://download.pytorch.org/whl/cpu` for the CPU build of torch on a machine
+without a GPU; PyPI stays the index for everything else).
 
     uv run utils/asr_grid/cleanup_distil.py data                     # train.jsonl, with the guard check
     uv run utils/asr_grid/cleanup_distil.py train --base Qwen/Qwen3.5-0.8B --out ~/distil/q08b --epochs 3
