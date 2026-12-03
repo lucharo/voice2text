@@ -441,13 +441,14 @@ def clean_one(cleaner, variant: Variant, mode_key: str, text: str) -> dict:
     """v2t's _ChunkedCleanup.cleanup with the variant's guard choice, keeping the model's text."""
     from v2t import backends
 
-    t0, parts, model_parts = time.perf_counter(), [], []
+    t0, parts, model_parts, limited_parts = time.perf_counter(), [], [], []
     stats = {"chunks": 0, "guarded": 0, "limited": 0}
     for chunk in backends.chunk_text(text):
         stats["chunks"] += 1
         out, _ttft, limited = cleaner._generate(chunk, mode_key)
         out = out.strip()
         model_parts.append(out)
+        limited_parts.append(bool(limited))
         if limited:
             stats["limited"] += 1
             out = chunk
@@ -461,9 +462,25 @@ def clean_one(cleaner, variant: Variant, mode_key: str, text: str) -> dict:
         "clean": " ".join(parts).strip(),
         "model": " ".join(model_parts),
         "model_parts": model_parts,
+        "limited_parts": limited_parts,
         "seconds": round(time.perf_counter() - t0, 3),
         "stats": stats,
     }
+
+
+def model_chunks(rec: dict, chunks: list[str]) -> list[tuple[str, str, bool]] | None:
+    """(chunk, the model's text for it, whether it hit its token limit) for each chunk of a run
+    record, or None when the record cannot say (no per-chunk text, or a limit hit somewhere in a
+    record older than limited_parts with more than one chunk)."""
+    parts = rec.get("model_parts")
+    if not parts or len(parts) != len(chunks):
+        return None
+    flags = rec.get("limited_parts")
+    if flags is None:
+        if rec.get("stats", {}).get("limited") and len(chunks) > 1:
+            return None
+        flags = [bool(rec.get("stats", {}).get("limited"))] * len(chunks)
+    return list(zip(chunks, parts, flags))
 
 
 def clean_many(cleaner, variant: Variant, mode_key: str, items: list[dict]):
@@ -502,6 +519,15 @@ def clean_many(cleaner, variant: Variant, mode_key: str, items: list[dict]):
         yield from zip(items, ex.map(lambda it: clean_one(local.cleaner, variant, mode_key, it["draft"]), items))
 
 
+def variant_fingerprint(variant: Variant | None) -> str:
+    """A short hash of what a variant sends the model and how its text is guarded."""
+    if variant is None:
+        return "raw"
+    body = {"system": variant.system, "examples": [list(e) for e in variant.examples],
+            "disfluencies": variant.disfluencies, "sampling": GREEDY | variant.sampling}
+    return hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:12]
+
+
 def get_variant(name: str) -> Variant | None:
     """A named variant, or `opt:<campaign>`, the harness cleanup_optimize.py kept for a campaign: its
     live state under ROOT/opt, else the copy committed in cleanup_harnesses/ (#253's campaigns)."""
@@ -528,6 +554,11 @@ def cmd_run(a) -> None:
         items = items[: a.limit]
     path = ROOT / "runs" / a.set / f"{name}@{a.model}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
+    # a run resumes only with the harness that wrote it (opt:<campaign> moves as a search goes on)
+    stamp, print_ = path.with_suffix(".harness"), variant_fingerprint(variant)
+    if path.exists() and stamp.exists() and stamp.read_text().strip() != print_:
+        sys.exit(f"{path} was written with another harness; move it aside to run this one")
+    stamp.write_text(print_ + "\n")
     done = {json.loads(line)["id"] for line in path.read_text().splitlines()} if path.exists() else set()
     todo = [i for i in items if i["id"] not in done]
     if variant is None:
@@ -576,8 +607,8 @@ def score_run(items: list[dict], path: Path) -> dict:
         ref, hyp = _norm(it["intended"]), _norm(r["clean"])
         ok = ref == hyp
         ok_all.append(ok)
-        if r.get("model"):  # the model's own text, before v2t's guards
-            ok_model.append(_norm(r["model"]) == ref)
+        if "stats" in r:  # a model ran (raw has no stats): its own text, before v2t's guards
+            ok_model.append(_norm(r.get("model") or "") == ref)
         if "correction" not in (it.get("kinds") or []):
             ok_nc.append(ok)  # AMEND accepts a self-correction kept whole; this proxy cannot tell
         errs += edits(ref, hyp)
@@ -633,11 +664,11 @@ def cmd_reguard(a) -> None:
 
     variants, items = _variants(), {i["id"]: i for i in load_set(a.set)}
     for path in sorted((ROOT / "runs" / a.set).glob("*.jsonl")):
-        name = path.stem.rsplit("@", 1)[0]
+        name = re.sub(r"\+t[\d.]+p[\d.]+rp[\d.]+$", "", path.stem.rsplit("@", 1)[0])  # run --sampling's suffix
         v = variants.get(name)
-        if v is None and name.startswith("opt-"):  # opt:<campaign>, maybe with a +sampling suffix
+        if v is None and name.startswith("opt-"):
             try:
-                v = get_variant("opt:" + name[4:].split("+")[0])
+                v = get_variant("opt:" + name[4:])
             except FileNotFoundError:
                 v = None
         if v is None:
@@ -645,10 +676,11 @@ def cmd_reguard(a) -> None:
         rows, redone = [json.loads(line) for line in path.read_text().splitlines()], 0
         for r in rows:
             chunks = backends.chunk_text(items[r["id"]]["draft"])
-            parts = r.get("model_parts") or ([r["model"]] if len(chunks) == 1 else None)
-            if parts is None or len(parts) != len(chunks) or r.get("stats", {}).get("limited"):
+            legacy = not r.get("model_parts") and len(chunks) == 1 and r.get("model")
+            per = model_chunks(r | {"model_parts": [r["model"]]} if legacy else r, chunks)
+            if per is None:
                 continue
-            new = " ".join(guard(v, c, m) for c, m in zip(chunks, parts)).strip()
+            new = " ".join(c if hit else guard(v, c, m) for c, m, hit in per).strip()
             redone += new != r["clean"]
             r["clean"] = new
         path.write_text("".join(json.dumps(r) + "\n" for r in rows))
@@ -665,22 +697,28 @@ def cmd_va_csv(a) -> None:
     from v2t import backends
 
     name = a.run + ("+model" if a.model_text else "+length" if a.length_guard_only else "")
+    unknown = []
     for r in rows:
-        # --model-text: the small model's own text, before v2t's guard; a draft with a chunk that hit
-        # its token limit keeps the guarded text, which has that chunk as spoken.
-        # --length-guard-only: the model's text where it passes the length guard, the chunk where it
-        # fails, and no keep_spoken_words (which puts back words the model dropped or changed)
+        # --model-text: the small model's own text for each chunk, before v2t's guard.
+        # --length-guard-only: that text where it passes the length guard, and no keep_spoken_words
+        # (which puts back words the model dropped or changed).
+        # Either way a chunk that hit its token limit, or came back empty, stays as spoken, as in v2t.
         rec = got[r["id"]]
-        limited = rec.get("stats", {}).get("limited")
-        chunks, parts = backends.chunk_text(r["v2t_raw"]), rec.get("model_parts") or []
-        if a.length_guard_only and not limited and len(parts) == len(chunks):
+        if a.model_text or a.length_guard_only:
+            per = model_chunks(rec, backends.chunk_text(r["v2t_raw"]))
+            if per is None:
+                unknown.append(r["id"])
+                continue
             r["v2t_clean"] = " ".join(
-                m.strip() if m.strip() and backends.within_length_guard(c, m.strip(), "casual", True) else c
-                for c, m in zip(chunks, parts)).strip()
+                c if hit or not m.strip() or (a.length_guard_only and not backends.within_length_guard(c, m.strip(), "casual", True))
+                else m.strip()
+                for c, m, hit in per).strip()
         else:
-            r["v2t_clean"] = rec["model"] if a.model_text and not limited else rec["clean"]
+            r["v2t_clean"] = rec["clean"]
         r["cleanup_model"] = name
         r["cleanup_s"] = rec["seconds"]
+    if unknown:
+        sys.exit(f"{len(unknown)} clips have no per-chunk model text to export: {', '.join(unknown[:5])}")
     out = VA / f"data-{name}.csv"
     with open(out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -785,18 +823,45 @@ def cmd_serve(a) -> None:
     import signal
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so `finally` stops the servers
+    ports = list(range(a.port, a.port + a.servers))
+    busy = [p for p in ports if _answers(f"http://127.0.0.1:{p}/health") is not None]
+    if busy:  # another server there would be scored under this model's name
+        sys.exit(f"ports already in use: {busy}")
+    logs = folder / "serve-logs"
+    logs.mkdir(exist_ok=True)
     procs = []
-    for port in range(a.port, a.port + a.servers):
-        args = [server, "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-np", str(a.parallel),
-                "-c", str(a.parallel * a.slot_ctx), "-t", str(a.threads), "--no-ui"]
-        procs.append(subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    print("V2T_LLAMA_URL=" + ",".join(f"http://127.0.0.1:{p}" for p in range(a.port, a.port + a.servers)), flush=True)
     try:
-        for p in procs:
-            p.wait()
+        for port in ports:
+            args = [server, "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-np", str(a.parallel),
+                    "-c", str(a.parallel * a.slot_ctx), "-t", str(a.threads), "--no-ui"]
+            procs.append(subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=open(logs / f"{port}.log", "w")))
+        deadline = time.time() + a.start_timeout
+        for port, proc in zip(ports, procs):
+            while _answers(f"http://127.0.0.1:{port}/health") is None:
+                if proc.poll() is not None or time.time() > deadline:
+                    sys.exit(f"llama-server on port {port} did not start; see {logs / f'{port}.log'}")
+                time.sleep(1)
+            loaded = json.loads(_answers(f"http://127.0.0.1:{port}/props"))["model_path"]
+            if Path(loaded).resolve() != path.resolve():
+                sys.exit(f"port {port} serves {loaded}, not {path}")
+        print("V2T_LLAMA_URL=" + ",".join(f"http://127.0.0.1:{p}" for p in ports), flush=True)
+        while all(p.poll() is None for p in procs):  # one server gone ends them all
+            time.sleep(5)
+        sys.exit(f"a llama-server exited; logs in {logs}")
     finally:
         for p in procs:
             p.terminate()
+
+
+def _answers(url: str) -> bytes | None:
+    """The body at `url` when it answers 200 within 2 s, else None."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=2) as r:
+            return r.read() if r.status == 200 else None
+    except OSError:
+        return None
 
 
 def main() -> None:
@@ -842,6 +907,7 @@ def main() -> None:
     sv.add_argument("--parallel", type=int, default=1, help="slots per server; match V2T_LLAMA_PARALLEL")
     sv.add_argument("--threads", type=int, default=6, help="per server")
     sv.add_argument("--slot-ctx", type=int, default=4096)
+    sv.add_argument("--start-timeout", type=int, default=300, help="seconds for every server to load")
     sv.set_defaults(fn=cmd_serve)
     a = p.parse_args()
     a.fn(a)

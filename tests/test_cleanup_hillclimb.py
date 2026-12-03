@@ -3,10 +3,12 @@ server on localhost that records each request and answers as llama-server does."
 
 import contextlib
 import json
+import os
 import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,11 +23,20 @@ import cleanup_optimize as co
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class FakeLlamaServer:
-    """/tokenize splits on spaces; /v1/chat/completions answers `reply` with `finish`."""
+class Tracker:
+    """Counts chat requests in flight across fake servers, and the order they finish in."""
 
-    def __init__(self, reply="Hello there.", finish="stop"):
+    def __init__(self):
+        self.lock, self.active, self.peak, self.finished = threading.Lock(), 0, 0, []
+
+
+class FakeLlamaServer:
+    """/tokenize splits on spaces; /v1/chat/completions answers `reply` (a string, or a function of
+    the last user message) with `finish`, after `delay(text)` seconds."""
+
+    def __init__(self, reply="Hello there.", finish="stop", delay=None, tracker=None):
         self.requests, self.reply, self.finish = [], reply, finish
+        self.delay, self.tracker = delay or (lambda text: 0), tracker or Tracker()
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -35,7 +46,16 @@ class FakeLlamaServer:
                 if self.path == "/tokenize":
                     out = {"tokens": list(range(len(body["content"].split())))}
                 else:
-                    out = {"choices": [{"message": {"content": fake.reply}, "finish_reason": fake.finish}],
+                    text, t = body["messages"][-1]["content"], fake.tracker
+                    with t.lock:
+                        t.active += 1
+                        t.peak = max(t.peak, t.active)
+                    time.sleep(fake.delay(text))
+                    with t.lock:
+                        t.active -= 1
+                        t.finished.append(text)
+                    reply = fake.reply(text) if callable(fake.reply) else fake.reply
+                    out = {"choices": [{"message": {"content": reply}, "finish_reason": fake.finish}],
                            "timings": {"prompt_ms": 12.0}}
                 data = json.dumps(out).encode()
                 self.send_response(200)
@@ -43,6 +63,11 @@ class FakeLlamaServer:
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+
+            def do_GET(self):
+                self.send_response(200 if self.path == "/health" else 404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
             def log_message(self, *args):
                 pass
@@ -100,12 +125,24 @@ class LlamaServerExecutor(unittest.TestCase):
         self.assertEqual((out["clean"], out["model"], out["stats"]),
                          ("um so the plan works", "looping looping looping", {"chunks": 1, "guarded": 0, "limited": 1}))
 
-    def test_clean_many_keeps_item_order_when_run_in_parallel(self):
-        fake = FakeLlamaServer(reply="Same words here.")
-        self.addCleanup(fake.close)
-        items = [{"id": f"i{n}", "draft": "same words here"} for n in range(12)]
-        got = [it["id"] for it, _ in hc.clean_many(self.cleaner(fake), self.variant, "k", items)]
-        self.assertEqual(got, [it["id"] for it in items])
+    def test_clean_many_spreads_items_over_servers_and_keeps_each_result_with_its_item(self):
+        tracker = Tracker()
+        # the first drafts answer slowest, so replies come back out of order
+        delay = lambda text: 0.03 * (12 - int(text.split()[1])) if text.startswith("item") else 0  # noqa: E731
+        fakes = [FakeLlamaServer(reply=lambda text: text.capitalize() + ".", delay=delay, tracker=tracker)
+                 for _ in range(2)]
+        for fake in fakes:
+            self.addCleanup(fake.close)
+        cleaner = self.cleaner(fakes[0])
+        cleaner.url = ",".join(f.url for f in fakes)
+        items = [{"id": f"i{n}", "draft": f"item {n} words"} for n in range(12)]
+        with unittest.mock.patch.dict(os.environ, {"V2T_LLAMA_PARALLEL": "2"}):
+            got = [(it["id"], out["model"]) for it, out in hc.clean_many(cleaner, self.variant, "k", items)]
+        self.assertEqual(got, [(f"i{n}", f"Item {n} words.") for n in range(12)])
+        drafts = [t for t in tracker.finished if t.startswith("item")]
+        self.assertNotEqual(drafts, [f"item {n} words" for n in range(12)], "replies finished out of order")
+        self.assertGreaterEqual(tracker.peak, 3, "requests ran at once on both servers")
+        self.assertTrue(all(f.chats() for f in fakes), "both servers took requests")
 
     def test_mlx_refuses_a_sampling_variant(self):
         with self.assertRaises(SystemExit):
@@ -152,13 +189,85 @@ class EditorRefusal(unittest.TestCase):
         editor.call("reflect-2", "P", co.SCHEMA_REFLECT)
         self.assertEqual(editor.client.requests[2]["extra_body"]["output_config"], {"effort": "high"})
 
+    def test_a_plain_reply_of_the_wrong_shape_is_retried(self):
+        bad = '{"candidates": [{"rationale": "r", "focus": "f", "system": "s", "sampling": {"temperature": 0, "top_p": 1, "repeat_penalty": 1}, "examples": [["a", "A"]]}]}'
+        good = bad.replace('[["a", "A"]]', '[{"raw": "a", "clean": "A"}]')
+        editor = self.editor([("refusal", ""), ("end_turn", bad), ("end_turn", good)])
+        self.assertEqual(editor.call("propose-1", "P", co.SCHEMA_PROPOSE), json.loads(good))
+
     def test_three_refusals_give_none(self):
         editor = self.editor([("refusal", "")] * 3)
         self.assertIsNone(editor.call("propose-1", lambda n: f"P{n}", co.SCHEMA_PROPOSE))
         self.assertEqual([r["messages"][0]["content"][:2] for r in editor.client.requests], ["P0", "P1", "P2"])
 
 
+class RunFiles(unittest.TestCase):
+    """Run files under a scratch ROOT: resuming, re-guarding, scoring and export."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        patcher = unittest.mock.patch.object(hc, "ROOT", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        items = [{"id": "a", "batch": 1, "kinds": ["filler"], "draft": "so um we ship it", "intended": "So we ship it."}]
+        (self.root / "synth.jsonl").write_text("".join(json.dumps(i) + "\n" for i in items))
+        (self.root / "runs" / "dev").mkdir(parents=True)
+
+    def write_run(self, name, rows):
+        path = self.root / "runs" / "dev" / f"{name}.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return path
+
+    def test_reguard_redoes_a_sampled_run_of_a_named_variant(self):
+        path = self.write_run("v2+train3+t0.3p1rp1@gguf-x", [{
+            "id": "a", "clean": "stale", "model": "So we ship it.", "model_parts": ["So we ship it."],
+            "limited_parts": [False], "stats": {"chunks": 1, "guarded": 0, "limited": 0}, "seconds": 0}])
+        hc.cmd_reguard(SimpleNamespace(set="dev"))
+        self.assertEqual(json.loads(path.read_text())["clean"],
+                         hc.guard(hc._variants()["v2+train3"], "so um we ship it", "So we ship it."))
+
+    def test_an_empty_model_reply_counts_against_the_model_only_score(self):
+        rec = {"model_parts": [""], "limited_parts": [False], "stats": {"chunks": 1, "guarded": 1, "limited": 0}, "seconds": 0}
+        path = self.write_run("v@gguf-x", [{"id": "a", "clean": "so um we ship it", "model": ""} | rec])
+        self.assertEqual(hc.score_run(hc.load_set("dev"), path)["zer_model"], 0.0)
+
+    def test_a_run_does_not_resume_over_another_harness(self):
+        path = self.write_run("opt-c@gguf-x", [])
+        path.with_suffix(".harness").write_text("someotherhash\n")
+        (self.root / "opt" / "c").mkdir(parents=True)
+        (self.root / "opt" / "c" / "harness.json").write_text(json.dumps({"harness": {"system": "s", "examples": []}}))
+        args = SimpleNamespace(variant="opt:c", model="gguf-x", set="dev", limit=None, sampling=None)
+        with self.assertRaisesRegex(SystemExit, "another harness"):
+            hc.cmd_run(args)
+
+    def test_model_chunks_keeps_each_chunks_token_limit(self):
+        rec = {"model_parts": ["A.", "looping"], "limited_parts": [False, True], "stats": {"limited": 1}}
+        self.assertEqual(hc.model_chunks(rec, ["a", "b"]), [("a", "A.", False), ("b", "looping", True)])
+        self.assertIsNone(hc.model_chunks({"model_parts": ["A.", "x"], "stats": {"limited": 1}}, ["a", "b"]),
+                          "an old record cannot say which chunk hit its limit")
+
+
+class Serve(unittest.TestCase):
+    def test_serve_refuses_a_port_another_server_answers_on(self):
+        fake = FakeLlamaServer()
+        self.addCleanup(fake.close)
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        (folder / "Qwen_Qwen3.5-2B-Q4_K_M.gguf").write_bytes(b"")
+        port = int(fake.url.rsplit(":", 1)[1])
+        env = {"V2T_GGUF_DIR": str(folder), "LLAMA_SERVER": "/bin/true"}
+        args = SimpleNamespace(model="gguf-2b", port=port, servers=1, parallel=1, threads=1, slot_ctx=64, start_timeout=5)
+        with unittest.mock.patch.dict(os.environ, env), self.assertRaisesRegex(SystemExit, "already in use"):
+            hc.cmd_serve(args)
+
+
 class HarnessSampling(unittest.TestCase):
+    def test_a_greedy_only_campaign_drops_the_editors_sampling(self):
+        h = co._clean_harness({"system": "s", "examples": [], "sampling": {"temperature": 0.7, "top_p": 0.9,
+                                                                            "repeat_penalty": 1.1}}, greedy_only=True)
+        self.assertEqual(h["sampling"], hc.GREEDY)
+
     def test_editor_sampling_is_clamped_to_a_sane_range(self):
         h = co._clean_harness({"system": " s ", "examples": [{"raw": "a", "clean": "A"}],
                                "sampling": {"temperature": 9, "top_p": 0, "repeat_penalty": 0.1}})
