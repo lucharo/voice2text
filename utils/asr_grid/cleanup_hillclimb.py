@@ -844,7 +844,7 @@ def cmd_serve(a) -> None:
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so `finally` stops the servers
     ports = list(range(a.port, a.port + a.servers))
-    busy = [p for p in ports if _answers(f"http://127.0.0.1:{p}/health") is not None]
+    busy = [p for p in ports if _port_taken(p)]
     if busy:  # another server there would be scored under this model's name
         sys.exit(f"ports already in use: {busy}")
     if not path.exists():
@@ -885,6 +885,15 @@ def cmd_serve(a) -> None:
     finally:
         for p in procs:
             p.terminate()
+
+
+def _port_taken(port: int) -> bool:
+    """Whether something already listens on 127.0.0.1:`port`, HTTP or not."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(1)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
 def _answers(url: str) -> bytes | None:

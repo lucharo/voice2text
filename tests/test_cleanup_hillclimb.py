@@ -291,8 +291,9 @@ class RunFiles(unittest.TestCase):
 
 
 class Serve(unittest.TestCase):
-    def test_serve_refuses_a_port_another_server_answers_on_before_downloading(self):
-        fake = FakeLlamaServer()
+    def test_serve_refuses_a_taken_port_before_downloading(self):
+        fake = FakeLlamaServer()  # answers 404 to /health: taken all the same
+        fake.server.RequestHandlerClass.do_GET = lambda handler: (handler.send_response(404), handler.end_headers())
         self.addCleanup(fake.close)
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
@@ -335,8 +336,10 @@ class OptimiserLoop(unittest.TestCase):
         replies = self.replies
 
         class FakeEditor:
-            def __init__(self, root, effort):
-                pass  # like the real editor, writes no calls.jsonl until it calls
+            made = 0
+
+            def __init__(self, root, effort):  # like the real editor, writes no calls.jsonl until it calls
+                FakeEditor.made += 1
 
             def call(self, stage, prompt, schema):
                 return replies.get(stage.split("-")[0])
@@ -384,9 +387,10 @@ class OptimiserLoop(unittest.TestCase):
         state = self.run_main("--steps", "1", "--min-gain", "0.1")
         self.assertEqual(state["harness"]["system"], self.START)
 
-    def test_a_fresh_campaign_with_no_steps_scores_its_start_and_ends(self):
+    def test_a_fresh_campaign_with_no_steps_scores_its_start_without_the_editor(self):
         state = self.run_main("--steps", "0")
         self.assertEqual((state["step"], state["harness"]["system"], state["dev"]["zer"]), (0, self.START, 0.5))
+        self.assertEqual(co.Editor.made, 0, "no Vertex AI client for a run with no steps")
 
     def test_a_resumed_campaign_rescores_its_incumbent(self):
         campaign = self.root / "opt" / "c"

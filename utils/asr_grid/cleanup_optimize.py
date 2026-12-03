@@ -347,7 +347,8 @@ def main() -> None:
     root = hc.ROOT / "opt" / a.campaign
     root.mkdir(parents=True, exist_ok=True)
     probe, dev = hc.load_set("train"), hc.load_set("dev")
-    ex, editor = Executor(a.model), Editor(root, a.effort)
+    # the editor (Vertex AI) only when there are steps to take: scoring the incumbent needs none
+    ex, editor = Executor(a.model), Editor(root, a.effort) if a.steps > 0 else None
     lib_path, h_path = root / "library.json", root / "harness.json"
     library = json.loads(lib_path.read_text()) if lib_path.exists() else []
     if h_path.exists():
