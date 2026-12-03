@@ -642,6 +642,21 @@ def clean_many(cleaner, variant: Variant, mode_key: str, items: list[dict]):
         yield from zip(items, ex.map(lambda it: clean_one(local.cleaner, variant, mode_key, it["draft"]), items))
 
 
+def local_weights(model: str) -> str:
+    """A short SHA-256 of a gguf-local- model's file in V2T_GGUF_DIR, or "" for a published model
+    (its name pins its file)."""
+    if not model.startswith("gguf-local-"):
+        return ""
+    path = Path(os.environ.get("V2T_GGUF_DIR", ROOT / "gguf")).expanduser() / gguf_source(model).rsplit("/", 1)[1]
+    if not path.exists():
+        sys.exit(f"{path} is missing: set V2T_GGUF_DIR to the folder that holds the model this server serves")
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 24), b""):
+            digest.update(block)
+    return "weights:" + digest.hexdigest()[:16]
+
+
 def variant_fingerprint(variant: Variant | None) -> str:
     """A short hash of what a variant sends the model and how its text is guarded."""
     if variant is None:
@@ -694,9 +709,11 @@ def cmd_run(a) -> None:
     path = ROOT / "runs" / a.set / f"{name}@{a.model}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     # a run resumes only with the harness that wrote it (opt:<campaign> moves as a search goes on)
-    stamp, print_ = path.with_suffix(".harness"), variant_fingerprint(variant)
+    # a gguf-local- model's weights can be replaced under the same name, so its stamp carries their hash
+    weights = local_weights(a.model)
+    stamp, print_ = path.with_suffix(".harness"), variant_fingerprint(variant) + (f" {weights}" if weights else "")
     if path.exists() and stamp.exists() and stamp.read_text().strip() != print_:
-        sys.exit(f"{path} was written with another harness; move it aside to run this one")
+        sys.exit(f"{path} was written with another harness or other weights; move it aside to run this one")
     if path.exists() and path.stat().st_size and not stamp.exists():
         sys.exit(f"{path} has no harness stamp, so it may hold another harness's drafts: move it aside, "
                  f"or if you know it is this harness, write {print_} to {stamp}")

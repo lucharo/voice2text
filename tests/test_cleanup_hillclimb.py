@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "utils/asr_grid"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import cleanup_distil as cd
 import cleanup_hillclimb as hc
 import cleanup_optimize as co
 
@@ -321,6 +322,22 @@ class RunFiles(unittest.TestCase):
         self.assertIn("w@gguf-x: no judged drafts in its summary, left out", out.getvalue())
         self.assertEqual(sum("Voice Arena" in line for line in out.getvalue().splitlines()), 2)
 
+    def test_a_run_of_a_local_gguf_does_not_resume_over_other_weights(self):
+        gguf = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, gguf)
+        (gguf / "student.gguf").write_bytes(b"epoch 1")
+        self.write_run("v2+train3@gguf-local-student", [])
+        args = SimpleNamespace(variant="v2+train3", model="gguf-local-student", set="dev", limit=None, sampling=None)
+        with unittest.mock.patch.dict(os.environ, {"V2T_GGUF_DIR": str(gguf)}):
+            first = hc.local_weights("gguf-local-student")
+            (self.root / "runs" / "dev" / "v2+train3@gguf-local-student.harness").write_text(
+                hc.variant_fingerprint(hc._variants()["v2+train3"]) + f" {first}\n")
+            (gguf / "student.gguf").write_bytes(b"epoch 2")
+            self.write_run("v2+train3@gguf-local-student", [{"id": "z", "clean": "x"}])
+            with self.assertRaisesRegex(SystemExit, "other weights"):
+                hc.cmd_run(args)
+        self.assertTrue(first.startswith("weights:"))
+
     def test_model_chunks_keeps_each_chunks_token_limit(self):
         rec = {"model_parts": ["A.", "looping"], "limited_parts": [False, True], "stats": {"limited": 1}}
         self.assertEqual(hc.model_chunks(rec, ["a", "b"]), [("a", "A.", False), ("b", "looping", True)])
@@ -437,6 +454,21 @@ class OptimiserLoop(unittest.TestCase):
         (campaign / "harness.json").write_text(json.dumps({"step": 3, "harness": h, "dev": {"zer": 0.99}}))
         state = self.run_main("--steps", "0")
         self.assertEqual((state["step"], state["dev"]["zer"]), (3, 0.5))
+
+
+class DistilMerge(unittest.TestCase):
+    def test_merged_text_weights_replace_the_base_and_the_rest_stays(self):
+        base = {"model.language_model.layers.0.w": ("base", "bf16"), "model.language_model.embed_tokens.weight": ("base", "bf16"),
+                "model.visual.blocks.0.w": ("vision", "bf16"), "mtp.fc.weight": ("mtp", "bf16")}
+        merged = {"model.layers.0.w": "trained", "model.embed_tokens.weight": "trained-embed", "lm_head.weight": "tied"}
+        got = cd.place_in_base(base, merged, lambda v, like: (v, like[1]))
+        self.assertEqual(got, {"model.language_model.layers.0.w": ("trained", "bf16"),
+                               "model.language_model.embed_tokens.weight": ("trained-embed", "bf16"),
+                               "model.visual.blocks.0.w": ("vision", "bf16"), "mtp.fc.weight": ("mtp", "bf16")})
+
+    def test_a_merged_weight_with_no_place_in_the_base_is_refused(self):
+        with self.assertRaisesRegex(KeyError, "no place in the base"):
+            cd.place_in_base({"model.language_model.a": 1}, {"model.b": 2}, lambda v, like: v)
 
 
 class Spearman(unittest.TestCase):

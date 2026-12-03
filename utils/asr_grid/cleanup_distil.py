@@ -1,3 +1,14 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "torch>=2.4",
+#   "transformers>=5.20",
+#   "peft>=0.20",
+#   "safetensors",
+#   "huggingface_hub",
+#   "numpy<2.4",
+# ]
+# ///
 """Distil the casual cleanup into a small model with LoRA, for the cleanup search (#253, stage 4).
 
 Maintainer-only. The student sees exactly what v2t sends it (the shipped prompt, variant `casual`:
@@ -7,9 +18,12 @@ training splits only (synth v1 `train`, synth v2 `v2-train`), never Voice Arena.
 written by Claude Opus 5.5 passed the guard unchanged more often than Qwen3.5 4B's own cleanups with
 its searched prompt (192 against 179 of 250 drafts), so it is the teacher.
 
-    python utils/asr_grid/cleanup_distil.py data                     # train.jsonl, with the guard check
-    python utils/asr_grid/cleanup_distil.py train --base Qwen/Qwen3.5-0.8B --out ~/distil/q08b --epochs 3
-    python utils/asr_grid/cleanup_distil.py merge --base Qwen/Qwen3.5-0.8B --adapter ~/distil/q08b/epoch3 \\
+Training dependencies stay out of the app: `uv run` reads them from the script block above (add
+`--index-url https://download.pytorch.org/whl/cpu` on a machine without a GPU).
+
+    uv run utils/asr_grid/cleanup_distil.py data                     # train.jsonl, with the guard check
+    uv run utils/asr_grid/cleanup_distil.py train --base Qwen/Qwen3.5-0.8B --out ~/distil/q08b --epochs 3
+    uv run utils/asr_grid/cleanup_distil.py merge --base Qwen/Qwen3.5-0.8B --adapter ~/distil/q08b/epoch2 \\
         --out ~/distil/q08b-merged
 
 The merged model converts like any Qwen3.5 checkpoint: `mlx_lm.convert --hf-path <merged> -q
@@ -143,9 +157,6 @@ def cmd_merge(a) -> None:
 
     _tok, model = load_text_model(a.base)
     model = PeftModel.from_pretrained(model, str(Path(a.adapter).expanduser())).merge_and_unload()
-    # the text model's names in memory ("model.layers.0…") sit under "model.language_model." in the base
-    merged = {k.replace("model.", "model.language_model.", 1) if k.startswith("model.") else k: v
-              for k, v in model.state_dict().items()}
     base_dir = Path(snapshot_download(a.base))
     out = Path(a.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
@@ -153,17 +164,32 @@ def cmd_merge(a) -> None:
     for shard in sorted(base_dir.glob("*.safetensors")):
         with safe_open(shard, "pt") as f:
             tensors.update({k: f.get_tensor(k) for k in f.keys()})
-    missing = [k for k in merged if k not in tensors and k != "lm_head.weight"]
-    if missing:
-        sys.exit(f"{len(missing)} merged weights have no place in the base checkpoint: {missing[:3]}")
-    for k, v in merged.items():
-        if k in tensors:
-            tensors[k] = v.to(tensors[k].dtype).contiguous()
+    try:
+        tensors = place_in_base(tensors, model.state_dict(), lambda v, like: v.to(like.dtype).contiguous())
+    except KeyError as error:
+        sys.exit(str(error))
     save_file(tensors, out / "model.safetensors", metadata={"format": "pt"})
     for f in base_dir.iterdir():
         if f.suffix != ".safetensors" and not f.name.endswith(".index.json") and f.is_file():
             shutil.copy(f, out / f.name)
-    print(f"merged {len(merged)} weights into the base layout -> {out}")
+    print(f"merged the adapter into the base layout -> {out}")
+
+
+def place_in_base(base: dict, merged: dict, cast) -> dict:
+    """The base checkpoint's tensors with the merged text model's in their place. The text model's
+    names in memory ("model.layers.0…") sit under "model.language_model." in the base; the tied
+    output layer has no tensor of its own there; every other base tensor (vision, multi-token
+    prediction) is kept as it is. `cast(merged_tensor, base_tensor)` converts to the base's dtype."""
+    out = dict(base)
+    named = {k.replace("model.", "model.language_model.", 1) if k.startswith("model.") else k: v
+             for k, v in merged.items()}
+    missing = [k for k in named if k not in base and k != "lm_head.weight"]
+    if missing:
+        raise KeyError(f"{len(missing)} merged weights have no place in the base checkpoint: {missing[:3]}")
+    for k, v in named.items():
+        if k in base:
+            out[k] = cast(v, base[k])
+    return out
 
 
 def main() -> None:
