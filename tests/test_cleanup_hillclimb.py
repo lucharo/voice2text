@@ -2,6 +2,7 @@
 server on localhost that records each request and answers as llama-server does."""
 
 import contextlib
+import csv
 import json
 import os
 import shutil
@@ -236,6 +237,28 @@ class RunFiles(unittest.TestCase):
         hc.cmd_reguard(SimpleNamespace(set="dev"))
         self.assertEqual(json.loads(path.read_text())["clean"],
                          hc.guard(hc._variants()["v2+train3"], "so um we ship it", "So we ship it."))
+
+    def test_reguard_reads_a_sampling_suffix_written_in_exponent_form(self):
+        self.assertEqual(hc.run_variant("v2+train3+t1e-05p1rp1@gguf-x"), hc._variants()["v2+train3"])
+
+    def test_a_length_only_export_uses_the_runs_own_length_guard(self):
+        raw, said = "We can we can we can meet at noon", "We can meet at noon."
+        va = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, va)
+        with open(va / "data.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=["id", "v2t_raw", "v2t_clean", "cleanup_model", "cleanup_s"])
+            w.writeheader()
+            w.writerow({"id": "c1", "v2t_raw": raw, "v2t_clean": "", "cleanup_model": "", "cleanup_s": ""})
+        (self.root / "runs" / "va").mkdir()
+        rec = {"id": "c1", "clean": raw, "model": said, "model_parts": [said], "limited_parts": [False],
+               "stats": {"chunks": 1, "guarded": 1, "limited": 0}, "seconds": 0}
+        out = {}
+        for run in ("casual-0.6.2@gguf-x", "v2+train3@gguf-x"):  # without and with the disfluency guard
+            (self.root / "runs" / "va" / f"{run}.jsonl").write_text(json.dumps(rec) + "\n")
+            with unittest.mock.patch.object(hc, "VA", va):
+                hc.cmd_va_csv(SimpleNamespace(run=run, model_text=False, length_guard_only=True))
+            out[run] = next(csv.DictReader(open(va / f"data-{run}+length.csv")))["v2t_clean"]
+        self.assertEqual(out, {"casual-0.6.2@gguf-x": raw, "v2+train3@gguf-x": said})
 
     def test_an_empty_model_reply_counts_against_the_model_only_score(self):
         rec = {"model_parts": [""], "limited_parts": [False], "stats": {"chunks": 1, "guarded": 1, "limited": 0}, "seconds": 0}

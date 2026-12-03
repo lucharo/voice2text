@@ -540,6 +540,22 @@ def variant_fingerprint(variant: Variant | None) -> str:
     return hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:12]
 
 
+SAMPLING_SUFFIX = re.compile(r"\+t[0-9.e+-]+p[0-9.e+-]+rp[0-9.e+-]+$")  # cmd_run's --sampling name, :g numbers
+
+
+def run_variant(run: str, variants: dict | None = None) -> Variant | None:
+    """The variant a run file (`<variant>[+sampling]@<model>`) was made with, or None when it is
+    raw or unknown."""
+    name = SAMPLING_SUFFIX.sub("", run.rsplit("@", 1)[0])
+    v = (variants or _variants()).get(name)
+    if v is None and name.startswith("opt-"):
+        try:
+            v = get_variant("opt:" + name[4:])
+        except FileNotFoundError:
+            v = None
+    return v
+
+
 def get_variant(name: str) -> Variant | None:
     """A named variant, or `opt:<campaign>`, the harness cleanup_optimize.py kept for a campaign: its
     live state under ROOT/opt, else the copy committed in cleanup_harnesses/ (#253's campaigns)."""
@@ -679,13 +695,7 @@ def cmd_reguard(a) -> None:
 
     variants, items = _variants(), {i["id"]: i for i in load_set(a.set)}
     for path in sorted((ROOT / "runs" / a.set).glob("*.jsonl")):
-        name = re.sub(r"\+t[\d.]+p[\d.]+rp[\d.]+$", "", path.stem.rsplit("@", 1)[0])  # run --sampling's suffix
-        v = variants.get(name)
-        if v is None and name.startswith("opt-"):
-            try:
-                v = get_variant("opt:" + name[4:])
-            except FileNotFoundError:
-                v = None
+        v = run_variant(path.stem, variants)
         if v is None:
             continue
         rows, redone = [json.loads(line) for line in path.read_text().splitlines()], 0
@@ -712,6 +722,8 @@ def cmd_va_csv(a) -> None:
     from v2t import backends
 
     name = a.run + ("+model" if a.model_text else "+length" if a.length_guard_only else "")
+    made_with = run_variant(a.run)  # its own length guard: disfluency-aware or not
+    disfluencies = made_with.disfluencies if made_with else True
     unknown = []
     for r in rows:
         # --model-text: the small model's own text for each chunk, before v2t's guard.
@@ -725,7 +737,7 @@ def cmd_va_csv(a) -> None:
                 unknown.append(r["id"])
                 continue
             r["v2t_clean"] = " ".join(
-                c if hit or not m.strip() or (a.length_guard_only and not backends.within_length_guard(c, m.strip(), "casual", True))
+                c if hit or not m.strip() or (a.length_guard_only and not backends.within_length_guard(c, m.strip(), "casual", disfluencies))
                 else m.strip()
                 for c, m, hit in per).strip()
         else:

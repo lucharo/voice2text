@@ -353,8 +353,10 @@ def main() -> None:
     if h_path.exists():
         state = json.loads(h_path.read_text())
     else:
-        v = hc._variants()[a.start]
-        h0 = {"system": v.system, "examples": [list(e) for e in v.examples], "sampling": dict(hc.GREEDY)}
+        v = hc.get_variant(a.start)  # a built-in variant or opt:<campaign>
+        if v is None:
+            raise SystemExit(f"--start {a.start} has no prompt to optimise; start from a variant such as v2+train3")
+        h0 = {"system": v.system, "examples": [list(e) for e in v.examples], "sampling": hc.GREEDY | v.sampling}
         state = {"step": 0, "harness": h0, "dev": None}
     params = {"0.8b": "0.8B parameters", "2b": "2B parameters", "4b": "4B parameters", "3b": "3B parameters"}
     params = next((v for k, v in params.items() if a.model.endswith("-" + k) or a.model == k), "1 to 4B parameters")
@@ -446,7 +448,8 @@ def main() -> None:
                 kept = name
                 cur, state["harness"] = h, h
                 state["dev"] = {k: v for k, v in d.items() if k != "per"}
-                cur_probe_out = ex.run(cur, probe)
+                # the best candidate was probed already; only a composed harness needs a probe run
+                cur_probe_out = best["out"] if name == "best candidate" else ex.run(cur, probe)
                 cur_probe = score(probe, cur_probe_out)
         decision = {"step": step, "kept": kept, "dev": state["dev"]["zer"],
                     "finalists": [{"name": n, "dev": z, "dev_model": d["zer_model"], "median_s": d["median_s"]}
