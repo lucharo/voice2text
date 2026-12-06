@@ -150,12 +150,21 @@ def next_recording_path(stamp: str) -> Path:
     return directory / (f"{stamp}.wav" if next_seq == 1 else f"{stamp}_{next_seq}.wav")
 
 
-def recording_for_id(row_id: int) -> Path | None:
-    """Kept recording matching SQLite history `row_id`, or None if pruned or absent."""
+def recording_for_id(row_id: int, ts: str | None = None) -> Path | None:
+    """Kept recording matching SQLite history `row_id` (and `ts`, when given, so a
+    rebuilt database reusing low ids never points at an older recording), or None."""
     target = str(row_id)
+    expected_stamp: str | None = None
+    if ts:
+        try:
+            expected_stamp = recording_stamp(ts)
+        except (TypeError, ValueError):
+            return None
     for path in reversed(kept_recordings()):
         match = _RECORDING_NAME.match(path.name)
         if match and match.group(2) == target:
+            if expected_stamp is not None and match.group(1) != expected_stamp:
+                continue
             return path
     return None
 

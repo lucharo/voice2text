@@ -358,7 +358,7 @@ def _history_header(record: dict) -> str:
     if switched := record.get("input_switched_to"):
         parts.append(f"switched to {switched}")
     if isinstance(row_id := record.get("id"), int) and (
-        kept := config.recording_for_id(row_id)
+        kept := config.recording_for_id(row_id, record.get("ts"))
     ):
         parts.append(kept.name)
     return " · ".join(parts)

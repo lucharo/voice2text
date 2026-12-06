@@ -1507,7 +1507,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertIsNone(config.recording_for_id(rows[0]["id"]))
 
         for row, expected_samples in zip(rows[1:], (16, 24, 32)):
-            path = config.recording_for_id(row["id"])
+            path = config.recording_for_id(row["id"], row["ts"])
             self.assertIsNotNone(path)
             self.assertEqual(
                 path.name,
@@ -1517,14 +1517,20 @@ class V2TSmokeTests(unittest.TestCase):
             rate, pcm = wavfile.read(path)
             self.assertEqual((rate, pcm.shape), (16000, (expected_samples,)))
 
+        # A stale file sharing only the row id (e.g. from a rebuilt history.sqlite)
+        # must not match a newer row with a different timestamp.
+        stale = config.recordings_dir() / f"2020-01-01T00-00-00Z-{rows[0]['id']}.wav"
+        stale.write_bytes(b"old")
+        self.assertIsNone(config.recording_for_id(rows[0]["id"], rows[0]["ts"]))
+
         last = config.last_audio_path()
         self.assertEqual(wavfile.read(last)[1].shape, (32,))
-        self.assertEqual(last.stat().st_ino, config.recording_for_id(rows[-1]["id"]).stat().st_ino)
+        self.assertEqual(last.stat().st_ino, config.recording_for_id(rows[-1]["id"], rows[-1]["ts"]).stat().st_ino)
 
         code, out, _err = self._history_output([])
         self.assertEqual(code, 0)
-        self.assertIn(config.recording_for_id(rows[-1]["id"]).name, out)
-        self.assertNotIn(f"-{rows[0]['id']}.wav", out)
+        self.assertIn(config.recording_for_id(rows[-1]["id"], rows[-1]["ts"]).name, out)
+        self.assertNotIn(stale.name, out)
 
     def test_recent_recordings_keep_last_n_when_history_is_off(self):
         lock = config.acquire_instance_lock()
