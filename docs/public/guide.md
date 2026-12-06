@@ -41,13 +41,13 @@ v2t history standup
 
 History keeps raw and cleaned text with timings and input details. In the menu app, **Transcription History** opens the window's History page: search, switch between the cleaned and the raw text, and copy any dictation. **Copy Last Transcription** in the menu recovers text that landed in the wrong window.
 
-By default, each new recording replaces the last saved recording. To transcribe it again:
+By default, v2t keeps the last 10 recordings under `~/.v2t/run/recordings/` (named `<UTC timestamp>-<history id>.wav`, and shown in `v2t history`), with `~/.v2t/run/last-recording.wav` pointing at the latest one. To transcribe the latest again:
 
 ```bash
 v2t transcribe ~/.v2t/run/last-recording.wav
 ```
 
-Turn off `behavior.save_history` or `behavior.keep_last_audio` in the [config](reference/config.md) to stop keeping those records.
+Adjust `behavior.keep_audio_count`, or turn off `behavior.save_history` or `behavior.keep_last_audio` in the [config](reference/config.md) to stop keeping those records.
 
 ## Dictionary
 

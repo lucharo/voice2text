@@ -32,13 +32,13 @@ Copy the displayed cleaned text and paste it into the intended field.
 
 Speak while watching System Settings → Sound → Input. If the input meter stays flat, choose another microphone. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
 
-To retry the last recording:
+To retry the last recording (or any of the last 10 in `~/.v2t/run/recordings/`, named with their UTC timestamp and history id):
 
 ```bash
 v2t transcribe ~/.v2t/run/last-recording.wav
 ```
 
-`behavior.keep_last_audio` must be enabled, as it is by default.
+`behavior.keep_last_audio` must be enabled, as it is by default (`behavior.keep_audio_count`, default `10`, controls how many are kept).
 
 ## Cleanup changed what I said
 

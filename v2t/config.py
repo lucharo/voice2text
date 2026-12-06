@@ -43,7 +43,8 @@ class Config:
     sample_rate: int = 16000
     pause_music: bool = False
     save_history: bool = True
-    keep_last_audio: bool = True  # run/last-recording.wav, overwritten each time
+    keep_last_audio: bool = True  # run/recordings/ (last N) and run/last-recording.wav
+    keep_audio_count: int = 10  # how many recent recordings to keep (0 keeps none)
     ollama_url: str = "http://localhost:11434"
 
 
@@ -86,6 +87,61 @@ def live_socket_path() -> Path:
 def last_audio_path() -> Path:
     """The most recent recording's audio, kept so a cut transcription can be redone."""
     return run_dir() / "last-recording.wav"
+
+
+def recordings_dir() -> Path:
+    """Recent kept recordings, one WAV per dictation, named to match history rows."""
+    return run_dir() / "recordings"
+
+
+_RECORDING_NAME = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)(?:-(\d+)|_(\d+))?\.wav$"
+)
+
+
+def recording_stamp(ts: str | None = None) -> str:
+    """Filename-safe UTC timestamp (`2026-12-06T18-09-36Z`) matching history's `ts`."""
+    moment = (
+        datetime.fromisoformat(ts).astimezone(timezone.utc)
+        if ts
+        else datetime.now(timezone.utc)
+    )
+    return moment.strftime("%Y-%m-%dT%H-%M-%SZ")
+
+
+def _recording_sort_key(path: Path) -> tuple[str, int, int, int, str]:
+    match = _RECORDING_NAME.match(path.name)
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+    except OSError:
+        mtime_ns = 0
+    if not match:
+        return ("", -1, 0, mtime_ns, path.name)
+    stamp, row_id, seq = match.groups()
+    if row_id is not None:
+        return (stamp, 1, int(row_id), mtime_ns, path.name)
+    return (stamp, 0, int(seq) if seq is not None else 1, mtime_ns, path.name)
+
+
+def kept_recordings() -> list[Path]:
+    """Kept recording WAVs in `recordings_dir()`, oldest first."""
+    directory = recordings_dir()
+    if not directory.is_dir():
+        return []
+    return sorted(
+        (path for path in directory.iterdir() if path.is_file() and path.suffix == ".wav"),
+        key=_recording_sort_key,
+    )
+
+
+def recording_for_id(row_id: int) -> Path | None:
+    """Kept recording matching SQLite history `row_id`, or None if pruned or absent."""
+    target = str(row_id)
+    for path in reversed(kept_recordings()):
+        match = _RECORDING_NAME.match(path.name)
+        if match and match.group(2) == target:
+            return path
+    return None
 
 
 def _private_dir(path: Path) -> Path:
@@ -228,6 +284,7 @@ _SECTIONS = {
         "pause_music": "pause_music",
         "save_history": "save_history",
         "keep_last_audio": "keep_last_audio",
+        "keep_audio_count": "keep_audio_count",
     },
     "ollama": {"url": "ollama_url"},
 }
@@ -265,8 +322,18 @@ def _validate(cfg: Config) -> None:
             raise SystemExit(
                 f"invalid {field} {value!r}; choose: {', '.join(sorted(allowed))}"
             )
-    if not isinstance(cfg.sample_rate, int) or cfg.sample_rate <= 0:
+    if (
+        isinstance(cfg.sample_rate, bool)
+        or not isinstance(cfg.sample_rate, int)
+        or cfg.sample_rate <= 0
+    ):
         raise SystemExit("audio.sample_rate must be a positive integer")
+    if (
+        isinstance(cfg.keep_audio_count, bool)
+        or not isinstance(cfg.keep_audio_count, int)
+        or cfg.keep_audio_count < 0
+    ):
+        raise SystemExit("behavior.keep_audio_count must be a non-negative integer")
     for field in (
         "cleanup_enabled",
         "live_transcript",
@@ -313,7 +380,8 @@ sample_rate = 16000
 [behavior]
 pause_music = false
 save_history = true    # one row per transcription in history/history.sqlite
-keep_last_audio = true # keep the last recording's audio at run/last-recording.wav (v2t transcribe it if a dictation came out cut)
+keep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)
+keep_audio_count = 10  # how many recent recordings to keep (0 keeps none)
 
 [ollama]
 url = "http://localhost:11434"
@@ -556,7 +624,7 @@ def _import_legacy_history(con: sqlite3.Connection) -> int:
     return count
 
 
-def _insert_history(con: sqlite3.Connection, record: dict) -> None:
+def _insert_history(con: sqlite3.Connection, record: dict) -> int:
     known = [name for name, _kind in HISTORY_COLUMNS]
     row = {name: record[name] for name in known if name in record}
     extra = {k: v for k, v in record.items() if k not in known and k != "id"}
@@ -566,15 +634,16 @@ def _insert_history(con: sqlite3.Connection, record: dict) -> None:
         if row.get(name) is not None:
             row[name] = int(bool(row[name]))
     names = list(row)
-    con.execute(
+    cursor = con.execute(
         f"INSERT INTO transcriptions ({', '.join(names)}) "
         f"VALUES ({', '.join('?' * len(names))})",
         [row[name] for name in names],
     )
+    return int(cursor.lastrowid)
 
 
-def append_history(record: dict) -> None:
-    """Add one row. `ts`, `host` and `version` are filled in when absent.
+def append_history(record: dict) -> int:
+    """Add one row and return its SQLite id. `ts`, `host` and `version` are filled in when absent.
 
     Storage trouble surfaces as OSError, like the file it replaced.
     """
@@ -589,8 +658,9 @@ def append_history(record: dict) -> None:
     try:
         con = _history_db()
         try:
-            _insert_history(con, record)
+            row_id = _insert_history(con, record)
             con.commit()
+            return row_id
         finally:
             con.close()
     except sqlite3.Error as error:

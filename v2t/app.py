@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -866,6 +867,8 @@ class VoiceToText:
         self.notice_until = 0.0
         self.partial = ""  # the recording's live words, resent with a notice's status
         self.rate_info: dict = {}  # the rate check's history fields for the job in hand
+        self.kept_audio: Path | None = None  # kept WAV in run/recordings/ for the job in hand
+        self.kept_audio_ts: str | None = None  # UTC ISO timestamp shared with its history row
         self.park_timer: threading.Timer | None = None
         self.warning = ""  # about the last dictation, shown until the next one
         self.shown = False  # the recording is past the hold threshold and visible
@@ -1527,6 +1530,8 @@ class VoiceToText:
     def process_audio(self, frames: list[np.ndarray], audio_s: float):
         next_state, error_message, levels = "idle", "", None
         self.rate_info = {}
+        self.kept_audio = None
+        self.kept_audio_ts = None
         try:
             if self.cancel_requested:
                 return
@@ -1600,22 +1605,38 @@ class VoiceToText:
         """One history row for the current recording, if history is on."""
         if not self.cfg.save_history:
             return
+        ts = fields.pop("ts", None) or self.kept_audio_ts
+        record = {
+            **({"ts": ts} if ts else {}),
+            "trigger": self.trigger,
+            "device": self.input_device,
+            "sample_rate": self.cfg.sample_rate,
+            "audio_s": round(audio_s, 2),
+            **levels,
+            "backend": self.cfg.backend,
+            "model": self.stt_model,
+            **self.rate_info,
+            **fields,
+        }
         try:
-            config.append_history(
-                {
-                    "trigger": self.trigger,
-                    "device": self.input_device,
-                    "sample_rate": self.cfg.sample_rate,
-                    "audio_s": round(audio_s, 2),
-                    **levels,
-                    "backend": self.cfg.backend,
-                    "model": self.stt_model,
-                    **self.rate_info,
-                    **fields,
-                }
-            )
+            row_id = config.append_history(record)
         except OSError as error:
             logger.warning(f"Could not save transcription history: {error}")
+            return
+        if (
+            self.kept_audio is not None
+            and isinstance(row_id, int)
+            and not isinstance(row_id, bool)
+            and row_id > 0
+        ):
+            stamp = config.recording_stamp(ts)
+            named = self.kept_audio.with_name(f"{stamp}-{row_id}.wav")
+            if named != self.kept_audio:
+                try:
+                    os.replace(self.kept_audio, named)
+                except OSError as error:
+                    logger.warning(f"Could not tag kept recording with history id {row_id}: {error}")
+            self.kept_audio = None
 
     def _measured_audio(self, frames: list[np.ndarray]) -> np.ndarray:
         """The recording as one array at the configured rate. A stretch whose blocks came
@@ -1653,26 +1674,65 @@ class VoiceToText:
         return resample_runs(audio, runs, expected)
 
     def _keep_audio(self, audio: np.ndarray) -> None:
-        """Keep this recording's audio as run/last-recording.wav (owner-only, replaced
-        every time) so a dictation that came out cut can be transcribed again with
-        `v2t transcribe`. Never fatal: the transcription matters more than the copy."""
-        path = config.last_audio_path()
-        if not self.cfg.keep_last_audio:
-            path.unlink(
-                missing_ok=True
-            )  # retention off: keep nothing from before either
+        """Keep the last `keep_audio_count` recordings in run/recordings/ (owner-only,
+        tagged with the history row id once recorded) and hardlink the latest as
+        run/last-recording.wav, so any recent dictation that came out cut or wrong can
+        be transcribed again with `v2t transcribe`. Never fatal."""
+        last_path = config.last_audio_path()
+        rec_dir = config.recordings_dir()
+        keep_count = self.cfg.keep_audio_count if self.cfg.keep_last_audio else 0
+        if keep_count <= 0:
+            last_path.unlink(missing_ok=True)
+            if rec_dir.is_dir():
+                for entry in rec_dir.iterdir():
+                    if entry.is_file() and (
+                        entry.suffix == ".wav" or entry.name.endswith(".wav.tmp")
+                    ):
+                        entry.unlink(missing_ok=True)
+                try:
+                    rec_dir.rmdir()
+                except OSError:
+                    pass
+            self.kept_audio = None
+            self.kept_audio_ts = None
             return
-        temp_path = path.with_suffix(".wav.tmp")
+        temp_path = None
+        last_temp = last_path.with_suffix(".wav.tmp")
         try:
             config.ensure_dirs()
+            rec_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            rec_dir.chmod(0o700)
+            now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            stamp = config.recording_stamp(now_iso)
+            target = rec_dir / f"{stamp}.wav"
+            seq = 2
+            while target.exists():
+                target = rec_dir / f"{stamp}_{seq}.wav"
+                seq += 1
+            temp_path = target.with_suffix(".wav.tmp")
             wavfile.write(
                 temp_path, self.cfg.sample_rate, (audio * 32767).astype(np.int16)
             )
             temp_path.chmod(0o600)
-            os.replace(temp_path, path)
+            os.replace(temp_path, target)
+            temp_path = None
+            last_temp.unlink(missing_ok=True)
+            try:
+                os.link(target, last_temp)
+            except OSError:
+                shutil.copy2(target, last_temp)
+                last_temp.chmod(0o600)
+            os.replace(last_temp, last_path)
+            others = [entry for entry in config.kept_recordings() if entry != target]
+            for stale in others[: max(0, len(others) - (keep_count - 1))]:
+                stale.unlink(missing_ok=True)
+            self.kept_audio = target
+            self.kept_audio_ts = now_iso
         except Exception as error:
             logger.warning(f"Could not keep the recording's audio: {error}")
-            temp_path.unlink(missing_ok=True)
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+            last_temp.unlink(missing_ok=True)
 
     def _transcribe_whole(self, audio: np.ndarray) -> str:
         """Whole-file decoding of one recording.
@@ -1713,6 +1773,8 @@ class VoiceToText:
         raw_text = None  # set once some decoder produced the text
         levels = None  # set once the recording's audio is in hand
         self.rate_info = {}
+        self.kept_audio = None
+        self.kept_audio_ts = None
         try:
             if live.cancelled:
                 return
@@ -1856,7 +1918,8 @@ class VoiceToText:
                 )
                 try:
                     audio = self._measured_audio(live.frames)
-                    self._keep_audio(audio)  # a push may have failed before the keep
+                    if self.kept_audio is None:
+                        self._keep_audio(audio)  # a push may have failed before the keep
                     levels = audio_levels(audio, self.cfg.sample_rate)
                     raw_text = self._transcribe_whole(audio)
                     stt_s = time.perf_counter() - live.stopped_at
@@ -2562,6 +2625,8 @@ class VoiceToText:
             if not isinstance(job, tuple):  # the shutdown sentinel; no streamed jobs without a model
                 continue
             frames, duration = job
+            self.kept_audio = None
+            self.kept_audio_ts = None
             audio = self._measured_audio(frames)
             self._keep_audio(audio)
             self._record(duration, audio_levels(audio, self.cfg.sample_rate),

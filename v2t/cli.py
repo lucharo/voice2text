@@ -357,6 +357,10 @@ def _history_header(record: dict) -> str:
         parts.append(f"mic sent {rate / 1000:g} kHz, resampled")
     if switched := record.get("input_switched_to"):
         parts.append(f"switched to {switched}")
+    if isinstance(row_id := record.get("id"), int) and (
+        kept := config.recording_for_id(row_id)
+    ):
+        parts.append(kept.name)
     return " · ".join(parts)
 
 
@@ -568,17 +572,21 @@ def cmd_config(argv: list[str]) -> int:
     if a.init:
         print(f"wrote {config.write_default()}")
         return 0
+    cfg = config.load()
     print(f"home:    {config.home()}")
     print(
         f"config:  {config.config_path()}{'' if config.config_path().exists() else '  (using defaults; v2t config --init to create)'}"
     )
     print(f"history: {config.history_path()}")
-    print(f"audio:   {config.last_audio_path()}  (last recording, if keep_last_audio)")
+    print(
+        f"audio:   {config.recordings_dir()}  "
+        f"(last {cfg.keep_audio_count} recordings + {config.last_audio_path().name}, if keep_last_audio)"
+    )
     if not a.path:
         from dataclasses import asdict
 
         print("\n[effective config]")
-        for k, v in asdict(config.load()).items():
+        for k, v in asdict(cfg).items():
             print(f"  {k} = {v!r}")
     return 0
 

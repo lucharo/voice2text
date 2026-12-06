@@ -11,6 +11,7 @@ The data directory is `$V2T_HOME`, `$XDG_CONFIG_HOME/v2t` or `~/.v2t`, in that o
 | `history/history.sqlite` | Raw and cleaned text with timings |
 | `run/v2t.log` | Log |
 | `run/last-recording.wav` | Latest kept recording, replaced each time |
+| `run/recordings/` | Last `behavior.keep_audio_count` recordings (default 10), named `<UTC timestamp>-<history id>.wav` |
 
 ## Keys
 
@@ -40,6 +41,7 @@ sample_rate = 16000
 pause_music = false
 save_history = true
 keep_last_audio = true
+keep_audio_count = 10
 
 [ollama]
 url = "http://localhost:11434"
@@ -60,7 +62,8 @@ url = "http://localhost:11434"
 | `audio.sample_rate` | Positive integer in Hz | Recording sample rate |
 | `behavior.pause_music` | Boolean | Pause media; requires `nowplaying-cli` |
 | `behavior.save_history` | Boolean | Save [transcription history](../guide.md#history) |
-| `behavior.keep_last_audio` | Boolean | Keep the latest recording |
+| `behavior.keep_last_audio` | Boolean | Keep recent recordings (`run/recordings/` and `run/last-recording.wav`) |
+| `behavior.keep_audio_count` | Non-negative integer | How many recent recordings to keep (default `10`; `0` keeps none) |
 | `ollama.url` | URL | Ollama endpoint |
 
 The menu's **Settings**, **Transcription Model** and **Cleanup Model** choices update their corresponding settings, and the running engine applies them in place once the dictation in hand is done: a new model replaces only that model, and every other setting takes effect without reloading anything. A new `audio.sample_rate` restarts the engine. For other changes, use `v2t config set SECTION.KEY VALUE` and restart the engine, or send it SIGHUP (`kill -HUP <pid>`, with the `pid` from `~/.v2t/run/status.json`) to apply them the same way.

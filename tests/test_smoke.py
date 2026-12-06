@@ -1473,11 +1473,80 @@ class V2TSmokeTests(unittest.TestCase):
         self.addCleanup(lock.close)
         config.ensure_dirs()
         config.last_audio_path().write_bytes(b"stale")
+        config.recordings_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (config.recordings_dir() / "2026-12-06T18-09-36Z-1.wav").write_bytes(b"stale")
         self._process_ones(
             config.Config(cleanup_enabled=False, keep_last_audio=False), 8
         )
         self.assertFalse(config.last_audio_path().exists())
+        self.assertEqual(config.kept_recordings(), [])
         self.assertEqual(config.read_status()["state"], "idle")
+
+        # keep_audio_count = 0 also disables retention and removes kept audio
+        config.last_audio_path().write_bytes(b"stale")
+        config.recordings_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (config.recordings_dir() / "2026-12-06T18-09-36Z-2.wav").write_bytes(b"stale")
+        self._process_ones(
+            config.Config(cleanup_enabled=False, keep_last_audio=True, keep_audio_count=0), 8
+        )
+        self.assertFalse(config.last_audio_path().exists())
+        self.assertEqual(config.kept_recordings(), [])
+
+    def test_recent_recordings_are_kept_up_to_keep_audio_count_and_matched_to_history(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        cfg = config.Config(cleanup_enabled=False, keep_audio_count=3)
+        for samples in (8, 16, 24, 32):
+            self._process_ones(cfg, samples)
+
+        rows = config.read_history()
+        self.assertEqual(len(rows), 4)
+        kept = config.kept_recordings()
+        self.assertEqual(len(kept), 3)
+        self.assertEqual(stat.S_IMODE(config.recordings_dir().stat().st_mode), 0o700)
+        self.assertIsNone(config.recording_for_id(rows[0]["id"]))
+
+        for row, expected_samples in zip(rows[1:], (16, 24, 32)):
+            path = config.recording_for_id(row["id"])
+            self.assertIsNotNone(path)
+            self.assertEqual(
+                path.name,
+                f"{config.recording_stamp(row['ts'])}-{row['id']}.wav",
+            )
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            rate, pcm = wavfile.read(path)
+            self.assertEqual((rate, pcm.shape), (16000, (expected_samples,)))
+
+        last = config.last_audio_path()
+        self.assertEqual(wavfile.read(last)[1].shape, (32,))
+        self.assertEqual(last.stat().st_ino, config.recording_for_id(rows[-1]["id"]).stat().st_ino)
+
+        code, out, _err = self._history_output([])
+        self.assertEqual(code, 0)
+        self.assertIn(config.recording_for_id(rows[-1]["id"]).name, out)
+        self.assertNotIn(f"-{rows[0]['id']}.wav", out)
+
+    def test_recent_recordings_keep_last_n_when_history_is_off(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        cfg = config.Config(cleanup_enabled=False, save_history=False, keep_audio_count=3)
+        for samples in (8, 16, 24, 32):
+            self._process_ones(cfg, samples)
+
+        kept = config.kept_recordings()
+        self.assertEqual([wavfile.read(p)[1].shape[0] for p in kept], [16, 24, 32])
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (32,))
+
+    def test_keep_audio_count_config_defaults_sets_and_validates(self):
+        self.assertEqual(config.load().keep_audio_count, 10)
+        config.set_value("behavior.keep_audio_count", "5")
+        self.assertEqual(config.load().keep_audio_count, 5)
+        for bad in ("-1", "ten"):
+            with self.assertRaises(SystemExit):
+                config.set_value("behavior.keep_audio_count", bad)
+        config.write_config("[behavior]\nkeep_audio_count = true\n")
+        with self.assertRaises(SystemExit):
+            config.load()
 
     def test_parakeet_decode_runs_the_model_frees_its_buffers_and_skips_a_sub_hop_piece(self):
         model = mock.Mock()
@@ -3825,7 +3894,8 @@ class V2TSmokeTests(unittest.TestCase):
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
                 "cleanup.mode": "casual", "hotkey.key": "alt_r", "audio.sample_rate": 16000,
                 "behavior.pause_music": False, "behavior.save_history": True,
-                "behavior.keep_last_audio": True, "ollama.url": "http://localhost:11434",
+                "behavior.keep_last_audio": True, "behavior.keep_audio_count": 10,
+                "ollama.url": "http://localhost:11434",
             },
         })
 

@@ -1278,7 +1278,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         submenu.addItem(hotkeyRow)
         submenu.addItem(.separator())
         toggle("Save History", "behavior.save_history")
-        toggle("Keep Last Recording", "behavior.keep_last_audio")
+        toggle("Keep Recent Recordings", "behavior.keep_last_audio")
         if needsRestart {
             let running = status["config"] as? String
             let note = status["reload"] as? Bool == false ? "This v2t's launch flags override these settings"
