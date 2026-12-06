@@ -7859,6 +7859,72 @@ class V2TSmokeTests(unittest.TestCase):
             meter.add(100.0 + 0.3 * index, samples)
         self.assertEqual(meter.segments(16000), [(0, 104000, 16000)])
 
+    def test_the_rate_meter_reads_sub_millisecond_blocks_with_jitter_at_the_rate_asked_for(self):
+        # Built-in MacBook Pro microphone with blocksize=0 delivers 15 frames every
+        # 0.9375 ms; occasional 1-3 ms scheduling delays must not be misread as 8 kHz.
+        import random
+
+        rng = random.Random(42)
+        meter, now = app.RateMeter(), 100.0
+        total = 0
+        for index in range(10667):  # ~10 s at 16 kHz in 15-frame blocks
+            due = 100.0 + (index + 1) * (15 / 16000)
+            if rng.random() < 0.03:
+                due += rng.uniform(0.0012, 0.003)
+            else:
+                due += abs(rng.gauss(0, 0.00005))
+            if 4.0 <= (index + 1) * (15 / 16000) < 4.35:
+                due = 104.35 + 1e-5 * index  # a 350 ms stall and catch-up burst
+            now = max(now + 1e-6, due)
+            meter.add(now, 15)
+            total += 15
+        self.assertEqual(meter.segments(16000), [(0, total, 16000)])
+
+    def test_the_rate_meter_detects_switches_on_sub_millisecond_and_narrowband_streams(self):
+        # Fixed 15-frame blocks switching from 16 kHz (0.9375 ms) to 48 kHz (0.3125 ms)
+        meter, now = app.RateMeter(), 100.0
+        for _ in range(2133):
+            now += 15 / 16000
+            meter.add(now, 15)
+        switch = meter.frames
+        for _ in range(6400):
+            now += 15 / 48000
+            meter.add(now, 15)
+        runs = meter.segments(16000)
+        self.assertEqual([rate for *_x, rate in runs], [16000, 48000], runs)
+        self.assertLessEqual(abs(runs[0][1] - switch), 480, runs)
+
+        # A genuine 8 kHz narrowband stream (e.g. Bluetooth HFP) is still detected
+        narrow = self._meter((2, 16000), (1.0, 0), (2, 8000))
+        self.assertEqual(narrow.segments(16000), [(0, 32000, 16000), (32000, 48000, 8000)])
+
+    def test_the_rate_meter_handles_micro_bursts_and_degenerate_inputs(self):
+        # Hardware delivering 3 rapid callbacks per 3 ms cycle at 16 kHz and 48 kHz
+        for rate in (16000, 48000):
+            meter, now = app.RateMeter(), 100.0
+            per = rate * 3 // 1000 // 3
+            for _ in range(1000):
+                for dt in (0.0029, 0.00005, 0.00005):
+                    now += dt
+                    meter.add(now, per)
+            with self.subTest(rate=rate):
+                self.assertEqual(meter.segments(16000), [(0, meter.frames, rate)])
+
+        # Empty, prefilled-only, single-block, frozen-clock, and zero-frame meters
+        self.assertEqual(app.RateMeter().segments(16000), [])
+        self.assertEqual(app.RateMeter(prefilled=500).segments(16000), [(0, 500, 16000)])
+        one = app.RateMeter()
+        one.add(100.0, 160)
+        self.assertEqual(one.segments(16000), [(0, 160, 16000)])
+        frozen = app.RateMeter()
+        for _ in range(50):
+            frozen.add(100.0, 160)
+        self.assertEqual(frozen.segments(16000), [(0, 8000, 16000)])
+        zeros = app.RateMeter()
+        for index in range(50):
+            zeros.add(100.0 + 0.01 * index, 0)
+        self.assertEqual(zeros.segments(16000), [])
+
     @staticmethod
     def _speak(voice, clock, seconds: float, rate: int, level: float = 0.25) -> np.ndarray:
         """Deliver `seconds` of audio to the callback in 10 ms blocks of the wall clock,
