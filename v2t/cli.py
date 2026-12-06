@@ -572,7 +572,6 @@ def cmd_config(argv: list[str]) -> int:
     if a.init:
         print(f"wrote {config.write_default()}")
         return 0
-    cfg = config.load()
     print(f"home:    {config.home()}")
     print(
         f"config:  {config.config_path()}{'' if config.config_path().exists() else '  (using defaults; v2t config --init to create)'}"
@@ -580,13 +579,13 @@ def cmd_config(argv: list[str]) -> int:
     print(f"history: {config.history_path()}")
     print(
         f"audio:   {config.recordings_dir()}  "
-        f"(last {cfg.keep_audio_count} recordings + {config.last_audio_path().name}, if keep_last_audio)"
+        f"(recent recordings + {config.last_audio_path().name}, if keep_last_audio)"
     )
     if not a.path:
         from dataclasses import asdict
 
         print("\n[effective config]")
-        for k, v in asdict(cfg).items():
+        for k, v in asdict(config.load()).items():
             print(f"  {k} = {v!r}")
     return 0
 

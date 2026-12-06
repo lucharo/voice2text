@@ -1530,12 +1530,14 @@ class V2TSmokeTests(unittest.TestCase):
         lock = config.acquire_instance_lock()
         self.addCleanup(lock.close)
         cfg = config.Config(cleanup_enabled=False, save_history=False, keep_audio_count=3)
-        for samples in (8, 16, 24, 32):
+        # 6 recordings in one UTC second (> 2 * keep_audio_count): pruned names must not
+        # be reused and mis-sorted ahead of newer recordings.
+        for samples in (8, 16, 24, 32, 40, 48):
             self._process_ones(cfg, samples)
 
         kept = config.kept_recordings()
-        self.assertEqual([wavfile.read(p)[1].shape[0] for p in kept], [16, 24, 32])
-        self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (32,))
+        self.assertEqual([wavfile.read(p)[1].shape[0] for p in kept], [32, 40, 48])
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (48,))
 
     def test_keep_audio_count_config_defaults_sets_and_validates(self):
         self.assertEqual(config.load().keep_audio_count, 10)
@@ -1547,6 +1549,13 @@ class V2TSmokeTests(unittest.TestCase):
         config.write_config("[behavior]\nkeep_audio_count = true\n")
         with self.assertRaises(SystemExit):
             config.load()
+        # --path still prints all four paths even when config.toml is invalid
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = cli.cmd_config(["--path"])
+        self.assertEqual(code, 0)
+        for label in ("home:", "config:", "history:", "audio:"):
+            self.assertIn(label, output.getvalue())
 
     def test_parakeet_decode_runs_the_model_frees_its_buffers_and_skips_a_sub_hop_piece(self):
         model = mock.Mock()
@@ -7979,6 +7988,17 @@ class V2TSmokeTests(unittest.TestCase):
                     meter.add(now, per)
             with self.subTest(rate=rate):
                 self.assertEqual(meter.segments(16000), [(0, meter.frames, rate)])
+
+        # Frequent 100 ms stalls (every 200 ms) must not create a low-rate bias
+        stalled, now = app.RateMeter(), 100.0
+        for index in range(600):  # 6 s at 16 kHz in 10 ms blocks
+            due = 100.0 + 0.01 * (index + 1)
+            cycle = (index * 0.01) % 0.25
+            if 0.15 <= cycle < 0.25:
+                due = 100.0 + ((index * 0.01) // 0.25 + 1) * 0.25 + 1e-5 * index
+            now = max(now + 1e-6, due)
+            stalled.add(now, 160)
+        self.assertEqual(stalled.segments(16000), [(0, 600 * 160, 16000)])
 
         # Empty, prefilled-only, single-block, frozen-clock, and zero-frame meters
         self.assertEqual(app.RateMeter().segments(16000), [])

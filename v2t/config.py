@@ -134,6 +134,22 @@ def kept_recordings() -> list[Path]:
     )
 
 
+def next_recording_path(stamp: str) -> Path:
+    """An unused path for `stamp` in `recordings_dir()` that always sorts after any
+    existing untagged file for the same UTC second (never reusing a pruned lower index)."""
+    directory = recordings_dir()
+    highest = 0
+    if directory.is_dir():
+        for entry in directory.iterdir():
+            if not entry.is_file():
+                continue
+            match = _RECORDING_NAME.match(entry.name)
+            if match and match.group(1) == stamp and match.group(2) is None:
+                highest = max(highest, int(match.group(3) or 1))
+    next_seq = highest + 1
+    return directory / (f"{stamp}.wav" if next_seq == 1 else f"{stamp}_{next_seq}.wav")
+
+
 def recording_for_id(row_id: int) -> Path | None:
     """Kept recording matching SQLite history `row_id`, or None if pruned or absent."""
     target = str(row_id)

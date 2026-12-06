@@ -491,17 +491,14 @@ class RateMeter:
             stretch_gaps = [gaps[i] for i in range(s_lo + 1, s_hi) if gaps[i] > 0.0]
             median_gap = statistics.median(stretch_gaps) if stretch_gaps else 0.0
 
-            # Exclude empty buckets, single-block stall waits, and catch-up burst buckets
-            # right after a pause or stall gap.
+            # Exclude empty buckets, buckets containing a stall wait (>= one bucket
+            # and > 3x the usual block gap), and catch-up burst buckets right after a
+            # pause or stall gap.
             steady_idx: list[int] = []
             for idx, b in enumerate(buckets):
                 if b[2] <= 0:
                     continue
-                is_stall_wait = (
-                    b[1] - b[0] == 1
-                    and b[3] > 3 * RATE_BUCKET_S
-                    and b[3] > 3 * median_gap
-                )
+                is_stall_wait = b[5] >= RATE_BUCKET_S and b[5] > 3 * median_gap
                 after_stall = (
                     (idx == 0 and s_after_pause)
                     or (
@@ -509,7 +506,6 @@ class RateMeter:
                         and buckets[idx - 1][5] >= RATE_BUCKET_S
                         and buckets[idx - 1][5] > 3 * median_gap
                     )
-                    or (b[5] >= RATE_BUCKET_S and b[5] > 3 * median_gap)
                 )
                 is_stall_burst = after_stall and b[4] * 2 >= b[2]
                 if not is_stall_wait and not is_stall_burst:
@@ -1704,11 +1700,7 @@ class VoiceToText:
             rec_dir.chmod(0o700)
             now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
             stamp = config.recording_stamp(now_iso)
-            target = rec_dir / f"{stamp}.wav"
-            seq = 2
-            while target.exists():
-                target = rec_dir / f"{stamp}_{seq}.wav"
-                seq += 1
+            target = config.next_recording_path(stamp)
             temp_path = target.with_suffix(".wav.tmp")
             wavfile.write(
                 temp_path, self.cfg.sample_rate, (audio * 32767).astype(np.int16)
