@@ -1473,11 +1473,95 @@ class V2TSmokeTests(unittest.TestCase):
         self.addCleanup(lock.close)
         config.ensure_dirs()
         config.last_audio_path().write_bytes(b"stale")
+        config.recordings_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (config.recordings_dir() / "2026-12-06T18-09-36Z-1.wav").write_bytes(b"stale")
         self._process_ones(
             config.Config(cleanup_enabled=False, keep_last_audio=False), 8
         )
         self.assertFalse(config.last_audio_path().exists())
+        self.assertEqual(config.kept_recordings(), [])
         self.assertEqual(config.read_status()["state"], "idle")
+
+        # keep_audio_count = 0 also disables retention and removes kept audio
+        config.last_audio_path().write_bytes(b"stale")
+        config.recordings_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (config.recordings_dir() / "2026-12-06T18-09-36Z-2.wav").write_bytes(b"stale")
+        self._process_ones(
+            config.Config(cleanup_enabled=False, keep_last_audio=True, keep_audio_count=0), 8
+        )
+        self.assertFalse(config.last_audio_path().exists())
+        self.assertEqual(config.kept_recordings(), [])
+
+    def test_recent_recordings_are_kept_up_to_keep_audio_count_and_matched_to_history(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        cfg = config.Config(cleanup_enabled=False, keep_audio_count=3)
+        for samples in (8, 16, 24, 32):
+            self._process_ones(cfg, samples)
+
+        rows = config.read_history()
+        self.assertEqual(len(rows), 4)
+        kept = config.kept_recordings()
+        self.assertEqual(len(kept), 3)
+        self.assertEqual(stat.S_IMODE(config.recordings_dir().stat().st_mode), 0o700)
+        self.assertIsNone(config.recording_for_id(rows[0]["id"]))
+
+        for row, expected_samples in zip(rows[1:], (16, 24, 32)):
+            path = config.recording_for_id(row["id"], row["ts"])
+            self.assertIsNotNone(path)
+            self.assertEqual(
+                path.name,
+                f"{config.recording_stamp(row['ts'])}-{row['id']}.wav",
+            )
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            rate, pcm = wavfile.read(path)
+            self.assertEqual((rate, pcm.shape), (16000, (expected_samples,)))
+
+        # A stale file sharing only the row id (e.g. from a rebuilt history.sqlite)
+        # must not match a newer row with a different timestamp.
+        stale = config.recordings_dir() / f"2020-01-01T00-00-00Z-{rows[0]['id']}.wav"
+        stale.write_bytes(b"old")
+        self.assertIsNone(config.recording_for_id(rows[0]["id"], rows[0]["ts"]))
+
+        last = config.last_audio_path()
+        self.assertEqual(wavfile.read(last)[1].shape, (32,))
+        self.assertEqual(last.stat().st_ino, config.recording_for_id(rows[-1]["id"], rows[-1]["ts"]).stat().st_ino)
+
+        code, out, _err = self._history_output([])
+        self.assertEqual(code, 0)
+        self.assertIn(config.recording_for_id(rows[-1]["id"], rows[-1]["ts"]).name, out)
+        self.assertNotIn(stale.name, out)
+
+    def test_recent_recordings_keep_last_n_when_history_is_off(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        cfg = config.Config(cleanup_enabled=False, save_history=False, keep_audio_count=3)
+        # 6 recordings in one UTC second (> 2 * keep_audio_count): pruned names must not
+        # be reused and mis-sorted ahead of newer recordings.
+        for samples in (8, 16, 24, 32, 40, 48):
+            self._process_ones(cfg, samples)
+
+        kept = config.kept_recordings()
+        self.assertEqual([wavfile.read(p)[1].shape[0] for p in kept], [32, 40, 48])
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (48,))
+
+    def test_keep_audio_count_config_defaults_sets_and_validates(self):
+        self.assertEqual(config.load().keep_audio_count, 10)
+        config.set_value("behavior.keep_audio_count", "5")
+        self.assertEqual(config.load().keep_audio_count, 5)
+        for bad in ("-1", "ten"):
+            with self.assertRaises(SystemExit):
+                config.set_value("behavior.keep_audio_count", bad)
+        config.write_config("[behavior]\nkeep_audio_count = true\n")
+        with self.assertRaises(SystemExit):
+            config.load()
+        # --path still prints all four paths even when config.toml is invalid
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = cli.cmd_config(["--path"])
+        self.assertEqual(code, 0)
+        for label in ("home:", "config:", "history:", "audio:"):
+            self.assertIn(label, output.getvalue())
 
     def test_parakeet_decode_runs_the_model_frees_its_buffers_and_skips_a_sub_hop_piece(self):
         model = mock.Mock()
@@ -3825,7 +3909,8 @@ class V2TSmokeTests(unittest.TestCase):
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
                 "cleanup.mode": "casual", "hotkey.key": "alt_r", "audio.sample_rate": 16000,
                 "behavior.pause_music": False, "behavior.save_history": True,
-                "behavior.keep_last_audio": True, "ollama.url": "http://localhost:11434",
+                "behavior.keep_last_audio": True, "behavior.keep_audio_count": 10,
+                "ollama.url": "http://localhost:11434",
             },
         })
 
@@ -7858,6 +7943,83 @@ class V2TSmokeTests(unittest.TestCase):
         for index, samples in enumerate((80000, 16000, 8000)):
             meter.add(100.0 + 0.3 * index, samples)
         self.assertEqual(meter.segments(16000), [(0, 104000, 16000)])
+
+    def test_the_rate_meter_reads_sub_millisecond_blocks_with_jitter_at_the_rate_asked_for(self):
+        # Built-in MacBook Pro microphone with blocksize=0 delivers 15 frames every
+        # 0.9375 ms; occasional 1-3 ms scheduling delays must not be misread as 8 kHz.
+        import random
+
+        rng = random.Random(42)
+        meter, now = app.RateMeter(), 100.0
+        total = 0
+        for index in range(10667):  # ~10 s at 16 kHz in 15-frame blocks
+            due = 100.0 + (index + 1) * (15 / 16000)
+            if rng.random() < 0.03:
+                due += rng.uniform(0.0012, 0.003)
+            else:
+                due += abs(rng.gauss(0, 0.00005))
+            if 4.0 <= (index + 1) * (15 / 16000) < 4.35:
+                due = 104.35 + 1e-5 * index  # a 350 ms stall and catch-up burst
+            now = max(now + 1e-6, due)
+            meter.add(now, 15)
+            total += 15
+        self.assertEqual(meter.segments(16000), [(0, total, 16000)])
+
+    def test_the_rate_meter_detects_switches_on_sub_millisecond_and_narrowband_streams(self):
+        # Fixed 15-frame blocks switching from 16 kHz (0.9375 ms) to 48 kHz (0.3125 ms)
+        meter, now = app.RateMeter(), 100.0
+        for _ in range(2133):
+            now += 15 / 16000
+            meter.add(now, 15)
+        switch = meter.frames
+        for _ in range(6400):
+            now += 15 / 48000
+            meter.add(now, 15)
+        runs = meter.segments(16000)
+        self.assertEqual([rate for *_x, rate in runs], [16000, 48000], runs)
+        self.assertLessEqual(abs(runs[0][1] - switch), 480, runs)
+
+        # A genuine 8 kHz narrowband stream (e.g. Bluetooth HFP) is still detected
+        narrow = self._meter((2, 16000), (1.0, 0), (2, 8000))
+        self.assertEqual(narrow.segments(16000), [(0, 32000, 16000), (32000, 48000, 8000)])
+
+    def test_the_rate_meter_handles_micro_bursts_and_degenerate_inputs(self):
+        # Hardware delivering 3 rapid callbacks per 3 ms cycle at 16 kHz and 48 kHz
+        for rate in (16000, 48000):
+            meter, now = app.RateMeter(), 100.0
+            per = rate * 3 // 1000 // 3
+            for _ in range(1000):
+                for dt in (0.0029, 0.00005, 0.00005):
+                    now += dt
+                    meter.add(now, per)
+            with self.subTest(rate=rate):
+                self.assertEqual(meter.segments(16000), [(0, meter.frames, rate)])
+
+        # Frequent 100 ms stalls (every 200 ms) must not create a low-rate bias
+        stalled, now = app.RateMeter(), 100.0
+        for index in range(600):  # 6 s at 16 kHz in 10 ms blocks
+            due = 100.0 + 0.01 * (index + 1)
+            cycle = (index * 0.01) % 0.25
+            if 0.15 <= cycle < 0.25:
+                due = 100.0 + ((index * 0.01) // 0.25 + 1) * 0.25 + 1e-5 * index
+            now = max(now + 1e-6, due)
+            stalled.add(now, 160)
+        self.assertEqual(stalled.segments(16000), [(0, 600 * 160, 16000)])
+
+        # Empty, prefilled-only, single-block, frozen-clock, and zero-frame meters
+        self.assertEqual(app.RateMeter().segments(16000), [])
+        self.assertEqual(app.RateMeter(prefilled=500).segments(16000), [(0, 500, 16000)])
+        one = app.RateMeter()
+        one.add(100.0, 160)
+        self.assertEqual(one.segments(16000), [(0, 160, 16000)])
+        frozen = app.RateMeter()
+        for _ in range(50):
+            frozen.add(100.0, 160)
+        self.assertEqual(frozen.segments(16000), [(0, 8000, 16000)])
+        zeros = app.RateMeter()
+        for index in range(50):
+            zeros.add(100.0 + 0.01 * index, 0)
+        self.assertEqual(zeros.segments(16000), [])
 
     @staticmethod
     def _speak(voice, clock, seconds: float, rate: int, level: float = 0.25) -> np.ndarray:

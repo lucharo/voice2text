@@ -18,11 +18,13 @@ import queue
 import shutil
 import signal
 import socket
+import statistics
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -92,28 +94,26 @@ CLEANUP_STALL_CHARS_PER_S = 200.0
 # rate asked for: a Bluetooth microphone switched off mid-dictation moved macOS to the
 # built-in one, and the open stream went on at its 48 kHz while v2t counted 16 kHz, so
 # two minutes of speech came out as four words (#241). The real rate is measured from
-# when the blocks arrive, in windows of RATE_WINDOW_S of wall clock: each window's
-# frames over their time, leaving out a stalled callback's blocks (its long wait and
-# the burst after it), snapped to the rate asked for within RATE_TOLERANCE, else to
-# the nearest of the rates CoreAudio devices run at (neighbours such as 22050 and
-# 24000 are 9% apart; recent AirPods record at 24 kHz in call mode). A pause of
-# RATE_GAP_S with no block at all (the device going away) is not timed. A window off
-# the rate asked for counts only when a neighbour agrees, or, as the last one, when it
-# and the window before do not average back to the rate asked for, as a stall and its
-# burst do. A switch is placed at the block that best separates the two rates, and the
-# audio after it is resampled before it is transcribed. Tested against 3,000 simulated
-# recordings with stalls (none misread) and 3,000 with a switch, a tail of 0.3 to 4 s
-# and maybe a pause (10 misplaced), with 2 ms of arrival jitter; a mismatched tail under
-# RATE_TAIL_S goes uncorrected (RateMeter.segments).
-RATE_WINDOW_S = 1.0
+# when blocks arrive, grouped into wall-clock buckets of RATE_BUCKET_S (50 ms) inside
+# each continuous stretch (pauses over RATE_GAP_S start a new stretch). Bucketing keeps
+# the total frames over total wall time regardless of callback block size — CoreAudio on
+# the built-in MacBook Pro microphone delivers 15 frames every 0.9375 ms, which an older
+# fixed 2 ms burst cutoff discarded entirely so only jitter-delayed blocks (>= 2 ms,
+# <= 7,500 Hz) survived and real 16 kHz speech was misread as 8 kHz and upsampled 2x into
+# half-speed word salad. Inside each bucket normal jitter and its immediate catch-up
+# cancel out; buckets dominated by a stall wait or a catch-up burst right after a stall
+# or pause (blocks arriving faster than 4x the highest real rate) are excluded, then a
+# 5-bucket rolling median removes residual impulses while keeping step edges sharp. A
+# non-expected run must last at least RATE_MIN_RUN_S across RATE_MIN_BUCKETS steady
+# buckets and RATE_MIN_BLOCKS blocks, snapped to the rate asked for within RATE_TOLERANCE
+# or the nearest standard CoreAudio rate; a switch with no pause is placed at the block
+# maximising cumulative frame separation between the two rates (RateMeter.segments).
+RATE_BUCKET_S = 0.05
+RATE_MIN_RUN_S = 0.25
+RATE_MIN_BUCKETS = 4
 RATE_MIN_BLOCKS = 10
 RATE_TOLERANCE = 0.2
 RATE_GAP_S = 0.5
-# The last window before the end or a pause can be shorter, judged from this much.
-RATE_TAIL_S = 0.25
-RATE_TAIL_BLOCKS = 20
-# Blocks closer together than this came in a burst: held back by a stalled callback.
-RATE_BURST_S = 0.002
 STANDARD_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 # How often a shown recording looks for the default input changing under it, and how
 # long the pill then names the new one.
@@ -435,161 +435,200 @@ class RateMeter:
         """(start, end, rate) runs covering every frame: the rate each stretch really
         came at. Frames that cannot be judged (too few blocks, untimed) take the rate of
         the stretch before them, or of the first that can be judged, or `expected`."""
-        # Each block's own rate, its frames over the time since the block before; none
-        # for the first block, the first after a pause, and a block in a burst (held
-        # back by a stalled callback, then delivered at once).
-        paced: list[float | None] = []
-        gaps: list[float] = []
-        for index, frames in enumerate(self.counts):
-            gap = self.times[index] - self.times[index - 1] if index else 0.0
-            gaps.append(gap)
-            paced.append(frames / gap if index and RATE_BURST_S <= gap <= RATE_GAP_S else None)
-        # Windows of RATE_WINDOW_S of arrivals, cut at pauses: [first block, end block,
-        # seconds, starts after a pause, timed frames, pause before it in seconds]
-        windows: list[list] = []
-        for index, frames in enumerate(self.counts):
-            gap = self.times[index] - self.times[index - 1] if index else None
-            if not windows or gap is None or not 0 <= gap <= RATE_GAP_S:
-                pause = gap if gap is not None and gap > RATE_GAP_S else 0.0
-                windows.append([index, index + 1, 0.0, True, 0, pause])
-                continue
-            window = windows[-1]
-            if window[2] >= RATE_WINDOW_S:
-                window = [index, index, 0.0, False, 0, 0.0]
-                windows.append(window)
-            window[1] = index + 1
-            window[2] += gap
-            window[4] += frames
-        count = len(windows)
-
-        def measure(blocks: list[int]) -> float | None:
-            """These blocks' frames over their gaps, left out the blocks of a stall: its
-            long wait (over three times the usual gap) and its burst (no gap)."""
-            usual = sorted(gaps[at] for at in blocks if paced[at] is not None)
-            if not usual:
-                return None
-            longest = 3 * usual[len(usual) // 2]
-            kept = [at for at in blocks if paced[at] is not None and gaps[at] <= longest]
-            seconds = sum(gaps[at] for at in kept)
-            return sum(self.counts[at] for at in kept) / seconds if seconds > 0 else None
-
-        rates: list[int | None] = []
-        previous = expected
-        for index, (first, end, seconds, *_rest) in enumerate(windows):
-            blocks = list(range(first, end))
-            timed = [at for at in blocks if paced[at] is not None]
-            # the last window before a pause or the end may be short: judged from less
-            last = index == count - 1 or windows[index + 1][3]
-            least_s, least_blocks = (RATE_TAIL_S, RATE_TAIL_BLOCKS) if last else (RATE_WINDOW_S / 2, RATE_MIN_BLOCKS)
-            rate = measure(blocks) if len(timed) >= least_blocks and seconds >= least_s else None
-            if rate is None:
-                rates.append(None)
-                continue
-            rate = _snap_rate(rate, expected)
-            if rate != previous:
-                # a switch in this window: its blocks clearly off the rate before give
-                # the new one (the whole window reads a rate between the two). Clearly:
-                # beyond halfway to that reading, and beyond the callback's jitter.
-                # Halfway is taken again from the new rate those blocks give.
-                guess = rate
-                for _ in range(2):
-                    apart = max(math.log(1.3), abs(math.log(guess / previous)) / 2)
-                    off = [at for at in timed if abs(math.log(paced[at] / previous)) > apart]
-                    if len(off) < RATE_TAIL_BLOCKS or sum(gaps[at] for at in off) < RATE_TAIL_S:
-                        break
-                    guess = measure(off) or guess
-                    rate = _snap_rate(guess, expected)
-            rates.append(rate)
-            previous = rate
-        # A window counts as off only when a neighbour agrees with it, or, the last one
-        # judged (a switch near the end has no window after it), when it and those
-        # before it back to the last judged one do not average back to `expected`, as a
-        # stall and its burst do; a pause counts in that average only when a burst
-        # follows it (a microphone that went away sent nothing meanwhile).
-        judged_at = [index for index, rate in enumerate(rates) if rate is not None]
-        agreed = list(rates)
-        for index, rate in enumerate(rates):
-            if rate is None or rate == expected:
-                continue
-            neighbours = rates[max(0, index - 1) : index] + rates[index + 1 : index + 2]
-            if rate in neighbours:
-                continue
-            if index == judged_at[-1]:
-                before = [at for at in judged_at if at < index]
-                if not before:
-                    continue  # judged alone: nothing to say it is a stall
-                span = windows[before[-1] :]
-                frames = span[0][4] + sum(sum(self.counts[w[0] : w[1]]) for w in span[1:])
-                seconds = span[0][2]
-                for w in span[1:]:
-                    burst = sum(
-                        self.counts[at] for at in range(w[0] + 1, w[1])
-                        if self.times[at] - self.times[at - 1] < RATE_BURST_S
-                    )
-                    seconds += w[2] + (w[5] if burst >= expected * w[5] / 4 else 0.0)
-                if _snap_rate(frames / seconds, expected) != expected:
-                    continue
-            agreed[index] = None
-        known = next((rate for rate in agreed if rate is not None), expected)
-        filled = []
-        for rate in agreed:
-            known = rate if rate is not None else known
-            filled.append(known)
-        # A device does not move between two close rates (44.1 and 48 kHz) within a
-        # second: neighbours off at close rates are one rate, the longer one's, and a
-        # short window's reading carries more of the callback's jitter.
-        for index in range(1, count):
-            a, b = filled[index - 1], filled[index]
-            if a != b and expected not in (a, b) and abs(math.log(a / b)) < math.log(1 + RATE_TOLERANCE):
-                if windows[index][2] <= windows[index - 1][2]:
-                    filled[index] = a
-                else:
-                    filled[index - 1] = b
-        # Where the rate changes between two windows with no pause, the switch falls in
-        # one of them: put it at the block that best separates the two rates.
+        n = len(self.counts)
         offsets = [self.prefilled]
         for frames in self.counts:
             offsets.append(offsets[-1] + frames)
-        changes: list[tuple[int, int]] = [(0, expected)]  # (first block, rate)
-        for index, (first, *_rest) in enumerate(windows):
-            # a recording is taken to start at the rate asked for, so a switch inside
-            # its first window is placed too (a stream off from the start moves it to 0)
-            old = filled[index - 1] if index else expected
-            if filled[index] != old:
-                new = filled[index]
-                if index == 0 or not windows[index][3]:
-                    low, high = windows[max(0, index - 1)][0], windows[index][1]
+        total = offsets[-1]
+        if n < 2:
+            return [(0, total, expected)] if total else []
 
-                    def nearer(rate: float, to: int, other: int) -> bool:
-                        return abs(math.log(rate / to)) < abs(math.log(rate / other))
+        gaps = [0.0] + [self.times[i] - self.times[i - 1] for i in range(1, n)]
+        # A block arriving faster than 4x the highest real rate is a buffered burst
+        # draining after a callback stall, not real-time capture.
+        burst_rate = 4.0 * max(expected, max(STANDARD_RATES))
 
-                    score = sum(1 for rate in paced[low:high] if rate is not None and nearer(rate, new, old))
-                    best, first = score, low
-                    for at in range(low, high):
-                        rate = paced[at]
-                        if rate is not None:
-                            score += 1 if nearer(rate, old, new) else -1 if nearer(rate, new, old) else 0
-                        if score > best:
-                            best, first = score, at + 1
-                changes.append((first, new))
+        # Split into continuous stretches separated by pauses (> RATE_GAP_S) or clock steps.
+        stretches: list[tuple[int, int, bool]] = []
+        start, after_pause = 0, False
+        for i in range(1, n):
+            if not 0.0 <= gaps[i] <= RATE_GAP_S:
+                stretches.append((start, i, after_pause))
+                start = i
+                after_pause = gaps[i] > RATE_GAP_S
+        stretches.append((start, n, after_pause))
+
+        stretch_runs: list[list[tuple[int, int, int | None]]] = []
+        for s_lo, s_hi, s_after_pause in stretches:
+            # Group timed blocks (s_lo + 1 .. s_hi - 1) into >= RATE_BUCKET_S wall-clock buckets:
+            # [blk_lo, blk_hi, frames, dt, burst_frames, max_gap]
+            buckets: list[list] = []
+            b_lo = s_lo + 1
+            b_frames, b_dt, b_burst, b_max_gap = 0, 0.0, 0, 0.0
+            for i in range(s_lo + 1, s_hi):
+                frames = self.counts[i]
+                gap = gaps[i]
+                b_frames += frames
+                b_dt += gap
+                if gap > b_max_gap:
+                    b_max_gap = gap
+                if gap <= 0.0 or frames / gap > burst_rate:
+                    b_burst += frames
+                if b_dt >= RATE_BUCKET_S:
+                    buckets.append([b_lo, i + 1, b_frames, b_dt, b_burst, b_max_gap])
+                    b_lo = i + 1
+                    b_frames, b_dt, b_burst, b_max_gap = 0, 0.0, 0, 0.0
+            if b_lo < s_hi:
+                if buckets:
+                    buckets[-1][1] = s_hi
+                    buckets[-1][2] += b_frames
+                    buckets[-1][3] += b_dt
+                    buckets[-1][4] += b_burst
+                    buckets[-1][5] = max(buckets[-1][5], b_max_gap)
+                elif b_dt > 0.0:
+                    buckets.append([b_lo, s_hi, b_frames, b_dt, b_burst, b_max_gap])
+
+            stretch_gaps = [gaps[i] for i in range(s_lo + 1, s_hi) if gaps[i] > 0.0]
+            median_gap = statistics.median(stretch_gaps) if stretch_gaps else 0.0
+
+            # Exclude empty buckets, buckets containing a stall wait (>= one bucket
+            # and > 3x the usual block gap), and catch-up burst buckets right after a
+            # pause or stall gap.
+            steady_idx: list[int] = []
+            for idx, b in enumerate(buckets):
+                if b[2] <= 0:
+                    continue
+                is_stall_wait = b[5] >= RATE_BUCKET_S and b[5] > 3 * median_gap
+                after_stall = (
+                    (idx == 0 and s_after_pause)
+                    or (
+                        idx > 0
+                        and buckets[idx - 1][5] >= RATE_BUCKET_S
+                        and buckets[idx - 1][5] > 3 * median_gap
+                    )
+                )
+                is_stall_burst = after_stall and b[4] * 2 >= b[2]
+                if not is_stall_wait and not is_stall_burst:
+                    steady_idx.append(idx)
+
+            steady_blocks = sum(buckets[idx][1] - buckets[idx][0] for idx in steady_idx)
+            steady_dt = sum(buckets[idx][3] for idx in steady_idx)
+            if (
+                len(steady_idx) < RATE_MIN_BUCKETS
+                or steady_blocks < RATE_MIN_BLOCKS
+                or steady_dt < RATE_MIN_RUN_S
+            ):
+                stretch_runs.append([(s_lo, s_hi, None)])
+                continue
+
+            s_rates = [buckets[idx][2] / buckets[idx][3] for idx in steady_idx]
+            ns = len(steady_idx)
+            width = min(5, ns)
+            half = width // 2
+            smooth = [
+                statistics.median(s_rates[lo_w : lo_w + width])
+                for pos in range(ns)
+                for lo_w in (max(0, min(pos - half, ns - width)),)
+            ]
+            snapped = [_snap_rate(r, expected) for r in smooth]
+
+            # Group consecutive steady buckets at the same (or close non-expected) rate:
+            # neighbours such as 44.1 and 48 kHz do not alternate within a second.
+            groups: list[list] = []
+            for pos, rate in enumerate(snapped):
+                if groups and (
+                    groups[-1][2] == rate
+                    or (
+                        expected not in (groups[-1][2], rate)
+                        and abs(math.log(groups[-1][2] / rate)) < math.log(1 + RATE_TOLERANCE)
+                    )
+                ):
+                    groups[-1][1] = pos + 1
+                else:
+                    groups.append([pos, pos + 1, rate])
+
+            judged: list[list] = []
+            for p_lo, p_hi, _rate in groups:
+                g_indices = steady_idx[p_lo:p_hi]
+                g_dt = sum(buckets[j][3] for j in g_indices)
+                g_blocks = sum(buckets[j][1] - buckets[j][0] for j in g_indices)
+                g_rate: int | None = _snap_rate(statistics.median(s_rates[p_lo:p_hi]), expected)
+                if g_rate != expected:
+                    if (
+                        (p_hi - p_lo) < RATE_MIN_BUCKETS
+                        or g_dt < RATE_MIN_RUN_S
+                        or g_blocks < RATE_MIN_BLOCKS
+                    ):
+                        g_rate = None
+                elif (p_hi - p_lo) < 2 and g_dt < RATE_MIN_RUN_S / 2:
+                    g_rate = None
+                judged.append([p_lo, p_hi, g_rate])
+
+            first_known = next((g[2] for g in judged if g[2] is not None), None)
+            if first_known is None:
+                stretch_runs.append([(s_lo, s_hi, None)])
+                continue
+            cur = first_known
+            merged: list[list] = []
+            for p_lo, p_hi, g_rate in judged:
+                cur = g_rate if g_rate is not None else cur
+                if merged and merged[-1][2] == cur:
+                    merged[-1][1] = p_hi
+                else:
+                    merged.append([p_lo, p_hi, cur])
+
+            # Place each transition between two rates at the block that best separates
+            # cumulative frames from the geometric midpoint rate.
+            blk_runs: list[tuple[int, int, int | None]] = []
+            cut = s_lo
+            for idx, (p_lo, p_hi, rate) in enumerate(merged):
+                if idx + 1 < len(merged):
+                    nxt_rate = merged[idx + 1][2]
+                    b_left = steady_idx[max(p_lo, p_hi - 2)]
+                    b_right = steady_idx[min(merged[idx + 1][1] - 1, p_hi + 1)]
+                    lo_blk = buckets[b_left][0]
+                    hi_blk = buckets[b_right][1]
+                    mid = math.sqrt(rate * nxt_rate)
+                    sign = 1.0 if nxt_rate > rate else -1.0
+                    prefix, best_val, best_blk = 0.0, 0.0, lo_blk
+                    for blk in range(lo_blk, hi_blk):
+                        prefix += sign * (self.counts[blk] - mid * gaps[blk])
+                        if prefix < best_val:
+                            best_val = prefix
+                            best_blk = blk + 1
+                    next_cut = max(cut, best_blk)
+                else:
+                    next_cut = s_hi
+                if next_cut > cut:
+                    blk_runs.append((cut, next_cut, rate))
+                    cut = next_cut
+            stretch_runs.append(blk_runs)
+
+        known = next(
+            (rate for runs in stretch_runs for _a, _b, rate in runs if rate is not None),
+            expected,
+        )
         runs: list[tuple[int, int, int]] = []
         if self.prefilled:
             runs.append((0, self.prefilled, expected))
-        for number, (first, rate) in enumerate(changes):
-            end = changes[number + 1][0] if number + 1 < len(changes) else len(self.counts)
-            lo, hi = offsets[first], offsets[end]
-            if hi <= lo:
-                continue
-            if runs and runs[-1][2] == rate:
-                runs[-1] = (runs[-1][0], hi, rate)
-            else:
-                runs.append((lo, hi, rate))
+        for stretch in stretch_runs:
+            for b_lo, b_hi, rate in stretch:
+                known = rate if rate is not None else known
+                lo, hi = offsets[b_lo], offsets[b_hi]
+                if hi <= lo:
+                    continue
+                if runs and runs[-1][2] == known:
+                    runs[-1] = (runs[-1][0], hi, known)
+                else:
+                    runs.append((lo, hi, known))
         return runs
 
 
 def _snap_rate(measured: float, expected: int) -> int:
     """The rate a stream measured at `measured` frames a second runs at: `expected`
     within RATE_TOLERANCE, else the nearest of it and the standard rates."""
+    if measured <= 0:
+        return expected
     if abs(measured / expected - 1) <= RATE_TOLERANCE:
         return expected
     return min((expected, *STANDARD_RATES), key=lambda rate: abs(math.log(measured / rate)))
@@ -824,6 +863,8 @@ class VoiceToText:
         self.notice_until = 0.0
         self.partial = ""  # the recording's live words, resent with a notice's status
         self.rate_info: dict = {}  # the rate check's history fields for the job in hand
+        self.kept_audio: Path | None = None  # kept WAV in run/recordings/ for the job in hand
+        self.kept_audio_ts: str | None = None  # UTC ISO timestamp shared with its history row
         self.park_timer: threading.Timer | None = None
         self.warning = ""  # about the last dictation, shown until the next one
         self.shown = False  # the recording is past the hold threshold and visible
@@ -1485,6 +1526,8 @@ class VoiceToText:
     def process_audio(self, frames: list[np.ndarray], audio_s: float):
         next_state, error_message, levels = "idle", "", None
         self.rate_info = {}
+        self.kept_audio = None
+        self.kept_audio_ts = None
         try:
             if self.cancel_requested:
                 return
@@ -1558,22 +1601,38 @@ class VoiceToText:
         """One history row for the current recording, if history is on."""
         if not self.cfg.save_history:
             return
+        ts = fields.pop("ts", None) or self.kept_audio_ts
+        record = {
+            **({"ts": ts} if ts else {}),
+            "trigger": self.trigger,
+            "device": self.input_device,
+            "sample_rate": self.cfg.sample_rate,
+            "audio_s": round(audio_s, 2),
+            **levels,
+            "backend": self.cfg.backend,
+            "model": self.stt_model,
+            **self.rate_info,
+            **fields,
+        }
         try:
-            config.append_history(
-                {
-                    "trigger": self.trigger,
-                    "device": self.input_device,
-                    "sample_rate": self.cfg.sample_rate,
-                    "audio_s": round(audio_s, 2),
-                    **levels,
-                    "backend": self.cfg.backend,
-                    "model": self.stt_model,
-                    **self.rate_info,
-                    **fields,
-                }
-            )
+            row_id = config.append_history(record)
         except OSError as error:
             logger.warning(f"Could not save transcription history: {error}")
+            return
+        if (
+            self.kept_audio is not None
+            and isinstance(row_id, int)
+            and not isinstance(row_id, bool)
+            and row_id > 0
+        ):
+            stamp = config.recording_stamp(ts)
+            named = self.kept_audio.with_name(f"{stamp}-{row_id}.wav")
+            if named != self.kept_audio:
+                try:
+                    os.replace(self.kept_audio, named)
+                except OSError as error:
+                    logger.warning(f"Could not tag kept recording with history id {row_id}: {error}")
+            self.kept_audio = None
 
     def _measured_audio(self, frames: list[np.ndarray]) -> np.ndarray:
         """The recording as one array at the configured rate. A stretch whose blocks came
@@ -1603,33 +1662,69 @@ class VoiceToText:
                 seconds += (end - start) / rate
             self.rate_info["rate_segments"] = starts
         self.rate_mismatch_seen = True
+        elapsed = meter.times[-1] - meter.times[0] if len(meter.times) >= 2 else 0.0
         logger.warning(
             f"The microphone delivered {measured} Hz audio to a stream opened at {expected} Hz "
-            f"(the input changed under it?); resampled before transcribing"
+            f"({len(audio)} frames in {elapsed:.1f}s; the input changed under it?); resampled before transcribing"
         )
         return resample_runs(audio, runs, expected)
 
     def _keep_audio(self, audio: np.ndarray) -> None:
-        """Keep this recording's audio as run/last-recording.wav (owner-only, replaced
-        every time) so a dictation that came out cut can be transcribed again with
-        `v2t transcribe`. Never fatal: the transcription matters more than the copy."""
-        path = config.last_audio_path()
-        if not self.cfg.keep_last_audio:
-            path.unlink(
-                missing_ok=True
-            )  # retention off: keep nothing from before either
+        """Keep the last `keep_audio_count` recordings in run/recordings/ (owner-only,
+        tagged with the history row id once recorded) and hardlink the latest as
+        run/last-recording.wav, so any recent dictation that came out cut or wrong can
+        be transcribed again with `v2t transcribe`. Never fatal."""
+        last_path = config.last_audio_path()
+        rec_dir = config.recordings_dir()
+        keep_count = self.cfg.keep_audio_count if self.cfg.keep_last_audio else 0
+        if keep_count <= 0:
+            last_path.unlink(missing_ok=True)
+            if rec_dir.is_dir():
+                for entry in rec_dir.iterdir():
+                    if entry.is_file() and (
+                        entry.suffix == ".wav" or entry.name.endswith(".wav.tmp")
+                    ):
+                        entry.unlink(missing_ok=True)
+                try:
+                    rec_dir.rmdir()
+                except OSError:
+                    pass
+            self.kept_audio = None
+            self.kept_audio_ts = None
             return
-        temp_path = path.with_suffix(".wav.tmp")
+        temp_path = None
+        last_temp = last_path.with_suffix(".wav.tmp")
         try:
             config.ensure_dirs()
+            rec_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            rec_dir.chmod(0o700)
+            now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            stamp = config.recording_stamp(now_iso)
+            target = config.next_recording_path(stamp)
+            temp_path = target.with_suffix(".wav.tmp")
             wavfile.write(
                 temp_path, self.cfg.sample_rate, (audio * 32767).astype(np.int16)
             )
             temp_path.chmod(0o600)
-            os.replace(temp_path, path)
+            os.replace(temp_path, target)
+            temp_path = None
+            last_temp.unlink(missing_ok=True)
+            try:
+                os.link(target, last_temp)
+            except OSError:
+                shutil.copy2(target, last_temp)
+                last_temp.chmod(0o600)
+            os.replace(last_temp, last_path)
+            others = [entry for entry in config.kept_recordings() if entry != target]
+            for stale in others[: max(0, len(others) - (keep_count - 1))]:
+                stale.unlink(missing_ok=True)
+            self.kept_audio = target
+            self.kept_audio_ts = now_iso
         except Exception as error:
             logger.warning(f"Could not keep the recording's audio: {error}")
-            temp_path.unlink(missing_ok=True)
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+            last_temp.unlink(missing_ok=True)
 
     def _transcribe_whole(self, audio: np.ndarray) -> str:
         """Whole-file decoding of one recording.
@@ -1670,6 +1765,8 @@ class VoiceToText:
         raw_text = None  # set once some decoder produced the text
         levels = None  # set once the recording's audio is in hand
         self.rate_info = {}
+        self.kept_audio = None
+        self.kept_audio_ts = None
         try:
             if live.cancelled:
                 return
@@ -1813,7 +1910,8 @@ class VoiceToText:
                 )
                 try:
                     audio = self._measured_audio(live.frames)
-                    self._keep_audio(audio)  # a push may have failed before the keep
+                    if self.kept_audio is None:
+                        self._keep_audio(audio)  # a push may have failed before the keep
                     levels = audio_levels(audio, self.cfg.sample_rate)
                     raw_text = self._transcribe_whole(audio)
                     stt_s = time.perf_counter() - live.stopped_at
@@ -2519,6 +2617,8 @@ class VoiceToText:
             if not isinstance(job, tuple):  # the shutdown sentinel; no streamed jobs without a model
                 continue
             frames, duration = job
+            self.kept_audio = None
+            self.kept_audio_ts = None
             audio = self._measured_audio(frames)
             self._keep_audio(audio)
             self._record(duration, audio_levels(audio, self.cfg.sample_rate),
