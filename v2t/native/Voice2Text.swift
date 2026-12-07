@@ -1660,45 +1660,41 @@ final class PillAccessibility {
 
     private func requestManual(_ pid: pid_t, isElectron: Bool) {
         let target = Target(pid: pid, attribute: Self.manualAttribute)
-        let ownedFromPrior = unreleased.contains(target)
+        if unreleased.contains(target) {
+            // Prior release timed out (and may not have applied); Electron 44's
+            // AXManualAccessibility getter returns false even while its scoped
+            // mode is active (0x60f != 0xf in electron_application.mm), so flush
+            // false first to avoid stacking a second true onto an active mode or
+            // pending 2 s timer (where a short <2 s dictation's single false would
+            // only cancel the timer and leave the active scoped mode stuck on).
+            if writeBool(pid, Self.manualAttribute, false) == .cannotComplete {
+                return
+            }
+            unreleased.remove(target)
+        }
         switch readBool(pid, Self.manualAttribute) {
         case .cannotComplete:
             // Busy app: retry on the next follow poll rather than blocking recording start
             // for a second AX timeout.
             return
         case .value(true):
-            // Already enabled (e.g. Electron's app.setAccessibilitySupportEnabled(true) or
-            // another assistive app): only keep ownership if v2t failed to release it before.
-            if ownedFromPrior {
-                unreleased.remove(target)
-                asked[pid] = [Self.manualAttribute]
-            } else {
-                asked[pid] = []
-            }
+            // Already enabled (e.g. Electron's app.setAccessibilitySupportEnabled(true)):
+            // leave it alone.
+            asked[pid] = []
         case .value(false):
             // Not repeated even when the reply times out: a busy Electron app (Slack just
             // launched) may have applied it, and a repeat restarts its 2 s countdown.
             let result = writeBool(pid, Self.manualAttribute, true)
-            if result == .ok || result == .cannotComplete || ownedFromPrior {
-                unreleased.remove(target)
-                asked[pid] = [Self.manualAttribute]
-            } else {
-                asked[pid] = []
-            }
+            asked[pid] = (result == .ok || result == .cannotComplete) ? [Self.manualAttribute] : []
         case .unsupported:
             // Native apps reject AXManualAccessibility; Electron apps without a readable
             // getter still accept the write.
-            guard isElectron || ownedFromPrior else {
+            guard isElectron else {
                 asked[pid] = []
                 return
             }
             let result = writeBool(pid, Self.manualAttribute, true)
-            if result == .ok || result == .cannotComplete || ownedFromPrior {
-                unreleased.remove(target)
-                asked[pid] = [Self.manualAttribute]
-            } else {
-                asked[pid] = []
-            }
+            asked[pid] = (result == .ok || result == .cannotComplete) ? [Self.manualAttribute] : []
         }
     }
 
@@ -1767,6 +1763,17 @@ final class PillAccessibility {
             self.retryScheduled = false
             if !self.active { self.release() }
         }
+    }
+    /// Electron apps ship "Electron Framework.framework" and take
+    /// AXManualAccessibility; Chromium browsers ship "<Name> Framework.framework"
+    /// and Gecko browsers ship the XUL library, and both take AXEnhancedUserInterface.
+    static func appKind(bundleURL: URL?) -> AppKind {
+        guard let bundle = bundleURL else { return .other }
+        if FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/MacOS/XUL").path) { return .browser }
+        let frameworks = (try? FileManager.default.contentsOfDirectory(atPath: bundle.appendingPathComponent("Contents/Frameworks").path)) ?? []
+        if frameworks.contains("Electron Framework.framework") { return .electron }
+        if frameworks.contains(where: { $0.hasSuffix(" Framework.framework") }) { return .browser }
+        return .other
     }
 }
 
@@ -2318,7 +2325,7 @@ final class Pill: NSObject {
     private static let accessibility = PillAccessibility.live(on: followQueue)
 
     private static func requestAccessibility(_ app: NSRunningApplication) {
-        accessibility.request(pid: app.processIdentifier, kind: appKind(app))
+        accessibility.request(pid: app.processIdentifier, kind: PillAccessibility.appKind(bundleURL: app.bundleURL))
     }
 
     private static func releaseAccessibility() {
@@ -2329,18 +2336,6 @@ final class Pill: NSObject {
     func teardown() {
         hide()
         followQueue.sync { Self.releaseAccessibility() }
-    }
-
-    /// Electron apps ship "Electron Framework.framework" and take
-    /// AXManualAccessibility; Chromium browsers ship "<Name> Framework.framework"
-    /// and Gecko browsers ship the XUL library, and both take AXEnhancedUserInterface.
-    private static func appKind(_ app: NSRunningApplication) -> PillAccessibility.AppKind {
-        guard let bundle = app.bundleURL else { return .other }
-        if FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/MacOS/XUL").path) { return .browser }
-        let frameworks = (try? FileManager.default.contentsOfDirectory(atPath: bundle.appendingPathComponent("Contents/Frameworks").path)) ?? []
-        if frameworks.contains("Electron Framework.framework") { return .electron }
-        if frameworks.contains(where: { $0.hasSuffix(" Framework.framework") }) { return .browser }
-        return .other
     }
 
     /// One line in the engine's log per show and move: where the bubble went and

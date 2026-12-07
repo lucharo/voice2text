@@ -197,41 +197,123 @@ func runTests() {
         print("ok   electron release timeout retries while idle and clears on recovery or exit")
     }
 
-    // 7. Ownership transfers across a timed-out release into the next dictation on the same Electron pid.
+    // 7. Electron 44 state machine: getter returns false even when scoped mode is active (0x60f != 0xf).
+    // Flushing false before true on a prior timed-out release prevents a short (<2 s) second dictation
+    // from leaving the active scoped mode or pending 2 s timer stuck on.
     do {
-        let ax = FakeAX()
-        ax.running = [17]
-        var manualState = false
-        var failOff = true
-        ax.readHandler = { _, _ in .value(manualState) }
-        ax.writeHandler = { _, _, val in
-            if val { manualState = true; return .ok }
-            if failOff { return .cannotComplete }
-            manualState = false
-            return .ok
+        final class Electron44Sim {
+            var pending = 0
+            var timerScheduled = false
+            var scopedModeOn = false
+
+            func readManual() -> Bool {
+                // Electron 44 checks GetAccessibilityMode() == kAXModeComplete (0xf), which is false
+                // when _scoped_accessibility_mode_voiceover adds kFromPlatform | kScreenReader (0x60f).
+                false
+            }
+
+            func setManual(_ enable: Bool) {
+                if !enable && pending == 0 {
+                    scopedModeOn = false
+                    return
+                }
+                pending += enable ? 1 : -1
+                precondition(pending >= 0)
+                timerScheduled = pending > 0
+            }
+
+            func fireTimer() {
+                guard timerScheduled else { return }
+                timerScheduled = false
+                pending = 0
+                scopedModeOn = true
+            }
         }
-        let tracker = ax.makeTracker()
 
-        // Dictation 1 turns it on, release fails so it stays true.
-        tracker.request(pid: 17, kind: .electron)
-        tracker.release()
-        check(manualState == true, "still on after timed-out release")
+        // 7a: Dictation 1 (>2 s) activates scopedModeOn, release times out unapplied; Dictation 2 (<2 s) still resets it.
+        do {
+            let sim = Electron44Sim()
+            let ax = FakeAX()
+            ax.running = [17]
+            var dropOff = true
+            ax.readHandler = { _, _ in .value(sim.readManual()) }
+            ax.writeHandler = { _, _, val in
+                if !val && dropOff { return .cannotComplete }
+                sim.setManual(val)
+                return .ok
+            }
+            let tracker = ax.makeTracker()
 
-        // Dictation 2 sees value(true) owned by v2t: keeps ownership without rewriting true, then releases cleanly.
-        failOff = false
-        tracker.request(pid: 17, kind: .electron)
-        check(ax.writes == [
-            WriteCall(pid: 17, attribute: "AXManualAccessibility", value: true),
-            WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
-        ], "dictation 2 does not rewrite true when already on from prior ownership")
-        tracker.release()
-        check(ax.writes == [
-            WriteCall(pid: 17, attribute: "AXManualAccessibility", value: true),
-            WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
-            WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
-        ], "dictation 2 releases transferred ownership")
-        check(manualState == false, "manual state off after second release")
-        print("ok   ownership transfers across timed-out release into next dictation")
+            tracker.request(pid: 17, kind: .electron)
+            sim.fireTimer()  // >2 s dictation
+            check(sim.scopedModeOn == true && sim.pending == 0, "dictation 1 enabled Electron scoped mode")
+            tracker.release()  // timed out, unapplied
+            check(sim.scopedModeOn == true, "scoped mode still on after timed-out release")
+
+            dropOff = false
+            tracker.request(pid: 17, kind: .electron)  // flushes false before true
+            // Short <2 s dictation: release before fireTimer()
+            tracker.release()
+            sim.fireTimer()
+            check(sim.scopedModeOn == false && sim.pending == 0 && !sim.timerScheduled,
+                  "flushing false before true prevents <2 s dictation 2 from leaving scoped mode stuck on")
+            check(ax.writes == [
+                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: true),
+                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
+                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
+                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: true),
+                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
+            ], "exact write sequence across timed-out release and short dictation 2")
+        }
+
+        // 7b: Dictation 1 (<2 s) leaves pending=1 after timed-out release; Dictation 2 (<2 s) does not stack pending to 2.
+        do {
+            let sim = Electron44Sim()
+            let ax = FakeAX()
+            ax.running = [17]
+            var dropOff = true
+            ax.readHandler = { _, _ in .value(sim.readManual()) }
+            ax.writeHandler = { _, _, val in
+                if !val && dropOff { return .cannotComplete }
+                sim.setManual(val)
+                return .ok
+            }
+            let tracker = ax.makeTracker()
+
+            tracker.request(pid: 17, kind: .electron)
+            tracker.release()  // <2 s, timed out unapplied (pending stays 1)
+            check(sim.pending == 1 && sim.timerScheduled, "pending=1 after unapplied release")
+
+            dropOff = false
+            tracker.request(pid: 17, kind: .electron)
+            tracker.release()
+            sim.fireTimer()
+            check(sim.pending == 0 && !sim.timerScheduled && !sim.scopedModeOn,
+                  "flushing false prevents pending stacking to 2 across two <2 s dictations")
+        }
+
+        // 7c: App still hung during flush: does not stack true and keeps target unreleased.
+        do {
+            let ax = FakeAX()
+            ax.running = [17]
+            var failOff = true
+            ax.readHandler = { _, _ in .value(false) }
+            ax.writeHandler = { _, _, val in (!val && failOff) ? .cannotComplete : .ok }
+            let tracker = ax.makeTracker()
+
+            tracker.request(pid: 17, kind: .electron)
+            tracker.release()
+            let writesAfterRelease = ax.writes.count
+            tracker.request(pid: 17, kind: .electron)  // flush fails; must not write true
+            check(ax.writes.count == writesAfterRelease + 1
+                  && ax.writes.last == WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
+                  "hung flush sends only false and does not stack true")
+            failOff = false
+            tracker.release()
+            check(ax.writes.last == WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
+                  "still unreleased until flush/release succeeds")
+        }
+        print("ok   Electron 44 timed-out release flushes cleanly without sticking scoped mode or timer")
     }
 
     // 8. VoiceOver active: never writes AXManualAccessibility or AXEnhancedUserInterface, and never clears them on release.
@@ -340,6 +422,66 @@ func runTests() {
         check(ax.writes.count == writesBefore, "stale idle retry stands down while active even before asked fills")
         print("ok   stale retry stands down while a new dictation's first read is pending")
     }
+
+    // 12. Browser confirmEnhanced retries write when initial timed-out write did not apply.
+    do {
+        let ax = FakeAX()
+        ax.running = [25]
+        var enhancedOn = false
+        var firstWrite = true
+        ax.readHandler = { _, attr in attr == "AXEnhancedUserInterface" ? .value(enhancedOn) : .unsupported }
+        ax.writeHandler = { _, _, val in
+            if val && firstWrite {
+                firstWrite = false
+                return .cannotComplete  // did NOT apply
+            }
+            enhancedOn = val
+            return .ok
+        }
+        let tracker = ax.makeTracker()
+
+        tracker.request(pid: 25, kind: .browser)
+        tracker.request(pid: 25, kind: .browser)  // sees false, retries true and clears unconfirmed
+        tracker.request(pid: 25, kind: .browser)  // now asked & confirmed: no more writes
+        tracker.release()
+        check(ax.writes == [
+            WriteCall(pid: 25, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 25, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 25, attribute: "AXEnhancedUserInterface", value: false),
+        ], "browser confirmEnhanced retries once when unapplied, then stops and releases")
+        print("ok   browser confirmEnhanced retries when timed-out write did not apply")
+    }
+
+    // 13. appKind classifies Electron, Chromium/Gecko browsers, and native apps by bundle contents.
+    do {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("v2t-appkind-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let mk = { (rel: String, isDir: Bool) -> URL in
+            let url = root.appendingPathComponent(rel)
+            if isDir {
+                try! fm.createDirectory(at: url, withIntermediateDirectories: true)
+            } else {
+                try! fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                fm.createFile(atPath: url.path, contents: Data())
+            }
+            return url
+        }
+        _ = mk("Electron.app/Contents/Frameworks/Electron Framework.framework", true)
+        _ = mk("ElectronPlus.app/Contents/Frameworks/Electron Framework.framework", true)
+        _ = mk("ElectronPlus.app/Contents/Frameworks/Helper Framework.framework", true)
+        _ = mk("Brave.app/Contents/Frameworks/Brave Browser Framework.framework", true)
+        _ = mk("Firefox.app/Contents/MacOS/XUL", false)
+        _ = mk("Notes.app/Contents/MacOS/Notes", false)
+
+        check(PillAccessibility.appKind(bundleURL: root.appendingPathComponent("Electron.app")) == .electron, "electron")
+        check(PillAccessibility.appKind(bundleURL: root.appendingPathComponent("ElectronPlus.app")) == .electron, "electron wins over other Framework")
+        check(PillAccessibility.appKind(bundleURL: root.appendingPathComponent("Brave.app")) == .browser, "chromium browser")
+        check(PillAccessibility.appKind(bundleURL: root.appendingPathComponent("Firefox.app")) == .browser, "gecko browser")
+        check(PillAccessibility.appKind(bundleURL: root.appendingPathComponent("Notes.app")) == .other, "native app")
+        check(PillAccessibility.appKind(bundleURL: nil) == .other, "nil bundle")
+        print("ok   appKind classifies Electron, browsers, and native apps")
+    }
 }
 
 @main
@@ -350,6 +492,6 @@ struct PillAccessibilityTestRunner {
             print("\(failures) failed")
             exit(1)
         }
-        print("all 11 pill accessibility cases passed")
+        print("all 13 pill accessibility cases passed")
     }
 }
