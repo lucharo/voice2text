@@ -20,7 +20,7 @@ uv tool install --reinstall --python 3.13 --compile-bytecode voice2text
 
 ## It records, but does not paste
 
-Click a text field before releasing Fn and check Accessibility permission. Recover the result with **Copy Last Transcription** in the menu or:
+Click a text field before releasing Fn and check Accessibility permission. Recover the result from the last-transcription row in the menu (a click copies it, or ⌘C with the menu open) or:
 
 ```bash
 v2t history --last 1

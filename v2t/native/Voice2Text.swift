@@ -88,6 +88,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var checkingForUpdate = false
     private var updating = false
     private var updateFailed = false
+    /// The app's version on disk when brew replaced the bundle under the running app, read as the menu opens.
+    private var appliedUpdate: String?
+    private var appliedCheckedAt: Date?
 
     /// The running engine reloads on SIGHUP and reads the config.toml these switches write
     /// (not one from --config, and no flags overriding it).
@@ -144,6 +147,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.refresh()
             self?.checkForUpdate()
+            self?.refreshAppliedUpdate()
         }
         // Opening the app starts dictation once both grants exist, so nobody
         // has to press Start after a login, an upgrade or a relaunch. Without
@@ -603,7 +607,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateCheckedAt = Date()
         checkingForUpdate = true
         var arguments = ["update", "--json", "--app", Bundle.main.bundlePath]
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+        if let version = Self.runningVersion {
             arguments += ["--app-version", version]
         }
         let environment = engineEnvironment(python: python)
@@ -617,6 +621,25 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.render()
             }
         }
+    }
+
+    private static let runningVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+
+    /// The version in the bundle's Info.plist on disk, which brew rewrites when it upgrades the app in place.
+    private static var versionOnDisk: String? {
+        let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
+        return NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"] as? String
+    }
+
+    /// Notices, at most once a minute or as the menu opens, that brew put a newer app on disk
+    /// under the running one, for the badge and the "update applied" row.
+    private func refreshAppliedUpdate(force: Bool = false) {
+        if !force, let last = appliedCheckedAt, Date().timeIntervalSince(last) < 60 { return }
+        appliedCheckedAt = Date()
+        let onDisk = Self.versionOnDisk.flatMap { $0 == Self.runningVersion ? nil : $0 }
+        guard onDisk != appliedUpdate else { return }
+        appliedUpdate = onDisk
+        render()
     }
 
     private var availableUpdate: String? {
@@ -688,34 +711,42 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Quits, and runs `command` (reopen, or rebuild and reopen) once this process
-    /// has gone. The waiter leaves this app's process group first, so a login
-    /// agent's teardown of the group does not take it along.
-    private func relaunchApp(_ command: [String], python: String) {
-        let waiter = Process()
-        waiter.executableURL = URL(fileURLWithPath: python)
-        waiter.arguments = ["-c", """
-            import os, sys, time
-            if os.fork(): os._exit(0)
-            os.setsid()
-            pid = int(sys.argv[1])
-            while True:
-                try: os.kill(pid, 0)
-                except ProcessLookupError: break
-                time.sleep(0.5)
-            os.execv(sys.argv[2], sys.argv[2:])
-            """, String(getpid())] + command
-        waiter.environment = engineEnvironment(python: python)
-        waiter.standardInput = FileHandle.nullDevice
-        do {
-            try waiter.run()
-            waiter.waitUntilExit()  // the fork returns at once
-        } catch {
-            appendLog("could not relaunch: \(error.localizedDescription); quit and reopen Voice2Text")
+    /// has gone. The waiter is a shell in a session of its own, so a login agent's
+    /// teardown of this app's process group does not take it along, and it needs no
+    /// engine: a relaunch into an app brew replaced works before v2t is installed.
+    private func relaunchApp(_ command: [String], python: String?) {
+        let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.5; done; shift; exec \"$@\""
+        let arguments = ["/bin/sh", "-c", script, "sh", String(getpid())] + command
+        let environment = (python.map(engineEnvironment) ?? ProcessInfo.processInfo.environment).map { "\($0)=\($1)" }
+        let log = home.appendingPathComponent("run/v2t.log").path
+        guard Self.spawnInOwnSession(arguments, environment: environment, log: log) else {
+            appendLog("could not relaunch; quit and reopen Voice2Text")
             return
         }
         appendLog("quitting to relaunch: \(command.joined(separator: " "))")
         restarting = true  // the pill says "Restarting…", not "Stopping…", while the update relaunches
         quitSoon()
+    }
+
+    /// Starts `arguments` as the leader of a new session, with stdin from /dev/null and its
+    /// output appended to `log`. It inherits no other descriptor: holding menubar.lock would
+    /// make the reopened app quit as a second copy.
+    private static func spawnInOwnSession(_ arguments: [String], environment: [String], log: String) -> Bool {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, log, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+        posix_spawn_file_actions_adddup2(&actions, 1, 2)
+        let argv = arguments.map { strdup($0) } + [nil]
+        let envp = environment.map { strdup($0) } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+        var pid: pid_t = 0
+        return posix_spawn(&pid, arguments[0], &actions, &attributes, argv, envp) == 0
     }
 
     private func refresh() {
@@ -879,9 +910,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let lifecycleFlashSeconds: TimeInterval = 1.4
 
     // The menu is rebuilt on every state change and every open. Layout, top to
-    // bottom: state (bold, with its symbol) and the models under it in small
-    // grey type; start/stop; the last transcription with a copy action; the two
-    // permission rows with coloured status dots; links; quit.
+    // bottom: a header with the state's badge and a start/stop switch, then any
+    // row that needs a click (grants, another copy); tiles for History, Dictionary,
+    // Log and the window; the last transcription, a click copies it; the three
+    // pickers with their current values in grey; the version or a two-line update
+    // row with Release Notes; More (settings, config, restart, feedback); Quit.
     private func render() {
         updatePill()
         syncAppState()
@@ -898,7 +931,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // likewise the speech model, prepared by a helper process meanwhile (#244)
         let sttLoading = status["stt_loading"] as? Bool == true
         let other = otherCopy
-        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
@@ -921,7 +954,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let icon = NSImage(systemSymbolName: presentation.0, accessibilityDescription: presentation.1)
             ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: presentation.1)
         icon?.isTemplate = true
-        item.button?.image = icon
+        item.button?.image = icon.map { availableUpdate != nil || appliedUpdate != nil ? badgedForUpdate($0) : $0 }
         item.button?.imagePosition = .imageOnly
         item.button?.title = ""
         item.button?.toolTip = heardTail.isEmpty ? presentation.1 : "\(presentation.1)\n…\(heardTail)"
@@ -930,84 +963,49 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // would close a submenu under the pointer. Opening rebuilds it fresh.
         guard !menuIsOpen else { return }
         menu.removeAllItems()
+        let busy = ["permissions", "starting", "stopping", "awaiting-accessibility"].contains(phase)
 
-        let state = add(presentation.1, image: symbol(presentation.0, color: presentation.2), enabled: false)
-        state.attributedTitle = NSAttributedString(
-            string: presentation.1,
-            attributes: [.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)]
-        )
-        if !stt.isEmpty && !cleanup.isEmpty {
-            let models = "\(stt) · \(cleanup == "off" ? "no cleanup" : "clean: \(cleanup)")"
-            add(models, enabled: false).attributedTitle = secondary(models)
-        }
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-            add("Version \(version)", enabled: false).attributedTitle = secondary("Version \(version)")
-        }
-        if phase == "no-engine" {
-            // A prebuilt shell (brew cask) with no engine to run: name the one command.
-            let hint = "Run: uv tool install --python 3.13 --compile-bytecode voice2text"
-            add(hint, enabled: false).attributedTitle = secondary(hint)
-        }
-        if let other {
-            let folder = (other.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
-            let warning = add("Another copy in \(folder)", image: symbol("exclamationmark.triangle", color: .systemOrange), enabled: false)
-            warning.toolTip = "Both copies share one identity, so each takes the other's Microphone and Accessibility permissions."
-            if engine == nil && canResolveOtherCopy {
-                add(runningFromSystemCopy ? "Move Other Copy to Bin" : "Switch to /Applications Copy",
-                    action: #selector(resolveOtherCopy), image: symbol(runningFromSystemCopy ? "trash" : "arrow.right.circle"))
-            }
-        }
+        // The header: what v2t is doing, and a switch that starts and stops it, as Tailscale's does.
+        let header = NSMenuItem()
+        header.view = MenuHeaderView(
+            title: "Voice2Text", subtitle: externalEngine ? "\(presentation.1) · running from terminal" : presentation.1,
+            glyph: presentation.0, tint: presentation.2,
+            on: engine != nil || externalEngine,
+            switchEnabled: !busy && !externalEngine,  // a terminal's engine stops in its terminal
+            target: self, action: #selector(toggleEngine(_:)))
+        menu.addItem(header)
+        addAttentionRows(other: other, microphone: microphone, accessibility: accessibility)
         menu.addItem(.separator())
 
-        if phase == "cancelled" {
-            add("Undo Cancel · Resume Dictation", action: #selector(undoDictation), image: symbol("arrow.uturn.backward"))
-        }
-        if externalEngine { add("Running from terminal", image: symbol("terminal"), enabled: false) }
-        else if phase == "permissions" || phase == "starting" { add("Starting…", image: symbol("hourglass"), enabled: false) }
-        else if phase == "stopping" { add("Stopping…", image: symbol("hourglass"), enabled: false) }
-        else if phase == "awaiting-accessibility" { add("Cancel Start", action: #selector(cancelStart), image: symbol("xmark")) }
-        else if engine == nil { add("Start v2t", action: #selector(start), image: symbol("play.fill"), key: "s") }
-        else { add("Stop v2t", action: #selector(stop), image: symbol("stop.fill"), key: "s") }
-        // Restart only the engine: the app stays, and so does its menu-bar icon.
-        if !["permissions", "starting", "stopping", "awaiting-accessibility"].contains(phase)
-            && (engine != nil || (externalEngine && engineRestartsOnSignal)) {
-            add("Restart v2t", action: #selector(restartEngine), image: symbol("arrow.clockwise"), key: "r")
-        }
-        if updating {
-            add("Updating Voice2Text…", image: symbol("hourglass"), enabled: false)
-        } else if let latest = availableUpdate {
-            add("Update to v\(latest)", action: #selector(runUpdate), image: symbol("arrow.down.circle"))
-            if updateFailed {
-                add("Last update failed — open Log", enabled: false).attributedTitle = secondary("Last update failed — open Log")
-            }
-        }
+        let tiles = NSMenuItem()
+        tiles.view = MenuTilesView(tiles: [
+            ("clock.arrow.circlepath", "History", #selector(openHistory)),
+            ("character.book.closed", "Dictionary", #selector(openDictionary)),
+            ("doc.text", "Log", #selector(openLog)),
+            ("macwindow", "Open", #selector(openWindow)),
+        ], target: self)
+        menu.addItem(tiles)
         menu.addItem(.separator())
 
         if let last = lastTranscription {
-            add("Last transcription", enabled: false).attributedTitle = secondary("Last transcription")
-            let preview = add(excerpt(last), enabled: false)
-            preview.attributedTitle = NSAttributedString(string: excerpt(last), attributes: [.font: NSFont.menuFont(ofSize: 12)])
-            preview.toolTip = last
-            add("Copy Last Transcription", action: #selector(copyLast), image: symbol("doc.on.doc"), key: "c")
+            let row = add("Copy Last Transcription", action: #selector(copyLast), key: "c")
+            row.attributedTitle = twoLine(excerpt(last, limit: 44), "Click to copy the last transcription")
+            row.toolTip = last
             menu.addItem(.separator())
         }
 
-        // Only what still needs doing: granted permissions no longer take two rows.
-        if !microphone {
-            add("Microphone · Click to grant", action: #selector(openMicrophone), image: statusDot(false))
+        if let rows = models["transcription"] as? [[String: Any]], !rows.isEmpty {
+            transcriptionPicker = NSMenu()
+            fillModelMenu(transcriptionPicker, rows)
+            add("Transcription").attributedTitle = withValue("Transcription", stt.isEmpty ? Self.currentLabel(rows) : stt)
+            menu.items.last?.submenu = transcriptionPicker
         }
-        if !accessibility {
-            add("Accessibility · Click to grant", action: #selector(openAccessibility), image: statusDot(false))
+        if let rows = models["cleanup"] as? [[String: Any]], !rows.isEmpty {
+            cleanupPicker = NSMenu()
+            fillModelMenu(cleanupPicker, rows)
+            add("Cleanup").attributedTitle = withValue("Cleanup", cleanup.isEmpty ? Self.currentLabel(rows) : cleanup == "off" ? "Off" : cleanup)
+            menu.items.last?.submenu = cleanupPicker
         }
-        if globeKeyOpensSomething {
-            let row = add("Globe Key · Click to set Do Nothing", action: #selector(openKeyboardSettings), image: statusDot(false))
-            row.toolTip = "Until \"Press 🌐 key to\" is Do Nothing, pressing Fn can also open the emoji picker or switch input source, and dictated text can land there."
-        }
-        if ["permission-error", "awaiting-accessibility"].contains(phase) {
-            add("Reset Permissions", action: #selector(resetPermissions), image: symbol("arrow.counterclockwise"))
-        }
-        if !microphone || !accessibility || globeKeyOpensSomething { menu.addItem(.separator()) }
-
         let pillStyles = NSMenu()
         for style in PillStyle.allCases {
             let row = NSMenuItem(title: style.title, action: #selector(choosePill(_:)), keyEquivalent: "")
@@ -1016,31 +1014,126 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row.state = style == pill.style ? .on : .off
             pillStyles.addItem(row)
         }
-        if appState.onboarding != nil {
-            add("Finish Setting Up…", action: #selector(openWindow), image: symbol("checklist"))
-        }
-        add("Open Voice2Text…", action: #selector(openWindow), image: symbol("macwindow"), key: ",")
-        add("Pill", image: symbol("capsule")).submenu = pillStyles
-        if let rows = models["transcription"] as? [[String: Any]], !rows.isEmpty {
-            transcriptionPicker = NSMenu()
-            fillModelMenu(transcriptionPicker, rows)
-            add("Transcription Model", image: symbol("waveform")).submenu = transcriptionPicker
-        }
-        if let rows = models["cleanup"] as? [[String: Any]], !rows.isEmpty {
-            cleanupPicker = NSMenu()
-            fillModelMenu(cleanupPicker, rows)
-            add("Cleanup Model", image: symbol("text.badge.checkmark")).submenu = cleanupPicker
-        }
-        if !settings.isEmpty { add("Settings", image: symbol("slider.horizontal.3")).submenu = settingsMenu() }
-        add("Config Folder", image: symbol("gearshape")).submenu = configMenu()
-        add("Transcription History", action: #selector(openHistory), image: symbol("clock.arrow.circlepath"))
-        // the menu is built on the main thread, where the sync lives
-        let dictionary = add("Dictionary", image: symbol("character.book.closed"))
-        MainActor.assumeIsolated { dictionary.submenu = dictionaryMenu() }
-        add("Log", action: #selector(openLog), image: symbol("doc.text"))
-        add("Send Feedback…", action: #selector(openFeedback), image: symbol("bubble.left"))
+        add("Pill").attributedTitle = withValue("Pill", pill.style.title)
+        menu.items.last?.submenu = pillStyles
         menu.addItem(.separator())
+
+        addUpdateRows()
+        menu.addItem(.separator())
+
+        if appState.onboarding != nil { add("Finish Setting Up…", action: #selector(openWindow)) }
+        // The rest, opened less often, under More.
+        let more = NSMenu()
+        func moreRow(_ title: String, _ action: Selector?, key: String = "") -> NSMenuItem {
+            let row = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            row.target = self
+            more.addItem(row)
+            return row
+        }
+        if !settings.isEmpty { moreRow("Settings", nil).submenu = settingsMenu() }
+        // the menu is built on the main thread, where the sync lives
+        let dictionary = moreRow("Dictionary", nil)
+        MainActor.assumeIsolated { dictionary.submenu = dictionaryMenu() }
+        moreRow("Config Folder", nil).submenu = configMenu()
+        _ = moreRow("Open Voice2Text…", #selector(openWindow), key: ",")
+        if !busy && (engine != nil || (externalEngine && engineRestartsOnSignal)) {
+            _ = moreRow("Restart v2t", #selector(restartEngine), key: "r")
+        }
+        _ = moreRow("Send Feedback…", #selector(openFeedback))
+        add("More").submenu = more
         add("Quit Voice2Text", action: #selector(quit), key: "q")
+    }
+
+    /// Rows that only show when something needs a click: another copy, an undo, missing grants.
+    private func addAttentionRows(other: URL?, microphone: Bool, accessibility: Bool) {
+        if phase == "no-engine" {
+            // A prebuilt shell (brew cask) with no engine to run: name the one command.
+            let hint = "Run: uv tool install --python 3.13 --compile-bytecode voice2text"
+            add(hint, enabled: false).attributedTitle = secondary(hint)
+        }
+        if let other {
+            let folder = (other.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+            let warning = add("⚠︎ Another copy in \(folder)", enabled: false)
+            warning.toolTip = "Both copies share one identity, so each takes the other's Microphone and Accessibility permissions."
+            if engine == nil && canResolveOtherCopy {
+                add(runningFromSystemCopy ? "Move Other Copy to Bin" : "Switch to /Applications Copy", action: #selector(resolveOtherCopy))
+            }
+        }
+        if phase == "cancelled" {
+            add("Undo Cancel · Resume Dictation", action: #selector(undoDictation))
+        }
+        if !microphone {
+            add("Microphone", action: #selector(openMicrophone)).attributedTitle = twoLine("Microphone", "Click to grant")
+        }
+        if !accessibility {
+            add("Accessibility", action: #selector(openAccessibility)).attributedTitle = twoLine("Accessibility", "Click to grant")
+        }
+        if globeKeyOpensSomething {
+            let row = add("Globe Key", action: #selector(openKeyboardSettings))
+            row.attributedTitle = twoLine("Globe Key", "Click to set Do Nothing")
+            row.toolTip = "Until \"Press 🌐 key to\" is Do Nothing, pressing Fn can also open the emoji picker or switch input source, and dictated text can land there."
+        }
+        if phase == "awaiting-accessibility" { add("Cancel Start", action: #selector(cancelStart)) }
+        if ["permission-error", "awaiting-accessibility"].contains(phase) {
+            add("Reset Permissions", action: #selector(resetPermissions))
+        }
+    }
+
+    /// The version, and Tailscale's two-line update rows: one to update, or one to relaunch
+    /// into a version already on disk (brew upgraded the app underneath it).
+    private func addUpdateRows() {
+        if updating {
+            add("Updating…", enabled: false).attributedTitle = twoLine("Updating to v\(availableUpdate ?? "")…", "v2t restarts when it is done")
+        } else if let applied = appliedUpdate {
+            add("Relaunch", action: #selector(relaunchApplied)).attributedTitle = twoLine("Version \(applied) update applied", "Click to relaunch Voice2Text")
+            add("Release Notes", action: #selector(openReleaseNotes)).representedObject = applied
+        } else if let latest = availableUpdate {
+            add("Update", action: #selector(runUpdate)).attributedTitle = twoLine("Version \(latest) available",
+                updateFailed ? "Last update failed, see Log" : "Click to update and restart")
+            add("Release Notes", action: #selector(openReleaseNotes)).representedObject = latest
+        } else {
+            let version = "Version \(Self.runningVersion ?? "?")"
+            add(version, enabled: false).attributedTitle = secondary(version)
+        }
+    }
+
+    /// The configured choice in a picker's rows, for when no engine runs to report one.
+    private static func currentLabel(_ rows: [[String: Any]]) -> String {
+        rows.first { $0["current"] as? Bool == true }?["label"] as? String ?? ""
+    }
+
+    /// A row's name with its current value after it in grey: "Cleanup   Off".
+    private func withValue(_ title: String, _ value: String) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+        if !value.isEmpty { text.append(NSAttributedString(string: "   ")); text.append(secondary(value)) }
+        return text
+    }
+
+    private func twoLine(_ title: String, _ detail: String, titleFont: NSFont = .menuFont(ofSize: 0)) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: title, attributes: [.font: titleFont])
+        guard !detail.isEmpty else { return text }
+        text.append(NSAttributedString(string: "\n" + detail, attributes: [
+            .font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+        ]))
+        return text
+    }
+
+    /// Closes the menu first: while it is open the header is not redrawn, so a switch left
+    /// in hand could show a start the engine's stopping phase had refused.
+    @objc private func toggleEngine(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        menu.cancelTracking()
+        DispatchQueue.main.async { [weak self] in if on { self?.start() } else { self?.stop() } }
+    }
+
+    @objc private func relaunchApplied() {
+        relaunchApp(["/usr/bin/open", Bundle.main.bundlePath], python: pythonExecutable)
+    }
+
+    @objc private func openReleaseNotes(_ sender: NSMenuItem) {
+        guard let version = sender.representedObject as? String,
+              let url = URL(string: "https://github.com/lucharo/voice2text/releases/tag/v\(version)") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// A picker about to open re-reads the rows (about 90 ms), unless they were read
@@ -1056,6 +1149,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard menu === self.menu else { return }
         loadLastTranscription()
         loadSettings()
+        refreshAppliedUpdate(force: true)
         rendered = ""
         render()
         menuIsOpen = true
@@ -1081,10 +1175,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @discardableResult
-    private func add(_ title: String, action: Selector? = nil, image: NSImage? = nil, key: String = "", enabled: Bool = true) -> NSMenuItem {
+    private func add(_ title: String, action: Selector? = nil, key: String = "", enabled: Bool = true) -> NSMenuItem {
         let row = NSMenuItem(title: title, action: action, keyEquivalent: key)
         row.target = self
-        row.image = image
         row.isEnabled = enabled
         menu.addItem(row)
         return row
@@ -1095,18 +1188,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .font: NSFont.menuFont(ofSize: 11),
             .foregroundColor: NSColor.secondaryLabelColor,
         ])
-    }
-
-    private func symbol(_ name: String, color: NSColor? = nil) -> NSImage? {
-        var configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-        if let color { configuration = configuration.applying(.init(paletteColors: [color])) }
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
-        image?.isTemplate = color == nil
-        return image
-    }
-
-    private func statusDot(_ granted: Bool) -> NSImage? {
-        symbol(granted ? "checkmark.circle.fill" : "circle", color: granted ? .systemGreen : .systemOrange)
     }
 
     private func excerpt(_ text: String, limit: Int = 60) -> String {

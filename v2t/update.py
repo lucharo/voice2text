@@ -1,6 +1,6 @@
 """Is a newer v2t out, and how would this Mac upgrade to it?
 
-The menu app's "Update to vX.Y.Z" row reads `v2t update --check --json`. It knows
+The menu app's "Version X.Y.Z available" row reads `v2t update --check --json`. It knows
 the two halves v2t ships as:
 
 - the engine: `uv tool install voice2text`, upgraded with `uv tool upgrade

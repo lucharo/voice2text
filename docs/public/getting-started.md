@@ -56,7 +56,7 @@ v2t service install
 uv tool upgrade --compile-bytecode voice2text
 ```
 
-If you installed the menu app, also run `brew upgrade --cask voice2text`. Choose **Restart v2t** in its menu, or stop and rerun the terminal engine.
+If you installed the menu app, also run `brew upgrade --cask voice2text`. Choose **More › Restart v2t** in its menu, or stop and rerun the terminal engine.
 
 For another hotkey or model, see [configuration](reference/config.md). Keep the defaults for a first dictation.
 
