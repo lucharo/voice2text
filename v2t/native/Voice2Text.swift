@@ -711,34 +711,37 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Quits, and runs `command` (reopen, or rebuild and reopen) once this process
-    /// has gone. The waiter leaves this app's process group first, so a login
-    /// agent's teardown of the group does not take it along.
-    private func relaunchApp(_ command: [String], python: String) {
-        let waiter = Process()
-        waiter.executableURL = URL(fileURLWithPath: python)
-        waiter.arguments = ["-c", """
-            import os, sys, time
-            if os.fork(): os._exit(0)
-            os.setsid()
-            pid = int(sys.argv[1])
-            while True:
-                try: os.kill(pid, 0)
-                except ProcessLookupError: break
-                time.sleep(0.5)
-            os.execv(sys.argv[2], sys.argv[2:])
-            """, String(getpid())] + command
-        waiter.environment = engineEnvironment(python: python)
-        waiter.standardInput = FileHandle.nullDevice
-        do {
-            try waiter.run()
-            waiter.waitUntilExit()  // the fork returns at once
-        } catch {
-            appendLog("could not relaunch: \(error.localizedDescription); quit and reopen Voice2Text")
+    /// has gone. The waiter is a shell in a session of its own, so a login agent's
+    /// teardown of this app's process group does not take it along, and it needs no
+    /// engine: a relaunch into an app brew replaced works before v2t is installed.
+    private func relaunchApp(_ command: [String], python: String?) {
+        let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.5; done; shift; exec \"$@\""
+        let arguments = ["/bin/sh", "-c", script, "sh", String(getpid())] + command
+        let environment = (python.map(engineEnvironment) ?? ProcessInfo.processInfo.environment).map { "\($0)=\($1)" }
+        guard Self.spawnInOwnSession(arguments, environment: environment) else {
+            appendLog("could not relaunch; quit and reopen Voice2Text")
             return
         }
         appendLog("quitting to relaunch: \(command.joined(separator: " "))")
         restarting = true  // the pill says "Restarting…", not "Stopping…", while the update relaunches
         quitSoon()
+    }
+
+    /// Starts `arguments` as the leader of a new session, with stdin from /dev/null.
+    private static func spawnInOwnSession(_ arguments: [String], environment: [String]) -> Bool {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        let argv = arguments.map { strdup($0) } + [nil]
+        let envp = environment.map { strdup($0) } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+        var pid: pid_t = 0
+        return posix_spawn(&pid, arguments[0], &actions, &attributes, argv, envp) == 0
     }
 
     private func refresh() {
@@ -989,13 +992,13 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let rows = models["transcription"] as? [[String: Any]], !rows.isEmpty {
             transcriptionPicker = NSMenu()
             fillModelMenu(transcriptionPicker, rows)
-            add("Transcription").attributedTitle = withValue("Transcription", stt)
+            add("Transcription").attributedTitle = withValue("Transcription", stt.isEmpty ? Self.currentLabel(rows) : stt)
             menu.items.last?.submenu = transcriptionPicker
         }
         if let rows = models["cleanup"] as? [[String: Any]], !rows.isEmpty {
             cleanupPicker = NSMenu()
             fillModelMenu(cleanupPicker, rows)
-            add("Cleanup").attributedTitle = withValue("Cleanup", cleanup == "off" ? "Off" : cleanup)
+            add("Cleanup").attributedTitle = withValue("Cleanup", cleanup.isEmpty ? Self.currentLabel(rows) : cleanup == "off" ? "Off" : cleanup)
             menu.items.last?.submenu = cleanupPicker
         }
         let pillStyles = NSMenu()
@@ -1089,6 +1092,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// The configured choice in a picker's rows, for when no engine runs to report one.
+    private static func currentLabel(_ rows: [[String: Any]]) -> String {
+        rows.first { $0["current"] as? Bool == true }?["label"] as? String ?? ""
+    }
+
     /// A row's name with its current value after it in grey: "Cleanup   Off".
     private func withValue(_ title: String, _ value: String) -> NSAttributedString {
         let text = NSMutableAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
@@ -1105,13 +1113,16 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return text
     }
 
+    /// Closes the menu first: while it is open the header is not redrawn, so a switch left
+    /// in hand could show a start the engine's stopping phase had refused.
     @objc private func toggleEngine(_ sender: NSSwitch) {
-        if sender.state == .on { start() } else { stop() }
+        let on = sender.state == .on
+        menu.cancelTracking()
+        DispatchQueue.main.async { [weak self] in if on { self?.start() } else { self?.stop() } }
     }
 
     @objc private func relaunchApplied() {
-        guard let python = pythonExecutable else { return }
-        relaunchApp(["/usr/bin/open", Bundle.main.bundlePath], python: python)
+        relaunchApp(["/usr/bin/open", Bundle.main.bundlePath], python: pythonExecutable)
     }
 
     @objc private func openReleaseNotes(_ sender: NSMenuItem) {
