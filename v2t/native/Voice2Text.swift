@@ -718,7 +718,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.5; done; shift; exec \"$@\""
         let arguments = ["/bin/sh", "-c", script, "sh", String(getpid())] + command
         let environment = (python.map(engineEnvironment) ?? ProcessInfo.processInfo.environment).map { "\($0)=\($1)" }
-        guard Self.spawnInOwnSession(arguments, environment: environment) else {
+        let log = home.appendingPathComponent("run/v2t.log").path
+        guard Self.spawnInOwnSession(arguments, environment: environment, log: log) else {
             appendLog("could not relaunch; quit and reopen Voice2Text")
             return
         }
@@ -727,16 +728,20 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quitSoon()
     }
 
-    /// Starts `arguments` as the leader of a new session, with stdin from /dev/null.
-    private static func spawnInOwnSession(_ arguments: [String], environment: [String]) -> Bool {
+    /// Starts `arguments` as the leader of a new session, with stdin from /dev/null and its
+    /// output appended to `log`. It inherits no other descriptor: holding menubar.lock would
+    /// make the reopened app quit as a second copy.
+    private static func spawnInOwnSession(_ arguments: [String], environment: [String], log: String) -> Bool {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, log, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+        posix_spawn_file_actions_adddup2(&actions, 1, 2)
         let argv = arguments.map { strdup($0) } + [nil]
         let envp = environment.map { strdup($0) } + [nil]
         defer { (argv + envp).forEach { free($0) } }
