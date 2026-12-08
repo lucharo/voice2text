@@ -160,6 +160,18 @@ class TranscriptionTests(Harness):
             ["ask Lucía about the release", "ask LUCIA about the release"],
         )
 
+    def test_a_cleanup_model_that_cannot_load_keeps_the_raw_text_and_is_tried_again(self):
+        self.start()
+        cleaner = mock.Mock(spec=["cleanup", "vocabulary"])
+        cleaner.cleanup.return_value = ("Hello there.", {})
+        loads = [SystemExit("mlx-lm missing"), RuntimeError("offline"), cleaner]
+        with mock.patch.object(backends, "make_cleanup", side_effect=loads):
+            texts = [self.transcribe(wav_bytes(np.full(800, 900)), cleanup="true") for _ in range(3)]
+        self.assertEqual(
+            [(status, json.loads(body)["text"]) for status, _, body in texts],
+            [(200, "hello there"), (200, "hello there"), (200, "Hello there.")],
+        )
+
     def test_cleanup_runs_only_when_asked_and_loads_the_cleaner_once(self):
         self.start()
         cleaner = mock.Mock(spec=["cleanup", "vocabulary"])
@@ -190,16 +202,18 @@ class TranscriptionTests(Harness):
     def test_whisper_reads_the_uploaded_file_itself(self):
         class WhisperLike:
             def __init__(self):
-                self.seen = None
+                self.seen = []
 
             def transcribe(self, path):
-                self.seen = (Path(path).suffix, Path(path).read_bytes())
+                self.seen.append((Path(path).suffix, Path(path).read_bytes()[:8]))
                 return " from whisper "
 
         self.stt = WhisperLike()
         self.start()
+        self.loaded.result(5)
+        self.assertEqual(self.stt.seen, [(".wav", b"RIFF\x24\x7d\x00\x00")], "warmed with a second of silence before ready")
         status, _, body = self.transcribe(b"RIFF....", filename="clip.webm")
-        self.assertEqual((status, json.loads(body), self.stt.seen), (200, {"text": "from whisper"}, (".webm", b"RIFF....")))
+        self.assertEqual((status, json.loads(body), self.stt.seen[1]), (200, {"text": "from whisper"}, (".webm", b"RIFF....")))
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
     def test_browser_audio_goes_through_ffmpeg_at_the_models_rate(self):
@@ -259,6 +273,25 @@ class RequestShapeTests(Harness):
         with mock.patch.object(serve, "MAX_BODY", 1000):
             status, headers, _ = self.transcribe(wav_bytes(np.full(800, 900)))
         self.assertEqual((status, headers.get("Connection")), (413, "close"))
+
+    def test_a_negative_length_is_a_400_and_never_a_read_to_the_end(self):
+        self.start()
+        conn = self.connect()
+        conn.putrequest("POST", serve.TRANSCRIPTIONS)
+        conn.putheader("Content-Type", "multipart/form-data; boundary=x")
+        conn.putheader("Content-Length", "-1")
+        conn.endheaders()
+        response = conn.getresponse()  # the connection stays open: a read to its end would never answer
+        self.assertEqual((response.status, json.loads(response.read())["error"]["message"]), (400, "Content-Length is negative"))
+
+        conn = self.connect()
+        conn.putrequest("POST", serve.TRANSCRIPTIONS)
+        conn.putheader("Content-Type", "multipart/form-data; boundary=x")
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders()
+        conn.send(b"-1\r\n")
+        response = conn.getresponse()
+        self.assertEqual((response.status, json.loads(response.read())["error"]["message"]), (400, "a malformed chunk"))
 
     def test_unknown_routes_are_404(self):
         self.start()
@@ -342,6 +375,22 @@ class HostAndOriginTests(Harness):
         self.assertEqual((status, headers.get("Access-Control-Allow-Origin")), (403, None))
 
 
+class PortEightyTests(unittest.TestCase):
+    def test_on_port_80_a_host_without_its_port_is_this_server(self):
+        handler = serve.Handler.__new__(serve.Handler)
+        handler.server = mock.Mock(port=80, allow_origins=set())
+        answers = []
+        handler._error = lambda status, *a, **k: answers.append(status)
+        verdicts = {}
+        for host in ("127.0.0.1", "localhost", "127.0.0.1:80", "evil.example", "127.0.0.1:8080"):
+            handler.headers = {"Host": host}
+            verdicts[host] = handler._allowed()
+        self.assertEqual(
+            verdicts,
+            {"127.0.0.1": True, "localhost": True, "127.0.0.1:80": True, "evil.example": False, "127.0.0.1:8080": False},
+        )
+
+
 class LifecycleTests(Harness):
     def test_probe_says_loading_then_ok_and_a_request_waits_for_the_model(self):
         self.load_gate.clear()
@@ -421,6 +470,20 @@ class CommandTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             serve.cmd_serve(["--port", str(holder.server_address[1])])
         self.assertIn("cannot listen on 127.0.0.1", str(raised.exception.code))
+
+    def test_a_model_that_fails_its_warm_up_ends_the_command(self):
+        class Broken:
+            def transcribe(self, path):
+                raise RuntimeError("weights are missing in /models/whisper")
+
+        stderr, codes = io.StringIO(), []
+        with mock.patch.object(backends, "make_stt", return_value=Broken()), mock.patch("sys.stderr", stderr):
+            # on a thread: a server that wrongly reports ready would serve forever
+            run = threading.Thread(target=lambda: codes.append(serve.cmd_serve(["--port", "0", "--backend", "whisper"])), daemon=True)
+            run.start()
+            run.join(10)
+        self.assertEqual(codes, [1], "the command ends")
+        self.assertIn("the model did not load: RuntimeError: weights are missing in /models/whisper", stderr.getvalue())
 
     def test_the_cli_routes_serve(self):
         from v2t import cli

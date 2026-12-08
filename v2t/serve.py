@@ -154,12 +154,21 @@ class Engine:
         return self._submit(self._load)
 
     def _load(self) -> None:
-        self.stt = self.make_stt(self.cfg.backend, self.cfg.stt_model)
-        if callable(getattr(self.stt, "decode", None)):
-            try:  # the first decode builds kernels: pay for it now, not on the first request
-                self.stt.decode(np.zeros(int(self.stt.sample_rate), dtype=np.float32))
-            except Exception:
-                pass
+        stt = self.make_stt(self.cfg.backend, self.cfg.stt_model)
+        # one second of silence through the model: the first decode builds its kernels (and mlx-whisper loads its
+        # weights only then), so the first request does not pay for it, and a model that cannot run fails the start
+        silence = np.zeros(int(getattr(stt, "sample_rate", 16_000)), dtype=np.float32)
+        if callable(getattr(stt, "decode", None)):
+            stt.decode(silence)
+        else:
+            with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+                with wave.open(f.name, "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(silence.size)
+                    w.writeframes(silence.astype("<i2").tobytes())
+                stt.transcribe(f.name)
+        self.stt = stt
         self.ready.set()
 
     def transcribe(self, data: bytes, filename: str, cleanup: bool = False) -> tuple[str, float]:
@@ -197,14 +206,14 @@ class Engine:
         if cleanup and text:
             from . import backends
 
-            if self.cleaner is None:
-                self.cleaner = backends.make_cleanup(
-                    self.cfg.cleanup_engine, self.cfg.cleanup_model, self.cfg.ollama_url
-                )
-            self.cleaner.vocabulary = tuple(vocabulary)
-            try:
+            try:  # the transcript in hand beats a failed request, also when the cleanup model cannot load
+                if self.cleaner is None:  # (a failed load is tried again on the next request)
+                    self.cleaner = backends.make_cleanup(
+                        self.cfg.cleanup_engine, self.cfg.cleanup_model, self.cfg.ollama_url
+                    )
+                self.cleaner.vocabulary = tuple(vocabulary)
                 text = self.cleaner.cleanup(text, self.cfg.mode)[0] or text
-            except Exception as e:  # the transcript in hand beats a failed request
+            except (Exception, SystemExit) as e:
                 print(f"v2t serve: cleanup failed ({e}), kept the raw text", file=sys.stderr)
         return config.apply_replacements(config.join_spelled_acronyms(text), replacements)
 
@@ -237,7 +246,9 @@ class Handler(BaseHTTPRequestHandler):
         to call it; answers 403 and closes the connection otherwise."""
         port = self.server.port
         host = (self.headers.get("Host") or "").strip().lower()
-        if host not in {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}:
+        names = ("127.0.0.1", "localhost", "[::1]")
+        allowed = {f"{name}:{port}" for name in names} | (set(names) if port == 80 else set())
+        if host not in allowed:  # (a client leaves out the port only when it is HTTP's default)
             self._error(403, f"Host {host or '(none)'} is not this server", "forbidden_host", close=True)
             return False
         origin = self.headers.get("Origin")
@@ -327,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             self._post(body)
         except BadRequest as e:
             self._error(400, str(e), "invalid_request")
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # SystemExit: a backend's own "cannot run" message
             self._error(500, f"{type(e).__name__}: {e}", "transcription_failed")
 
     def _body(self) -> bytes:
@@ -339,6 +350,8 @@ class Handler(BaseHTTPRequestHandler):
                     length = int(line.split(b";")[0].strip(), 16)
                 except ValueError as e:
                     raise BadRequest("a malformed chunk") from e
+                if length < 0:
+                    raise BadRequest("a malformed chunk")
                 if not length:
                     while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
                         pass  # trailers
@@ -352,6 +365,8 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or "")
         except ValueError as e:
             raise BadRequest("Content-Length is required") from e
+        if length < 0:
+            raise BadRequest("Content-Length is negative")
         if length > MAX_BODY:
             raise TooLarge(f"the body is larger than {MAX_BODY // 2**20} MB")
         return self.rfile.read(length)
