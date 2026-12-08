@@ -8261,25 +8261,30 @@ class V2TSmokeTests(unittest.TestCase):
             empty = root / "empty.bnnsir"
             empty.write_bytes(b"")
 
-            pinned = priority.PinnedFiles.pin(
-                [small, small, empty, other, too_big], max_bytes=60000
-            )
-            try:
-                if sys.platform == "darwin":
+            ok_lib = mock.Mock(mlock=mock.Mock(return_value=0), munlock=mock.Mock(return_value=0))
+            with mock.patch.object(priority, "_libc", return_value=ok_lib):
+                pinned = priority.PinnedFiles.pin(
+                    [small, small, empty, other, too_big], max_bytes=60000
+                )
+                try:
                     self.assertEqual(pinned.paths, [small, other])
                     self.assertEqual(pinned.bytes, 32768 + 16384)
-            finally:
-                pinned.close()
+                    self.assertEqual(ok_lib.mlock.call_count, 2)
+                finally:
+                    pinned.close()
+                self.assertEqual(ok_lib.munlock.call_count, 2)
             self.assertEqual(pinned.bytes, 0)
             self.assertEqual(pinned.paths, [])
 
-            fake_lib = mock.Mock(mlock=mock.Mock(return_value=-1), munlock=mock.Mock(return_value=0))
-            with mock.patch.object(priority, "_libc", return_value=fake_lib):
+            refused_lib = mock.Mock(
+                mlock=mock.Mock(return_value=-1), munlock=mock.Mock(return_value=0)
+            )
+            with mock.patch.object(priority, "_libc", return_value=refused_lib):
                 refused = priority.PinnedFiles.pin([small], max_bytes=60000)
             self.assertEqual(refused.bytes, 0)
             self.assertEqual(refused.paths, [])
-            fake_lib.mlock.assert_called_once()
-            fake_lib.munlock.assert_not_called()
+            refused_lib.mlock.assert_called_once()
+            refused_lib.munlock.assert_not_called()
 
     def test_coreml_pins_newly_mapped_bnns_files_and_warms_only_after_idle(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -8292,7 +8297,9 @@ class V2TSmokeTests(unittest.TestCase):
             decoder_bnns = folder / "decoder.bnnsir"
             decoder_bnns.write_bytes(b"y" * 32768)
 
+            ok_lib = mock.Mock(mlock=mock.Mock(return_value=0), munlock=mock.Mock(return_value=0))
             with (
+                mock.patch.object(priority, "_libc", return_value=ok_lib),
                 mock.patch.object(coreml, "_import_coremltools", return_value=mock.Mock()),
                 mock.patch.object(
                     priority,
@@ -8302,10 +8309,10 @@ class V2TSmokeTests(unittest.TestCase):
                 mock.patch.object(priority.PinnedFiles, "pin", wraps=priority.PinnedFiles.pin) as pin,
             ):
                 model = coreml.CoreMLParakeet(folder)
-            pin.assert_called_once_with([decoder_bnns])
-            if sys.platform == "darwin":
+                pin.assert_called_once_with([decoder_bnns])
                 self.assertEqual(model._pinned.paths, [decoder_bnns])
-            model.close()
+                model.close()
+            ok_lib.munlock.assert_called_once()
             self.assertIsNone(model._pinned)
 
             calls = []
@@ -8353,7 +8360,38 @@ class V2TSmokeTests(unittest.TestCase):
         begin.assert_called_once_with("Voice2Text active dictation", latency_critical=True)
         end.assert_called_once_with(token)
 
+    def test_non_streaming_recording_warms_stt_while_recording_on_model_thread(self):
+        voice, _tap = self._tapper()
+        voice.cfg = config.Config(sample_rate=48000, cleanup_enabled=False)
+        voice.stt = mock.Mock(streaming=True, sample_rate=16000)
+        voice.cleaner = None
+        self.assertFalse(voice.can_stream())
+
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        self.assertTrue(voice.recording)
+        self.assertTrue(voice.jobs.empty())
+        voice.stt.warm_if_idle.assert_not_called()
+
+        warmed_while_recording = []
+        voice.stt.warm_if_idle.side_effect = lambda: warmed_while_recording.append(voice.recording)
+        self.assertTrue(voice.process_next(timeout=0))
+        self.assertEqual(warmed_while_recording, [True])
+        voice.stt.warm_if_idle.assert_called_once_with()
+
+        voice.audio_callback(np.ones((8, 1), dtype=np.float32), 8, None, None)
+        voice.stop_recording()
+        frames, _duration = voice.jobs.get_nowait()
+        self.assertEqual(len(frames), 1)
+
     def test_priority_helpers_are_safe_noops_off_darwin(self):
+        priority.end_activity(None)
+        priority.end_activity(object())
+        if sys.platform == "darwin":
+            token = priority.begin_activity("smoke test", latency_critical=True)
+            self.assertIsNotNone(token)
+            priority.end_activity(token)
+            priority.end_activity(token)
         with mock.patch.object(priority.sys, "platform", "linux"):
             self.assertFalse(priority.set_thread_qos())
             self.assertFalse(priority.set_important_io())

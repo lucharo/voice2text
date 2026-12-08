@@ -16,6 +16,7 @@ import ctypes
 import mmap
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import Iterable
 
@@ -41,6 +42,67 @@ _PROC_PIDREGIONPATHINFO = 8
 _MAXPATHLEN = 1024
 
 _darwin_libc = None
+_darwin_objc = None
+_activity_lock = threading.Lock()
+
+
+class _ActivityToken:
+    """Retained Objective-C NSProcessInfo activity handle; ended at most once."""
+
+    __slots__ = ("ptr",)
+
+    def __init__(self, ptr: int):
+        self.ptr = ptr
+
+
+def _objc():
+    """Minimal libobjc bridge to NSProcessInfo (~6 ms, avoids ~770 ms PyObjC Foundation import)."""
+    global _darwin_objc
+    if sys.platform != "darwin":
+        return None
+    if _darwin_objc is None:
+        foundation = ctypes.CDLL("/System/Library/Frameworks/Foundation.framework/Foundation")
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.objc_autoreleasePoolPush.argtypes = []
+        objc.objc_autoreleasePoolPush.restype = ctypes.c_void_p
+        objc.objc_autoreleasePoolPop.argtypes = [ctypes.c_void_p]
+        objc.objc_autoreleasePoolPop.restype = None
+        cls_pi = objc.objc_getClass(b"NSProcessInfo")
+        cls_str = objc.objc_getClass(b"NSString")
+        if not cls_pi or not cls_str:
+            return None
+        _darwin_objc = {
+            "foundation": foundation,
+            "objc": objc,
+            "cls_pi": cls_pi,
+            "cls_str": cls_str,
+            "sel_pi": objc.sel_registerName(b"processInfo"),
+            "sel_str": objc.sel_registerName(b"stringWithUTF8String:"),
+            "sel_begin": objc.sel_registerName(b"beginActivityWithOptions:reason:"),
+            "sel_end": objc.sel_registerName(b"endActivity:"),
+            "sel_retain": objc.sel_registerName(b"retain"),
+            "sel_release": objc.sel_registerName(b"release"),
+            "msg_0": ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(
+                ("objc_msgSend", objc)
+            ),
+            "msg_cstr": ctypes.CFUNCTYPE(
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p
+            )(("objc_msgSend", objc)),
+            "msg_begin": ctypes.CFUNCTYPE(
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p
+            )(("objc_msgSend", objc)),
+            "msg_void_id": ctypes.CFUNCTYPE(
+                None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+            )(("objc_msgSend", objc)),
+            "msg_void_0": ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(
+                ("objc_msgSend", objc)
+            ),
+        }
+    return _darwin_objc
 
 
 def _libc():
@@ -92,25 +154,51 @@ def set_important_io() -> bool:
 
 def begin_activity(reason: str, *, latency_critical: bool = False) -> object | None:
     """Ask macOS not to App Nap or timer-coalesce this process; returns a token to end later."""
-    if sys.platform != "darwin":
-        return None
     try:
-        from Foundation import NSProcessInfo
-
+        rt = _objc()
+        if rt is None:
+            return None
         options = ACTIVITY_USER_INITIATED | (ACTIVITY_LATENCY_CRITICAL if latency_critical else 0)
-        return NSProcessInfo.processInfo().beginActivityWithOptions_reason_(options, reason)
+        pool = rt["objc"].objc_autoreleasePoolPush()
+        try:
+            pi = rt["msg_0"](rt["cls_pi"], rt["sel_pi"])
+            ns_reason = rt["msg_cstr"](
+                rt["cls_str"], rt["sel_str"], reason.replace("\x00", "").encode("utf-8")
+            )
+            if not pi or not ns_reason:
+                return None
+            ptr = rt["msg_begin"](pi, rt["sel_begin"], options, ns_reason)
+            if not ptr:
+                return None
+            rt["msg_0"](ptr, rt["sel_retain"])
+            return _ActivityToken(ptr)
+        finally:
+            rt["objc"].objc_autoreleasePoolPop(pool)
     except Exception:
         return None
 
 
 def end_activity(token: object | None) -> None:
     """Release an activity token returned by `begin_activity`."""
-    if token is None or sys.platform != "darwin":
+    if not isinstance(token, _ActivityToken) or sys.platform != "darwin":
         return
+    with _activity_lock:
+        ptr = token.ptr
+        if not ptr:
+            return
+        token.ptr = 0
     try:
-        from Foundation import NSProcessInfo
-
-        NSProcessInfo.processInfo().endActivity_(token)
+        rt = _objc()
+        if rt is None:
+            return
+        pool = rt["objc"].objc_autoreleasePoolPush()
+        try:
+            pi = rt["msg_0"](rt["cls_pi"], rt["sel_pi"])
+            if pi:
+                rt["msg_void_id"](pi, rt["sel_end"], ptr)
+            rt["msg_void_0"](ptr, rt["sel_release"])
+        finally:
+            rt["objc"].objc_autoreleasePoolPop(pool)
     except Exception:
         pass
 

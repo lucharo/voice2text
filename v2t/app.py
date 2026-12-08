@@ -806,6 +806,7 @@ class VoiceToText:
         self.cancelled_audio = None  # one recoverable clip, held in memory only
         self.cancelled_job = None
         self.undo_requested = threading.Event()
+        self.warm_stt_requested = threading.Event()
         self.undo_timer = None  # running while a cancelled dictation is recoverable
         self.undo_key_down = False  # a Cmd+Z press taken for undo, until its key-up
         self.frames: list[np.ndarray] = []
@@ -1432,6 +1433,8 @@ class VoiceToText:
             if self.can_stream():
                 self.live = LiveTranscription(self.frames)
                 self.jobs.put(self.live)
+            else:
+                self.warm_stt_requested.set()
 
     def can_stream(self) -> bool:
         """Whether recordings are transcribed while they happen.
@@ -1795,10 +1798,7 @@ class VoiceToText:
             # off for the recording once a segment fails: then it is all cleaned after Stop
             early = EarlyCleanup() if self.cleaner is not None else None
             if not live.done.is_set():
-                try:
-                    getattr(self.stt, "warm_if_idle", lambda: None)()
-                except Exception as error:
-                    logger.warning(f"Speech model idle warmup failed: {error}")
+                self._warm_stt_if_idle()
             while True:
                 if self.stopping and not live.done.is_set():
                     live.cancel()  # shutdown mid-recording drops it, as before
@@ -2112,14 +2112,34 @@ class VoiceToText:
             **extra,
         )
 
+    def _warm_stt_if_idle(self) -> None:
+        """Run the speech model's idle warmup on the model-owning thread."""
+        try:
+            getattr(self.stt, "warm_if_idle", lambda: None)()
+        except Exception as error:
+            logger.warning(f"Speech model idle warmup failed: {error}")
+
+    def _warm_stt_while_recording(self) -> None:
+        """Warm a non-streaming speech model on the model-owning thread while recording."""
+        if not self.warm_stt_requested.is_set() or self.processing or not self.jobs.empty():
+            return
+        self.warm_stt_requested.clear()
+        if not (self.recording and self.shown) or self.stopping or self.stt is None:
+            return
+        priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
+        with priority.activity("Voice2Text active dictation", latency_critical=True):
+            self._warm_stt_if_idle()
+
     def process_next(self, timeout: float | None = None) -> bool:
         """Process one queued recording on the model-owning thread."""
         if self.undo_requested.is_set() and not self.processing:
             self.undo_requested.clear()
             self.undo_cancelled()
+        self._warm_stt_while_recording()
         try:
             job = self.jobs.get(timeout=timeout)
         except queue.Empty:
+            self._warm_stt_while_recording()
             return True
         if job is None:
             return False
