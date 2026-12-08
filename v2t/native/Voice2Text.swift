@@ -25,14 +25,24 @@ struct Voice2TextApp {
 final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
-    private var engine: Process?
+    private var engine: Process? {
+        didSet { updateActivity() }
+    }
+    /// Activity tokens keeping macOS from App-Napping this accessory app and throttling its
+    /// child engine to Utility QoS (PRI 20): engineActivity holds while the engine runs (still
+    /// allowing Mac idle sleep), dictationActivity adds latencyCritical while dictating.
+    private var engineActivity: NSObjectProtocol?
+    private var dictationActivity: NSObjectProtocol?
     /// When this app started the engine and when it asked it to stop, for the
     /// seconds in v2t.log's "engine exited" line (#207).
     private var engineStartedAt: Date?
     private var engineStopAskedAt: Date?
     private var timer: Timer?
     private var phase = "off" {
-        didSet { noteLifecycle(from: oldValue) }
+        didSet {
+            noteLifecycle(from: oldValue)
+            updateActivity()
+        }
     }
     /// A restart in progress (Restart, an update, a setting applied by the engine), so the
     /// pill says "Restarting…" for the stop and keeps going through the loads.
@@ -191,9 +201,52 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             while engine.isRunning && Date() < deadline { usleep(50_000) }
             if engine.isRunning { kill(engine.processIdentifier, SIGKILL) }
         }
+        endActivities()
         logHandle?.closeFile()
         logHandle = nil
         if lockFD >= 0 { close(lockFD) }
+    }
+
+    private static let activeDictationPhases: Set<String> = [
+        "recording", "transcribing", "cleaning", "delivering",
+    ]
+
+    /// Holds `.userInitiatedAllowingIdleSystemSleep` while our engine runs so macOS never
+    /// App-Naps this accessory app or cascades Utility QoS throttling to its Python child,
+    /// and adds `.latencyCritical` during active dictation for zero timer coalescing.
+    private func updateActivity() {
+        let shouldHoldEngine = engine != nil
+        if shouldHoldEngine && engineActivity == nil {
+            engineActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep],
+                reason: "Keep Voice2Text push-to-talk engine responsive"
+            )
+        } else if !shouldHoldEngine, let token = engineActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            engineActivity = nil
+        }
+
+        let shouldHoldDictation = Self.activeDictationPhases.contains(phase)
+        if shouldHoldDictation && dictationActivity == nil {
+            dictationActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "Voice2Text active dictation"
+            )
+        } else if !shouldHoldDictation, let token = dictationActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            dictationActivity = nil
+        }
+    }
+
+    private func endActivities() {
+        if let token = dictationActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            dictationActivity = nil
+        }
+        if let token = engineActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            engineActivity = nil
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
