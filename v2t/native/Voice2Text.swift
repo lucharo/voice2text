@@ -1553,18 +1553,24 @@ enum PillStyle: String, CaseIterable {
 
 /// Tracks accessibility switches (`AXManualAccessibility` for Electron apps,
 /// `AXEnhancedUserInterface` for Chromium and Gecko browsers) turned on while
-/// dictating so each is switched back off when the dictation ends or v2t quits.
+/// dictating so each is switched back off when idle or when v2t quits.
 ///
 /// Electron and Chromium build their accessibility tree only for an assistive
 /// client that asks, and only 2 s after the last request: each request restarts
 /// the countdown (`electron_application.mm`, `enableScreenReaderCompleteModeAfterDelay`).
-/// So each app is asked at most once per dictation, never on every read, or the
-/// tree never arrives while the pill shows. Leaving `AXManualAccessibility` on
-/// keeps Electron's full accessibility mode (`ui::kAXModeComplete`) running until
-/// restart; setting it back to false resets Electron's scoped accessibility mode
-/// and drops renderer and browser CPU back to baseline. Leaving
-/// `AXEnhancedUserInterface` on slows tiling window managers such as Amethyst.
-/// Native apps reject both, harmlessly.
+/// So each app is asked at most once, never on every read, or the tree never
+/// arrives while the pill shows.
+///
+/// For Electron apps, `AXManualAccessibility` is held across back-to-back
+/// dictations without re-writing `true` (avoiding both the 2 s warmup on bursts
+/// and Electron 44's second-write `accessibility-support-changed` event, which
+/// flips editors like VS Code into screen-reader mode), then switched back to
+/// `false` after `manualHoldDuration` (60 s) idle or immediately on quit so
+/// renderer and browser CPU return to baseline. For browsers,
+/// `AXEnhancedUserInterface` is switched back off as soon as the dictation ends
+/// because leaving it on slows tiling window managers such as Amethyst. Native
+/// apps and apps whose caret/editable field is already readable (including apps
+/// where another assistive tool already enabled the tree) are skipped.
 ///
 /// All methods run on one serial queue (`Pill.followQueue`), so a release can
 /// never overtake the request it undoes.
@@ -1580,35 +1586,49 @@ final class PillAccessibility {
 
     static let manualAttribute = "AXManualAccessibility"
     static let enhancedAttribute = "AXEnhancedUserInterface"
+    static let manualHoldDuration: TimeInterval = 60
+    static let retryInterval: TimeInterval = 5
+    static let maxReleaseRetries = 12
 
     private let readBool: (pid_t, String) -> BoolRead
     private let writeBool: (pid_t, String, Bool) -> WriteResult
     private let isRunning: (pid_t) -> Bool
     private let isVoiceOverEnabled: () -> Bool
-    private let scheduleRetry: (TimeInterval, @escaping () -> Void) -> Void
+    private let now: () -> TimeInterval
+    private let schedule: (TimeInterval, @escaping () -> Void) -> Void
 
-    /// Apps asked in the current dictation, and which switches v2t turned on there.
+    private struct PendingRelease {
+        var remaining: Int
+        var retryAt: TimeInterval
+    }
+
+    /// Apps touched in the current dictation, and which switches v2t owns there.
     private var asked: [pid_t: Set<String>] = [:]
-    /// Switches whose off-write timed out (a busy or hung app): retried while idle
-    /// and when the next dictation ends.
-    private var unreleased: Set<Target> = []
+    /// Electron apps whose AXManualAccessibility v2t is holding across back-to-back
+    /// dictations, mapped to the monotonic deadline when each releases if idle.
+    private var heldManual: [pid_t: TimeInterval] = [:]
+    /// Switches whose off-write timed out (a busy or hung app), mapped to remaining
+    /// release attempts (1 initial + `maxReleaseRetries` retries, 60 s cap) and next retry time.
+    private var unreleased: [Target: PendingRelease] = [:]
     /// Browsers whose AXEnhancedUserInterface on-write timed out: confirmed on the next poll.
     private var unconfirmedEnhanced: Set<pid_t> = []
     private var active = false
-    private var retryScheduled = false
+    private var timerGeneration = 0
 
     init(
         readBool: @escaping (pid_t, String) -> BoolRead,
         writeBool: @escaping (pid_t, String, Bool) -> WriteResult,
         isRunning: @escaping (pid_t) -> Bool,
         isVoiceOverEnabled: @escaping () -> Bool,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         scheduleRetry: @escaping (TimeInterval, @escaping () -> Void) -> Void
     ) {
         self.readBool = readBool
         self.writeBool = writeBool
         self.isRunning = isRunning
         self.isVoiceOverEnabled = isVoiceOverEnabled
-        self.scheduleRetry = scheduleRetry
+        self.now = now
+        self.schedule = scheduleRetry
     }
 
     static func live(on queue: DispatchQueue) -> PillAccessibility {
@@ -1636,31 +1656,71 @@ final class PillAccessibility {
             },
             isRunning: { NSRunningApplication(processIdentifier: $0) != nil },
             isVoiceOverEnabled: { NSWorkspace.shared.isVoiceOverEnabled },
+            now: { ProcessInfo.processInfo.systemUptime },
             scheduleRetry: { delay, work in queue.asyncAfter(deadline: .now() + delay, execute: work) }
         )
     }
 
-    func request(pid: pid_t, kind: AppKind) {
+    /// Called when the focused element already exposes an editable field or caret
+    /// (or is a non-text control), so no accessibility switch needs to be turned on.
+    /// Still marks the dictation active (pausing idle releases) and keeps any switch
+    /// v2t already owns for `pid` alive through this dictation without re-writing `true`.
+    func noteReadable(pid: pid_t) {
         active = true
+        timerGeneration += 1
+        if isVoiceOverEnabled() {
+            heldManual = [:]
+            unreleased = [:]
+            unconfirmedEnhanced = []
+            return
+        }
+        unconfirmedEnhanced.remove(pid)
+        if heldManual.removeValue(forKey: pid) != nil {
+            asked[pid, default: []].insert(Self.manualAttribute)
+        }
+        let manualTarget = Target(pid: pid, attribute: Self.manualAttribute)
+        if unreleased.removeValue(forKey: manualTarget) != nil {
+            asked[pid, default: []].insert(Self.manualAttribute)
+        }
+        let enhancedTarget = Target(pid: pid, attribute: Self.enhancedAttribute)
+        if unreleased.removeValue(forKey: enhancedTarget) != nil {
+            asked[pid, default: []].insert(Self.enhancedAttribute)
+        }
+    }
+
+    func request(pid: pid_t, kind: @autoclosure () -> AppKind) {
+        active = true
+        timerGeneration += 1
+        if isVoiceOverEnabled() {
+            asked[pid] = []
+            heldManual = [:]
+            unreleased = [:]
+            unconfirmedEnhanced = []
+            return
+        }
         if unconfirmedEnhanced.contains(pid) {
             confirmEnhanced(pid)
             return
         }
         guard asked[pid] == nil else { return }
-        if isVoiceOverEnabled() {
-            asked[pid] = []
+        if heldManual.removeValue(forKey: pid) != nil {
+            // Still holding AXManualAccessibility from a recent dictation: reuse it
+            // without re-writing true (avoids restarting Electron's 2 s countdown or
+            // emitting accessibility-support-changed on Electron 44 / VS Code).
+            asked[pid] = [Self.manualAttribute]
             return
         }
-        if kind == .browser {
+        let resolvedKind = kind()
+        if resolvedKind == .browser {
             requestEnhanced(pid)
             return
         }
-        requestManual(pid, isElectron: kind == .electron)
+        requestManual(pid, isElectron: resolvedKind == .electron)
     }
 
     private func requestManual(_ pid: pid_t, isElectron: Bool) {
         let target = Target(pid: pid, attribute: Self.manualAttribute)
-        if unreleased.contains(target) {
+        if unreleased[target] != nil {
             // Prior release timed out (and may not have applied); Electron 44's
             // AXManualAccessibility getter returns false even while its scoped
             // mode is active (0x60f != 0xf in electron_application.mm), so flush
@@ -1670,7 +1730,7 @@ final class PillAccessibility {
             if writeBool(pid, Self.manualAttribute, false) == .cannotComplete {
                 return
             }
-            unreleased.remove(target)
+            unreleased.removeValue(forKey: target)
         }
         switch readBool(pid, Self.manualAttribute) {
         case .cannotComplete:
@@ -1700,13 +1760,13 @@ final class PillAccessibility {
 
     private func requestEnhanced(_ pid: pid_t) {
         let target = Target(pid: pid, attribute: Self.enhancedAttribute)
-        let ownedFromPrior = unreleased.contains(target)
+        let ownedFromPrior = unreleased[target] != nil
         // Only a switch read as off (or already owned by v2t) is v2t's to turn on and later
         // off: an unreadable one may belong to another assistive app, so it is read again next time.
         guard case .value(let on) = readBool(pid, Self.enhancedAttribute) else { return }
         if on {
             if ownedFromPrior {
-                unreleased.remove(target)
+                unreleased.removeValue(forKey: target)
                 asked[pid] = [Self.enhancedAttribute]
             } else {
                 asked[pid] = []
@@ -1714,7 +1774,7 @@ final class PillAccessibility {
             return
         }
         asked[pid] = [Self.enhancedAttribute]  // v2t's from here, even if the write below times out after applying
-        unreleased.remove(target)
+        unreleased.removeValue(forKey: target)
         // Chromium answers an error to this write even though it applies it, so
         // only a timeout leaves it unknown; the next read checks it.
         if writeBool(pid, Self.enhancedAttribute, true) == .cannotComplete {
@@ -1731,37 +1791,93 @@ final class PillAccessibility {
         }
     }
 
-    /// Switch back off every attribute v2t turned on, once the dictation ends,
-    /// and forget which apps were asked.
-    func release() {
+    /// Switch back off attributes v2t turned on once the dictation ends, holding
+    /// Electron `AXManualAccessibility` for `manualHoldDuration` idle (unless
+    /// `immediate: true`, used on app quit), and forget which apps were asked.
+    func release(immediate: Bool = false) {
         active = false
+        timerGeneration += 1
+        let currentTime = now()
         for (pid, attributes) in asked {
             for attribute in attributes {
-                unreleased.insert(Target(pid: pid, attribute: attribute))
+                if !immediate && attribute == Self.manualAttribute {
+                    heldManual[pid] = currentTime + Self.manualHoldDuration
+                } else {
+                    unreleased[Target(pid: pid, attribute: attribute)] = PendingRelease(
+                        remaining: Self.maxReleaseRetries + 1, retryAt: currentTime)
+                }
             }
         }
         asked = [:]
         unconfirmedEnhanced = []
         if isVoiceOverEnabled() {
             // VoiceOver now owns accessibility on every app: do not switch its flags off.
-            unreleased = []
+            heldManual = [:]
+            unreleased = [:]
             return
         }
-        let targets = unreleased.sorted { ($0.pid, $0.attribute) < ($1.pid, $1.attribute) }
+        collectDueHeld(now: currentTime, immediate: immediate)
+        flushUnreleased(now: currentTime, immediate: immediate)
+        if !immediate {
+            scheduleNextPass()
+        }
+    }
+
+    private func runIdlePass() {
+        guard !active else { return }
+        if isVoiceOverEnabled() {
+            heldManual = [:]
+            unreleased = [:]
+            return
+        }
+        let currentTime = now()
+        collectDueHeld(now: currentTime, immediate: false)
+        flushUnreleased(now: currentTime, immediate: false)
+        scheduleNextPass()
+    }
+
+    private func collectDueHeld(now currentTime: TimeInterval, immediate: Bool) {
+        for (pid, deadline) in heldManual where immediate || deadline <= currentTime {
+            heldManual.removeValue(forKey: pid)
+            unreleased[Target(pid: pid, attribute: Self.manualAttribute)] = PendingRelease(
+                remaining: Self.maxReleaseRetries + 1, retryAt: currentTime)
+        }
+    }
+
+    private func flushUnreleased(now currentTime: TimeInterval, immediate: Bool) {
+        let targets = unreleased.keys.sorted { ($0.pid, $0.attribute) < ($1.pid, $1.attribute) }
         for target in targets {
+            guard let pending = unreleased[target], immediate || pending.retryAt <= currentTime else { continue }
             if !isRunning(target.pid) || writeBool(target.pid, target.attribute, false) != .cannotComplete {
-                unreleased.remove(target)
+                unreleased.removeValue(forKey: target)
+            } else if pending.remaining > 1 {
+                unreleased[target] = PendingRelease(
+                    remaining: pending.remaining - 1, retryAt: now() + Self.retryInterval)
+            } else {
+                // Hung app exceeded the retry cap: stop stalling followQueue.
+                unreleased.removeValue(forKey: target)
             }
         }
-        // An app that recovers while v2t is idle is switched off on a later
-        // pass: one pending at a time, every 5 s, until none is left. A dictation
-        // that starts meanwhile takes the app over (request).
-        guard !unreleased.isEmpty, !retryScheduled else { return }
-        retryScheduled = true
-        scheduleRetry(5) { [weak self] in
-            guard let self else { return }
-            self.retryScheduled = false
-            if !self.active { self.release() }
+    }
+
+    private func scheduleNextPass() {
+        let currentTime = now()
+        let earliestRetry = unreleased.values.map(\.retryAt).min()
+        let earliestHeld = heldManual.values.min()
+        let earliest: TimeInterval?
+        switch (earliestRetry, earliestHeld) {
+        case let (r?, h?): earliest = min(r, h)
+        case let (r?, nil): earliest = r
+        case let (nil, h?): earliest = h
+        case (nil, nil): earliest = nil
+        }
+        guard let earliest else { return }
+        let delay = max(0, earliest - currentTime)
+        timerGeneration += 1
+        let gen = timerGeneration
+        schedule(delay) { [weak self] in
+            guard let self, self.timerGeneration == gen, !self.active else { return }
+            self.runIdlePass()
         }
     }
     /// Electron apps ship "Electron Framework.framework" and take
@@ -2083,8 +2199,8 @@ final class Pill: NSObject {
         // AXUIElementSetMessagingTimeout): a hung app holds the queue, and a
         // recording start waiting on it, for 1 s, not 6.
         AXUIElementSetMessagingTimeout(system, 1)
+        guard let primary = NSScreen.screens.first else { return nil }
         let app = NSWorkspace.shared.frontmostApplication
-        if let app, requestingAccessibility { requestAccessibility(app) }
         var focused: CFTypeRef?
         // The system-wide lookup can fail with kAXErrorCannotComplete where asking
         // the frontmost app directly works (measured from a child of Claude.app,
@@ -2093,9 +2209,10 @@ final class Pill: NSObject {
             AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
                                           kAXFocusedUIElementAttribute as CFString, &focused)
         }
-        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(),
-              let primary = NSScreen.screens.first
-        else { return nil }
+        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+            if let app, requestingAccessibility { requestAccessibility(app) }
+            return nil
+        }
         let element = focused as! AXUIElement
         var result = Focus()
         var role: CFTypeRef?
@@ -2103,7 +2220,10 @@ final class Pill: NSObject {
         result.source = "\(app?.bundleIdentifier ?? "?") \(role as? String ?? "?")"
         // A focused button or option can carry a text range (Claude's question
         // panel, 2026-10-08) but is not where the text goes.
-        if let role = role as? String, nonText.contains(role) { return result }
+        if let role = role as? String, nonText.contains(role) {
+            if let app, requestingAccessibility { accessibility.noteReadable(pid: app.processIdentifier) }
+            return result
+        }
         let flip = { (rect: CGRect) in
             NSRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
@@ -2157,6 +2277,17 @@ final class Pill: NSObject {
             }
         } else {
             result.source += " no-text"
+        }
+        // Only ask an app to build its accessibility tree when the focused element
+        // did not already expose an editable field or caret: native apps and apps
+        // whose tree another assistive tool already enabled are skipped completely,
+        // while a held Electron app's idle timer is kept alive without re-writing true.
+        if let app, requestingAccessibility {
+            if result.caret != nil || result.editable {
+                accessibility.noteReadable(pid: app.processIdentifier)
+            } else {
+                requestAccessibility(app)
+            }
         }
         return result
     }
@@ -2328,14 +2459,14 @@ final class Pill: NSObject {
         accessibility.request(pid: app.processIdentifier, kind: PillAccessibility.appKind(bundleURL: app.bundleURL))
     }
 
-    private static func releaseAccessibility() {
-        accessibility.release()
+    private static func releaseAccessibility(immediate: Bool = false) {
+        accessibility.release(immediate: immediate)
     }
 
-    /// On quit, mid-dictation included: no app is left with an accessibility switch on.
+    /// On quit, mid-dictation or idle-hold included: no app is left with an accessibility switch on.
     func teardown() {
         hide()
-        followQueue.sync { Self.releaseAccessibility() }
+        followQueue.sync { Self.releaseAccessibility(immediate: true) }
     }
 
     /// One line in the engine's log per show and move: where the bubble went and

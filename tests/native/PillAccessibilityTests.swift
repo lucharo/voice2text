@@ -1,6 +1,7 @@
 import Foundation
 
-// Tests for PillAccessibility (v2t/native/Voice2Text.swift) against an in-memory AX bridge.
+// Tests for PillAccessibility (v2t/native/Voice2Text.swift) against an in-memory AX bridge
+// and a deterministic fake monotonic clock.
 // Built and run by tests/native/run.zsh against the real Pill slice of Voice2Text.swift.
 
 struct WriteCall: Equatable {
@@ -19,7 +20,8 @@ final class FakeAX {
     var writes: [WriteCall] = []
     var running: Set<pid_t> = []
     var voiceOver = false
-    var scheduledRetries: [(TimeInterval, () -> Void)] = []
+    var time: TimeInterval = 0
+    var scheduled: [(fireAt: TimeInterval, delay: TimeInterval, work: () -> Void)] = []
 
     var readHandler: (pid_t, String) -> PillAccessibility.BoolRead = { _, _ in .unsupported }
     var writeHandler: (pid_t, String, Bool) -> PillAccessibility.WriteResult = { _, _, _ in .unsupported }
@@ -36,8 +38,31 @@ final class FakeAX {
             },
             isRunning: { [self] pid in running.contains(pid) },
             isVoiceOverEnabled: { [self] in voiceOver },
-            scheduleRetry: { [self] delay, work in scheduledRetries.append((delay, work)) }
+            now: { [self] in time },
+            scheduleRetry: { [self] delay, work in
+                scheduled.append((fireAt: time + delay, delay: delay, work: work))
+            }
         )
+    }
+
+    /// Advance the fake clock to `target` and run any scheduled timers due at or before it
+    /// in chronological order (matching GCD's serial queue).
+    func advance(to target: TimeInterval) {
+        while true {
+            var nextIdx: Int?
+            for (idx, item) in scheduled.enumerated() where item.fireAt <= target {
+                if let current = nextIdx {
+                    if item.fireAt < scheduled[current].fireAt { nextIdx = idx }
+                } else {
+                    nextIdx = idx
+                }
+            }
+            guard let idx = nextIdx else { break }
+            let item = scheduled.remove(at: idx)
+            if item.fireAt > time { time = item.fireAt }
+            item.work()
+        }
+        if target > time { time = target }
     }
 }
 
@@ -50,7 +75,7 @@ func check(_ condition: Bool, _ message: String, line: Int = #line) {
 }
 
 func runTests() {
-    // 1. Electron app idle: enables AXManualAccessibility once per dictation, releases on stop.
+    // 1. Electron app holds AXManualAccessibility across stop and releases at 60 s idle.
     do {
         let ax = FakeAX()
         ax.running = [10]
@@ -63,154 +88,385 @@ func runTests() {
         check(ax.reads == [ReadCall(pid: 10, attribute: "AXManualAccessibility")], "electron read once")
         check(ax.writes == [WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true)], "electron enabled once")
 
+        ax.time = 5
         tracker.release()
+        check(ax.writes == [WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true)],
+              "electron stays held right after stop")
+        check(ax.scheduled.count == 1 && ax.scheduled[0].delay == PillAccessibility.manualHoldDuration,
+              "60 s idle release scheduled")
+
+        ax.advance(to: 64.9)
+        check(ax.writes == [WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true)],
+              "still held just before 60 s idle deadline")
+
+        ax.advance(to: 65)
         check(ax.writes == [
             WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true),
             WriteCall(pid: 10, attribute: "AXManualAccessibility", value: false),
-        ], "electron released on dictation end")
-        check(ax.scheduledRetries.isEmpty, "no retry scheduled after clean release")
-        print("ok   electron app enables once and releases on stop")
+        ], "electron released at 60 s idle")
+        check(ax.scheduled.isEmpty, "no timers left after clean release")
+        print("ok   electron holds across stop and releases after 60 s idle")
     }
 
-    // 2. Electron app already has AXManualAccessibility on: neither written on nor switched off.
+    // 2. Back-to-back dictations in Electron reuse the hold without re-writing true
+    //    (both via noteReadable when the tree is warm and via request if < 2 s warmup is still pending).
+    do {
+        // 2a: Warm tree (noteReadable) refreshes the 60 s deadline without any AX writes.
+        let ax = FakeAX()
+        ax.running = [10]
+        ax.readHandler = { _, _ in .value(false) }
+        ax.writeHandler = { _, _, _ in .ok }
+        let tracker = ax.makeTracker()
+
+        tracker.request(pid: 10, kind: .electron)
+        ax.time = 10
+        tracker.release()  // deadline = 70
+
+        ax.advance(to: 25)
+        tracker.noteReadable(pid: 10)  // instant caret on dictation 2
+        ax.time = 35
+        tracker.release()  // refreshed deadline = 95
+        check(ax.writes == [WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true)],
+              "no second true write and no premature false write across burst")
+
+        // Firing the superseded t=70 timer must do nothing.
+        ax.advance(to: 70)
+        check(ax.writes == [WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true)],
+              "old deadline timer is ignored after hold refresh")
+
+        ax.advance(to: 94.9)
+        check(ax.writes == [WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true)],
+              "still held just before refreshed deadline")
+
+        ax.advance(to: 95)
+        check(ax.writes == [
+            WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 10, attribute: "AXManualAccessibility", value: false),
+        ], "released 60 s after second dictation")
+
+        // 2b: Cold tree (< 2 s after dictation 1): dictation 2 calls request() and still does not re-write true.
+        let ax2 = FakeAX()
+        ax2.running = [10]
+        ax2.readHandler = { _, _ in .value(false) }
+        ax2.writeHandler = { _, _, _ in .ok }
+        let tracker2 = ax2.makeTracker()
+        var kindCalls = 0
+        let kind: () -> PillAccessibility.AppKind = { kindCalls += 1; return .electron }
+
+        tracker2.request(pid: 10, kind: kind())
+        ax2.time = 1.0
+        tracker2.release()
+        ax2.time = 1.5
+        tracker2.request(pid: 10, kind: kind())  // Electron 2 s timer still pending
+        ax2.time = 5.0
+        tracker2.release()
+        check(kindCalls == 1, "held request skips appKind evaluation")
+        check(ax2.writes == [WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true)],
+              "held request never writes a second true")
+        ax2.advance(to: 65.0)
+        check(ax2.writes == [
+            WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 10, attribute: "AXManualAccessibility", value: false),
+        ], "single false releases cleanly after refreshed 60 s idle")
+        print("ok   back-to-back Electron dictations reuse hold with zero second true write")
+    }
+
+    // 3. Immediate release on quit (teardown) flushes active and held Electron apps with no timers scheduled.
     do {
         let ax = FakeAX()
-        ax.running = [11]
+        ax.running = [10, 11]
+        ax.readHandler = { _, _ in .value(false) }
+        ax.writeHandler = { _, _, _ in .ok }
+        let tracker = ax.makeTracker()
+
+        tracker.request(pid: 10, kind: .electron)
+        ax.time = 5
+        tracker.release()  // pid 10 now in heldManual
+
+        ax.time = 15
+        tracker.request(pid: 11, kind: .electron)  // pid 11 active in asked
+        tracker.release(immediate: true)
+        check(ax.writes == [
+            WriteCall(pid: 10, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 11, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 10, attribute: "AXManualAccessibility", value: false),
+            WriteCall(pid: 11, attribute: "AXManualAccessibility", value: false),
+        ], "immediate release switches off both held and active Electron apps")
+        // Verify no new timer fires on advance after immediate release.
+        let countBefore = ax.writes.count
+        ax.advance(to: 200)
+        check(ax.writes.count == countBefore, "no pending timer runs after immediate release")
+        print("ok   immediate release on quit switches off active and held Electron apps")
+    }
+
+    // 4. Already-readable app (native app or Electron with another AX tool active) is never touched.
+    do {
+        let ax = FakeAX()
+        ax.running = [12]
+        ax.readHandler = { _, _ in .value(false) }
+        ax.writeHandler = { _, _, _ in .ok }
+        let tracker = ax.makeTracker()
+
+        tracker.noteReadable(pid: 12)
+        tracker.release()
+        tracker.release(immediate: true)
+        check(ax.reads.isEmpty && ax.writes.isEmpty && ax.scheduled.isEmpty,
+              "unowned readable app triggers zero AX reads, writes, or timers")
+        print("ok   already-readable app (native or other AX tool) is untouched")
+    }
+
+    // 5. Electron app already has AXManualAccessibility on: neither written on nor switched off.
+    do {
+        let ax = FakeAX()
+        ax.running = [13]
         ax.readHandler = { _, _ in .value(true) }
         ax.writeHandler = { _, _, _ in .ok }
         let tracker = ax.makeTracker()
 
-        tracker.request(pid: 11, kind: .electron)
-        tracker.request(pid: 11, kind: .electron)
+        tracker.request(pid: 13, kind: .electron)
+        tracker.request(pid: 13, kind: .electron)
         tracker.release()
-        check(ax.writes.isEmpty, "already-enabled electron app is never toggled")
+        ax.advance(to: 120)
+        tracker.release(immediate: true)
+        check(ax.writes.isEmpty && ax.scheduled.isEmpty, "already-enabled electron app is never toggled")
         print("ok   already-enabled electron app is left alone")
     }
 
-    // 3. Electron app with unreadable getter (write-only fallback) still enables and releases.
+    // 6. Electron app with unreadable getter (write-only fallback) still enables, holds, and releases.
     do {
         let ax = FakeAX()
-        ax.running = [12]
+        ax.running = [14]
         ax.readHandler = { _, _ in .unsupported }
         ax.writeHandler = { _, _, _ in .ok }
         let tracker = ax.makeTracker()
 
-        tracker.request(pid: 12, kind: .electron)
-        tracker.release()
-        check(ax.writes == [
-            WriteCall(pid: 12, attribute: "AXManualAccessibility", value: true),
-            WriteCall(pid: 12, attribute: "AXManualAccessibility", value: false),
-        ], "write-only electron fallback enables and releases")
-        print("ok   electron write-only fallback enables and releases")
-    }
-
-    // 4. Busy Electron app timing out on read retries on the next poll, then enables and releases.
-    do {
-        let ax = FakeAX()
-        ax.running = [13]
-        var attempt = 0
-        ax.readHandler = { _, _ in
-            attempt += 1
-            return attempt == 1 ? .cannotComplete : .value(false)
-        }
-        ax.writeHandler = { _, _, _ in .ok }
-        let tracker = ax.makeTracker()
-
-        tracker.request(pid: 13, kind: .electron)
-        check(ax.writes.isEmpty, "read timeout does not immediately write")
-        tracker.request(pid: 13, kind: .electron)
-        tracker.request(pid: 13, kind: .electron)
-        tracker.release()
-        check(ax.writes == [
-            WriteCall(pid: 13, attribute: "AXManualAccessibility", value: true),
-            WriteCall(pid: 13, attribute: "AXManualAccessibility", value: false),
-        ], "electron read timeout recovers on next poll and releases")
-        print("ok   busy electron read timeout recovers on next poll")
-    }
-
-    // 5. Busy Electron app timing out on write does not repeat true (avoids 2 s reset) and still releases.
-    do {
-        let ax = FakeAX()
-        ax.running = [14]
-        ax.readHandler = { _, _ in .value(false) }
-        ax.writeHandler = { _, _, val in val ? .cannotComplete : .ok }
-        let tracker = ax.makeTracker()
-
-        tracker.request(pid: 14, kind: .electron)
         tracker.request(pid: 14, kind: .electron)
         tracker.release()
+        ax.advance(to: 60)
         check(ax.writes == [
             WriteCall(pid: 14, attribute: "AXManualAccessibility", value: true),
             WriteCall(pid: 14, attribute: "AXManualAccessibility", value: false),
-        ], "electron write timeout is not repeated and is still released")
-        print("ok   busy electron write timeout is not repeated and still releases")
+        ], "write-only electron fallback enables, holds, and releases")
+        print("ok   electron write-only fallback enables, holds, and releases")
     }
 
-    // 6. Electron release timeout retries every 5 s while idle, skips during a new dictation, clears on recovery or exit.
+    // 7. Busy Electron app timing out on read retries next poll; timing out on write is not repeated and still releases.
     do {
         let ax = FakeAX()
         ax.running = [15, 16]
-        ax.readHandler = { pid, _ in pid == 15 ? .value(false) : .unsupported }
+        var attempt = 0
+        ax.readHandler = { pid, _ in
+            if pid == 15 {
+                attempt += 1
+                return attempt == 1 ? .cannotComplete : .value(false)
+            }
+            return .value(false)
+        }
+        ax.writeHandler = { pid, _, val in (pid == 16 && val) ? .cannotComplete : .ok }
+        let tracker = ax.makeTracker()
+
+        tracker.request(pid: 15, kind: .electron)
+        check(ax.writes.isEmpty, "read timeout does not immediately write")
+        tracker.request(pid: 15, kind: .electron)
+        tracker.request(pid: 15, kind: .electron)
+
+        tracker.request(pid: 16, kind: .electron)
+        tracker.request(pid: 16, kind: .electron)  // timed-out true must not repeat
+        tracker.release()
+        ax.advance(to: 60)
+        check(ax.writes == [
+            WriteCall(pid: 15, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 16, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 15, attribute: "AXManualAccessibility", value: false),
+            WriteCall(pid: 16, attribute: "AXManualAccessibility", value: false),
+        ], "read timeout recovers; write timeout is not repeated and both release after idle")
+        print("ok   busy electron read/write timeouts behave safely")
+    }
+
+    // 8. Lazy appKind evaluation: never runs on repeated polls, VoiceOver, confirmEnhanced, or held pids.
+    do {
+        let ax = FakeAX()
+        ax.running = [20, 21, 22]
+        ax.readHandler = { pid, attr in
+            if pid == 20 { return .unsupported }
+            if pid == 21 && attr == "AXEnhancedUserInterface" { return .value(false) }
+            return .value(false)
+        }
+        ax.writeHandler = { pid, _, val in (pid == 21 && val) ? .cannotComplete : .ok }
+        let tracker = ax.makeTracker()
+
+        var calls = 0
+        let makeKind: (PillAccessibility.AppKind) -> () -> PillAccessibility.AppKind = { result in
+            { calls += 1; return result }
+        }
+
+        // Native app: evaluated once, skipped on follow polls.
+        tracker.request(pid: 20, kind: makeKind(.other)())
+        tracker.request(pid: 20, kind: makeKind(.other)())
+        tracker.request(pid: 20, kind: makeKind(.other)())
+        check(calls == 1, "native appKind evaluated once per dictation, got \(calls)")
+
+        // Browser confirmEnhanced poll skips appKind.
+        tracker.request(pid: 21, kind: makeKind(.browser)())
+        check(calls == 2, "browser appKind evaluated on initial request")
+        tracker.request(pid: 21, kind: makeKind(.browser)())  // confirmEnhanced path
+        check(calls == 2, "confirmEnhanced skips appKind")
+
+        // VoiceOver active skips appKind.
+        ax.voiceOver = true
+        tracker.request(pid: 22, kind: makeKind(.electron)())
+        check(calls == 2, "VoiceOver active skips appKind")
+        print("ok   appKind is evaluated lazily behind asked/held/VoiceOver/confirm guards")
+    }
+
+    // 9. Hung app release retries every 5 s while idle, stands down during active dictation,
+    //    clears on recovery or exit, and caps at exactly maxReleaseRetries (12 retries = 60 s).
+    do {
+        // 9a: Recovery, stand-down during active dictation, and exited-app clear.
+        let ax = FakeAX()
+        ax.running = [30, 31]
+        ax.readHandler = { pid, _ in pid == 30 ? .value(false) : .unsupported }
         var releaseFails = true
         ax.writeHandler = { pid, _, val in
-            if pid == 15 && !val && releaseFails { return .cannotComplete }
+            if pid == 30 && !val && releaseFails { return .cannotComplete }
             return .ok
         }
         let tracker = ax.makeTracker()
 
-        tracker.request(pid: 15, kind: .electron)
+        tracker.request(pid: 30, kind: .electron)
         tracker.release()
-        check(ax.scheduledRetries.count == 1 && ax.scheduledRetries[0].0 == 5, "one 5 s retry scheduled")
+        ax.advance(to: 60)  // initial idle release attempt fails; 5 s retry scheduled
+        check(ax.writes == [
+            WriteCall(pid: 30, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 30, attribute: "AXManualAccessibility", value: false),
+        ], "initial idle release attempted at t=60")
+        check(ax.scheduled.count == 1 && ax.scheduled[0].delay == 5, "5 s retry scheduled")
 
-        // New dictation in native app 16 starts before retry fires: retry must stand down.
-        tracker.request(pid: 16, kind: .other)
-        let retry1 = ax.scheduledRetries.removeFirst().1
-        retry1()
+        // New dictation in native app 31 starts before retry fires: retry stands down.
+        ax.time = 62
+        tracker.noteReadable(pid: 31)
+        ax.advance(to: 65)  // old t=65 timer invalidated while active
         check(ax.writes.count == 2, "retry skipped while another dictation is active")
-        check(ax.scheduledRetries.isEmpty, "skipped retry schedules nothing until dictation ends")
 
-        // Dictation in 16 ends while 15 is still hung: retries 15 and reschedules.
+        // Dictation in 31 ends while 30 is still hung: retries 30 immediately and reschedules +5 s.
+        ax.time = 66
         tracker.release()
-        check(ax.writes.count == 3 && ax.writes[2] == WriteCall(pid: 15, attribute: "AXManualAccessibility", value: false),
-              "next dictation end retries unreleased electron pid")
-        check(ax.scheduledRetries.count == 1, "rescheduled while still hung")
+        check(ax.writes.count == 3 && ax.writes[2] == WriteCall(pid: 30, attribute: "AXManualAccessibility", value: false),
+              "next dictation end retries unreleased pid")
 
-        // App recovers and idle retry succeeds.
+        // App recovers and next idle retry succeeds.
         releaseFails = false
-        let retry2 = ax.scheduledRetries.removeFirst().1
-        retry2()
-        check(ax.writes.count == 4 && ax.writes[3] == WriteCall(pid: 15, attribute: "AXManualAccessibility", value: false),
+        ax.advance(to: 71)
+        check(ax.writes.count == 4 && ax.writes[3] == WriteCall(pid: 30, attribute: "AXManualAccessibility", value: false),
               "idle retry succeeds after recovery")
-        check(ax.scheduledRetries.isEmpty, "no further retry after recovery")
+        check(ax.scheduled.isEmpty, "no further retry after recovery")
 
-        // Dead app clears without writing.
+        // Exited app clears without writing.
         releaseFails = true
-        tracker.request(pid: 15, kind: .electron)
+        tracker.request(pid: 30, kind: .electron)
         tracker.release()
-        check(ax.scheduledRetries.count == 1, "retry scheduled for second timeout")
-        ax.running.remove(15)
-        let writesBeforeExitRetry = ax.writes.count
-        let retry3 = ax.scheduledRetries.removeFirst().1
-        retry3()
-        check(ax.writes.count == writesBeforeExitRetry, "exited app needs no release write")
-        check(ax.scheduledRetries.isEmpty, "exited app clears retry queue")
-        print("ok   electron release timeout retries while idle and clears on recovery or exit")
+        ax.advance(to: 131)  // initial release at +60 s fails, retry scheduled for 136
+        let writesBeforeExit = ax.writes.count
+        ax.running.remove(30)
+        ax.advance(to: 136)
+        check(ax.writes.count == writesBeforeExit && ax.scheduled.isEmpty,
+              "exited app clears retry queue without writing")
+
+        // 9b: Exact retry-cap boundary (1 initial + 12 retries = 13 off-writes over 60 s, then stops).
+        let axCap = FakeAX()
+        axCap.running = [32]
+        axCap.readHandler = { _, _ in .value(false) }
+        axCap.writeHandler = { _, _, val in val ? .ok : .cannotComplete }
+        let capTracker = axCap.makeTracker()
+
+        capTracker.request(pid: 32, kind: .electron)
+        capTracker.release()
+        axCap.advance(to: 60)  // initial off-write (#1)
+        let offWrites = { axCap.writes.filter { !$0.value }.count }
+        check(offWrites() == 1, "1 initial off-write at t=60")
+
+        // Advance right before the 12th retry (t=115: 1 initial + 11 retries = 12 off-writes, 1 retry left).
+        axCap.advance(to: 115)
+        check(offWrites() == 12, "12 off-writes after 11th retry at t=115, got \(offWrites())")
+        check(axCap.scheduled.count == 1 && axCap.scheduled[0].fireAt == 120,
+              "12th retry still scheduled at t=120")
+
+        // Advance to the 12th retry (t=120: 1 initial + 12 retries = 13 off-writes, now capped).
+        axCap.advance(to: 120)
+        check(offWrites() == PillAccessibility.maxReleaseRetries + 1,
+              "exact boundary: 1 initial + 12 retries = 13 off-writes, got \(offWrites())")
+        check(axCap.scheduled.isEmpty, "no 13th retry scheduled past 60 s cap")
+
+        // Advancing further produces zero extra writes.
+        axCap.advance(to: 500)
+        check(offWrites() == PillAccessibility.maxReleaseRetries + 1, "permanently hung app stays dropped")
+        print("ok   hung-app retries recover, stand down when active, clear on exit, and cap at 12 retries (60 s)")
     }
 
-    // 7. Electron 44 state machine: getter returns false even when scoped mode is active (0x60f != 0xf).
-    // Flushing false before true on a prior timed-out release prevents a short (<2 s) second dictation
-    // from leaving the active scoped mode or pending 2 s timer stuck on.
+    // 10. Staggered Electron holds + interleaved browser release (browser releases immediately on stop).
+    do {
+        let ax = FakeAX()
+        ax.running = [40, 41, 42]
+        ax.readHandler = { pid, attr in
+            if (pid == 40 || pid == 42) && attr == "AXManualAccessibility" { return .value(false) }
+            if pid == 41 && attr == "AXEnhancedUserInterface" { return .value(false) }
+            return .unsupported
+        }
+        ax.writeHandler = { pid, _, _ in pid == 41 ? .unsupported : .ok }  // Chromium answers error even when applying
+        let tracker = ax.makeTracker()
+
+        // Electron A ends at t=5 (due t=65).
+        tracker.request(pid: 40, kind: .electron)
+        ax.time = 5
+        tracker.release()
+
+        // Browser B runs t=15..20 -> releases IMMEDIATELY at t=20; Electron A stays held.
+        ax.advance(to: 15)
+        tracker.request(pid: 41, kind: .browser)
+        ax.time = 20
+        tracker.release()
+        check(ax.writes == [
+            WriteCall(pid: 40, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 41, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 41, attribute: "AXEnhancedUserInterface", value: false),
+        ], "browser releases immediately on stop while Electron A remains held")
+
+        // Electron C ends at t=25 (due t=85).
+        ax.advance(to: 25)
+        tracker.request(pid: 42, kind: .electron)
+        tracker.release()
+
+        // At t=65: ONLY Electron A releases; Electron C stays held until t=85.
+        ax.advance(to: 65)
+        check(ax.writes == [
+            WriteCall(pid: 40, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 41, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 41, attribute: "AXEnhancedUserInterface", value: false),
+            WriteCall(pid: 42, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 40, attribute: "AXManualAccessibility", value: false),
+        ], "only Electron A releases at its t=65 deadline")
+
+        ax.advance(to: 85)
+        check(ax.writes == [
+            WriteCall(pid: 40, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 41, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 41, attribute: "AXEnhancedUserInterface", value: false),
+            WriteCall(pid: 42, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 40, attribute: "AXManualAccessibility", value: false),
+            WriteCall(pid: 42, attribute: "AXManualAccessibility", value: false),
+        ], "Electron C releases at its t=85 deadline")
+        check(ax.scheduled.isEmpty, "all timers drained")
+        print("ok   browser releases immediately while staggered Electron holds expire independently")
+    }
+
+    // 11. Electron 44 timed-out release: request() flushes false before true; noteReadable() reclaims without writes.
     do {
         final class Electron44Sim {
             var pending = 0
             var timerScheduled = false
             var scopedModeOn = false
 
-            func readManual() -> Bool {
-                // Electron 44 checks GetAccessibilityMode() == kAXModeComplete (0xf), which is false
-                // when _scoped_accessibility_mode_voiceover adds kFromPlatform | kScreenReader (0x60f).
-                false
-            }
+            func readManual() -> Bool { false }  // Electron 44: 0x60f != 0xf returns false
 
             func setManual(_ enable: Bool) {
                 if !enable && pending == 0 {
@@ -230,11 +486,11 @@ func runTests() {
             }
         }
 
-        // 7a: Dictation 1 (>2 s) activates scopedModeOn, release times out unapplied; Dictation 2 (<2 s) still resets it.
+        // 11a: Unreadable after timed-out release -> flushes false before true; <2 s dictation 2 + immediate release resets cleanly.
         do {
             let sim = Electron44Sim()
             let ax = FakeAX()
-            ax.running = [17]
+            ax.running = [50]
             var dropOff = true
             ax.readHandler = { _, _ in .value(sim.readManual()) }
             ax.writeHandler = { _, _, val in
@@ -244,215 +500,237 @@ func runTests() {
             }
             let tracker = ax.makeTracker()
 
-            tracker.request(pid: 17, kind: .electron)
+            tracker.request(pid: 50, kind: .electron)
             sim.fireTimer()  // >2 s dictation
-            check(sim.scopedModeOn == true && sim.pending == 0, "dictation 1 enabled Electron scoped mode")
-            tracker.release()  // timed out, unapplied
+            tracker.release()
+            ax.advance(to: 60)  // idle release timed out unapplied
             check(sim.scopedModeOn == true, "scoped mode still on after timed-out release")
 
             dropOff = false
-            tracker.request(pid: 17, kind: .electron)  // flushes false before true
-            // Short <2 s dictation: release before fireTimer()
-            tracker.release()
+            tracker.request(pid: 50, kind: .electron)  // unreadable path flushes false before true
+            tracker.release(immediate: true)  // quit before 2 s timer fires
             sim.fireTimer()
             check(sim.scopedModeOn == false && sim.pending == 0 && !sim.timerScheduled,
-                  "flushing false before true prevents <2 s dictation 2 from leaving scoped mode stuck on")
+                  "flushing false before true prevents <2 s dictation 2 from sticking scoped mode")
             check(ax.writes == [
-                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: true),
-                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
-                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
-                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: true),
-                WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
-            ], "exact write sequence across timed-out release and short dictation 2")
+                WriteCall(pid: 50, attribute: "AXManualAccessibility", value: true),
+                WriteCall(pid: 50, attribute: "AXManualAccessibility", value: false),
+                WriteCall(pid: 50, attribute: "AXManualAccessibility", value: false),
+                WriteCall(pid: 50, attribute: "AXManualAccessibility", value: true),
+                WriteCall(pid: 50, attribute: "AXManualAccessibility", value: false),
+            ], "exact flush-then-enable write sequence")
         }
 
-        // 7b: Dictation 1 (<2 s) leaves pending=1 after timed-out release; Dictation 2 (<2 s) does not stack pending to 2.
+        // 11b: Tree still readable after timed-out release -> noteReadable reclaims ownership with zero writes,
+        //      then releases cleanly after 60 s idle.
         do {
-            let sim = Electron44Sim()
             let ax = FakeAX()
-            ax.running = [17]
+            ax.running = [51]
             var dropOff = true
-            ax.readHandler = { _, _ in .value(sim.readManual()) }
-            ax.writeHandler = { _, _, val in
-                if !val && dropOff { return .cannotComplete }
-                sim.setManual(val)
-                return .ok
-            }
+            ax.readHandler = { _, _ in .value(false) }
+            ax.writeHandler = { _, _, val in (!val && dropOff) ? .cannotComplete : .ok }
             let tracker = ax.makeTracker()
 
-            tracker.request(pid: 17, kind: .electron)
-            tracker.release()  // <2 s, timed out unapplied (pending stays 1)
-            check(sim.pending == 1 && sim.timerScheduled, "pending=1 after unapplied release")
+            tracker.request(pid: 51, kind: .electron)
+            tracker.release()
+            ax.advance(to: 60)  // off-write timed out (tree still live!)
+            let writesBefore = ax.writes.count
 
             dropOff = false
-            tracker.request(pid: 17, kind: .electron)
+            ax.time = 62
+            tracker.noteReadable(pid: 51)  // live tree reclaimed without tearing down or rewriting true
+            ax.time = 70
             tracker.release()
-            sim.fireTimer()
-            check(sim.pending == 0 && !sim.timerScheduled && !sim.scopedModeOn,
-                  "flushing false prevents pending stacking to 2 across two <2 s dictations")
+            check(ax.writes.count == writesBefore, "reclaiming live tree via noteReadable performs zero writes")
+
+            ax.advance(to: 130)  // 60 s after dictation 2 ended
+            check(ax.writes.count == writesBefore + 1
+                  && ax.writes.last == WriteCall(pid: 51, attribute: "AXManualAccessibility", value: false),
+                  "reclaimed app releases cleanly after 60 s idle")
         }
 
-        // 7c: App still hung during flush: does not stack true and keeps target unreleased.
+        // 11c: App still hung during flush -> sends only false, does not stack true.
         do {
             let ax = FakeAX()
-            ax.running = [17]
+            ax.running = [52]
             var failOff = true
             ax.readHandler = { _, _ in .value(false) }
             ax.writeHandler = { _, _, val in (!val && failOff) ? .cannotComplete : .ok }
             let tracker = ax.makeTracker()
 
-            tracker.request(pid: 17, kind: .electron)
+            tracker.request(pid: 52, kind: .electron)
             tracker.release()
-            let writesAfterRelease = ax.writes.count
-            tracker.request(pid: 17, kind: .electron)  // flush fails; must not write true
-            check(ax.writes.count == writesAfterRelease + 1
-                  && ax.writes.last == WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
+            ax.advance(to: 60)
+            let writesAfterIdle = ax.writes.count
+            tracker.request(pid: 52, kind: .electron)  // flush fails; must not write true
+            check(ax.writes.count == writesAfterIdle + 1
+                  && ax.writes.last == WriteCall(pid: 52, attribute: "AXManualAccessibility", value: false),
                   "hung flush sends only false and does not stack true")
             failOff = false
             tracker.release()
-            check(ax.writes.last == WriteCall(pid: 17, attribute: "AXManualAccessibility", value: false),
-                  "still unreleased until flush/release succeeds")
+            check(ax.writes.last == WriteCall(pid: 52, attribute: "AXManualAccessibility", value: false),
+                  "still tracked in unreleased until flush succeeds")
         }
-        print("ok   Electron 44 timed-out release flushes cleanly without sticking scoped mode or timer")
+        print("ok   Electron 44 timed-out release flushes when unreadable and reclaims cleanly when readable")
     }
 
-    // 8. VoiceOver active: never writes AXManualAccessibility or AXEnhancedUserInterface, and never clears them on release.
+    // 12. VoiceOver active suppresses all writes and cancels pending Electron holds without switching them off.
     do {
         let ax = FakeAX()
-        ax.running = [18, 19]
+        ax.running = [60, 61]
         ax.voiceOver = true
         ax.readHandler = { _, _ in .value(false) }
         ax.writeHandler = { _, _, _ in .ok }
         let tracker = ax.makeTracker()
 
-        tracker.request(pid: 18, kind: .electron)
-        tracker.request(pid: 19, kind: .browser)
+        tracker.request(pid: 60, kind: .electron)
+        tracker.request(pid: 61, kind: .browser)
         tracker.release()
+        ax.advance(to: 120)
         check(ax.writes.isEmpty, "VoiceOver active suppresses all writes")
 
-        // VoiceOver turns on mid-dictation: release must not switch off VoiceOver's flags.
+        // VoiceOver turns on while Electron is sitting in its 60 s idle hold: hold must drop silently.
         ax.voiceOver = false
-        tracker.request(pid: 19, kind: .browser)
-        check(ax.writes == [WriteCall(pid: 19, attribute: "AXEnhancedUserInterface", value: true)], "browser enabled before VO")
-        ax.voiceOver = true
+        tracker.request(pid: 60, kind: .electron)
         tracker.release()
-        check(ax.writes == [WriteCall(pid: 19, attribute: "AXEnhancedUserInterface", value: true)],
-              "release skips switch-off when VoiceOver turned on mid-dictation")
-        print("ok   VoiceOver active suppresses toggles and mid-dictation release")
+        check(ax.writes == [WriteCall(pid: 60, attribute: "AXManualAccessibility", value: true)], "electron enabled before VO")
+        ax.voiceOver = true
+        ax.advance(to: 200)
+        tracker.release(immediate: true)
+        check(ax.writes == [WriteCall(pid: 60, attribute: "AXManualAccessibility", value: true)],
+              "VoiceOver enabled during idle hold suppresses switch-off on timer and quit")
+        print("ok   VoiceOver active suppresses toggles, idle holds, and quit switch-offs")
     }
 
-    // 9. Multi-app switch mid-dictation: Electron, browser, and native app each get the right switch and cleanup.
+    // 13. Browser AXEnhancedUserInterface timeout confirmation: applied, unapplied, and readable-shortcut paths.
+    do {
+        // 13a: Timed-out write applied -> confirm reads true, no duplicate write, releases on stop.
+        let ax1 = FakeAX()
+        ax1.running = [70]
+        var enhancedOn = false
+        var firstWrite = true
+        ax1.readHandler = { _, attr in attr == "AXEnhancedUserInterface" ? .value(enhancedOn) : .unsupported }
+        ax1.writeHandler = { _, _, val in
+            if val && firstWrite { firstWrite = false; enhancedOn = true; return .cannotComplete }
+            enhancedOn = val
+            return .ok
+        }
+        let t1 = ax1.makeTracker()
+        t1.request(pid: 70, kind: .browser)
+        t1.request(pid: 70, kind: .browser)
+        t1.release()
+        check(ax1.writes == [
+            WriteCall(pid: 70, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 70, attribute: "AXEnhancedUserInterface", value: false),
+        ], "browser timeout confirmation avoids duplicate true write and releases on stop")
+
+        // 13b: Timed-out write did not apply -> confirm retries true once, then stops and releases.
+        let ax2 = FakeAX()
+        ax2.running = [71]
+        var on2 = false
+        var first2 = true
+        ax2.readHandler = { _, attr in attr == "AXEnhancedUserInterface" ? .value(on2) : .unsupported }
+        ax2.writeHandler = { _, _, val in
+            if val && first2 { first2 = false; return .cannotComplete }
+            on2 = val
+            return .ok
+        }
+        let t2 = ax2.makeTracker()
+        t2.request(pid: 71, kind: .browser)
+        t2.request(pid: 71, kind: .browser)
+        t2.request(pid: 71, kind: .browser)
+        t2.release()
+        check(ax2.writes == [
+            WriteCall(pid: 71, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 71, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 71, attribute: "AXEnhancedUserInterface", value: false),
+        ], "browser confirmEnhanced retries once when unapplied, then stops and releases")
+
+        // 13c: Tree becomes readable on poll 2 -> noteReadable clears unconfirmed without extra read/write.
+        let ax3 = FakeAX()
+        ax3.running = [72]
+        ax3.readHandler = { _, attr in attr == "AXEnhancedUserInterface" ? .value(false) : .unsupported }
+        ax3.writeHandler = { _, _, val in val ? .cannotComplete : .ok }
+        let t3 = ax3.makeTracker()
+        t3.request(pid: 72, kind: .browser)
+        let readsAfterPoll1 = ax3.reads.count
+        t3.noteReadable(pid: 72)
+        t3.request(pid: 72, kind: .browser)  // already asked and confirmed
+        t3.release()
+        check(ax3.reads.count == readsAfterPoll1, "noteReadable clears unconfirmedEnhanced with zero extra reads")
+        check(ax3.writes == [
+            WriteCall(pid: 72, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 72, attribute: "AXEnhancedUserInterface", value: false),
+        ], "browser confirmed via readable tree still releases on stop")
+        print("ok   browser AXEnhancedUserInterface timeout confirmation handles all three paths")
+    }
+
+    // 14. An expired Electron hold whose deadline passes during another app's dictation stands down
+    //     while dictating and releases immediately when that dictation ends.
     do {
         let ax = FakeAX()
-        ax.running = [20, 21, 22]
+        ax.running = [80, 81]
+        ax.readHandler = { pid, _ in pid == 80 ? .value(false) : .unsupported }
+        ax.writeHandler = { _, _, _ in .ok }
+        let tracker = ax.makeTracker()
+
+        tracker.request(pid: 80, kind: .electron)
+        ax.time = 5
+        tracker.release()  // Electron 80 due at t=65
+
+        ax.advance(to: 60)
+        tracker.noteReadable(pid: 81)  // Notes dictation runs t=60..80 (crosses t=65)
+        ax.advance(to: 80)
+        check(ax.writes == [WriteCall(pid: 80, attribute: "AXManualAccessibility", value: true)],
+              "expired hold does not run AX writes during another active dictation")
+
+        tracker.release()  // Notes dictation ends at t=80 -> expired Electron 80 releases immediately
+        check(ax.writes == [
+            WriteCall(pid: 80, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 80, attribute: "AXManualAccessibility", value: false),
+        ], "expired Electron hold releases immediately when the interrupting dictation ends")
+        check(ax.scheduled.isEmpty, "no timers left")
+        print("ok   expired Electron hold defers during active dictation and releases right when it ends")
+    }
+
+    // 15. An Electron hold expiring does not burn an unrelated hung browser's 5 s retry budget early.
+    do {
+        let ax = FakeAX()
+        ax.running = [90, 91]
         ax.readHandler = { pid, attr in
-            if pid == 20 && attr == "AXManualAccessibility" { return .value(false) }
-            if pid == 21 && attr == "AXEnhancedUserInterface" { return .value(false) }
+            if pid == 90 && attr == "AXManualAccessibility" { return .value(false) }
+            if pid == 91 && attr == "AXEnhancedUserInterface" { return .value(false) }
             return .unsupported
         }
-        ax.writeHandler = { pid, _, _ in pid == 21 ? .unsupported : .ok }  // Chromium answers error even when applying
-        let tracker = ax.makeTracker()
-
-        tracker.request(pid: 20, kind: .electron)
-        tracker.request(pid: 21, kind: .browser)
-        tracker.request(pid: 22, kind: .other)
-        tracker.request(pid: 22, kind: .other)  // native app not re-read on follow polls
-        check(ax.reads == [
-            ReadCall(pid: 20, attribute: "AXManualAccessibility"),
-            ReadCall(pid: 21, attribute: "AXEnhancedUserInterface"),
-            ReadCall(pid: 22, attribute: "AXManualAccessibility"),
-        ], "exact reads across electron, browser and native apps")
-
-        tracker.release()
-        check(ax.writes == [
-            WriteCall(pid: 20, attribute: "AXManualAccessibility", value: true),
-            WriteCall(pid: 21, attribute: "AXEnhancedUserInterface", value: true),
-            WriteCall(pid: 20, attribute: "AXManualAccessibility", value: false),
-            WriteCall(pid: 21, attribute: "AXEnhancedUserInterface", value: false),
-        ], "both electron and browser released in deterministic order; native untouched")
-        print("ok   mid-dictation app switch releases electron and browser only")
-    }
-
-    // 10. Browser AXEnhancedUserInterface timeout confirms on next poll without repeating when applied.
-    do {
-        let ax = FakeAX()
-        ax.running = [23]
-        var enhancedOn = false
-        var firstWrite = true
-        ax.readHandler = { _, attr in attr == "AXEnhancedUserInterface" ? .value(enhancedOn) : .unsupported }
-        ax.writeHandler = { _, _, val in
-            if val && firstWrite {
-                firstWrite = false
-                enhancedOn = true  // applied despite timing out
-                return .cannotComplete
-            }
-            enhancedOn = val
+        ax.writeHandler = { pid, _, val in
+            if pid == 91 && !val { return .cannotComplete }
             return .ok
         }
         let tracker = ax.makeTracker()
 
-        tracker.request(pid: 23, kind: .browser)
-        tracker.request(pid: 23, kind: .browser)  // confirms it took; must not rewrite true
-        tracker.release()
-        check(ax.writes == [
-            WriteCall(pid: 23, attribute: "AXEnhancedUserInterface", value: true),
-            WriteCall(pid: 23, attribute: "AXEnhancedUserInterface", value: false),
-        ], "browser timeout confirmation avoids duplicate true write and still releases")
-        print("ok   browser timeout confirms without restarting countdown")
+        tracker.request(pid: 90, kind: .electron)
+        ax.time = 0
+        tracker.release()  // Electron 90 due at t=60
+
+        ax.advance(to: 58)
+        tracker.request(pid: 91, kind: .browser)
+        tracker.release()  // Browser 91 initial off-write fails at t=58 -> next retry due at t=63
+        let browserOffWrites = { ax.writes.filter { $0.pid == 91 && !$0.value }.count }
+        check(browserOffWrites() == 1, "browser initial off-write at t=58")
+
+        // At t=60 Electron 90 releases, but Browser 91 must NOT be retried early (its retry is at t=63).
+        ax.advance(to: 60)
+        check(ax.writes.contains(WriteCall(pid: 90, attribute: "AXManualAccessibility", value: false)),
+              "Electron 90 releases on schedule at t=60")
+        check(browserOffWrites() == 1, "Browser 91 is not retried early at t=60")
+
+        // At t=63 Browser 91 retries on its own 5 s schedule.
+        ax.advance(to: 63)
+        check(browserOffWrites() == 2, "Browser 91 retries on schedule at t=63")
+        print("ok   Electron hold expiration does not burn another app's retry cadence early")
     }
 
-    // 11. Stale retry from Dictation 1 does not fire during Dictation 2 even while Dictation 2's first read times out.
-    do {
-        let ax = FakeAX()
-        ax.running = [24]
-        var phase = 0
-        ax.readHandler = { _, _ in phase == 0 ? .value(false) : .cannotComplete }
-        ax.writeHandler = { _, _, val in val ? .ok : .cannotComplete }
-        let tracker = ax.makeTracker()
-
-        tracker.request(pid: 24, kind: .electron)
-        tracker.release()
-        check(ax.scheduledRetries.count == 1, "retry scheduled after failed release")
-
-        phase = 1
-        tracker.request(pid: 24, kind: .electron)  // read times out so asked is still empty, but active is true
-        let writesBefore = ax.writes.count
-        let staleRetry = ax.scheduledRetries.removeFirst().1
-        staleRetry()
-        check(ax.writes.count == writesBefore, "stale idle retry stands down while active even before asked fills")
-        print("ok   stale retry stands down while a new dictation's first read is pending")
-    }
-
-    // 12. Browser confirmEnhanced retries write when initial timed-out write did not apply.
-    do {
-        let ax = FakeAX()
-        ax.running = [25]
-        var enhancedOn = false
-        var firstWrite = true
-        ax.readHandler = { _, attr in attr == "AXEnhancedUserInterface" ? .value(enhancedOn) : .unsupported }
-        ax.writeHandler = { _, _, val in
-            if val && firstWrite {
-                firstWrite = false
-                return .cannotComplete  // did NOT apply
-            }
-            enhancedOn = val
-            return .ok
-        }
-        let tracker = ax.makeTracker()
-
-        tracker.request(pid: 25, kind: .browser)
-        tracker.request(pid: 25, kind: .browser)  // sees false, retries true and clears unconfirmed
-        tracker.request(pid: 25, kind: .browser)  // now asked & confirmed: no more writes
-        tracker.release()
-        check(ax.writes == [
-            WriteCall(pid: 25, attribute: "AXEnhancedUserInterface", value: true),
-            WriteCall(pid: 25, attribute: "AXEnhancedUserInterface", value: true),
-            WriteCall(pid: 25, attribute: "AXEnhancedUserInterface", value: false),
-        ], "browser confirmEnhanced retries once when unapplied, then stops and releases")
-        print("ok   browser confirmEnhanced retries when timed-out write did not apply")
-    }
-
-    // 13. appKind classifies Electron, Chromium/Gecko browsers, and native apps by bundle contents.
+    // 16. appKind classifies Electron, Chromium/Gecko browsers, and native apps by bundle contents.
     do {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("v2t-appkind-\(UUID().uuidString)")
@@ -492,6 +770,6 @@ struct PillAccessibilityTestRunner {
             print("\(failures) failed")
             exit(1)
         }
-        print("all 13 pill accessibility cases passed")
+        print("all 16 pill accessibility cases passed")
     }
 }
