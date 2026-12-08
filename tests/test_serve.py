@@ -393,6 +393,7 @@ class LifecycleTests(Harness):
             if len(statuses) == 1:
                 sock = conn.sock
         self.assertEqual((statuses, self.loads), ([200] * 20, 1))
+        self.assertIsNotNone(sock)
         self.assertIs(conn.sock, sock)  # keep-alive: no new connection per request
 
 
