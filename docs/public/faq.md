@@ -50,7 +50,15 @@ Check for two copies of **Voice2Text**, often in `/Applications` and `~/Applicat
 
 ## The bubble is misplaced or missing
 
-Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Live words are off by default; enable **Settings → Live Words in Bubble (Experimental)** to try the preview.
+Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Native Mac apps expose the cursor on their own. Chromium browsers and Electron apps such as Slack and VS Code keep their accessibility tree off for speed until an assistive tool asks, so `v2t` asks when you dictate; on the first dictation into a cold Electron app the bubble can start at the fallback position and move to the cursor once the app builds its tree (~2 s). Live words are off by default; enable **Settings → Live Words in Bubble (Experimental)** to try the preview.
+
+## Does the bubble change anything in the apps I dictate into?
+
+No settings change. To locate the text cursor in Chromium browsers and Electron apps, `v2t` sets an accessibility flag in the running app (`AXEnhancedUserInterface` in browsers, `AXManualAccessibility` in Electron apps). It lives only in that app's memory: no preference file or System Settings entry is modified, and no panel opens. Without Accessibility permission, macOS refuses the request silently and the bubble stays at its fallback position; `v2t` only prompts for permission at start or when you open Accessibility settings from its menu.
+
+Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which could keep busy pages using extra CPU and could flip VS Code into Screen Reader Optimized mode on a second dictation. From the next release ([#267](https://github.com/lucharo/voice2text/issues/267), [#268](https://github.com/lucharo/voice2text/pull/268)), `v2t` checks whether a text cursor is already readable first — skipping native apps and apps where another assistive tool already enabled the tree — holds the Electron flag across back-to-back dictations without re-writing `true`, and switches it back off after 60 s idle or when `v2t` quits. Browsers' flag switches off as soon as each dictation ends.
+
+<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-08; Verified 2026-12-08. -->
 
 ## Which model should I choose?
 
