@@ -1569,8 +1569,8 @@ enum PillStyle: String, CaseIterable {
 /// renderer and browser CPU return to baseline. For browsers,
 /// `AXEnhancedUserInterface` is switched back off as soon as the dictation ends
 /// because leaving it on slows tiling window managers such as Amethyst. Native
-/// apps and apps whose caret/editable field is already readable (including apps
-/// where another assistive tool already enabled the tree) are skipped.
+/// apps and apps whose text caret is already readable (including apps where
+/// another assistive tool already enabled the tree) are skipped.
 ///
 /// All methods run on one serial queue (`Pill.followQueue`), so a release can
 /// never overtake the request it undoes.
@@ -1661,11 +1661,10 @@ final class PillAccessibility {
         )
     }
 
-    /// Called when the focused element already exposes an editable field or caret
-    /// (or is a non-text control), so no accessibility switch needs to be turned on.
-    /// Still marks the dictation active (pausing idle releases) and keeps any switch
-    /// v2t already owns for `pid` alive through this dictation without re-writing `true`.
-    func noteReadable(pid: pid_t) {
+    /// Keeps an active dictation from triggering idle releases and promotes any
+    /// switch v2t already owns for `pid`, without enabling new switches or marking
+    /// an unowned pid as already readable.
+    func noteActive(pid: pid_t) {
         active = true
         timerGeneration += 1
         if isVoiceOverEnabled() {
@@ -1674,7 +1673,6 @@ final class PillAccessibility {
             unconfirmedEnhanced = []
             return
         }
-        unconfirmedEnhanced.remove(pid)
         if heldManual.removeValue(forKey: pid) != nil {
             asked[pid, default: []].insert(Self.manualAttribute)
         }
@@ -1685,6 +1683,35 @@ final class PillAccessibility {
         let enhancedTarget = Target(pid: pid, attribute: Self.enhancedAttribute)
         if unreleased.removeValue(forKey: enhancedTarget) != nil {
             asked[pid, default: []].insert(Self.enhancedAttribute)
+        }
+    }
+
+    /// Called when `readFocus` already measured a caret without needing to flip an
+    /// accessibility switch. Keeps any owned switch alive, clears any unconfirmed
+    /// browser write, and records an unowned pid as already readable (`asked[pid] = []`)
+    /// so a later non-caret poll (empty rich field or blur) in the same dictation
+    /// cannot write `AXManualAccessibility` and take ownership from another
+    /// assistive tool that already enabled the app's tree.
+    func noteReadable(pid: pid_t) {
+        noteActive(pid: pid)
+        guard !isVoiceOverEnabled() else { return }
+        unconfirmedEnhanced.remove(pid)
+        if asked[pid] == nil {
+            asked[pid] = []
+        }
+    }
+
+    /// Routes one `readFocus` outcome for `pid`:
+    /// - `caretMeasured`: a caret was measured, so skip requesting and record unowned pids as already readable.
+    /// - `nonText`: focus is on a button/control; pause idle releases and keep holds alive without requesting or locking out a later text-field poll.
+    /// - otherwise: no caret was measured yet (cold or partial-AX Electron/browser, Gecko marker-field, or nil focus); request accessibility lazily.
+    func handleFocus(pid: pid_t, caretMeasured: Bool, nonText: Bool = false, kind: @autoclosure () -> AppKind) {
+        if caretMeasured {
+            noteReadable(pid: pid)
+        } else if nonText {
+            noteActive(pid: pid)
+        } else {
+            request(pid: pid, kind: kind())
         }
     }
 
@@ -2210,7 +2237,7 @@ final class Pill: NSObject {
                                           kAXFocusedUIElementAttribute as CFString, &focused)
         }
         guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else {
-            if let app, requestingAccessibility { requestAccessibility(app) }
+            if let app, requestingAccessibility { handleFocusAccessibility(app, caretMeasured: false) }
             return nil
         }
         let element = focused as! AXUIElement
@@ -2221,7 +2248,7 @@ final class Pill: NSObject {
         // A focused button or option can carry a text range (Claude's question
         // panel, 2026-10-08) but is not where the text goes.
         if let role = role as? String, nonText.contains(role) {
-            if let app, requestingAccessibility { accessibility.noteReadable(pid: app.processIdentifier) }
+            if let app, requestingAccessibility { handleFocusAccessibility(app, caretMeasured: false, nonText: true) }
             return result
         }
         let flip = { (rect: CGRect) in
@@ -2278,16 +2305,13 @@ final class Pill: NSObject {
         } else {
             result.source += " no-text"
         }
-        // Only ask an app to build its accessibility tree when the focused element
-        // did not already expose an editable field or caret: native apps and apps
-        // whose tree another assistive tool already enabled are skipped completely,
-        // while a held Electron app's idle timer is kept alive without re-writing true.
+        // Only ask an app to build its full accessibility tree when no caret was
+        // measured (cold or partial-AX Electron/Chromium, Gecko marker-field).
+        // Apps that already exposed a measurable caret (native apps, held Electron
+        // apps, or apps where another assistive tool already enabled the tree)
+        // skip the request without re-writing true or stealing ownership.
         if let app, requestingAccessibility {
-            if result.caret != nil || result.editable {
-                accessibility.noteReadable(pid: app.processIdentifier)
-            } else {
-                requestAccessibility(app)
-            }
+            handleFocusAccessibility(app, caretMeasured: result.caret != nil)
         }
         return result
     }
@@ -2455,8 +2479,12 @@ final class Pill: NSObject {
     /// the request it undoes.
     private static let accessibility = PillAccessibility.live(on: followQueue)
 
-    private static func requestAccessibility(_ app: NSRunningApplication) {
-        accessibility.request(pid: app.processIdentifier, kind: PillAccessibility.appKind(bundleURL: app.bundleURL))
+    private static func handleFocusAccessibility(_ app: NSRunningApplication, caretMeasured: Bool, nonText: Bool = false) {
+        accessibility.handleFocus(
+            pid: app.processIdentifier,
+            caretMeasured: caretMeasured,
+            nonText: nonText,
+            kind: PillAccessibility.appKind(bundleURL: app.bundleURL))
     }
 
     private static func releaseAccessibility(immediate: Bool = false) {

@@ -730,7 +730,60 @@ func runTests() {
         print("ok   Electron hold expiration does not burn another app's retry cadence early")
     }
 
-    // 16. appKind classifies Electron, Chromium/Gecko browsers, and native apps by bundle contents.
+    // 16. handleFocus readability gate:
+    //     - caretMeasured=true records unowned pid as already readable, so a later non-caret poll
+    //       in the same dictation cannot steal ownership from another assistive tool;
+    //     - caretMeasured=false (e.g. partial-AX Electron or Gecko marker-field with no caret) requests;
+    //     - nonText=true pauses idle releases without requesting or locking out a later text-field poll.
+    do {
+        // 16a: Electron app whose tree another assistive tool already enabled (getter returns false on Electron 44).
+        let ax = FakeAX()
+        ax.running = [95]
+        ax.readHandler = { _, _ in .value(false) }  // Electron 44 getter returns false even while another tool's scoped mode is active
+        ax.writeHandler = { _, _, _ in .ok }
+        let tracker = ax.makeTracker()
+        var kindCalls = 0
+        let kind: () -> PillAccessibility.AppKind = { kindCalls += 1; return .electron }
+
+        tracker.handleFocus(pid: 95, caretMeasured: true, kind: kind())   // poll 1: caret readable
+        tracker.handleFocus(pid: 95, caretMeasured: false, kind: kind())  // poll 2: blur / empty rich field
+        tracker.release()
+        ax.advance(to: 120)
+        tracker.release(immediate: true)
+        check(kindCalls == 0 && ax.reads.isEmpty && ax.writes.isEmpty,
+              "already-readable Electron app is never claimed on a later non-caret poll in the same dictation")
+
+        // 16b: Partial-AX Electron / Gecko marker-field (caretMeasured=false) still requests accessibility.
+        let ax2 = FakeAX()
+        ax2.running = [96, 97]
+        ax2.readHandler = { _, _ in .value(false) }
+        ax2.writeHandler = { _, _, _ in .ok }
+        let tracker2 = ax2.makeTracker()
+        tracker2.handleFocus(pid: 96, caretMeasured: false, kind: .electron)
+        tracker2.handleFocus(pid: 97, caretMeasured: false, kind: .browser)
+        check(ax2.writes == [
+            WriteCall(pid: 96, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 97, attribute: "AXEnhancedUserInterface", value: true),
+        ], "caretMeasured=false requests accessibility for partial-AX Electron and browser")
+
+        // 16c: nonText button poll does not request, does not call kind(), and does not block a later text-field poll.
+        let ax3 = FakeAX()
+        ax3.running = [98]
+        ax3.readHandler = { _, _ in .value(false) }
+        ax3.writeHandler = { _, _, _ in .ok }
+        let tracker3 = ax3.makeTracker()
+        var calls3 = 0
+        let kind3: () -> PillAccessibility.AppKind = { calls3 += 1; return .electron }
+
+        tracker3.handleFocus(pid: 98, caretMeasured: false, nonText: true, kind: kind3())
+        check(calls3 == 0 && ax3.writes.isEmpty, "nonText poll skips kind() and AX writes")
+        tracker3.handleFocus(pid: 98, caretMeasured: false, nonText: false, kind: kind3())
+        check(calls3 == 1 && ax3.writes == [WriteCall(pid: 98, attribute: "AXManualAccessibility", value: true)],
+              "moving from nonText button into a hidden Electron field still requests accessibility")
+        print("ok   handleFocus protects other AX tools on blur, requests when caret missing, and handles nonText")
+    }
+
+    // 17. appKind classifies Electron, Chromium/Gecko browsers, and native apps by bundle contents.
     do {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("v2t-appkind-\(UUID().uuidString)")
@@ -770,6 +823,6 @@ struct PillAccessibilityTestRunner {
             print("\(failures) failed")
             exit(1)
         }
-        print("all 16 pill accessibility cases passed")
+        print("all 17 pill accessibility cases passed")
     }
 }
