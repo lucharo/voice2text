@@ -99,6 +99,8 @@ def resave_encoder(
     src_pkg, dst_pkg = Path(src_pkg), Path(dst_pkg)
     if not src_pkg.exists():
         raise FileNotFoundError(f"encoder package missing: {src_pkg}")
+    if dst_pkg.suffix != ".mlpackage":
+        raise ValueError(f"destination path must end in .mlpackage: {dst_pkg}")
     model = ct.models.MLModel(str(src_pkg), skip_model_load=True)
     spec_version = model.get_spec().specificationVersion
 
@@ -149,7 +151,8 @@ def resave_encoder(
             desc.add_function(str(part_path), src_function_name="main", target_function_name=fn)
         desc.default_function_name = functions[0]
 
-        staged = dst_pkg.parent / f".{dst_pkg.name}.tmp-{os.getpid()}"
+        # coremltools' save_multifunction calls MLModel.save, which requires a .mlpackage extension
+        staged = dst_pkg.parent / f".{dst_pkg.stem}.tmp-{os.getpid()}.mlpackage"
         if staged.exists():
             shutil.rmtree(staged)
         try:

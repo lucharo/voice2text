@@ -237,6 +237,8 @@ class BarkExportTests(unittest.TestCase):
                 return types.SimpleNamespace(specificationVersion=9)
 
             def save(self, out_path):
+                if not str(out_path).endswith(".mlpackage"):
+                    raise ValueError(f"MLModel.save requires .mlpackage extension, got {out_path}")
                 Path(out_path).mkdir(parents=True, exist_ok=True)
                 (Path(out_path) / "tag.txt").write_text(getattr(self, "tag", "single"))
                 events.append(("save", Path(out_path).name, getattr(self, "tag", "single")))
@@ -273,6 +275,8 @@ class BarkExportTests(unittest.TestCase):
                 self.added.append((Path(path).name, src_function_name, target_function_name))
 
         def save_multifunction(desc, out_path):
+            if not str(out_path).endswith(".mlpackage"):
+                raise ValueError(f"MLModel.save requires .mlpackage extension, got {out_path}")
             Path(out_path).mkdir(parents=True, exist_ok=True)
             (Path(out_path) / "meta.json").write_text(
                 json.dumps({"added": desc.added, "default": desc.default_function_name})
@@ -325,6 +329,8 @@ class BarkExportTests(unittest.TestCase):
 
         with mock.patch.dict(sys.modules, modules):
             bark_export.resave_encoder(src / "BarkEncoder.mlpackage", out_pkg, precision="int8")
+            with self.assertRaises(ValueError):
+                bark_export.resave_encoder(src / "BarkEncoder.mlpackage", self.root / "bad.out", precision="int8")
 
         meta = json.loads((out_pkg / "meta.json").read_text())
         self.assertEqual(meta["default"], "w8")
