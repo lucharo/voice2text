@@ -74,11 +74,35 @@ and meetings and earnings calls are not loud transit noise. `fetch_transit.py` m
 first microphone, 16 kHz): inside a metro train (`TMETRO`), a metro station (`PSTATION`), street
 traffic (`STRAFFIC`) and inside a bus (`TBUS`), one recording per clip, 37 or 38 clips each. Only
 the level changes from set to set: `transit-clean` (the speech alone, the same clips as
-`ls-clean`), `transit-20db`, `-10db`, `-5db`, `-0db` and `transit-minus5db`, where the number is
+`ls-clean`), `transit-20db`, `transit-10db`, `transit-5db`, `transit-0db`, `transit-minus5db` and
+`transit-minus10db`, where the number is
 how much louder the speech is than the noise over the whole clip. Each clip keeps its stretch of
 noise at every level, and its manifest row names it (`noise`). `denoise_transit.py` writes a copy
 of every set through DeepFilterNet 3 (`<set>-dfn`), to see whether cleaning the audio before the
 model helps; `plot_transit.py` draws WER against SNR and prints the table below.
+
+On Max (9 Dec 2026), all three models barely notice noise down to 0 dB, then break: at −10 dB
+v2t's default makes 23.5% errors. Noise from a busy metro station or inside a metro train costs
+by far the most (Parakeet v3 at −10 dB: 43.8% and 29.4%, street traffic 13.6%, inside a bus
+3.9%). DeepFilterNet 3 before the model never helps: it is within 0.6 points down to 5 dB and
+costs 1.3 to 2.2 points at 0 dB and 8.6 to 10.6 at −10 dB, so the models cope better with the
+noise than with the denoiser's artefacts. Paired on the same clips, that cost is real at 0 and
+−10 dB for every model (95% intervals 0.5 to 3.7 and 6.3 to 13.2 points). Cohere Transcribe 2
+Nano is lowest from 0 dB down; paired against the default it makes 2.2 points fewer errors at −5
+dB (0.8 to 3.7) and 4.4 fewer at −10 dB (1.7 to 7.0), and ties at 0 dB.
+
+| WER, 150 clips | clean | 20 dB | 10 dB | 5 dB | 0 dB | −5 dB | −10 dB |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Cohere Transcribe 2 Nano | 1.4% | 1.5% | 1.6% | 1.8% | 2.3% | 5.9% | 19.1% |
+| Cohere Transcribe 2 Nano + DeepFilterNet 3 | 1.5% | 1.5% | 1.6% | 1.9% | 3.8% | 8.5% | 27.7% |
+| Parakeet v3, Core ML (v2t's default) | 1.7% | 1.8% | 1.9% | 2.4% | 2.7% | 8.1% | 23.5% |
+| Parakeet v3, Core ML + DeepFilterNet 3 | 1.8% | 2.1% | 2.3% | 2.4% | 4.9% | 11.8% | 34.1% |
+| Bark 3.0 Pro (MLX, bf16) | 1.8% | 1.6% | 1.8% | 1.7% | 2.5% | 9.4% | 22.2% |
+| Bark 3.0 Pro + DeepFilterNet 3 | 1.8% | 1.9% | 2.0% | 2.3% | 3.8% | 10.7% | 31.1% |
+
+The SNR here is over the whole clip, and LibriSpeech is clean read speech close to the
+microphone, so these levels do not map one to one onto a phone held on a train; recordings made
+there (#279's second part) are what places a real dictation on this curve.
 
 `<set>-full` (`ls-clean-full`, `ls-other-full`, `fleurs-es-full`, and `ami-ihm-full` after
 `fetch_noisy.py --full ami-ihm`) is the whole test split: run a shortlisted model on it when a
