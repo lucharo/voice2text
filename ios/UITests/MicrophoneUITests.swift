@@ -54,13 +54,10 @@ import XCTest
 
     let cancel = app.buttons["v2t.recording.cancel"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    // the iPhone's strip names the microphone too, under the timer (#282)
     let mic = app.staticTexts["v2t.recording.mic"]
-    if UIDevice.current.userInterfaceIdiom == .pad {
-      XCTAssertTrue(mic.waitForExistence(timeout: 10), app.debugDescription)
-      XCTAssertEqual(mic.label, "Microphone: Test clip")
-    } else {
-      XCTAssertFalse(mic.exists, "the compact recording strip leaves out the microphone name")
-    }
+    XCTAssertTrue(mic.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertEqual(mic.label, "Microphone: Test clip")
     // no microphone change mid-dictation: it could only apply by restarting the session. The list drops rows
     // scrolled out of view, so bring the picker back above the keyboard first.
     // drag in the visible part of the list, above the keyboard (a plain swipeUp lands on the keyboard)
