@@ -597,8 +597,8 @@ class MLXWhisper:
 
 
 class ParakeetCoreML:
-    """v2t's Core ML decode (backends.ParakeetCoreMLSTT.decode); reads FluidAudio's
-    files, never the repo.
+    """v2t's Core ML decode (backends.ParakeetCoreMLSTT.decode), reading the files
+    where v2t does (coreml.model_folder).
 
     Another repository in the same layout (Bark 3.0 Pro) is read from
     ~/.v2t/eval/grid-models/<name>-coreml: its .mlpackage files compiled (v2t's
@@ -608,11 +608,12 @@ class ParakeetCoreML:
 
     def __init__(self, repo: str, mode: str):
         sys.path.insert(0, str(REPO))
-        from v2t.coreml import COREML_REPO, LEAD_SILENCE_S, CoreMLParakeet
+        from v2t.coreml import COREML_REPO, LEAD_SILENCE_S, CoreMLParakeet, model_folder
 
         self.uses_mlx = False
         if repo == COREML_REPO:
-            self.model = CoreMLParakeet()
+            # where v2t itself finds them: FluidAudio's folder, else the Hugging Face cache
+            self.model = CoreMLParakeet(model_folder())
             return
         folder = EVAL / "grid-models" / f"{repo.split('/')[-1].lower()}-coreml"
         self.model = CoreMLParakeet(folder, LEAD_SILENCE_S.get(repo, 0.25))
