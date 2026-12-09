@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import SwiftUI
 import UIKit
+import V2TPieces
 import V2TSpeech
 
 /// The app's side of dictation: a warm microphone session the keyboard drives over the App Group, on-device
@@ -32,6 +33,11 @@ import V2TSpeech
   @Published private(set) var pendingTranscriptions = 0
   /// Set when the keyboard opened the app to start dictating: the screen asks the user to swipe back.
   @Published var cameFromKeyboard = false
+  /// The unfinished dictation being transcribed from its kept recording now (#273).
+  @Published private(set) var resuming: Dictation.ID?
+  /// Why the last unfinished dictation could not be transcribed, shown in History.
+  @Published private(set) var resumeError: String?
+  private var resumeTask: Task<Void, Never>?
 
   /// Re-read whenever the app comes forward, so turning Apple Intelligence on or off in Settings shows here.
   @Published private(set) var recommendation: Recommendation
@@ -180,7 +186,8 @@ import V2TSpeech
 
   /// Any speech-model files left (a partial download, or what a failed delete left behind) can be deleted.
   var canDeleteModel: Bool {
-    modelBytes > 0 && !deletingModel && pendingTranscriptions == 0 && !engineState.isPreparing && state != .listening && state != .transcribing
+    modelBytes > 0 && !deletingModel && pendingTranscriptions == 0 && resuming == nil && !engineState.isPreparing && state != .listening
+      && state != .transcribing
   }
 
   /// Shown when Delete is tapped while the keyboard reads the model's files for a dictation of its own (#243).
@@ -273,10 +280,12 @@ import V2TSpeech
     publish(.needsApp)
   }
 
-  /// iOS took the microphone away (a call, Siri, an engine stopped by a route change). A dictation already stopped
-  /// keeps transcribing from the samples it has and still types its text; only the microphone is released, and the
-  /// finish publishes the session as off. Anything else ends the session as coolDown does.
+  /// iOS took the microphone away (a call, Siri, an engine stopped by a route change). A dictation under way stops as
+  /// at Done and is transcribed from what was recorded (#273); one already stopped keeps transcribing from the samples
+  /// it has. Either way it still types its text; only the microphone is released, and the finish publishes the session
+  /// as off. With no dictation under way the session ends as coolDown does.
   func audioLost() {  // internal for tests: the notifications that call it are system-wide
+    if state == .listening { stop() }
     guard state == .transcribing || state == .cleaningUp else { coolDown(); return }
     // the active audio session was what kept v2t running in the background: hold on until the text is typed
     if backgroundTask == .invalid { beginFinishBackgroundTask() }
@@ -528,6 +537,73 @@ import V2TSpeech
       guard !Task.isCancelled else { return }  // the user ended it: not an error to show
       lastText = "Couldn't transcribe: \(error.localizedDescription)"
     }
+  }
+
+  // MARK: unfinished dictations
+
+  /// Transcribes History's unfinished dictations (#273), the recordings the keyboard kept but did not transcribe
+  /// (iOS ended it after the user left mid-dictation, or the model failed there), one at a time; once at a time.
+  /// `now`: the card's Transcribe, which does not wait for the keyboard's mark to lapse.
+  func transcribeUnfinished(now: Bool = false) {
+    if resumeTask != nil {
+      guard now, resuming == nil else { return }  // already transcribing: nothing to hurry
+      resumeTask?.cancel()  // only waiting for the keyboard
+    }
+    resumes += 1
+    let run = resumes
+    resumeTask = Task {
+      // the keyboard may still be finishing one, or iOS suspended it holding the model: look again until its mark lapses
+      while await resumeUnfinished(ignoringKeyboard: now) == .keyboardBusy, !Task.isCancelled { try? await Task.sleep(for: .seconds(5)) }
+      if resumes == run { resumeTask = nil }
+    }
+  }
+  private var resumes = 0
+
+  enum Resume { case done, stopped, keyboardBusy }
+
+  /// Each unfinished dictation is transcribed offline as one recorded in the app would be after Done: in pieces, then
+  /// cleanup when it is on, then the dictionary. Its finished entry keeps its place and date in History, and its
+  /// recording is deleted. One whose recording is gone (the keyboard found it silent) leaves History. Stops while a
+  /// running keyboard holds the model for a dictation (it may be finishing this one) or a dictation runs here.
+  @discardableResult
+  func resumeUnfinished(ignoringKeyboard: Bool = false) async -> Resume {  // internal for tests
+    for d in history.items where d.isUnfinished {
+      guard let name = d.audio else { continue }
+      if !ignoringKeyboard, DictationChannel.keyboardIsLoading(defaults, now: now(), within: DictationChannel.keyboardAliveTimeout) { return .keyboardBusy }
+      guard state == .idle || state == .needsApp, !deletingModel else { return .stopped }
+      guard let samples = UnfinishedAudio.read(name, in: history.audio) else { try? history.delete(d.id); continue }
+      guard modelOnDevice, recommendation.tier != .notSupported else { resumeError = "Download the speech model to transcribe it."; return .stopped }
+      resuming = d.id
+      defer { resuming = nil }
+      if engineState != .ready { await prepareModel(allowDownload: false) }
+      guard engineState == .ready else { resumeError = "Couldn't load the speech model."; return .stopped }
+      resumeError = nil
+      let started = ContinuousClock.now
+      do {
+        let language = d.language
+        let raw = try await PieceTranscriber { [engine] in try await engine.transcribe($0, language: language) }.finish(samples).text
+        let speech = ContinuousClock.now - started
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { try? history.delete(d.id); continue }
+        let heard = text
+        dictionary.reload()
+        var cleanup: Duration?
+        if Settings.shared.cleanupEnabled, recommendation.cleanup == .appleIntelligence {
+          let t0 = ContinuousClock.now
+          text = await Cleaner(kind: recommendation.cleanup).clean(text, terms: dictionary.terms)
+          cleanup = ContinuousClock.now - t0
+        }
+        text = dictionary.applyReplacements(SpelledAcronyms.join(text))
+        let timings = DictationTimings(audio: Double(samples.count) / 16_000, speech: speech.seconds, cleanup: cleanup?.seconds,
+                                       total: (ContinuousClock.now - started).seconds)
+        try history.finish(Dictation(id: d.id, text: text, heard: text == heard ? nil : heard, date: d.date, language: language, timings: timings))
+        dictationLog.log("unfinished dictation transcribed \(timings.summary, privacy: .public)")
+      } catch {
+        resumeError = "Couldn't transcribe: \(error.localizedDescription)"
+        return .stopped
+      }
+    }
+    return .done
   }
 
   private func publish(_ s: DictationState) {

@@ -126,7 +126,7 @@ struct TimingsToolbar: ToolbarContent {
   @EnvironmentObject var history: History
   var body: some ToolbarContent {
     ToolbarItem(placement: .primaryAction) {
-      ShareLink(item: HistoryExport(items: history.items), preview: SharePreview("v2t history")) {
+      ShareLink(item: HistoryExport(items: history.finished), preview: SharePreview("v2t history")) {
         Label("Export", systemImage: "square.and.arrow.up")
       }
       .disabled(history.items.isEmpty)
@@ -134,7 +134,7 @@ struct TimingsToolbar: ToolbarContent {
     }
     ToolbarItem(placement: .primaryAction) {
       Menu {
-        Button("Copy timings (CSV)", systemImage: "doc.on.doc") { UIPasteboard.general.string = TimingsCSV.make(history.items) }
+        Button("Copy timings (CSV)", systemImage: "doc.on.doc") { UIPasteboard.general.string = TimingsCSV.make(history.finished) }
         NavigationLink { CompareCleanupView() } label: { Label("Compare cleanup", systemImage: "gauge.with.dots.needle.33percent") }
       } label: { Image(systemName: "stopwatch") }
         .accessibilityIdentifier("v2t.history.timings")
@@ -154,7 +154,7 @@ struct CompareCleanupView: View {
   static let count = 10
 
   var body: some View {
-    let items = Array(history.items.prefix(Self.count))
+    let items = Array(history.finished.prefix(Self.count))
     List {
       Section {
         Text("Cleans your last \(min(Self.count, items.count)) dictations two ways with Apple Intelligence, one after the other, and times each. Nothing leaves this \(dictation.recommendation.deviceName); History is not changed.")

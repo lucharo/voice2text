@@ -124,7 +124,8 @@ import V2TSpeech
 /// `DictationService` does for the warm path, on the keyboard's own microphone (`WebAudioCapture`) and its own copy of
 /// the speech model. The same pieces while recording, Apple Intelligence cleanup when it is on and available, then
 /// spelled-out acronyms and the dictionary's replacements; the text goes to the field, and to History through the
-/// App Group (`KeyboardDictationInbox`).
+/// App Group (`KeyboardDictationInbox`). Each recording is kept in the App Group (`UnfinishedAudio`) with an unfinished
+/// History entry before it is transcribed, so a keyboard iOS ends meanwhile loses nothing: the app transcribes it (#273).
 @MainActor final class LocalDictation {
   private let source: AudioSource
   private let speech: SpeechLoader
@@ -132,6 +133,8 @@ import V2TSpeech
   /// The cleanup to run, read at each start; nil when cleanup is off or Apple Intelligence is unavailable.
   private let cleaner: @MainActor () -> Cleaner?
   private let inbox: URL?
+  /// Where recordings wait until their text is in History (`UnfinishedAudio`).
+  private let audio: URL?
   private let language: @MainActor () -> String
 
   private(set) var state: DictationState = .idle { didSet { if state != oldValue { onState?(state) } } }
@@ -163,6 +166,9 @@ import V2TSpeech
   private var startedAt = ContinuousClock.now
   /// The microphone is recording for the current dictation: end() has not been called on it yet.
   private var sourceOpen = false
+  /// The stopped dictation's unfinished History entry and its recording, removed if the user cancels it.
+  private var kept: Kept?
+  struct Kept { var id: UUID; var audio: String }
 
   struct Report: Equatable {
     /// The text typed; false when the model heard nothing (or the dictation was a stray tap), so nothing was typed.
@@ -181,12 +187,14 @@ import V2TSpeech
   static let tail: Duration = .milliseconds(150)
 
   init(source: AudioSource, speech: SpeechLoader, dictionary: PersonalDictionary = PersonalDictionary(), cleaner: @escaping @MainActor () -> Cleaner?,
-       inbox: URL? = KeyboardDictationInbox.file, language: @escaping @MainActor () -> String = { Settings.shared.speechLanguage }) {
+       inbox: URL? = KeyboardDictationInbox.file, audio: URL? = UnfinishedAudio.directory,
+       language: @escaping @MainActor () -> String = { Settings.shared.speechLanguage }) {
     self.source = source
     self.speech = speech
     self.dictionary = dictionary
     self.cleaner = cleaner
     self.inbox = inbox
+    self.audio = audio
     self.language = language
   }
 
@@ -237,36 +245,75 @@ import V2TSpeech
   }
 
   /// Done: transcribes what was recorded and types it.
-  func stop() {
+  func stop() { end(tail: Self.tail) }
+
+  /// The keyboard closed while listening (an app switch, the keyboard swiped away, #273): what was recorded is kept and
+  /// transcribed as after Done. The recording is taken and written to the App Group at once, with no tail to wait for:
+  /// the web view that records goes with the keyboard, and iOS may end a closed keyboard at any moment.
+  func keyboardClosed() {
+    dictationLog.log("keyboard closed while listening: keeping the recording")
+    end(tail: nil)
+  }
+
+  private func end(tail: Duration?) {
     guard state == .listening else { return }
     stopMeter()
     let stoppedAt = ContinuousClock.now
     state = .transcribing
-    let id = generation, live = live, liveCleanup = liveCleanup, language = currentLanguage
+    let id = generation, live = live, liveCleanup = liveCleanup, language = currentLanguage, held = stoppedAt - startedAt
     self.live = nil
     self.liveCleanup = nil
     finishingParts = (live, liveCleanup)
     let hold = hold
     self.hold = nil
-    finishing = Task {
-      defer { hold?.release() }  // however this ends: text, nothing, an error or Cancel
-      try? await Task.sleep(for: Self.tail)
-      // cancelled during the tail (and maybe a new dictation begun): the microphone is the new one's now
-      guard id == generation, !Task.isCancelled else { live?.abandon(); liveCleanup?.abandon(); return }
+    // the recording, ended and kept before anything is transcribed
+    func take() -> [Float] {
       live?.stopFeeding()
       liveCleanup?.stop()
       let samples = source.end()
       sourceOpen = false
-      await finish(samples, id: id, live: live, liveCleanup: liveCleanup, language: language, stoppedAt: stoppedAt,
-                   held: stoppedAt - startedAt)
-      if id == generation { finishing = nil; finishingParts = nil; state = .idle }
+      keep(samples, language: language)
+      return samples
+    }
+    let now = tail == nil ? take() : nil
+    finishing = Task {
+      defer { hold?.release() }  // however this ends: text, nothing, an error or Cancel
+      if let tail {
+        try? await Task.sleep(for: tail)
+        // cancelled during the tail (and maybe a new dictation begun): the microphone is the new one's now
+        guard id == generation, !Task.isCancelled else { live?.abandon(); liveCleanup?.abandon(); return }
+      }
+      let samples = now ?? take()
+      await finish(samples, id: id, live: live, liveCleanup: liveCleanup, language: language, stoppedAt: stoppedAt, held: held)
+      if id == generation { finishing = nil; finishingParts = nil; kept = nil; state = .idle }
     }
   }
 
-  /// Cancel, or the keyboard closing while listening: nothing recorded is kept or typed.
+  /// Writes the recording and its unfinished History entry before it is transcribed. Not for a stray tap.
+  private func keep(_ samples: [Float], language: String) {
+    kept = nil
+    guard samples.count > 16_000 / 4 else { dictationLog.log("recording too short to keep: \(samples.count, privacy: .public) samples"); return }
+    let entry = UUID()
+    guard let name = UnfinishedAudio.write(samples, id: entry, in: audio) else { dictationLog.error("recording not kept"); return }
+    dictationLog.log("recording kept until transcribed: \(Double(samples.count) / 16_000, privacy: .public) s")
+    // not announced: an app in front takes it only once finished, or at its next launch if the keyboard is ended first
+    KeyboardDictationInbox.append(Dictation(id: entry, text: "", date: Date(), language: language, audio: name), to: inbox, announce: false)
+    kept = Kept(id: entry, audio: name)
+  }
+
+  /// The kept recording and its entry, once its text is in History or there is nothing to keep (silence, Cancel).
+  private func discard(_ k: Kept?, entry: Bool = true) {
+    guard let k else { return }
+    if entry { KeyboardDictationInbox.remove([k.id], from: inbox) }
+    UnfinishedAudio.remove(k.audio, in: audio)
+  }
+
+  /// Cancel: nothing recorded is kept or typed.
   func cancel() {
     guard state != .idle else { return }
     generation += 1
+    discard(kept)
+    kept = nil
     stopMeter()
     if sourceOpen { _ = source.end(); sourceOpen = false }  // listening, or Done's tail not yet taken
     hold?.release()  // while listening; after Done the cancelled transcription releases its own
@@ -289,12 +336,15 @@ import V2TSpeech
   /// Shown when the mic key was held a while but the microphone gave no audio before Done (WebKit can take up to about
   /// 0.7 s to start): what was said is gone, so the user is told rather than seeing nothing happen.
   static let noAudioMessage = "The microphone didn't start in time, so nothing was recorded. Try again."
+  /// Shown when a recording could not be transcribed in the keyboard: it waits in History for the app.
+  static let keptMessage = "Couldn't transcribe here: open v2t to transcribe it from History."
   /// A recording held at least this long is not a stray tap.
   static let strayTap: Duration = .seconds(1)
 
   private func finish(_ samples: [Float], id: Int, live: LiveTranscription?, liveCleanup: LiveCleanup?, language: String,
                       stoppedAt: ContinuousClock.Instant, held: Duration) async {
     defer { liveCleanup?.abandon() }
+    let kept = kept
     let audio = Double(samples.count) / 16_000
     let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
     func nothingTyped(_ loadWait: Double = 0) {
@@ -313,7 +363,8 @@ import V2TSpeech
       try await speech.ready()
     } catch {
       live?.abandon()
-      if id == generation { onError?("Couldn't load the speech model: open v2t to check it.") }
+      // the recording stays in History, unfinished, for the app to transcribe
+      if id == generation { onError?(kept == nil ? "Couldn't load the speech model: open v2t to check it." : Self.keptMessage) }
       return
     }
     let loadWait = (ContinuousClock.now - waitStarted).seconds
@@ -331,7 +382,7 @@ import V2TSpeech
       let speechTime = ContinuousClock.now - stoppedAt
       var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
       guard id == generation, !Task.isCancelled else { return }
-      guard !text.isEmpty else { nothingTyped(loadWait); return }
+      guard !text.isEmpty else { discard(kept); nothingTyped(loadWait); return }
       let heard = text
       dictionary.reload()  // the app or this keyboard may have added words since
       var cleanup: Double?
@@ -351,11 +402,14 @@ import V2TSpeech
       // History first: the keyboard may have closed, and the text is kept even when no field can take it
       let timings = DictationTimings(audio: audio, speech: speechTime.seconds, cleanup: cleanup, total: total,
                                      piecesWhileRecording: pieces, cleanedWhileRecording: cleanedWhileRecording)
-      KeyboardDictationInbox.append(Dictation(text: text, heard: text == heard ? nil : heard, date: Date(), language: language, timings: timings), to: inbox)
+      // the finished entry replaces the unfinished one (same id); only then is the recording deleted
+      KeyboardDictationInbox.append(Dictation(id: kept?.id ?? UUID(), text: text, heard: text == heard ? nil : heard, date: Date(),
+                                              language: language, timings: timings), to: inbox)
+      discard(kept, entry: false)
       onText?(text)
     } catch {
       guard id == generation, !Task.isCancelled else { return }
-      onError?("Couldn't transcribe: \(error.localizedDescription)")
+      onError?(kept == nil ? "Couldn't transcribe: \(error.localizedDescription)" : Self.keptMessage)
     }
   }
 }

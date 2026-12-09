@@ -75,7 +75,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     let words = PersonalDictionary(file: dir.appending(path: "dictionary.txt"))
     try words.save(PersonalDictionary.header + dictionary)
     let d = LocalDictation(source: mic, speech: SpeechLoader(model: speech, language: { "en" }, defaults: defaults), dictionary: words,
-                           cleaner: { nil }, inbox: inbox, language: { "en" })
+                           cleaner: { nil }, inbox: inbox, audio: dir.appending(path: "audio"), language: { "en" })
     let box = Box()
     d.onText = { box.texts.append($0) }
     d.onError = { box.errors.append($0) }
@@ -341,6 +341,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(report?.peak == 0.1)
   }
 
+  /// The recording is not lost with the model (#273): it waits in History, unfinished, for the app to transcribe.
   @Test func aModelThatFailsToLoadSaysSoAndTypesNothing() async throws {
     let (d, box) = try dictation(WordsSpeech("hello", loadFails: true), mic: KeyboardMic(seconds: 1))
 
@@ -349,6 +350,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     try await waitUntilIdle(d)
 
     #expect(box.texts == [])
-    #expect(box.errors == ["Couldn't load the speech model: open v2t to check it."])
+    #expect(box.errors == [LocalDictation.keptMessage])
+    #expect(KeyboardDictationInbox.read(from: inbox).map(\.isUnfinished) == [true])
   }
 }

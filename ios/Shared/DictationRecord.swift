@@ -10,6 +10,14 @@ struct Dictation: Codable, Equatable, Identifiable, Sendable {
   var language: String
   /// How long it took, kept since #123; nil for dictations saved before that.
   var timings: DictationTimings? = nil
+  /// The recording's file in `UnfinishedAudio` while the dictation is not transcribed yet (#273): its text is empty
+  /// until the app transcribes it. Nil once finished.
+  var audio: String? = nil
+
+  var isUnfinished: Bool { audio != nil }
+
+  /// Of two entries with the same id, the one to keep: a finished one replaces the unfinished one it was made from.
+  static func newer(_ a: Dictation, _ b: Dictation) -> Dictation { a.isUnfinished && !b.isUnfinished ? b : a }
 }
 
 /// How long one dictation took after Done, in seconds (#123).
@@ -81,8 +89,8 @@ enum KeyboardDictationInbox {
   /// Posted after a dictation is appended, so an app already in front adds it to History at once.
   static let kept = "es.luischav.v2t.dictation.kept"
 
-  /// Appends one dictation, under a file coordinator so the app never reads half of it.
-  static func append(_ d: Dictation, to url: URL? = file) {
+  /// Appends one dictation, under a file coordinator so the app never reads half of it; `announce` tells an app in front.
+  static func append(_ d: Dictation, to url: URL? = file, announce: Bool = true) {
     guard let url, var line = try? JSONEncoder.v2t.encode(d) else { return }
     line.append(0x0A)
     var error: NSError?
@@ -95,10 +103,11 @@ enum KeyboardDictationInbox {
         try? line.write(to: u, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       }
     }
-    DictationChannel.post(kept)
+    if announce { DictationChannel.post(kept) }
   }
 
-  /// Every dictation waiting, oldest first; the inbox is left as it is. A line that does not decode is skipped.
+  /// Every dictation waiting, oldest first, one per id (a finished one over the unfinished one it replaces); the inbox is
+  /// left as it is. A line that does not decode is skipped.
   static func read(from url: URL? = file) -> [Dictation] {
     guard let url else { return [] }
     var out: [Dictation] = []
@@ -141,6 +150,11 @@ enum KeyboardDictationInbox {
   }
 
   static func decode(_ data: Data) -> [Dictation] {
-    data.split(separator: 0x0A).compactMap { try? JSONDecoder.v2t.decode(Dictation.self, from: Data($0)) }
+    var out: [Dictation] = [], at: [UUID: Int] = [:]
+    for line in data.split(separator: 0x0A) {
+      guard let d = try? JSONDecoder.v2t.decode(Dictation.self, from: Data(line)) else { continue }
+      if let i = at[d.id] { out[i] = Dictation.newer(out[i], d) } else { at[d.id] = out.count; out.append(d) }
+    }
+    return out
   }
 }

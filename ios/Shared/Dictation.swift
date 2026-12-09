@@ -90,9 +90,14 @@ enum DictationChannel {
   /// The slowest load measured inside the keyboard was 31 s (iPhone 16 Pro, first open after an install).
   static let keyboardLoadTimeout: TimeInterval = 120
 
-  static func keyboardIsLoading(_ defaults: UserDefaults, now: Date = Date()) -> Bool {
+  /// A keyboard that is running writes the mark again every 30 s (`SpeechLoader`'s refresh) while it holds the model;
+  /// one iOS suspended or ended stops. Twice that, so the app transcribes a dictation the keyboard left unfinished
+  /// within a minute of the keyboard stopping (#273).
+  static let keyboardAliveTimeout: TimeInterval = 60
+
+  static func keyboardIsLoading(_ defaults: UserDefaults, now: Date = Date(), within: TimeInterval = keyboardLoadTimeout) -> Bool {
     let since = defaults.double(forKey: keyboardLoadingKey)
-    return since > 0 && now.timeIntervalSince1970 - since < keyboardLoadTimeout
+    return since > 0 && now.timeIntervalSince1970 - since < within
   }
 
   /// How many levels the app keeps (12.8 s at 20 a second): one per bar of the keyboard's waveform, which draws a bar

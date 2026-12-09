@@ -81,7 +81,7 @@ final class TestClock: @unchecked Sendable {
     let store = ModelStore(modelFolder: model, folders: [dir.appending(path: "Models")]) { ModelStore.hasAll(["vocab.json"], in: $0) }
     if loadedBefore { store.markLoaded() }
     let dictation = DictationService(
-      recommendation: recommendation, history: History(file: dir.appending(path: "h.json")),
+      recommendation: recommendation, history: History(file: dir.appending(path: "h.json"), audio: dir.appending(path: "audio")),
       dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: recorder, store: store,
       engine: speech, defaults: defaults, now: { [clock] in clock.now })
     dictation.refreshModelStorage()

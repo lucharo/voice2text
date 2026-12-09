@@ -193,4 +193,57 @@ import XCTest
     XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
     shot("23-history-keyboard-dictation")
   }
+
+  /// Leaving mid-dictation keeps it (#273): the keyboard records by itself, then the user goes home before Done, which
+  /// closes the keyboard. The dictation used to be cancelled with nothing kept; now it reaches History, transcribed by
+  /// the keyboard or, if iOS ended the keyboard first, by the app as it comes back.
+  func testLeavingMidDictationKeepsItInHistory() throws {
+    continueAfterFailure = false
+    XCTAssertTrue(FileManager.default.fileExists(atPath: Self.fixture), "run ios/setup.sh to make \(Self.fixture)")
+    allowFullAccess()
+
+    let app = XCUIApplication.v2t()
+    app.launchEnvironment["V2T_LAYOUT"] = "en"
+    app.launchEnvironment["V2T_KEYBOARD_FIXTURE_AUDIO"] = Self.fixture
+    app.launch()
+    downloadModelIfNeeded(app)
+    app.terminate()
+    app.launch()  // no mic session: the keyboard records by itself
+    XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
+
+    let field = app.textFields["v2t.try"]
+    revealAbove(field, in: app)
+    sleep(1)
+    let key = { (id: String) in app.descendants(matching: .any)["key.\(id)"] }
+    for _ in 0..<2 where !key("letters-q").exists {
+      field.tap()
+      for _ in 0..<5 where !key("letters-q").waitForExistence(timeout: 3) {
+        if app.buttons["Continue"].exists { app.buttons["Continue"].tap(); continue }
+        if app.buttons["Next keyboard"].exists { app.buttons["Next keyboard"].tap() }
+      }
+    }
+    let mic = key("mic")
+    XCTAssertTrue(mic.waitForExistence(timeout: 10), app.debugDescription)
+    sleep(2)  // the keyboard readies its microphone and starts loading the model as it appears
+    mic.tap()
+    XCTAssertTrue(app.buttons["v2t.recording.done"].waitForExistence(timeout: 10), "no recording strip: \(app.debugDescription)")
+    XCTAssertFalse(app.buttons["Stop and stay here"].exists, "the mic key opened v2t instead of recording in the keyboard")
+    sleep(4)  // the clip is about 3 s
+    shot("30-recording-before-leaving")
+
+    XCUIDevice.shared.press(.home)  // leave mid-dictation: the keyboard closes with the recording under way
+    sleep(5)
+    shot("31-home-after-leaving")
+    // the app and its keyboard ended, as iOS may do to a closed keyboard: whatever was kept must survive that
+    app.terminate()
+    app.launch()
+    let history = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch
+    reveal(history, in: app)
+    history.tap()
+    let card = app.buttons.matching(NSPredicate(format: "identifier == 'v2t.history.text' AND label CONTAINS[c] 'keyboard'")).firstMatch
+    let unfinished = app.descendants(matching: .any)["v2t.history.unfinished"]
+    if unfinished.waitForExistence(timeout: 3) { shot("32-history-unfinished") }
+    XCTAssertTrue(card.waitForExistence(timeout: 180), "the dictation never reached History: \(app.debugDescription)")
+    shot("33-history-kept-after-leaving")
+  }
 }

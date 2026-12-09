@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- Leaving an app mid-dictation no longer loses it: the dictation stops as if you tapped Done and goes to History. If iOS closes the keyboard before it is transcribed, History keeps the recording as "Not transcribed yet" and v2t transcribes it when you open it.
 - With the mic session off, the keyboard's mic now records and transcribes inside the keyboard, typing the text in place without opening v2t. It falls back to opening v2t when it can't record.
 - A word added on the Mac or another iPhone or iPad reaches the keyboard within minutes, without opening v2t (unless v2t was force-quit).
 - Sync with iCloud now includes the Mac menu app's dictionary too.

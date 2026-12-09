@@ -36,11 +36,21 @@ import UIKit
     changed()  // a result that finished while the keyboard was away (the user was in the v2t app)
   }
 
-  /// The keyboard closed: an in-keyboard recording ends unkept (nothing could type it); one already transcribing
-  /// carries on into History.
+  /// The keyboard closed (an app switch, the keyboard swiped away): an in-keyboard recording stops as at Done and goes
+  /// to History, kept unfinished until transcribed, so the app can finish it if iOS ends the keyboard first (#273). It
+  /// is not typed: the field it was for is gone.
   func detach() {
     observer = nil
-    if let local, local.state == .listening { local.cancel() }
+    hostLeft()
+  }
+
+  /// The app the keyboard types into went to the background, or the keyboard closed: an in-keyboard recording is
+  /// kept as at Done, never typed (#273).
+  func hostLeft() {
+    guard let local, local.state == .listening else { return }
+    dictationLog.log("host left or keyboard closed mid-dictation")
+    defaults.set("", forKey: DictationChannel.requestDocumentKey)
+    local.keyboardClosed()
   }
 
   /// The levels for the recording panel's waveform: the keyboard's own while it records, else the app's file.

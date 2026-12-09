@@ -171,7 +171,9 @@ flowchart LR
   copies the timings and opens **Compare cleanup**.
 - **Speech language**: English, Español, or Detect.
 - **Storage** shows the space the speech model and your dictations take, with **Delete speech
-  model** and **Clear History**. Audio is never saved; History keeps text only.
+  model** and **Clear History**. History keeps text only. A recording is kept only until it is
+  transcribed: if you leave mid-dictation and iOS closes the keyboard before the text is ready, History
+  shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it.
 
 <figure markdown>
   ![The This iPhone card with its How we chose this model link, then Storage: the speech model at 1.85 GB with Delete speech model, and Dictations with the line Text only. Audio is never saved.](images/iphone/storage.png){ width="340" }
