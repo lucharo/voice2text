@@ -37,8 +37,9 @@ import XCTest
     return String(data: try! JSONSerialization.data(withJSONObject: items), encoding: .utf8)!
   }
 
-  func launch(style: String) {
+  func launch(style: String, recording: String? = nil) {
     continueAfterFailure = false
+    if let recording { app.launchEnvironment["V2T_PREVIEW_RECORDING"] = recording }
     app.launchEnvironment["V2T_LAYOUT"] = "en"
     app.launchEnvironment["V2T_RESET_DICTIONARY"] = "1"
     app.launchEnvironment["V2T_HISTORY"] = Self.seed()
@@ -52,13 +53,14 @@ import XCTest
     }
     XCTAssertTrue(field.waitForExistence(timeout: 10))
     field.tap()
-    for _ in 0..<8 where !key("letters-q").waitForExistence(timeout: 8) {
+    let first = recording == nil ? key("letters-q") : any(recording == "ready" ? "v2t.history" : "v2t.recording.cancel")
+    for _ in 0..<8 where !first.waitForExistence(timeout: 8) {
       let intro = app.buttons["Continue"]
       if intro.exists { intro.tap(); continue }
       let globe = app.buttons["Next keyboard"]
       if globe.exists { globe.tap() } else { field.tap() }
     }
-    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
   }
 
   func open(style: String) {
@@ -81,6 +83,32 @@ import XCTest
     XCTAssertFalse(any("v2t.history.0").exists, "the layer stays open after a tap")
     shot("history-\(style)-3-inserted")
   }
+
+  /// After a dictation the keyboard stays ready for the next one (#282): a recent dictation typed from there leaves it
+  /// ready.
+  func ready(_ style: String) {
+    launch(style: style, recording: "ready")
+    sleep(1)
+    shot("history-\(style)-4-ready")
+    if style == "A" {
+      any("v2t.history.open").tap()
+      XCTAssertTrue(any("v2t.history.0").waitForExistence(timeout: 3))
+      return
+    }
+    any("v2t.history.1").tap()
+    XCTAssertTrue(any("v2t.history.dictate").exists, "typing a dictation again left the ready state")
+    XCTAssertTrue(text.hasPrefix("Can you send me the slides"), text)
+  }
+
+  func testRecordingStrip() {
+    launch(style: "A", recording: "listening")
+    sleep(2)  // the preview waveform fills
+    shot("history-0-recording")
+  }
+
+  func testReadyA() { ready("A") }
+  func testReadyB() { ready("B") }
+  func testReadyC() { ready("C") }
 
   func testPrototypeA() { prototype("A") }
   func testPrototypeB() { prototype("B") }
