@@ -20,10 +20,15 @@ actor StubSpeech: SpeechModel {
 
   func transcribe(_ samples: [Float], language: String) async throws -> String {
     decodes.append(samples.count)
+    if failing.contains(samples.count) { throw StubFailure() }
     if holdDecode { holdDecode = false; await hold() }
     return "<\(samples.count)>"
   }
 
+  private var failing: Set<Int> = []
+  struct StubFailure: Error {}
+  /// Every decode of exactly `count` samples throws.
+  func failDecodes(of count: Int) { failing.insert(count) }
   func holdTheNextLoad() { holdLoad = true }
   func holdTheNextDecode() { holdDecode = true }
   /// Returns once the held load or decode has started.
@@ -81,7 +86,7 @@ final class TestClock: @unchecked Sendable {
     let store = ModelStore(modelFolder: model, folders: [dir.appending(path: "Models")]) { ModelStore.hasAll(["vocab.json"], in: $0) }
     if loadedBefore { store.markLoaded() }
     let dictation = DictationService(
-      recommendation: recommendation, history: History(file: dir.appending(path: "h.json")),
+      recommendation: recommendation, history: History(file: dir.appending(path: "h.json"), audio: dir.appending(path: "audio")),
       dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: recorder, store: store,
       engine: speech, defaults: defaults, now: { [clock] in clock.now })
     dictation.refreshModelStorage()

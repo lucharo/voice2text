@@ -13,6 +13,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// Reloads the words autocorrect leaves alone when the app's iCloud sync downloads some while the keyboard is
   /// open, as a background push lets it do; the keyboard also reloads them each time it appears.
   private var syncObserver: DarwinObserver?
+  /// The app the keyboard types into going to the background (#273): its view may not disappear first.
+  private var hostObserver: NSObjectProtocol?
   private var proxy: ProxyAdapter!
   /// The opt-in debug log (#162), while the app's switch is on.
   private var debugLog: KeyboardDebugLog?
@@ -91,6 +93,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     proxy = ProxyAdapter(self)
     engine = TypingEngine(proxy: proxy, suggester: Suggester(lexicons: lexicons, layout: layout))
     engine.learned = userWords()
+    // leaving the app mid-dictation (home, an app switch) can suspend the keyboard without viewDidDisappear: the
+    // recording is kept as at Done before iOS suspends or ends the keyboard (#273)
+    hostObserver = NotificationCenter.default.addObserver(forName: .NSExtensionHostDidEnterBackground, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.dictation.hostLeft() }
+    }
     syncObserver = DictationChannel.observe(DictationChannel.dictionarySynced) { [weak self] in
       guard let self else { return }
       engine.learned = userWords()

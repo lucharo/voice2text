@@ -8,13 +8,72 @@ struct HistoryView: View {
   var body: some View {
     List {
       ForEach(history.items) { d in
-        HistoryCard(item: d)
-          .swipeActions { Button("Delete", role: .destructive) { try? history.delete(d.id) } }
+        Group {
+          if d.isUnfinished {
+            UnfinishedCard(item: d, seconds: d.audio.flatMap { UnfinishedAudio.seconds($0, in: history.audio) })
+          } else {
+            HistoryCard(item: d)
+          }
+        }
+        .swipeActions { Button("Delete", role: .destructive) { try? history.delete(d.id) } }
       }
     }
     .overlay { if history.items.isEmpty { Text("No dictations yet").foregroundStyle(.secondary) } }
     .navigationTitle("History")
     .toolbar { TimingsToolbar() }
+  }
+}
+
+/// A dictation kept as a recording because it was not transcribed (#273): the keyboard closed mid-dictation and iOS
+/// ended it before the text was ready. The app transcribes it as it opens; Transcribe tries again after a failure.
+struct UnfinishedCard: View {
+  @EnvironmentObject var dictation: DictationService
+  let item: Dictation
+  let seconds: Double?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label("Not transcribed yet", systemImage: "waveform.badge.exclamationmark").font(.headline)
+      Text("You left before this dictation was transcribed. Its recording is kept until it is.")
+        .font(.subheadline).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      if let e = dictation.resumeErrors[item.id] { Text(e).font(.footnote).foregroundStyle(.red) }
+      Divider()
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 16) { facts; Spacer(minLength: 0); transcribe }
+        VStack(alignment: .leading, spacing: 6) { facts; transcribe }
+      }
+    }
+    .padding(.vertical, 6)
+    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("v2t.history.unfinished")
+  }
+
+  private var facts: some View {
+    HStack(spacing: 12) {
+      if let seconds {
+        Label("\(DictationTimings.number(seconds)) s", systemImage: "mic").monospacedDigit()
+          .accessibilityLabel("\(DictationTimings.number(seconds)) seconds recorded")
+      }
+      Text(item.date.formatted(date: .abbreviated, time: .shortened))
+    }
+    .font(.caption).foregroundStyle(.secondary)
+  }
+
+  @ViewBuilder private var transcribe: some View {
+    if dictation.resuming == item.id {
+      HStack(spacing: 6) { ProgressView(); Text("Transcribing") }.font(.footnote)
+        .accessibilityIdentifier("v2t.history.transcribing")
+    } else {
+      Button { dictation.transcribeUnfinished(first: item.id) } label: {
+        Label("Transcribe", systemImage: "text.badge.checkmark").padding(.vertical, 4).contentShape(Rectangle())
+      }
+      .font(.footnote)
+      .buttonStyle(.borderless)
+      .disabled(dictation.resuming != nil)
+      .accessibilityIdentifier("v2t.history.transcribe")
+    }
   }
 }
 

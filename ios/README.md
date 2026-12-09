@@ -106,8 +106,14 @@ over), the app records:
   the model downloads again on request. A download made in v2t's own Application Support by an earlier version
   moves there at launch, by renames only; while that move fails, the old copy is used where it is. Deleting the
   model in v2t deletes it for every app of the group.
-- History keeps each dictation as text only, in one file; Storage shows its size and clears it. Audio is never
-  saved: the app holds it in memory while it transcribes, then drops it.
+- History keeps each dictation as text only, in one file; Storage shows its size and clears it. Audio is kept only
+  until its dictation is transcribed. The app holds its own recordings in memory. A dictation the keyboard records
+  by itself is written to the App Group (`unfinished-audio/`, one WAV each) with an unfinished History entry
+  before it is transcribed, because iOS may end a closed keyboard at any moment: leaving mid-dictation (an app
+  switch, the keyboard swiped away) stops it as Done would instead of cancelling it (#273). The finished text
+  replaces the entry and the WAV is deleted. If the keyboard is ended first, the app transcribes the recording as
+  it opens, or from the card's Transcribe button. iOS taking the app's microphone mid-dictation (a call, Siri)
+  likewise stops it as Done would.
 - History shows each dictation as a card of one height: the cleaned text in three lines (tap for all of it), a
   divider, then its figures (words, speech and cleanup time, spoken length; words only for dictations saved before
   timings), the date, **Heard** (the words before cleanup, closed by default) and **Copy**. Export in its toolbar

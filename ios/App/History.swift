@@ -17,11 +17,14 @@ import UIKit
   /// The keyboard's dictations waiting to join History (#243); nil for a History of its own (UI tests' seeded one),
   /// which never takes the real ones.
   let inbox: URL?
+  /// Where unfinished dictations' recordings wait (`UnfinishedAudio`, #273); nil for a History of its own.
+  let audio: URL?
   private var keptObserver: DarwinObserver?
 
-  init(file: URL = History.defaultFile, inbox: URL? = nil) {
+  init(file: URL = History.defaultFile, inbox: URL? = nil, audio: URL? = nil) {
     self.file = file
     self.inbox = inbox
+    self.audio = audio
     load()
     if inbox != nil {
       // a dictation the keyboard finishes while v2t is in front (its Try it field) joins at once
@@ -46,6 +49,9 @@ import UIKit
     }
   }
 
+  /// The dictations with text: an unfinished one (#273) is only a recording waiting to be transcribed.
+  var finished: [Dictation] { items.filter { !$0.isUnfinished } }
+
   func add(_ d: Dictation) throws {
     try loadBeforeSaving()
     items.insert(d, at: 0)
@@ -54,27 +60,51 @@ import UIKit
 
   /// Adds the dictations the keyboard finished by itself (#243) in date order, then removes them from its inbox; only
   /// after History is saved, so a failed save keeps them waiting. Ids History already has are not added twice (a quit
-  /// between the save and the removal). Waits while the file cannot be read yet (locked).
+  /// between the save and the removal), except that a finished dictation replaces the unfinished entry it was
+  /// transcribed from (#273). A kept recording with no entry anywhere (the keyboard could not write it) joins as an
+  /// unfinished one. Waits while the file cannot be read yet (locked).
   func takeKeyboardDictations() {
     guard let inbox else { return }
     load()
     guard loaded else { return }
-    let waiting = KeyboardDictationInbox.read(from: inbox)
+    var waiting = KeyboardDictationInbox.read(from: inbox)
+    let known = Set(items.map(\.id) + waiting.map(\.id))
+    waiting += UnfinishedAudio.entries(in: audio).filter { !known.contains($0.id) }
     guard !waiting.isEmpty else { return }
-    let have = Set(items.map(\.id))
-    let new = waiting.filter { !have.contains($0.id) }
-    if !new.isEmpty {
+    var merged = items, changed = false
+    for d in waiting {
+      if let i = merged.firstIndex(where: { $0.id == d.id }) {
+        let keep = Dictation.newer(merged[i], d)
+        if keep != merged[i] { merged[i] = keep; changed = true }
+      } else {
+        merged.append(d)
+        changed = true
+      }
+    }
+    if changed {
       let before = items
-      items = (items + new).sorted { $0.date > $1.date }
+      items = merged.sorted { $0.date > $1.date }
       do { try save() } catch { items = before; return }
     }
-    KeyboardDictationInbox.remove(Set(waiting.map(\.id)), from: inbox)
+    KeyboardDictationInbox.acknowledge(waiting, in: inbox)
   }
 
   func delete(_ id: Dictation.ID) throws {
     try loadBeforeSaving()
+    let gone = items.filter { $0.id == id }
     items.removeAll { $0.id == id }
     try save()
+    for d in gone { if let a = d.audio { UnfinishedAudio.remove(a, in: audio) } }
+  }
+
+  /// Puts a transcribed dictation in place of its unfinished entry (same id), then deletes the recording.
+  func finish(_ d: Dictation) throws {
+    try loadBeforeSaving()
+    guard let i = items.firstIndex(where: { $0.id == d.id }), let a = items[i].audio else { return }
+    let before = items
+    items[i] = d
+    do { try save() } catch { items = before; throw error }
+    UnfinishedAudio.remove(a, in: audio)
   }
 
   /// A save writes the whole list, so it waits until the list on disk has been read.
@@ -88,6 +118,7 @@ import UIKit
     // the files first: if one cannot be removed, the list stays as it is on disk and Clear can be tried again
     for f in files where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
     try KeyboardDictationInbox.clear(inbox)  // the keyboard's dictations not yet added hold text too
+    try UnfinishedAudio.clear(audio)  // and the recordings not transcribed yet
     items = []
     objectWillChange.send()  // Storage re-reads bytes and hasFiles
   }
@@ -95,13 +126,18 @@ import UIKit
   /// The history file and, if it once failed to decode, the copy kept beside it: both hold dictation text.
   private var files: [URL] { [file, file.appendingPathExtension("unreadable")] }
 
-  /// Those files and the keyboard's dictations waiting to be added: all of it is dictation text.
-  private var filesOnDisk: [URL] { files + [inbox].compactMap { $0 } }
+  /// Those files, the keyboard's dictations waiting to be added, and the recordings not transcribed yet.
+  private var filesOnDisk: [URL] { files + [inbox].compactMap { $0 } + recordings }
+
+  private var recordings: [URL] {
+    guard let audio else { return [] }
+    return (try? FileManager.default.contentsOfDirectory(at: audio, includingPropertiesForKeys: nil)) ?? []
+  }
 
   /// Something to clear: dictations, or an unreadable earlier history still on disk.
   var hasFiles: Bool { !items.isEmpty || filesOnDisk.contains { FileManager.default.fileExists(atPath: $0.path) } }
 
-  /// The bytes the history files take; dictations are kept as text only, never audio.
+  /// The bytes the history files take: text, and the recordings of dictations not transcribed yet.
   var bytes: Int64 {
     filesOnDisk.reduce(0) { total, f in
       let v = try? f.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey])

@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     // UI tests show History with dictations of their own (V2T_HISTORY: a JSON array as History stores it), kept
     // in a file of their own, so the Simulator's History is left as it was
-    var h = History(inbox: KeyboardDictationInbox.file)
+    var h = History(inbox: KeyboardDictationInbox.file, audio: UnfinishedAudio.directory)
     if let seed = env["V2T_HISTORY"] {
       let file = FileManager.default.temporaryDirectory.appending(path: "v2t-ui-test-history.json")
       try? Data(seed.utf8).write(to: file)
@@ -97,7 +97,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         .onOpenURL { url in
           if url.scheme == "v2t", url.host == "dictate" { dictation.handleKeyboardLaunch() }
         }
-        .task { await dictation.loadModelIfOnDevice() }  // downloads only when the user taps Download (#124)
+        .task {
+          await dictation.loadModelIfOnDevice()  // downloads only when the user taps Download (#124)
+          history.takeKeyboardDictations()
+          dictation.transcribeUnfinished()  // a dictation the keyboard kept but could not finish (#273)
+        }
     }
   }
 }
@@ -182,6 +186,7 @@ struct HomeView: View {
       dictation.refreshRecommendation()
       dictation.refreshModelStorage()
       history.takeKeyboardDictations()
+      dictation.transcribeUnfinished()  // a dictation the keyboard kept but could not finish (#273)
     }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
     .task {
@@ -420,7 +425,7 @@ struct StorageRows: View {
     VStack(alignment: .leading, spacing: 4) {
       LabeledContent("Dictations", value: !history.hasFiles ? "None" : "\(history.items.count) · \(Self.size(history.bytes))")
         .accessibilityIdentifier("v2t.storage.history")
-      Text("Text only. Audio is never saved.")
+      Text("Text only. A recording is kept only until it is transcribed.")
         .font(.footnote).foregroundStyle(.secondary)
       Button("Clear History", role: .destructive) { confirmHistory = true }
         .disabled(!history.hasFiles)
