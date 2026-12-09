@@ -920,7 +920,9 @@ class VoiceToText:
         # Esc's choice on the tap and the paste decision, each a few instructions long
         # under this lock, so one always sees the other (never held while waiting)
         self.paste_gate = threading.Lock()
-        self.restore_lock = threading.Lock()
+        # Held while a paste reads and writes the clipboard and while a restore runs, so a
+        # paste never saves a clipboard a restore is about to change.
+        self.restore_lock = threading.RLock()
         self.pending_restore = None  # (timer, restore) for the clipboard a paste replaced
         self.esc_waiting = 0  # Esc cancels queued in key_events, not yet handled
         self.hotkey_thread: threading.Thread | None = None
@@ -1098,6 +1100,7 @@ class VoiceToText:
             "The microphone stop never finished (a macOS audio deadlock, "
             "PortAudio#1174); restarting v2t to release it"
         )
+        self.settle_clipboard()
         self._clear_status()
         sys.stdout.flush()
         sys.stderr.flush()
@@ -1235,6 +1238,7 @@ class VoiceToText:
         self._await_mic_closed(MIC_STUCK_S)  # the last dictation's stop, if still running
         if self.stopping:  # a Stop that arrived meanwhile wins: shut down, don't restart
             return
+        self.settle_clipboard()
         self._clear_status()
         sys.stdout.flush()
         sys.stderr.flush()
@@ -2202,7 +2206,11 @@ class VoiceToText:
         CLIPBOARD_RESTORE_S later, unless something else has written the clipboard by then."""
         from AppKit import NSPasteboardTypeString
 
-        self.restore_clipboard()  # an earlier paste's clipboard first, so it is the one saved
+        with self.restore_lock:
+            self.restore_clipboard()  # an earlier paste's clipboard first, so it is the one saved
+            self._paste_locked(pasteboard, text, press, NSPasteboardTypeString)
+
+    def _paste_locked(self, pasteboard, text: str, press, text_type) -> None:
         saved = None
         for _ in range(2):
             snapshot_change = pasteboard.changeCount()
@@ -2230,30 +2238,40 @@ class VoiceToText:
 
         try:
             pasteboard.clearContents()
-            if not pasteboard.setString_forType_(text, NSPasteboardTypeString):
+            if not pasteboard.setString_forType_(text, text_type):
                 raise RuntimeError("could not write to the clipboard")
             dictated_change = pasteboard.changeCount()
             press()
         except BaseException:
             restore()
             raise
-        timer = threading.Timer(CLIPBOARD_RESTORE_S, self.restore_clipboard)
-        with self.restore_lock:
-            self.pending_restore = (timer, restore)
+        timer = threading.Timer(CLIPBOARD_RESTORE_S, lambda: self.restore_clipboard(only=restore))
+        self.pending_restore = (timer, restore)
         timer.start()  # not a daemon: quitting v2t right after a paste still restores the clipboard
 
-    def restore_clipboard(self) -> None:
-        """Brings back the clipboard the last paste replaced, if that is still waiting."""
+    def restore_clipboard(self, only=None) -> None:
+        """Brings back the clipboard the last paste replaced, if that is still waiting; with
+        `only`, just when the one waiting is that paste's (a timer never restores a later one)."""
         with self.restore_lock:
-            pending, self.pending_restore = self.pending_restore, None
-        if pending is None:
-            return
-        timer, restore = pending
-        timer.cancel()
-        try:
-            restore()
-        except Exception as e:  # the timer's thread: a failure is logged, never raised into nothing
-            logger.error(f"Could not restore the clipboard: {e}")
+            pending = self.pending_restore
+            if pending is None or (only is not None and pending[1] is not only):
+                return
+            self.pending_restore = None
+            timer, restore = pending
+            timer.cancel()
+            try:
+                restore()
+            except Exception as e:  # the timer's thread: a failure is logged, never raised into nothing
+                logger.error(f"Could not restore the clipboard: {e}")
+
+    def settle_clipboard(self) -> None:
+        """Before this process is replaced or ends: lets the last paste's target take it, then
+        brings the user's clipboard back, which an exec or a hard exit would otherwise lose."""
+        with self.restore_lock:
+            pending = self.pending_restore
+        if pending is not None:
+            pending[0].join(CLIPBOARD_RESTORE_S + 1)
+            self.restore_clipboard()
 
     # --- run loop -----------------------------------------------------------
     # --- hotkey: hold to talk, or double-tap for hands-free -----------------
@@ -2943,6 +2961,7 @@ class VoiceToText:
             # sounddevice's exit hook terminates PortAudio, which would wait on the
             # deadlocked CoreAudio lock forever and keep the microphone held.
             logger.warning("Microphone stop still stuck; exiting without PortAudio teardown")
+            self.settle_clipboard()
             sys.stdout.flush()
             sys.stderr.flush()
             os._exit(0)

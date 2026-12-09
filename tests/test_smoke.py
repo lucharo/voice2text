@@ -3512,6 +3512,34 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual(board.text(), "copied earlier")
 
+    def test_a_timer_never_restores_a_later_paste(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "one", lambda: None)
+        first = voice.pending_restore
+        voice._paste(board, "two", lambda: None)
+        voice.restore_clipboard(only=first[1])  # the first paste's timer, firing late
+
+        self.assertEqual(board.text(), "two")
+        voice.restore_clipboard()
+        self.assertEqual(board.text(), "copied earlier")
+
+    def test_a_restart_brings_the_clipboard_back_first(self):
+        voice, board = self._clipboard("copied earlier")
+        voice._paste(board, "dictated", lambda: None)
+
+        with (
+            mock.patch.object(app, "CLIPBOARD_RESTORE_S", 0.05),
+            mock.patch.object(voice, "_await_mic_closed"),
+            mock.patch.object(voice, "_clear_status"),
+            mock.patch.object(app.os, "execv") as execv,
+        ):
+            voice._reload()
+
+        execv.assert_called_once()
+        self.assertEqual(board.text(), "copied earlier")
+        self.assertIsNone(voice.pending_restore)
+
     def test_a_copy_after_the_paste_is_kept(self):
         voice, board = self._clipboard("copied earlier")
 
