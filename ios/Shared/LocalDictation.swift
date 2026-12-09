@@ -294,14 +294,11 @@ import V2TSpeech
     kept = nil
     guard samples.count > 16_000 / 4 else { dictationLog.log("recording too short to keep: \(samples.count, privacy: .public) samples"); return }
     let entry = UUID()
-    guard let name = UnfinishedAudio.write(samples, id: entry, in: audio) else { dictationLog.error("recording not kept"); return }
+    guard let name = UnfinishedAudio.write(samples, id: entry, language: language, in: audio) else { dictationLog.error("recording not kept"); return }
     // not announced: an app in front takes it only once finished, or at its next launch if the keyboard is ended first;
-    // a recording with no entry would never be found again, so without one it is not kept
-    guard KeyboardDictationInbox.append(Dictation(id: entry, text: "", date: Date(), language: language, audio: name), to: inbox,
-                                        announce: false) else {
-      UnfinishedAudio.remove(name, in: audio)
-      dictationLog.error("recording not kept: its History entry could not be written")
-      return
+    // without the entry the app still finds the recording by its name
+    if !KeyboardDictationInbox.append(Dictation(id: entry, text: "", date: Date(), language: language, audio: name), to: inbox, announce: false) {
+      dictationLog.error("unfinished entry not written: the app finds the recording by itself")
     }
     dictationLog.log("recording kept until transcribed: \(Double(samples.count) / 16_000, privacy: .public) s")
     kept = Kept(id: entry, audio: name)

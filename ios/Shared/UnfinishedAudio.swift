@@ -13,11 +13,12 @@ enum UnfinishedAudio {
 
   private static func url(_ name: String, in dir: URL?) -> URL? { dir?.appending(path: name) }
 
-  /// Writes the samples as `<id>.wav` and returns its name, or nil when nothing could be written.
+  /// Writes the samples as `<id>.<language>.wav` and returns its name, or nil when nothing could be written. The name
+  /// carries what History needs, so a recording whose entry was never written is still found (`entries`).
   @discardableResult
-  static func write(_ samples: [Float], id: UUID, in dir: URL? = directory) -> String? {
+  static func write(_ samples: [Float], id: UUID, language: String, in dir: URL? = directory) -> String? {
     guard let dir else { return nil }
-    let name = "\(id.uuidString).wav"
+    let name = "\(id.uuidString).\(language).wav"
     do {
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       try wav(samples).write(to: dir.appending(path: name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -43,6 +44,17 @@ enum UnfinishedAudio {
   static func seconds(_ name: String, in dir: URL? = directory) -> Double? {
     guard let url = url(name, in: dir), let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return nil }
     return Double(max(0, size - 44)) / Double(2 * rate)
+  }
+
+  /// An unfinished entry for each recording, dated when it was written.
+  static func entries(in dir: URL? = directory) -> [Dictation] {
+    guard let dir, let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
+    return names.compactMap { name in
+      let parts = name.split(separator: ".")
+      guard parts.count == 3, parts[2] == "wav", let id = UUID(uuidString: String(parts[0])) else { return nil }
+      let date = (try? dir.appending(path: name).resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date()
+      return Dictation(id: id, text: "", date: date, language: String(parts[1]), audio: name)
+    }
   }
 
   static func remove(_ name: String, in dir: URL? = directory) {

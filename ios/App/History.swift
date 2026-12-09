@@ -61,12 +61,15 @@ import UIKit
   /// Adds the dictations the keyboard finished by itself (#243) in date order, then removes them from its inbox; only
   /// after History is saved, so a failed save keeps them waiting. Ids History already has are not added twice (a quit
   /// between the save and the removal), except that a finished dictation replaces the unfinished entry it was
-  /// transcribed from (#273). Waits while the file cannot be read yet (locked).
+  /// transcribed from (#273). A kept recording with no entry anywhere (the keyboard could not write it) joins as an
+  /// unfinished one. Waits while the file cannot be read yet (locked).
   func takeKeyboardDictations() {
     guard let inbox else { return }
     load()
     guard loaded else { return }
-    let waiting = KeyboardDictationInbox.read(from: inbox)
+    var waiting = KeyboardDictationInbox.read(from: inbox)
+    let known = Set(items.map(\.id) + waiting.map(\.id))
+    waiting += UnfinishedAudio.entries(in: audio).filter { !known.contains($0.id) }
     guard !waiting.isEmpty else { return }
     var merged = items, changed = false
     for d in waiting {

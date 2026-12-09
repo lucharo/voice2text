@@ -64,19 +64,23 @@ import V2TSpeech
     #expect(recordings == [])
   }
 
-  /// A recording whose History entry cannot be written (a full disk) would never be found again: it is not kept.
-  @Test func aRecordingWithNoEntryIsNotKept() async throws {
+  /// A recording whose entry could not be written (a full disk) is kept, and History still finds it by its name.
+  @Test func aRecordingWithNoEntryIsStillFound() async throws {
     let speech = WordsSpeech("no room for this one", holdLoad: true)
     let (d, _) = try keyboard(speech, inbox: dir.appending(path: "missing/inbox.jsonl"))
 
     d.start()
     d.keyboardClosed()
-    let recorded = recordings
     await speech.releaseLoad()
-    try await waitUntilIdle(d)
+    try await waitUntilIdle(d)  // its text could not be written either: the recording stays
+    let history = History(file: dir.appending(path: "h.json"), inbox: inbox, audio: audio)
+    history.takeKeyboardDictations()
 
-    #expect(recorded == [])
-    #expect(recordings == [])
+    #expect(recordings.count == 1)
+    #expect(history.items.count == 1)
+    #expect(history.items.first?.isUnfinished == true)
+    #expect(history.items.first?.language == "en")
+    #expect(history.items.first.flatMap { UnfinishedAudio.read($0.audio ?? "", in: audio)?.count } == 32_000)
   }
 
   /// A keyboard that cannot transcribe it (the model fails to load there) leaves it unfinished, with its recording.
@@ -168,21 +172,23 @@ import V2TSpeech
   @Test func deleteAndClearDeleteTheRecording() throws {
     let a = UUID(), b = UUID()
     let history = History(file: dir.appending(path: "h.json"), inbox: inbox, audio: audio)
+    var names: [String] = []
     for id in [a, b] {
-      let name = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 8_000), id: id, in: audio))
+      let name = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 8_000), id: id, language: "en", in: audio))
       try history.add(Dictation(id: id, text: "", date: Date(), language: "en", audio: name))
+      names.append(name)
     }
     #expect(history.bytes > 2 * 16_000)
 
     try history.delete(a)
-    #expect(recordings == ["\(b.uuidString).wav"])
+    #expect(recordings == [names[1]])
     try history.clear()
     #expect(recordings == [])
   }
 
   @Test func aRecordingReadsBackAsItWasWritten() throws {
     let samples: [Float] = [0, 0.5, -0.5, 1, -1, 2]
-    let name = try #require(UnfinishedAudio.write(samples, id: UUID(), in: audio))
+    let name = try #require(UnfinishedAudio.write(samples, id: UUID(), language: "en", in: audio))
 
     let back = try #require(UnfinishedAudio.read(name, in: audio))
 
@@ -211,7 +217,7 @@ import V2TSpeech
     let speech = StubSpeech()
     let dictation = try service(speech)
     let id = UUID(), at = Date(timeIntervalSince1970: 1_000)
-    let name = try #require(UnfinishedAudio.write(StoppedAudio().samples, id: id, in: audio))
+    let name = try #require(UnfinishedAudio.write(StoppedAudio().samples, id: id, language: "en", in: audio))
     let other = Dictation(text: "earlier", date: at.addingTimeInterval(-60), language: "en")
     try dictation.history.add(other)
     try dictation.history.add(Dictation(id: id, text: "", date: at, language: "en", audio: name))
@@ -233,7 +239,7 @@ import V2TSpeech
     let speech = StubSpeech()
     let dictation = try service(speech)
     let id = UUID()
-    let name = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 16_000), id: id, in: audio))
+    let name = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 16_000), id: id, language: "en", in: audio))
     try dictation.history.add(Dictation(id: id, text: "", date: Date(), language: "en", audio: name))
     defaults.set(Date().timeIntervalSince1970 - 10, forKey: DictationChannel.keyboardLoadingKey)
 
@@ -255,8 +261,8 @@ import V2TSpeech
     let speech = StubSpeech()
     let dictation = try service(speech)
     let older = UUID(), newer = UUID(), at = Date(timeIntervalSince1970: 1_000)
-    let a = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 16_000), id: older, in: audio))
-    let b = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 24_000), id: newer, in: audio))
+    let a = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 16_000), id: older, language: "en", in: audio))
+    let b = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 24_000), id: newer, language: "en", in: audio))
     try dictation.history.add(Dictation(id: older, text: "", date: at, language: "en", audio: a))
     try dictation.history.add(Dictation(id: newer, text: "", date: at.addingTimeInterval(60), language: "en", audio: b))
     await speech.failDecodes(of: 16_000)
@@ -279,8 +285,8 @@ import V2TSpeech
     let speech = StubSpeech()
     let dictation = try service(speech)
     let older = UUID(), newer = UUID(), at = Date(timeIntervalSince1970: 1_000)
-    let a = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 16_000), id: older, in: audio))
-    let b = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 24_000), id: newer, in: audio))
+    let a = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 16_000), id: older, language: "en", in: audio))
+    let b = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 24_000), id: newer, language: "en", in: audio))
     try dictation.history.add(Dictation(id: older, text: "", date: at, language: "en", audio: a))
     try dictation.history.add(Dictation(id: newer, text: "", date: at.addingTimeInterval(60), language: "en", audio: b))
     await speech.holdTheNextDecode()
