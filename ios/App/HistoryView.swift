@@ -37,7 +37,7 @@ struct UnfinishedCard: View {
       Text("You left before this dictation was transcribed. Its recording is kept until it is.")
         .font(.subheadline).foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
-      if let e = dictation.resumeError { Text(e).font(.footnote).foregroundStyle(.red) }
+      if let e = dictation.resumeErrors[item.id] { Text(e).font(.footnote).foregroundStyle(.red) }
       Divider()
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 16) { facts; Spacer(minLength: 0); transcribe }
@@ -66,7 +66,7 @@ struct UnfinishedCard: View {
       HStack(spacing: 6) { ProgressView(); Text("Transcribing") }.font(.footnote)
         .accessibilityIdentifier("v2t.history.transcribing")
     } else {
-      Button { dictation.transcribeUnfinished(now: true) } label: {
+      Button { dictation.transcribeUnfinished(first: item.id) } label: {
         Label("Transcribe", systemImage: "text.badge.checkmark").padding(.vertical, 4).contentShape(Rectangle())
       }
       .font(.footnote)

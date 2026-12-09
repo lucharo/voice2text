@@ -83,7 +83,7 @@ import UIKit
       items = merged.sorted { $0.date > $1.date }
       do { try save() } catch { items = before; return }
     }
-    KeyboardDictationInbox.remove(Set(waiting.map(\.id)), from: inbox)
+    KeyboardDictationInbox.acknowledge(waiting, in: inbox)
   }
 
   func delete(_ id: Dictation.ID) throws {

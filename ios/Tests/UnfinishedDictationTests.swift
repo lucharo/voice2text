@@ -122,6 +122,33 @@ import V2TSpeech
     #expect(History(file: dir.appending(path: "h.json")).items == [done])
   }
 
+  /// History takes the inbox, then acknowledges what it took. A finished entry the keyboard appends in between stays
+  /// for the next take; a taken finished entry also clears its unfinished line.
+  @Test func acknowledgingKeepsWhatTheKeyboardWroteAfterTheRead() throws {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let id = UUID(), at = Date(timeIntervalSince1970: 1_000)
+    let unfinished = Dictation(id: id, text: "", date: at, language: "en", audio: "\(id).wav")
+    let done = Dictation(id: id, text: "done", date: at, language: "en")
+    KeyboardDictationInbox.append(unfinished, to: inbox, announce: false)
+
+    let taken = KeyboardDictationInbox.read(from: inbox)
+    KeyboardDictationInbox.append(done, to: inbox, announce: false)  // the keyboard finishes mid-take
+    KeyboardDictationInbox.acknowledge(taken, in: inbox)
+    #expect(KeyboardDictationInbox.read(from: inbox) == [done])
+
+    KeyboardDictationInbox.append(unfinished, to: inbox, announce: false)  // a late unfinished copy
+    KeyboardDictationInbox.acknowledge([done], in: inbox)
+    #expect(KeyboardDictationInbox.read(from: inbox) == [])
+  }
+
+  /// The keyboard deletes a recording only once its text is written, so it must know when a write failed.
+  @Test func appendSaysWhetherItWrote() throws {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let d = Dictation(text: "x", date: Date(), language: "en")
+    #expect(KeyboardDictationInbox.append(d, to: inbox, announce: false))
+    #expect(!KeyboardDictationInbox.append(d, to: dir.appending(path: "missing/inbox.jsonl"), announce: false))
+  }
+
   /// Deleting an unfinished dictation, or clearing History, deletes its recording.
   @Test func deleteAndClearDeleteTheRecording() throws {
     let a = UUID(), b = UUID()
@@ -205,6 +232,31 @@ import V2TSpeech
     let done = await dictation.resumeUnfinished()
     #expect(done == .done)
     #expect(dictation.history.items.first?.isUnfinished == false)
+  }
+
+  /// Transcribe on a card starts with that dictation, and one that fails keeps its recording and error while the rest
+  /// are still transcribed.
+  @Test func transcribeStartsWithTheTappedCardAndGoesPastAFailure() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech)
+    let older = UUID(), newer = UUID(), at = Date(timeIntervalSince1970: 1_000)
+    let a = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 16_000), id: older, in: audio))
+    let b = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 24_000), id: newer, in: audio))
+    try dictation.history.add(Dictation(id: older, text: "", date: at, language: "en", audio: a))
+    try dictation.history.add(Dictation(id: newer, text: "", date: at.addingTimeInterval(60), language: "en", audio: b))
+    await speech.failDecodes(of: 16_000)
+
+    let result = await dictation.resumeUnfinished(first: older)
+
+    #expect(result == .done)
+    #expect(await speech.decodes.first == 16_000)
+    #expect(await speech.decodes.last == 24_000)
+    let items = History(file: dir.appending(path: "h.json")).items
+    #expect(items.map(\.id) == [newer, older])
+    #expect(items.map(\.isUnfinished) == [false, true])
+    #expect(dictation.resumeErrors[older] != nil)
+    #expect(dictation.resumeErrors[newer] == nil)
+    #expect(recordings == [a])
   }
 
   /// iOS takes the microphone mid-dictation (a call, Siri): what was recorded is transcribed and kept, not dropped.

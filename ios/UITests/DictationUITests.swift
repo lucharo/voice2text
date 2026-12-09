@@ -210,6 +210,11 @@ import XCTest
     app.terminate()
     app.launch()  // no mic session: the keyboard records by itself
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
+    // History may hold earlier keyboard dictations: this one must add an entry, not find an old card
+    let history = { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch }
+    reveal(history(), in: app)
+    let before = Int(history().label.filter(\.isNumber)) ?? -1
+    XCTAssertGreaterThanOrEqual(before, 0, history().label)
 
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)
@@ -237,13 +242,17 @@ import XCTest
     // the app and its keyboard ended, as iOS may do to a closed keyboard: whatever was kept must survive that
     app.terminate()
     app.launch()
-    let history = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch
-    reveal(history, in: app)
-    history.tap()
-    let card = app.buttons.matching(NSPredicate(format: "identifier == 'v2t.history.text' AND label CONTAINS[c] 'keyboard'")).firstMatch
-    let unfinished = app.descendants(matching: .any)["v2t.history.unfinished"]
-    if unfinished.waitForExistence(timeout: 3) { shot("32-history-unfinished") }
-    XCTAssertTrue(card.waitForExistence(timeout: 180), "the dictation never reached History: \(app.debugDescription)")
+    let added = app.buttons["History (\(before + 1))"]
+    reveal(added, in: app)
+    XCTAssertTrue(added.waitForExistence(timeout: 30), "the dictation never reached History: \(history().label)")
+    added.tap()
+    _ = app.descendants(matching: .any)["v2t.history.unfinished"].waitForExistence(timeout: 3)
+    shot("32-history-on-return")
+    // the newest card is this dictation, transcribed by the keyboard or by the app on return
+    let newest = app.buttons.matching(identifier: "v2t.history.text").firstMatch
+    let transcribed = NSPredicate(format: "exists == true AND label CONTAINS[c] 'keyboard'")
+    XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: transcribed, evaluatedWith: newest)], timeout: 180), .completed,
+                   "the dictation was never transcribed: \(app.debugDescription)")
     shot("33-history-kept-after-leaving")
   }
 }

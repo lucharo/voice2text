@@ -35,8 +35,8 @@ import V2TSpeech
   @Published var cameFromKeyboard = false
   /// The unfinished dictation being transcribed from its kept recording now (#273).
   @Published private(set) var resuming: Dictation.ID?
-  /// Why the last unfinished dictation could not be transcribed, shown in History.
-  @Published private(set) var resumeError: String?
+  /// Why an unfinished dictation could not be transcribed, shown on its card in History.
+  @Published private(set) var resumeErrors: [Dictation.ID: String] = [:]
   private var resumeTask: Task<Void, Never>?
 
   /// Re-read whenever the app comes forward, so turning Apple Intelligence on or off in Settings shows here.
@@ -543,8 +543,9 @@ import V2TSpeech
 
   /// Transcribes History's unfinished dictations (#273), the recordings the keyboard kept but did not transcribe
   /// (iOS ended it after the user left mid-dictation, or the model failed there), one at a time; once at a time.
-  /// `now`: the card's Transcribe, which does not wait for the keyboard's mark to lapse.
-  func transcribeUnfinished(now: Bool = false) {
+  /// `first`: the card's Transcribe, which starts with that dictation and does not wait for the keyboard's mark to lapse.
+  func transcribeUnfinished(first: Dictation.ID? = nil) {
+    let now = first != nil
     if resumeTask != nil {
       guard now, resuming == nil else { return }  // already transcribing: nothing to hurry
       resumeTask?.cancel()  // only waiting for the keyboard
@@ -553,7 +554,7 @@ import V2TSpeech
     let run = resumes
     resumeTask = Task {
       // the keyboard may still be finishing one, or iOS suspended it holding the model: look again until its mark lapses
-      while await resumeUnfinished(ignoringKeyboard: now) == .keyboardBusy, !Task.isCancelled { try? await Task.sleep(for: .seconds(5)) }
+      while await resumeUnfinished(first: first) == .keyboardBusy, !Task.isCancelled { try? await Task.sleep(for: .seconds(5)) }
       if resumes == run { resumeTask = nil }
     }
   }
@@ -563,21 +564,23 @@ import V2TSpeech
 
   /// Each unfinished dictation is transcribed offline as one recorded in the app would be after Done: in pieces, then
   /// cleanup when it is on, then the dictionary. Its finished entry keeps its place and date in History, and its
-  /// recording is deleted. One whose recording is gone (the keyboard found it silent) leaves History. Stops while a
-  /// running keyboard holds the model for a dictation (it may be finishing this one) or a dictation runs here.
+  /// recording is deleted. One whose recording is gone (the keyboard found it silent) leaves History; one that fails
+  /// keeps its recording and its error, and the rest are still tried. Stops while a running keyboard holds the model for
+  /// a dictation (it may be finishing this one; `first`, the user's tap, does not wait for it) or a dictation runs here.
   @discardableResult
-  func resumeUnfinished(ignoringKeyboard: Bool = false) async -> Resume {  // internal for tests
-    for d in history.items where d.isUnfinished {
+  func resumeUnfinished(first: Dictation.ID? = nil) async -> Resume {  // internal for tests
+    let waiting = history.items.filter(\.isUnfinished)
+    for d in waiting.filter({ $0.id == first }) + waiting.filter({ $0.id != first }) {
       guard let name = d.audio else { continue }
-      if !ignoringKeyboard, DictationChannel.keyboardIsLoading(defaults, now: now(), within: DictationChannel.keyboardAliveTimeout) { return .keyboardBusy }
+      if first == nil, DictationChannel.keyboardIsLoading(defaults, now: now(), within: DictationChannel.keyboardAliveTimeout) { return .keyboardBusy }
       guard state == .idle || state == .needsApp, !deletingModel else { return .stopped }
       guard let samples = UnfinishedAudio.read(name, in: history.audio) else { try? history.delete(d.id); continue }
-      guard modelOnDevice, recommendation.tier != .notSupported else { resumeError = "Download the speech model to transcribe it."; return .stopped }
+      guard modelOnDevice, recommendation.tier != .notSupported else { resumeErrors[d.id] = "Download the speech model to transcribe it."; return .stopped }
       resuming = d.id
       defer { resuming = nil }
       if engineState != .ready { await prepareModel(allowDownload: false) }
-      guard engineState == .ready else { resumeError = "Couldn't load the speech model."; return .stopped }
-      resumeError = nil
+      guard engineState == .ready else { resumeErrors[d.id] = "Couldn't load the speech model."; return .stopped }
+      resumeErrors[d.id] = nil
       let started = ContinuousClock.now
       do {
         let language = d.language
@@ -599,8 +602,7 @@ import V2TSpeech
         try history.finish(Dictation(id: d.id, text: text, heard: text == heard ? nil : heard, date: d.date, language: language, timings: timings))
         dictationLog.log("unfinished dictation transcribed \(timings.summary, privacy: .public)")
       } catch {
-        resumeError = "Couldn't transcribe: \(error.localizedDescription)"
-        return .stopped
+        resumeErrors[d.id] = "Couldn't transcribe: \(error.localizedDescription)"
       }
     }
     return .done

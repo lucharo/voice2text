@@ -402,10 +402,11 @@ import V2TSpeech
       // History first: the keyboard may have closed, and the text is kept even when no field can take it
       let timings = DictationTimings(audio: audio, speech: speechTime.seconds, cleanup: cleanup, total: total,
                                      piecesWhileRecording: pieces, cleanedWhileRecording: cleanedWhileRecording)
-      // the finished entry replaces the unfinished one (same id); only then is the recording deleted
-      KeyboardDictationInbox.append(Dictation(id: kept?.id ?? UUID(), text: text, heard: text == heard ? nil : heard, date: Date(),
-                                              language: language, timings: timings), to: inbox)
-      discard(kept, entry: false)
+      // the finished entry replaces the unfinished one (same id); only once it is written is the recording deleted
+      if KeyboardDictationInbox.append(Dictation(id: kept?.id ?? UUID(), text: text, heard: text == heard ? nil : heard, date: Date(),
+                                                 language: language, timings: timings), to: inbox) {
+        discard(kept, entry: false)
+      }
       onText?(text)
     } catch {
       guard id == generation, !Task.isCancelled else { return }
