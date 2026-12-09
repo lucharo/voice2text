@@ -1101,6 +1101,8 @@ class VoiceToText:
             "PortAudio#1174); restarting v2t to release it"
         )
         self.settle_clipboard()
+        if self.stopping:  # a Stop or Quit during that wait: the run loop shuts down instead
+            return
         self._clear_status()
         sys.stdout.flush()
         sys.stderr.flush()

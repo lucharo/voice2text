@@ -3540,6 +3540,20 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(board.text(), "copied earlier")
         self.assertIsNone(voice.pending_restore)
 
+    def test_a_stop_while_the_clipboard_settles_stops_rather_than_restarts(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+
+        def stop_meanwhile():
+            voice.stopping = True
+
+        with (
+            mock.patch.object(voice, "settle_clipboard", side_effect=stop_meanwhile),
+            mock.patch.object(app.os, "execv") as execv,
+        ):
+            voice._restart_for_microphone()
+
+        execv.assert_not_called()
+
     def test_a_copy_after_the_paste_is_kept(self):
         voice, board = self._clipboard("copied earlier")
 
