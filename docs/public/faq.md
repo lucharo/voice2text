@@ -56,7 +56,7 @@ Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the men
 
 No settings change. To locate the text cursor in Chromium browsers and Electron apps, `v2t` sets an accessibility flag in the running app (`AXEnhancedUserInterface` in browsers, `AXManualAccessibility` in Electron apps). It lives only in that app's memory: no preference file or System Settings entry is modified, and no panel opens. Without Accessibility permission, macOS refuses the request silently and the bubble stays at its fallback position; `v2t` only prompts for permission at start or when you open Accessibility settings from its menu.
 
-Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which could keep busy pages using extra CPU and could flip VS Code into Screen Reader Optimized mode on a second dictation. From the next release ([#267](https://github.com/lucharo/voice2text/issues/267), [#268](https://github.com/lucharo/voice2text/pull/268)), `v2t` checks whether a text cursor is already readable first — skipping native apps and apps where another assistive tool already enabled the tree — holds the Electron flag across back-to-back dictations without re-writing `true`, and switches it back off after 60 s idle or when `v2t` quits. Browsers' flag switches off as soon as each dictation ends.
+Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which could keep busy pages using extra CPU and could flip VS Code into Screen Reader Optimized mode on a second dictation. From 0.7.0 ([#267](https://github.com/lucharo/voice2text/issues/267), [#268](https://github.com/lucharo/voice2text/pull/268)), `v2t` checks whether a text cursor is already readable first — skipping native apps and apps where another assistive tool already enabled the tree — holds the Electron flag across back-to-back dictations without re-writing `true`, and switches it back off after 60 s idle or when `v2t` quits. Browsers' flag switches off as soon as each dictation ends.
 
 <!-- FAQ dates: Created 2026-12-08; Updated 2026-12-08; Verified 2026-12-08. -->
 
@@ -78,7 +78,7 @@ No. On an iPhone 16 Pro the keyboard's own work for a tap is about 5 ms, and the
 
 ## Does my dictionary sync between the Mac and the iPhone?
 
-Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (the next release after 0.6.2) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and at the bottom of the iPhone app's Dictionary screen. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
+Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (0.7.0 and later) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and at the bottom of the iPhone app's Dictionary screen. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
 
 ## How do TestFlight builds reach the App Store?
 
