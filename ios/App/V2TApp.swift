@@ -308,9 +308,9 @@ struct WarmRow: View {
     }
   }
   var subtitle: String {
-    // where the keyboard dictates by itself (#243: Nemotron, the model it was measured with), off is the usual way
+    // the keyboard records by itself only where a UI test turned it on (#243, #280)
     guard dictation.state != .needsApp else {
-      return dictation.recommendation.speech == .nemotron
+      return dictation.recommendation.speech == .nemotron && Settings.shared.keyboardRecordsItself
         ? "Off: the keyboard's mic records and transcribes in the keyboard, without opening v2t."
         : "Off: the keyboard's mic opens v2t once to turn it on."
     }

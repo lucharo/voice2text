@@ -221,10 +221,9 @@ iOS limits every third-party keyboard, v2t's included:
 - Apple's keyboard takes over in password and phone-number fields, and in apps that refuse other
   keyboards.
 - Key previews on the top row draw over the suggestion bar, not above the keyboard.
-- iOS gives a keyboard no microphone of its own and no way to open its app. v2t's keyboard records
-  through a hidden web page instead, on devices that can run Apple Intelligence; elsewhere the
-  first dictation of a session goes through the v2t app. This rests on WebKit behaviour Apple does
-  not promise, and a later iOS may change it.
+- iOS gives a keyboard no microphone of its own that keeps recording once the screen locks or you
+  leave its app, and no public way to open its app. So v2t records, and the first dictation of a
+  session opens the v2t app once.
 - A keyboard never sees taps outside itself, so it cannot hide when you tap away; the app you type
   in decides that. Use the chevron.
 - The globe and microphone below the keys on Face ID iPhones belong to iOS. v2t asks iOS to
