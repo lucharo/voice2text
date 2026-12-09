@@ -111,9 +111,9 @@ final class HistoryPanel: UIView {
     text.lineBreakMode = .byTruncatingTail
     chip.addSubview(text)
     chip.addAction(UIAction { [weak self] _ in self?.onInsert?(d.text) }, for: .touchUpInside)
-    chip.addAction(UIAction { _ in chip.backgroundColor = Palette.pressed }, for: .touchDown)
+    chip.addAction(UIAction { [weak chip] _ in chip?.backgroundColor = Palette.pressed }, for: .touchDown)
     for e: UIControl.Event in [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit] {
-      chip.addAction(UIAction { _ in chip.backgroundColor = Palette.key }, for: e)
+      chip.addAction(UIAction { [weak chip] _ in chip?.backgroundColor = Palette.key }, for: e)
     }
     let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
     hold.minimumPressDuration = 0.45

@@ -25,9 +25,12 @@ enum RecentDictations {
 
   /// The copy and the keyboard's own finished dictations not yet in it, newest first, at most `limit`.
   static func read(from url: URL? = file, inbox: URL? = KeyboardDictationInbox.file) -> [Dictation] {
+    // the inbox first: the app writes its copy before it empties the inbox, so a dictation moving between the two
+    // while the keyboard reads is in one of them
+    let inboxed = KeyboardDictationInbox.read(from: inbox)
     let copied = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder.v2t.decode([Dictation].self, from: $0) } ?? []
     let known = Set(copied.map(\.id))
-    let waiting = KeyboardDictationInbox.read(from: inbox).filter { !$0.isUnfinished && !known.contains($0.id) }
+    let waiting = inboxed.filter { !$0.isUnfinished && !known.contains($0.id) }
     return Array((copied + waiting).sorted { $0.date > $1.date }.prefix(limit))
   }
 }

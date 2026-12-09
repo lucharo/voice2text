@@ -48,6 +48,15 @@ import Testing
     #expect(RecentDictations.read(from: recent, inbox: inbox) == [copied(kept)])
   }
 
+  /// With no History at all, a copy left behind (a UI test's seeded dictations, say) is removed at launch.
+  @Test func noHistoryRemovesTheCopy() throws {
+    RecentDictations.write([dictation("left behind", 1_000)], to: recent)
+
+    _ = History(file: historyFile, recent: recent)
+
+    #expect(!FileManager.default.fileExists(atPath: recent.path()))
+  }
+
   /// Unfinished dictations (a recording not transcribed yet) and empty ones have nothing to type; only the newest
   /// `limit` are kept.
   @Test func keepsOnlyTheNewestFinishedDictations() {

@@ -42,7 +42,11 @@ import UIKit
   /// Reads the file, unless it was read already.
   func load() {
     guard !loaded else { return }
-    guard FileManager.default.fileExists(atPath: file.path) else { loaded = true; return }
+    guard FileManager.default.fileExists(atPath: file.path) else {
+      loaded = true
+      RecentDictations.write([], to: recent)  // no History, so no copy for the keyboard (one a test left, say)
+      return
+    }
     guard let data = try? Data(contentsOf: file) else { return }  // locked: tried again on unlock and before a save
     loaded = true
     do {

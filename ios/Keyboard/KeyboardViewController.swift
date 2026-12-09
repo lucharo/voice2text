@@ -981,11 +981,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let wasModal = panel.accessibilityViewIsModal
     // the emoji panel covers the keys and the bar; emoji search brings the keys back, in place of the bar
     let emoji = emojiPanel != nil && emojiSearch == nil
-    keyboardView.accessibilityElementsHidden = visible || emoji
-    bar.accessibilityElementsHidden = visible || emojiPanel != nil
+    // recent dictations take the bar's place, and the ready strip the keys' too, whatever state comes in next
+    let history = historyPanel != nil, strip = historyPanel?.ready ?? false
+    keyboardView.accessibilityElementsHidden = visible || emoji || strip
+    bar.accessibilityElementsHidden = visible || emojiPanel != nil || history
     // the panel is clear like the rest of the keyboard, so the keys and bar it replaces are hidden
-    keyboardView.isHidden = visible || emoji
-    bar.isHidden = visible || emojiPanel != nil
+    keyboardView.isHidden = visible || emoji || strip
+    bar.isHidden = visible || emojiPanel != nil || history
     emojiPanel?.isHidden = visible || emojiSearch != nil  // the clear recording panel would show the emoji grid through it
     emojiSearch?.isHidden = visible
     updateHeight()
