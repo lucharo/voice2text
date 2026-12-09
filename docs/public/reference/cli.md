@@ -6,6 +6,7 @@ Use `v2t --help` or `v2t <command> --help` for usage. `v2t` and `v2t run` both s
 |---|---|
 | [`v2t`](#v2t) | Run push-to-talk dictation |
 | [`transcribe`](#transcribe) | Transcribe audio or video files |
+| [`serve`](#serve) | Serve the transcription model to other apps on this Mac |
 | [`history`](#history) | Read or search past transcriptions |
 | [`dictionary`](#dictionary) | Manage terms and replacements |
 | [`setup`](#setup) | Choose models interactively |
@@ -52,6 +53,31 @@ v2t transcribe memo.opus
 | `--strict` | | Restructuring cleanup; implies `--clean` |
 
 Requires the `ffmpeg` command. In a terminal, it prints the result and copies it to the clipboard. Redirected output is plain text without a clipboard copy. Dictionary replacements apply with cleanup on or off.
+
+## serve
+
+```bash
+v2t serve
+curl -s http://127.0.0.1:8178/v1/audio/transcriptions -F file=@memo.m4a
+```
+
+Loads the transcription model once and keeps it in memory, then answers OpenAI's transcription API on `127.0.0.1`, so any app that can use OpenAI for speech-to-text can use v2t instead by setting its base URL to `http://127.0.0.1:8178/v1`. The audio never leaves the Mac.
+
+| Option | Value | Effect |
+|---|---|---|
+| `--port` | number | Port on `127.0.0.1`, 8178 by default; `0` picks a free one |
+| `--config` | path | Use this configuration file |
+| `--backend` | `parakeet-coreml`, `parakeet`, `whisper`, `qwen3-asr` | Transcription backend |
+| `--model` | model ID or Core ML folder | Override the transcription model |
+| `--allow-origin` | origin, repeatable | Let a web page at this origin call it, besides pages on `localhost` |
+
+| Route | Answer |
+|---|---|
+| `POST /v1/audio/transcriptions` | Multipart `file` (anything ffmpeg reads; a 16 kHz WAV skips ffmpeg), `response_format` `json` (`{"text": …}`, the default) or `text`, and `cleanup=true` to run the LLM cleanup. Other fields, such as `model` and `language`, are ignored. Dictionary replacements always apply. |
+| `GET /v1/models` | The loaded backend |
+| `GET /` or `/health` | 200 once the model is loaded, 503 while it loads |
+
+It listens on `127.0.0.1` only and refuses a request whose `Host` is not this server, and a web page whose origin is not a `localhost` one or one given with `--allow-origin`. Requests are transcribed one at a time in the order they arrive. It runs beside the dictation engine and loads its own copy of the model. Transcriptions are not added to history.
 
 ## history
 

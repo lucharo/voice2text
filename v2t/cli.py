@@ -2,6 +2,7 @@
 
 v2t                 run push-to-talk (default)
 v2t transcribe      transcribe existing audio files (no microphone)
+v2t serve           the model on 127.0.0.1 over OpenAI's transcription API
 v2t setup           guided first-run config (pick models, detect Ollama)
     v2t history         show or search past transcriptions
     v2t dictionary      names and jargon to spell right (add / import-wispr / apply)
@@ -945,6 +946,12 @@ def cmd_update(argv: list[str]) -> int:
     return 0
 
 
+def cmd_serve(argv: list[str]) -> int:
+    from .serve import cmd_serve as serve
+
+    return serve(argv)
+
+
 def _which(name: str) -> bool:
     from shutil import which
 
@@ -955,6 +962,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     table = {
         "transcribe": cmd_transcribe,
+        "serve": cmd_serve,
         "setup": cmd_setup,
         "history": cmd_history,
         "dictionary": cmd_dictionary,
