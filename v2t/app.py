@@ -32,7 +32,7 @@ import sounddevice as sd
 from loguru import logger
 from scipy.io import wavfile
 
-from . import backends, config, permissions
+from . import backends, config, permissions, priority
 from .config import Config
 
 
@@ -184,6 +184,7 @@ def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None):
         _v2t_tap = None
 
         def _create_event_tap(self):
+            priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
             self._v2t_tap = super()._create_event_tap()
             return self._v2t_tap
 
@@ -805,6 +806,7 @@ class VoiceToText:
         self.cancelled_audio = None  # one recoverable clip, held in memory only
         self.cancelled_job = None
         self.undo_requested = threading.Event()
+        self.warm_stt_requested = threading.Event()
         self.undo_timer = None  # running while a cancelled dictation is recoverable
         self.undo_key_down = False  # a Cmd+Z press taken for undo, until its key-up
         self.frames: list[np.ndarray] = []
@@ -829,6 +831,7 @@ class VoiceToText:
         self.shutdown_read_fd = None
         self.shutdown_write_fd = None
         self.instance_lock = None
+        self._engine_activity = None
         self.stopping = False
         self.finalizing_recording = False
         self.startup_complete = False
@@ -1424,11 +1427,14 @@ class VoiceToText:
                     subprocess.run(["nowplaying-cli", "pause"], check=False)
             self._set_state("recording")
             logger.info("Recording...")
-            # the cleanup model's memory comes back while the user speaks, not after (#168)
+            # the models' memory comes back while the user speaks, not after (#168)
+            getattr(self.stt, "prefetch", lambda: None)()
             getattr(self.cleaner, "prefetch", lambda: None)()
             if self.can_stream():
                 self.live = LiveTranscription(self.frames)
                 self.jobs.put(self.live)
+            else:
+                self.warm_stt_requested.set()
 
     def can_stream(self) -> bool:
         """Whether recordings are transcribed while they happen.
@@ -1528,40 +1534,42 @@ class VoiceToText:
         self.rate_info = {}
         self.kept_audio = None
         self.kept_audio_ts = None
-        try:
-            if self.cancel_requested:
-                return
-            self.current_audio = (frames, audio_s)
-            self._set_state("transcribing")
-            audio = self._measured_audio(frames)
-            self._keep_audio(audio)
-            levels = audio_levels(audio, self.cfg.sample_rate)
-            if levels["peak"] < 1e-4:  # dead silence == no mic access, not a quiet room
-                error_message = self._no_audio(audio_s, levels)
-                next_state = "error"
-                return
-            logger.info("Transcribing...")
-            self.refresh_dictionary()
-            t0 = time.perf_counter()
-            raw_text = self._transcribe_whole(audio)
-            stt_s = time.perf_counter() - t0
-            logger.info(f"Transcribed {len(raw_text)} characters ({stt_s:.2f}s)")
-            if not raw_text:
-                self._no_speech(audio_s, levels, stt_s)
-                return
+        priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
+        with priority.activity("Voice2Text active dictation", latency_critical=True):
+            try:
+                if self.cancel_requested:
+                    return
+                self.current_audio = (frames, audio_s)
+                self._set_state("transcribing")
+                audio = self._measured_audio(frames)
+                self._keep_audio(audio)
+                levels = audio_levels(audio, self.cfg.sample_rate)
+                if levels["peak"] < 1e-4:  # dead silence == no mic access, not a quiet room
+                    error_message = self._no_audio(audio_s, levels)
+                    next_state = "error"
+                    return
+                logger.info("Transcribing...")
+                self.refresh_dictionary()
+                t0 = time.perf_counter()
+                raw_text = self._transcribe_whole(audio)
+                stt_s = time.perf_counter() - t0
+                logger.info(f"Transcribed {len(raw_text)} characters ({stt_s:.2f}s)")
+                if not raw_text:
+                    self._no_speech(audio_s, levels, stt_s)
+                    return
 
-            self._deliver(raw_text, audio_s, stt_s, streamed=False, levels=levels)
-        except Exception as error:
-            next_state, error_message = "error", f"{type(error).__name__}: {error}"
-            logger.exception(f"Transcription failed: {error}")
-            if levels is not None:  # the audio was there: keep the failure on record
-                self._record(audio_s, levels, outcome=f"error: {error_message}")
-        finally:
-            self._restore_media()
-            if not self.stopping:
-                self._set_state(next_state, error_message)
-            self.processing = False
-            self.current_audio = None
+                self._deliver(raw_text, audio_s, stt_s, streamed=False, levels=levels)
+            except Exception as error:
+                next_state, error_message = "error", f"{type(error).__name__}: {error}"
+                logger.exception(f"Transcription failed: {error}")
+                if levels is not None:  # the audio was there: keep the failure on record
+                    self._record(audio_s, levels, outcome=f"error: {error_message}")
+            finally:
+                self._restore_media()
+                if not self.stopping:
+                    self._set_state(next_state, error_message)
+                self.processing = False
+                self.current_audio = None
 
     def _no_audio(self, audio_s: float, levels: dict) -> str:
         """The dead-input error: log it, open the Microphone pane once, record it."""
@@ -1767,6 +1775,10 @@ class VoiceToText:
         self.rate_info = {}
         self.kept_audio = None
         self.kept_audio_ts = None
+        priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
+        dictation_activity = priority.begin_activity(
+            "Voice2Text active dictation", latency_critical=True
+        )
         try:
             if live.cancelled:
                 return
@@ -1785,6 +1797,8 @@ class VoiceToText:
             logged = 0  # samples heard when the log last said so (Nemotron)
             # off for the recording once a segment fails: then it is all cleaned after Stop
             early = EarlyCleanup() if self.cleaner is not None else None
+            if not live.done.is_set():
+                self._warm_stt_if_idle()
             while True:
                 if self.stopping and not live.done.is_set():
                     live.cancel()  # shutdown mid-recording drops it, as before
@@ -1938,6 +1952,7 @@ class VoiceToText:
             if next_state == "error" and levels is not None:
                 self._record(live.duration, levels, outcome=f"error: {error_message}")
         finally:
+            priority.end_activity(dictation_activity)
             # Only a job that reached release here owns the idle/error transition:
             # a cancelled one was cleaned up by cancel_recording (a new recording
             # may already be running), a handed-back one is still recording.
@@ -2097,14 +2112,34 @@ class VoiceToText:
             **extra,
         )
 
+    def _warm_stt_if_idle(self) -> None:
+        """Run the speech model's idle warmup on the model-owning thread."""
+        try:
+            getattr(self.stt, "warm_if_idle", lambda: None)()
+        except Exception as error:
+            logger.warning(f"Speech model idle warmup failed: {error}")
+
+    def _warm_stt_while_recording(self) -> None:
+        """Warm a non-streaming speech model on the model-owning thread while recording."""
+        if not self.warm_stt_requested.is_set() or self.processing or not self.jobs.empty():
+            return
+        self.warm_stt_requested.clear()
+        if not (self.recording and self.shown) or self.stopping or self.stt is None:
+            return
+        priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
+        with priority.activity("Voice2Text active dictation", latency_critical=True):
+            self._warm_stt_if_idle()
+
     def process_next(self, timeout: float | None = None) -> bool:
         """Process one queued recording on the model-owning thread."""
         if self.undo_requested.is_set() and not self.processing:
             self.undo_requested.clear()
             self.undo_cancelled()
+        self._warm_stt_while_recording()
         try:
             job = self.jobs.get(timeout=timeout)
         except queue.Empty:
+            self._warm_stt_while_recording()
             return True
         if job is None:
             return False
@@ -2315,6 +2350,7 @@ class VoiceToText:
                     self.presses_pending -= kind == "down"
 
     def _hotkey_loop(self) -> None:
+        priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
         while True:
             self._handle_key_event(*self.key_events.get())
 
@@ -2738,6 +2774,8 @@ class VoiceToText:
             sys.exit(1)
         config.clear_last_error()
         config.ensure_dirs()
+        priority.set_important_io()
+        priority.set_thread_qos(priority.QOS_USER_INITIATED)
         started = time.perf_counter()
         self.hotkey = _resolve_hotkey(self.cfg.hotkey)
         # the hotkey library loads the Quartz bindings: 0.15 s warm, 4.5 s on a start that
@@ -2748,6 +2786,7 @@ class VoiceToText:
         signal.signal(signal.SIGINT, self._handle_signal)
         signal.signal(signal.SIGUSR1, self.request_undo)
         try:
+            self._engine_activity = priority.begin_activity("Voice2Text push-to-talk engine")
             self.warmup()
             self.startup_complete = True
             self._set_state("idle")
@@ -2771,6 +2810,7 @@ class VoiceToText:
                 # #244); the cleanup model loads while the helper prepares the speech model
                 self._load_deferred_cleanup()
                 self._load_deferred_stt()
+                priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
                 while listener.is_alive() and self._keep_running():
                     if not self.process_next(timeout=0.25):
                         break
@@ -2844,6 +2884,9 @@ class VoiceToText:
         mic_free = self._await_mic_closed(MIC_STUCK_S)
         self._restore_media()
         self._clear_status()
+        getattr(self.stt, "close", lambda: None)()
+        priority.end_activity(self._engine_activity)
+        self._engine_activity = None
         for fd in (self.shutdown_read_fd, self.shutdown_write_fd):
             if fd is not None:
                 os.close(fd)

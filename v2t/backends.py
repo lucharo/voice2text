@@ -23,6 +23,8 @@ from typing import Callable, Iterable, NamedTuple, TypeVar
 
 import numpy as np
 
+from . import priority
+
 T = TypeVar("T")
 
 PARAKEET_DEFAULT = "mlx-community/parakeet-tdt-0.6b-v3"
@@ -370,6 +372,8 @@ def load_nemo_layout(folder: Path):
 class ParakeetSTT:
     default_model = PARAKEET_DEFAULT
     streaming = True  # the app decodes it while held: whole-file under WHOLE_FILE_S, else pieces
+    _pages: tuple[list, list[tuple[int, int]]] = ([], [])
+    _prefetching: threading.Thread | None = None
 
     def __init__(self, model: str = ""):
         try:
@@ -380,6 +384,38 @@ class ParakeetSTT:
             ) from e
         repo = model or self.default_model
         self.model = _quantized(load_cache_first(repo, lambda: _load_parakeet(repo, from_pretrained)))
+        try:
+            self._remember_pages()
+        except Exception:  # prefetch is only a head start: never a load failure
+            self._pages = ([], [])
+
+    def _remember_pages(self) -> None:
+        from mlx.utils import tree_flatten
+
+        arrays = [a for _, a in tree_flatten(self.model.parameters())]
+        self._pages = (arrays, buffer_spans(arrays))
+
+    def prefetch(self) -> None:
+        """Bring MLX speech weights back into RAM while the user speaks."""
+        arrays, spans = self._pages
+        if not spans or (self._prefetching is not None and self._prefetching.is_alive()):
+            return
+
+        def run(arrays=arrays) -> None:
+            priority.set_thread_qos(priority.QOS_USER_INITIATED)
+            began = time.perf_counter()
+            size = touch_pages(spans)
+            seconds = time.perf_counter() - began
+            if seconds >= PREFETCH_LOG_S:
+                from loguru import logger
+
+                logger.info(
+                    f"Brought the speech model back into memory ({size / 2**30:.1f} GB "
+                    f"in {seconds:.1f}s, while recording)"
+                )
+
+        self._prefetching = threading.Thread(target=run, name="stt prefetch", daemon=True)
+        self._prefetching.start()
 
     @property
     def sample_rate(self) -> int:
@@ -446,6 +482,14 @@ class ParakeetCoreMLSTT:
     def decode(self, audio: np.ndarray) -> str:
         """Whole-file decoding of audio at `sample_rate`, any length."""
         return self.coreml.decode(np.asarray(audio, dtype=np.float32).reshape(-1))
+
+    def warm_if_idle(self) -> float | None:
+        """Wake Core ML and the Neural Engine while recording after an idle stretch."""
+        return self.coreml.warm_if_idle()
+
+    def close(self) -> None:
+        """Release pinned Core ML weight mappings when swapping models or shutting down."""
+        self.coreml.close()
 
 
 def read_audio(path: str, rate: int) -> np.ndarray:
@@ -2560,6 +2604,7 @@ class MLXCleanup(_ChunkedCleanup):
             return
 
         def run(arrays=arrays) -> None:  # the arrays stay alive while their memory is read
+            priority.set_thread_qos(priority.QOS_USER_INITIATED)
             began = time.perf_counter()
             size = touch_pages(spans)
             seconds = time.perf_counter() - began

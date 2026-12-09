@@ -29,6 +29,7 @@ from typing import Callable
 
 import numpy as np
 
+from . import priority
 from .backends import PieceDecoder
 
 # The compiled models on Hugging Face. v2t downloads only the files in FILES (about
@@ -81,6 +82,10 @@ DECODER_STATE = (2, 1, 640)  # the prediction network's LSTM h and c
 # PIECE_SEARCH_S = WINDOW. On 40 recordings of 65-286 s this gave 2.45% WER (#52).
 PIECE_S = 12.0
 PIECE_SEARCH_S = 3.0
+# After this long unused, a 1 s silent pass at recording start wakes aned and faults back
+# any compressed Espresso/Python heap pages while the user is still speaking (~69 ms warm).
+IDLE_WARM_S = 60.0
+WARM_LOG_S = 0.5
 
 Predict = Callable[[int, object], tuple[object, object]]
 Joint = Callable[[int, object], tuple[int, int]]
@@ -328,15 +333,20 @@ class CoreMLParakeet:
             ) from e
         # Every array handed to predict(), by address, kept until Core ML has let go (_predict).
         self._held: dict[int, np.ndarray] = {}
+        self._pinned: priority.PinnedFiles | None = None
+        self._last_used = start
         logger.info(f"import coremltools {time.perf_counter() - start:.1f}s")
         units = ct.ComputeUnit
         took: dict[str, float] = {}
         prepared: list[str] = []  # Neural Engine models slow enough to have been prepared
+        mapped_before = set(priority.mapped_coreml_files())
 
         def load(name: str, compute_units):
             began = time.perf_counter()
             loaded = ct.models.CompiledMLModel(str(folder / name), compute_units=compute_units)
-            seconds = took[name.removesuffix(".mlmodelc")] = time.perf_counter() - began
+            ended = time.perf_counter()
+            self._last_used = ended
+            seconds = took[name.removesuffix(".mlmodelc")] = ended - began
             if compute_units != units.CPU_ONLY and seconds > PREPARED_S:
                 prepared.append(name.removesuffix(".mlmodelc"))
             return loaded
@@ -354,6 +364,16 @@ class CoreMLParakeet:
         vocab = json.loads((folder / FILES[4]).read_text())
         self.vocab = {int(k): v for k, v in vocab.items()}
         self.lead = int(lead_silence_s * SAMPLE_RATE)
+        # Keep the compiled BNNS weight files Core ML mapped (~35.7 MB for Parakeet v3) wired in
+        # RAM so macOS cannot evict them under swap pressure (vmmap on an idle engine showed 16 KB
+        # resident out of 72.6 MB mapped files).
+        new_mapped = [path for path in priority.mapped_coreml_files() if path not in mapped_before]
+        self._pinned = priority.PinnedFiles.pin(new_mapped)
+        if self._pinned.bytes:
+            logger.info(
+                f"Pinned Core ML weights ({self._pinned.bytes / 2**20:.1f} MB in "
+                f"{len(self._pinned.paths)} files)"
+            )
 
     def pieces(self) -> PieceDecoder:
         """A PieceDecoder for one recording, every piece within one window, already
@@ -396,8 +416,30 @@ class CoreMLParakeet:
                 del self._held[address]
         release_orphaned()
 
+    def close(self) -> None:
+        """Release the pinned Core ML BNNS weight mappings."""
+        pinned = getattr(self, "_pinned", None)
+        if pinned is not None:
+            self._pinned = None
+            pinned.close()
+
     def __del__(self) -> None:
+        self.close()
         orphan_held(self)  # Core ML may release the last inputs after the model is gone
+
+    def warm_if_idle(self, idle_s: float = IDLE_WARM_S) -> float | None:
+        """Run a 1 s silent pass after a long idle to wake the Neural Engine and fault
+        compressed Core ML / Python heap pages back in while the user is still speaking."""
+        if time.perf_counter() - getattr(self, "_last_used", 0.0) < idle_s:
+            return None
+        began = time.perf_counter()
+        self.window(np.zeros(SAMPLE_RATE, np.float32))
+        seconds = time.perf_counter() - began
+        if seconds >= WARM_LOG_S:
+            from loguru import logger
+
+            logger.info(f"Warmed the speech model after idle ({seconds:.1f}s, while recording)")
+        return seconds
 
     def window(self, pcm: np.ndarray) -> str:
         """Text for at most one WINDOW of audio, zero-padded to it (numpy refuses more)."""
@@ -435,4 +477,5 @@ class CoreMLParakeet:
         tokens = tdt_greedy(
             int(enc["encoder_length"].reshape(-1)[0]), joint, predict, (zeros, zeros)
         )
+        self._last_used = time.perf_counter()
         return detokenize(tokens, self.vocab)

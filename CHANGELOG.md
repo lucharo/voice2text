@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Dictation stays fast when your Mac is busy or under swap pressure.** Because Voice2Text runs as a menu-bar accessory app with no open window, macOS could App-Nap it and demote both the menu app and its Python engine to background priority while evicting Core ML's mapped weight files under memory pressure. The menu app, the login service and the engine now hold a macOS user-initiated activity while running, without blocking Mac idle sleep, raise thread and disk I/O priority on the hotkey and transcription paths, pin Core ML's compiled BNNS weight files in RAM, about 36 MB for Parakeet v3, prefetch MLX speech weights while you speak, and run a 1-second silent pass while recording after 60 seconds idle so the Neural Engine wakes before you stop talking. Timed on an M1 Pro under 8-process CPU load over 8 alternating rounds on a 10.5 s clip, engine priority rose from PRI 20 to PRI 58 and Parakeet Core ML decode fell from 2.27 s to 0.33 s at the median, and from 3.50 s to 0.79 s at the worst round.
+
 ## 0.7.0
 
 - **`v2t serve` lets other apps on this Mac transcribe with v2t's model.** It loads the transcription model once, keeps it warm, and answers OpenAI's transcription API on `127.0.0.1:8178` (`POST /v1/audio/transcriptions`, `GET /v1/models`), so an app that can send audio to OpenAI can point its base URL at `http://127.0.0.1:8178/v1` and keep the audio on the Mac. It takes anything ffmpeg reads (browsers send WebM or MP4), answers `json` or `text`, applies your dictionary, and runs the cleanup pass when a request asks with `cleanup=true`. It checks the `Host` and `Origin` of every request, so a website cannot reach it through DNS rebinding, and a web page may call it only from `localhost` or an origin given with `--allow-origin` (#29).
