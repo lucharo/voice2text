@@ -59,6 +59,16 @@ import UIKit
     return DictationChannel.readLevels()
   }
 
+  /// When the app's recording began, for the recording panel's timer; nil for the keyboard's own recording, which
+  /// cannot outlive the panel that times it.
+  func listeningSince() -> Date? {
+    if let local, local.isActive { return nil }
+    let t = defaults.double(forKey: DictationChannel.listeningSinceKey)
+    guard t > 0, state == .listening else { return nil }
+    let since = Date(timeIntervalSince1970: t)
+    return since <= Date() ? since : nil
+  }
+
   /// The microphone the recording panel names: the keyboard's own while it records, else the app's.
   func microphone() -> Microphone? {
     if let local, local.isActive { return local.microphone }

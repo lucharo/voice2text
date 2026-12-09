@@ -62,7 +62,11 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 
 ### Dictation from the keyboard
 
-With no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
+Off by default since #280 (`Settings.keyboardRecordsItself`, set only by UI tests and the phone dictation run): iOS
+suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
+audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
+and app switches. With no session the mic key opens the app, as below, the way Wispr Flow's keyboard opens Flow.
+Turned on, and with no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
 recording strip, Done types the text in place, and the dictation joins History when v2t next opens. iOS refuses a
 keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
 it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
