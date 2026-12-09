@@ -33,6 +33,7 @@ then builds the manifests. A set already written is skipped. `denoise_transit.py
 from __future__ import annotations
 
 import random
+import shutil
 import sys
 import tarfile
 import urllib.request
@@ -70,12 +71,26 @@ def download(url: str, dest: Path) -> Path:
 
 
 def fetch_librispeech() -> None:
+    """test-clean into grid.LIBRISPEECH, moved there only once fully extracted, so an
+    interrupted extraction never leaves a split a rerun would trust."""
     if (grid.LIBRISPEECH / "test-clean").is_dir():
         return
-    archive = download(LIBRISPEECH_URL, grid.private_dir(grid.EVAL / "labelled") / "test-clean.tar.gz")
+    archive = download(LIBRISPEECH_URL, grid.private_dir(LABELLED) / "test-clean.tar.gz")
+    staging = LABELLED / "test-clean.partial"
+    shutil.rmtree(staging, ignore_errors=True)
     with tarfile.open(archive) as tar:  # LibriSpeech/test-clean/...
-        tar.extractall(LABELLED, filter="data")
+        tar.extractall(staging, filter="data")
+    grid.LIBRISPEECH.mkdir(parents=True, exist_ok=True)
+    (staging / "LibriSpeech/test-clean").rename(grid.LIBRISPEECH / "test-clean")
+    shutil.rmtree(staging)
     archive.unlink()
+
+
+def publish(path: Path, write) -> None:
+    """`write(tmp)`, then rename it to `path`: a file that exists is complete."""
+    tmp = path.with_name(path.name + ".part")
+    write(tmp)
+    tmp.rename(path)
 
 
 def fetch_noise(kind: str) -> np.ndarray:
@@ -84,7 +99,7 @@ def fetch_noise(kind: str) -> np.ndarray:
     if not wav.exists():
         archive = download(DEMAND_URL.format(env=env), DEMAND / f"{env}_16k.zip")
         with zipfile.ZipFile(archive) as z:
-            wav.write_bytes(z.read(f"{env}/ch01.wav"))
+            publish(wav, lambda tmp: tmp.write_bytes(z.read(f"{env}/ch01.wav")))
         archive.unlink()
     audio, rate = sf.read(str(wav), dtype="float32")
     assert rate == grid.SAMPLE_RATE, (wav, rate)
@@ -130,7 +145,9 @@ def main() -> None:
             texts.append(f"{clip['id']}\t{clip['text']}\n")
             kinds_tsv.append(f"{clip['id']}\t{'none' if snr is None else kind_of[clip['id']]}\t{offset:.2f}\n")
         (root / "transcripts.tsv").write_text("".join(texts))
-        (root / "noise.tsv").write_text("".join(kinds_tsv))
+        # last, and whole or not at all: it marks the set complete for this script and grid.py
+        body = "".join(kinds_tsv)
+        publish(root / "noise.tsv", lambda tmp, body=body: tmp.write_text(body))
         print(f"{root.name}: {len(plan)} clips -> {root}")
 
 

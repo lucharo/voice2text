@@ -274,7 +274,7 @@ def prepare() -> None:
         if (root / "transcripts-full.tsv").exists():
             sets[f"{name}-full"] = noisy_set(name, full=True)
     for root in sorted((EVAL / "labelled").glob(TRANSIT)):
-        if (root / "transcripts.tsv").exists():
+        if (root / "noise.tsv").exists():  # written last, so the set is complete
             sets[root.name] = noisy_set(root.name)
     for name, clips in sets.items():
         path = SETS / f"{name}.jsonl"
@@ -1149,8 +1149,10 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
     for k, clip in enumerate(clips):
         order = systems[k % len(systems):] + systems[: k % len(systems)]
         for system in order:
+            work = lambda e=engines[system], c=clip: e.run(c)
+            # MLX's peak means nothing for an engine without MLX (Core ML, transformers)
             row = {"id": clip["id"], "duration_s": clip["duration_s"],
-                   **measured(lambda e=engines[system], c=clip: e.run(c))}
+                   **(measured(work) if getattr(engines[system], "uses_mlx", True) else work())}
             release_cache()
             waits[system].append(wait_s(system, row))
             outs[system].write(json.dumps(row) + "\n")

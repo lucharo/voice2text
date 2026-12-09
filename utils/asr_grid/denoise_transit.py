@@ -41,7 +41,9 @@ RATE = 16000
 def main() -> None:
     model, state, _ = init_df()  # DeepFilterNet3, downloaded on first use
     df_rate = state.sr()
-    sources = sorted(p for p in LABELLED.glob("transit-*") if not p.name.endswith(SUFFIX))
+    sources = sorted(
+        p for p in LABELLED.glob("transit-*") if not p.name.endswith(SUFFIX) and (p / "noise.tsv").exists()
+    )
     for src in sources:
         out = LABELLED / f"{src.name}{SUFFIX}"
         audio_out = out / "audio"
@@ -56,10 +58,13 @@ def main() -> None:
             x = AF.resample(torch.from_numpy(audio)[None], RATE, df_rate)
             y = enhance(model, state, x)
             y = AF.resample(y, df_rate, RATE)[0, : len(audio)].clamp(-1, 1).numpy()
-            sf.write(str(dest), y, RATE, subtype="PCM_16")
+            tmp = dest.with_name(dest.name + ".part")  # renamed once whole: a .wav that exists is complete
+            sf.write(str(tmp), y, RATE, subtype="PCM_16", format="WAV")
+            tmp.rename(dest)
             n += 1
-        for f in ("transcripts.tsv", "noise.tsv"):
-            shutil.copy(src / f, out / f)
+        for f in ("transcripts.tsv", "noise.tsv"):  # noise.tsv last: it marks the set complete
+            shutil.copy(src / f, out / f"{f}.part")
+            (out / f"{f}.part").rename(out / f)
         print(f"{out.name}: {n} clips denoised in {time.perf_counter() - t0:.0f}s")
 
 
