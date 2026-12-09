@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     // UI tests start as after install ("1": About v2t opens by itself) or with it already seen ("0")
     if let first = env["V2T_FIRST_LAUNCH"] { Settings.shared.aboutShown = first != "1" }
+    if env["V2T_PREVIEW_KEYBOARD_ON"] == "1" { Settings.shared.keyboardFullAccessSeen = Date() }
     if let sentence = env["V2T_SPEAK_LOOP"] { SpokenClip.shared = SpokenClip(sentence: sentence) }
     // tools/fetch_kb_log.sh: devicectl may not read the App Group on a phone ("outside the directories the container
     // access policy allows"), only the app's own container, so the app copies the log there first, marked with the
@@ -119,6 +120,35 @@ struct HomeView: View {
   @State private var build = DebuggingVisibility.buildAtLaunch
 
   var body: some View {
+    Group {
+      if let variant = SettingsVariant.current {
+        VariantHome(variant: variant, keyboardSeen: keyboardSeen, tryText: $tryText)
+      } else {
+        legacyHome
+      }
+    }
+    .onChange(of: scenePhase) { _, phase in
+      guard phase == .active else { return }
+      keyboardSeen = Settings.shared.keyboardFullAccessSeen
+      dictation.refreshRecommendation()
+      dictation.refreshModelStorage()
+      history.takeKeyboardDictations()
+      dictation.transcribeUnfinished()  // a dictation the keyboard kept but could not finish (#273)
+    }
+    .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
+    .task {
+      build = await DebuggingVisibility.settle(launch: build, install: DebuggingVisibility.install(of: Bundle.main.bundleURL),
+                                               settings: .shared)
+    }
+    .fullScreenCover(isPresented: $dictation.cameFromKeyboard) { KeyboardHandoffView() }
+    // the keyboard's mic opened v2t before it was ever opened: recording comes first, About waits for a later launch
+    .sheet(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard }, set: { showAbout = $0 }),
+           onDismiss: { if !dictation.cameFromKeyboard { Settings.shared.aboutShown = true } }) {
+      AboutView { showAbout = false }
+    }
+  }
+
+  private var legacyHome: some View {
     NavigationStack {
       List {
         Section("Set up") {
@@ -180,29 +210,13 @@ struct HomeView: View {
       .frame(maxWidth: .infinity)
       .background(Color(.systemGroupedBackground))
     }
-    .onChange(of: scenePhase) { _, phase in
-      guard phase == .active else { return }
-      keyboardSeen = Settings.shared.keyboardFullAccessSeen
-      dictation.refreshRecommendation()
-      dictation.refreshModelStorage()
-      history.takeKeyboardDictations()
-      dictation.transcribeUnfinished()  // a dictation the keyboard kept but could not finish (#273)
-    }
-    .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
-    .task {
-      build = await DebuggingVisibility.settle(launch: build, install: DebuggingVisibility.install(of: Bundle.main.bundleURL),
-                                               settings: .shared)
-    }
-    .fullScreenCover(isPresented: $dictation.cameFromKeyboard) { KeyboardHandoffView() }
-    // the keyboard's mic opened v2t before it was ever opened: recording comes first, About waits for a later launch
-    .sheet(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard }, set: { showAbout = $0 }),
-           onDismiss: { if !dictation.cameFromKeyboard { Settings.shared.aboutShown = true } }) {
-      AboutView { showAbout = false }
-    }
   }
 }
 
 extension HomeView {
+  /// "0.7.0", for a row's value.
+  static var shortVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
+
   /// The line under About v2t: the version, the build number and which kind of build this is, so a report can say
   /// which build it is about and a phone where Debugging is missing shows what the app made of itself.
   nonisolated static func versionLine(build: DebuggingVisibility.Build, info: [String: Any]? = Bundle.main.infoDictionary) -> String {
