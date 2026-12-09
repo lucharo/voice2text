@@ -5,6 +5,9 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- A calmer home screen: dictation and keyboard settings on top; permissions, the model and everything rarely changed (the mic's timeout, which microphone, emoji skin tone, storage) under Permissions and Advanced lower down.
+- The first launch walks you through adding the keyboard and downloading speech, one step a screen, once.
+- When a better speech model comes out, one line on the home screen offers it: tap Switch and keep dictating on the old one until the new one is ready.
 - Leaving an app mid-dictation no longer loses it: the dictation stops as if you tapped Done and goes to History. If iOS closes the keyboard before it is transcribed, History keeps the recording as "Not transcribed yet" and v2t transcribes it when you open it.
 - With the mic session off, the keyboard's mic now records and transcribes inside the keyboard, typing the text in place without opening v2t. It falls back to opening v2t when it can't record.
 - A word added on the Mac or another iPhone or iPad reaches the keyboard within minutes, without opening v2t (unless v2t was force-quit).
@@ -13,7 +16,6 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 - The iPhone keyboard shrinks to a strip during dictation, leaving more of your app visible.
 - On iPad, the recording waveform moves across the keyboard's whole width instead of stopping short.
 - The speech model is no longer copied into iPhone backups; after restoring one, download it again in the app.
-- Keyboard settings and Debugging are sections of the app's home page.
 - Debugging shows in TestFlight builds only. (Build 130 hid it there too; fixed.)
 - The home page ends with the version, the build number and the kind of build.
 - History cards are one height; tap one to read all of it.

@@ -11,7 +11,7 @@ import XCTest
     app.launchEnvironment["V2T_FIXTURE_AUDIO"] = DictationUITests.fixture
     app.launch()
     // Full Access is set once per Simulator; the setup list says so once the keyboard has opened with it
-    if !app.staticTexts["Done: the v2t keyboard is on."].waitForExistence(timeout: 5) {
+    if !keyboardIsOn(app, timeout: 5) {
       app.terminate()
       allowFullAccess()
       app.launch()
@@ -29,11 +29,13 @@ import XCTest
     XCTAssertTrue(isOn(), "mic-ready switch never turned on")
     // the app names the input beside the switch
     XCTAssertTrue(app.staticTexts["Recording from Test clip"].waitForExistence(timeout: 5), app.debugDescription)
-    // the microphone choice sits under the switch, on this iPhone's microphone unless changed
+    // the microphone choice is under Advanced, on this iPhone's microphone unless changed
+    openAdvanced(app)
     let choice = app.descendants(matching: .any)["v2t.microphoneChoice"].firstMatch
     reveal(choice, in: app)
     XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
     shot("20-app-microphone")
+    backHome(app)
 
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)  // clear of the navigation bar: under it the field reads hittable but the tap misses

@@ -1,9 +1,31 @@
 import XCTest
 
 extension XCTestCase {
-  /// The speech model's ready line in the app's setup list.
+  /// The speech row's ready line on the home screen.
   @MainActor func modelReady(_ app: XCUIApplication) -> XCUIElement {
-    app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ready. Transcription runs on this'")).firstMatch
+    app.staticTexts["Speech is ready"].firstMatch
+  }
+
+  /// Whether the home screen reads the keyboard as on (it has opened with Full Access): the Permissions row says
+  /// "All on", and the keyboard step is gone.
+  @MainActor func keyboardIsOn(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+    let row = app.buttons["v2t.permissions.open"]
+    let on = NSPredicate(format: "value == 'All on'")
+    return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: on, object: row)], timeout: timeout) == .completed
+  }
+
+  /// Opens Advanced from the home screen: the microphone's timeout and choice, the skin tone, the model, Storage and,
+  /// in a test build, Debugging.
+  @MainActor func backHome(_ app: XCUIApplication) {
+    for _ in 0..<3 where !app.navigationBars["v2t"].exists { app.navigationBars.buttons.firstMatch.tap(); sleep(1) }
+    XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: 5), app.debugDescription)
+  }
+
+  @MainActor func openAdvanced(_ app: XCUIApplication) {
+    let row = app.buttons["v2t.advanced.open"]
+    for _ in 0..<10 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+    row.tap()
+    XCTAssertTrue(app.navigationBars["Advanced"].waitForExistence(timeout: 5), app.debugDescription)
   }
 
   /// Taps Download when the model is not on the Simulator yet (the app never downloads it by itself, #124), then

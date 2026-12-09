@@ -28,6 +28,7 @@ import XCTest
       let until = Date().addingTimeInterval(3)
       while !isOn(), Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
     }
+    openAdvanced(app)
     let link = app.buttons["settings.typingExercise"]
     reveal(link, in: app)
     XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)

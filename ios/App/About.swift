@@ -1,21 +1,17 @@
 import SwiftUI
 
 extension Settings {
-  /// Whether the About v2t page has been shown: it opens by itself on the first launch after install, then only from
-  /// its row on the home screen. App-only, so it lives here rather than in Shared.
+  /// Whether onboarding has been shown: it opens by itself on the first launch after install (#283); About v2t then
+  /// opens from its row on the home screen. The key keeps its first name, so an update never shows it again. App-only, so it lives here rather than in Shared.
   var aboutShown: Bool {
     get { defaults.bool(forKey: "aboutShown") }
     set { defaults.set(newValue, forKey: "aboutShown") }
   }
 }
 
-/// What v2t is, in five short points. Opens over the home screen on the first launch (with Continue), and from the
-/// About v2t row afterwards.
+/// What v2t is, in five short points, from the About row on the home screen.
 struct AboutView: View {
   @EnvironmentObject var dictation: DictationService
-  /// The first-launch sheet's button; nil when the page was pushed from its row, which has Back instead.
-  var onContinue: (() -> Void)?
-
   var body: some View {
     let device = dictation.recommendation.deviceName
     ScrollView {
@@ -39,16 +35,6 @@ struct AboutView: View {
       // a readable column on an iPad, as the home screen keeps its rows
       .frame(maxWidth: 560, alignment: .leading)
       .frame(maxWidth: .infinity)
-    }
-    .safeAreaInset(edge: .bottom) {
-      if let onContinue {
-        Button(action: onContinue) { Text("Continue").frame(maxWidth: 400) }
-          .buttonStyle(.borderedProminent).controlSize(.large)
-          .padding(.horizontal, 24).padding(.vertical, 12)
-          .frame(maxWidth: .infinity)
-          .background(.bar)
-          .accessibilityIdentifier("v2t.about.continue")
-      }
     }
     .background(Color(.systemBackground))
     .navigationTitle("About v2t")

@@ -15,7 +15,7 @@ import XCTest
   func testDictionaryEditorKeepsEntriesAcrossARelaunch() {
     continueAfterFailure = false
     app.launch()
-    open("Dictionary")
+    open("v2t.dictionary.open")
     let term = "Fluide\(Int.random(in: 1000...9999))"  // unique per run, so a rerun never meets its own entry
     typeWithAppleKeyboard(term, into: app.textFields["v2t.dict.term"], app: app)
     app.buttons["v2t.dict.addTerm"].tap()
@@ -29,7 +29,7 @@ import XCTest
 
     app.terminate()
     app.launch()
-    open("Dictionary")
+    open("v2t.dictionary.open")
     XCTAssertTrue(app.staticTexts[term].waitForExistence(timeout: 5), "term lost on relaunch")
 
     // swipe to delete, and the deletion sticks too
@@ -38,60 +38,61 @@ import XCTest
     XCTAssertTrue(app.staticTexts[term].waitForNonExistence(timeout: 5))
     app.terminate()
     app.launch()
-    open("Dictionary")
+    open("v2t.dictionary.open")
     XCTAssertFalse(app.staticTexts[term].waitForExistence(timeout: 2), "deleted term came back")
   }
 
-  /// The keyboard's settings and, in a test build, Debugging are sections of the first page, with nothing to open.
-  func testKeyboardAndDebuggingAreSectionsOfTheHomePage() {
+  /// The home screen keeps what most people change; the rarely changed settings and, in a test build, Debugging
+  /// are under Advanced (#283).
+  func testRarelyChangedSettingsAreUnderAdvanced() {
     continueAfterFailure = false
     app.launch()
-    XCTAssertFalse(app.buttons["Languages and typing"].exists)
-    let skinTone = app.buttons["settings.skinTone"].firstMatch
-    reveal(skinTone, in: app)
-    XCTAssertTrue(skinTone.exists, app.debugDescription)
     XCTAssertTrue(app.buttons["Layout"].firstMatch.exists || app.staticTexts["Layout"].exists, app.debugDescription)
-    shot("25-home-keyboard")
+    XCTAssertFalse(app.buttons["settings.skinTone"].firstMatch.exists, "the skin tone is on the home screen")
+    shot("25-home")
+    openAdvanced(app)
+    let skinTone = app.buttons["settings.skinTone"].firstMatch
+    XCTAssertTrue(skinTone.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.descendants(matching: .any)["v2t.microphoneChoice"].firstMatch.exists, app.debugDescription)
     let log = app.switches["settings.debugLog"].firstMatch
     reveal(log, in: app)
-    XCTAssertTrue(log.exists, "no Debugging section on the home page of a test build")
-    XCTAssertTrue(app.staticTexts["Debugging"].exists || app.staticTexts["DEBUGGING"].exists, app.debugDescription)
+    XCTAssertTrue(log.exists, "no Debugging section under Advanced in a test build")
     XCTAssertTrue(app.buttons["settings.debugLogExport"].exists)
     let exercise = app.buttons["settings.typingExercise"]
     reveal(exercise, in: app)
     XCTAssertTrue(exercise.exists)
-    XCTAssertTrue(app.navigationBars["v2t"].exists, "Debugging opened a screen of its own")
-    shot("26-home-debugging")
+    shot("26-advanced")
   }
 
-  func testCleanupSwitchDrivesTheRecommendationCard() {
+  /// The home screen's cleanup switch, and the model card under Advanced that says what cleanup this device gets.
+  func testCleanupSwitchDrivesTheModelCard() {
     continueAfterFailure = false
     app.launch()
     shot("21-home-top")
     let cleanup = app.switches["v2t.cleanup"].firstMatch
     reveal(cleanup, in: app)
     guard cleanup.isEnabled else {
-      let none = app.staticTexts["Cleanup: none, your dictionary's replacements only"]
-      reveal(none, in: app)
-      XCTAssertTrue(none.exists)
+      let why = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Unavailable:'")).firstMatch
+      XCTAssertTrue(why.exists, app.debugDescription)
       shot("22-cleanup-unavailable")
       return
     }
     if (cleanup.value as? String) != "1" { cleanup.switches.firstMatch.tap() }
     let card = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Cleanup: Apple Intelligence, on this'")).firstMatch
+    openAdvanced(app)
     reveal(card, in: app)
-    XCTAssertTrue(card.exists)
+    XCTAssertTrue(card.exists, app.debugDescription)
     shot("22-cleanup-on")
+    backHome(app)
 
-    // the Keyboard section sits between the switch and the card: back up to the switch, down to the card
     flip(cleanup)
-    let off = app.staticTexts["Cleanup: off (turned off above)"]
+    openAdvanced(app)
+    let off = app.staticTexts["Cleanup: off"]
     reveal(off, in: app)
     XCTAssertTrue(off.waitForExistence(timeout: 3))
     shot("23-cleanup-off")
+    backHome(app)
     flip(cleanup)
-    reveal(card, in: app)
-    XCTAssertTrue(card.waitForExistence(timeout: 3))
   }
 
   /// Scrolls back up to `toggle`, clear of the navigation bar, and flips it.

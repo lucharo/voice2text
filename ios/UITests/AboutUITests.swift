@@ -1,27 +1,36 @@
 import XCTest
 
-/// About v2t: it opens by itself on the first launch after install, Continue leads to the setup list, and it never
-/// opens by itself again; its row on the home screen opens it any time.
+/// First launch and About v2t: onboarding opens by itself once after install; About's row on the home screen opens
+/// the About page any time.
 @MainActor final class AboutUITests: XCTestCase {
   let app = XCUIApplication()
   var headline: XCUIElement { app.staticTexts["v2t.about.headline"] }
 
-  func testOpensOnTheFirstLaunchOnly() {
+  /// Onboarding (#283) opens by itself on the first launch: what v2t is, then the keyboard step; Skip leads to the
+  /// home screen, and it never opens by itself again.
+  func testOnboardingOpensOnTheFirstLaunchOnly() {
     continueAfterFailure = false
     app.launchEnvironment["V2T_FIRST_LAUNCH"] = "1"  // as just installed
     app.launch()
-    XCTAssertTrue(headline.waitForExistence(timeout: 10), app.debugDescription)
-    shot("05-about-first-launch")
+    let title = app.staticTexts["v2t.onboarding.title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+    shot("05-onboarding-welcome")
+    app.buttons["v2t.onboarding.next"].tap()
+    XCTAssertTrue(app.staticTexts["Add the keyboard"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["Open Settings"].exists, app.debugDescription)
+    shot("06-onboarding-keyboard")
 
-    app.buttons["v2t.about.continue"].tap()
+    app.buttons["v2t.onboarding.skip"].tap()
 
-    XCTAssertTrue(headline.waitForNonExistence(timeout: 5))
-    XCTAssertTrue(app.textFields["v2t.try"].waitForExistence(timeout: 5), "Continue did not lead to the setup list")
+    XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.textFields["v2t.try"].waitForExistence(timeout: 5), "Skip did not lead to the home screen")
+    // the keyboard step left undone stays on the home screen, as a row that opens onboarding again
+    XCTAssertTrue(app.buttons["v2t.setUp"].exists, app.debugDescription)
     app.terminate()
     app.launchEnvironment.removeValue(forKey: "V2T_FIRST_LAUNCH")  // the second launch keeps what the first stored
     app.launch()
     XCTAssertTrue(app.textFields["v2t.try"].waitForExistence(timeout: 10))
-    XCTAssertFalse(headline.waitForExistence(timeout: 3), "About v2t opened again on the second launch")
+    XCTAssertFalse(title.waitForExistence(timeout: 3), "onboarding opened again on the second launch")
   }
 
   func testReopensFromItsRow() {
@@ -34,8 +43,7 @@ import XCTest
     row.tap()
 
     XCTAssertTrue(headline.waitForExistence(timeout: 5), app.debugDescription)
-    XCTAssertFalse(app.buttons["v2t.about.continue"].exists, "the row's page has Back, not Continue")
-    shot("06-about-from-row")
+    shot("07-about-from-row")
   }
 
   /// The line under the About v2t row: which version, which build, and what kind of build the app takes itself for.
@@ -51,7 +59,10 @@ import XCTest
     XCTAssertTrue(label.hasPrefix("v2t "), label)
     // UI tests run a debug build in the Simulator; either name is this build told apart from the App Store's
     XCTAssertTrue(label.hasSuffix(", debug build") || label.hasSuffix(", Simulator"), label)
-    XCTAssertTrue(app.switches["settings.debugLog"].exists, "such a build shows Debugging: \(app.debugDescription)")
-    shot("07-home-version-line")
+    shot("08-home-version-line")
+    openAdvanced(app)
+    let log = app.switches["settings.debugLog"]
+    reveal(log, in: app)
+    XCTAssertTrue(log.exists, "such a build shows Debugging: \(app.debugDescription)")
   }
 }

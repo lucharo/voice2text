@@ -10,7 +10,7 @@ import XCTest
     app.launchEnvironment["V2T_LAYOUT"] = "en"
     app.launchEnvironment["V2T_FIXTURE_AUDIO"] = DictationUITests.fixture
     app.launch()
-    if !app.staticTexts["Done: the v2t keyboard is on."].waitForExistence(timeout: 5) {
+    if !keyboardIsOn(app, timeout: 5) {
       app.terminate()
       allowFullAccess()
       app.launch()
@@ -29,6 +29,7 @@ import XCTest
     XCTAssertTrue(isOn(), "mic-ready switch never turned on")
 
     // Storage: the model's size, and that History keeps text only
+    openAdvanced(app)
     let delete = app.buttons["v2t.storage.deleteModel"]
     reveal(delete, in: app)
     XCTAssertTrue(delete.waitForExistence(timeout: 5) && delete.isEnabled, app.debugDescription)
@@ -50,6 +51,7 @@ import XCTest
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == 'Speech model, Not downloaded'")).firstMatch.waitForExistence(timeout: 30), app.debugDescription)
     XCTAssertFalse(delete.isEnabled)
     shot("31-storage-model-deleted")
+    backHome(app)
 
     // the keyboard's mic, with the session still on, opens the download screen rather than recording
     let field = app.textFields["v2t.try"]

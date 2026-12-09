@@ -25,6 +25,7 @@ import XCTest
     }
     XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is still on")
     // the typing exercise turns the keyboard's debug log on for the run
+    openAdvanced(app)
     let link = app.buttons["settings.typingExercise"]
     reveal(link, in: app)
     XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)

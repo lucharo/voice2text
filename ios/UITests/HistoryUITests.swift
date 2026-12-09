@@ -32,10 +32,10 @@ import XCTest
     continueAfterFailure = false
     app.launchEnvironment["V2T_HISTORY"] = Self.seed
     app.launch()
-    let link = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch
+    let link = app.buttons["v2t.history.open"]
     // a long first page at the largest text sizes: more swipes than `reveal` gives
     for _ in 0..<20 where !(link.exists && link.isHittable) { app.swipeUp(velocity: .slow) }
-    XCTAssertEqual(link.label, "History (4)")
+    XCTAssertEqual(link.value as? String, "4")
     link.tap()
     XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5))
     XCTAssertTrue(card(0).waitForExistence(timeout: 5))
