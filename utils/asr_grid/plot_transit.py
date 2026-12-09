@@ -30,10 +30,10 @@ DENOISED = "-dfn"
 # system -> (label, marker); drawn in this order, smallest model first
 SYSTEMS = {
     "cohere-transcribe-2-nano": ("Cohere Transcribe 2 Nano", "s"),
-    "parakeet-v3": ("Parakeet v3 (default)", "o"),
+    "parakeet-v3-coreml": ("Parakeet v3, Core ML (default)", "o"),
     "bark-3.0-pro": ("Bark 3.0 Pro", "^"),
 }
-DEFAULT = "parakeet-v3"
+DEFAULT = "parakeet-v3-coreml"
 KINDS = {"metro": ("inside a metro train", "o"), "station": ("metro station", "s"),
          "traffic": ("street traffic", "^"), "bus": ("inside a bus", "D")}
 INK, MUTED, GRID = "#1d2026", "#6b7280", "#e8eaed"

@@ -13,7 +13,7 @@ uv run -q --script utils/asr_grid/denoise_transit.py 2>&1 | grep -v -E 'INFO|Use
 
 for set in transit-clean transit-20db transit-10db transit-5db transit-0db transit-minus5db; do
   for s in "$set" "$set-dfn"; do
-    .venv/bin/python $G run --system parakeet-v3 --set "$s"
+    .venv/bin/python $G run --system parakeet-v3-coreml --set "$s"
     "$ENVS/bark/bin/python" $G run --system bark-3.0-pro --set "$s"
     "$ENVS/transformers/bin/python" $G run --system cohere-transcribe-2-nano --set "$s"
   done
