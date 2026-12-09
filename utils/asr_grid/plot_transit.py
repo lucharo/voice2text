@@ -25,7 +25,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import grid  # noqa: E402
 
 SNRS = [("clean", "transit-clean"), ("20", "transit-20db"), ("10", "transit-10db"),
-        ("5", "transit-5db"), ("0", "transit-0db"), ("-5", "transit-minus5db")]
+        ("5", "transit-5db"), ("0", "transit-0db"), ("-5", "transit-minus5db"),
+        ("-10", "transit-minus10db")]
 DENOISED = "-dfn"
 # system -> (label, marker); drawn in this order, smallest model first
 SYSTEMS = {

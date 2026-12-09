@@ -24,7 +24,7 @@ Noise: DEMAND (Thiemann, Ito and Vincent 2013, CC BY 4.0, zenodo.org/records/122
 Each clip gets one kind (the four in turn over a seeded shuffle of the clips, so 37 or 38 clips
 each) and one seeded stretch of that recording. Only the level changes between sets: the noise
 is scaled so that speech power over noise power, both over the whole clip, is the set's SNR
-(20, 10, 5, 0 and -5 dB), and a mix that would clip is scaled down as a whole, which keeps the
+(20, 10, 5, 0, -5 and -10 dB), and a mix that would clip is scaled down as a whole, which keeps the
 SNR. Writes `~/.v2t/eval/labelled/transit-<snr>/` with `audio/<id>.wav` (16-bit),
 `transcripts.tsv` (id, text) and `noise.tsv` (id, kind, offset in seconds); `grid.py prepare`
 then builds the manifests. `denoise_transit.py` writes a denoised copy of each set beside it.
@@ -50,7 +50,7 @@ DEMAND = LABELLED / "demand"
 LIBRISPEECH_URL = "https://www.openslr.org/resources/12/test-clean.tar.gz"
 DEMAND_URL = "https://zenodo.org/records/1227121/files/{env}_16k.zip?download=1"
 NOISES = {"metro": "TMETRO", "station": "PSTATION", "traffic": "STRAFFIC", "bus": "TBUS"}
-SNRS = (20, 10, 5, 0, -5)  # dB; `transit-clean` is the speech alone
+SNRS = (20, 10, 5, 0, -5, -10)  # dB; `transit-clean` is the speech alone
 
 
 def set_name(snr: int | None) -> str:

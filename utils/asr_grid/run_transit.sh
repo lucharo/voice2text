@@ -11,7 +11,7 @@ uv run -q --script utils/asr_grid/fetch_transit.py
 uv run -q --script utils/asr_grid/denoise_transit.py 2>&1 | grep -v -E 'INFO|UserWarning|AudioMetaData|not a git'
 "$ENVS/bark/bin/python" $G prepare | grep transit
 
-for set in transit-clean transit-20db transit-10db transit-5db transit-0db transit-minus5db; do
+for set in transit-clean transit-20db transit-10db transit-5db transit-0db transit-minus5db transit-minus10db; do
   for s in "$set" "$set-dfn"; do
     .venv/bin/python $G run --system parakeet-v3-coreml --set "$s"
     "$ENVS/bark/bin/python" $G run --system bark-3.0-pro --set "$s"
