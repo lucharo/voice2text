@@ -1563,8 +1563,32 @@ class V2TSmokeTests(unittest.TestCase):
         for label in ("home:", "config:", "history:", "audio:"):
             self.assertIn(label, output.getvalue())
 
+    def _fake_parakeet_stt(self):
+        """A ParakeetSTT wired to fake mlx/parakeet_mlx modules; returns (stt, sizes, clear_cache, modules)."""
+        sizes: list[int] = []
+        model = mock.Mock()
+        model.preprocessor_config.sample_rate = 16000
+        model.preprocessor_config.hop_length = 160
+        model.generate.side_effect = lambda mel: (
+            sizes.append(mel[1]) or [mock.Mock(text=f" part{len(sizes)} ")]
+        )
+        fake_mx = types.SimpleNamespace(array=np.asarray, clear_cache=mock.Mock())
+        audio_module = types.SimpleNamespace(
+            get_logmel=mock.Mock(side_effect=lambda pcm, cfg: ("mel", pcm.size))
+        )
+        stt = object.__new__(backends.ParakeetSTT)  # no model download
+        stt.model = model
+        modules = {
+            "mlx": mock.Mock(core=fake_mx),
+            "mlx.core": fake_mx,
+            "parakeet_mlx": mock.Mock(audio=audio_module),
+            "parakeet_mlx.audio": audio_module,
+        }
+        return stt, sizes, fake_mx.clear_cache, modules
+
     def test_parakeet_decode_runs_the_model_frees_its_buffers_and_skips_a_sub_hop_piece(self):
         model = mock.Mock()
+        model.preprocessor_config.sample_rate = 16000
         model.preprocessor_config.hop_length = 160
         model.generate.return_value = [mock.Mock(text=" piece words ")]
         fake_mx = types.SimpleNamespace(array=np.asarray, clear_cache=mock.Mock())
@@ -1590,6 +1614,34 @@ class V2TSmokeTests(unittest.TestCase):
         model.generate.assert_called_once_with(("mel", 16000))
         model.transcribe_stream.assert_not_called()
         fake_mx.clear_cache.assert_called_once()  # after the decode: freed buffers go back
+
+    def test_parakeet_decode_and_transcribe_cut_long_audio_into_pieces(self):
+        stt, sizes, clear_cache, modules = self._fake_parakeet_stt()
+        long_audio = self._speech_with_pauses(70, (27.0, 58.0))
+        short_audio = np.full(16000 * 59, 0.5, dtype=np.float32)
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+        ):
+            empty = stt.decode(np.zeros((0, 1), dtype=np.float32))
+            short_text = stt.decode(short_audio)
+            sizes_after_short = list(sizes)
+            sizes.clear()
+            long_text = stt.decode(long_audio)
+            sizes_after_decode = list(sizes)
+            sizes.clear()
+            file_text = stt.transcribe("long.wav")
+
+        self.assertEqual(empty, "")
+        self.assertEqual((short_text, sizes_after_short), ("part1", [16000 * 59]))
+        self.assertEqual(long_text, "part1 part2 part3")
+        self.assertEqual(sizes_after_decode, list(self._PIECE_SIZES))
+        self.assertEqual(file_text, "part1 part2 part3")
+        self.assertEqual(sizes, list(self._PIECE_SIZES))
+        read.assert_called_once_with("long.wav", 16000)
+        stt.model.transcribe.assert_not_called()
+        self.assertEqual(clear_cache.call_count, 1 + 3 + 3)
 
     @staticmethod
     def _speech_with_pauses(seconds: float, pauses_at: tuple[float, ...]) -> np.ndarray:
@@ -3109,6 +3161,96 @@ class V2TSmokeTests(unittest.TestCase):
             (record["raw"], record["streamed"]), ("whole-file words", False)
         )
         self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (88000,))
+
+    def test_long_whole_file_paths_route_parakeet_through_piece_decoder(self):
+        long_audio = self._speech_with_pauses(70, (27.0, 58.0))
+        frame = long_audio.reshape(-1, 1)
+
+        # 1a. process_audio at matching sample_rate -> ParakeetSTT.decode -> PieceDecoder
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice.stt = stt
+        voice.processing = True
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(voice, "paste_to_cursor") as paste:
+            voice.process_audio([frame], 70.0)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "process_audio decodes in pieces")
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 1b. process_audio at a different capture rate -> temp WAV -> ParakeetSTT.transcribe -> PieceDecoder
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_48 = app.VoiceToText(
+            config.Config(cleanup_enabled=False, save_history=False, sample_rate=48000)
+        )
+        voice_48.stt = stt
+        voice_48.processing = True
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+            mock.patch.object(voice_48, "paste_to_cursor") as paste,
+        ):
+            voice_48.process_audio([np.full((48000, 1), 0.5, dtype=np.float32)], 70.0)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "WAV fallback decodes in pieces")
+        self.assertEqual(read.call_args.args[1], 16000)
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 2. process_live fallback when streaming fails while the key is held
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_held = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice_held.stt = stt
+        real_pieces = stt.pieces
+        calls = {"n": 0}
+
+        def fail_once_pieces():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("stream failed while held")
+            return real_pieces()
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(stt, "pieces", side_effect=fail_once_pieces),
+            mock.patch.object(app.sd, "InputStream"),
+            mock.patch.object(voice_held, "paste_to_cursor") as paste,
+        ):
+            voice_held.start_recording()
+            self.assertTrue(voice_held.process_next(timeout=0))  # fails while held, detaches
+            self.assertIsNone(voice_held.live)
+            voice_held.audio_callback(frame, len(frame), None, None)
+            voice_held.stop_recording()  # queues (frames, duration) for process_audio
+            self.assertTrue(voice_held.process_next(timeout=0))
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "while-held fallback decodes in pieces")
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 3. process_live fallback when streaming fails at release
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_rel = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice_rel.stt = stt
+        real_finish = backends.PieceDecoder.finish
+        finish_calls = {"n": 0}
+
+        def fail_first_finish(decoder):
+            finish_calls["n"] += 1
+            if finish_calls["n"] == 1:
+                raise RuntimeError("piece failed at release")
+            return real_finish(decoder)
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends.PieceDecoder, "finish", fail_first_finish),
+            mock.patch.object(app.sd, "InputStream"),
+            mock.patch.object(voice_rel, "paste_to_cursor") as paste,
+        ):
+            voice_rel.start_recording()
+            voice_rel.audio_callback(frame, len(frame), None, None)
+            voice_rel.stop_recording()
+            self.assertTrue(voice_rel.process_next(timeout=0))
+        # 1 live piece ran in the while loop before finish() raised; then the
+        # at-release fallback re-decoded the whole 70 s recording in pieces
+        self.assertEqual(sizes[:1], [self._PIECE_SIZES[0]])
+        self.assertEqual(sizes[1:], list(self._PIECE_SIZES), "at-release fallback decodes in pieces")
+        paste.assert_called_once_with("part2 part3 part4")
 
     def test_partials_reach_the_status_file_but_never_the_log(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
