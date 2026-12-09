@@ -16,6 +16,7 @@ dictation on this Mac?**
 | `voxtral-rt-4bit` | mlx-audio | Mistral Voxtral Mini 4B Realtime, natively streaming, 4-bit |
 | `qwen3-asr-1.7b` (and `-8bit`) | mlx-audio | best open model on the 2026 Open ASR Leaderboard, offline |
 | `cohere-transcribe` | mlx-audio | Cohere Transcribe 03-2026, 2B, Apache-2.0, offline, told each clip's language (it has no language detection). Full precision from `viethang/cohere-transcribe-03-2026`, an ungated mirror of the gated `CohereLabs` checkpoint, because mlx-audio reads that layout; the MLX conversions on the Hub (`beshkenadze/*`, `mlx-community/*`) use mlx-audio-swift or mlx-speech tensor names and come out as noise (2026-10-14) |
+| `cohere-transcribe-2-nano` | transformers | Cohere Transcribe 2 Nano (7 Dec 2026), 456M, Apache-2.0, 14 languages, through transformers on PyTorch's MPS device as its model card runs it (its code is on transformers' main branch; mlx-audio 0.5.7 cannot load it), told each clip's language, verbatim, greedy. Its own environment, `grid-envs/transformers` (#275) |
 | `parakeet-redux` | mlx-audio | Moondream's ternary (1.58-bit) Parakeet v3, 178 MB, offline. Phone candidate |
 | `phonon-2` (and `-packed`) | fermion-research | Fermion's Parakeet v3 retrained at ~2.1 bits, 164 MB, English only, through its own MLX engine (on mlx-audio's Parakeet graph) in an env of its own. `phonon-2` is the engine's default, which dequantises the encoder to fp16; `-packed` keeps it packed (`FERMION_P2_FAST=tdt16`), the memory a phone would need. Phone candidate |
 | `parakeet-v3-8bit` | parakeet-mlx | Parakeet v3 as v2t's `parakeet` backend loads it since 0.5.15 (8-bit), whole-file |
@@ -65,6 +66,20 @@ Meetings and earnings calls come twice, fetched by `fetch_noisy.py`:
 On the same 127 AMI segments Parakeet v3 makes 12.1% errors on the headset and 34.9% on the
 room microphone, so an 8% AMI on a model card and our 30% are not in conflict.
 
+### Transit and street noise
+
+Dictations on the London Underground come back with many more mistakes than at a desk (#279),
+and meetings and earnings calls are not loud transit noise. `fetch_transit.py` mixes the 150
+`ls-clean` clips with recorded noise from [DEMAND](https://zenodo.org/records/1227121) (CC BY 4.0,
+first microphone, 16 kHz): inside a metro train (`TMETRO`), a metro station (`PSTATION`), street
+traffic (`STRAFFIC`) and inside a bus (`TBUS`), one recording per clip, 37 or 38 clips each. Only
+the level changes from set to set: `transit-clean` (the speech alone, the same clips as
+`ls-clean`), `transit-20db`, `-10db`, `-5db`, `-0db` and `transit-minus5db`, where the number is
+how much louder the speech is than the noise over the whole clip. Each clip keeps its stretch of
+noise at every level, and its manifest row names it (`noise`). `denoise_transit.py` writes a copy
+of every set through DeepFilterNet 3 (`<set>-dfn`), to see whether cleaning the audio before the
+model helps; `plot_transit.py` draws WER against SNR and prints the table below.
+
 `<set>-full` (`ls-clean-full`, `ls-other-full`, `fleurs-es-full`, and `ami-ihm-full` after
 `fetch_noisy.py --full ami-ihm`) is the whole test split: run a shortlisted model on it when a
 decision needs the leaderboard's own precision (Parakeet v3 on LibriSpeech clean took about
@@ -106,6 +121,11 @@ uv venv ~/.v2t/eval/grid-envs/bark && VIRTUAL_ENV=~/.v2t/eval/grid-envs/bark \
   uv pip install mlx-audio==0.5.7 coremltools==9.0 constriction==0.5.0 soundfile soxr whisper-normalizer
 # Bark's repositories go in ~/.v2t/eval/grid-models/underdog-bark-3.0{,-plus,-clean,-pro} (hf download elsewhere, then rsync)
 
+uv venv ~/.v2t/eval/grid-envs/transformers && VIRTUAL_ENV=~/.v2t/eval/grid-envs/transformers \
+  uv pip install "transformers[torch,audio] @ git+https://github.com/huggingface/transformers" soundfile ${=SCORE}
+
+uv run --script utils/asr_grid/fetch_transit.py     # transit-noise sets (downloads LibriSpeech test-clean, DEMAND)
+uv run --script utils/asr_grid/denoise_transit.py   # their DeepFilterNet 3 copies
 ~/.v2t/eval/grid-envs/mlxaudio/bin/python utils/asr_grid/grid.py prepare
 .venv/bin/python utils/asr_grid/grid.py run --system parakeet-v3 --set ls-clean
 ~/.v2t/eval/grid-envs/mlxaudio/bin/python utils/asr_grid/grid.py run --system voxtral-rt-4bit --set wispr
@@ -116,6 +136,8 @@ uv venv ~/.v2t/eval/grid-envs/bark && VIRTUAL_ENV=~/.v2t/eval/grid-envs/bark \
 .venv/bin/python utils/asr_grid/grid.py agree --system nemotron-unified-stream-1.12 --against nemotron-unified
 .venv/bin/python utils/asr_grid/plot_wait.py               # the README's wait-vs-length chart
 uv run --script utils/asr_grid/plot_pareto.py              # WER vs size and vs wait, short sets
+~/.v2t/eval/grid-envs/transformers/bin/python utils/asr_grid/grid.py run --system cohere-transcribe-2-nano --set transit-0db
+uv run --script utils/asr_grid/plot_transit.py             # WER vs SNR on the transit sets
 ```
 
 When disk is tight, sweep models one at a time: download one, run every set, delete it with
