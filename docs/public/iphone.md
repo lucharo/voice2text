@@ -106,10 +106,11 @@ sequenceDiagram
     K->>K: Done: the text is typed where you were
 ```
 
-While you talk on iPhone, the keyboard shrinks to a strip with a timer, waveform, **Cancel** and
-**Done**, leaving more of your app visible. Tap **Done** to finish: the keyboard shows
+While you talk on iPhone, the keyboard shrinks to a strip with a timer, the microphone's name, a waveform,
+**✕** (Cancel) and **✓** (Done), leaving more of your app visible. Tap **✓** to finish: the keyboard shows
 "Transcribing…", then "Cleaning up…" if cleanup is on, then
-types the text and brings the keys back. A dictation over about
+types the text and stays ready for the next dictation: a strip with how long it took, your recent dictations and
+the mic. Tap the keyboard key at its left for the letters. A dictation over about
 15 seconds is transcribed in pieces while you talk, so only the last piece is left after Done.
 **Cancel** stops without typing anything. When the keyboard records by itself, v2t keeps nothing of
 it; when the app records, v2t still saves the dictation in History. Cancel stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
@@ -119,6 +120,12 @@ nothing of the dictation.
   ![The v2t keyboard: suggestion bar with the hide chevron at its right end, letter keys, and a bottom row of 123, globe, emoji, space with v2t in its corner, the red mic key with a white waveform, and return](images/iphone/keyboard.png){ width="320" }
   <figcaption>The red mic key, left of return. The Simulator draws no iOS globe below the keys, so v2t shows its own here.</figcaption>
 </figure>
+
+### Recent dictations
+
+Hold the mic key to see your recent dictations above the keys, newest first; swipe the row for older ones. Tap one
+to type it again, or hold it to copy it; ✕ closes the row. The same dictations sit in the strip after each
+dictation. The keyboard shows the newest 20 and needs Full Access to see them.
 
 ### The microphone session
 

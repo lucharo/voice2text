@@ -13,12 +13,6 @@ final class SuggestionBar: UIView {
   var onDismiss: (() -> Void)?
   /// Off on the iPad, whose bottom row has its own hide-keyboard key.
   var showsDismiss = true { didSet { dismiss.isHidden = !showsDismiss; dismissDivider.isHidden = !showsDismiss; setNeedsLayout() } }
-  /// Opens the recent dictations (#278).
-  var onHistory: (() -> Void)?
-  /// A clock at the bar's leading end that opens the recent dictations.
-  var showsHistory = false { didSet { history.isHidden = !showsHistory; historyDivider.isHidden = !showsHistory; setNeedsLayout() } }
-  private let history = UIButton(type: .system)
-  private let historyDivider = UIView()
 
   private let slots = (0..<3).map { _ in UIButton(type: .system) }
   private let dividers = (0..<2).map { _ in UIView() }
@@ -46,16 +40,7 @@ final class SuggestionBar: UIView {
       }, for: .touchUpInside)
       addSubview(s)
     }
-    let clock = UIImage(systemName: "clock.arrow.circlepath", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium))
-    history.setImage(clock, for: .normal)
-    history.tintColor = .secondaryLabel
-    history.accessibilityIdentifier = "v2t.history.open"
-    history.accessibilityLabel = "Recent dictations"
-    history.isHidden = true
-    historyDivider.isHidden = true
-    history.addAction(UIAction { [weak self] _ in self?.onHistory?() }, for: .touchUpInside)
-    addSubview(history)
-    for d in dividers + [dismissDivider, historyDivider] {
+    for d in dividers + [dismissDivider] {
       d.backgroundColor = .separator
       addSubview(d)
     }
@@ -104,7 +89,7 @@ final class SuggestionBar: UIView {
   private func setNotice(visible: Bool) {
     if visible { notice.isHidden = false }
     notice.alpha = visible ? 1 : 0
-    for v in slots as [UIView] + dividers + [history, historyDivider] { v.alpha = visible ? 0 : 1 }  // hidden slots take no taps
+    for v in slots as [UIView] + dividers { v.alpha = visible ? 0 : 1 }  // hidden slots take no taps
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -113,12 +98,9 @@ final class SuggestionBar: UIView {
     super.layoutSubviews()
     let inset: CGFloat = 4, hairline = 1 / UIScreen.main.scale
     let end = showsDismiss ? bounds.width - Self.dismissWidth : bounds.width - inset
-    let start = showsHistory ? Self.dismissWidth : inset
-    history.frame = CGRect(x: 0, y: 0, width: Self.dismissWidth, height: bounds.height)
-    historyDivider.frame = CGRect(x: start, y: 11, width: hairline, height: 22)
-    let w = (end - start) / 3
-    for (i, s) in slots.enumerated() { s.frame = CGRect(x: start + CGFloat(i) * w, y: 0, width: w, height: bounds.height) }
-    for (i, d) in dividers.enumerated() { d.frame = CGRect(x: start + CGFloat(i + 1) * w, y: 11, width: hairline, height: 22) }
+    let w = (end - inset) / 3
+    for (i, s) in slots.enumerated() { s.frame = CGRect(x: inset + CGFloat(i) * w, y: 0, width: w, height: bounds.height) }
+    for (i, d) in dividers.enumerated() { d.frame = CGRect(x: inset + CGFloat(i + 1) * w, y: 11, width: hairline, height: 22) }
     dismissDivider.frame = CGRect(x: end, y: 11, width: hairline, height: 22)
     dismiss.frame = CGRect(x: end, y: 0, width: Self.dismissWidth, height: bounds.height)
     // a badge at the chevron's top right, clear of the keyboard's rounded corners and of the words; without
@@ -127,7 +109,7 @@ final class SuggestionBar: UIView {
       ? CGRect(x: end + Self.dismissWidth / 2 + 7, y: bounds.midY - 12, width: 6, height: 6)
       : CGRect(x: bounds.width - 12, y: bounds.midY - 3, width: 6, height: 6)
     bringSubviewToFront(debugDot)
-    notice.frame = CGRect(x: start, y: 0, width: end - start, height: bounds.height)
+    notice.frame = CGRect(x: inset, y: 0, width: end - inset, height: bounds.height)
   }
 
   /// Shows up to three suggestions: the word as typed in quotes (when it is not the best guess), then the

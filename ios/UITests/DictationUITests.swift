@@ -94,15 +94,18 @@ import XCTest
     while ((field.value as? String) ?? "").lowercased().contains("keyboard") == false, Date() < deadline {
       RunLoop.current.run(until: Date().addingTimeInterval(0.5))
     }
-    // for a moment the bar says how long the wait after Done took. The app sends the text before it reports
-    // idle, so the notice comes once the panel closes, just after the text (it clears after 2 s: look now)
-    let notice = app.staticTexts["v2t.notice"]
-    let sawNotice = notice.waitForExistence(timeout: 1.5) && notice.label.hasPrefix("Done in ")
+    // the keyboard stays ready for the next dictation (#282), saying how long the wait after Done took. The app sends
+    // the text before it reports idle, so the strip comes once the recording panel closes, just after the text
+    let status = app.staticTexts["v2t.history.status"]
+    XCTAssertTrue(status.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(status.label.hasPrefix("Done in "), "no 'Done in' once the text was typed: \(status.label)")
+    XCTAssertTrue(app.buttons["v2t.history.dictate"].isHittable, "no mic to dictate again after Done")
+    XCTAssertFalse(letter.isHittable, "the letters came back instead of the ready strip")
     shot("14-dictated-text")
     XCTAssertTrue(((field.value as? String) ?? "").lowercased().contains("keyboard"), "field: \(field.value ?? "nil")")
-    XCTAssertTrue(sawNotice, "no 'Done in' notice once the text was typed")
-    XCTAssertTrue(letter.isHittable, "the typing keyboard did not return after Done")
-    XCTAssertEqual(letter.frame.minY, typingRow.minY, accuracy: 1, "Done did not restore the typing keyboard's height")
+    app.buttons["v2t.history.keys"].tap()
+    XCTAssertTrue(letter.waitForExistence(timeout: 3) && letter.isHittable, "the keyboard key did not bring the letters back")
+    XCTAssertEqual(letter.frame.minY, typingRow.minY, accuracy: 1, "the keyboard key did not restore the typing keyboard's height")
     XCTAssertTrue(((field.value as? String) ?? "").contains("iPhone Simulator"), "replacement not applied: \(field.value ?? "nil")")
 
     // the keyboard has now opened with Full Access, so both setup steps read done after a relaunch
@@ -181,7 +184,12 @@ import XCTest
     let typed = (field.value as? String) ?? ""
     XCTAssertTrue(typed.lowercased().contains("keyboard"), "field: \(typed)")
     XCTAssertTrue(typed.contains("iPhone Simulator"), "replacement not applied: \(typed)")
-    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 5), "the typing keyboard did not come back after Done")
+    // ready for the next one (#282), with this dictation first among the recent ones: the keyboard reads its own inbox
+    XCTAssertTrue(app.buttons["v2t.history.dictate"].waitForExistence(timeout: 5), "no ready strip after Done")
+    let newest = app.descendants(matching: .any)["v2t.history.0"]
+    XCTAssertTrue(newest.waitForExistence(timeout: 3) && newest.label.contains("iPhone Simulator"), "newest: \(newest.label)")
+    app.buttons["v2t.history.keys"].tap()
+    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 5), "the typing keyboard did not come back from the ready strip")
 
     // History keeps it: the app takes the keyboard's dictations when it comes forward
     app.terminate()

@@ -129,7 +129,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       if emoji { EmojiStore.record(word, toned: tonedEmoji) }  // the bar's emoji joins the panel's recents
     }
     bar.onDismiss = { [weak self] in self?.dismissKeyboard() }
-    bar.onHistory = { [weak self] in self?.showHistory(true) }
     bar.showsDismiss = !layout.form.isPad
     panel.onStop = { [weak self] in self?.dictation.toggle() }
     panel.onCancel = { [weak self] in
@@ -200,7 +199,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     engine.resync()
     refresh()
     emojiPanel?.reload()  // the default skin tone may have changed in the app meanwhile
-    bar.showsHistory = historyStyle != .strip
     emojiSearch?.refresh()
     dictation.attach()
     if let p = Settings.shared.previewRecording {
@@ -623,7 +621,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   func keyboardViewHeldMic(_ v: KeyboardView) {
-    guard emojiSearch == nil, historyStyle == .strip else { return }
+    guard emojiSearch == nil, historyPanel == nil else { return }
     haptics.impactOccurred()
     showHistory(true)
   }
@@ -680,16 +678,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// Open while the recent dictations show; dropped when they close.
   private var historyPanel: HistoryPanel?
-  private var historyStyle: HistoryPanel.Style { Settings.shared.previewHistory.flatMap(HistoryPanel.Style.init) ?? .list }
 
-  /// Shows the recent dictations over the bar (and, but for the strip, over the keys), or takes them away.
+  /// Shows the recent dictations in the bar's place over the keys (held mic key), or as the ready strip after a
+  /// dictation (`ready`), or takes them away.
   private func showHistory(_ on: Bool, ready: Bool = false) {
     historyPanel?.removeFromSuperview()
     historyPanel = nil
     if on {
       if emojiPanel != nil { showEmoji(false) }
       if emojiSearch != nil { endEmojiSearch(); showEmoji(false) }
-      let p = HistoryPanel(style: historyStyle, ready: ready)
+      let p = HistoryPanel(ready: ready)
       p.onInsert = { [weak self] text in
         guard let self else { return }
         dlog("history", [.init("chars", .i(text.count))])  // its length only, as for a dictation
@@ -707,21 +705,20 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       }
       p.onLetters = { [weak self] in self?.showHistory(false) }
       p.onDictate = { [weak self] in self?.startDictation() }
-      p.onOpenList = { [weak self] in self?.showHistory(true) }
       p.translatesAutoresizingMaskIntoConstraints = false
       view.insertSubview(p, belowSubview: panel)
       NSLayoutConstraint.activate([
         p.topAnchor.constraint(equalTo: view.topAnchor),
-        p.bottomAnchor.constraint(equalTo: p.isStrip ? (ready ? view.bottomAnchor : bar.bottomAnchor) : keyboardView.bottomAnchor),
+        p.bottomAnchor.constraint(equalTo: ready ? view.bottomAnchor : bar.bottomAnchor),
         p.leadingAnchor.constraint(equalTo: view.leadingAnchor),
         p.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       ])
-      let empty = hasFullAccess ? "No dictations yet. Dictate with the mic key and they show here."
-        : "Allow Full Access to v2t in Settings to see your dictations here."
+      // without Full Access iOS keeps the App Group, and so the dictations, from the keyboard
+      let empty = hasFullAccess ? "Your dictations show here." : "Allow Full Access to see your dictations here."
       p.show(hasFullAccess ? RecentDictations.read() : [], emptyText: empty)
       historyPanel = p
     }
-    let covers = on && !(historyPanel?.isStrip == true && historyPanel?.ready == false)
+    let covers = on && ready  // the row over the keys leaves them to type with
     keyboardView.isHidden = covers || !panel.isHidden
     keyboardView.accessibilityElementsHidden = covers
     bar.isHidden = on || !panel.isHidden
@@ -843,7 +840,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   private func updateHeight() {
-    let readyStrip = historyPanel.map { $0.ready && $0.isStrip } ?? false
+    let readyStrip = historyPanel?.ready ?? false
     heightConstraint?.constant = (panel.isCompact && !panel.isHidden) || readyStrip
       ? RecordingPanel.stripHeight : barHeight + keyboardView.layout.height
   }

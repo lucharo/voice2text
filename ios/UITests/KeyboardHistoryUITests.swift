@@ -8,7 +8,8 @@ import XCTest
   func key(_ id: String) -> XCUIElement { app.descendants(matching: .any)["key.\(id)"] }
   func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
   var field: XCUIElement { app.textFields["v2t.try"] }
-  var text: String { field.value as? String ?? "" }
+  /// What the field holds; an empty field reports its placeholder as its value.
+  var text: String { (field.value as? String).flatMap { $0 == field.placeholderValue ? nil : $0 } ?? "" }
 
   /// Eight dictations of different lengths over the last ten days, dated from now so the keyboard's times read as
   /// they would on a phone.
@@ -37,14 +38,13 @@ import XCTest
     return String(data: try! JSONSerialization.data(withJSONObject: items), encoding: .utf8)!
   }
 
-  func launch(style: String, recording: String? = nil) {
+  func launch(recording: String? = nil) {
     continueAfterFailure = false
     if let recording { app.launchEnvironment["V2T_PREVIEW_RECORDING"] = recording }
     app.launchEnvironment["V2T_LAYOUT"] = "en"
     app.launchEnvironment["V2T_RESET_DICTIONARY"] = "1"
     app.launchEnvironment["V2T_HISTORY"] = Self.seed()
     app.launchEnvironment["V2T_SEED_RECENT"] = "1"
-    app.launchEnvironment["V2T_PREVIEW_HISTORY"] = style
     app.launch()
     if !app.staticTexts["Done: the v2t keyboard is on."].waitForExistence(timeout: 5) {
       app.terminate()
@@ -53,7 +53,7 @@ import XCTest
     }
     XCTAssertTrue(field.waitForExistence(timeout: 10))
     field.tap()
-    let first = recording == nil ? key("letters-q") : any(recording == "ready" ? "v2t.history" : "v2t.recording.cancel")
+    let first = recording == nil ? key("letters-q") : any(recording == "ready" ? "v2t.history.dictate" : "v2t.recording.cancel")
     for _ in 0..<8 where !first.waitForExistence(timeout: 8) {
       let intro = app.buttons["Continue"]
       if intro.exists { intro.tap(); continue }
@@ -63,54 +63,76 @@ import XCTest
     XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
   }
 
-  func open(style: String) {
-    if style == "B" { key("mic").press(forDuration: 0.8) } else { any("v2t.history.open").tap() }
-    XCTAssertTrue(any("v2t.history.0").waitForExistence(timeout: 3), app.debugDescription)
+  func waitForText(_ prefix: String) {
+    let settled = Date().addingTimeInterval(3)
+    while !text.contains(prefix), Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
   }
 
-  func prototype(_ style: String) {
-    launch(style: style)
+  /// Holding the mic key shows the recent dictations over the keys, newest first; a tap types one and closes them.
+  func testHoldMicShowsRecentDictationsAndATapTypesOne() {
+    launch()
     key("letters-h").tap()
     key("letters-i").tap()
     key("space").tap()
-    shot("history-\(style)-1-closed")
-    open(style: style)
-    shot("history-\(style)-2-open")
-    any("v2t.history.0").tap()
-    let settled = Date().addingTimeInterval(3)
-    while !text.contains("Running ten minutes late"), Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+    key("mic").press(forDuration: 0.8)
+    let newest = any("v2t.history.0")
+    XCTAssertTrue(newest.waitForExistence(timeout: 3), app.debugDescription)
+    XCTAssertEqual(newest.label, "Running ten minutes late, start without me and I'll catch up on the notes.")
+    XCTAssertTrue(key("letters-q").isHittable, "the keys went away under the recent dictations")
+    shot("history-1-open")
+    newest.tap()
+    waitForText("Running ten minutes late")
     XCTAssertEqual(text, "Hi Running ten minutes late, start without me and I'll catch up on the notes.")
-    XCTAssertFalse(any("v2t.history.0").exists, "the layer stays open after a tap")
-    shot("history-\(style)-3-inserted")
+    XCTAssertFalse(any("v2t.history.0").exists, "the recent dictations stay open after a tap")
   }
 
-  /// After a dictation the keyboard stays ready for the next one (#282): a recent dictation typed from there leaves it
-  /// ready.
-  func ready(_ style: String) {
-    launch(style: style, recording: "ready")
-    sleep(1)
-    shot("history-\(style)-4-ready")
-    if style == "A" {
-      any("v2t.history.open").tap()
-      XCTAssertTrue(any("v2t.history.0").waitForExistence(timeout: 3))
-      return
-    }
+  /// ✕ closes the recent dictations without typing; a long press copies one instead of typing it.
+  func testHoldCopiesAndCloseTypesNothing() {
+    launch()
+    key("mic").press(forDuration: 0.8)
+    let second = any("v2t.history.1")
+    XCTAssertTrue(second.waitForExistence(timeout: 3), app.debugDescription)
+    second.press(forDuration: 0.8)
+    let notice = app.staticTexts["v2t.notice"]
+    XCTAssertTrue(notice.waitForExistence(timeout: 2) && notice.label == "Copied", app.debugDescription)
+    XCTAssertEqual(text, "", "a long press typed the dictation")
+    key("mic").press(forDuration: 0.8)
+    XCTAssertTrue(any("v2t.history.close").waitForExistence(timeout: 3))
+    any("v2t.history.close").tap()
+    XCTAssertFalse(any("v2t.history.0").exists, "✕ did not close the recent dictations")
+    XCTAssertEqual(text, "")
+    // the test runner may not read the pasteboard, so paste it into the field the way a person would
+    field.press(forDuration: 1)
+    let paste = app.menuItems["Paste"]
+    XCTAssertTrue(paste.waitForExistence(timeout: 3), app.debugDescription)
+    paste.tap()
+    waitForText("Can you send me the slides")
+    XCTAssertEqual(text, "Can you send me the slides from this morning? I want to reuse the chart on page four.")
+  }
+
+  /// After a dictation the keyboard stays ready for the next one (#282): the time it took, the recent dictations, the
+  /// mic to dictate again. Typing one from there keeps it ready; the keyboard key brings the letters back.
+  func testReadyStripAfterADictation() {
+    launch(recording: "ready")
+    let status = app.staticTexts["v2t.history.status"]
+    XCTAssertTrue(status.waitForExistence(timeout: 3))
+    XCTAssertEqual(status.label, "Done in 1.4 s")
+    XCTAssertFalse(key("letters-q").exists && key("letters-q").isHittable, "the letters show under the ready strip")
+    shot("history-2-ready")
     any("v2t.history.1").tap()
-    XCTAssertTrue(any("v2t.history.dictate").exists, "typing a dictation again left the ready state")
-    XCTAssertTrue(text.hasPrefix("Can you send me the slides"), text)
+    waitForText("Can you send me the slides")
+    XCTAssertEqual(text, "Can you send me the slides from this morning? I want to reuse the chart on page four.")
+    XCTAssertTrue(any("v2t.history.dictate").isHittable, "typing a dictation again left the ready strip")
+    any("v2t.history.keys").tap()
+    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3) && key("letters-q").isHittable)
+    XCTAssertFalse(any("v2t.history.dictate").exists, "the ready strip stayed over the letters")
   }
 
+  /// The iPhone's recording strip (#282): ✕ and ✓ as icons, and the microphone's name beside the waveform.
   func testRecordingStrip() {
-    launch(style: "A", recording: "listening")
+    launch(recording: "listening")
     sleep(2)  // the preview waveform fills
+    XCTAssertEqual(any("v2t.recording.cancel").label, "Cancel")
     shot("history-0-recording")
   }
-
-  func testReadyA() { ready("A") }
-  func testReadyB() { ready("B") }
-  func testReadyC() { ready("C") }
-
-  func testPrototypeA() { prototype("A") }
-  func testPrototypeB() { prototype("B") }
-  func testPrototypeC() { prototype("C") }
 }
