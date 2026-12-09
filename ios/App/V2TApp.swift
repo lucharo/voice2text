@@ -115,6 +115,8 @@ struct HomeView: View {
   @State private var keyboardSeen = Settings.shared.keyboardFullAccessSeen
   /// Onboarding over the home screen, once after install (#283).
   @State private var showAbout = !Settings.shared.aboutShown
+  /// Where onboarding opens: the welcome after install, the keyboard step from the home screen's Set up.
+  @State private var onboardingStart = OnboardingView.Step.welcome
   /// Which build this is: Debugging is for TestFlight, debug and Simulator builds. Known in part at launch (the
   /// receipt's name), in full once StoreKit has answered.
   @State private var build = DebuggingVisibility.buildAtLaunch
@@ -124,7 +126,10 @@ struct HomeView: View {
       if let variant = SettingsVariant.current {
         VariantHome(variant: variant, keyboardSeen: keyboardSeen, tryText: $tryText)
       } else {
-        HomeList(keyboardSeen: keyboardSeen, tryText: $tryText, build: build) { showAbout = true }
+        HomeList(keyboardSeen: keyboardSeen, tryText: $tryText, build: build) {
+          onboardingStart = .keyboard
+          showAbout = true
+        }
       }
     }
     .onChange(of: scenePhase) { _, phase in
@@ -143,7 +148,7 @@ struct HomeView: View {
     .fullScreenCover(isPresented: $dictation.cameFromKeyboard) { KeyboardHandoffView() }
     // the keyboard's mic opened v2t before it was ever opened: recording comes first, onboarding waits for a later launch
     .fullScreenCover(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard }, set: { showAbout = $0 })) {
-      OnboardingView {
+      OnboardingView(start: onboardingStart) {
         Settings.shared.aboutShown = true
         keyboardSeen = Settings.shared.keyboardFullAccessSeen
         showAbout = false

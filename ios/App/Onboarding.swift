@@ -6,7 +6,13 @@ struct OnboardingView: View {
   @EnvironmentObject var dictation: DictationService
   @Environment(\.scenePhase) private var scenePhase
   let onDone: () -> Void
-  @State private var step = Step.welcome
+  @State private var step: Step
+
+  /// `start`: the welcome on the first launch; the keyboard step from the home screen's Set up.
+  init(start: Step = .welcome, onDone: @escaping () -> Void) {
+    self.onDone = onDone
+    _step = State(initialValue: start)
+  }
   @State private var keyboardSeen = Settings.shared.keyboardFullAccessSeen
   @State private var tryText = ""
 

@@ -1,13 +1,25 @@
 import XCTest
 
 extension XCTestCase {
-  /// The app's "Allow Full Access" setup row opens Settings, then Keyboards › v2t › Allow Full Access, as a
-  /// user would. On the iOS 27.1 Simulator the link opens Settings' top level rather than v2t's own page, so
+  /// The home screen's Set up opens onboarding's keyboard step, whose Open Settings leads to Keyboards › v2t › Allow
+  /// Full Access, as a user would. On the iOS 27.1 Simulator the link opens Settings' top level rather than v2t's own page, so
   /// both routes are handled.
   @MainActor func allowFullAccess() {
     let app = XCUIApplication.v2t()
     app.launch()
-    app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow Full Access'")).firstMatch.tap()
+    let setUp = app.buttons["v2t.setUp"]
+    if setUp.waitForExistence(timeout: 5) {
+      setUp.tap()
+      let open = app.buttons["v2t.onboarding.next"]
+      XCTAssertTrue(open.waitForExistence(timeout: 5) && open.label == "Open Settings", app.debugDescription)
+      open.tap()
+    } else {
+      // the keyboard has opened with Full Access before: Permissions keeps Open Settings
+      let row = app.buttons["v2t.permissions.open"]
+      for _ in 0..<10 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+      row.tap()
+      app.buttons["Open Settings"].tap()
+    }
     let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
     XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))  // Settings opens slowly on a busy Mac
     let route = settings.staticTexts["Keyboards"].firstMatch.waitForExistence(timeout: 10) ? ["Keyboards"] : ["General", "Keyboard", "Keyboards", "v2t"]

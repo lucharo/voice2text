@@ -9,9 +9,14 @@ extension XCTestCase {
   /// Whether the home screen reads the keyboard as on (it has opened with Full Access): the Permissions row says
   /// "All on", and the keyboard step is gone.
   @MainActor func keyboardIsOn(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+    // the row sits below the fold, and the list builds rows only as they scroll in
+    XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: timeout), app.debugDescription)
     let row = app.buttons["v2t.permissions.open"]
+    for _ in 0..<10 where !row.exists { app.swipeUp(velocity: .slow) }
     let on = NSPredicate(format: "value == 'All on'")
-    return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: on, object: row)], timeout: timeout) == .completed
+    let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: on, object: row)], timeout: 2) == .completed
+    for _ in 0..<10 where !app.textFields["v2t.try"].isHittable { app.swipeDown(velocity: .fast) }  // back to the top
+    return result
   }
 
   /// Opens Advanced from the home screen: the microphone's timeout and choice, the skin tone, the model, Storage and,

@@ -1,9 +1,9 @@
 import XCTest
 
-/// The app names the microphone and locks its picker while the keyboard records. The full iPad panel
+/// The app names the microphone beside the mic switch, and its choice is under Advanced. The full iPad panel
 /// also names the input. The synthetic clip makes the reported name independent of the Mac's own input.
 @MainActor final class MicrophoneUITests: XCTestCase {
-  func testRecordingLocksTheMicrophoneChoice() throws {
+  func testTheAppNamesTheMicrophoneAndTheKeyboardRecords() throws {
     continueAfterFailure = false
     XCTAssertTrue(FileManager.default.fileExists(atPath: DictationUITests.fixture), "run ios/setup.sh to make \(DictationUITests.fixture)")
     let app = XCUIApplication.v2t()
@@ -63,14 +63,8 @@ import XCTest
     } else {
       XCTAssertFalse(mic.exists, "the compact recording strip leaves out the microphone name")
     }
-    // no microphone change mid-dictation: it could only apply by restarting the session. The list drops rows
-    // scrolled out of view, so bring the picker back above the keyboard first.
-    // drag in the visible part of the list, above the keyboard (a plain swipeUp lands on the keyboard)
-    let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-    let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
-    for _ in 0..<5 where !(choice.exists && choice.isHittable) { from.press(forDuration: 0.05, thenDragTo: to) }
-    XCTAssertTrue(choice.exists, app.debugDescription)
-    XCTAssertFalse(choice.isEnabled, "the microphone picker stays enabled while recording")
+    // no microphone change mid-dictation (MicrophoneChoiceTests): the picker is under Advanced, out of reach of a
+    // dictation typed on the home screen
     // V2T_HOLD_SECONDS keeps the waveform up longer, for a screen recording of it
     let hold = Double(ProcessInfo.processInfo.environment["V2T_HOLD_SECONDS"] ?? "") ?? 2
     RunLoop.current.run(until: Date().addingTimeInterval(hold))
