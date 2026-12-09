@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
     Settings.shared.keyboardFixtureAudio = env["V2T_KEYBOARD_FIXTURE_AUDIO"]
     Settings.shared.previewGlobeKey = env["V2T_PREVIEW_GLOBE"].map { $0 == "1" }
+    Settings.shared.previewHistory = env["V2T_PREVIEW_HISTORY"]
     // UI tests start the emoji keyboard from a known skin tone (0 yellow); the keyboard's own tones give way to it
     if let t = env["V2T_SKIN_TONE"].flatMap(Int.init) { Settings.shared.emojiSkinTone = SkinTone(rawValue: t) }
     // the debug log UI test starts with the log off and empty, and leaves it off
@@ -68,11 +69,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     // UI tests show History with dictations of their own (V2T_HISTORY: a JSON array as History stores it), kept
     // in a file of their own, so the Simulator's History is left as it was
-    var h = History(inbox: KeyboardDictationInbox.file, audio: UnfinishedAudio.directory)
+    var h = History(inbox: KeyboardDictationInbox.file, audio: UnfinishedAudio.directory, recent: RecentDictations.file)
     if let seed = env["V2T_HISTORY"] {
       let file = FileManager.default.temporaryDirectory.appending(path: "v2t-ui-test-history.json")
       try? Data(seed.utf8).write(to: file)
-      h = History(file: file)
+      // the keyboard's history UI tests (V2T_SEED_RECENT=1) show these in the keyboard too; the next launch without a
+      // seed writes the real History's copy again
+      h = History(file: file, recent: env["V2T_SEED_RECENT"] == "1" ? RecentDictations.file : nil)
     }
     let d = PersonalDictionary()
     _history = StateObject(wrappedValue: h)

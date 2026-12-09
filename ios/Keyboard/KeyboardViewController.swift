@@ -129,6 +129,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       if emoji { EmojiStore.record(word, toned: tonedEmoji) }  // the bar's emoji joins the panel's recents
     }
     bar.onDismiss = { [weak self] in self?.dismissKeyboard() }
+    bar.onHistory = { [weak self] in self?.showHistory(true) }
     bar.showsDismiss = !layout.form.isPad
     panel.onStop = { [weak self] in self?.dictation.toggle() }
     panel.onCancel = { [weak self] in
@@ -198,6 +199,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     engine.resync()
     refresh()
     emojiPanel?.reload()  // the default skin tone may have changed in the app meanwhile
+    bar.showsHistory = historyStyle != .strip
     emojiSearch?.refresh()
     dictation.attach()
     if let p = Settings.shared.previewRecording {
@@ -236,6 +238,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
+    showHistory(false)  // it opens with the dictations as they are then
     dictation.detach()
     panel.stopTimer()
     webCapture?.tearDown()
@@ -615,6 +618,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
+  func keyboardViewHeldMic(_ v: KeyboardView) {
+    guard emojiSearch == nil, historyStyle == .strip else { return }
+    haptics.impactOccurred()
+    showHistory(true)
+  }
+
   func keyboardViewDelete(_ v: KeyboardView, wholeWord: Bool) {
     dlog("act", [.init("a", .s(wholeWord ? "deleteWord" : "delete")), .init("search", .b(emojiSearch != nil))])
     if let s = emojiSearch { s.deleteBackward(); return }
@@ -663,11 +672,61 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
+  // MARK: recent dictations (#278)
+
+  /// Open while the recent dictations show; dropped when they close.
+  private var historyPanel: HistoryPanel?
+  private var historyStyle: HistoryPanel.Style { Settings.shared.previewHistory.flatMap(HistoryPanel.Style.init) ?? .list }
+
+  /// Shows the recent dictations over the bar (and, but for the strip, over the keys), or takes them away.
+  private func showHistory(_ on: Bool) {
+    historyPanel?.removeFromSuperview()
+    historyPanel = nil
+    if on {
+      if emojiPanel != nil { showEmoji(false) }
+      let p = HistoryPanel(style: historyStyle)
+      p.onInsert = { [weak self] text in
+        guard let self else { return }
+        dlog("history", [.init("chars", .i(text.count))])  // its length only, as for a dictation
+        if let id = documentID { dictatedFields.insert(id) }
+        showHistory(false)
+        edit("history") { $0.insertFinished(text) }
+      }
+      p.onCopy = { [weak self] text in
+        guard let self else { return }
+        UIPasteboard.general.string = text
+        haptics.impactOccurred()
+        showHistory(false)
+        bar.showNotice("Copied")
+      }
+      p.onLetters = { [weak self] in self?.showHistory(false) }
+      p.translatesAutoresizingMaskIntoConstraints = false
+      view.insertSubview(p, belowSubview: panel)
+      NSLayoutConstraint.activate([
+        p.topAnchor.constraint(equalTo: view.topAnchor),
+        p.bottomAnchor.constraint(equalTo: historyStyle == .strip ? bar.bottomAnchor : keyboardView.bottomAnchor),
+        p.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+        p.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      ])
+      let empty = hasFullAccess ? "No dictations yet. Dictate with the mic key and they show here."
+        : "Allow Full Access to v2t in Settings to see your dictations here."
+      p.show(hasFullAccess ? RecentDictations.read() : [], emptyText: empty)
+      historyPanel = p
+    }
+    let covers = on && historyStyle != .strip
+    keyboardView.isHidden = covers || !panel.isHidden
+    keyboardView.accessibilityElementsHidden = covers
+    bar.isHidden = on || !panel.isHidden
+    bar.accessibilityElementsHidden = on
+    UIAccessibility.post(notification: .screenChanged, argument: historyPanel)
+  }
+
   // MARK: emoji
 
   /// Covers the bar and the keys with the emoji panel, or takes it away (ABC). The panel is dropped when it
   /// closes, with the emoji it has drawn: a keyboard's memory is tight.
   private func showEmoji(_ on: Bool) {
+    if on, historyPanel != nil { showHistory(false) }
     if on {
       let p = emojiPanel ?? makeEmojiPanel()
       emojiPanel = p
@@ -851,6 +910,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   private func startDictation() {
+    if historyPanel != nil { showHistory(false) }
     // a new request, whether or not its listening state is ever seen here (the app hand-off): no old timing
     waitEndedFrom = nil
     doneIn = nil

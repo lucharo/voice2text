@@ -104,6 +104,13 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "previewRecording") }
   }
 
+  /// Prototype only (#278): which history layout the keyboard opens with ("A", "B", "C"). The app sets or clears it at
+  /// every launch.
+  var previewHistory: String? {
+    get { defaults.string(forKey: "previewHistory") }
+    set { defaults.set(newValue, forKey: "previewHistory") }
+  }
+
   /// UI tests only: the keyboard draws its own globe key (true) or not (false) whatever iOS asks for, so a
   /// Face ID Simulator can show the Touch ID iPhone's bottom row. The app clears it on every launch.
   var previewGlobeKey: Bool? {
