@@ -27,7 +27,7 @@ is scaled so that speech power over noise power, both over the whole clip, is th
 (20, 10, 5, 0, -5 and -10 dB), and a mix that would clip is scaled down as a whole, which keeps the
 SNR. Writes `~/.v2t/eval/labelled/transit-<snr>/` with `audio/<id>.wav` (16-bit),
 `transcripts.tsv` (id, text) and `noise.tsv` (id, kind, offset in seconds); `grid.py prepare`
-then builds the manifests. `denoise_transit.py` writes a denoised copy of each set beside it.
+then builds the manifests. A set already written is skipped. `denoise_transit.py` writes a denoised copy of each set beside it.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ import numpy as np
 import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import grid  # noqa: E402  (the ls-clean sample, SEED and paths)
+import grid  # the ls-clean sample, SEED and paths
 
 LABELLED = grid.EVAL / "labelled"
 DEMAND = LABELLED / "demand"
@@ -120,6 +120,8 @@ def main() -> None:
         plan.append((clip, speech, noise[start : start + len(speech)], start / grid.SAMPLE_RATE))
     for snr in (None, *SNRS):
         root = grid.private_dir(LABELLED / set_name(snr))
+        if (root / "noise.tsv").exists():  # written last: the set is complete
+            continue
         audio_dir = grid.private_dir(root / "audio")
         texts, kinds_tsv = [], []
         for clip, speech, noise, offset in plan:

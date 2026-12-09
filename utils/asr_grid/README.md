@@ -147,6 +147,9 @@ uv venv ~/.v2t/eval/grid-envs/bark && VIRTUAL_ENV=~/.v2t/eval/grid-envs/bark \
 
 uv venv ~/.v2t/eval/grid-envs/transformers && VIRTUAL_ENV=~/.v2t/eval/grid-envs/transformers \
   uv pip install "transformers[torch,audio] @ git+https://github.com/huggingface/transformers" soundfile ${=SCORE}
+hf download CohereLabs/cohere-transcribe-2.0-nano
+# parakeet-v3-coreml reads v2t's own copy of the Core ML files; the grid loads offline, so fetch them once
+HF_HUB_OFFLINE=0 .venv/bin/python -c 'from v2t.coreml import model_folder; print(model_folder())'
 
 uv run --script utils/asr_grid/fetch_transit.py     # transit-noise sets (downloads LibriSpeech test-clean, DEMAND)
 uv run --script utils/asr_grid/denoise_transit.py   # their DeepFilterNet 3 copies
