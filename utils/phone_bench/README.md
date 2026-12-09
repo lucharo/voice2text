@@ -34,6 +34,25 @@ for example:
 hf download mlx-community/Qwen2.5-0.5B-Instruct-4bit --local-dir ~/.v2t/eval/phone-models/mlx-community__Qwen2.5-0.5B-Instruct-4bit
 ```
 
+**Parakeet v3 on MLX (`jobs/speech-3way.json`, #74):** `mlx-community/parakeet-tdt-0.6b-v3` ships 2.5 GB of
+float32 weights. `mlx-audio-swift` casts every parameter to bf16 while the float32 copy is still alive (~3.96 GB
+on the Mac), so iOS kills the app 1 s after launch on an 8 GB iPhone. Convert the snapshot to bf16 once on the
+Mac (~1.25 GB on disk, ~1.36 GB loaded, same text):
+
+```sh
+uv run tools/parakeet_bf16.py mlx-community/parakeet-tdt-0.6b-v3
+# writes ~/.v2t/eval/phone-models/v2t__parakeet-tdt-0.6b-v3-bf16
+```
+
+**Bark 3.0 Core ML (`Res/bark`, #72):** ConwayResearch's shipped palettised `BarkEncoder.mlpackage` takes ~288 s
+on first load on the iPhone ANE (and is killed for memory on GPU). Re-save its `w8`/`w15` functions to per-channel
+symmetric int8 (~573 MB, ~25 s first ANE load on iPhone 16 Pro, ~11 s on Mac, unchanged WER) and stage `Res/bark`:
+
+```sh
+./stage.py --bark /path/to/Underdog-Bark-3.0/coreml/ane
+# or run tools/bark_export.py <Underdog-Bark-3.0>/coreml/ane Res/bark directly
+```
+
 The `nemotron-unified` arm reads the `coreml/` files of FluidInference/nemotron-labs-unified-asr-0.6b-coreml,
 flattened into one folder (`jobs/nemotron-unified.json` uses the int8 offline encoder and the fp16 1.12 s
 stream; `jobs/nemotron-stream-int8.json` compares the fp16 and int8 1.12 s streams):
