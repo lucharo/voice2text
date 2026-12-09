@@ -17,12 +17,12 @@ import V2TSpeech
     return d
   }()
 
-  func keyboard(_ speech: WordsSpeech, seconds: Double = 2) throws -> (LocalDictation, LocalDictationTests.Box) {
+  func keyboard(_ speech: WordsSpeech, seconds: Double = 2, inbox: URL? = nil) throws -> (LocalDictation, LocalDictationTests.Box) {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let words = PersonalDictionary(file: dir.appending(path: "dictionary.txt"))
     try words.save(PersonalDictionary.header)
     let d = LocalDictation(source: KeyboardMic(seconds: seconds), speech: SpeechLoader(model: speech, language: { "en" }, defaults: defaults),
-                           dictionary: words, cleaner: { nil }, inbox: inbox, audio: audio, language: { "en" })
+                           dictionary: words, cleaner: { nil }, inbox: inbox ?? self.inbox, audio: audio, language: { "en" })
     let box = LocalDictationTests.Box()
     d.onText = { box.texts.append($0) }
     d.onError = { box.errors.append($0) }
@@ -61,6 +61,21 @@ import V2TSpeech
     #expect(kept.map(\.text) == ["left the app mid sentence"])
     #expect(kept.map(\.id) == waiting.map(\.id))
     #expect(kept.first?.isUnfinished == false)
+    #expect(recordings == [])
+  }
+
+  /// A recording whose History entry cannot be written (a full disk) would never be found again: it is not kept.
+  @Test func aRecordingWithNoEntryIsNotKept() async throws {
+    let speech = WordsSpeech("no room for this one", holdLoad: true)
+    let (d, _) = try keyboard(speech, inbox: dir.appending(path: "missing/inbox.jsonl"))
+
+    d.start()
+    d.keyboardClosed()
+    let recorded = recordings
+    await speech.releaseLoad()
+    try await waitUntilIdle(d)
+
+    #expect(recorded == [])
     #expect(recordings == [])
   }
 
@@ -257,6 +272,29 @@ import V2TSpeech
     #expect(dictation.resumeErrors[older] != nil)
     #expect(dictation.resumeErrors[newer] == nil)
     #expect(recordings == [a])
+  }
+
+  /// The keyboard finishes one while the app transcribes another: the app leaves the keyboard's text alone.
+  @Test func aDictationTheKeyboardFinishesMeanwhileKeepsItsText() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech)
+    let older = UUID(), newer = UUID(), at = Date(timeIntervalSince1970: 1_000)
+    let a = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 16_000), id: older, in: audio))
+    let b = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 24_000), id: newer, in: audio))
+    try dictation.history.add(Dictation(id: older, text: "", date: at, language: "en", audio: a))
+    try dictation.history.add(Dictation(id: newer, text: "", date: at.addingTimeInterval(60), language: "en", audio: b))
+    await speech.holdTheNextDecode()
+
+    let run = Task { await dictation.resumeUnfinished(first: older) }
+    await speech.waitUntilHeld()
+    let keyboards = Dictation(id: newer, text: "from the keyboard", date: at.addingTimeInterval(60), language: "en")
+    try dictation.history.finish(keyboards)  // as History takes it from the inbox
+    await speech.release()
+    _ = await run.value
+
+    #expect(await speech.decodes == [16_000])
+    #expect(History(file: dir.appending(path: "h.json")).items.map(\.text) == ["from the keyboard", "<16000>"])
+    #expect(recordings == [])
   }
 
   /// iOS takes the microphone mid-dictation (a call, Siri): what was recorded is transcribed and kept, not dropped.

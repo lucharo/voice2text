@@ -569,12 +569,13 @@ import V2TSpeech
   /// a dictation (it may be finishing this one; `first`, the user's tap, does not wait for it) or a dictation runs here.
   @discardableResult
   func resumeUnfinished(first: Dictation.ID? = nil) async -> Resume {  // internal for tests
-    let waiting = history.items.filter(\.isUnfinished)
-    for d in waiting.filter({ $0.id == first }) + waiting.filter({ $0.id != first }) {
-      guard let name = d.audio else { continue }
-      if first == nil, DictationChannel.keyboardIsLoading(defaults, now: now(), within: DictationChannel.keyboardAliveTimeout) { return .keyboardBusy }
+    let waiting = history.items.filter(\.isUnfinished).map(\.id)
+    for id in waiting.filter({ $0 == first }) + waiting.filter({ $0 != first }) {
+      // read again: the keyboard may have finished it, or the user deleted it, while an earlier one was transcribed
+      guard let d = history.items.first(where: { $0.id == id }), let name = d.audio else { continue }
+      if id != first, DictationChannel.keyboardIsLoading(defaults, now: now(), within: DictationChannel.keyboardAliveTimeout) { return .keyboardBusy }
       guard state == .idle || state == .needsApp, !deletingModel else { return .stopped }
-      guard let samples = UnfinishedAudio.read(name, in: history.audio) else { try? history.delete(d.id); continue }
+      guard let samples = UnfinishedAudio.read(name, in: history.audio) else { dropUnfinished(id); continue }
       guard modelOnDevice, recommendation.tier != .notSupported else { resumeErrors[d.id] = "Download the speech model to transcribe it."; return .stopped }
       resuming = d.id
       defer { resuming = nil }
@@ -587,7 +588,7 @@ import V2TSpeech
         let raw = try await PieceTranscriber { [engine] in try await engine.transcribe($0, language: language) }.finish(samples).text
         let speech = ContinuousClock.now - started
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { try? history.delete(d.id); continue }
+        guard !text.isEmpty else { dropUnfinished(id); continue }
         let heard = text
         dictionary.reload()
         var cleanup: Duration?
@@ -606,6 +607,11 @@ import V2TSpeech
       }
     }
     return .done
+  }
+
+  /// Removes an unfinished dictation with nothing to transcribe, unless its text reached History meanwhile.
+  private func dropUnfinished(_ id: Dictation.ID) {
+    if history.items.first(where: { $0.id == id })?.isUnfinished == true { try? history.delete(id) }
   }
 
   private func publish(_ s: DictationState) {
