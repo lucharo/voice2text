@@ -3413,16 +3413,155 @@ class V2TSmokeTests(unittest.TestCase):
             kCGHIDEventTap=0,
         )
 
-        with (
-            mock.patch.dict(
-                sys.modules, {"AppKit": fake_appkit, "Quartz": fake_quartz}
-            ),
-            mock.patch.object(app.time, "sleep"),
-        ):
+        with mock.patch.dict(sys.modules, {"AppKit": fake_appkit, "Quartz": fake_quartz}):
             voice.paste_to_cursor("dictated")
+            voice.restore_clipboard()
 
         pasteboard.clearContents.assert_called_once()
         pasteboard.writeObjects_.assert_not_called()
+
+    class _Item:
+        """An NSPasteboardItem: alloc().init(), then data by type."""
+
+        @classmethod
+        def alloc(cls):
+            return cls()
+
+        def init(self):
+            self.data = {}
+            return self
+
+        def setData_forType_(self, data, kind):
+            self.data[kind] = data
+
+        def types(self):
+            return list(self.data)
+
+        def dataForType_(self, kind):
+            return self.data.get(kind)
+
+    class _Pasteboard:
+        """The general pasteboard: items, and a change count every write bumps."""
+
+        TEXT = "public.utf8-plain-text"
+
+        def __init__(self, item_class, text):
+            self.item_class, self.changes, self.items = item_class, 0, []
+            self.copy(text)
+
+        def copy(self, text):  # what Cmd+C in another app does
+            self.clearContents()
+            self.setString_forType_(text, self.TEXT)
+
+        def text(self):
+            return self.items[0].dataForType_(self.TEXT) if self.items else None
+
+        def changeCount(self):
+            return self.changes
+
+        def pasteboardItems(self):
+            return list(self.items)
+
+        def clearContents(self):
+            self.items, self.changes = [], self.changes + 1
+
+        def setString_forType_(self, text, kind):
+            item = self.item_class.alloc().init()
+            item.setData_forType_(text, kind)
+            self.items = [item]
+            return True
+
+        def writeObjects_(self, items):
+            self.items = list(items)
+            return True
+
+    def _clipboard(self, text):
+        board = self._Pasteboard(self._Item, text)
+        appkit = types.SimpleNamespace(NSPasteboardItem=self._Item, NSPasteboardTypeString=board.TEXT)
+        patch = mock.patch.dict(sys.modules, {"AppKit": appkit})
+        patch.start()
+        self.addCleanup(patch.stop)
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        self.addCleanup(voice.restore_clipboard)
+        return voice, board
+
+    def test_an_app_slow_to_take_the_paste_still_gets_the_dictation(self):
+        # #276: v2t put the old clipboard back 0.3 s after Cmd+V, so an app that read the
+        # clipboard later pasted that instead of the dictation.
+        voice, board = self._clipboard("copied earlier")
+        pasted = []
+        reader = threading.Timer(0.6, lambda: pasted.append(board.text()))
+
+        t0 = time.perf_counter()
+        voice._paste(board, "dictated", reader.start)
+        returned_s = time.perf_counter() - t0
+        timer = voice.pending_restore[0]
+        reader.join(5)
+        timer.join(5)
+
+        self.assertEqual(pasted, ["dictated"])
+        self.assertEqual(board.text(), "copied earlier")
+        self.assertLess(returned_s, 0.25)  # the wait no longer holds up the next dictation
+
+    def test_a_paste_before_the_last_restore_keeps_the_users_clipboard(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "one", lambda: None)
+        voice._paste(board, "two", lambda: None)
+        voice.restore_clipboard()
+
+        self.assertEqual(board.text(), "copied earlier")
+
+    def test_a_timer_never_restores_a_later_paste(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "one", lambda: None)
+        first = voice.pending_restore
+        voice._paste(board, "two", lambda: None)
+        voice.restore_clipboard(only=first[1])  # the first paste's timer, firing late
+
+        self.assertEqual(board.text(), "two")
+        voice.restore_clipboard()
+        self.assertEqual(board.text(), "copied earlier")
+
+    def test_a_restart_brings_the_clipboard_back_first(self):
+        voice, board = self._clipboard("copied earlier")
+        voice._paste(board, "dictated", lambda: None)
+
+        with (
+            mock.patch.object(app, "CLIPBOARD_RESTORE_S", 0.05),
+            mock.patch.object(voice, "_await_mic_closed"),
+            mock.patch.object(voice, "_clear_status"),
+            mock.patch.object(app.os, "execv") as execv,
+        ):
+            voice._reload()
+
+        execv.assert_called_once()
+        self.assertEqual(board.text(), "copied earlier")
+        self.assertIsNone(voice.pending_restore)
+
+    def test_a_stop_while_the_clipboard_settles_stops_rather_than_restarts(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+
+        def stop_meanwhile():
+            voice.stopping = True
+
+        with (
+            mock.patch.object(voice, "settle_clipboard", side_effect=stop_meanwhile),
+            mock.patch.object(app.os, "execv") as execv,
+        ):
+            voice._restart_for_microphone()
+
+        execv.assert_not_called()
+
+    def test_a_copy_after_the_paste_is_kept(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "dictated", lambda: None)
+        board.copy("copied after")
+        voice.restore_clipboard()
+
+        self.assertEqual(board.text(), "copied after")
 
     def test_paste_aborts_before_clear_if_clipboard_snapshot_keeps_changing(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))

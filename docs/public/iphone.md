@@ -176,7 +176,7 @@ flowchart LR
   shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it.
 
 <figure markdown>
-  ![The This iPhone card with its How we chose this model link, then Storage: the speech model at 1.85 GB with Delete speech model, and Dictations with the line Text only. Audio is never saved.](images/iphone/storage.png){ width="340" }
+  ![The This iPhone card with its How we chose this model link, then Storage: the speech model at 1.86 GB with Delete speech model, and Dictations with the line Text only. A recording is kept only until it is transcribed.](images/iphone/storage.png){ width="340" }
   <figcaption>The device card and Storage (Clear History sits just below). Sizes are the Simulator's; a phone's may differ.</figcaption>
 </figure>
 
