@@ -493,6 +493,20 @@ precision = "bf16"
 disk_gb = 0.914
 note = "transformers' main branch on PyTorch's MPS device, as its card runs it (mlx-audio 0.5.7 cannot load it); told each clip's language, verbatim, greedy."
 
+[systems.cohere-transcribe-2-nano-coreml]
+model = "cohere-transcribe-2-nano"
+engine = "fluidaudio"
+precision = "int8 encoder, fp16 decoder"
+disk_gb = 0.530
+note = "FluidInference's Core ML port (q8/: cohere_encoder_v3, cohere_decoder_cache_external_v4, vocab.json) through FluidAudio's CoherePipeline, both on the Neural Engine, as a phone would ship it; told each clip's language, verbatim, no word timestamps."
+
+[systems.cohere-transcribe-2-nano-coreml-f16]
+model = "cohere-transcribe-2-nano"
+engine = "fluidaudio"
+precision = "fp16"
+disk_gb = 0.887
+note = "As cohere-transcribe-2-nano-coreml with the fp16 encoder (f16/)."
+
 [systems.wispr-flow]
 model = "wispr-flow"
 engine = "cloud"
