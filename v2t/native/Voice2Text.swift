@@ -2075,10 +2075,15 @@ final class Pill: NSObject {
     /// Twice a second: a moved caret or a click into another field brings the
     /// bubble along within half a second, for two accessibility reads a second.
     private static let followInterval: TimeInterval = 0.5
+    /// Minimum gap between mid-dictation Space-loss rebuilds, so a Space that no
+    /// window may join cannot cause a rebuild loop.
+    static let rebuildCooldown: TimeInterval = 1.0
     private var follower: Timer?
     private var following = false  // a read in flight; a hung app skips polls, never stacks them
     private var dictating = false  // from recording until the pill is put away: accessibility to release
     private var followGeneration = 0  // bumped on hide and on a new recording: stale reads are dropped
+    private var renewableAt: TimeInterval = -.infinity
+    private var spaceObserver: NSObjectProtocol?
     private static let followQueue = DispatchQueue(label: "voice2text.pill.follow")
     private var followQueue: DispatchQueue { Self.followQueue }
     private var target: NSRect?  // the caret the bubble's tail points at, real or estimated
@@ -2088,6 +2093,14 @@ final class Pill: NSObject {
     var onLog: ((String) -> Void)?
     /// The menu bar icon's frame on screen: the engine's start and stop show under it.
     var anchor: (() -> NSRect?)?
+    /// Peak opacity when visible; tests set 0 so real panels never flash on screen.
+    var opacity: CGFloat = 1
+    /// Injectable Space membership check and monotonic clock for native tests.
+    var isPanelOnActiveSpace: (NSPanel) -> Bool = { $0.isOnActiveSpace }
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var panelNumber: Int { panel.windowNumber }
+    var isPanelVisible: Bool { panel.isVisible }
+    var panelIgnoresMouseEvents: Bool { panel.ignoresMouseEvents }
     private let undoButton = NSButton(title: "Undo", target: nil, action: nil)
     var style: PillStyle {
         get { PillStyle(rawValue: UserDefaults.standard.string(forKey: "pillPlacement") ?? "") ?? .cursorBubble }
@@ -2126,6 +2139,34 @@ final class Pill: NSObject {
         undoButton.action = #selector(undo)
         undoButton.isHidden = true
         view.addSubview(undoButton)
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.keepOnActiveSpace()
+        }
+    }
+
+    deinit {
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+        }
+    }
+
+    /// Replace the panel with a fresh one and destroy the old WindowServer window.
+    /// Closing a macOS full-screen Space collapses an existing `.canJoinAllSpaces`
+    /// panel onto a single desktop; a fresh panel joins every desktop and
+    /// full-screen Space again (#46, #49).
+    private func renewPanel() {
+        let ignoresMouse = panel.ignoresMouseEvents
+        autoreleasepool {
+            let old = panel
+            old.orderOut(nil)
+            old.contentView = nil
+            old.close()
+            panel = Self.makePanel()
+        }
+        panel.ignoresMouseEvents = ignoresMouse
+        panel.contentView = view
     }
 
     @objc private func undo() { onUndo?() }
@@ -2214,30 +2255,38 @@ final class Pill: NSObject {
     /// is a document or terminal pane, and the pill sits at its bottom centre.
     private func show() {
         guard view.phase == "status" ? screen != nil : place() else { return }
+        renewableAt = -.infinity
+        renewPanel()
         position()
         panel.invalidateShadow()
         panel.alphaValue = 0
         panel.orderFrontRegardless()
-        // A day-old panel was found pinned to one desktop despite joining all
-        // of them, so it never showed on the others (2026-10-13, cause unknown);
-        // a new panel joins every desktop.
-        if !panel.isOnActiveSpace {
-            log("rebuilt: was off the active space")
-            let stale = panel
-            panel = Self.makePanel()
-            panel.ignoresMouseEvents = stale.ignoresMouseEvents
-            stale.orderOut(nil)
-            panel.contentView = view
-            position()
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-        }
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 1 }
         visible = true
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = opacity }
         startTicker()
         let follower = Timer(timeInterval: Self.followInterval, repeats: true) { [weak self] _ in self?.follow() }
         RunLoop.main.add(follower, forMode: .common)
         self.follower = follower
+    }
+
+    /// If macOS dropped the visible panel off the active Space (e.g. switching to a
+    /// full-screen app or another desktop mid-dictation), replace it immediately.
+    @discardableResult
+    func keepOnActiveSpace() -> Bool {
+        guard visible, !isPanelOnActiveSpace(panel) else { return false }
+        let currentTime = now()
+        guard currentTime >= renewableAt else { return false }
+        let oldID = panel.windowNumber
+        renewPanel()
+        position()
+        panel.invalidateShadow()
+        panel.alphaValue = opacity
+        panel.orderFrontRegardless()
+        if !isPanelOnActiveSpace(panel) {
+            renewableAt = currentTime + Self.rebuildCooldown
+        }
+        log("rebuilt: was off the active space (from wid \(oldID))")
+        return true
     }
 
     /// Animation frames at half the original 20 Hz history speed, with two-sample
@@ -2257,7 +2306,9 @@ final class Pill: NSObject {
     /// timeout) and move the bubble when the caret or the field changed. The
     /// Undo chip stays put: it belongs to the dictation just cancelled.
     private func follow() {
-        guard visible, !following, view.phase != "cancelled", view.phase != "status", style == .cursorBubble else { return }
+        guard visible else { return }
+        keepOnActiveSpace()
+        guard !following, view.phase != "cancelled", view.phase != "status", style == .cursorBubble else { return }
         following = true
         let generation = followGeneration
         followQueue.async { [weak self] in
@@ -2271,6 +2322,7 @@ final class Pill: NSObject {
                 else { return }
                 self.focus = now
                 if self.place() { self.position() }
+                self.keepOnActiveSpace()
                 self.log("moved")
             }
         }
@@ -2303,7 +2355,11 @@ final class Pill: NSObject {
     }
 
     private func position() {
+        let screen = self.screen.flatMap { current in
+            NSScreen.screens.first(where: { $0 == current })
+        } ?? NSScreen.main
         guard let screen else { return }
+        self.screen = screen
         let area = screen.visibleFrame
         var size = view.phase == "cancelled" ? NSSize(width: 214, height: 34) : view.compactSize
         size.width = min(size.width, area.width - 16)
@@ -2625,9 +2681,32 @@ final class Pill: NSObject {
         accessibility.release(immediate: immediate)
     }
 
+    /// Stop timers and clear visible/following state without starting a fade animation.
+    private func stopTracking() {
+        visible = false
+        renewableAt = -.infinity
+        ticker?.invalidate()
+        ticker = nil
+        follower?.invalidate()
+        follower = nil
+        followGeneration += 1
+        following = false
+    }
+
     /// On quit, mid-dictation or idle-hold included: no app is left with an accessibility switch on.
     func teardown() {
-        hide()
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver = nil
+        }
+        stopTracking()
+        autoreleasepool {
+            let old = panel
+            old.orderOut(nil)
+            old.contentView = nil
+            old.close()
+            panel = Self.makePanel()
+        }
         followQueue.sync { Self.releaseAccessibility(immediate: true) }
     }
 
@@ -2636,21 +2715,24 @@ final class Pill: NSObject {
     private func log(_ event: String) {
         let at = { (rect: NSRect?) in rect.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "none" }
         onLog?("pill \(event): \(focus.source.isEmpty ? "no focus" : focus.source), caret \(at(focus.caret)), box \(at(focus.box)), "
-            + "frame \(at(visible ? panel.frame : nil)), screen \(at(screen?.frame)), on active space \(panel.isOnActiveSpace)")
+            + "frame \(at(visible ? panel.frame : nil)), screen \(at(screen?.frame)), on active space \(isPanelOnActiveSpace(panel)), wid \(panel.windowNumber)")
     }
 
     private func hide() {
         guard visible else { return }
-        visible = false
-        ticker?.invalidate()
-        ticker = nil
-        follower?.invalidate()
-        follower = nil
-        followGeneration += 1
-        following = false
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; panel.animator().alphaValue = 0 }) { [weak self] in
-            guard let self, !self.visible else { return }
-            self.panel.orderOut(nil)
+        stopTracking()
+        let closing = panel
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; closing.animator().alphaValue = 0 }) { [weak self] in
+            autoreleasepool {
+                guard let self, !self.visible, self.panel === closing else { return }
+                let ignoresMouse = closing.ignoresMouseEvents
+                closing.orderOut(nil)
+                closing.contentView = nil
+                closing.close()
+                let idle = Self.makePanel()
+                idle.ignoresMouseEvents = ignoresMouse
+                self.panel = idle
+            }
         }
     }
 }
