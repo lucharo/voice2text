@@ -190,7 +190,7 @@
     "Claude Code"
    ],
    "disfluencies": false,
-   "text": "Send Clod the report today.",
+   "text": "Send clod the report today.",
    "counts": {
     "restored": 0,
     "reverted": 3,
@@ -205,7 +205,7 @@
     "Claude Code"
    ],
    "disfluencies": true,
-   "text": "Send Clod the report today.",
+   "text": "Send clod the report today.",
    "counts": {
     "restored": 0,
     "reverted": 3,
@@ -280,7 +280,7 @@
     "Claude Code"
    ],
    "disfluencies": false,
-   "text": "Send Clod one today.",
+   "text": "Send clod one today.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -295,7 +295,7 @@
     "Claude Code"
    ],
    "disfluencies": true,
-   "text": "Send Clod one today.",
+   "text": "Send clod one today.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -577,7 +577,7 @@
     "5.1"
    ],
    "disfluencies": false,
-   "text": "We met Him yesterday.",
+   "text": "We met him yesterday.",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -595,7 +595,7 @@
     "5.1"
    ],
    "disfluencies": true,
-   "text": "We met Him yesterday.",
+   "text": "We met him yesterday.",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -649,7 +649,7 @@
     "5.1"
    ],
    "disfluencies": false,
-   "text": "Ship It on Friday.",
+   "text": "Ship it on Friday.",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -667,7 +667,7 @@
     "5.1"
    ],
    "disfluencies": true,
-   "text": "Ship It on Friday.",
+   "text": "Ship it on Friday.",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -685,7 +685,7 @@
     "5.1"
    ],
    "disfluencies": false,
-   "text": "Ask Clot today.",
+   "text": "Ask clot today.",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -703,7 +703,7 @@
     "5.1"
    ],
    "disfluencies": true,
-   "text": "Ask Clot today.",
+   "text": "Ask clot today.",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -1453,7 +1453,7 @@
     "Claude"
    ],
    "disfluencies": false,
-   "text": "Tell The team hi.",
+   "text": "Tell the team hi.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -1467,7 +1467,7 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "Tell The team hi.",
+   "text": "Tell the team hi.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -1579,6 +1579,592 @@
    "counts": {
     "restored": 0,
     "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she left. him too",
+   "clean": "She left. Claude too.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": false,
+   "text": "She left. Him too.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she left. him too",
+   "clean": "She left. Claude too.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": true,
+   "text": "She left. Him too.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she left? him too",
+   "clean": "She left? Claude too.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": false,
+   "text": "She left? Him too.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she left? him too",
+   "clean": "She left? Claude too.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": true,
+   "text": "She left? Him too.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she left! him too",
+   "clean": "She left! Claude too.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": false,
+   "text": "She left! Him too.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she left! him too",
+   "clean": "She left! Claude too.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": true,
+   "text": "She left! Him too.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she said \"done.\" him",
+   "clean": "She said \"done.\" Claude.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": false,
+   "text": "She said \"done.\" Him.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she said \"done.\" him",
+   "clean": "She said \"done.\" Claude.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": true,
+   "text": "She said \"done.\" Him.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she leaves him",
+   "clean": "She left. Claude.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": false,
+   "text": "She leaves. Him.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she leaves him",
+   "clean": "She left. Claude.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": true,
+   "text": "She leaves. Him.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she leaves him",
+   "clean": "She left, Claude.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": false,
+   "text": "She leaves, him.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "she leaves him",
+   "clean": "She left, Claude.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": true,
+   "text": "She leaves, him.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send 5 Claude reports.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": false,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send 5 Claude reports.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": true,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send Claude GPT-4 reports.",
+   "vocabulary": [
+    "Claude",
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send Claude GPT-4 reports.",
+   "vocabulary": [
+    "Claude",
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send GPT-4 Claude reports.",
+   "vocabulary": [
+    "Claude",
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send GPT-4 Claude reports.",
+   "vocabulary": [
+    "Claude",
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send Claude 5.1 reports.",
+   "vocabulary": [
+    "Claude",
+    "5.1"
+   ],
+   "disfluencies": false,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send Claude 5.1 reports.",
+   "vocabulary": [
+    "Claude",
+    "5.1"
+   ],
+   "disfluencies": true,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send four reports",
+   "clean": "Please send 4 GPT-4 reports.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Please send four reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send four reports",
+   "clean": "Please send 4 GPT-4 reports.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Please send four reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send four reports",
+   "clean": "Please send GPT-4 GPT-4 reports.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Please send four reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send four reports",
+   "clean": "Please send GPT-4 GPT-4 reports.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Please send four reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send four reports",
+   "clean": "Please send GPT-4 reports.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Please send four reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send four reports",
+   "clean": "Please send GPT-4 reports.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Please send four reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt four",
+   "clean": "Ask GPT-4 4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Ask gpt four.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt four",
+   "clean": "Ask GPT-4 4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Ask gpt four.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt four",
+   "clean": "Ask GPT-4 GPT-4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Ask gpt four.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt four",
+   "clean": "Ask GPT-4 GPT-4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Ask gpt four.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt five",
+   "clean": "Ask GPT-4 5.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Ask gpt five.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt five",
+   "clean": "Ask GPT-4 5.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Ask gpt five.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Ask gpt.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Ask gpt.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask four",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Ask four.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask four",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Ask four.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send # Claude reports.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": false,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send clod reports",
+   "clean": "Please send # Claude reports.",
+   "vocabulary": [
+    "Claude"
+   ],
+   "disfluencies": true,
+   "text": "Please send clod reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send five reports",
+   "clean": "Please send # 5 reports.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Please send five reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "please send five reports",
+   "clean": "Please send # 5 reports.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Please send five reports.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt four five",
+   "clean": "Ask GPT-4 5.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Ask GPT-4 5.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask gpt four five",
+   "clean": "Ask GPT-4 5.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Ask GPT-4 5.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
     "removed": 0
    }
   },
@@ -3879,7 +4465,7 @@
    "clean": "Ask GPT-4.",
    "vocabulary": [],
    "disfluencies": false,
-   "text": "Ask Gpt four.",
+   "text": "Ask gpt four.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -3891,7 +4477,7 @@
    "clean": "Ask GPT-4.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "Ask Gpt four.",
+   "text": "Ask gpt four.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -3903,7 +4489,7 @@
    "clean": "The balance is US$-40 today.",
    "vocabulary": [],
    "disfluencies": false,
-   "text": "The balance is Forty dollars today.",
+   "text": "The balance is forty dollars today.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -3915,7 +4501,7 @@
    "clean": "The balance is US$-40 today.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "The balance is Forty dollars today.",
+   "text": "The balance is forty dollars today.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -4293,7 +4879,7 @@
     "Claude"
    ],
    "disfluencies": false,
-   "text": "Habla con El jefe ma\u00f1ana.",
+   "text": "Habla con el jefe ma\u00f1ana.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -4307,7 +4893,7 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "Habla con El jefe ma\u00f1ana.",
+   "text": "Habla con el jefe ma\u00f1ana.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -4757,7 +5343,7 @@
     "5.1"
    ],
    "disfluencies": false,
-   "text": "It twenty uh We it qu\u00e9 said?",
+   "text": "It twenty uh we it qu\u00e9 said?",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -4775,7 +5361,7 @@
     "5.1"
    ],
    "disfluencies": true,
-   "text": "It twenty uh We it qu\u00e9 said?",
+   "text": "It twenty uh we it qu\u00e9 said?",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -4937,7 +5523,7 @@
     "5.1"
    ],
    "disfluencies": false,
-   "text": "Says is says Ship clod",
+   "text": "Says is says ship clod",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -4955,7 +5541,7 @@
     "5.1"
    ],
    "disfluencies": true,
-   "text": "Says is says Ship clod",
+   "text": "Says is says ship clod",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -5051,7 +5637,7 @@
    "clean": "Clod Codex it we;.",
    "vocabulary": [],
    "disfluencies": false,
-   "text": "Clod Can it we;.",
+   "text": "Clod can it we;.",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -5063,7 +5649,7 @@
    "clean": "Clod Codex it we;.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "Clod Can it we;.",
+   "text": "Clod can it we;.",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -5253,7 +5839,7 @@
     "Claude"
    ],
    "disfluencies": false,
-   "text": "A today Ma\u00f1ana five it",
+   "text": "A today ma\u00f1ana five it",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -5267,7 +5853,7 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "A today Ma\u00f1ana five it",
+   "text": "A today ma\u00f1ana five it",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -5413,7 +5999,7 @@
     "Claude"
    ],
    "disfluencies": false,
-   "text": "Send Is the clod uh",
+   "text": "Send is the clod uh",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -5427,7 +6013,7 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "Send Is the clod uh",
+   "text": "Send is the clod uh",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -5807,7 +6393,7 @@
    "clean": "Ma\u00f1ana uh um Codex it it five?",
    "vocabulary": [],
    "disfluencies": false,
-   "text": "uh um The it it five?",
+   "text": "uh um the it it five?",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -5819,7 +6405,7 @@
    "clean": "Ma\u00f1ana uh um Codex it it five?",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "uh um The it it five?",
+   "text": "uh um the it it five?",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -6041,7 +6627,7 @@
     "Claude"
    ],
    "disfluencies": false,
-   "text": "We report today Ma\u00f1ana three codecs.",
+   "text": "We report today ma\u00f1ana three codecs.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -6055,7 +6641,7 @@
     "Claude"
    ],
    "disfluencies": true,
-   "text": "We report today Ma\u00f1ana three codecs.",
+   "text": "We report today ma\u00f1ana three codecs.",
    "counts": {
     "restored": 0,
     "reverted": 2,
@@ -8959,7 +9545,7 @@
    "clean": "It needs 256 GB.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "It needs 256 Megs.",
+   "text": "It needs 256 megs.",
    "counts": {
     "restored": 0,
     "reverted": 1,
@@ -9727,7 +10313,7 @@
    "clean": "It was -40 GB.",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "It was -40 Bucks and two gigs.",
+   "text": "It was -40 bucks and two gigs.",
    "counts": {
     "restored": 0,
     "reverted": 4,
