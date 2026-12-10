@@ -15,6 +15,7 @@ Runtimes ("arms") one app can alternate:
 | `mlx-stt` | speech | a speech model through mlx-audio-swift (`options.model_type`, default parakeet) | folder in Documents/models |
 | `bark` | speech | Bark 3.0's Core ML encoder plus a Swift decoder (`options.units`: ane, gpu, cpu, all) | bundled in Res/bark |
 | `nemotron-unified` | speech | Nemotron-Labs Unified ASR through FluidAudio on Core ML (`options`: `mode` offline or stream, `precision` int8 or fp16, `context` 70,7,7, `lang` clip, auto or a code) | folder in Documents/models holding the repo's `coreml/` files |
+| `cohere-nano` | speech | Cohere Transcribe 2 Nano through FluidAudio's CoherePipeline on Core ML (`options`: `lang` clip or a code, `units` ane, gpu, cpu or all) | folder in Documents/models holding one precision folder of the repo (`q8/` or `f16/`) |
 
 ## Set up
 
@@ -25,6 +26,11 @@ cd utils/phone_bench
 ```
 
 `stage.py` describes each resource. They are not committed; `res-manifest.json` pins every file by SHA-256.
+Without a copy of `Res`, `tools/clips_from_grid.py` rebuilds `Res/clips` from the ASR grid's sample sets
+(`~/.v2t/eval/grid/sets`, on a Mac: it uses afconvert) and checks every file against the manifest; `Res/models` is
+the `Decoder`, `Encoder_v2`, `JointDecisionv3` and `Preprocessor` folders plus `config.json`, `parakeet_vocab.json`
+and `parakeet_v3_vocab.json` of FluidInference/parakeet-tdt-0.6b-v3-coreml. A speech-only job runs with empty
+`Res/bark` and `Res/cleanup` folders.
 Set `V2T_TEAM` to your Apple development team before `setup.sh` if it is not the default.
 
 Models the job reads from Documents/models come from `~/.v2t/eval/phone-models/<org>__<repo>` on the Mac,
@@ -59,10 +65,21 @@ stream; `jobs/nemotron-stream-int8.json` compares the fp16 and int8 1.12 s strea
 
 ```sh
 hf download FluidInference/nemotron-labs-unified-asr-0.6b-coreml --local-dir /tmp/nemotron-unified \
-  --include 'coreml/*.json' 'coreml/nemotron_unified_decoder.mlmodelc/*' 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder_int8.mlmodelc/*' 'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc/*'
+  --include 'coreml/vocab.json' --include 'coreml/metadata.json' \
+  --include 'coreml/nemotron_unified_decoder.mlmodelc/*' --include 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder_int8.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc/*'
 mv /tmp/nemotron-unified/coreml ~/.v2t/eval/phone-models/FluidInference__nemotron-labs-unified-asr-0.6b-coreml
+```
+
+The `cohere-nano` arm reads one precision folder of FluidInference/cohere-transcribe-2.0-nano-coreml
+(`jobs/cohere-nano.json`: the INT8 encoder a phone would ship, beside Parakeet v3, #275):
+
+```sh
+hf download FluidInference/cohere-transcribe-2.0-nano-coreml --local-dir /tmp/cohere-nano \
+  --include 'q8/vocab.json' --include 'q8/cohere_encoder_v3.mlmodelc/*' \
+  --include 'q8/cohere_decoder_cache_external_v4.mlmodelc/*'
+mv /tmp/cohere-nano/q8 ~/.v2t/eval/phone-models/FluidInference__cohere-transcribe-2.0-nano-coreml-q8
 ```
 
 Stream with the int8 encoder (`"precision": "int8"`): on the iPhone it took 31 ms per 0.56 s step against 347 ms for fp16, with the same text (`jobs/nemotron-stream-int8.json`, #85). Leave out whichever encoders a job does not use to keep the push small.

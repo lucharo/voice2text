@@ -214,6 +214,20 @@ SYSTEMS = {
     # Cohere Transcribe 2 Nano (7 Dec 2026, 456M, Apache-2.0) through transformers, as its
     # model card runs it; MLX conversions exist but mlx-audio 0.5.7 has no cohere_asr_v2 (#275)
     "cohere-transcribe-2-nano": ("transformers", "CohereLabs/cohere-transcribe-2.0-nano", "offline"),
+    # ...and FluidInference's Core ML port of it through FluidAudio's CoherePipeline
+    # (fa_helper), encoder and decoder on the Neural Engine, as an iPhone would run it:
+    # the INT8 encoder (q8/, 345 MB) a phone would ship, and the fp16 one (f16/, 685 MB);
+    # both with the fp16 decoder, told the clip's language, verbatim
+    "cohere-transcribe-2-nano-coreml": (
+        "fluidaudio",
+        "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=q8",
+        "offline",
+    ),
+    "cohere-transcribe-2-nano-coreml-f16": (
+        "fluidaudio",
+        "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=f16",
+        "offline",
+    ),
     # Wispr Flow's cloud service through the desktop app's own gRPC route, run by
     # .ignored_scripts/wispr_api.py, local only (not `run`): one request per clip after release
     "wispr-flow-api": ("wispr-cloud", "flow_api.v1.TranscriptionService/Transcribe", "offline"),
@@ -806,8 +820,14 @@ class Fermion:
         return self.model.transcribe_array(audio)[0].strip()
 
 
-FA_HELPER = Path(__file__).resolve().parent / "fa_helper/.build/release/fa-helper"
+# V2T_FA_HELPER: a helper built outside a synced checkout (swift build --scratch-path DIR
+# leaves DIR/release/fa-helper), so its 1 GB .build does not travel with the tree
+FA_HELPER = Path(
+    os.environ.get("V2T_FA_HELPER")
+    or Path(__file__).resolve().parent / "fa_helper/.build/release/fa-helper"
+)
 NEMOTRON_UNIFIED_DIR = EVAL / "grid-models/nemotron-unified-coreml/coreml"
+COHERE_NANO_DIR = EVAL / "grid-models/cohere-transcribe-2-nano-coreml"
 
 
 class FluidAudio:
@@ -818,7 +838,8 @@ class FluidAudio:
     Nemotron Unified language prompt; unset = the clip's own language, `auto` =
     the model's language ID), `context` (a streaming encoder's left,chunk,right in
     80 ms frames). A Parakeet repo runs FluidAudio's Parakeet v3 (Encoder_v2, int8)
-    from FluidAudio's own folder, the files v2t's `parakeet-coreml` reads. Timings
+    from FluidAudio's own folder, the files v2t's `parakeet-coreml` reads; a Cohere
+    repo runs Cohere Transcribe 2 Nano from COHERE_NANO_DIR/<precision> (q8, f16). Timings
     are the helper's: the decode with the audio already in memory, as
     ParakeetCoreML times it; memory is the helper's peak physical footprint.
     """
@@ -826,11 +847,13 @@ class FluidAudio:
     def __init__(self, repo: str, mode: str):
         if not FA_HELPER.exists():
             raise SystemExit(
-                f"build the helper first: swift build -c release --package-path {FA_HELPER.parents[2]}"
+                f"no {FA_HELPER}: swift build -c release --package-path {Path(__file__).resolve().parent / 'fa_helper'}"
             )
         repo, _, opts = repo.partition("#")
         self.opts = dict(kv.split("=", 1) for kv in opts.split("&") if kv)
-        self.arm = "parakeet-v3" if "parakeet" in repo else "nemotron"
+        self.arm = (
+            "parakeet-v3" if "parakeet" in repo else "cohere-nano" if "cohere" in repo else "nemotron"
+        )
         self.mode = mode
         self.uses_mlx = False  # the helper reports its own peak; `chunk` rows go without
         self.retries = 0
@@ -847,7 +870,7 @@ class FluidAudio:
         parakeet = model_folder() if self.arm == "parakeet-v3" else COREML_DIR
         self.proc = subprocess.Popen(
             [str(FA_HELPER), "--nemotron-dir", str(NEMOTRON_UNIFIED_DIR),
-             "--parakeet-dir", str(parakeet)],
+             "--parakeet-dir", str(parakeet), "--cohere-dir", str(COHERE_NANO_DIR)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
         )
 

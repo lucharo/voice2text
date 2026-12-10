@@ -10,6 +10,10 @@
 # Onboarding a model: add its [models] entry with every reported number you can find
 # (each one names a [sources] entry), add the system to grid.py's SYSTEMS and run its
 # cells, then add the [systems] entry here. The notebook picks both up on its next load.
+# Before saying a model has no Mac or iPhone runtime, search the Hub for its ports
+# (https://huggingface.co/api/models?search=<model>&limit=50) and look for mlx-community and
+# FluidInference repos: the grid's pinned mlx-audio failing to load a checkpoint is not the same
+# as no port existing (Cohere Transcribe 2 Nano had both, #275).
 # Quote a key that holds a dot ([models."qwen3-asr-1.7b"]): TOML reads a bare dot as nesting.
 #
 # Reported metrics use the grid's set names where the dataset is the same one:
@@ -492,6 +496,20 @@ engine = "transformers"
 precision = "bf16"
 disk_gb = 0.914
 note = "transformers' main branch on PyTorch's MPS device, as its card runs it (mlx-audio 0.5.7 cannot load it); told each clip's language, verbatim, greedy."
+
+[systems.cohere-transcribe-2-nano-coreml]
+model = "cohere-transcribe-2-nano"
+engine = "fluidaudio"
+precision = "int8 encoder, fp16 decoder"
+disk_gb = 0.530
+note = "FluidInference's Core ML port (q8/: cohere_encoder_v3, cohere_decoder_cache_external_v4, vocab.json) through FluidAudio's CoherePipeline, both on the Neural Engine, as a phone would ship it; told each clip's language, verbatim, no word timestamps."
+
+[systems.cohere-transcribe-2-nano-coreml-f16]
+model = "cohere-transcribe-2-nano"
+engine = "fluidaudio"
+precision = "fp16"
+disk_gb = 0.887
+note = "As cohere-transcribe-2-nano-coreml with the fp16 encoder (f16/)."
 
 [systems.wispr-flow]
 model = "wispr-flow"

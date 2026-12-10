@@ -17,6 +17,7 @@ dictation on this Mac?**
 | `qwen3-asr-1.7b` (and `-8bit`) | mlx-audio | best open model on the 2026 Open ASR Leaderboard, offline |
 | `cohere-transcribe` | mlx-audio | Cohere Transcribe 03-2026, 2B, Apache-2.0, offline, told each clip's language (it has no language detection). Full precision from `viethang/cohere-transcribe-03-2026`, an ungated mirror of the gated `CohereLabs` checkpoint, because mlx-audio reads that layout; the MLX conversions on the Hub (`beshkenadze/*`, `mlx-community/*`) use mlx-audio-swift or mlx-speech tensor names and come out as noise (2026-10-14) |
 | `cohere-transcribe-2-nano` | transformers | Cohere Transcribe 2 Nano (7 Dec 2026), 456M, Apache-2.0, 14 languages, through transformers on PyTorch's MPS device as its model card runs it (its code is on transformers' main branch; the grid's mlx-audio 0.5.7 cannot load it, though mlx-audio 0.6 runs `mlx-community/cohere-transcribe-2.0-nano-*` and FluidAudio's `CoherePipeline` runs `FluidInference/cohere-transcribe-2.0-nano-coreml`), told each clip's language, verbatim, greedy. Its own environment, `grid-envs/transformers` (#275). On the short sets (Max, 10 Dec 2026) 1.42 / 3.27 / 3.52% against Parakeet v3 Core ML's 1.71 / 4.10 / 3.43% in the same run, every gap inside the 95% intervals; median wait 0.29 s against 0.15 s; 1.85 GB of GPU memory after a clip, weights included. With the October numbers for the rest, its 2.74% mean at 0.91 GB puts it on the size Pareto front between Parakeet v3 Core ML and Qwen3-ASR 1.7B 8-bit |
+| `cohere-transcribe-2-nano-coreml` (and `-f16`) | fluidaudio | the same model through FluidInference's Core ML port and FluidAudio's `CoherePipeline` (fa_helper), encoder and decoder on the Neural Engine: the INT8 encoder (`q8/`, 0.53 GB with the fp16 decoder) a phone would ship, and the fp16 one (`f16/`, 0.89 GB); told each clip's language, verbatim, no word timestamps (#275). On the short sets (Max, 10 Dec 2026) q8 scores 1.45 / 3.27 / 3.62% and f16 1.45 / 3.31 / 3.48% against transformers' 1.42 / 3.27 / 3.52%, and its text is identical to transformers' on 141 to 143 of each set's 150 clips: the port converts cleanly. On the 20 transit and Underground sets it stays within 0.32 points of transformers at every noise level and beats Parakeet v3 Core ML on each (tube −10 dB: 34.7 against 43.6%). Median wait 0.25 to 0.29 s on English clips (0.43 s on FLEURS), flat with clip length because the encoder always runs a 35 s window; the helper's peak footprint 0.08 GB, which leaves out the Neural Engine's own copy of the weights |
 | `parakeet-redux` | mlx-audio | Moondream's ternary (1.58-bit) Parakeet v3, 178 MB, offline. Phone candidate |
 | `phonon-2` (and `-packed`) | fermion-research | Fermion's Parakeet v3 retrained at ~2.1 bits, 164 MB, English only, through its own MLX engine (on mlx-audio's Parakeet graph) in an env of its own. `phonon-2` is the engine's default, which dequantises the encoder to fp16; `-packed` keeps it packed (`FERMION_P2_FAST=tdt16`), the memory a phone would need. Phone candidate |
 | `parakeet-v3-8bit` | parakeet-mlx | Parakeet v3 as v2t's `parakeet` backend loads it since 0.5.15 (8-bit), whole-file |
@@ -155,10 +156,17 @@ folder, as v2t does):
 ```bash
 swift build -c release --package-path utils/asr_grid/fa_helper
 hf download FluidInference/nemotron-labs-unified-asr-0.6b-coreml --local-dir ~/.v2t/eval/grid-models/nemotron-unified-coreml \
-  --include 'coreml/*.json' 'coreml/nemotron_unified_decoder.mlmodelc/*' 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder.mlmodelc/*' 'coreml/nemotron_unified_encoder_int8.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' 'coreml/nemotron_unified_encoder_streaming_70_2_5.mlmodelc/*'
+  --include 'coreml/vocab.json' --include 'coreml/metadata.json' \
+  --include 'coreml/nemotron_unified_decoder.mlmodelc/*' --include 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_int8.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_streaming_70_2_5.mlmodelc/*'
 .venv/bin/python utils/asr_grid/grid.py run --system nemotron-unified --set fleurs-es
+# Cohere Transcribe 2 Nano's Core ML port (grid.COHERE_NANO_DIR): the x*x encoder and decoder
+hf download FluidInference/cohere-transcribe-2.0-nano-coreml --local-dir ~/.v2t/eval/grid-models/cohere-transcribe-2-nano-coreml \
+  --include 'q8/vocab.json' --include 'q8/cohere_encoder_v3.mlmodelc/*' \
+  --include 'q8/cohere_decoder_cache_external_v4.mlmodelc/*' --include 'f16/vocab.json' \
+  --include 'f16/cohere_encoder_v3.mlmodelc/*' --include 'f16/cohere_decoder_cache_external_v4.mlmodelc/*'
+.venv/bin/python utils/asr_grid/grid.py run --system cohere-transcribe-2-nano-coreml --set ls-clean
 ```
 
 ```bash
