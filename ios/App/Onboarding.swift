@@ -45,6 +45,13 @@ struct OnboardingView: View {
     .animation(.default, value: step)
     .onChange(of: scenePhase) { if scenePhase == .active { keyboardSeen = Settings.shared.keyboardFullAccessSeen } }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
+    // switching to v2t with the globe key changes no text and no scene: the keyboard only records that it opened
+    .task(id: step) {
+      while step == .keyboard && keyboardSeen == nil && !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(1))
+        keyboardSeen = Settings.shared.keyboardFullAccessSeen
+      }
+    }
   }
 
   private func title(_ text: String) -> some View {

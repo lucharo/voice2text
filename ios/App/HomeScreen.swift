@@ -38,10 +38,11 @@ struct HomeList: View {
             .accessibilityIdentifier("v2t.history.open")
         }
         Section {
+          let permissions = PermissionsPage.summary(keyboardSeen: keyboardSeen, microphone: AVAudioApplication.shared.recordPermission)
           NavigationLink { PermissionsPage(keyboardSeen: keyboardSeen) } label: {
-            LabeledContent("Permissions", value: keyboardSeen == nil ? "Needs you" : "All on")
+            LabeledContent("Permissions", value: permissions)
           }
-          .accessibilityLabel("Permissions").accessibilityValue(keyboardSeen == nil ? "Needs you" : "All on")
+          .accessibilityLabel("Permissions").accessibilityValue(permissions)
           .accessibilityIdentifier("v2t.permissions.open")
           NavigationLink { AdvancedPage(build: build) } label: { Text("Advanced") }
             .accessibilityIdentifier("v2t.advanced.open")
@@ -266,6 +267,13 @@ struct LayoutRows: View {
 struct PermissionsPage: View {
   @EnvironmentObject var dictation: DictationService
   let keyboardSeen: Date?
+
+  /// The home screen row's value: "Needs you" while the keyboard has not opened with Full Access or the microphone
+  /// was refused; "All on" once both are on; "Keyboard on" while the microphone waits for the first dictation.
+  static func summary(keyboardSeen: Date?, microphone: AVAudioApplication.recordPermission) -> String {
+    if keyboardSeen == nil || microphone == .denied { return "Needs you" }
+    return microphone == .granted ? "All on" : "Keyboard on"
+  }
   var body: some View {
     List {
       Section {

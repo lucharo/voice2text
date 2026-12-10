@@ -1,6 +1,6 @@
 import XCTest
 
-/// PROTOTYPE (#283): screenshots of the three home layouts for Luis to pick from. Throwaway, with SettingsVariants.swift.
+/// PROTOTYPE (#283): screenshots of layouts B and C (A is the default home, shot by GuideShotsUITests) for Luis to pick from. Throwaway, with SettingsVariants.swift.
 @MainActor final class VariantShotsUITests: XCTestCase {
   func launch(_ v: String) -> XCUIApplication {
     let app = XCUIApplication.v2t()
@@ -19,15 +19,6 @@ import XCTest
     reveal(b, in: app)
     b.tap()
     sleep(2)
-  }
-
-  func testA() {
-    let app = launch("A")
-    shot("A-1-home")
-    app.swipeUp(velocity: .slow); sleep(1)
-    shot("A-2-home-end")
-    open("Advanced", in: app)
-    shot("A-3-advanced")
   }
 
   func testB() {

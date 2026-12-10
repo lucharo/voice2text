@@ -5,7 +5,7 @@ import V2TKeyboardCore
 // PROTOTYPE (#283): three layouts for the home screen, chosen with V2T_SETTINGS_VARIANT=A|B|C. Throwaway: the
 // layout Luis picks replaces HomeView's list and this file goes.
 
-enum SettingsVariant: String { case a = "A", b = "B", c = "C" }
+enum SettingsVariant: String { case b = "B", c = "C" }  // A is HomeList, the default home
 
 extension SettingsVariant {
   static var current: SettingsVariant? {
@@ -51,15 +51,11 @@ struct VariantHome: View {
   @Binding var tryText: String
   var body: some View {
     switch variant {
-    case .a: EmptyView()
     case .b: VariantB(keyboardSeen: keyboardSeen, tryText: $tryText)
     case .c: VariantC(keyboardSeen: keyboardSeen, tryText: $tryText)
     }
   }
 }
-
-// MARK: A: one calm list
-
 
 // MARK: B: try it first, settings in a tab
 

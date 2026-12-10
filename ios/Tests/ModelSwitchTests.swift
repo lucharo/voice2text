@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 import Testing
 @testable import V2T
@@ -42,6 +43,24 @@ final class StubModel: SpeechModel, @unchecked Sendable {
 
   @Test func anOlderModelOnTheDeviceKeepsWorkingUntilTheSwitch() {
     #expect(DictationService.modelInUse(best: .nemotron) { $0 == .parakeet } == .parakeet)
+  }
+
+  /// A switch whose download finished but whose first load failed leaves both models' files on the device: the next
+  /// launch keeps the model dictation last ran on, not the one that failed.
+  @Test func aFailedSwitchKeepsTheOldModelAcrossLaunches() {
+    #expect(DictationService.modelInUse(best: .nemotron, saved: .parakeet) { _ in true } == .parakeet)
+  }
+
+  @Test func aSavedModelWhoseFilesAreGoneGivesWayToTheBest() {
+    #expect(DictationService.modelInUse(best: .nemotron, saved: .parakeet) { $0 == .nemotron } == .nemotron)
+    #expect(DictationService.modelInUse(best: .nemotron, saved: .parakeet) { _ in false } == .nemotron)
+  }
+
+  @Test func thePermissionsRowCountsTheMicrophone() {
+    #expect(PermissionsPage.summary(keyboardSeen: nil, microphone: .granted) == "Needs you")
+    #expect(PermissionsPage.summary(keyboardSeen: .now, microphone: .denied) == "Needs you")
+    #expect(PermissionsPage.summary(keyboardSeen: .now, microphone: .undetermined) == "Keyboard on")
+    #expect(PermissionsPage.summary(keyboardSeen: .now, microphone: .granted) == "All on")
   }
 
   /// The recommendation names Nemotron, the device holds Parakeet: the notice shows, the switch loads Nemotron,

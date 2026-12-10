@@ -6,17 +6,13 @@ extension XCTestCase {
     app.staticTexts["Speech is ready"].firstMatch
   }
 
-  /// Whether the home screen reads the keyboard as on (it has opened with Full Access): the Permissions row says
-  /// "All on", and the keyboard step is gone.
+  /// Whether the home screen reads the keyboard as on (it has opened with Full Access): its Set up row is gone.
   @MainActor func keyboardIsOn(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
-    // the row sits below the fold, and the list builds rows only as they scroll in
+    // the home screen's Set up row shows until the keyboard has opened with Full Access; the Permissions row's value
+    // also counts the microphone, so it is not the keyboard's signal
     XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: timeout), app.debugDescription)
-    let row = app.buttons["v2t.permissions.open"]
-    for _ in 0..<10 where !row.exists { app.swipeUp(velocity: .slow) }
-    let on = NSPredicate(format: "value == 'All on'")
-    let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: on, object: row)], timeout: 2) == .completed
-    for _ in 0..<10 where !app.textFields["v2t.try"].isHittable { app.swipeDown(velocity: .fast) }  // back to the top
-    return result
+    XCTAssertTrue(app.descendants(matching: .any)["v2t.speech"].waitForExistence(timeout: 5), app.debugDescription)
+    return !app.buttons["v2t.setUp"].waitForExistence(timeout: 2)
   }
 
   /// Opens Advanced from the home screen: the microphone's timeout and choice, the skin tone, the model, Storage and,

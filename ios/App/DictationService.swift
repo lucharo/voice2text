@@ -108,7 +108,8 @@ import V2TSpeech
     }
     self.makeModel = make
     // tests that give their own store run the recommended model unless they name one
-    let inUse = speech ?? (store != nil ? recommendation.speech : Self.modelInUse(best: recommendation.speech) { model in
+    let saved = defaults.string(forKey: DictationChannel.speechModelKey).flatMap(SpeechEngine.Model.init(rawValue:))
+    let inUse = speech ?? (store != nil ? recommendation.speech : Self.modelInUse(best: recommendation.speech, saved: saved) { model in
       ModelStore.forDevice(model, modelsDirectory: Self.modelsDirectory(for: model)).isOnDevice
     })
     self.speech = inUse
@@ -160,9 +161,13 @@ import V2TSpeech
     if r != recommendation { recommendation = r; publishCanDictate() }
   }
 
-  /// The model to run: the best one when its files are on the device or nothing is (it is the one to download);
-  /// otherwise the first other model that is on the device, until the user switches.
-  nonisolated static func modelInUse(best: SpeechEngine.Model, onDevice: (SpeechEngine.Model) -> Bool) -> SpeechEngine.Model {
+  /// The model to run: the one dictation last ran on (`saved`, written only once a model is ready) while its files
+  /// are on the device, so a switch whose first load failed keeps the old model across launches; else the best one
+  /// when its files are on the device or nothing is (it is the one to download); else the first other model on the
+  /// device, until the user switches.
+  nonisolated static func modelInUse(best: SpeechEngine.Model, saved: SpeechEngine.Model? = nil,
+                                     onDevice: (SpeechEngine.Model) -> Bool) -> SpeechEngine.Model {
+    if let saved, onDevice(saved) { return saved }
     if onDevice(best) { return best }
     return SpeechEngine.Model.allCases.first { $0 != best && onDevice($0) } ?? best
   }
