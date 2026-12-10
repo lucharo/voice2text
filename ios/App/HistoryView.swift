@@ -20,6 +20,8 @@ struct HistoryView: View {
     }
     .overlay { if history.items.isEmpty { Text("No dictations yet").foregroundStyle(.secondary) } }
     .navigationTitle("History")
+    // the count the home screen's History row used to show, now that History is a tab (#283)
+    .navigationSubtitle(history.items.isEmpty ? "" : history.items.count == 1 ? "1 dictation" : "\(history.items.count) dictations")
     .toolbar { TimingsToolbar() }
   }
 }

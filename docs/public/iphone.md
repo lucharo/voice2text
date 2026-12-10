@@ -48,28 +48,31 @@ Older phones get Parakeet, which makes a few more mistakes (see
 [Benchmarks](benchmarks.md#on-the-iphone)), because the int8 build of Nemotron's sibling model
 failed to load on the A16 chip (as in the iPhone 14 Pro and 15)
 ([FluidAudio #828](https://github.com/FluidInference/FluidAudio/issues/828)). Nemotron itself
-has not been tried there. iPads follow the same rule. The app's **This iPhone** (or **This iPad**)
+has not been tried there. iPads follow the same rule. The app's **Advanced** › **Speech model**
 section shows what your device got and why, says so when your iPhone model is untested, and links to
-**How we chose this model**.
+**How we chose this model**. When a better model comes out, a line at the top of the app offers it: tap
+**Switch**, and dictation keeps working on the old model until the new one has downloaded.
 
 ## Set up
 
-1. Install v2t from the [App Store](https://apps.apple.com/app/id6831059370) and open it. The first time, **About v2t**
-   says what the app does; tap **Continue** for the setup list (its **About v2t** row at the bottom opens the page
-   again). Tap **Download** next to **Speech model** (about 630 MB, once). The mic needs it; typing doesn't. When the row says **Ready**, transcription works offline.
-2. Tap **Add the v2t keyboard**. It opens Settings: go to **v2t** › **Keyboards** and turn on
-   **v2t**. (General › Keyboard › Keyboards › Add New Keyboard does the same.)
-3. On the same page, turn on **Allow Full Access** and confirm. The keyboard needs Full Access to ask
-   the app to record; without it, the mic key does nothing. Nothing you type leaves the device.
-4. Back in v2t, tap the **Try it** field and switch to the v2t keyboard with the globe key. iOS does not
-   tell an app whether its keyboard is on, so the app's checklist ticks its first two rows only once
-   the v2t keyboard has opened with Full Access.
-5. Turn on **Mic ready for the keyboard**, and allow the microphone when iOS asks. The microphone
-   session is now on, so your first dictation records without the trip to the app described below.
+1. Install v2t from the [App Store](https://apps.apple.com/app/id6831059370) and open it. The first time, v2t walks you
+   through setup, one step a screen: what v2t does, then adding the keyboard, then downloading speech.
+2. On **Add the keyboard**, tap **Open Settings**: go to **v2t** › **Keyboards**, turn on **v2t**, then turn on
+   **Allow Full Access** and confirm. (General › Keyboard › Keyboards › Add New Keyboard does the same.) The keyboard
+   needs Full Access to ask the app to record; without it, the mic key does nothing. Nothing you type leaves the device.
+3. Back in v2t, switch to the v2t keyboard in the field with the globe key. iOS does not tell an app whether its
+   keyboard is on, so v2t knows only once its keyboard has opened with Full Access.
+4. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
+   transcription works offline.
+
+The app has four tabs: **Try**, a field to type or dictate into; **History**; **Dictionary**; and **Settings**. A
+step you skip stays at the top of **Try** with the button that finishes it. Afterwards, **Settings** › **Permissions**
+shows whether the keyboard, Full Access and the microphone are on. iOS asks for the microphone the first time you
+dictate.
 
 <figure markdown>
-  ![The v2t app's setup list: the keyboard on, Full Access allowed, and the speech model row saying Needed for the mic, with a Download button at its right](images/iphone/setup.png){ width="340" }
-  <figcaption>The keyboard is set up; the speech model still needs its download. All screenshots on this page come from the iPhone Simulator, 6 November 2026.</figcaption>
+  ![The v2t app's Try tab: a card saying Speech is ready, speech stays on this iPhone, offline, then a large field reading Type, swipe or dictate here; at the bottom the tabs Try (a microphone beside a keyboard), History, Dictionary and Settings](images/iphone/setup.png){ width="300" }
+  <figcaption>The Try tab once setup is done. Screenshots on this page come from the iPhone Simulator.</figcaption>
 </figure>
 
 ## Dictate
@@ -123,21 +126,20 @@ nothing of the dictation.
 ### The microphone session
 
 The keyboard dictates through it. The mic key turns it on when it is off (it opens v2t once), or
-turn it on yourself with **Mic ready for the keyboard**.
+turn it on yourself with **Keep the mic ready**, in v2t's **Settings**.
 
 - iOS shows the orange microphone dot while the session is on. v2t keeps only what you say between
   tapping the mic and tapping Done or Cancel; it records and saves nothing else.
-- **Microphone**, under the mic switch, picks where v2t records from. **This iPhone** (the default)
+- **Microphone**, in **Settings** › **Advanced**, picks where v2t records from. **This iPhone** (the default)
   uses the phone's own microphone even with AirPods connected, so music in other apps keeps playing
   as it would without v2t. **Connected headset** uses AirPods or a wired headset; with AirPods, music
   drops to call quality while the session is on. The app and the recording view show the
   microphone's name. None of this has been checked on a phone yet.
 - The session turns off 15 minutes after your last dictation. Change that with **Keep the mic
-  ready for**, just under **Mic ready for the keyboard**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
+  ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
   yourself, as below. A dictation still being transcribed by then is stopped with it.
-- To turn it off now, open v2t and tap **Stop microphone session**, or turn off **Mic ready for the
-  keyboard**. This also stops a dictation still being transcribed, which is then lost. After that,
-  the mic key opens v2t again.
+- To turn it off now, open v2t's **Settings** and turn off **Keep the mic ready**. This also stops a dictation
+  still being transcribed, which is then lost. After that, the mic key opens v2t again.
 
 ### What happens to your words
 
@@ -149,7 +151,7 @@ flowchart LR
 - **Cleanup** runs only on a device that can run Apple Intelligence, with Apple Intelligence turned
   on. It adds punctuation and capitals, drops "um" and repeated words, writes numbers as digits and
   uses your dictionary's spellings. Any other word it changes reverts to what you said. Cleanup adds
-  about a second. Turn it off with **Clean up with Apple Intelligence**; the switch is greyed out
+  about a second. Turn it off with **Tidy punctuation**; the switch is greyed out
   when Apple Intelligence is off or not ready, or when the device can't run it.
 - **Dictionary** has two lists. **Spell exactly** holds names and jargon: cleanup spells them as
   written, and the keyboard never autocorrects them. **Replace** turns what v2t heard into what you
@@ -169,14 +171,14 @@ flowchart LR
   button at the top) shares all of them as one file, one dictation per line; the stopwatch menu
   copies the timings and opens **Compare cleanup**.
 - **Speech language**: English, Español, or Detect.
-- **Storage** shows the space the speech model and your dictations take, with **Delete speech
+- **Storage**, in **Advanced**, shows the space the speech model and your dictations take, with **Delete speech
   model** and **Clear History**. History keeps text only. A recording is kept only until it is
   transcribed: if you leave mid-dictation and iOS closes the keyboard before the text is ready, History
   shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it.
 
 <figure markdown>
-  ![The This iPhone card with its How we chose this model link, then Storage: the speech model at 1.86 GB with Delete speech model, and Dictations with the line Text only. A recording is kept only until it is transcribed.](images/iphone/storage.png){ width="340" }
-  <figcaption>The device card and Storage (Clear History sits just below). Sizes are the Simulator's; a phone's may differ.</figcaption>
+  ![The end of the speech model card with How we chose this model, then Storage: the speech model at 1.86 GB with Delete speech model, and Dictations with the line Text only. A recording is kept only until it is transcribed, then Clear History](images/iphone/storage.png){ width="340" }
+  <figcaption>Settings › Advanced: Storage, under the speech model card. Sizes are the Simulator's; a phone's may differ.</figcaption>
 </figure>
 
 <figure markdown>
@@ -201,8 +203,8 @@ when you hold the space bar and slide. Their settings are in the app's **Keyboar
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.
 - **Hide the keyboard** with the chevron at the right end of the suggestion bar (on the iPad, the
   hide key in the bottom row).
-- **Keyboard debug log:** off unless you turn it on, in the app's **Debugging** section (TestFlight
-  builds only).
+- **Keyboard debug log:** off unless you turn it on, in the app's **Advanced** › **Debugging** section
+  (TestFlight builds only).
   While it is on, a small red dot shows at the left of the suggestion bar and the keyboard records
   what you type with it (keys, swipes, suggestions, corrections, and the words themselves) to a file
   on your iPhone, so the keyboard's mistakes can be studied. Dictation is recorded by length only.
@@ -246,7 +248,7 @@ go to the v2t app and back before then. If you left the field before the text ar
 Cancel while the app was recording, find the text in the app's **History**. Cancel after Done keeps nothing.
 
 **The orange dot stays on.** The microphone session is waiting for your next dictation. Open v2t and
-tap **Stop microphone session**.
+turn off **Keep the mic ready**.
 
 **Tapping the mic opens v2t on "Download the speech model".** The model isn't on this device yet,
 or was deleted. Tap **Download**, then go back to your app and tap the mic again.
@@ -263,7 +265,7 @@ until it says the model is ready, then go back to your app and tap the mic again
 **The speech model shows an error, or "The speech model didn't load".** The download needs a network
 connection. Tap **Try again** once you're online.
 
-**Clean up with Apple Intelligence is greyed out.** If it says this device can't run Apple
+**Tidy punctuation is greyed out.** If it says this device can't run Apple
 Intelligence, cleanup will never be available on it: you get the words as heard, plus your
 replacements. Otherwise Apple Intelligence is off or still downloading. Turn it on in Settings ›
 Apple Intelligence & Siri, then reopen v2t. Until then you get the words as heard, plus your
