@@ -121,10 +121,17 @@ final class Settings: @unchecked Sendable {
   }
 
   /// When the keyboard debug log switches itself off; nil while it is off (#162). The app's switch sets it to 24
-  /// hours from now.
+  /// hours from now, or to `KeyboardLogStore.untilTurnedOff` when it is kept on (#281).
   var keyboardDebugLogUntil: Date? {
     get { (defaults.object(forKey: "keyboardDebugLogUntil") as? Double).map(Date.init(timeIntervalSince1970:)) }
     set { defaults.set(newValue?.timeIntervalSince1970, forKey: "keyboardDebugLogUntil") }
+  }
+
+  /// Keep the keyboard debug log on until it is turned off, instead of for 24 hours (#281). While on, the log's
+  /// deadline is `KeyboardLogStore.untilTurnedOff`; the choice is kept for the next time the log is turned on.
+  var keyboardDebugLogKeptOn: Bool {
+    get { defaults.bool(forKey: "keyboardDebugLogKeptOn") }
+    set { defaults.set(newValue, forKey: "keyboardDebugLogKeptOn") }
   }
 
   /// The app syncs the dictionary and learned words through the user's iCloud when this is on (the keyboard

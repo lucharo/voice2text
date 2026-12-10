@@ -46,7 +46,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     // UI tests start the emoji keyboard from a known skin tone (0 yellow); the keyboard's own tones give way to it
     if let t = env["V2T_SKIN_TONE"].flatMap(Int.init) { Settings.shared.emojiSkinTone = SkinTone(rawValue: t) }
     // the debug log UI test starts with the log off and empty, and leaves it off
-    if env["V2T_KEYBOARD_LOG_OFF"] == "1" { Settings.shared.keyboardDebugLogUntil = nil }
+    if env["V2T_KEYBOARD_LOG_OFF"] == "1" {
+      Settings.shared.keyboardDebugLogUntil = nil
+      Settings.shared.keyboardDebugLogKeptOn = false
+    }
     // tools/phone_kb_timing.sh: the log goes off again only if the typing exercise turned it on
     if env["V2T_EXERCISE_LOG_OFF"] == "1", Settings.shared.keyboardDebugLogByTimingRun {
       Settings.shared.keyboardDebugLogUntil = nil
@@ -65,6 +68,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     if env["V2T_RESET_KEYBOARD_LOG"] == "1" {
       Settings.shared.keyboardDebugLogUntil = nil
+      Settings.shared.keyboardDebugLogKeptOn = false
       if let dir = KeyboardLogStore.groupDirectory { KeyboardDebugLog.clear(in: dir) }
     }
     // UI tests show History with dictations of their own (V2T_HISTORY: a JSON array as History stores it), kept
@@ -683,23 +687,37 @@ struct KeyboardSection: View {
 /// the home page, shown only where `DebuggingVisibility` says.
 struct KeyboardLogSection: View {
   @State private var until = KeyboardLogSection.activeUntil
+  @State private var keptOn = Settings.shared.keyboardDebugLogKeptOn
   @State private var size = 0
   private let dir = KeyboardLogStore.groupDirectory
 
   static var activeUntil: Date? { Settings.shared.keyboardDebugLogUntil.flatMap { $0 > Date() ? $0 : nil } }
 
+  private func setUntil(_ u: Date?) {
+    Settings.shared.keyboardDebugLogUntil = u
+    Settings.shared.keyboardDebugLogByTimingRun = false
+    until = u
+  }
+
   var body: some View {
     Section {
       Toggle("Keyboard debug log", isOn: Binding(get: { until != nil }, set: { on in
-        let u = on ? Date().addingTimeInterval(KeyboardLogStore.lifetime) : nil
-        Settings.shared.keyboardDebugLogUntil = u
-        Settings.shared.keyboardDebugLogByTimingRun = false
-        until = u
+        setUntil(on ? KeyboardLogStore.deadline(keptOn: keptOn) : nil)
       }))
       .accessibilityIdentifier("settings.debugLog")
+      // #281: no 24-hour limit, so every glitch is in the log when it is shared; remembered for the next time
+      Toggle("Keep it on", isOn: Binding(get: { keptOn }, set: { on in
+        keptOn = on
+        Settings.shared.keyboardDebugLogKeptOn = on
+        if until != nil { setUntil(KeyboardLogStore.deadline(keptOn: on)) }
+      }))
+      .accessibilityIdentifier("settings.debugLogKeptOn")
       if let until {
-        Text("On until \(until.formatted(date: .abbreviated, time: .shortened)). A red dot in the keyboard's suggestion bar shows it is recording.")
+        Text(KeyboardLogStore.isKeptOn(until)
+             ? "On until you turn it off, keeping the newest 8 MB. A red dot in the keyboard's suggestion bar shows it is recording."
+             : "On until \(until.formatted(date: .abbreviated, time: .shortened)). A red dot in the keyboard's suggestion bar shows it is recording.")
           .font(.footnote).foregroundStyle(.secondary)
+          .accessibilityIdentifier("settings.debugLogUntil")
         if Settings.shared.keyboardFullAccessSeen == nil {
           Text("The keyboard records only with Full Access: without it, iOS keeps this switch from the keyboard.").font(.footnote)
         }
@@ -723,10 +741,11 @@ struct KeyboardLogSection: View {
     } header: {
       Text("Debugging")
     } footer: {
-      Text("Records what you type with the v2t keyboard (keys, swipes, suggestions, corrections) to a file on this \(UIDevice.current.model), never in password, one-time-code or card fields, and turns itself off after 24 hours.")
+      Text("Records what you type with the v2t keyboard (keys, swipes, suggestions, corrections) to a file on this \(UIDevice.current.model), never in password, one-time-code or card fields. It turns itself off after 24 hours unless Keep it on is set.")
     }
     .onAppear {
       until = Self.activeUntil
+      keptOn = Settings.shared.keyboardDebugLogKeptOn
       size = dir.map(KeyboardDebugLog.size(in:)) ?? 0
     }
   }
