@@ -186,6 +186,7 @@ import XCTest
     XCTAssertTrue(typed.contains("iPhone Simulator"), "replacement not applied: \(typed)")
     // ready for the next one (#282), with this dictation first among the recent ones: the keyboard reads its own inbox
     XCTAssertTrue(app.buttons["v2t.history.dictate"].waitForExistence(timeout: 5), "no ready strip after Done")
+    app.buttons["v2t.history.open"].tap()  // the strip's clock opens the list
     let newest = app.descendants(matching: .any)["v2t.history.0"]
     XCTAssertTrue(newest.waitForExistence(timeout: 3) && newest.label.contains("iPhone Simulator"), "newest: \(newest.label)")
     app.buttons["v2t.history.keys"].tap()

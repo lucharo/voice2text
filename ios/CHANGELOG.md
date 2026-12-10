@@ -5,8 +5,8 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
-- Your recent dictations are in the keyboard: hold the mic key to see them, tap one to type it again or hold it to copy it.
-- After a dictation the keyboard stays ready for the next one, with your recent dictations beside the mic; the keyboard key brings the letters back.
+- Your recent dictations are in the keyboard: tap the clock in the suggestion bar, or hold the mic key, to see them; tap one to type it again or hold it to copy it, and ✕ to go back.
+- After a dictation the keyboard stays ready for the next one, with the mic and a clock for your recent dictations; the keyboard key brings the letters back.
 - While you dictate on iPhone, Cancel and Done are ✕ and ✓, and the strip shows which microphone is recording.
 - Leaving an app mid-dictation no longer loses it: the dictation stops as if you tapped Done and goes to History. If iOS closes the keyboard before it is transcribed, History keeps the recording as "Not transcribed yet" and v2t transcribes it when you open it.
 - With the mic session off, the keyboard's mic now records and transcribes inside the keyboard, typing the text in place without opening v2t. It falls back to opening v2t when it can't record.

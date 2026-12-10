@@ -129,6 +129,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       if emoji { EmojiStore.record(word, toned: tonedEmoji) }  // the bar's emoji joins the panel's recents
     }
     bar.onDismiss = { [weak self] in self?.dismissKeyboard() }
+    bar.onHistory = { [weak self] in self?.showHistory(true) }
+    bar.showsHistory = true
     bar.showsDismiss = !layout.form.isPad
     panel.onStop = { [weak self] in self?.dictation.toggle() }
     panel.onCancel = { [weak self] in
@@ -678,12 +680,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// Open while the recent dictations show; dropped when they close.
   private var historyPanel: HistoryPanel?
+  /// The ready strip's status while its clock has the list open, so ✕ goes back to the strip as it was.
+  private var listFromReady: String??
 
-  /// Shows the recent dictations in the bar's place over the keys (held mic key), or as the ready strip after a
-  /// dictation (`ready`), or takes them away.
+  /// Shows the recent dictations over the bar and the keys (the bar's clock, or a held mic key), or the ready strip
+  /// after a dictation (`ready`), or takes them away.
   private func showHistory(_ on: Bool, ready: Bool = false) {
     historyPanel?.removeFromSuperview()
     historyPanel = nil
+    if !on || ready { listFromReady = nil }
     if on {
       if emojiPanel != nil { showEmoji(false) }
       if emojiSearch != nil { endEmojiSearch(); showEmoji(false) }
@@ -692,39 +697,58 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         guard let self else { return }
         dlog("history", [.init("chars", .i(text.count))])  // its length only, as for a dictation
         if let id = documentID { dictatedFields.insert(id) }
-        if !ready { showHistory(false) }  // after a dictation it stays ready for the next one
+        closeList()
         edit("history") { $0.insertFinished(text) }
       }
       p.onCopy = { [weak self] text in
         guard let self else { return }
         UIPasteboard.general.string = text
         haptics.impactOccurred()
-        if let h = historyPanel, h.ready { h.status = "Copied"; return }
-        showHistory(false)
-        bar.showNotice("Copied")
+        closeList(status: "Copied")
       }
+      p.onClose = { [weak self] in self?.closeList() }
       p.onLetters = { [weak self] in self?.showHistory(false) }
       p.onDictate = { [weak self] in self?.startDictation() }
+      p.onOpenList = { [weak self] in
+        guard let self else { return }
+        let status = historyPanel?.status
+        showHistory(true)
+        listFromReady = .some(status)
+      }
       p.translatesAutoresizingMaskIntoConstraints = false
       view.insertSubview(p, belowSubview: panel)
       NSLayoutConstraint.activate([
         p.topAnchor.constraint(equalTo: view.topAnchor),
-        p.bottomAnchor.constraint(equalTo: ready ? view.bottomAnchor : bar.bottomAnchor),
+        p.bottomAnchor.constraint(equalTo: ready ? view.bottomAnchor : keyboardView.bottomAnchor),
         p.leadingAnchor.constraint(equalTo: view.leadingAnchor),
         p.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       ])
       // without Full Access iOS keeps the App Group, and so the dictations, from the keyboard
-      let empty = hasFullAccess ? "Your dictations show here." : "Allow Full Access to see your dictations here."
+      let empty = hasFullAccess ? "Your dictations show here once you have dictated."
+        : "Allow Full Access to v2t in Settings to see your dictations here."
       p.show(hasFullAccess ? RecentDictations.read() : [], emptyText: empty)
       historyPanel = p
     }
-    let covers = on && ready  // the row over the keys leaves them to type with
-    keyboardView.isHidden = covers || !panel.isHidden
-    keyboardView.accessibilityElementsHidden = covers
+    // both cover the bar and the keys
+    keyboardView.isHidden = on || !panel.isHidden
+    keyboardView.accessibilityElementsHidden = on
     bar.isHidden = on || !panel.isHidden
     bar.accessibilityElementsHidden = on
     updateHeight()
     UIAccessibility.post(notification: .screenChanged, argument: historyPanel)
+  }
+
+  /// Leaves the list for where it was opened from: the ready strip (showing `status`, if given, else as it was), or
+  /// the letters (with `status` as a notice in the bar).
+  private func closeList(status: String? = nil) {
+    guard let h = historyPanel, !h.ready else { return }
+    if let back = listFromReady {
+      showHistory(true, ready: true)
+      historyPanel?.status = status ?? back
+    } else {
+      showHistory(false)
+      if let status { bar.showNotice(status) }
+    }
   }
 
   // MARK: emoji
@@ -981,12 +1005,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let wasModal = panel.accessibilityViewIsModal
     // the emoji panel covers the keys and the bar; emoji search brings the keys back, in place of the bar
     let emoji = emojiPanel != nil && emojiSearch == nil
-    // recent dictations take the bar's place, and the ready strip the keys' too, whatever state comes in next
-    let history = historyPanel != nil, strip = historyPanel?.ready ?? false
-    keyboardView.accessibilityElementsHidden = visible || emoji || strip
+    // recent dictations, list or ready strip, cover the bar and the keys whatever state comes in next
+    let history = historyPanel != nil
+    keyboardView.accessibilityElementsHidden = visible || emoji || history
     bar.accessibilityElementsHidden = visible || emojiPanel != nil || history
     // the panel is clear like the rest of the keyboard, so the keys and bar it replaces are hidden
-    keyboardView.isHidden = visible || emoji || strip
+    keyboardView.isHidden = visible || emoji || history
     bar.isHidden = visible || emojiPanel != nil || history
     emojiPanel?.isHidden = visible || emojiSearch != nil  // the clear recording panel would show the emoji grid through it
     emojiSearch?.isHidden = visible

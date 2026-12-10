@@ -96,9 +96,10 @@ over), the app records:
    recording may start while they do. A file in the model's folder (`.v2t-loaded-<bundle id>`, one for each app
    that loads the model) records the first load.
 
-After Done the keyboard stays ready for the next dictation (#282): a strip with how long the wait took, the
-recent dictations, a keyboard key back to the letters and the mic to dictate again. Holding the mic key shows the
-same recent dictations over the keys, with ✕ to close them (#278). A tap types one again, a long press copies it.
+After Done the keyboard stays ready for the next dictation (#282): a strip with how long the wait took, a
+keyboard key back to the letters, a clock for the recent dictations and the mic to dictate again. The suggestion
+bar's clock, or a held mic key, opens the same list of recent dictations over the bar and the keys (#278); ✕ goes
+back to where it was opened from and the keyboard key to the letters. A tap types one again, a long press copies it.
 The iPhone's recording strip shows ✕ and ✓ as icons and the microphone's name beside the waveform.
 
 ### What stays on the iPhone

@@ -1,7 +1,7 @@
 import XCTest
 
 /// The keyboard's recent dictations (#278): seeded History (V2T_HISTORY, copied for the keyboard with
-/// V2T_SEED_RECENT), opened from the keyboard, a tap types one again and a long press copies it.
+/// V2T_SEED_RECENT), opened from the bar's clock or a held mic key; a tap types one again and a long press copies it.
 @MainActor final class KeyboardHistoryUITests: XCTestCase {
   let app = XCUIApplication.v2t()
 
@@ -68,26 +68,30 @@ import XCTest
     while !text.contains(prefix), Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
   }
 
-  /// Holding the mic key shows the recent dictations over the keys, newest first; a tap types one and closes them.
-  func testHoldMicShowsRecentDictationsAndATapTypesOne() {
+  /// The bar's clock opens the recent dictations over the bar and the keys, newest first; a tap types one and goes
+  /// back to the letters.
+  func testClockOpensRecentDictationsAndATapTypesOne() {
     launch()
     key("letters-h").tap()
     key("letters-i").tap()
     key("space").tap()
-    key("mic").press(forDuration: 0.8)
+    shot("history-3-bar")
+    any("v2t.history.open").tap()
     let newest = any("v2t.history.0")
     XCTAssertTrue(newest.waitForExistence(timeout: 3), app.debugDescription)
     XCTAssertEqual(newest.label, "Running ten minutes late, start without me and I'll catch up on the notes.")
-    XCTAssertTrue(key("letters-q").isHittable, "the keys went away under the recent dictations")
+    XCTAssertFalse(key("letters-q").exists && key("letters-q").isHittable, "the keys show under the list")
     shot("history-1-open")
     newest.tap()
     waitForText("Running ten minutes late")
     XCTAssertEqual(text, "Hi Running ten minutes late, start without me and I'll catch up on the notes.")
-    XCTAssertFalse(any("v2t.history.0").exists, "the recent dictations stay open after a tap")
+    XCTAssertFalse(any("v2t.history.0").exists, "the list stays open after a tap")
+    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3) && key("letters-q").isHittable)
   }
 
-  /// ✕ closes the recent dictations without typing; a long press copies one instead of typing it.
-  func testHoldCopiesAndCloseTypesNothing() {
+  /// Holding the mic key opens the list too. A long press copies a dictation instead of typing it; ✕ and the
+  /// keyboard key each leave the list without typing.
+  func testHoldCopiesAndBothWaysOutTypeNothing() {
     launch()
     key("mic").press(forDuration: 0.8)
     let second = any("v2t.history.1")
@@ -96,10 +100,16 @@ import XCTest
     let notice = app.staticTexts["v2t.notice"]
     XCTAssertTrue(notice.waitForExistence(timeout: 2) && notice.label == "Copied", app.debugDescription)
     XCTAssertEqual(text, "", "a long press typed the dictation")
-    key("mic").press(forDuration: 0.8)
-    XCTAssertTrue(any("v2t.history.close").waitForExistence(timeout: 3))
-    any("v2t.history.close").tap()
-    XCTAssertFalse(any("v2t.history.0").exists, "✕ did not close the recent dictations")
+    for exit in ["v2t.history.close", "v2t.history.keys"] {
+      let clock = any("v2t.history.open")
+      let shown = Date().addingTimeInterval(5)  // the bar's notice hides the clock until it fades
+      while !(clock.exists && clock.isHittable), Date() < shown { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+      clock.tap()
+      XCTAssertTrue(any(exit).waitForExistence(timeout: 3), app.debugDescription)
+      any(exit).tap()
+      XCTAssertFalse(any("v2t.history.0").exists, "\(exit) did not close the list")
+      XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3) && key("letters-q").isHittable, "\(exit): no letters")
+    }
     XCTAssertEqual(text, "")
     // the test runner may not read the pasteboard, so paste it into the field the way a person would
     field.press(forDuration: 1)
@@ -110,8 +120,9 @@ import XCTest
     XCTAssertEqual(text, "Can you send me the slides from this morning? I want to reuse the chart on page four.")
   }
 
-  /// After a dictation the keyboard stays ready for the next one (#282): the time it took, the recent dictations, the
-  /// mic to dictate again. Typing one from there keeps it ready; the keyboard key brings the letters back.
+  /// After a dictation the keyboard stays ready for the next one (#282): the time it took, a clock for the recent
+  /// dictations, the mic to dictate again. ✕ in the list, and typing one from it, go back to that strip; the keyboard
+  /// key brings the letters back.
   func testReadyStripAfterADictation() {
     launch(recording: "ready")
     let status = app.staticTexts["v2t.history.status"]
@@ -119,10 +130,16 @@ import XCTest
     XCTAssertEqual(status.label, "Done in 1.4 s")
     XCTAssertFalse(key("letters-q").exists && key("letters-q").isHittable, "the letters show under the ready strip")
     shot("history-2-ready")
+    any("v2t.history.open").tap()
+    XCTAssertTrue(any("v2t.history.1").waitForExistence(timeout: 3), app.debugDescription)
+    any("v2t.history.close").tap()
+    XCTAssertTrue(any("v2t.history.dictate").waitForExistence(timeout: 3), "✕ did not go back to the ready strip")
+    XCTAssertEqual(app.staticTexts["v2t.history.status"].label, "Done in 1.4 s")
+    any("v2t.history.open").tap()
     any("v2t.history.1").tap()
     waitForText("Can you send me the slides")
     XCTAssertEqual(text, "Can you send me the slides from this morning? I want to reuse the chart on page four.")
-    XCTAssertTrue(any("v2t.history.dictate").isHittable, "typing a dictation again left the ready strip")
+    XCTAssertTrue(any("v2t.history.dictate").waitForExistence(timeout: 3), "typing a dictation again left the ready strip")
     any("v2t.history.keys").tap()
     XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3) && key("letters-q").isHittable)
     XCTAssertFalse(any("v2t.history.dictate").exists, "the ready strip stayed over the letters")
