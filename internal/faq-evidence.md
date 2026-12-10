@@ -480,6 +480,47 @@ What each gap comes from:
 
 _Created: 2026-10-27 · Updated: 2026-10-27 (grid follows the leaderboard) · Verified: 2026-10-27 · Leaderboard version 26-10-2026._
 
+## Does denoising help speech recognition on the Tube or in a noisy street?
+
+**Short answer:** No. On the DEMAND transit sets (#279, PR #289), putting DeepFilterNet 3 in
+front of the model never helped any of the three on-device models. Down to 5 dB it stays within
+0.6 points. It costs 1.3 to 2.2 points at 0 dB and 8.6 to 10.6 points at −10 dB, and paired on the
+same clips that cost is real at both levels. For example, Cohere Transcribe 2 Nano goes from 19.1%
+to 27.7% at −10 dB. The models cope better with the noise than with the denoiser's artefacts.
+
+### Sources
+
+- [PR #289](https://github.com/lucharo/voice2text/pull/289), merged as 4740d43. See
+  [`utils/asr_grid/README.md`](../utils/asr_grid/README.md), "Transit and street noise", and its
+  `-dfn` rows.
+
+_Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets on Max._
+
+## Where is Cohere Transcribe 2 Nano on the Pareto, and can v2t use it?
+
+**Short answer:** It is on the size frontier. Over LibriSpeech clean, LibriSpeech other and FLEURS
+Spanish (150 clips each, run on Max), its mean error is 2.74% at 0.91 GB, against Parakeet v3 Core ML's
+3.08% at 0.63 GB. On each set the gap is inside the 95% intervals. It is about twice as slow: a median
+wait of 0.29 s against 0.15 s, through transformers on the Mac's GPU. In real Tube noise it is the best
+on-device model (34.7% against Parakeet's 43.6% at −10 dB) and ties Wispr Flow's cloud.
+
+v2t can't ship it through transformers, but FluidInference's Core ML port runs it through
+FluidAudio's `CoherePipeline` (`.transcribe2Nano`), the runtime the iPhone app already uses, and keeps
+its accuracy (#302). With the INT8 encoder on the Neural Engine (0.53 GB on disk) it scores 1.45 / 3.27 /
+3.62% against transformers' 1.42 / 3.27 / 3.52%, and stays within 0.32 points of transformers on all 20
+transit and Tube sets. Its median wait is 0.25 to 0.29 s on English clips (0.43 s on FLEURS), about
+twice Parakeet v3 Core ML's, and flat with clip length because its encoder always runs a 35 s window.
+The iPhone numbers are still to come; mlx-audio 0.6 is not measured.
+
+### Sources
+
+- [PR #301](https://github.com/lucharo/voice2text/pull/301), merged as f097c18.
+- [PR #289](https://github.com/lucharo/voice2text/pull/289), the transit and Tube results.
+- [PR #302](https://github.com/lucharo/voice2text/pull/302), the Core ML port.
+- [#275](https://github.com/lucharo/voice2text/issues/275).
+
+_Created: 2026-12-10 · Verified: 2026-12-10 against `~/.v2t/eval/grid/nano-pareto-scores.json` on Max._
+
 ## Which Macs were the benchmarks run on?
 
 **Short answer:** The ASR grid (#54, #51, #56) ran on an M4 Pro with 48 GB. The `just bench`
