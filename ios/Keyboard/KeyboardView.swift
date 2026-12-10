@@ -10,6 +10,12 @@ import V2TKeyboardCore
   func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint])
   func keyboardView(_ v: KeyboardView, moveCursor by: Int)
   func keyboardViewKeyDown(_ v: KeyboardView)
+  /// The mic key was held rather than tapped (#278): no dictation starts.
+  func keyboardViewHeldMic(_ v: KeyboardView)
+}
+
+extension KeyboardViewDelegate {
+  func keyboardViewHeldMic(_ v: KeyboardView) {}
 }
 
 /// The key area: keys drawn as Core Animation layers (no view per key, no SwiftUI on the touch path), key
@@ -322,6 +328,14 @@ final class KeyboardView: UIView {
             track.trackpad = true
             track.lastTrackX = self.arbiter.points(of: id).last?.x ?? p.x
             self.setTrackpad(true)
+          }
+        }
+      case .mic:
+        setPressed(key, true)
+        track.timer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+          MainActor.assumeIsolated {
+            guard let self, self.arbiter.hold(id, types: false) else { return }
+            self.delegate?.keyboardViewHeldMic(self)
           }
         }
       default:

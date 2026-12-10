@@ -19,12 +19,15 @@ import UIKit
   let inbox: URL?
   /// Where unfinished dictations' recordings wait (`UnfinishedAudio`, #273); nil for a History of its own.
   let audio: URL?
+  /// The App Group copy of the newest dictations the keyboard shows (`RecentDictations`, #278); nil writes none.
+  let recent: URL?
   private var keptObserver: DarwinObserver?
 
-  init(file: URL = History.defaultFile, inbox: URL? = nil, audio: URL? = nil) {
+  init(file: URL = History.defaultFile, inbox: URL? = nil, audio: URL? = nil, recent: URL? = nil) {
     self.file = file
     self.inbox = inbox
     self.audio = audio
+    self.recent = recent
     load()
     if inbox != nil {
       // a dictation the keyboard finishes while v2t is in front (its Try it field) joins at once
@@ -39,7 +42,11 @@ import UIKit
   /// Reads the file, unless it was read already.
   func load() {
     guard !loaded else { return }
-    guard FileManager.default.fileExists(atPath: file.path) else { loaded = true; return }
+    guard FileManager.default.fileExists(atPath: file.path) else {
+      loaded = true
+      RecentDictations.write([], to: recent)  // no History, so no copy for the keyboard (one a test left, say)
+      return
+    }
     guard let data = try? Data(contentsOf: file) else { return }  // locked: tried again on unlock and before a save
     loaded = true
     do {
@@ -47,6 +54,7 @@ import UIKit
     } catch {
       try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("unreadable"))
     }
+    RecentDictations.write(items, to: recent)  // a copy from an earlier version, or one a failed write left stale
   }
 
   /// The dictations with text: an unfinished one (#273) is only a recording waiting to be transcribed.
@@ -119,6 +127,7 @@ import UIKit
     for f in files where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
     try KeyboardDictationInbox.clear(inbox)  // the keyboard's dictations not yet added hold text too
     try UnfinishedAudio.clear(audio)  // and the recordings not transcribed yet
+    RecentDictations.write([], to: recent)  // and the keyboard's copy
     items = []
     objectWillChange.send()  // Storage re-reads bytes and hasFiles
   }
@@ -148,6 +157,7 @@ import UIKit
   private func save() throws {
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     try JSONEncoder.v2t.encode(items).write(to: file, options: [.atomic, .completeFileProtection])
+    RecentDictations.write(items, to: recent)
   }
 
   static var defaultFile: URL {

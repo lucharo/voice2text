@@ -1,7 +1,8 @@
 import XCTest
 
-/// The app names the microphone beside the mic switch, and its choice is under Advanced. The full iPad panel
-/// also names the input. The synthetic clip makes the reported name independent of the Mac's own input.
+/// The app names the microphone beside the mic switch, and its choice is under Advanced. The recording panel, the
+/// iPhone's strip included (#282), also names the input. The synthetic clip makes the reported name independent of
+/// the Mac's own input.
 @MainActor final class MicrophoneUITests: XCTestCase {
   func testTheAppNamesTheMicrophoneAndTheKeyboardRecords() throws {
     continueAfterFailure = false
@@ -59,13 +60,10 @@ import XCTest
 
     let cancel = app.buttons["v2t.recording.cancel"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    // the iPhone's strip names the microphone too, under the timer (#282)
     let mic = app.staticTexts["v2t.recording.mic"]
-    if UIDevice.current.userInterfaceIdiom == .pad {
-      XCTAssertTrue(mic.waitForExistence(timeout: 10), app.debugDescription)
-      XCTAssertEqual(mic.label, "Microphone: Test clip")
-    } else {
-      XCTAssertFalse(mic.exists, "the compact recording strip leaves out the microphone name")
-    }
+    XCTAssertTrue(mic.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertEqual(mic.label, "Microphone: Test clip")
     // no microphone change mid-dictation (MicrophoneChoiceTests): the picker is under Advanced, out of reach of a
     // dictation typed on the home screen
     // V2T_HOLD_SECONDS keeps the waveform up longer, for a screen recording of it

@@ -8,9 +8,11 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 - A calmer app in four tabs: Try (a field to type or dictate into), History, Dictionary and Settings. Settings keeps dictation and keyboard settings on top; permissions, the model and everything rarely changed (the mic's timeout, which microphone, emoji skin tone, storage) sit under Permissions and Advanced lower down.
 - The first launch walks you through adding the keyboard and downloading speech, one step a screen, once.
 - When a better speech model comes out, one line on the Try tab offers it: tap Switch and keep dictating on the old one until the new one is ready.
+- Your recent dictations are in the keyboard: tap the clock in the suggestion bar, or hold the mic key, to see them; tap one to type it again or hold it to copy it, and ✕ to go back.
+- After a dictation the keyboard stays ready for the next one, with the mic and a clock for your recent dictations; the keyboard key brings the letters back.
+- While you dictate on iPhone, Cancel and Done are ✕ and ✓, and the strip shows which microphone is recording.
 - A dictation now carries on when the screen locks, when you pull down Control Centre or Notification Centre, and when you switch apps, until you tap Done or Cancel. With the mic session off, the mic key opens v2t once to start it, and v2t records, since iOS stops a keyboard's own recording on a lock. A call or Siri taking the microphone ends the dictation as Done would, keeping it.
 - Debugging's new **Keep it on** switch keeps the keyboard debug log on until you turn it off, instead of for 24 hours, so every glitch is in the log you export.
-
 - A word added on the Mac or another iPhone or iPad reaches the keyboard within minutes, without opening v2t (unless v2t was force-quit).
 - Sync with iCloud now includes the Mac menu app's dictionary too.
 - Letters you spell out are joined, as on the Mac: "C L I" is written "CLI", and a replacement written with spelled letters ("A B testing => A/B testing") also catches the joined form.

@@ -101,6 +101,12 @@ over), the app records:
    recording may start while they do. A file in the model's folder (`.v2t-loaded-<bundle id>`, one for each app
    that loads the model) records the first load.
 
+After Done the keyboard stays ready for the next dictation (#282): a strip with how long the wait took, a
+keyboard key back to the letters, a clock for the recent dictations and the mic to dictate again. The suggestion
+bar's clock, or a held mic key, opens the same list of recent dictations over the bar and the keys (#278); ✕ goes
+back to where it was opened from and the keyboard key to the letters. A tap types one again, a long press copies it.
+The iPhone's recording strip shows ✕ and ✓ as icons and the microphone's name beside the waveform.
+
 ### What stays on the iPhone
 
 - The speech model downloads only when you tap Download in the app (size in the table below). Storage in the app
@@ -119,6 +125,11 @@ over), the app records:
   replaces the entry and the WAV is deleted. If the keyboard is ended first, the app transcribes the recording as
   it opens, or from the card's Transcribe button. iOS taking the app's microphone mid-dictation (a call, Siri)
   likewise stops it as Done would.
+- The keyboard cannot read History (complete file protection, the app's own container), so the app copies the
+  newest 20 finished dictations, text only, to the App Group as `recent-dictations.json` whenever History changes
+  (`Shared/RecentDictations.swift`), readable once the device has been unlocked since starting; Clear History
+  deletes it. The keyboard adds its own dictations still waiting for the app. Without Full Access it reads neither
+  and says so.
 - History shows each dictation as a card of one height: the cleaned text in three lines (tap for all of it), a
   divider, then its figures (words, speech and cleanup time, spoken length; words only for dictations saved before
   timings), the date, **Heard** (the words before cleanup, closed by default) and **Copy**. Export in its toolbar
@@ -300,6 +311,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `ins`, `del` | text (chars for dictation) | the keyboard edited the document |
 | `host` | kind, chars (text before the cursor, up to 160) | the app changed the text or moved the cursor |
 | `page`, `emoji`, `dictation` | page, form, width; emoji, from; chars, words | |
+| `history` | chars | a recent dictation typed again from the keyboard |
 | `kt` | kind (key, delete, pick, swipe-apply, emoji), engine, bar, bold, ms (the whole handling) | the keyboard handled an edit |
 | `frame` | kind, fromLift, fromEdit (to the frame showing the edit), commit, tick, vsync (each from the start of the handling), period (the display link's frame length) | the first frame after an edit |
 | `dictation-state` | state (idle, needsApp, listening, transcribing, cleaningUp, …) | the keyboard's dictation state changed |

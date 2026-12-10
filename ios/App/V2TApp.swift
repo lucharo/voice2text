@@ -76,11 +76,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     // UI tests show History with dictations of their own (V2T_HISTORY: a JSON array as History stores it), kept
     // in a file of their own, so the Simulator's History is left as it was
-    var h = History(inbox: KeyboardDictationInbox.file, audio: UnfinishedAudio.directory)
+    var h = History(inbox: KeyboardDictationInbox.file, audio: UnfinishedAudio.directory, recent: RecentDictations.file)
     if let seed = env["V2T_HISTORY"] {
       let file = FileManager.default.temporaryDirectory.appending(path: "v2t-ui-test-history.json")
       try? Data(seed.utf8).write(to: file)
-      h = History(file: file)
+      // the keyboard's history UI tests (V2T_SEED_RECENT=1) show these in the keyboard too; the next launch without a
+      // seed writes the real History's copy again
+      h = History(file: file, recent: env["V2T_SEED_RECENT"] == "1" ? RecentDictations.file : nil)
     }
     let d = PersonalDictionary()
     _history = StateObject(wrappedValue: h)
