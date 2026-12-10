@@ -46,7 +46,7 @@ import XCTest
     app.launchEnvironment["V2T_HISTORY"] = Self.seed()
     app.launchEnvironment["V2T_SEED_RECENT"] = "1"
     app.launch()
-    if !app.staticTexts["Done: the v2t keyboard is on."].waitForExistence(timeout: 5) {
+    if !keyboardIsOn(app, timeout: 5) {  // a fresh Simulator clone has not added the keyboard yet
       app.terminate()
       allowFullAccess()
       app.launch()
