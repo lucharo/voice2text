@@ -267,10 +267,11 @@ struct SwipeLogReplay {
         if let first = logged.first { e.swipe([first] + Array(logged.dropFirst())) }
       case "pick":
         if let oi = openIdx {
-          // after a swipe, the bar puts candidates[1] in the middle (slot 1), candidates[2] left (slot 0), candidates[3] right (slot 2)
-          let candIdx = (o["slot"] as? Int).flatMap { [0: 2, 1: 1, 2: 3][$0] }
-          let w = o["word"] as? String ?? candIdx.flatMap { $0 < swipes[oi].logged.count ? swipes[oi].logged[$0] : nil }
-          if let w, swipes[oi].logged.contains(w) { swipes[oi].outcome = "replaced"; swipes[oi].picked = w }
+          let bar = e.suggestions()
+          let w = o["word"] as? String ?? (o["slot"] as? Int).flatMap { $0 >= 0 && $0 < bar.count ? bar[$0].word : nil }
+          if let w, swipes[oi].logged.contains(where: { $0.lowercased() == w.lowercased() }) {
+            swipes[oi].outcome = "replaced"; swipes[oi].picked = w
+          }
           openIdx = nil
           if let w { e.pick(w) }
         } else if let w = o["word"] as? String {
