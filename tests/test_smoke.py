@@ -5477,10 +5477,10 @@ class V2TSmokeTests(unittest.TestCase):
             ("ship it", "Ship it to Claude.", "Ship it."),
             ("we think it is", "We think it's.", "We think it is."),
             # a dictionary word fixes one misheard word, not the phrase it swallowed
-            ("send clod the report today", "Send Claude today.", "Send Clod the report today."),
+            ("send clod the report today", "Send Claude today.", "Send clod the report today."),
             ("clock code is great", "Claude Code is great.", "Claude Code is great."),
             ("she leaves clod stays", "She left. Claude stays.", "She leaves. Claude stays."),
-            ("send clod one today", "Send Claude today.", "Send Clod one today."),
+            ("send clod one today", "Send Claude today.", "Send clod one today."),
             # one of a repeated word the cleanup dropped whole comes back
             ("I can can attend on Friday", "I attend on Friday.", "I can attend on Friday."),
             # words put back at the end go before the full stop, capitals kept
@@ -5517,7 +5517,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("fifty three cents", "US$53.", "Fifty three cents."),
             ("the balance is forty dollars today", "The balance is -US$40 today.", "The balance is forty dollars today."),
             ("one dollar and fifty cents", "$1+$50.", "one dollar and fifty cents."),
-            ("the balance is forty dollars today", "The balance is US$-40 today.", "The balance is Forty dollars today."),
+            ("the balance is forty dollars today", "The balance is US$-40 today.", "The balance is forty dollars today."),
             ("we ranked first and second", "We ranked 1st.", "We ranked first and second."),
             ("wait one second", "Wait 12th.", "Wait one second."),
             ("the twenty second of may", "The 20 of May.", "The twenty second of May."),
@@ -5649,17 +5649,43 @@ class V2TSmokeTests(unittest.TestCase):
             ("please ask clot clot about it", "Please ask Claude about it.", "Please ask Claude about it."),
             # a dictionary term in digits for the number words said
             ("use model five point one", "Use model 5.1.", "Use model 5.1."),
-            # a dictionary word swapped in for an unrelated word, or for a filler
-            ("we met him yesterday", "We met Claude yesterday.", "We met Him yesterday."),
+            # a dictionary word swapped in for an unrelated word, or for a filler (#89: mid-sentence stays lowercase)
+            ("we met him yesterday", "We met Claude yesterday.", "We met him yesterday."),
             ("uh at a good size", "Codex at a good size.", "Uh at a good size."),
+            ("she left. him too", "She left. Claude too.", "She left. Him too."),
+            ("she left? him too", "She left? Claude too.", "She left? Him too."),
+            ("she left! him too", "She left! Claude too.", "She left! Him too."),
+            ('she said "done." him', 'She said "done." Claude.', 'She said "done." Him.'),
+            ("she leaves him", "She left. Claude.", "She leaves. Him."),
+            ("she leaves him", "She left, Claude.", "She leaves, him."),
             # dictionary words recited beside the word they replace
-            ("ship it on friday", "Ship Claude Code Codex on Friday.", "Ship It on Friday."),
-            ("ask clot today", "Ask Claude Codex today.", "Ask Clot today."),
+            ("ship it on friday", "Ship Claude Code Codex on Friday.", "Ship it on Friday."),
+            ("ask clot today", "Ask Claude Codex today.", "Ask clot today."),
+            # (#90) numbers, digit-bearing dictionary terms, and bare "#" require spoken backing, used once
+            ("please send clod reports", "Please send 5 Claude reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send Claude GPT-4 reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send GPT-4 Claude reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send Claude 5.1 reports.", "Please send clod reports."),
+            ("please send four reports", "Please send 4 GPT-4 reports.", "Please send four reports."),
+            ("please send four reports", "Please send GPT-4 GPT-4 reports.", "Please send four reports."),
+            ("please send four reports", "Please send GPT-4 reports.", "Please send four reports."),
+            ("ask gpt four", "Ask GPT-4 4.", "Ask gpt four."),
+            ("ask gpt four", "Ask GPT-4 GPT-4.", "Ask gpt four."),
+            ("ask gpt five", "Ask GPT-4 5.", "Ask gpt five."),
+            ("ask gpt", "Ask GPT-4.", "Ask gpt."),
+            ("please send clod reports", "Please send # Claude reports.", "Please send clod reports."),
+            ("please send five reports", "Please send # 5 reports.", "Please send five reports."),
+            ("ask gpt four five", "Ask GPT-4 5.", "Ask GPT-4 5."),
         ]
         for raw, clean, expected in cases:
-            with self.subTest(raw=raw):
-                text, _counts = backends.keep_spoken_words(raw, clean, vocabulary)
-                self.assertEqual(text, expected)
+            for disfluencies in (False, True):
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, vocabulary, disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+        # without a dictionary entry, stray letters around digits are rejected too
+        for disfluencies in (False, True):
+            text, _counts = backends.keep_spoken_words("ask four", "Ask GPT-4.", [], disfluencies=disfluencies)
+            self.assertEqual(text, "Ask four.")
 
     def test_keep_spoken_words_with_disfluencies_lets_restarts_fillers_and_retractions_go(self):
         cases = [
@@ -5685,7 +5711,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("I can help but no promises tonight", "I can help tonight.", "I can help but no promises tonight."),
             ("Do you know if it runs?", "Do if it runs?", "Do you know if it runs?"),
             ("mail jo at brightline dot co", "Mail jo.brightline.co.", "Mail jo at brightline dot co."),
-            ("it needs 256 megs", "It needs 256 GB.", "It needs 256 Megs."),
+            ("it needs 256 megs", "It needs 256 GB.", "It needs 256 megs."),
             ("it was forty bucks", "It was 40.", "It was forty bucks."),
             ("mail jo at brightline dot co", "Mail jo@bright.lineco.", "Mail jo at brightline dot co."),
             ("I hope I can help", "I can help.", "I hope I can help."),
@@ -5755,7 +5781,7 @@ class V2TSmokeTests(unittest.TestCase):
             # two restarts never erase every copy of the word they repeat; an address never splits
             ("I uh I uh went home", "Uh went home.", "I I Uh went home."),
             ("mail jo at brightline dot co", "Mail jo@brightline .co.", "Mail jo at brightline dot .co."),
-            ("it was -40 bucks and two gigs", "It was -40 GB.", "It was -40 Bucks and two gigs."),
+            ("it was -40 bucks and two gigs", "It was -40 GB.", "It was -40 bucks and two gigs."),
             ("mail first dot middle dot last at team dot example dot co dot uk",
              "Mail first.middle.last@team.example.co.uk.", "Mail first.middle.last@team.example.co.uk."),
             # one restart of a repeated one goes, not both

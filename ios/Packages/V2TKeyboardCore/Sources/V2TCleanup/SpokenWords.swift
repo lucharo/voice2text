@@ -401,9 +401,27 @@ func shifted(_ number: PyStr, _ places: Int) -> PyStr {
 
 private func isASCIILetter(_ c: Unicode.Scalar) -> Bool { (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") }
 
+private let clockSuffixes: [PyStr] = ["a.m.", "p.m.", "am", "pm"].map(\.py)
+/// All letter suffixes a plain number token (not a dictionary term) may carry, longest first
+/// (backends._NUMBER_SUFFIXES).
+private let numberSuffixes: [PyStr] = (
+  scaleSuffixes.map(\.suffix) + ordinalSuffixes + secondSuffixes + clockSuffixes
+).sorted { $0.count > $1.count }
+
+/// Removes the first 1..3 ASCII letters immediately before `$`, `£` or `€` (backends._CURRENCY_PREFIX).
+private func stripCurrencyPrefix(_ s: PyStr) -> PyStr {
+  for i in s.indices where s[i] == "$" || s[i] == "\u{00a3}" || s[i] == "\u{20ac}" {
+    var lo = i
+    while lo > 0 && i - lo < 3 && isASCIILetter(s[lo - 1]) { lo -= 1 }
+    if lo < i { return Array(s[..<lo] + s[i...]) }
+  }
+  return s
+}
+
 /// The numbers written in digits in `token`, in order, each with the signs between the number before and it and
-/// those after it up to the next, or nil when it holds another kind of digit (backends._written_numbers).
-func writtenNumbers(_ token: PyStr) -> [WrittenNumber]? {
+/// those after it up to the next, or nil when it holds another kind of digit or — unless `allowWords` is set for
+/// a dictionary term — letters outside recognized currency prefixes and number suffixes (backends._written_numbers).
+func writtenNumbers(_ token: PyStr, allowWords: Bool = false) -> [WrittenNumber]? {
   var spans: [(start: Int, end: Int)] = []
   var i = 0
   let n = token.count
@@ -422,7 +440,8 @@ func writtenNumbers(_ token: PyStr) -> [WrittenNumber]? {
       i += 1
     }
   }
-  return spans.enumerated().map { k, span in
+  var out: [WrittenNumber] = []
+  for (k, span) in spans.enumerated() {
     let prefix = Array(token[(k > 0 ? spans[k - 1].end : 0)..<span.start])
     let after = Array(token[span.end..<(k + 1 < spans.count ? spans[k + 1].start : n)])
     func suffix(_ words: [PyStr]) -> Bool {
@@ -430,15 +449,28 @@ func writtenNumbers(_ token: PyStr) -> [WrittenNumber]? {
         w.count <= after.count && Py.lower(Array(after[..<w.count])) == w && !(w.count < after.count && isASCIILetter(after[w.count]))
       }
     }
+    if !allowWords {
+      if k == 0 && stripCurrencyPrefix(prefix).contains(where: Py.isAlpha) { return nil }
+      var rest = after
+      for w in numberSuffixes {
+        if w.count <= rest.count && Py.lower(Array(rest[..<w.count])) == w && !(w.count < rest.count && isASCIILetter(rest[w.count])) {
+          rest = Array(rest[w.count...])
+          break
+        }
+      }
+      if k + 1 < spans.count { rest = stripCurrencyPrefix(rest) }
+      if rest.contains(where: Py.isAlpha) { return nil }
+    }
     let scale = scaleSuffixes.first { suffix([$0.suffix]) }?.power ?? 0
-    return WrittenNumber(
+    out.append(WrittenNumber(
       text: Array(token[span.start..<span.end]),
       negative: k == 0
         && prefix.indices.contains { j in (prefix[j] == "-" || prefix[j] == "\u{2212}") && !(j > 0 && isASCIILetter(prefix[j - 1])) },
       scale: scale,
       money: prefix.contains { $0 == "$" || $0 == "\u{00a3}" || $0 == "\u{20ac}" }, cent: after.contains("\u{00a2}"),
-      ordinal: suffix(ordinalSuffixes), seconds: suffix(secondSuffixes))
+      ordinal: suffix(ordinalSuffixes), seconds: suffix(secondSuffixes)))
   }
+  return out
 }
 
 /// Whether `text` is digits grouped in thousands by commas, with any decimals ("2,500", "1,000.5").
@@ -577,7 +609,7 @@ final class AmountReader {
   /// maps a run to the amount it says with the next one when a unit of money joins them (backends.numbers_said).
   func numbersSaid(
     _ runs: [(variants: [(words: [PyStr], second: SecondWord)], minus: Bool, cents: CentsWord, clock: Bool)],
-    _ written: [(number: WrittenNumber, optional: Bool)],
+    _ written: [WrittenNumber],
     _ compounds: [Int: PyStr] = [:]
   ) -> Bool {
     var reach: [Set<Int>] = [[0]] + runs.map { _ in [] }
@@ -597,34 +629,30 @@ final class AmountReader {
               todo.append([s + 1, k])
             }
             if s > 0 && crosses(all, s) { continue }
-            for e in (s + 1)...words.count {
-              if e < words.count && crosses(all, e) { continue }
-              for m in k..<max(k, written.count) {
-                if saysNumber(all[s..<e], written[m].number, minus: run.minus && s == 0,
+            if k < written.count {
+              for e in (s + 1)...words.count {
+                if e < words.count && crosses(all, e) { continue }
+                if saysNumber(all[s..<e], written[k], minus: run.minus && s == 0,
                   cents: e == words.count ? run.cents : .none, clock: run.clock && e == words.count,
                   second: e == words.count ? second : .none)
                 {
-                  todo.append([e, m + 1])
+                  todo.append([e, k + 1])
                 }
-                if !written[m].optional { break }
               }
             }
           }
         }
       }
       if let compound = compounds[r] {
-        for start in reach[r] {
-          for m in start..<max(start, written.count) {
-            let number = written[m].number
-            if number.money && !number.cent && !number.negative && number.scale == 0 && canonicalNumber(ungrouped(number.text)) == compound {
-              reach[r + 2].insert(m + 1)
-            }
-            if !written[m].optional { break }
+        for start in reach[r] where start < written.count {
+          let number = written[start]
+          if number.money && !number.cent && !number.negative && number.scale == 0 && canonicalNumber(ungrouped(number.text)) == compound {
+            reach[r + 2].insert(start + 1)
           }
         }
       }
     }
-    return reach[runs.count].contains { k in written[min(k, written.count)...].allSatisfy(\.optional) }
+    return reach[runs.count].contains(written.count)
   }
 }
 
@@ -1023,6 +1051,13 @@ let numberWords: Set<PyStr> = Set(
 
 private let trailingMarks: Set<Unicode.Scalar> = [".", ",", ";", ":", "!", "?", "…"]
 private let endMarks: Set<Unicode.Scalar> = [".", "!", "?", "…"]
+private let sentenceEndClosing: Set<Unicode.Scalar> = ["\"", "'", "”", "’", ")", "]"]
+
+private func endsSentence(_ token: PyStr) -> Bool {
+  var i = token.count
+  while i > 0 && sentenceEndClosing.contains(token[i - 1]) { i -= 1 }
+  return i > 0 && endMarks.contains(token[i - 1])
+}
 private let softLetters: Set<Unicode.Scalar> = ["a", "e", "i", "o", "u", "h", "w", "y", "'"]
 
 /// `_bare`: the token without anything but word characters and apostrophes, lowercased.
@@ -1074,7 +1109,7 @@ public func keepSpokenWords(
   var out: [PyStr] = []
   var counts = SpokenWordCounts()
 
-  func number(_ token: PyStr) -> Bool { token.contains { Py.isDigit($0) } || token.contains("#") }
+  func number(_ token: PyStr) -> Bool { token.contains { Py.isDigit($0) } }
 
   /// A word the cleanup may write: a number in digits or a dictionary word.
   func license(_ token: PyStr) -> Bool { number(token) || allowed.contains(bare(token)) }
@@ -1127,10 +1162,10 @@ public func keepSpokenWords(
   /// (keep_spoken_words.amounts_said, #258).
   func amountsSaid(_ tokens: ArraySlice<PyStr>, _ i1: Int, _ i2: Int, repeats: Bool, apart: Bool) -> Bool {
     let spoken = Set(rawBare[i1..<i2]), writtenBare = Set(tokens.map { bare($0) })
-    var written: [(number: WrittenNumber, optional: Bool)] = []
+    var written: [WrittenNumber] = []
     for t in tokens where t.contains(where: Py.isDigit) && !spoken.contains(bare(t)) {
-      guard let found = writtenNumbers(t) else { return false }
-      written += found.map { ($0, allowed.contains(bare(t))) }
+      guard let found = writtenNumbers(t, allowWords: allowed.contains(bare(t))) else { return false }
+      written += found
     }
     if apart && (cuts(i1) || cuts(i2)) { return false }
     var runs: [(variants: [(words: [PyStr], second: SecondWord)], minus: Bool, cents: CentsWord, clock: Bool)] = []
@@ -1210,22 +1245,13 @@ public func keepSpokenWords(
         || (repeats && i == i2 - 1 && i + 1 < rawBare.count && rawBare[i + 1] == w)
       return accounted ? nil : w
     }
-    let swapped = tokens.compactMap { t -> (word: PyStr, hasDigit: Bool)? in
+    let swapped = tokens.compactMap { t -> PyStr? in
       let b = bare(t)
-      return allowed.contains(b) && !spoken.contains(b) ? (b, number(t)) : nil
+      return allowed.contains(b) && !spoken.contains(b) && (!number(t) || b.contains(where: Py.isAlpha)) ? b : nil
     }
 
     func pairsUp() -> Bool {
-      var said = unwritten.makeIterator()
-      var pending = said.next()
-      for (word, hasDigit) in swapped {
-        if let said_ = pending, soundsAlike(said_, word) {
-          pending = said.next()
-        } else if !hasDigit {
-          return false
-        }
-      }
-      return pending == nil
+      swapped.count == unwritten.count && zip(unwritten, swapped).allSatisfy { soundsAlike($0, $1) }
     }
 
     return tokens.allSatisfy { license($0) || spoken.contains(bare($0)) }
@@ -1233,9 +1259,11 @@ public func keepSpokenWords(
       && pairsUp()
   }
 
-  /// `word` capitalised when the cleaned word it replaces starts a sentence.
-  func cased(_ word: PyStr, like: PyStr) -> PyStr {
-    guard let l = like.first, Py.isUpper(l), let w = word.first, Py.isLower(w) else { return word }
+  /// `word` capitalised when the cleaned word it replaces starts the text or follows a sentence end (`.`, `!`, `?`, `…`).
+  func cased(_ word: PyStr, like: PyStr, prev: PyStr = []) -> PyStr {
+    guard prev.isEmpty || endsSentence(prev),
+      let l = like.first, Py.isUpper(l), let w = word.first, Py.isLower(w)
+    else { return word }
     return Py.upper(w) + word.dropFirst()
   }
 
@@ -1415,7 +1443,12 @@ public func keepSpokenWords(
         let stretch = rawBare[i1..<i2]
         while i1 < i2 && j1 < j2 && !number(rawTokens[i1]) && !(license(cleanTokens[j1]) || unitFor(cleanTokens[j1], stretch)) {
           let mark = trailing(cleanTokens[j1])
-          head.append(cased(rawTokens[i1], like: cleanTokens[j1]))
+          if !head.isEmpty && !pending.isEmpty {
+            head[head.count - 1] += pending
+            pending = []
+          }
+          let prev = head.last ?? out.last ?? []
+          head.append(cased(rawTokens[i1], like: cleanTokens[j1], prev: prev))
           pending = mark != nil && trailing(rawTokens[i1]) == nil ? mark! : []
           (i1, j1) = (i1 + 1, j1 + 1)
         }
@@ -1441,7 +1474,7 @@ public func keepSpokenWords(
           } else if i1 < i2 {
             let mark = j1 < j2 && tail.isEmpty ? trailing(cleanTokens[j2 - 1]) : nil
             var words = Array(rawTokens[i1..<i2])
-            if j1 < j2 && head.isEmpty { words[0] = cased(words[0], like: cleanTokens[j1]) }
+            if j1 < j2 { words[0] = cased(words[0], like: cleanTokens[j1], prev: out.last ?? []) }
             putBack(words, mark ?? pending)
             counts.reverted += i2 - i1
           }
