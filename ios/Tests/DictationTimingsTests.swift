@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import V2T
 
 @MainActor struct DictationTimingsTests {
@@ -86,6 +87,125 @@ import Testing
     ]
 
     #expect(labels == ["Transcribing 0.0 s", "Cleaning up 0.8 s", "Cleaning up 12,0 s", "Done in 1.4 s"])
+  }
+}
+
+@MainActor struct DictationWaitTimerTests {
+  private let t0 = Date(timeIntervalSince1970: 10_000)
+
+  @Test func heartbeatLapseMidTranscriptionKeepsEarlierStopTimeForSameRequest() throws {
+    var timer = DictationWaitTimer()
+    let id = "req-1"
+
+    // Done tapped at t0 while listening; toggle() echoes .listening before the app moves to .transcribing
+    timer.stateChanged(to: .listening, requestId: id, cancelled: false, at: t0.addingTimeInterval(-5))
+    timer.stopTapped(requestId: id, at: t0)
+    timer.stateChanged(to: .listening, requestId: id, cancelled: false, at: t0.addingTimeInterval(0.01))
+    #expect(timer.stateChanged(to: .transcribing, requestId: id, cancelled: false, at: t0.addingTimeInterval(0.1)) == t0)
+
+    // heartbeat lapses over 3 s: panel hides (.needsApp)
+    #expect(timer.stateChanged(to: .needsApp, requestId: id, cancelled: false, at: t0.addingTimeInterval(3.5)) == nil)
+
+    // heartbeat returns while still transcribing (then cleaning up) for the same request: keeps t0
+    #expect(timer.stateChanged(to: .transcribing, requestId: id, cancelled: false, at: t0.addingTimeInterval(4.5)) == t0)
+    #expect(timer.stateChanged(to: .cleaningUp, requestId: id, cancelled: false, at: t0.addingTimeInterval(5.2)) == t0)
+
+    // text arrives at t0 + 6.0 s while panel is still up, then .idle closes the panel: "Done in" spans the lapse
+    timer.textArrived(requestId: id, cancelled: false, at: t0.addingTimeInterval(6.0))
+    #expect(timer.takeDoneIn(panelHidden: false) == nil)
+    timer.stateChanged(to: .idle, requestId: id, cancelled: false, at: t0.addingTimeInterval(6.05))
+    let raw = timer.takeDoneIn(panelHidden: true)
+    let doneIn = try #require(raw)
+    #expect(abs(doneIn - 6.0) < 1e-6)
+    #expect(timer.takeDoneIn(panelHidden: true) == nil)
+  }
+
+  @Test func reopeningForADifferentRequestStartsAFreshWait() throws {
+    var timer = DictationWaitTimer()
+
+    timer.stateChanged(to: .listening, requestId: "req-1", cancelled: false, at: t0.addingTimeInterval(-3))
+    timer.stopTapped(requestId: "req-1", at: t0)
+    timer.stateChanged(to: .transcribing, requestId: "req-1", cancelled: false, at: t0.addingTimeInterval(0.1))
+    timer.stateChanged(to: .needsApp, requestId: "req-1", cancelled: false, at: t0.addingTimeInterval(3.5))
+
+    let tNew = t0.addingTimeInterval(5.0)
+    #expect(timer.stateChanged(to: .transcribing, requestId: "req-2", cancelled: false, at: tNew) == tNew)
+
+    timer.textArrived(requestId: "req-2", cancelled: false, at: tNew.addingTimeInterval(1.2))
+    let raw = timer.takeDoneIn(panelHidden: true)
+    let doneIn = try #require(raw)
+    #expect(abs(doneIn - 1.2) < 1e-6)
+  }
+
+  @Test func idleBeforeTextStillReportsDoneInForSameRequest() throws {
+    var timer = DictationWaitTimer()
+    let id = "req-1"
+
+    timer.stateChanged(to: .listening, requestId: id, cancelled: false, at: t0.addingTimeInterval(-2))
+    timer.stopTapped(requestId: id, at: t0)
+    timer.stateChanged(to: .idle, requestId: id, cancelled: false, at: t0.addingTimeInterval(1.3))
+    timer.textArrived(requestId: id, cancelled: false, at: t0.addingTimeInterval(1.4))
+
+    let raw = timer.takeDoneIn(panelHidden: true)
+    let doneIn = try #require(raw)
+    #expect(abs(doneIn - 1.4) < 1e-6)
+  }
+
+  @Test func cancelClearsStopTimeAndDropsDoneIn() {
+    var timer = DictationWaitTimer()
+    let id = "req-1"
+
+    timer.stateChanged(to: .listening, requestId: id, cancelled: false, at: t0.addingTimeInterval(-2))
+    timer.stopTapped(requestId: id, at: t0)
+    timer.stateChanged(to: .transcribing, requestId: id, cancelled: false, at: t0.addingTimeInterval(0.1))
+    timer.reset()
+    timer.stateChanged(to: .idle, requestId: "req-cancelled", cancelled: true, at: t0.addingTimeInterval(0.2))
+    timer.textArrived(requestId: id, cancelled: false, at: t0.addingTimeInterval(1.0))
+
+    #expect(timer.stopped == nil)
+    #expect(timer.takeDoneIn(panelHidden: true) == nil)
+  }
+
+  @Test func newListeningAfterSilentIdleClearsStaleStopTimeEvenWithSameRequestId() {
+    var timer = DictationWaitTimer()
+    let id = "req-1"
+
+    timer.stateChanged(to: .listening, requestId: id, cancelled: false, at: t0.addingTimeInterval(-2))
+    timer.stopTapped(requestId: id, at: t0)
+    timer.stateChanged(to: .idle, requestId: id, cancelled: false, at: t0.addingTimeInterval(1.0))
+
+    // later recording starts without text arriving for the previous one
+    let tLater = t0.addingTimeInterval(60.0)
+    timer.stateChanged(to: .listening, requestId: id, cancelled: false, at: tLater)
+    #expect(timer.stateChanged(to: .transcribing, requestId: id, cancelled: false, at: tLater.addingTimeInterval(2.0)) == tLater.addingTimeInterval(2.0))
+  }
+
+  @Test func emptyRequestIdDoesNotCarryStopTimeAcrossAHide() {
+    var timer = DictationWaitTimer()
+
+    #expect(timer.stateChanged(to: .transcribing, requestId: "", cancelled: false, at: t0) == t0)
+    #expect(timer.stateChanged(to: .needsApp, requestId: "", cancelled: false, at: t0.addingTimeInterval(3.5)) == nil)
+    let tReopen = t0.addingTimeInterval(4.5)
+    #expect(timer.stateChanged(to: .transcribing, requestId: "", cancelled: false, at: tReopen) == tReopen)
+  }
+
+  @Test func recordingPanelKeepsEarlierStopTimeWhenReopenedAfterHide() {
+    let panel = RecordingPanel(isCompact: true)
+    let earlier = Date().addingTimeInterval(-4.2)
+    defer { panel.stopTimer() }
+
+    panel.show(.transcribing, bottomRow: .zero, stoppedAt: earlier)
+    #expect(panel.stoppedAt == earlier)
+
+    panel.hide()
+    #expect(panel.isHidden)
+    #expect(panel.stoppedAt == nil)
+
+    panel.show(.transcribing, bottomRow: .zero, stoppedAt: earlier)
+    #expect(panel.stoppedAt == earlier)
+    let status = panel.subviews.compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "v2t.recording.status" }
+    let allowed = stride(from: 4.2, through: 5.5, by: 0.1).map { DictationState.transcribing.waitingLabel(elapsed: $0) }
+    #expect(allowed.contains(status?.text ?? ""))
   }
 }
 
