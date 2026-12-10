@@ -209,11 +209,12 @@ when you hold the space bar and slide. Their settings are in the app's **Keyboar
   what you type with it (keys, swipes, suggestions, corrections, and the words themselves) to a file
   on your iPhone, so the keyboard's mistakes can be studied. Dictation is recorded by length only.
   Nothing leaves the iPhone unless you tap **Export**, and **Clear log** deletes it. It turns itself
-  off after 24 hours, and never records in password, one-time-code or card fields. It needs Full
+  off after 24 hours unless **Keep it on** is set, which keeps it on until you turn it off (keeping the
+  newest 8 MB), so every glitch is there to export. It never records in password, one-time-code or card fields. It needs Full
   Access, like dictation.
 - **Typing exercise:** in **Debugging**, like a typing test: it shows ten
   short sentences one at a time to type with the v2t keyboard, then the words that came out
-  different and your speed. It turns the debug log on for 24 hours if it is off, and records each
+  different and your speed. It turns the debug log on if it is off (for 24 hours, unless **Keep it on** is set), and records each
   sentence and what you typed beside the keyboard's log, so the keyboard's mistakes can be told
   from what you meant.
 

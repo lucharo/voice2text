@@ -8,6 +8,8 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 - A calmer home screen: dictation and keyboard settings on top; permissions, the model and everything rarely changed (the mic's timeout, which microphone, emoji skin tone, storage) under Permissions and Advanced lower down.
 - The first launch walks you through adding the keyboard and downloading speech, one step a screen, once.
 - When a better speech model comes out, one line on the home screen offers it: tap Switch and keep dictating on the old one until the new one is ready.
+- Debugging's new **Keep it on** switch keeps the keyboard debug log on until you turn it off, instead of for 24 hours, so every glitch is in the log you export.
+
 - Leaving an app mid-dictation no longer loses it: the dictation stops as if you tapped Done and goes to History. If iOS closes the keyboard before it is transcribed, History keeps the recording as "Not transcribed yet" and v2t transcribes it when you open it.
 - With the mic session off, the keyboard's mic now records and transcribes inside the keyboard, typing the text in place without opening v2t. It falls back to opening v2t when it can't record.
 - A word added on the Mac or another iPhone or iPad reaches the keyboard within minutes, without opening v2t (unless v2t was force-quit).

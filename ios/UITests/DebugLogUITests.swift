@@ -126,4 +126,41 @@ import XCTest
     flip(logSwitch)
     XCTAssertEqual(logSwitch.value as? String, "0")
   }
+
+  /// Keep it on (#281): the log runs with no 24-hour limit, and the choice is remembered when the log is next
+  /// turned on, across launches.
+  func testKeepItOn() {
+    launch()
+    addTeardownBlock { @MainActor in
+      let app = XCUIApplication.v2t()
+      app.terminate()
+      app.launchEnvironment["V2T_KEYBOARD_LOG_OFF"] = "1"  // off, and Keep it on back to its default
+      app.launch()
+      app.terminate()
+    }
+    let keep = app.switches["settings.debugLogKeptOn"]
+    let note = app.staticTexts["settings.debugLogUntil"]
+    scrollToDebugging()
+    XCTAssertEqual(keep.value as? String, "0", "Keep it on is off by default")
+    flip(logSwitch)
+    XCTAssertTrue(note.waitForExistence(timeout: 3))
+    XCTAssertTrue(note.label.hasPrefix("On until "), note.label)
+    XCTAssertFalse(note.label.contains("turn it off"), note.label)
+    flip(keep)
+    XCTAssertEqual(keep.value as? String, "1")
+    XCTAssertTrue(note.label.hasPrefix("On until you turn it off"), note.label)
+    shot("23-debug-log-kept-on")
+    flip(logSwitch)
+    XCTAssertEqual(logSwitch.value as? String, "0")
+    XCTAssertFalse(note.exists)
+
+    app.terminate()
+    app.launchEnvironment["V2T_RESET_KEYBOARD_LOG"] = nil
+    app.launch()
+    scrollToDebugging()
+    XCTAssertEqual(keep.value as? String, "1", "Keep it on was not remembered")
+    flip(logSwitch)
+    XCTAssertTrue(note.waitForExistence(timeout: 3))
+    XCTAssertTrue(note.label.hasPrefix("On until you turn it off"), note.label)
+  }
 }
