@@ -1,5 +1,6 @@
 """The transit-noise sets (utils/asr_grid/fetch_transit.py): mixing level and set generation."""
 
+import random
 import sys
 import tempfile
 import unittest
@@ -59,11 +60,14 @@ class GenerateTest(unittest.TestCase):
             self.clips.append({"id": f"utt-{i}", "path": str(path), "duration_s": seconds,
                                "lang": "en", "text": f"WORDS {i}"})
         self.noise = {kind: (0.05 * rng.standard_normal(10 * RATE)).astype(np.float32) for kind in ft.NOISES}
+        self.tube = {s[0]: (0.05 * rng.standard_normal((5 + i) * RATE)).astype(np.float32)
+                     for i, s in enumerate(s for pool in ft.TUBE.values() for s in pool)}
         labelled = self.tmp / "labelled"
         patches = [
             mock.patch.object(ft, "LABELLED", labelled),
             mock.patch.object(ft, "fetch_librispeech", lambda: None),
             mock.patch.object(ft, "fetch_noise", lambda kind: self.noise[kind]),
+            mock.patch.object(ft, "fetch_tube", lambda sound, _user: self.tube[sound]),
             mock.patch.object(ft.grid, "librispeech_set", lambda _split: self.clips),
         ]
         for p in patches:
@@ -88,6 +92,31 @@ class GenerateTest(unittest.TestCase):
         self.assertTrue(all(line.split("\t")[1] == "none" for line in clean_noise))
         clean = sf.read(str(self.labelled / names[0] / "audio/utt-0.wav"))[0]
         self.assertTrue(np.allclose(clean, sf.read(self.clips[0]["path"])[0], atol=1 / 32768))
+
+    def test_transit_noise_stretches_stay_where_the_published_sets_put_them(self):
+        ft.main()
+
+        _, noise = self.read_set(ft.set_name(-10))
+        for line, clip in zip(noise, self.clips):
+            n = len(sf.read(clip["path"])[0])
+            kind = line.split("\t")[1]
+            start = random.Random(f"{ft.grid.SEED}-{clip['id']}").randrange(10 * RATE - n)
+            self.assertEqual(line.split("\t")[2], f"{start / RATE:.2f}", kind)
+
+    def test_tube_sets_mix_each_clip_with_a_recording_of_its_kind_at_every_level(self):
+        ft.main()
+
+        names = [ft.set_name(s, "tube") for s in ft.SNRS]
+        self.assertFalse((self.labelled / "tube-clean").exists())  # transit-clean is the clean speech
+        texts, noises = zip(*(self.read_set(n) for n in names))
+        self.assertEqual(len(set(texts)), 1)
+        self.assertEqual(len(set(noises)), 1)
+        for line in noises[0]:
+            kind, sound = line.split("\t")[1].split(":")
+            self.assertIn(int(sound), [s[0] for s in ft.TUBE[kind]])
+        mixed = sf.read(str(self.labelled / names[0] / "audio/utt-0.wav"))[0]
+        clean = sf.read(self.clips[0]["path"])[0]
+        self.assertAlmostEqual(10 * np.log10(ft.power(clean) / ft.power(mixed - clean)), ft.SNRS[0], delta=0.1)
 
     def test_a_finished_set_is_not_written_again_but_an_unfinished_one_is(self):
         ft.main()

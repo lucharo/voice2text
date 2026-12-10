@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["numpy", "soundfile"]
+# dependencies = ["numpy", "soundfile", "soxr"]
 # ///
 """Build the transit-noise sets: clean read speech mixed with recorded transit and street noise.
 
@@ -20,6 +20,15 @@ Noise: DEMAND (Thiemann, Ito and Vincent 2013, CC BY 4.0, zenodo.org/records/122
 - station: PSTATION, a busy subway station
 - traffic: STRAFFIC, a street with heavy traffic
 - bus: TBUS, inside a moving bus
+
+The `tube-<snr>` sets mix the same clips, at the same levels, with real London Underground
+recordings from Freesound instead (no `tube-clean`: that is `transit-clean`), since DEMAND's
+metro is not the Tube: `train` (eight rides
+on board, Victoria, Jubilee, Bakerloo and District lines among them) or `platform` (four
+recordings of trains arriving and leaving), half the clips each. Each clip takes a seeded
+recording of its kind and a seeded stretch of it. The recordings are the sites' public 128 kbit/s
+MP3 previews (the originals need a login), mixed to mono and resampled to 16 kHz; TUBE lists
+each one with its author and licence (CC0 or CC BY).
 
 Each clip gets one kind (the four in turn over a seeded shuffle of the clips, so 37 or 38 clips
 each) and one seeded stretch of that recording. Only the level changes between sets: the noise
@@ -52,12 +61,33 @@ LIBRISPEECH_URL = "https://www.openslr.org/resources/12/test-clean.tar.gz"
 DEMAND_URL = "https://zenodo.org/records/1227121/files/{env}_16k.zip?download=1"
 NOISES = {"metro": "TMETRO", "station": "PSTATION", "traffic": "STRAFFIC", "bus": "TBUS"}
 SNRS = (20, 10, 5, 0, -5, -10)  # dB; `transit-clean` is the speech alone
+TUBE_DIR = LABELLED / "tube-noise"
+FREESOUND = "https://cdn.freesound.org/previews/{prefix}/{id}_{user}-hq.mp3"
+# kind -> (Freesound id, uploader id, author, licence, what it is)
+TUBE = {
+    "train": [
+        (416866, 5121236, "InspectorJ", "CC BY 4.0", "London Underground Train, Interior, A"),
+        (252288, 623488, "blaukreuz", "CC0", "District line, Westminster to Victoria, inside"),
+        (267701, 4486188, "kwahmah_02", "CC BY 3.0", "evening journey on the Jubilee line"),
+        (223836, 571436, "3bagbrew", "CC0", "Last Train to Brixton (Victoria line)"),
+        (178893, 3299593, "Motion_S", "CC BY 4.0", "London Underground Tube Ride"),
+        (265281, 4486188, "kwahmah_02", "CC BY 3.0", "Baker Street to Piccadilly Circus"),
+        (265283, 4486188, "kwahmah_02", "CC BY 3.0", "Bromley-by-Bow to Whitechapel"),
+        (47241, 323828, "Noise Cuisine", "CC BY 4.0", "tube arrives at station, ride in full train"),
+    ],
+    "platform": [
+        (265278, 4486188, "kwahmah_02", "CC BY 3.0", "Stratford station ambience"),
+        (124693, 1848966, "keithpeter", "CC0", "Aldgate East, train arrives and departs"),
+        (401989, 5121236, "InspectorJ", "CC BY 4.0", "London Underground, Arriving, A"),
+        (178899, 3299593, "Motion_S", "CC BY 4.0", "London Underground Tube Departing"),
+    ],
+}
 
 
-def set_name(snr: int | None) -> str:
+def set_name(snr: int | None, family: str = "transit") -> str:
     if snr is None:
-        return "transit-clean"
-    return f"transit-{snr}db" if snr >= 0 else f"transit-minus{-snr}db"
+        return f"{family}-clean"
+    return f"{family}-{snr}db" if snr >= 0 else f"{family}-minus{-snr}db"
 
 
 def download(url: str, dest: Path) -> Path:
@@ -106,6 +136,22 @@ def fetch_noise(kind: str) -> np.ndarray:
     return audio
 
 
+def fetch_tube(sound: int, user: int) -> np.ndarray:
+    """One Freesound recording as 16 kHz mono, cached under TUBE_DIR."""
+    import soxr
+
+    wav = grid.private_dir(TUBE_DIR) / f"{sound}.wav"
+    if not wav.exists():
+        mp3 = download(FREESOUND.format(prefix=sound // 1000, id=sound, user=user), TUBE_DIR / f"{sound}.mp3")
+        audio, rate = sf.read(str(mp3), dtype="float32", always_2d=True)
+        mono = soxr.resample(audio.mean(axis=1), rate, grid.SAMPLE_RATE)
+        publish(wav, lambda tmp: sf.write(str(tmp), mono, grid.SAMPLE_RATE, subtype="FLOAT", format="WAV"))
+        mp3.unlink()
+    audio, rate = sf.read(str(wav), dtype="float32")
+    assert rate == grid.SAMPLE_RATE, (wav, rate)
+    return audio
+
+
 def power(x: np.ndarray) -> float:
     return float(np.mean(np.square(x, dtype=np.float64)))
 
@@ -118,32 +164,69 @@ def mix(speech: np.ndarray, noise: np.ndarray, snr: float) -> np.ndarray:
     return out / peak * 0.99 if peak > 0.99 else out
 
 
+def kinds_of(clips: list[dict], kinds: list[str]) -> dict[str, str]:
+    """Each clip's noise kind: the kinds in turn over a seeded shuffle of the clips."""
+    order = [c["id"] for c in clips]
+    random.Random(grid.SEED).shuffle(order)
+    return {cid: kinds[i % len(kinds)] for i, cid in enumerate(order)}
+
+
+def transit_plan(clips: list[dict], lengths: dict[str, int]) -> list[tuple]:
+    """(clip, kind, noise, start) with DEMAND noise."""
+    noises = {kind: fetch_noise(kind) for kind in NOISES}
+    kind_of = kinds_of(clips, list(NOISES))
+    plan = []
+    for clip in clips:
+        n = lengths[clip["id"]]
+        noise = noises[kind_of[clip["id"]]]
+        start = random.Random(f"{grid.SEED}-{clip['id']}").randrange(len(noise) - n)
+        plan.append((clip, kind_of[clip["id"]], noise, start))
+    return plan
+
+
+def tube_plan(clips: list[dict], lengths: dict[str, int]) -> list[tuple]:
+    """(clip, kind, recording, start) with London Underground recordings."""
+    recordings = {s[0]: fetch_tube(s[0], s[1]) for pool in TUBE.values() for s in pool}
+    kind_of = kinds_of(clips, list(TUBE))
+    plan = []
+    for clip in clips:
+        n = lengths[clip["id"]]
+        rng = random.Random(f"{grid.SEED}-tube-{clip['id']}")
+        sound = rng.choice(TUBE[kind_of[clip["id"]]])[0]
+        noise = recordings[sound]
+        plan.append((clip, f"{kind_of[clip['id']]}:{sound}", noise, rng.randrange(len(noise) - n)))
+    return plan
+
+
 def main() -> None:
     fetch_librispeech()
     clips = grid.librispeech_set("test-clean")  # the 150 `ls-clean` clips, in order
-    noises = {kind: fetch_noise(kind) for kind in NOISES}
-    order = [c["id"] for c in clips]
-    random.Random(grid.SEED).shuffle(order)
-    kinds = list(NOISES)
-    kind_of = {cid: kinds[i % len(kinds)] for i, cid in enumerate(order)}
-    plan = []
+    write_family("transit", (None, *SNRS), clips, transit_plan)
+    write_family("tube", SNRS, clips, tube_plan)  # its clean speech is transit-clean
+
+
+def write_family(family: str, levels: tuple, clips: list[dict], make_plan) -> None:
+    if all((LABELLED / set_name(snr, family) / "noise.tsv").exists() for snr in levels):
+        return
+    speeches = {}
     for clip in clips:
-        speech, rate = sf.read(clip["path"], dtype="float32")
+        speeches[clip["id"]], rate = sf.read(clip["path"], dtype="float32")
         assert rate == grid.SAMPLE_RATE
-        noise = noises[kind_of[clip["id"]]]
-        start = random.Random(f"{grid.SEED}-{clip['id']}").randrange(len(noise) - len(speech))
-        plan.append((clip, speech, noise[start : start + len(speech)], start / grid.SAMPLE_RATE))
-    for snr in (None, *SNRS):
-        root = grid.private_dir(LABELLED / set_name(snr))
+    plan = []
+    for clip, kind, noise, start in make_plan(clips, {cid: len(x) for cid, x in speeches.items()}):
+        speech = speeches[clip["id"]]
+        plan.append((clip, kind, speech, noise[start : start + len(speech)], start / grid.SAMPLE_RATE))
+    for snr in levels:
+        root = grid.private_dir(LABELLED / set_name(snr, family))
         if (root / "noise.tsv").exists():  # written last: the set is complete
             continue
         audio_dir = grid.private_dir(root / "audio")
         texts, kinds_tsv = [], []
-        for clip, speech, noise, offset in plan:
+        for clip, kind, speech, noise, offset in plan:
             out = speech if snr is None else mix(speech, noise, snr)
             sf.write(str(audio_dir / f"{clip['id']}.wav"), out, grid.SAMPLE_RATE, subtype="PCM_16")
             texts.append(f"{clip['id']}\t{clip['text']}\n")
-            kinds_tsv.append(f"{clip['id']}\t{'none' if snr is None else kind_of[clip['id']]}\t{offset:.2f}\n")
+            kinds_tsv.append(f"{clip['id']}\t{'none' if snr is None else kind}\t{offset:.2f}\n")
         (root / "transcripts.tsv").write_text("".join(texts))
         # last, and whole or not at all: it marks the set complete for this script and grid.py
         body = "".join(kinds_tsv)

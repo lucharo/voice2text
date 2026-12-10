@@ -53,9 +53,10 @@ RESULTS = GRID / "results"
 LIBRISPEECH = EVAL / "labelled/LibriSpeech"
 FLEURS_ES = EVAL / "labelled/fleurs/es_419"
 NOISY = ("ami-sdm", "ami-ihm", "earnings22", "earnings22-aa")  # fetch_noisy.py, EVAL/labelled/<set>
-# fetch_transit.py's ls-clean clips mixed with transit and street noise (transit-<snr>),
-# and denoise_transit.py's copies of them (transit-<snr>-<denoiser>), EVAL/labelled/<set>
-TRANSIT = "transit-*"
+# fetch_transit.py's ls-clean clips mixed with transit and street noise (transit-<snr>) or
+# with London Underground recordings (tube-<snr>), and denoise_transit.py's copies of the
+# transit sets (transit-<snr>-<denoiser>), EVAL/labelled/<set>
+TRANSIT = ("transit-*", "tube-*")
 BOOTSTRAP = 2000  # resamples for each labelled row's 95% interval
 WISPR = EVAL / "wisprflow"
 SAMPLE = 150
@@ -273,7 +274,7 @@ def prepare() -> None:
             sets[name] = noisy_set(name)
         if (root / "transcripts-full.tsv").exists():
             sets[f"{name}-full"] = noisy_set(name, full=True)
-    for root in sorted((EVAL / "labelled").glob(TRANSIT)):
+    for root in sorted(p for pattern in TRANSIT for p in (EVAL / "labelled").glob(pattern)):
         if (root / "noise.tsv").exists():  # written last, so the set is complete
             sets[root.name] = noisy_set(root.name)
     for name, clips in sets.items():
