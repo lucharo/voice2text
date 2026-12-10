@@ -206,7 +206,7 @@ struct SwipeLogReplay {
     let lexicons = ["en": try Fixtures.english.get(), "es": try Fixtures.spanish.get()]
     var engine: TypingEngine?, proxy = FakeProxy(), decoder: MultiSwipeDecoder?
     var total = 0, matchedLogged = 0
-    var swipes: [(idx: Int, logged: [String], now: [String], scores: [Double], outcome: String, picked: String?)] = []
+    var swipes: [(idx: Int, trace: [CGPoint], logged: [String], now: [String], scores: [Double], outcome: String, picked: String?)] = []
     var openIdx: Int?
     for (lineNo, line) in lines.enumerated() {
       guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
@@ -255,11 +255,13 @@ struct SwipeLogReplay {
               let raw = o["trace"] as? [[Double]], raw.count >= 2 else { continue }
         let trace = raw.map { CGPoint(x: $0[0], y: $0[1]) }
         let logged = (o["candidates"] as? [[String: Any]] ?? []).compactMap { $0["w"] as? String }
+        var d = d
+        d.languagePrior = e.suggester.languagePrior
         let got = d.decodeScored(trace, context: e.context)
         let words = got.map(\.word)
         total += 1
         if words.first == logged.first { matchedLogged += 1 }
-        swipes.append((lineNo + 1, logged, words, got.map(\.score), "kept", nil))
+        swipes.append((lineNo + 1, trace, logged, words, got.map(\.score), "kept", nil))
         openIdx = swipes.count - 1
         // keep context locked to what the phone actually committed
         if let first = logged.first { e.swipe([first] + Array(logged.dropFirst())) }
@@ -300,11 +302,18 @@ struct SwipeLogReplay {
       case "deleted": deleted += 1
       default: break
       }
-      // known target: kept swipes (with L5690 spread -> speed), replaced swipes (picked word), plus L6312 poor -> put
-      let target: String? = switch s.idx {
-      case 5690: "speed"
-      case 6312: "put"
-      default: s.outcome == "kept" ? s.logged.first : (s.outcome == "replaced" ? s.picked : nil)
+      // known target: kept swipes (with the #204 spread -> speed trace), replaced swipes (picked word),
+      // plus the #204 poor -> put trace
+      let target: String? = if s.trace == SwipeDecoderTests.speed {
+        "speed"
+      } else if s.trace == SwipeDecoderTests.putOvershotToR {
+        "put"
+      } else if s.outcome == "kept" {
+        s.logged.first
+      } else if s.outcome == "replaced" {
+        s.picked
+      } else {
+        nil
       }
       if let target {
         known += 1
