@@ -14,6 +14,8 @@ final class RecordingPanel: UIView {
   /// The waveform's levels and the microphone's name: the keyboard's own while it records by itself (#243), else
   /// what the app writes to the App Group.
   var levelsSource: (() -> [Float]?)?
+  /// When the recording shown began, if known; otherwise the strip counts from when it appeared.
+  var listeningSinceSource: (() -> Date?)?
   var microphoneSource: (() -> Microphone?)?
   /// The state read through liveState changed without a notification (the app quit or crashed).
   var onStateChange: ((DictationState) -> Void)?
@@ -89,7 +91,7 @@ final class RecordingPanel: UIView {
 
   /// On iPad, lay the buttons over the keyboard's `bottomRow`; on iPhone, put them in the strip.
   func show(_ state: DictationState, bottomRow: CGRect) {
-    if isHidden || state != self.state { started = state == .listening ? Date() : started }
+    if isHidden || state != self.state { started = state == .listening ? listeningSinceSource?() ?? Date() : started }
     // a new recording forgets the last wait; Done's own tap re-shows .listening and must keep its time
     if state == .listening, isHidden || self.state != .listening { stoppedAt = nil }
     if state != .listening, stoppedAt == nil { stoppedAt = Date() }

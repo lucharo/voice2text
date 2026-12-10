@@ -63,6 +63,19 @@ struct DebugLogTests {
     #expect(lines(dir).map { $0["e"] as? String } == ["key", "auto-off"])
   }
 
+  /// Keep it on (#281): the app gives the far future as the deadline, and the log records past any day.
+  @Test func aLogKeptOnOutlivesTheDay() {
+    let dir = tempDir(), clock = TestClock()
+    let log = KeyboardDebugLog(directory: dir, clock: { clock.now })
+    log.start(until: .distantFuture)
+    log.log("key")
+    clock.now += 30 * 24 * 3600
+    #expect(log.isOn)
+    log.log("key")
+    log.flush(wait: true)
+    #expect(lines(dir).map { $0["e"] as? String } == ["key", "key"])
+  }
+
   @Test func aDeadlineAlreadyPastLeavesItOff() {
     let log = KeyboardDebugLog(directory: tempDir())
     log.start(until: Date().addingTimeInterval(-1))

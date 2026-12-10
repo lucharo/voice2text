@@ -99,6 +99,15 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "keyboardFixtureAudio") }
   }
 
+  /// The keyboard records and transcribes by itself when v2t's mic session is off (#243), instead of opening v2t to
+  /// start the session. Off: iOS suspends a keyboard when the screen locks or its app goes to the background, and a
+  /// keyboard cannot have background audio, so only the app's session keeps a dictation recording through a lock,
+  /// Control Centre and app switches (#280). The app sets it at every launch, on only for the UI tests that ask.
+  var keyboardRecordsItself: Bool {
+    get { defaults.bool(forKey: "keyboardRecordsItself") }
+    set { defaults.set(newValue, forKey: "keyboardRecordsItself") }
+  }
+
   var previewRecording: String? {
     get { defaults.string(forKey: "previewRecording") }
     set { defaults.set(newValue, forKey: "previewRecording") }
@@ -112,10 +121,17 @@ final class Settings: @unchecked Sendable {
   }
 
   /// When the keyboard debug log switches itself off; nil while it is off (#162). The app's switch sets it to 24
-  /// hours from now.
+  /// hours from now, or to `KeyboardLogStore.untilTurnedOff` when it is kept on (#281).
   var keyboardDebugLogUntil: Date? {
     get { (defaults.object(forKey: "keyboardDebugLogUntil") as? Double).map(Date.init(timeIntervalSince1970:)) }
     set { defaults.set(newValue?.timeIntervalSince1970, forKey: "keyboardDebugLogUntil") }
+  }
+
+  /// Keep the keyboard debug log on until it is turned off, instead of for 24 hours (#281). While on, the log's
+  /// deadline is `KeyboardLogStore.untilTurnedOff`; the choice is kept for the next time the log is turned on.
+  var keyboardDebugLogKeptOn: Bool {
+    get { defaults.bool(forKey: "keyboardDebugLogKeptOn") }
+    set { defaults.set(newValue, forKey: "keyboardDebugLogKeptOn") }
   }
 
   /// The app syncs the dictionary and learned words through the user's iCloud when this is on (the keyboard

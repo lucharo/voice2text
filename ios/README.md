@@ -16,6 +16,7 @@ cd ios
 ./setup.sh                 # word lists (pinned AOSP commit) and next-word counts (pinned Tatoeba revision) via uv, then V2T.xcodeproj with xcodegen
 ./setup.sh test            # the app's unit and UI tests on an iPhone simulator (iPad UI tests skip there)
 tools/sim_soft_keyboard.sh <udid>             # before iPad UI tests on a Simulator run without Simulator.app (#231)
+xcrun simctl spawn <udid> defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool YES   # once per new Simulator, booted: Apple's slide-to-type intro otherwise covers the keyboard and the keyboard UI tests fail (#291)
 (cd Packages/V2TKeyboardCore && swift test)   # keyboard engines and cleanup guard, on the Mac
 (cd Packages/V2TSpeech && swift test)         # the speech engine's model choice, files and progress, on the Mac
 ```
@@ -62,7 +63,11 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 
 ### Dictation from the keyboard
 
-With no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
+Off by default since #280 (`Settings.keyboardRecordsItself`, set only by UI tests and the phone dictation run): iOS
+suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
+audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
+and app switches. With no session the mic key opens the app, as below, the way Wispr Flow's keyboard opens Flow.
+Turned on, and with no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
 recording strip, Done types the text in place, and the dictation joins History when v2t next opens. iOS refuses a
 keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
 it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
@@ -200,7 +205,8 @@ TestFlight build's sync fails and says so on the Dictionary screen.
 ### Keyboard debug log
 
 An opt-in log of everything the keyboard does while you type, to find where it gets typing wrong (#162). Off by
-default; the home page's Debugging section turns it on for 24 hours, and a red dot in the suggestion bar shows
+default; the home page's Debugging section turns it on for 24 hours, or until turned off with **Keep it on** (#281,
+remembered for the next time; the deadline is then `Date.distantFuture`, so the keyboard needs no other case), and a red dot in the suggestion bar shows
 while it records. It is written by `KeyboardDebugLog` (V2TKeyboardCore) as JSON lines to `KeyboardLog/keyboard.jsonl`
 in the App Group, moving to `keyboard.1.jsonl` past 4 MB, so it never holds more than 8 MB. The app's Export
 shares both files joined; Clear log deletes them, and the copy a phone fetch leaves in the app's Documents.
@@ -223,7 +229,7 @@ is used before v2t is opened, rather than recording out its 24 hours.
 time (seven English and three Spanish when Spanish is among the suggestion languages, picked at random from 24 and
 8 written for v2t, `App/ExerciseSentences.swift`), the person types each with the v2t keyboard in a field with
 iOS's default traits, and a summary shows the words that came out different and characters per second. It turns
-the log on for its 24 hours if it is off. Each sentence is one `exercise` line in `KeyboardLog/exercises.jsonl`
+the log on if it is off, for 24 hours or, with Keep it on, until turned off. Each sentence is one `exercise` line in `KeyboardLog/exercises.jsonl`
 (moving to `exercises.1.jsonl` past 256 KB), written only while the log is on; Export appends these files after
 the keyboard's, and Clear log deletes them too.
 

@@ -119,6 +119,19 @@ final class TestClock: @unchecked Sendable {
     #expect(dictation.lastText == "")
   }
 
+  /// #280: a keyboard that reopens mid-dictation (after a lock or an app switch) times the recording from when the
+  /// app began it, which the app writes as it starts listening.
+  @Test func startingARecordingWritesWhenItBegan() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    dictation.start()
+    #expect(dictation.state == .listening)
+    #expect(defaults.double(forKey: DictationChannel.listeningSinceKey) == clock.now.timeIntervalSince1970)
+    dictation.coolDown()
+  }
+
   @Test func cancelAfterDoneFreesTheKeyboardStopsDecodingAndDeliversNothing() async throws {
     let speech = StubSpeech()
     let dictation = try await transcribingWithTheFirstPieceHeld(speech)

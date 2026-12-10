@@ -15,6 +15,7 @@ import XCTest
     continueAfterFailure = false
     app.launchEnvironment["V2T_TIMING_RUN"] = "1"  // the log goes off after the run only if this run turned it on
     app.launchEnvironment["V2T_SPEAK_LOOP"] = Self.sentence  // the phone's speaker, for the keyboard's own microphone
+    app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = "1"  // the in-keyboard recorder, off by default (#280)
     app.launch()
     // no warm session: the keyboard must do it by itself
     let warm = app.switches["v2t.warm"].firstMatch

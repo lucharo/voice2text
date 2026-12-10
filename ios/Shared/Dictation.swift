@@ -60,6 +60,9 @@ enum DictationChannel {
   /// The field the result belongs in (UITextDocumentProxy.documentIdentifier), stamped when the keyboard asks
   /// for a dictation and again when it stops one, so a keyboard opened in another field never types it.
   static let requestDocumentKey = "dictation.requestDocument"
+  /// When the app's current recording began (seconds since 1970), so a keyboard that reopens mid-dictation (after a
+  /// lock or an app switch, #280) counts the recording's time from its start rather than from its own appearance.
+  static let listeningSinceKey = "dictation.listeningSince"
   /// The app refreshes the heartbeat every second while warm; older than this means no session.
   static let heartbeatTimeout: TimeInterval = 3
   static let url = URL(string: "v2t://dictate")!
