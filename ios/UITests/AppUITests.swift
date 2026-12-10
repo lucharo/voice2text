@@ -50,15 +50,17 @@ import XCTest
     XCTAssertFalse(app.buttons["settings.skinTone"].firstMatch.exists, "the skin tone is on the home screen")
     shot("25-settings")
     openAdvanced(app)
+    let microphone = app.descendants(matching: .any)["v2t.microphoneChoice"].firstMatch
+    XCTAssertTrue(microphone.waitForExistence(timeout: 5), app.debugDescription)
     let skinTone = app.buttons["settings.skinTone"].firstMatch
-    XCTAssertTrue(skinTone.waitForExistence(timeout: 5), app.debugDescription)
-    XCTAssertTrue(app.descendants(matching: .any)["v2t.microphoneChoice"].firstMatch.exists, app.debugDescription)
+    reveal(skinTone, in: app)  // below the fold at the largest text sizes
+    XCTAssertTrue(skinTone.exists, app.debugDescription)
     let log = app.switches["settings.debugLog"].firstMatch
-    reveal(log, in: app)
+    for _ in 0..<20 where !(log.exists && log.isHittable) { app.swipeUp(velocity: .slow) }  // a long page at the largest text sizes
     XCTAssertTrue(log.exists, "no Debugging section under Advanced in a test build")
     XCTAssertTrue(app.buttons["settings.debugLogExport"].exists)
     let exercise = app.buttons["settings.typingExercise"]
-    reveal(exercise, in: app)
+    for _ in 0..<20 where !(exercise.exists && exercise.isHittable) { app.swipeUp(velocity: .slow) }  // a long page at the largest text sizes
     XCTAssertTrue(exercise.exists)
     shot("26-advanced")
   }
