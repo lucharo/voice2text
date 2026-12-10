@@ -65,9 +65,10 @@ stream; `jobs/nemotron-stream-int8.json` compares the fp16 and int8 1.12 s strea
 
 ```sh
 hf download FluidInference/nemotron-labs-unified-asr-0.6b-coreml --local-dir /tmp/nemotron-unified \
-  --include 'coreml/*.json' 'coreml/nemotron_unified_decoder.mlmodelc/*' 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder_int8.mlmodelc/*' 'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc/*'
+  --include 'coreml/vocab.json' --include 'coreml/metadata.json' \
+  --include 'coreml/nemotron_unified_decoder.mlmodelc/*' --include 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder_int8.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc/*'
 mv /tmp/nemotron-unified/coreml ~/.v2t/eval/phone-models/FluidInference__nemotron-labs-unified-asr-0.6b-coreml
 ```
 
@@ -76,7 +77,8 @@ The `cohere-nano` arm reads one precision folder of FluidInference/cohere-transc
 
 ```sh
 hf download FluidInference/cohere-transcribe-2.0-nano-coreml --local-dir /tmp/cohere-nano \
-  --include 'q8/vocab.json' 'q8/cohere_encoder_v3.mlmodelc/*' 'q8/cohere_decoder_cache_external_v4.mlmodelc/*'
+  --include 'q8/vocab.json' --include 'q8/cohere_encoder_v3.mlmodelc/*' \
+  --include 'q8/cohere_decoder_cache_external_v4.mlmodelc/*'
 mv /tmp/cohere-nano/q8 ~/.v2t/eval/phone-models/FluidInference__cohere-transcribe-2.0-nano-coreml-q8
 ```
 

@@ -156,14 +156,16 @@ folder, as v2t does):
 ```bash
 swift build -c release --package-path utils/asr_grid/fa_helper
 hf download FluidInference/nemotron-labs-unified-asr-0.6b-coreml --local-dir ~/.v2t/eval/grid-models/nemotron-unified-coreml \
-  --include 'coreml/*.json' 'coreml/nemotron_unified_decoder.mlmodelc/*' 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder.mlmodelc/*' 'coreml/nemotron_unified_encoder_int8.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' 'coreml/nemotron_unified_encoder_streaming_70_2_5.mlmodelc/*'
+  --include 'coreml/vocab.json' --include 'coreml/metadata.json' \
+  --include 'coreml/nemotron_unified_decoder.mlmodelc/*' --include 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_int8.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_streaming_70_2_5.mlmodelc/*'
 .venv/bin/python utils/asr_grid/grid.py run --system nemotron-unified --set fleurs-es
 # Cohere Transcribe 2 Nano's Core ML port (grid.COHERE_NANO_DIR): the x*x encoder and decoder
 hf download FluidInference/cohere-transcribe-2.0-nano-coreml --local-dir ~/.v2t/eval/grid-models/cohere-transcribe-2-nano-coreml \
-  --include 'q8/vocab.json' 'q8/cohere_encoder_v3.mlmodelc/*' 'q8/cohere_decoder_cache_external_v4.mlmodelc/*' \
-  'f16/vocab.json' 'f16/cohere_encoder_v3.mlmodelc/*' 'f16/cohere_decoder_cache_external_v4.mlmodelc/*'
+  --include 'q8/vocab.json' --include 'q8/cohere_encoder_v3.mlmodelc/*' \
+  --include 'q8/cohere_decoder_cache_external_v4.mlmodelc/*' --include 'f16/vocab.json' \
+  --include 'f16/cohere_encoder_v3.mlmodelc/*' --include 'f16/cohere_decoder_cache_external_v4.mlmodelc/*'
 .venv/bin/python utils/asr_grid/grid.py run --system cohere-transcribe-2-nano-coreml --set ls-clean
 ```
 
