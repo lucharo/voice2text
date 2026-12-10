@@ -2675,35 +2675,54 @@ class V2TSmokeTests(unittest.TestCase):
     # 70 s with pauses at 27 s and 58 s: pieces end at 27.05 s and 58.05 s
     _PIECE_SIZES = (432800, 496000, 1120000 - 928800)
 
-    def _hold_long(self, voice, expect: list[str | None]):
+    def _hold_long(self, voice, expect: list, *, settle: bool = False):
         """Hold a 70 s recording, fed as 0-5 s, 5-60 s and 60-70 s; after each slice
-        wait for the worker to drain it and, where `expect` names one, for that
-        partial. Returns the partial seen after each slice, the paste mock and
-        the log lines."""
+        wait for the worker to drain it and, where `expect` names a partial string or
+        predicate `(partial, lines) -> bool`, for that evidence. With `settle`, also
+        wait for one full extra pass of the worker loop after the evidence lands so
+        tests asserting no follow-up preview ran observe that pass. Returns the
+        partial seen after each slice, the paste mock and the log lines."""
         lines: list[str] = []
         sink = app.logger.add(lambda m: lines.append(str(m)), format="{message}")
         self.addCleanup(app.logger.remove, sink)
         audio = self._speech_with_pauses(70, (27.0, 58.0))
+        ticks = [0]
+        check_input = voice._check_input
+
+        def count_tick():
+            check_input()
+            ticks[0] += 1
+
         with mock.patch.object(app.sd, "InputStream"):
             voice.start_recording()
-        worker = app.threading.Thread(target=voice.process_next)
-        worker.start()
-        self.addCleanup(worker.join)
-        statuses = []
-        for (lo, hi), wanted in zip(((0, 5), (5, 60), (60, 70)), expect):
-            frame = audio[lo * 16000 : hi * 16000].reshape(-1, 1)
-            voice.audio_callback(frame, len(frame), None, None)
-            for _ in range(100):
-                partial = config.read_status().get("partial")
-                drained = voice.live.fed == len(voice.live.frames)
-                if drained and (wanted is None or partial == wanted):
-                    break
-                app.time.sleep(0.02)
-            app.time.sleep(0.25)  # one more pass of the worker's 0.1 s loop
-            statuses.append(config.read_status().get("partial"))
-        with mock.patch.object(voice, "paste_to_cursor") as paste:
-            voice.stop_recording()  # a moment of wall clock: the audio decides
-            worker.join(timeout=5)
+        with mock.patch.object(voice, "_check_input", side_effect=count_tick):
+            worker = app.threading.Thread(target=voice.process_next)
+            worker.start()
+            self.addCleanup(worker.join)
+            statuses = []
+            for (lo, hi), wanted in zip(((0, 5), (5, 60), (60, 70)), expect):
+                frame = audio[lo * 16000 : hi * 16000].reshape(-1, 1)
+                voice.audio_callback(frame, len(frame), None, None)
+                for _ in range(250):
+                    partial = config.read_status().get("partial")
+                    drained = voice.live.fed == len(voice.live.frames)
+                    ready = (
+                        wanted is None
+                        or (wanted(partial, lines) if callable(wanted) else partial == wanted)
+                    )
+                    if drained and ready:
+                        break
+                    app.time.sleep(0.02)
+                if settle:
+                    target = ticks[0] + 2
+                    for _ in range(250):
+                        if ticks[0] >= target:
+                            break
+                        app.time.sleep(0.02)
+                statuses.append(config.read_status().get("partial"))
+            with mock.patch.object(voice, "paste_to_cursor") as paste:
+                voice.stop_recording()  # a moment of wall clock: the audio decides
+                worker.join(timeout=5)
         voice.live = None
         self.assertFalse(worker.is_alive())
         return statuses, paste, lines
@@ -2716,7 +2735,10 @@ class V2TSmokeTests(unittest.TestCase):
         order: list = []
         self._pieces_or_tail(voice, lambda audio: "tail", pieces=order)
 
-        statuses, paste, lines = self._hold_long(voice, [None, "piece tail", None])
+        statuses, paste, lines = self._hold_long(
+            voice,
+            [None, "piece tail", lambda _p, ls: any(line.startswith("Heard so far") and "70s" in line for line in ls)],
+        )
 
         self.assertEqual(order, list(self._PIECE_SIZES), "each piece once, the first at 60 s")
         self.assertEqual(statuses[1], "piece tail", "the first piece plus a preview of the rest")
@@ -2765,7 +2787,7 @@ class V2TSmokeTests(unittest.TestCase):
         previews: list[int] = []
         stt = self._pieces_only_stt(voice, decoded, previews)
 
-        statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        statuses, paste, lines = self._hold_long(voice, [None, "p tail", "p p tail"])
 
         self.assertEqual(decoded, list(self._PIECE_SIZES), "each piece once, the last on release")
         self.assertEqual(statuses[1], "p tail", "the pieces so far plus a preview of the rest")
@@ -2795,7 +2817,7 @@ class V2TSmokeTests(unittest.TestCase):
         )
         voice.stt = stt
 
-        statuses, paste, _lines = self._hold_long(voice, [None, "p", None])
+        statuses, paste, _lines = self._hold_long(voice, [None, "p", "p p"], settle=True)
 
         stt.decode.assert_not_called()  # Qwen3-ASR: a preview would be a full decode
         self.assertEqual(decoded, list(self._PIECE_SIZES))
@@ -2850,7 +2872,9 @@ class V2TSmokeTests(unittest.TestCase):
         calls: list = []
         self._recording_cleaner(voice, calls)
 
-        _statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        _statuses, paste, lines = self._hold_long(
+            voice, [None, lambda _p, _l: len(calls) >= 1, lambda p, _l: bool(p and "done." in p)]
+        )
 
         segment = "word " * 85 + "stop."
         rest = "after " + "more " * 10 + "done. last bit."
@@ -2877,7 +2901,7 @@ class V2TSmokeTests(unittest.TestCase):
             backends.PieceDecoder, "finish",
             lambda decoder: "Word " + " ".join(decoder.texts[0].split()[1:]) + " more last bit.",
         ):
-            _statuses, paste, _lines = self._hold_long(voice, [None, None, None])
+            _statuses, paste, _lines = self._hold_long(voice, [None, lambda _p, _l: len(calls) >= 1, None])
 
         whole = "Word " + "word " * 84 + "stop. after more last bit."
         self.assertEqual(calls[-1], (whole, False))
@@ -2894,7 +2918,9 @@ class V2TSmokeTests(unittest.TestCase):
         calls: list = []
         self._recording_cleaner(voice, calls, fail_while_held=True)
 
-        _statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        _statuses, paste, lines = self._hold_long(
+            voice, [None, lambda _p, ls: any("Cleanup while recording off" in line for line in ls), None]
+        )
 
         raw = " ".join(pieces)
         self.assertEqual(calls, [("word " * 85 + "stop.", True), (raw, False)])
@@ -2995,7 +3021,15 @@ class V2TSmokeTests(unittest.TestCase):
 
         self._pieces_or_tail(voice, tail)
 
-        statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        statuses, paste, lines = self._hold_long(
+            voice,
+            [
+                lambda _p, ls: any("Live preview off for this recording" in line for line in ls),
+                "piece",
+                "piece piece",
+            ],
+            settle=True,
+        )
 
         self.assertEqual(len(previews), 1, "off for the rest of the recording")
         self.assertIn("Live preview off for this recording: metal out of memory\n", lines)
