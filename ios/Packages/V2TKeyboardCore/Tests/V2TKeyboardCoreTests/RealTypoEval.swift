@@ -83,30 +83,62 @@ enum RealTypoEval {
     return r
   }
 
+  /// Splits `sentence` into `(word, before)` pairs using the same word-character rule as `TypingContext(before:)`,
+  /// preserving raw punctuation in `before` so sentence terminators keep `sentenceStart == true`.
+  static func sentenceWordSpans(_ sentence: String) -> [(word: String, before: String)] {
+    var out: [(word: String, before: String)] = []
+    var start: String.Index?
+    var i = sentence.startIndex
+    while i < sentence.endIndex {
+      let ch = sentence[i]
+      let inWord = ch.isLetter || ((ch == "'" || ch == "’") && start != nil)
+      if inWord {
+        if start == nil { start = i }
+      } else if let s = start {
+        var end = i
+        while end > s, sentence[sentence.index(before: end)] == "'" || sentence[sentence.index(before: end)] == "’" {
+          end = sentence.index(before: end)
+        }
+        if end > s { out.append((String(sentence[s..<end]), String(sentence[..<s]))) }
+        start = nil
+      }
+      i = sentence.index(after: i)
+    }
+    if let s = start {
+      var end = sentence.endIndex
+      while end > s, sentence[sentence.index(before: end)] == "'" || sentence[sentence.index(before: end)] == "’" {
+        end = sentence.index(before: end)
+      }
+      if end > s { out.append((String(sentence[s..<end]), String(sentence[..<s]))) }
+    }
+    return out
+  }
+
   /// Each sentence word that has misspellings in `rows` typed as each of its misspellings after the real
-  /// preceding words of that sentence: an in-context misspelling benchmark (EN and ES).
+  /// preceding text of that sentence: an in-context misspelling benchmark (EN and ES).
   static func inContextMisspellingRow(_ name: String, _ sentences: [String], _ rows: [(String, [String])], suggester s: Suggester) -> Result {
-    var byTarget: [String: [(String, Set<String>)]] = [:]
+    var byTarget: [String: [String]] = [:]
     for (typo, targets) in rows {
       if s.lexicons.contains(where: { $0.entry(of: typo) != nil }) { continue }
-      let want = Set(targets.map { $0.lowercased() })
-      guard targets.contains(where: { t in s.lexicons.contains { $0.entry(of: t) != nil } }) else { continue }
-      for t in want { byTarget[t, default: []].append((typo, want)) }
+      for raw in Set(targets.map { $0.lowercased() }) {
+        guard s.lexicons.contains(where: { $0.entry(of: raw) != nil }) else { continue }
+        byTarget[raw, default: []].append(typo)
+      }
     }
     var r = Result(name: name)
     for sentence in sentences {
-      let words = sentence.split(separator: " ").map { String($0.filter { $0.isLetter || $0 == "'" || $0 == "’" }) }.filter { !$0.isEmpty }
-      for (idx, w) in words.enumerated() where idx > 0 {
-        guard let list = byTarget[w.lowercased()] else { continue }
-        let ctx = TypingContext(before: words[..<idx].joined(separator: " ") + " ")
-        for (typo, want) in list {
+      for (idx, span) in sentenceWordSpans(sentence).enumerated() where idx > 0 {
+        let target = span.word.lowercased()
+        guard let list = byTarget[target] else { continue }
+        let ctx = TypingContext(before: span.before)
+        for typo in list {
           r.total += 1
           let typed = taps(typo, s.layout)
           let got = s.autocorrection(for: typed, context: ctx)
-          if let g = got, want.contains(g.lowercased()) { r.fixed += 1 }
-          else if let g = got { r.wrong += 1; if r.wrongExamples.count < 25 { r.wrongExamples.append("\(typo)->\(g) (\(w))") } }
+          if let g = got, g.lowercased() == target { r.fixed += 1 }
+          else if let g = got { r.wrong += 1; if r.wrongExamples.count < 25 { r.wrongExamples.append("\(typo)->\(g) (\(span.word))") } }
           else { r.untouched += 1 }
-          if s.suggestions(for: typed, context: ctx, limit: 3).contains(where: { want.contains($0.word.lowercased()) }) { r.top3 += 1 }
+          if s.suggestions(for: typed, context: ctx, limit: 3).contains(where: { $0.word.lowercased() == target }) { r.top3 += 1 }
         }
       }
     }
@@ -199,11 +231,38 @@ struct RealTypoEvalTests {
     #expect(share(rows[0].wrong, rows[0].scored) <= 6, "English misspellings made a wrong word")
     #expect(share(rows[1].fixed, rows[1].scored) >= 87.5, "Spanish misspellings fixed")
     #expect(share(rows[1].wrong, rows[1].scored) <= 6, "Spanish misspellings made a wrong word")
-    #expect(share(rows[2].fixed, rows[2].scored) >= 90, "English in-context misspellings fixed")
-    #expect(share(rows[3].fixed, rows[3].scored) >= 82, "Spanish in-context misspellings fixed")
+    #expect(share(rows[2].fixed, rows[2].scored) >= 85.5, "English in-context misspellings fixed")
+    #expect(share(rows[3].fixed, rows[3].scored) >= 80.5, "Spanish in-context misspellings fixed")
     #expect(share(text[0].changed, text[0].words) <= 0.5, "correct English words changed")
     #expect(share(text[1].changed, text[1].words) <= 2.5, "correct Spanish words changed")
     #expect(share(text[2].changed, text[2].words) <= 0.5, "correct English words changed with Spanish on")
+  }
+
+  /// Multi-target misspellings must score against the actual sentence word, not any other listed target.
+  @Test func inContextMisspellingCountsAlternateListedTargetAsWrong() throws {
+    let en = try Fixtures.english.get()
+    let s = Suggester(lexicons: [en], layout: KeyboardLayout(width: 402, language: .english))
+    // "teh" autocorrects to "the", never to "tea": listing both targets must count "tea" in the sentence as wrong.
+    let r = RealTypoEval.inContextMisspellingRow("multi", ["drink tea"], [("teh", ["the", "tea"])], suggester: s)
+    #expect(r.scored == 1)
+    #expect(r.fixed == 0)
+    #expect(r.wrong == 1)
+  }
+
+  /// Punctuation in the prefix must survive so words after a sentence boundary get sentence-start context.
+  @Test func inContextMisspellingPreservesSentenceBoundaries() throws {
+    let spans = RealTypoEval.sentenceWordSpans("We love our life. Some call them problems.")
+    let some = try #require(spans.first { $0.word == "Some" })
+    let ctx = TypingContext(before: some.before)
+    #expect(ctx.sentenceStart)
+    #expect(ctx.previous == nil)
+    // "will" flips "aee" to "see", whereas after a full stop ("will. ") sentence-start context does not.
+    let en = try Fixtures.english.get()
+    let s = Suggester(lexicons: [en], layout: KeyboardLayout(width: 402, language: .english))
+    let mid = RealTypoEval.inContextMisspellingRow("mid", ["I will see"], [("aee", ["see"])], suggester: s)
+    let split = RealTypoEval.inContextMisspellingRow("split", ["I will. See"], [("aee", ["see"])], suggester: s)
+    #expect(mid.fixed == 1)
+    #expect(split.fixed == 0)
   }
 }
 
