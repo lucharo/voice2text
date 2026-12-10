@@ -20,6 +20,7 @@ import XCTest
     app.launchEnvironment["V2T_HISTORY"] = "[]"  // the cancelled dictations go to a History file of the run's own
     app.launch()
     // the mic session warm, so the keyboard's mic key records in place rather than opening the app
+    openTab(app, "Settings")
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     func isOn() -> Bool { "\(warm.value ?? "")" == "1" }
@@ -87,6 +88,7 @@ import XCTest
     // back on the home page, then 30 swipes, straight from a word's first key to its last, in the Try it field
     // (XCUITest drags in a line only)
     app.navigationBars.buttons.firstMatch.tap()
+    openTab(app, "Try")
     let field = app.textFields["v2t.try"]
     reveal(field, in: app)
     if field.waitForExistence(timeout: 10) {

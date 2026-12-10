@@ -54,12 +54,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
       Settings.shared.keyboardDebugLogUntil = nil
       Settings.shared.keyboardDebugLogByTimingRun = false
     }
-    // UI tests start as after install ("1": About v2t opens by itself) or with it already seen ("0")
+    // UI tests start as after install ("1": onboarding opens by itself) or with it already seen ("0")
     if let first = env["V2T_FIRST_LAUNCH"] {
       Settings.shared.aboutShown = first != "1"
       if first == "1" { Settings.shared.keyboardFullAccessSeen = nil }  // as just installed: the keyboard never opened
     }
-    if env["V2T_PREVIEW_KEYBOARD_ON"] == "1" { Settings.shared.keyboardFullAccessSeen = Date() }
     if let sentence = env["V2T_SPEAK_LOOP"] { SpokenClip.shared = SpokenClip(sentence: sentence) }
     // tools/fetch_kb_log.sh: devicectl may not read the App Group on a phone ("outside the directories the container
     // access policy allows"), only the app's own container, so the app copies the log there first, marked with the
@@ -129,15 +128,9 @@ struct HomeView: View {
   @State private var build = DebuggingVisibility.buildAtLaunch
 
   var body: some View {
-    Group {
-      if let variant = SettingsVariant.current {
-        VariantHome(variant: variant, keyboardSeen: keyboardSeen, tryText: $tryText)
-      } else {
-        HomeList(keyboardSeen: keyboardSeen, tryText: $tryText, build: build) {
-          onboardingStart = .keyboard
-          showAbout = true
-        }
-      }
+    HomeTabs(keyboardSeen: keyboardSeen, tryText: $tryText, build: build) {
+      onboardingStart = .keyboard
+      showAbout = true
     }
     .onChange(of: scenePhase) { _, phase in
       guard phase == .active else { return }

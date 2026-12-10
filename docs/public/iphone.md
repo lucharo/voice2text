@@ -65,13 +65,14 @@ section shows what your device got and why, says so when your iPhone model is un
 4. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
    transcription works offline.
 
-A step you skip stays at the top of the app's home screen with the button that finishes it. Afterwards,
-**Permissions**, lower down, shows whether the keyboard, Full Access and the microphone are on. iOS asks for the
-microphone the first time you dictate.
+The app has four tabs: **Try**, a field to type or dictate into; **History**; **Dictionary**; and **Settings**. A
+step you skip stays at the top of **Try** with the button that finishes it. Afterwards, **Settings** › **Permissions**
+shows whether the keyboard, Full Access and the microphone are on. iOS asks for the microphone the first time you
+dictate.
 
 <figure markdown>
-  ![The v2t app's setup list: the keyboard on, Full Access allowed, and the speech model row saying Needed for the mic, with a Download button at its right](images/iphone/setup.png){ width="340" }
-  <figcaption>The keyboard is set up; the speech model still needs its download. All screenshots on this page come from the iPhone Simulator, 6 November 2026.</figcaption>
+  ![The v2t app's Try tab: a card saying Speech is ready, speech stays on this iPhone, offline, then a large field reading Type, swipe or dictate here; at the bottom the tabs Try, History, Dictionary and Settings](images/iphone/setup.png){ width="340" }
+  <figcaption>The Try tab once setup is done. Screenshots on this page come from the iPhone Simulator.</figcaption>
 </figure>
 
 ## Dictate
@@ -125,12 +126,12 @@ nothing of the dictation.
 ### The microphone session
 
 The keyboard dictates without it on most devices, so it is optional there. Turn it on with **Keep
-the mic ready** when you want dictation to start without the model's load after iOS has
+the mic ready**, in **Settings**, when you want dictation to start without the model's load after iOS has
 closed the keyboard.
 
 - iOS shows the orange microphone dot while the session is on. v2t keeps only what you say between
   tapping the mic and tapping Done or Cancel; it records and saves nothing else.
-- **Microphone**, in **Advanced**, picks where v2t records from. **This iPhone** (the default)
+- **Microphone**, in **Settings** › **Advanced**, picks where v2t records from. **This iPhone** (the default)
   uses the phone's own microphone even with AirPods connected, so music in other apps keeps playing
   as it would without v2t. **Connected headset** uses AirPods or a wired headset; with AirPods, music
   drops to call quality while the session is on. The app and the recording view show the
@@ -138,7 +139,7 @@ closed the keyboard.
 - The session turns off 15 minutes after your last dictation. Change that with **Keep the mic
   ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
   yourself, as below. A dictation still being transcribed by then is stopped with it.
-- To turn it off now, open v2t and turn off **Keep the mic ready**. This also stops a dictation still being transcribed, which is then lost. After that,
+- To turn it off now, open v2t's **Settings** and turn off **Keep the mic ready**. This also stops a dictation still being transcribed, which is then lost. After that,
   the keyboard records by itself again, or opens v2t where it can't.
 
 ### What happens to your words

@@ -58,7 +58,7 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 | Speech engine | `Packages/V2TSpeech` (`V2TSpeech`) | The model each device gets, its files on the device, downloading and loading it, and 16 kHz mono samples to text (FluidAudio on the Neural Engine, pinned in its `Package.swift`). No UIKit; other apps use it too (below). |
 | Cleanup guard | `Packages/V2TKeyboardCore` (`V2TCleanup`) | The Mac app's cleanup prompt and `keep_spoken_words` guard, ported to Swift and checked against the Python output (`tools/cleanup_golden.py`). |
 | Keyboard | `Keyboard/` | The keyboard extension: keys drawn with Core Animation, touch handling, previews, long-press accents, swipe trail, held delete, space-bar cursor, the suggestion bar and the mic. |
-| App | `App/` | Onboarding (opens by itself on the first launch: welcome, the keyboard, the speech download), the home screen (#283: everyday settings on top; Permissions, Advanced and About as rows below), the one-tap switch to a better speech model, the model download (only when you tap Download), the microphone session, transcription (through `V2TSpeech`), cleanup, dictionary and its iCloud sync, history. |
+| App | `App/` | Onboarding (opens by itself on the first launch: welcome, the keyboard, the speech download), the home screen (#283: four tabs, Try, History, Dictionary and Settings; Settings holds the everyday settings, then Permissions, Advanced and About as rows), the one-tap switch to a better speech model, the model download (only when you tap Download), the microphone session, transcription (through `V2TSpeech`), cleanup, dictionary and its iCloud sync, history. |
 | Shared | `Shared/` | Settings and the dictionary in the App Group, the keyboard-to-app dictation channel, and the dictation code the app and the keyboard both run (pieces while recording, cleanup, the keyboard's own dictation and its History inbox). |
 
 ### Dictation from the keyboard
@@ -202,7 +202,7 @@ the install came from tells them apart, and a release build reads that from two 
 (`.sandbox` for TestFlight, `.production` for the App Store) and the file name of the App Store receipt
 (`sandboxReceipt` for TestFlight, `receipt` for the App Store). Either one naming the sandbox shows Debugging; with
 neither, it stays hidden. Build 130 read StoreKit alone, got no answer on a TestFlight install and hid the section.
-The line under About on the home screen gives the version, the build number and the build type the app settled
+The line under About in the Settings tab gives the version, the build number and the build type the app settled
 on, and when the signals do not settle it, what each one read. Where the section is hidden, the app turns the log
 off. Where it shows, the app
 records which install it approved (the app bundle's path, which iOS changes when a build replaces another), and
@@ -319,7 +319,8 @@ generation) and iPad Pro 12.9-inch (3rd and 4th generation). Identifiers come fr
 (`device_traits.db`), chips from Apple's iPad comparison page; the sources are in `Shared/Recommendation.swift`.
 
 When an update recommends a model other than the one on the device, nothing breaks and nothing downloads by itself
-(#283): `DictationService.modelInUse` keeps dictating on the model whose files are there, and the home screen shows
+(#283): `DictationService.modelInUse` keeps dictating on the model it last ran on (`dictation.speechModel`) while its
+files are there, so a switch whose first load failed keeps the old model across launches, and the Try tab shows
 one line, "A better speech model is out", with **Switch**. The switch downloads and loads the new model while the old
 one keeps working, waits for any dictation under way, then swaps them, tells the keyboard (`dictation.speechModel`)
 and deletes the old model's folder. A failed download leaves the old model in use and the line offers Try again.

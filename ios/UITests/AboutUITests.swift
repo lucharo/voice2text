@@ -37,6 +37,7 @@ import XCTest
     continueAfterFailure = false
     app.launchEnvironment["V2T_FIRST_LAUNCH"] = "0"
     app.launch()
+    openTab(app, "Settings")
     let row = app.buttons["v2t.about.open"]
     reveal(row, in: app)
 
@@ -51,6 +52,7 @@ import XCTest
     continueAfterFailure = false
     app.launchEnvironment["V2T_FIRST_LAUNCH"] = "0"
     app.launch()
+    openTab(app, "Settings")
     let line = app.staticTexts["v2t.version"]
     reveal(line, in: app)
 

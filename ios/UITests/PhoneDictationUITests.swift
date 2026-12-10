@@ -17,6 +17,7 @@ import XCTest
     app.launchEnvironment["V2T_SPEAK_LOOP"] = Self.sentence  // the phone's speaker, for the keyboard's own microphone
     app.launch()
     // no warm session: the keyboard must do it by itself
+    openTab(app, "Settings")
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     if warm.waitForExistence(timeout: 5), "\(warm.value ?? "")" == "1" {
@@ -36,6 +37,7 @@ import XCTest
     var texts: [String] = []
     for round in 1...4 {
       if round == 4 { app.terminate(); app.launch() }  // a later open, after the host app restarted
+      openTab(app, "Try")
       let field = app.textFields["v2t.try"]
       revealAbove(field, in: app)
       field.tap()

@@ -18,6 +18,7 @@ import XCTest
       allowFullAccess()
       app.launch()
     }
+    openTab(app, "Try")
     let field = app.textFields["v2t.try"]
     XCTAssertTrue(field.waitForExistence(timeout: 10))
     sleep(2)  // the setup list settles before the field is tapped

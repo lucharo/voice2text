@@ -21,9 +21,7 @@ import XCTest
     shot("11-model-ready")
 
     // a replacement the dictation must pass through: "simulator" is in the fixture clip
-    let dictionary = app.buttons["v2t.dictionary.open"]
-    reveal(dictionary, in: app)
-    dictionary.tap()
+    openTab(app, "Dictionary")
     if !app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 2) {
       typeWithAppleKeyboard("simulator", into: app.textFields["v2t.dict.heard"], app: app)
       app.textFields["v2t.dict.written"].tap()
@@ -34,6 +32,8 @@ import XCTest
     app.terminate()
     app.launch()
     XCTAssertTrue(ready.waitForExistence(timeout: 120))
+
+    openTab(app, "Settings")
 
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
@@ -48,6 +48,8 @@ import XCTest
     XCTAssertTrue(isOn(), "mic-ready switch never turned on")
     sleep(1)  // the switch's line changes once the session state publishes
     shot("12-mic-session-on")
+
+    openTab(app, "Try")
 
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)  // clear of the navigation bar: under it the field reads hittable but the tap misses
@@ -109,9 +111,7 @@ import XCTest
     shot("15-setup-done")
 
     // History keeps what was heard beside the text the dictionary changed
-    let history = app.buttons["v2t.history.open"]
-    reveal(history, in: app)
-    history.tap()
+    openTab(app, "History")
     let heard = app.buttons["v2t.history.heard"].firstMatch  // closed by default: open the newest card's
     XCTAssertTrue(heard.waitForExistence(timeout: 5), app.debugDescription)
     heard.tap()
@@ -132,9 +132,7 @@ import XCTest
     app.launchEnvironment["V2T_KEYBOARD_FIXTURE_AUDIO"] = Self.fixture
     app.launch()
     downloadModelIfNeeded(app)
-    let dictionary = app.buttons["v2t.dictionary.open"]
-    reveal(dictionary, in: app)
-    dictionary.tap()
+    openTab(app, "Dictionary")
     if !app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 2) {
       typeWithAppleKeyboard("simulator", into: app.textFields["v2t.dict.heard"], app: app)
       app.textFields["v2t.dict.written"].tap()
@@ -145,9 +143,12 @@ import XCTest
     app.terminate()
     app.launch()  // no mic session: the switch stays off
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
+    openTab(app, "Settings")
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is on; this test is for the keyboard on its own")
+
+    openTab(app, "Try")
 
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)
@@ -183,9 +184,7 @@ import XCTest
     // History keeps it: the app takes the keyboard's dictations when it comes forward
     app.terminate()
     app.launch()
-    let history = app.buttons["v2t.history.open"]
-    reveal(history, in: app)
-    history.tap()
+    openTab(app, "History")
     let card = app.buttons.matching(NSPredicate(format: "identifier == 'v2t.history.text' AND label CONTAINS 'iPhone Simulator'")).firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
     shot("23-history-keyboard-dictation")
@@ -208,10 +207,10 @@ import XCTest
     app.launch()  // no mic session: the keyboard records by itself
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
     // History may hold earlier keyboard dictations: this one must add an entry, not find an old card
-    let history = { app.buttons["v2t.history.open"] }
-    reveal(history(), in: app)
-    let before = Int(history().value as? String ?? "") ?? -1
-    XCTAssertGreaterThanOrEqual(before, 0, history().debugDescription)
+    let before = historyCount(app)
+    XCTAssertGreaterThanOrEqual(before, 0, app.debugDescription)
+
+    openTab(app, "Try")
 
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)
@@ -239,11 +238,11 @@ import XCTest
     // the app and its keyboard ended, as iOS may do to a closed keyboard: whatever was kept must survive that
     app.terminate()
     app.launch()
-    let entry = history()
-    reveal(entry, in: app)
-    let added = NSPredicate(format: "value == %@", "\(before + 1)")
-    let grew = XCTWaiter.wait(for: [expectation(for: added, evaluatedWith: entry)], timeout: 30) == .completed
-    entry.tap()
+    var grew = false
+    for _ in 0..<15 where !grew {
+      grew = historyCount(app) == before + 1
+      if !grew { sleep(2) }
+    }
     _ = app.descendants(matching: .any)["v2t.history.unfinished"].waitForExistence(timeout: 3)
     shot("32-history-on-return")
     XCTAssertTrue(grew, "the dictation never reached History: it still holds \(before)")

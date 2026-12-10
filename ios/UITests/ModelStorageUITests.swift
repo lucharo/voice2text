@@ -18,6 +18,7 @@ import XCTest
     downloadModelIfNeeded(app)
 
     // the mic session on, as for a user who dictates from other apps
+    openTab(app, "Settings")
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     func isOn() -> Bool { "\(warm.value ?? "")" == "1" }
@@ -54,6 +55,7 @@ import XCTest
     backHome(app)
 
     // the keyboard's mic, with the session still on, opens the download screen rather than recording
+    openTab(app, "Try")
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)
     sleep(1)

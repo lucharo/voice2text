@@ -6,16 +6,10 @@ import XCTest
 @MainActor final class AppUITests: XCTestCase {
   let app = XCUIApplication.v2t()
 
-  func open(_ label: String) {
-    let b = app.buttons[label]
-    reveal(b, in: app)
-    b.tap()
-  }
-
   func testDictionaryEditorKeepsEntriesAcrossARelaunch() {
     continueAfterFailure = false
     app.launch()
-    open("v2t.dictionary.open")
+    openTab(app, "Dictionary")
     let term = "Fluide\(Int.random(in: 1000...9999))"  // unique per run, so a rerun never meets its own entry
     typeWithAppleKeyboard(term, into: app.textFields["v2t.dict.term"], app: app)
     app.buttons["v2t.dict.addTerm"].tap()
@@ -29,7 +23,7 @@ import XCTest
 
     app.terminate()
     app.launch()
-    open("v2t.dictionary.open")
+    openTab(app, "Dictionary")
     XCTAssertTrue(app.staticTexts[term].waitForExistence(timeout: 5), "term lost on relaunch")
 
     // swipe to delete, and the deletion sticks too
@@ -38,18 +32,21 @@ import XCTest
     XCTAssertTrue(app.staticTexts[term].waitForNonExistence(timeout: 5))
     app.terminate()
     app.launch()
-    open("v2t.dictionary.open")
+    openTab(app, "Dictionary")
     XCTAssertFalse(app.staticTexts[term].waitForExistence(timeout: 2), "deleted term came back")
   }
 
-  /// The home screen keeps what most people change; the rarely changed settings and, in a test build, Debugging
+  /// The Settings tab keeps what most people change; the rarely changed settings and, in a test build, Debugging
   /// are under Advanced (#283).
   func testRarelyChangedSettingsAreUnderAdvanced() {
     continueAfterFailure = false
     app.launch()
+    XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: 10), app.debugDescription)
+    shot("24-home-try")
+    openTab(app, "Settings")
     XCTAssertTrue(app.buttons["Layout"].firstMatch.exists || app.staticTexts["Layout"].exists, app.debugDescription)
     XCTAssertFalse(app.buttons["settings.skinTone"].firstMatch.exists, "the skin tone is on the home screen")
-    shot("25-home")
+    shot("25-settings")
     openAdvanced(app)
     let skinTone = app.buttons["settings.skinTone"].firstMatch
     XCTAssertTrue(skinTone.waitForExistence(timeout: 5), app.debugDescription)
@@ -69,6 +66,7 @@ import XCTest
     continueAfterFailure = false
     app.launch()
     shot("21-home-top")
+    openTab(app, "Settings")
     let cleanup = app.switches["v2t.cleanup"].firstMatch
     reveal(cleanup, in: app)
     guard cleanup.isEnabled else {

@@ -2,62 +2,93 @@ import AVFAudio
 import SwiftUI
 import V2TKeyboardCore
 
-/// The home screen (#283, Luis's pick A): one plain list. What most people change sits on top; permissions,
-/// the model and everything rarely changed sit in rows lower down.
-struct HomeList: View {
-  @EnvironmentObject var dictation: DictationService
-  @EnvironmentObject var history: History
-  @EnvironmentObject var dictionary: PersonalDictionary
+/// The home screen (#283, Luis's pick B): four tabs. Try is the field to dictate or type into, with any step left
+/// above it; History and Dictionary are a tap away; Settings holds what most people change, then rows for
+/// Permissions, Advanced (everything rarely changed) and About.
+struct HomeTabs: View {
   let keyboardSeen: Date?
   @Binding var tryText: String
   let build: DebuggingVisibility.Build
-  /// Opens onboarding again from the status row, for a step left undone.
+  /// Opens onboarding again from the keyboard row, for a step left undone.
   let setUp: () -> Void
 
   var body: some View {
-    NavigationStack {
-      List {
-        if dictation.betterModel != nil { Section { UpgradeNotice() } }
-        Section {
-          if keyboardSeen == nil { KeyboardStatusRow(setUp: setUp) }
-          SpeechStatusRow()
-        }
-        Section("Try it") { TryField(text: $tryText) }
-        Section("Dictation") {
-          MicReadyToggle()
-          CleanupToggle()
-          LanguagePicker()
-        }
-        Section("Keyboard") { LayoutRows() }
-        Section {
-          NavigationLink { DictionaryView() } label: { LabeledContent("Dictionary", value: "\(dictionary.items.count)") }
-            .accessibilityLabel("Dictionary").accessibilityValue("\(dictionary.items.count)")
-            .accessibilityIdentifier("v2t.dictionary.open")
-          NavigationLink { HistoryView() } label: { LabeledContent("History", value: "\(history.items.count)") }
-            .accessibilityLabel("History").accessibilityValue("\(history.items.count)")
-            .accessibilityIdentifier("v2t.history.open")
-        }
-        Section {
-          let permissions = PermissionsPage.summary(keyboardSeen: keyboardSeen, microphone: AVAudioApplication.shared.recordPermission)
-          NavigationLink { PermissionsPage(keyboardSeen: keyboardSeen) } label: {
-            LabeledContent("Permissions", value: permissions)
-          }
-          .accessibilityLabel("Permissions").accessibilityValue(permissions)
-          .accessibilityIdentifier("v2t.permissions.open")
-          NavigationLink { AdvancedPage(build: build) } label: { Text("Advanced") }
-            .accessibilityIdentifier("v2t.advanced.open")
-          NavigationLink { AboutView() } label: { LabeledContent("About", value: HomeView.shortVersion) }
-            .accessibilityIdentifier("v2t.about.open")
-        } footer: {
-          Text(HomeView.versionLine(build: build)).accessibilityIdentifier("v2t.version")
-        }
+    TabView {
+      // Luis: the mic, with the keyboard it dictates into, as one icon
+      Tab("Try", image: "MicKeyboard") { NavigationStack { TryPage(keyboardSeen: keyboardSeen, tryText: $tryText, setUp: setUp) } }
+      Tab("History", systemImage: "clock") { NavigationStack { HistoryView() } }
+      Tab("Dictionary", systemImage: "character.book.closed") { NavigationStack { DictionaryView() } }
+      Tab("Settings", systemImage: "gearshape") { NavigationStack { SettingsPage(keyboardSeen: keyboardSeen, build: build) } }
+    }
+  }
+}
+
+/// The first tab: the better-model notice and any setup step left, then a roomy field to try the keyboard in.
+struct TryPage: View {
+  @EnvironmentObject var dictation: DictationService
+  let keyboardSeen: Date?
+  @Binding var tryText: String
+  let setUp: () -> Void
+
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 16) {
+        if dictation.betterModel != nil { card { UpgradeNotice() } }
+        if keyboardSeen == nil { card { KeyboardStatusRow(setUp: setUp) } }
+        card { SpeechStatusRow() }
+        TryField(text: $tryText, lines: 8...20).font(.title3)
+          .padding(16)
+          .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
       }
-      .navigationTitle("v2t")
-      // a readable column on an iPad, as Settings keeps its rows; no effect at iPhone widths
+      .padding(16)
+      // a readable column on an iPad; no effect at iPhone widths
       .frame(maxWidth: 720)
       .frame(maxWidth: .infinity)
-      .background(Color(.systemGroupedBackground))
     }
+    .scrollDismissesKeyboard(.interactively)
+    .background(Color(.systemGroupedBackground))
+    .navigationTitle("v2t")
+  }
+
+  private func card(@ViewBuilder _ content: () -> some View) -> some View {
+    content().padding(16)
+      .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
+  }
+}
+
+/// The Settings tab: dictation and keyboard settings, then Permissions, Advanced and About.
+struct SettingsPage: View {
+  let keyboardSeen: Date?
+  let build: DebuggingVisibility.Build
+
+  var body: some View {
+    List {
+      Section("Dictation") {
+        MicReadyToggle()
+        CleanupToggle()
+        LanguagePicker()
+      }
+      Section("Keyboard") { LayoutRows() }
+      Section {
+        let permissions = PermissionsPage.summary(keyboardSeen: keyboardSeen, microphone: AVAudioApplication.shared.recordPermission)
+        NavigationLink { PermissionsPage(keyboardSeen: keyboardSeen) } label: {
+          LabeledContent("Permissions", value: permissions)
+        }
+        .accessibilityLabel("Permissions").accessibilityValue(permissions)
+        .accessibilityIdentifier("v2t.permissions.open")
+        NavigationLink { AdvancedPage(build: build) } label: { Text("Advanced") }
+          .accessibilityIdentifier("v2t.advanced.open")
+        NavigationLink { AboutView() } label: { LabeledContent("About", value: HomeView.shortVersion) }
+          .accessibilityIdentifier("v2t.about.open")
+      } footer: {
+        Text(HomeView.versionLine(build: build)).accessibilityIdentifier("v2t.version")
+      }
+    }
+    .navigationTitle("Settings")
+    // a readable column on an iPad, as Settings keeps its rows; no effect at iPhone widths
+    .frame(maxWidth: 720)
+    .frame(maxWidth: .infinity)
+    .background(Color(.systemGroupedBackground))
   }
 }
 
@@ -178,9 +209,10 @@ struct UpgradeNotice: View {
 /// A field to try the keyboard in; opening the v2t keyboard here also tells v2t it is set up.
 struct TryField: View {
   @Binding var text: String
+  var lines: ClosedRange<Int> = 1...6
   var body: some View {
     TextField("Type, swipe or dictate here", text: $text, axis: .vertical)
-      .lineLimit(1...6)
+      .lineLimit(lines)
       // UI tests try the keyboard in a numbers-and-punctuation field (V2T_TRY_KEYBOARD=numbers) whose app
       // rewrites the text after each change, as a field that formats its input does: it adds a "#"
       .keyboardType(ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers" ? .numbersAndPunctuation : .default)

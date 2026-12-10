@@ -17,6 +17,7 @@ import XCTest
       app.launch()
     }
     downloadModelIfNeeded(app)  // without the model the mic opens the download screen instead of recording
+    openTab(app, "Settings")
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     XCTAssertTrue(warm.waitForExistence(timeout: 10))
@@ -36,6 +37,8 @@ import XCTest
     XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
     shot("20-app-microphone")
     backHome(app)
+
+    openTab(app, "Try")
 
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)  // clear of the navigation bar: under it the field reads hittable but the tap misses
