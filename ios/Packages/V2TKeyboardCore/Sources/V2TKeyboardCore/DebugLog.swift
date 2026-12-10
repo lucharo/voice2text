@@ -48,8 +48,14 @@ public final class KeyboardDebugLog: @unchecked Sendable {
   public let clock: @Sendable () -> TimeInterval
   /// The log's clock unless a test passes its own: system uptime, which the app's typing exercise uses too.
   public static let systemClock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+  public typealias Scheduler = @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
+  /// The default flush timer on a background utility queue.
+  public static let defaultScheduler: Scheduler = { delay, work in
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: work)
+  }
   let flushCount: Int
   let flushDelay: TimeInterval
+  private let schedule: Scheduler
 
   private let lock = NSLock()
   private var pending: [Pending] = []
@@ -70,12 +76,14 @@ public final class KeyboardDebugLog: @unchecked Sendable {
   }
 
   public init(directory: URL, maxFileBytes: Int = KeyboardDebugLog.defaultMaxFileBytes, flushCount: Int = 64,
-              flushDelay: TimeInterval = 1, clock: @escaping @Sendable () -> TimeInterval = KeyboardDebugLog.systemClock) {
+              flushDelay: TimeInterval = 1, clock: @escaping @Sendable () -> TimeInterval = KeyboardDebugLog.systemClock,
+              schedule: @escaping Scheduler = KeyboardDebugLog.defaultScheduler) {
     self.directory = directory
     self.maxFileBytes = maxFileBytes
     self.flushCount = flushCount
     self.flushDelay = flushDelay
     self.clock = clock
+    self.schedule = schedule
   }
 
   /// True while events are recorded: started, before the deadline, and not suspended.
@@ -134,8 +142,13 @@ public final class KeyboardDebugLog: @unchecked Sendable {
     if full {
       flush()
     } else if schedule {
-      DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + flushDelay) { [weak self] in self?.flush() }
+      self.schedule(flushDelay) { [weak self] in self?.flush() }
     }
+  }
+
+  /// Waits for already-queued writes to reach disk without flushing buffered events (tests).
+  func waitForWrites() {
+    queue.sync {}
   }
 
   /// Hands what is buffered to the writer; `wait` blocks until it is on disk (tests, the keyboard closing).
