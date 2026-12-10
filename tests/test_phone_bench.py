@@ -58,6 +58,24 @@ class LoadJob(unittest.TestCase):
         self.assertEqual(msgs, ["job name and arm ids may use only letters, digits, . _ -"] * 3)
 
 
+
+class ShippedJobs(unittest.TestCase):
+    """The Mac tools know every runtime the app runs, so every job in jobs/ can be pushed."""
+
+    def test_every_shipped_job_loads(self):
+        for path in sorted((pc.HERE / "jobs").glob("*.json")):
+            with self.subTest(job=path.name):
+                pc.load_job(path)
+
+    def test_runtimes_and_sets_match_the_app(self):
+        import re
+        swift = (pc.HERE / "App/Arms.swift").read_text()
+        start = swift.index("= [", swift.index("let runtimeSet"))  # past the [String: ItemSet] type
+        table = swift[start:swift.index("]", start)]
+        app = dict(re.findall(r'"([\w-]+)": \.(\w+)', table))
+        self.assertEqual(app, pc.SETS)
+        self.assertEqual(set(pc.RUNTIMES), set(pc.SETS))
+
 class PromptJobs(unittest.TestCase):
     """A cleanup job may read its items and AFM prompt files from Documents (#126)."""
 
