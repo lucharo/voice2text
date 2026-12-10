@@ -10,6 +10,10 @@
 # Onboarding a model: add its [models] entry with every reported number you can find
 # (each one names a [sources] entry), add the system to grid.py's SYSTEMS and run its
 # cells, then add the [systems] entry here. The notebook picks both up on its next load.
+# Before saying a model has no Mac or iPhone runtime, search the Hub for its ports
+# (https://huggingface.co/api/models?search=<model>&limit=50) and look for mlx-community and
+# FluidInference repos: the grid's pinned mlx-audio failing to load a checkpoint is not the same
+# as no port existing (Cohere Transcribe 2 Nano had both, #275).
 # Quote a key that holds a dot ([models."qwen3-asr-1.7b"]): TOML reads a bare dot as nesting.
 #
 # Reported metrics use the grid's set names where the dataset is the same one:
