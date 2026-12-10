@@ -43,11 +43,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// The user cancelled the current dictation: it shows no panel while it is still listening or transcribing;
   /// cleared once the app is idle again.
   private var cancelled = false
-  /// When Done was tapped for the dictation whose wait just ended, if the panel closed before its text came.
-  private var waitEndedFrom: Date?
-  /// Seconds from Done to the text, held while the panel is still up: the app sends the text before it
-  /// reports idle, so "Done in 1.4 s" waits for the keys and the bar to come back.
-  private var doneIn: TimeInterval?
+  /// Tracks when Done was tapped (keyed on the request id) and the "Done in" duration until the panel hides (#170).
+  private var waitTimer = DictationWaitTimer()
   private var heightConstraint: NSLayoutConstraint?
   private var keysHeightConstraint: NSLayoutConstraint?
   private let haptics = UIImpactFeedbackGenerator(style: .light)
@@ -130,10 +127,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     bar.onDismiss = { [weak self] in self?.dismissKeyboard() }
     bar.showsDismiss = !layout.form.isPad
-    panel.onStop = { [weak self] in self?.dictation.toggle() }
+    panel.onStop = { [weak self] in
+      guard let self else { return }
+      waitTimer.stopTapped(requestId: dictation.requestId, at: panel.stoppedAt ?? Date())
+      dictation.toggle()
+    }
     panel.onCancel = { [weak self] in
       guard let self else { return }
       cancelled = true  // the keys come straight back; its transcription is not typed
+      waitTimer.reset()
       dictation.cancel()
       showDictation(dictation.state)  // also restores the keys if cancel raced a completed dictation
     }
@@ -178,15 +180,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       logLocalDictation()
       if let id = documentID { dictatedFields.insert(id) }
       edit("dictation") { $0.insertFinished(text) }
-      // the text usually comes while the panel still shows the wait; the stop time is then the panel's
-      // (stoppedAt is set only once Done was tapped or the wait shown, so it may still read .listening when the
-      // app went straight to idle)
-      let from = panel.isHidden ? waitEndedFrom : (cancelled ? nil : panel.stoppedAt)
-      waitEndedFrom = nil
-      if let from {  // stop times are cleared per request, so any wait, however long, is this dictation's
-        doneIn = Date().timeIntervalSince(from)
-        if panel.isHidden { showDoneIn() }  // otherwise once the panel closes
-      }
+      waitTimer.textArrived(requestId: dictation.requestId, cancelled: cancelled)
+      showDoneIn()
     }
     dictation.onState = { [weak self] state in self?.showDictation(state) }
   }
@@ -855,8 +850,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   private func startDictation() {
     // a new request, whether or not its listening state is ever seen here (the app hand-off): no old timing
-    waitEndedFrom = nil
-    doneIn = nil
+    waitTimer.reset()
     dictation.toggle()
   }
 
@@ -867,9 +861,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       dlog("dictation-state", [.init("state", .s(state.rawValue))])
     }
     let active = [.listening, .transcribing, .cleaningUp].contains(state)
-    if state == .listening { waitEndedFrom = nil; doneIn = nil }
-    // the wait after Done ended before its text came: keep when it began, for the bar's total
-    if !active, !panel.isHidden, !cancelled { waitEndedFrom = panel.stoppedAt }
+    let waitStop = waitTimer.stateChanged(to: state, requestId: dictation.requestId, cancelled: cancelled)
     if !active { cancelled = false }
     guard (active && !cancelled) || panel.preview else {
       setPanel(visible: false)
@@ -883,7 +875,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       let row = layout.keys.filter { $0.row == layout.metrics.rows - 1 }.map(\.frame).reduce(CGRect.null) { $0.union($1) }
       bottomRow = keyboardView.convert(row, to: panel)
     }
-    panel.show(state, bottomRow: bottomRow)
+    panel.show(state, bottomRow: bottomRow, stoppedAt: waitStop)
     // show() can find the app gone and hide the panel at once (onStateChange): then the keys must come back
     setPanel(visible: !panel.isHidden)
     showDoneIn()
@@ -893,9 +885,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// "Done in 1.4 s" in the bar, once, when the text is in and the panel has closed.
   private func showDoneIn() {
-    guard let seconds = doneIn, panel.isHidden else { return }
-    doneIn = nil
-    waitEndedFrom = nil  // this dictation's stop time is spent
+    guard let seconds = waitTimer.takeDoneIn(panelHidden: panel.isHidden) else { return }
     bar.showNotice(DictationState.doneLabel(elapsed: seconds))
   }
 

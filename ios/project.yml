@@ -127,6 +127,7 @@ targets:
       - Keyboard/FrameRateBoost.swift  # KeyboardView holds one
       - Keyboard/V2TMark.swift
       - Keyboard/EmojiPanel.swift
+      - Keyboard/RecordingPanel.swift
     dependencies:
       - target: V2T
       - package: V2TKeyboardCore
@@ -134,6 +135,7 @@ targets:
     settings:
       GENERATE_INFOPLIST_FILE: YES
       PRODUCT_BUNDLE_IDENTIFIER: es.luischav.v2t.tests
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) V2T_TESTS"
   V2TUITests:
     type: bundle.ui-testing
     platform: iOS

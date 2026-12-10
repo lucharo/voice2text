@@ -23,6 +23,9 @@ import UIKit
 
   init(controller: UIInputViewController) { self.controller = controller }
 
+  /// The current dictation request's id, used to keep the wait timer across a transient heartbeat lapse (#170).
+  var requestId: String { defaults.string(forKey: DictationChannel.requestIdKey) ?? "" }
+
   var state: DictationState {
     guard controller?.hasFullAccess == true else { return .unavailable }
     if let local, local.isActive { return local.state }
