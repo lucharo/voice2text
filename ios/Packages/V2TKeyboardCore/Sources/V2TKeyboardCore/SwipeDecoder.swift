@@ -7,11 +7,10 @@ import Foundation
 /// Turns a one-finger trace across the letter keys into ranked words.
 ///
 /// Every candidate word has an "ideal" trace through its letters' key centres. A candidate is scored on
-/// two channels: the shape distance between the two traces after scaling both into a unit box, and the
-/// location distance between them on the keyboard. Each distance has a Gaussian likelihood, and the word's
-/// frequency (and, when given, the previous word) supplies the prior. Candidates are pruned first to words
-/// that start near the trace's first point and end near its last, then to those whose ideal trace length is
-/// close to the trace's.
+/// shape distance (after scaling both traces into a unit box), key-anchored location distance on the keyboard,
+/// and how closely the trace approached each interior key in order, with Gaussian likelihoods and a frequency
+/// + bigram prior. Candidates are pruned first to words that start near the trace's first point and end near
+/// its last, then to those whose ideal trace length and key proximity can still beat the worst kept candidate.
 public final class SwipeDecoder: @unchecked Sendable {
   public static let samples = 64
   /// FlorisBoard's 22.08 is for a sum over 200 samples; the sum scales with the sample count.
@@ -21,6 +20,9 @@ public final class SwipeDecoder: @unchecked Sendable {
   /// Fingers start and stop on the first and last letters more precisely than they pass the middle ones
   /// (SHARK2's observation), so the end points get their own channel, in key radii.
   public var endpointStd: Double = 0.6
+  /// Spread (in key radii) for how closely a trace should pass each interior key centre of a word, in order.
+  /// Penalises words with extra keys the finger never approached ("spread" for "speed", #204).
+  public var keyStd: Double = 1.0
   /// Ideal and actual trace lengths may differ by this many key radii.
   static let lengthThreshold: Double = 8.42
   /// Nats of prior between the rarest suggestible word and the commonest. AOSP's 0-255 frequency is
@@ -86,25 +88,29 @@ public final class SwipeDecoder: @unchecked Sendable {
     guard trace.count >= 2 else { return [] }
     let q = Query(trace)
     let userLength = q.length
+    let letterDist2 = minLetterDist2(to: q.user)
     let starts = nearestLetters(to: trace[0], 2), ends = nearestLetters(to: trace[trace.count - 1], 2)
     var best: [Candidate] = []
     let keep = limit * 2  // room for case variants ("us", "US") collapsed below
     // the most a case penalty can add to a score: nothing unless one is tuned below zero
     let caseBonus = max(0, -min(properNounPenalty, acronymPenalty))
+    let invKeyVar2 = keyStd > 0 ? -0.5 / pow(keyStd * radius, 2) : 0
     for s in starts {
       for e in ends {
         for id in buckets[Int(s - 97) * 26 + Int(e - 97)] {
           let i = Int(id)
           // before reading the word: the trace through its folded letters' keys gives its length to within the
-          // drift of letters with keys of their own, and its first and last keys; the score can only fall from
-          // the part those give, so a word that cannot pass the length check or beat the last kept is skipped
-          guard let (keyLength, drift, first, last) = keyPath(i) else { continue }
+          // drift of letters with keys of their own, its first and last keys, and a lower bound on its interior
+          // keys' distance to the trace; the score can only fall from the part those give, so a word that cannot
+          // pass the length check or beat the last kept is skipped
+          guard let (keyLength, drift, first, last, interiorDist2) = keyPath(i, letterDist2: letterDist2) else { continue }
           if abs(keyLength - userLength) >= Self.lengthThreshold * radius + drift { continue }
           let lFreq = frequencyWeight * (Double(lexicon.frequency(i)) / 255 - 1)
           if best.count >= keep {
             let d0 = max(0, Double(hypot(first.x - trace[0].x, first.y - trace[0].y)) - drift)
             let d1 = max(0, Double(hypot(last.x - trace[trace.count - 1].x, last.y - trace[trace.count - 1].y)) - drift)
-            let bound = -0.5 * (pow(d0 / (endpointStd * radius), 2) + pow(d1 / (endpointStd * radius), 2)) + lFreq + caseBonus + (bonus[i] ?? 0)
+            let lKeysBound = invKeyVar2 * interiorDist2
+            let bound = -0.5 * (pow(d0 / (endpointStd * radius), 2) + pow(d1 / (endpointStd * radius), 2)) + lKeysBound + lFreq + caseBonus + (bonus[i] ?? 0)
             if bound <= best[best.count - 1].score { continue }
           }
           guard let (word, score) = score(i, q, bonus: bonus) else { continue }
@@ -131,6 +137,29 @@ public final class SwipeDecoder: @unchecked Sendable {
     }
   }
 
+  /// Lower bound on each folded letter's squared distance to `user`, reduced by `foldDrift` so it also
+  /// lower-bounds any accented key (like `ñ` on the Spanish layout) that folds to that letter.
+  private func minLetterDist2(to user: [CGPoint]) -> [Double] {
+    var dist2 = [Double](repeating: 0, count: 26)
+    for idx in 0..<26 {
+      guard let c = keyCentres[idx] else { continue }
+      var best = Double.infinity
+      for u in user {
+        let dx = Double(c.x - u.x), dy = Double(c.y - u.y)
+        let d2 = dx * dx + dy * dy
+        if d2 < best { best = d2 }
+      }
+      let drift = foldDrift[idx]
+      if drift > 0 {
+        let d = max(0.0, best.squareRoot() - drift)
+        dist2[idx] = d * d
+      } else {
+        dist2[idx] = best
+      }
+    }
+    return dist2
+  }
+
   /// Entry `i`'s word and score for the trace in `q`; nil when its ideal trace's length is too far off.
   func score(_ i: Int, _ q: Query, bonus: [Int: Double]) -> (word: String, score: Double)? {
     let trace = q.trace
@@ -138,7 +167,17 @@ public final class SwipeDecoder: @unchecked Sendable {
     guard let ideal = idealPoints(word), abs(Self.length(ideal) - q.length) < Self.lengthThreshold * radius else { return nil }
     let resampled = Self.resample(ideal, Self.samples)
     let shape = Self.shapeDistance(Self.normalise(resampled), q.userNorm)
-    let location = Self.locationDistance(resampled, q.user)
+    let location: Double
+    let lKeys: Double
+    if ideal.count >= 3 {
+      let aligned = Self.keyAlignedLocation(ideal, q.user)
+      location = aligned.location
+      let sigma = keyStd * radius
+      lKeys = keyStd > 0 ? -0.5 * aligned.sumDist2 / (sigma * sigma) : 0
+    } else {
+      location = Self.locationDistance(resampled, q.user)
+      lKeys = 0
+    }
     // log Gaussian likelihoods (the shared constants drop out of the ranking)
     let lShape = -0.5 * pow(shape / Self.shapeStd, 2)
     let lLoc = -0.5 * pow(location / (locationStd * radius), 2)
@@ -146,26 +185,34 @@ public final class SwipeDecoder: @unchecked Sendable {
     let dEnd = Double(hypot(ideal[ideal.count - 1].x - trace[trace.count - 1].x, ideal[ideal.count - 1].y - trace[trace.count - 1].y))
     let lEnds = -0.5 * (pow(dStart / (endpointStd * radius), 2) + pow(dEnd / (endpointStd * radius), 2))
     let lFreq = frequencyWeight * (Double(lexicon.frequency(i)) / 255 - 1)
-    return (word, lShape + lLoc + lEnds + lFreq - casePenalty(word) + (bonus[i] ?? 0))
+    return (word, lShape + lLoc + lEnds + lKeys + lFreq - casePenalty(word) + (bonus[i] ?? 0))
   }
 
   /// The trace through entry `i`'s folded letters' keys, repeats collapsed: its length, how far a trace through the
-  /// word's own keys can differ from it (in length, and at each end), and its first and last key centres. Nil when a
-  /// letter has no key.
-  func keyPath(_ i: Int) -> (length: Double, drift: Double, first: CGPoint, last: CGPoint)? {
-    lexicon.withKey(i) { k -> (Double, Double, CGPoint, CGPoint)? in
+  /// word's own keys can differ from it (in length, and at each end), its first and last key centres, and a lower
+  /// bound on the sum of squared distances from its interior keys to the user trace. Nil when a letter has no key.
+  func keyPath(_ i: Int, letterDist2: [Double]) -> (length: Double, drift: Double, first: CGPoint, last: CGPoint, interiorDist2: Double)? {
+    lexicon.withKey(i) { k -> (Double, Double, CGPoint, CGPoint, Double)? in
       var length = 0.0, drift = 0.0, endDrift = 0.0
       var first: CGPoint?, prev: CGPoint?
+      var prevByte: UInt8 = 0, unique = 0, lastDist2 = 0.0, interiorDist2 = 0.0
       for b in k {
         guard (97...122).contains(b), let c = keyCentres[Int(b - 97)] else { return nil }
-        let d = foldDrift[Int(b - 97)]
+        let idx = Int(b - 97)
+        let d = foldDrift[idx]
         drift += 2 * d
         endDrift = max(endDrift, d)
         if let p = prev { length += Double(hypot(c.x - p.x, c.y - p.y)) } else { first = c }
         prev = c
+        if b != prevByte {
+          unique += 1
+          if unique >= 3 { interiorDist2 += lastDist2 }
+          lastDist2 = letterDist2[idx]
+          prevByte = b
+        }
       }
       guard let f = first, let l = prev else { return nil }
-      return (length, max(drift, endDrift), f, l)
+      return (length, max(drift, endDrift), f, l, interiorDist2)
     }
   }
 
@@ -261,6 +308,73 @@ public final class SwipeDecoder: @unchecked Sendable {
     for i in 0..<min(a.count, b.count) { d += Double(abs(a[i].x - b[i].x) + abs(a[i].y - b[i].y)) }
     return d / Double(a.count) / 2
   }
+
+  /// Finds non-decreasing sample indices for the interior keys of `ideal` (with endpoints fixed at `0` and
+  /// `user.count - 1`) that minimise the sum of squared distances from each interior key centre to its matched
+  /// trace sample, then returns the mean half-L1 location distance to the ideal aligned between those anchors
+  /// together with that minimum squared-distance sum.
+  static func keyAlignedLocation(_ ideal: [CGPoint], _ user: [CGPoint]) -> (location: Double, sumDist2: Double) {
+    let m = ideal.count, n = user.count
+    guard m >= 3, n >= 2 else { return (locationDistance(ideal, user), 0) }
+    return withUnsafeTemporaryAllocation(of: Double.self, capacity: 2 * n) { dp in
+      withUnsafeTemporaryAllocation(of: Int.self, capacity: max(1, (m - 3) * n) + m) { idxBuf in
+        let backCount = max(0, m - 3) * n
+        var prevOff = 0, currOff = n
+        let p1 = ideal[1]
+        for k in 0..<n {
+          let dx = Double(p1.x - user[k].x), dy = Double(p1.y - user[k].y)
+          dp[k] = dx * dx + dy * dy
+        }
+        if m > 3 {
+          for j in 2..<(m - 1) {
+            let pj = ideal[j]
+            let rowOffset = (j - 2) * n
+            var runVal = Double.infinity, runIdx = 0
+            for k in 0..<n {
+              let v = dp[prevOff + k]
+              if v < runVal { runVal = v; runIdx = k }
+              let dx = Double(pj.x - user[k].x), dy = Double(pj.y - user[k].y)
+              dp[currOff + k] = dx * dx + dy * dy + runVal
+              idxBuf[rowOffset + k] = runIdx
+            }
+            swap(&prevOff, &currOff)
+          }
+        }
+        var bestLast = 0, sumDist2 = dp[prevOff]
+        for k in 1..<n {
+          let v = dp[prevOff + k]
+          if v < sumDist2 { sumDist2 = v; bestLast = k }
+        }
+        let anchorOff = backCount
+        idxBuf[anchorOff] = 0
+        idxBuf[anchorOff + m - 1] = n - 1
+        idxBuf[anchorOff + m - 2] = bestLast
+        if m > 3 {
+          for j in stride(from: m - 3, through: 1, by: -1) {
+            idxBuf[anchorOff + j] = idxBuf[(j - 1) * n + idxBuf[anchorOff + j + 1]]
+          }
+        }
+        var locSum = 0.0
+        var seg = 0
+        for k in 0..<n {
+          while seg + 1 < m - 1 && idxBuf[anchorOff + seg + 1] < k { seg += 1 }
+          while seg + 1 < m - 1 && idxBuf[anchorOff + seg + 1] == k && idxBuf[anchorOff + seg] == k { seg += 1 }
+          let k0 = idxBuf[anchorOff + seg], k1 = idxBuf[anchorOff + seg + 1]
+          let ax: CGFloat, ay: CGFloat
+          if k1 > k0 {
+            let f = CGFloat(k - k0) / CGFloat(k1 - k0)
+            ax = ideal[seg].x + (ideal[seg + 1].x - ideal[seg].x) * f
+            ay = ideal[seg].y + (ideal[seg + 1].y - ideal[seg].y) * f
+          } else {
+            ax = ideal[seg].x
+            ay = ideal[seg].y
+          }
+          locSum += Double(abs(ax - user[k].x) + abs(ay - user[k].y))
+        }
+        return (locSum / Double(n) / 2, sumDist2)
+      }
+    }
+  }
 }
 
 /// One decoder per suggestion language, merged into the words a swipe types and offers.
@@ -270,9 +384,9 @@ public struct MultiSwipeDecoder: Sendable {
   /// Nats per nat of bigram lift: how much the previous word can promote the words that often follow it.
   /// 1 is the lift taken at face value; on QualityEval it beat 0.5 on Spanish sentences, and 2 on both.
   public var bigramWeight: Double = 1
-  /// Alternatives scoring more than this many nats below the best word are not offered. On QualityEval, 4
-  /// dropped junk alternatives (38% to 30%) without losing a single intended word from the bar.
-  public var alternativeMargin: Double = 4
+  /// Alternatives scoring more than this many nats below the best word are not offered. On QualityEval, 3
+  /// keeps junk alternatives at ~31% without hurting bar top-4 recall.
+  public var alternativeMargin: Double = 3
   public init(_ decoders: [SwipeDecoder]) { self.decoders = decoders }
 
   /// Ranked words for a trace, best first, one spelling per word. `context` is the text before the cursor.

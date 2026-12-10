@@ -40,7 +40,23 @@ import Testing
     let unrelated = keepSpokenWords(raw: "we met him yesterday", clean: "We met Claude yesterday.", vocabulary: ["Claude"])
 
     #expect(fixed.text == "We met Claude yesterday.")
-    #expect(unrelated.text == "We met Him yesterday.")
+    #expect(unrelated.text == "We met him yesterday.")
+  }
+
+  @Test func aDigitDictionaryTermOrBareHashIsNeverAddedUnsaid() {
+    let addedTerm = keepSpokenWords(
+      raw: "please send clod reports", clean: "Please send Claude GPT-4 reports.", vocabulary: ["Claude", "GPT-4"])
+    let reusedDigit = keepSpokenWords(
+      raw: "please send four reports", clean: "Please send 4 GPT-4 reports.", vocabulary: ["GPT-4"])
+    let bareHash = keepSpokenWords(
+      raw: "please send clod reports", clean: "Please send # Claude reports.", vocabulary: ["Claude"])
+    let validTerm = keepSpokenWords(
+      raw: "ask gpt four for help", clean: "Ask GPT-4 for help.", vocabulary: ["GPT-4"])
+
+    #expect(addedTerm.text == "Please send clod reports.")
+    #expect(reusedDigit.text == "Please send four reports.")
+    #expect(bareHash.text == "Please send clod reports.")
+    #expect(validTerm.text == "Ask GPT-4 for help.")
   }
 }
 

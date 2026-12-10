@@ -1563,8 +1563,32 @@ class V2TSmokeTests(unittest.TestCase):
         for label in ("home:", "config:", "history:", "audio:"):
             self.assertIn(label, output.getvalue())
 
+    def _fake_parakeet_stt(self):
+        """A ParakeetSTT wired to fake mlx/parakeet_mlx modules; returns (stt, sizes, clear_cache, modules)."""
+        sizes: list[int] = []
+        model = mock.Mock()
+        model.preprocessor_config.sample_rate = 16000
+        model.preprocessor_config.hop_length = 160
+        model.generate.side_effect = lambda mel: (
+            sizes.append(mel[1]) or [mock.Mock(text=f" part{len(sizes)} ")]
+        )
+        fake_mx = types.SimpleNamespace(array=np.asarray, clear_cache=mock.Mock())
+        audio_module = types.SimpleNamespace(
+            get_logmel=mock.Mock(side_effect=lambda pcm, cfg: ("mel", pcm.size))
+        )
+        stt = object.__new__(backends.ParakeetSTT)  # no model download
+        stt.model = model
+        modules = {
+            "mlx": mock.Mock(core=fake_mx),
+            "mlx.core": fake_mx,
+            "parakeet_mlx": mock.Mock(audio=audio_module),
+            "parakeet_mlx.audio": audio_module,
+        }
+        return stt, sizes, fake_mx.clear_cache, modules
+
     def test_parakeet_decode_runs_the_model_frees_its_buffers_and_skips_a_sub_hop_piece(self):
         model = mock.Mock()
+        model.preprocessor_config.sample_rate = 16000
         model.preprocessor_config.hop_length = 160
         model.generate.return_value = [mock.Mock(text=" piece words ")]
         fake_mx = types.SimpleNamespace(array=np.asarray, clear_cache=mock.Mock())
@@ -1590,6 +1614,34 @@ class V2TSmokeTests(unittest.TestCase):
         model.generate.assert_called_once_with(("mel", 16000))
         model.transcribe_stream.assert_not_called()
         fake_mx.clear_cache.assert_called_once()  # after the decode: freed buffers go back
+
+    def test_parakeet_decode_and_transcribe_cut_long_audio_into_pieces(self):
+        stt, sizes, clear_cache, modules = self._fake_parakeet_stt()
+        long_audio = self._speech_with_pauses(70, (27.0, 58.0))
+        short_audio = np.full(16000 * 59, 0.5, dtype=np.float32)
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+        ):
+            empty = stt.decode(np.zeros((0, 1), dtype=np.float32))
+            short_text = stt.decode(short_audio)
+            sizes_after_short = list(sizes)
+            sizes.clear()
+            long_text = stt.decode(long_audio)
+            sizes_after_decode = list(sizes)
+            sizes.clear()
+            file_text = stt.transcribe("long.wav")
+
+        self.assertEqual(empty, "")
+        self.assertEqual((short_text, sizes_after_short), ("part1", [16000 * 59]))
+        self.assertEqual(long_text, "part1 part2 part3")
+        self.assertEqual(sizes_after_decode, list(self._PIECE_SIZES))
+        self.assertEqual(file_text, "part1 part2 part3")
+        self.assertEqual(sizes, list(self._PIECE_SIZES))
+        read.assert_called_once_with("long.wav", 16000)
+        stt.model.transcribe.assert_not_called()
+        self.assertEqual(clear_cache.call_count, 1 + 3 + 3)
 
     @staticmethod
     def _speech_with_pauses(seconds: float, pauses_at: tuple[float, ...]) -> np.ndarray:
@@ -2675,35 +2727,54 @@ class V2TSmokeTests(unittest.TestCase):
     # 70 s with pauses at 27 s and 58 s: pieces end at 27.05 s and 58.05 s
     _PIECE_SIZES = (432800, 496000, 1120000 - 928800)
 
-    def _hold_long(self, voice, expect: list[str | None]):
+    def _hold_long(self, voice, expect: list, *, settle: bool = False):
         """Hold a 70 s recording, fed as 0-5 s, 5-60 s and 60-70 s; after each slice
-        wait for the worker to drain it and, where `expect` names one, for that
-        partial. Returns the partial seen after each slice, the paste mock and
-        the log lines."""
+        wait for the worker to drain it and, where `expect` names a partial string or
+        predicate `(partial, lines) -> bool`, for that evidence. With `settle`, also
+        wait for one full extra pass of the worker loop after the evidence lands so
+        tests asserting no follow-up preview ran observe that pass. Returns the
+        partial seen after each slice, the paste mock and the log lines."""
         lines: list[str] = []
         sink = app.logger.add(lambda m: lines.append(str(m)), format="{message}")
         self.addCleanup(app.logger.remove, sink)
         audio = self._speech_with_pauses(70, (27.0, 58.0))
+        ticks = [0]
+        check_input = voice._check_input
+
+        def count_tick():
+            check_input()
+            ticks[0] += 1
+
         with mock.patch.object(app.sd, "InputStream"):
             voice.start_recording()
-        worker = app.threading.Thread(target=voice.process_next)
-        worker.start()
-        self.addCleanup(worker.join)
-        statuses = []
-        for (lo, hi), wanted in zip(((0, 5), (5, 60), (60, 70)), expect):
-            frame = audio[lo * 16000 : hi * 16000].reshape(-1, 1)
-            voice.audio_callback(frame, len(frame), None, None)
-            for _ in range(100):
-                partial = config.read_status().get("partial")
-                drained = voice.live.fed == len(voice.live.frames)
-                if drained and (wanted is None or partial == wanted):
-                    break
-                app.time.sleep(0.02)
-            app.time.sleep(0.25)  # one more pass of the worker's 0.1 s loop
-            statuses.append(config.read_status().get("partial"))
-        with mock.patch.object(voice, "paste_to_cursor") as paste:
-            voice.stop_recording()  # a moment of wall clock: the audio decides
-            worker.join(timeout=5)
+        with mock.patch.object(voice, "_check_input", side_effect=count_tick):
+            worker = app.threading.Thread(target=voice.process_next)
+            worker.start()
+            self.addCleanup(worker.join)
+            statuses = []
+            for (lo, hi), wanted in zip(((0, 5), (5, 60), (60, 70)), expect):
+                frame = audio[lo * 16000 : hi * 16000].reshape(-1, 1)
+                voice.audio_callback(frame, len(frame), None, None)
+                for _ in range(250):
+                    partial = config.read_status().get("partial")
+                    drained = voice.live.fed == len(voice.live.frames)
+                    ready = (
+                        wanted is None
+                        or (wanted(partial, lines) if callable(wanted) else partial == wanted)
+                    )
+                    if drained and ready:
+                        break
+                    app.time.sleep(0.02)
+                if settle:
+                    target = ticks[0] + 2
+                    for _ in range(250):
+                        if ticks[0] >= target:
+                            break
+                        app.time.sleep(0.02)
+                statuses.append(config.read_status().get("partial"))
+            with mock.patch.object(voice, "paste_to_cursor") as paste:
+                voice.stop_recording()  # a moment of wall clock: the audio decides
+                worker.join(timeout=5)
         voice.live = None
         self.assertFalse(worker.is_alive())
         return statuses, paste, lines
@@ -2716,7 +2787,10 @@ class V2TSmokeTests(unittest.TestCase):
         order: list = []
         self._pieces_or_tail(voice, lambda audio: "tail", pieces=order)
 
-        statuses, paste, lines = self._hold_long(voice, [None, "piece tail", None])
+        statuses, paste, lines = self._hold_long(
+            voice,
+            [None, "piece tail", lambda _p, ls: any(line.startswith("Heard so far") and "70s" in line for line in ls)],
+        )
 
         self.assertEqual(order, list(self._PIECE_SIZES), "each piece once, the first at 60 s")
         self.assertEqual(statuses[1], "piece tail", "the first piece plus a preview of the rest")
@@ -2765,7 +2839,7 @@ class V2TSmokeTests(unittest.TestCase):
         previews: list[int] = []
         stt = self._pieces_only_stt(voice, decoded, previews)
 
-        statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        statuses, paste, lines = self._hold_long(voice, [None, "p tail", "p p tail"])
 
         self.assertEqual(decoded, list(self._PIECE_SIZES), "each piece once, the last on release")
         self.assertEqual(statuses[1], "p tail", "the pieces so far plus a preview of the rest")
@@ -2795,7 +2869,7 @@ class V2TSmokeTests(unittest.TestCase):
         )
         voice.stt = stt
 
-        statuses, paste, _lines = self._hold_long(voice, [None, "p", None])
+        statuses, paste, _lines = self._hold_long(voice, [None, "p", "p p"], settle=True)
 
         stt.decode.assert_not_called()  # Qwen3-ASR: a preview would be a full decode
         self.assertEqual(decoded, list(self._PIECE_SIZES))
@@ -2850,7 +2924,9 @@ class V2TSmokeTests(unittest.TestCase):
         calls: list = []
         self._recording_cleaner(voice, calls)
 
-        _statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        _statuses, paste, lines = self._hold_long(
+            voice, [None, lambda _p, _l: len(calls) >= 1, lambda p, _l: bool(p and "done." in p)]
+        )
 
         segment = "word " * 85 + "stop."
         rest = "after " + "more " * 10 + "done. last bit."
@@ -2877,7 +2953,7 @@ class V2TSmokeTests(unittest.TestCase):
             backends.PieceDecoder, "finish",
             lambda decoder: "Word " + " ".join(decoder.texts[0].split()[1:]) + " more last bit.",
         ):
-            _statuses, paste, _lines = self._hold_long(voice, [None, None, None])
+            _statuses, paste, _lines = self._hold_long(voice, [None, lambda _p, _l: len(calls) >= 1, None])
 
         whole = "Word " + "word " * 84 + "stop. after more last bit."
         self.assertEqual(calls[-1], (whole, False))
@@ -2894,7 +2970,15 @@ class V2TSmokeTests(unittest.TestCase):
         calls: list = []
         self._recording_cleaner(voice, calls, fail_while_held=True)
 
-        _statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        _statuses, paste, lines = self._hold_long(
+            voice,
+            [
+                None,
+                lambda _p, ls: any("Cleanup while recording off" in line for line in ls),
+                lambda p, _l: bool(p and "done." in p),
+            ],
+            settle=True,
+        )
 
         raw = " ".join(pieces)
         self.assertEqual(calls, [("word " * 85 + "stop.", True), (raw, False)])
@@ -2995,7 +3079,15 @@ class V2TSmokeTests(unittest.TestCase):
 
         self._pieces_or_tail(voice, tail)
 
-        statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        statuses, paste, lines = self._hold_long(
+            voice,
+            [
+                lambda _p, ls: any("Live preview off for this recording" in line for line in ls),
+                "piece",
+                "piece piece",
+            ],
+            settle=True,
+        )
 
         self.assertEqual(len(previews), 1, "off for the rest of the recording")
         self.assertIn("Live preview off for this recording: metal out of memory\n", lines)
@@ -3109,6 +3201,96 @@ class V2TSmokeTests(unittest.TestCase):
             (record["raw"], record["streamed"]), ("whole-file words", False)
         )
         self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (88000,))
+
+    def test_long_whole_file_paths_route_parakeet_through_piece_decoder(self):
+        long_audio = self._speech_with_pauses(70, (27.0, 58.0))
+        frame = long_audio.reshape(-1, 1)
+
+        # 1a. process_audio at matching sample_rate -> ParakeetSTT.decode -> PieceDecoder
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice.stt = stt
+        voice.processing = True
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(voice, "paste_to_cursor") as paste:
+            voice.process_audio([frame], 70.0)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "process_audio decodes in pieces")
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 1b. process_audio at a different capture rate -> temp WAV -> ParakeetSTT.transcribe -> PieceDecoder
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_48 = app.VoiceToText(
+            config.Config(cleanup_enabled=False, save_history=False, sample_rate=48000)
+        )
+        voice_48.stt = stt
+        voice_48.processing = True
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+            mock.patch.object(voice_48, "paste_to_cursor") as paste,
+        ):
+            voice_48.process_audio([np.full((48000, 1), 0.5, dtype=np.float32)], 70.0)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "WAV fallback decodes in pieces")
+        self.assertEqual(read.call_args.args[1], 16000)
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 2. process_live fallback when streaming fails while the key is held
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_held = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice_held.stt = stt
+        real_pieces = stt.pieces
+        calls = {"n": 0}
+
+        def fail_once_pieces():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("stream failed while held")
+            return real_pieces()
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(stt, "pieces", side_effect=fail_once_pieces),
+            mock.patch.object(app.sd, "InputStream"),
+            mock.patch.object(voice_held, "paste_to_cursor") as paste,
+        ):
+            voice_held.start_recording()
+            self.assertTrue(voice_held.process_next(timeout=0))  # fails while held, detaches
+            self.assertIsNone(voice_held.live)
+            voice_held.audio_callback(frame, len(frame), None, None)
+            voice_held.stop_recording()  # queues (frames, duration) for process_audio
+            self.assertTrue(voice_held.process_next(timeout=0))
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "while-held fallback decodes in pieces")
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 3. process_live fallback when streaming fails at release
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_rel = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice_rel.stt = stt
+        real_finish = backends.PieceDecoder.finish
+        finish_calls = {"n": 0}
+
+        def fail_first_finish(decoder):
+            finish_calls["n"] += 1
+            if finish_calls["n"] == 1:
+                raise RuntimeError("piece failed at release")
+            return real_finish(decoder)
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends.PieceDecoder, "finish", fail_first_finish),
+            mock.patch.object(app.sd, "InputStream"),
+            mock.patch.object(voice_rel, "paste_to_cursor") as paste,
+        ):
+            voice_rel.start_recording()
+            voice_rel.audio_callback(frame, len(frame), None, None)
+            voice_rel.stop_recording()
+            self.assertTrue(voice_rel.process_next(timeout=0))
+        # 1 live piece ran in the while loop before finish() raised; then the
+        # at-release fallback re-decoded the whole 70 s recording in pieces
+        self.assertEqual(sizes[:1], [self._PIECE_SIZES[0]])
+        self.assertEqual(sizes[1:], list(self._PIECE_SIZES), "at-release fallback decodes in pieces")
+        paste.assert_called_once_with("part2 part3 part4")
 
     def test_partials_reach_the_status_file_but_never_the_log(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -5437,10 +5619,10 @@ class V2TSmokeTests(unittest.TestCase):
             ("ship it", "Ship it to Claude.", "Ship it."),
             ("we think it is", "We think it's.", "We think it is."),
             # a dictionary word fixes one misheard word, not the phrase it swallowed
-            ("send clod the report today", "Send Claude today.", "Send Clod the report today."),
+            ("send clod the report today", "Send Claude today.", "Send clod the report today."),
             ("clock code is great", "Claude Code is great.", "Claude Code is great."),
             ("she leaves clod stays", "She left. Claude stays.", "She leaves. Claude stays."),
-            ("send clod one today", "Send Claude today.", "Send Clod one today."),
+            ("send clod one today", "Send Claude today.", "Send clod one today."),
             # one of a repeated word the cleanup dropped whole comes back
             ("I can can attend on Friday", "I attend on Friday.", "I can attend on Friday."),
             # words put back at the end go before the full stop, capitals kept
@@ -5477,7 +5659,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("fifty three cents", "US$53.", "Fifty three cents."),
             ("the balance is forty dollars today", "The balance is -US$40 today.", "The balance is forty dollars today."),
             ("one dollar and fifty cents", "$1+$50.", "one dollar and fifty cents."),
-            ("the balance is forty dollars today", "The balance is US$-40 today.", "The balance is Forty dollars today."),
+            ("the balance is forty dollars today", "The balance is US$-40 today.", "The balance is forty dollars today."),
             ("we ranked first and second", "We ranked 1st.", "We ranked first and second."),
             ("wait one second", "Wait 12th.", "Wait one second."),
             ("the twenty second of may", "The 20 of May.", "The twenty second of May."),
@@ -5609,17 +5791,43 @@ class V2TSmokeTests(unittest.TestCase):
             ("please ask clot clot about it", "Please ask Claude about it.", "Please ask Claude about it."),
             # a dictionary term in digits for the number words said
             ("use model five point one", "Use model 5.1.", "Use model 5.1."),
-            # a dictionary word swapped in for an unrelated word, or for a filler
-            ("we met him yesterday", "We met Claude yesterday.", "We met Him yesterday."),
+            # a dictionary word swapped in for an unrelated word, or for a filler (#89: mid-sentence stays lowercase)
+            ("we met him yesterday", "We met Claude yesterday.", "We met him yesterday."),
             ("uh at a good size", "Codex at a good size.", "Uh at a good size."),
+            ("she left. him too", "She left. Claude too.", "She left. Him too."),
+            ("she left? him too", "She left? Claude too.", "She left? Him too."),
+            ("she left! him too", "She left! Claude too.", "She left! Him too."),
+            ('she said "done." him', 'She said "done." Claude.', 'She said "done." Him.'),
+            ("she leaves him", "She left. Claude.", "She leaves. Him."),
+            ("she leaves him", "She left, Claude.", "She leaves, him."),
             # dictionary words recited beside the word they replace
-            ("ship it on friday", "Ship Claude Code Codex on Friday.", "Ship It on Friday."),
-            ("ask clot today", "Ask Claude Codex today.", "Ask Clot today."),
+            ("ship it on friday", "Ship Claude Code Codex on Friday.", "Ship it on Friday."),
+            ("ask clot today", "Ask Claude Codex today.", "Ask clot today."),
+            # (#90) numbers, digit-bearing dictionary terms, and bare "#" require spoken backing, used once
+            ("please send clod reports", "Please send 5 Claude reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send Claude GPT-4 reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send GPT-4 Claude reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send Claude 5.1 reports.", "Please send clod reports."),
+            ("please send four reports", "Please send 4 GPT-4 reports.", "Please send four reports."),
+            ("please send four reports", "Please send GPT-4 GPT-4 reports.", "Please send four reports."),
+            ("please send four reports", "Please send GPT-4 reports.", "Please send four reports."),
+            ("ask gpt four", "Ask GPT-4 4.", "Ask gpt four."),
+            ("ask gpt four", "Ask GPT-4 GPT-4.", "Ask gpt four."),
+            ("ask gpt five", "Ask GPT-4 5.", "Ask gpt five."),
+            ("ask gpt", "Ask GPT-4.", "Ask gpt."),
+            ("please send clod reports", "Please send # Claude reports.", "Please send clod reports."),
+            ("please send five reports", "Please send # 5 reports.", "Please send five reports."),
+            ("ask gpt four five", "Ask GPT-4 5.", "Ask GPT-4 5."),
         ]
         for raw, clean, expected in cases:
-            with self.subTest(raw=raw):
-                text, _counts = backends.keep_spoken_words(raw, clean, vocabulary)
-                self.assertEqual(text, expected)
+            for disfluencies in (False, True):
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, vocabulary, disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+        # without a dictionary entry, stray letters around digits are rejected too
+        for disfluencies in (False, True):
+            text, _counts = backends.keep_spoken_words("ask four", "Ask GPT-4.", [], disfluencies=disfluencies)
+            self.assertEqual(text, "Ask four.")
 
     def test_keep_spoken_words_with_disfluencies_lets_restarts_fillers_and_retractions_go(self):
         cases = [
@@ -5645,7 +5853,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("I can help but no promises tonight", "I can help tonight.", "I can help but no promises tonight."),
             ("Do you know if it runs?", "Do if it runs?", "Do you know if it runs?"),
             ("mail jo at brightline dot co", "Mail jo.brightline.co.", "Mail jo at brightline dot co."),
-            ("it needs 256 megs", "It needs 256 GB.", "It needs 256 Megs."),
+            ("it needs 256 megs", "It needs 256 GB.", "It needs 256 megs."),
             ("it was forty bucks", "It was 40.", "It was forty bucks."),
             ("mail jo at brightline dot co", "Mail jo@bright.lineco.", "Mail jo at brightline dot co."),
             ("I hope I can help", "I can help.", "I hope I can help."),
@@ -5715,7 +5923,7 @@ class V2TSmokeTests(unittest.TestCase):
             # two restarts never erase every copy of the word they repeat; an address never splits
             ("I uh I uh went home", "Uh went home.", "I I Uh went home."),
             ("mail jo at brightline dot co", "Mail jo@brightline .co.", "Mail jo at brightline dot .co."),
-            ("it was -40 bucks and two gigs", "It was -40 GB.", "It was -40 Bucks and two gigs."),
+            ("it was -40 bucks and two gigs", "It was -40 GB.", "It was -40 bucks and two gigs."),
             ("mail first dot middle dot last at team dot example dot co dot uk",
              "Mail first.middle.last@team.example.co.uk.", "Mail first.middle.last@team.example.co.uk."),
             # one restart of a repeated one goes, not both

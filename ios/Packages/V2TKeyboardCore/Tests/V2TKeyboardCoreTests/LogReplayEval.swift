@@ -68,7 +68,7 @@ enum LogReplayEval {
   }
 
   /// Runs every keyboard session of the log (one per `appear` line) through a fresh engine.
-  static func replay(_ lines: [String], lexicons: [String: Lexicon]) -> Outcome {
+  static func replay(_ lines: [String], lexicons: [String: Lexicon], configure: (Suggester) -> Void = { _ in }) -> Outcome {
     var out = Outcome()
     var engine: TypingEngine?, proxy = FakeProxy()
     // the word a boundary key ended, waiting for the log's own autocorrect line (which follows the key)
@@ -129,7 +129,9 @@ enum LogReplayEval {
         let languages = (o["languages"] as? [String] ?? ["en"]).compactMap { lexicons[$0] }
         let layout = KeyboardLayout(width: CGFloat(o["width"] as? Double ?? 402), language: KeyboardLanguage(rawValue: o["layout"] as? String ?? "en") ?? .english)
         proxy = FakeProxy()
-        let e = TypingEngine(proxy: proxy, suggester: Suggester(lexicons: languages, layout: layout))
+        let s = Suggester(lexicons: languages, layout: layout)
+        configure(s)
+        let e = TypingEngine(proxy: proxy, suggester: s)
         e.learned = learned
         e.onLearn = { learned.insert($0) }
         engine = e
@@ -374,7 +376,8 @@ enum LogReplayEval {
 
   @Test(.enabled(if: path != nil)) static func replaysTheLog() throws {
     let lines = try String(contentsOfFile: path!, encoding: .utf8).split(separator: "\n").map(String.init)
-    let out = replay(lines, lexicons: ["en": try Fixtures.english.get(), "es": try Fixtures.spanish.get()])
+    let configure: (Suggester) -> Void = RealTypoTuning.spec.flatMap { RealTypoTuning.settings($0).first?.apply } ?? { _ in }
+    let out = replay(lines, lexicons: ["en": try Fixtures.english.get(), "es": try Fixtures.spanish.get()], configure: configure)
     let known = out.words.filter { !$0.loggedUnknown }
     for w in out.words {
       let mark = w.loggedUnknown ? "?" : w.logged == w.now ? " " : "*"

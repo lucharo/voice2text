@@ -1,4 +1,7 @@
 import UIKit
+#if V2T_TESTS
+@testable import V2T
+#endif
 
 /// A recording strip on iPhone and a full keyboard panel on iPad. Cancel stays while the app transcribes. Cancel and
 /// Done are a ✕ and a ✓ with no words, so the waveform has the room (#282).
@@ -90,11 +93,15 @@ final class RecordingPanel: UIView {
   }
 
   /// On iPad, lay the buttons over the keyboard's `bottomRow`; on iPhone, put them in the strip.
-  func show(_ state: DictationState, bottomRow: CGRect) {
+  /// `stoppedAt` carries an earlier stop time when reopening in a waiting state for the same request (#170).
+  func show(_ state: DictationState, bottomRow: CGRect, stoppedAt: Date? = nil) {
     if isHidden || state != self.state { started = state == .listening ? listeningSinceSource?() ?? Date() : started }
     // a new recording forgets the last wait; Done's own tap re-shows .listening and must keep its time
-    if state == .listening, isHidden || self.state != .listening { stoppedAt = nil }
-    if state != .listening, stoppedAt == nil { stoppedAt = Date() }
+    if state == .listening {
+      if isHidden || self.state != .listening { self.stoppedAt = nil }
+    } else {
+      self.stoppedAt = stoppedAt ?? self.stoppedAt ?? Date()
+    }
     self.state = state
     self.bottomRow = bottomRow
     isHidden = false
