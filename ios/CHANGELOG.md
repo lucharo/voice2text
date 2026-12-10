@@ -5,10 +5,9 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- A dictation now carries on when the screen locks, when you pull down Control Centre or Notification Centre, and when you switch apps, until you tap Done or Cancel. With the mic session off, the mic key opens v2t once to start it, and v2t records, since iOS stops a keyboard's own recording on a lock. A call or Siri taking the microphone ends the dictation as Done would, keeping it.
 - Debugging's new **Keep it on** switch keeps the keyboard debug log on until you turn it off, instead of for 24 hours, so every glitch is in the log you export.
 
-- Leaving an app mid-dictation no longer loses it: the dictation stops as if you tapped Done and goes to History. If iOS closes the keyboard before it is transcribed, History keeps the recording as "Not transcribed yet" and v2t transcribes it when you open it.
-- With the mic session off, the keyboard's mic now records and transcribes inside the keyboard, typing the text in place without opening v2t. It falls back to opening v2t when it can't record.
 - A word added on the Mac or another iPhone or iPad reaches the keyboard within minutes, without opening v2t (unless v2t was force-quit).
 - Sync with iCloud now includes the Mac menu app's dictionary too.
 - Letters you spell out are joined, as on the Mac: "C L I" is written "CLI", and a replacement written with spelled letters ("A B testing => A/B testing") also catches the joined form.

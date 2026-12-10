@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     if env["V2T_RESET_DICTIONARY"] == "1" { try? PersonalDictionary().save(PersonalDictionary.header) }
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
     Settings.shared.keyboardFixtureAudio = env["V2T_KEYBOARD_FIXTURE_AUDIO"]
+    Settings.shared.keyboardRecordsItself = env["V2T_KEYBOARD_RECORDS_ITSELF"] == "1"
     Settings.shared.previewGlobeKey = env["V2T_PREVIEW_GLOBE"].map { $0 == "1" }
     // UI tests start the emoji keyboard from a known skin tone (0 yellow); the keyboard's own tones give way to it
     if let t = env["V2T_SKIN_TONE"].flatMap(Int.init) { Settings.shared.emojiSkinTone = SkinTone(rawValue: t) }
@@ -311,9 +312,9 @@ struct WarmRow: View {
     }
   }
   var subtitle: String {
-    // where the keyboard dictates by itself (#243: Nemotron, the model it was measured with), off is the usual way
+    // the keyboard records by itself only where a UI test turned it on (#243, #280)
     guard dictation.state != .needsApp else {
-      return dictation.recommendation.speech == .nemotron
+      return dictation.recommendation.speech == .nemotron && Settings.shared.keyboardRecordsItself
         ? "Off: the keyboard's mic records and transcribes in the keyboard, without opening v2t."
         : "Off: the keyboard's mic opens v2t once to turn it on."
     }
