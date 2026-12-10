@@ -3,6 +3,7 @@
 #   DictionarySyncTests.swift    the Mac app's iCloud dictionary sync, against an in-memory iCloud
 #   SpelledAcronymsTests.swift   the iPhone's port of the Mac engine's spelled-acronym joining
 #   PillAccessibilityTests.swift the Mac pill's Electron/browser accessibility switch lifecycle
+#   PillSpaceTests.swift         the Mac pill's Space recovery, panel renewal and hide/show lifecycle
 set -euo pipefail
 repo="${0:A:h:h:h}"
 out="$(mktemp -d)"
@@ -24,6 +25,10 @@ xcrun swiftc -parse-as-library -target "$target" \
 xcrun swiftc -parse-as-library -target "$target" \
   "$out/PillSlice.swift" "$repo/tests/native/PillAccessibilityTests.swift" \
   -framework AppKit -framework ApplicationServices -o "$out/pill-accessibility-tests"
+xcrun swiftc -parse-as-library -target "$target" \
+  "$out/PillSlice.swift" "$repo/tests/native/PillSpaceTests.swift" \
+  -framework AppKit -framework ApplicationServices -o "$out/pill-space-tests"
 "$out/dictionary-sync-tests"
 "$out/spelled-acronyms-tests"
 "$out/pill-accessibility-tests"
+"$out/pill-space-tests" -pillPlacement bottom
