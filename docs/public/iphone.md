@@ -71,7 +71,7 @@ shows whether the keyboard, Full Access and the microphone are on. iOS asks for 
 dictate.
 
 <figure markdown>
-  ![The v2t app's Try tab: a card saying Speech is ready, speech stays on this iPhone, offline, then a large field reading Type, swipe or dictate here; at the bottom the tabs Try, History, Dictionary and Settings](images/iphone/setup.png){ width="340" }
+  ![The v2t app's Try tab: a card saying Speech is ready, speech stays on this iPhone, offline, then a large field reading Type, swipe or dictate here; at the bottom the tabs Try (a microphone beside a keyboard), History, Dictionary and Settings](images/iphone/setup.png){ width="300" }
   <figcaption>The Try tab once setup is done. Screenshots on this page come from the iPhone Simulator.</figcaption>
 </figure>
 
@@ -178,8 +178,8 @@ flowchart LR
   shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it.
 
 <figure markdown>
-  ![The This iPhone card with its How we chose this model link, then Storage: the speech model at 1.86 GB with Delete speech model, and Dictations with the line Text only. A recording is kept only until it is transcribed.](images/iphone/storage.png){ width="340" }
-  <figcaption>Advanced: the speech model card and Storage (Clear History sits just below). Sizes are the Simulator's; a phone's may differ.</figcaption>
+  ![The end of the speech model card with How we chose this model, then Storage: the speech model at 1.86 GB with Delete speech model, and Dictations with the line Text only. A recording is kept only until it is transcribed, then Clear History](images/iphone/storage.png){ width="340" }
+  <figcaption>Settings › Advanced: Storage, under the speech model card. Sizes are the Simulator's; a phone's may differ.</figcaption>
 </figure>
 
 <figure markdown>

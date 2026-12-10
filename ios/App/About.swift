@@ -44,13 +44,17 @@ struct AboutView: View {
 
 /// One point on the About page: an SF Symbol in the accent colour, a line, and at most one sentence under it.
 struct AboutPoint: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
   let symbol: String, title: String, detail: String
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 14) {
-      Image(systemName: symbol)
-        .font(.title3).foregroundStyle(Color.accentColor)
-        .frame(width: 30)
-        .accessibilityHidden(true)
+      // at the accessibility text sizes the icon grows past its column into the title: the words alone, full width
+      if !typeSize.isAccessibilitySize {
+        Image(systemName: symbol)
+          .font(.title3).foregroundStyle(Color.accentColor)
+          .frame(width: 30)
+          .accessibilityHidden(true)
+      }
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.headline)
         Text(detail).font(.subheadline).foregroundStyle(.secondary)

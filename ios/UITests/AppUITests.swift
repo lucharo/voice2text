@@ -44,7 +44,9 @@ import XCTest
     XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: 10), app.debugDescription)
     shot("24-home-try")
     openSettings(app)
-    XCTAssertTrue(app.buttons["Layout"].firstMatch.exists || app.staticTexts["Layout"].exists, app.debugDescription)
+    let layout = app.buttons["Layout"].firstMatch
+    reveal(layout, in: app)  // below the fold at the largest text sizes
+    XCTAssertTrue(layout.exists || app.staticTexts["Layout"].exists, app.debugDescription)
     XCTAssertFalse(app.buttons["settings.skinTone"].firstMatch.exists, "the skin tone is on the home screen")
     shot("25-settings")
     openAdvanced(app)

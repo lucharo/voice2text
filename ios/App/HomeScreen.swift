@@ -97,15 +97,46 @@ struct SettingsPage: View {
 struct KeyboardStatusRow: View {
   let setUp: () -> Void
   var body: some View {
-    HStack(spacing: 12) {
-      Image(systemName: "keyboard").font(.title2).foregroundStyle(Color.accentColor).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 4) {
-        Text("Add the keyboard").font(.headline)
-        Text("Turn on v2t and Full Access in Settings.").font(.subheadline).foregroundStyle(.secondary)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
+    StatusRowLayout(symbol: "keyboard") {
+      Text("Add the keyboard").font(.headline)
+      Text("Turn on v2t and Full Access in Settings.").font(.subheadline).foregroundStyle(.secondary)
+    } action: {
       Button("Set up", action: setUp).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
         .accessibilityIdentifier("v2t.setUp")
+    }
+  }
+}
+
+/// A status row: an icon, the words, and the row's button beside them. At the accessibility text sizes the icon goes
+/// and the button sits under the words, so no word breaks in the middle.
+struct StatusRowLayout<Words: View, Action: View>: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  let symbol: String
+  let symbolFont: Font
+  let words: Words
+  let action: Action
+
+  init(symbol: String, symbolFont: Font = .title2, @ViewBuilder words: () -> Words, @ViewBuilder action: () -> Action) {
+    self.symbol = symbol
+    self.symbolFont = symbolFont
+    self.words = words()
+    self.action = action()
+  }
+
+  var body: some View {
+    if typeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 4) { words }
+        action
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    } else {
+      HStack(spacing: 12) {
+        Image(systemName: symbol).font(symbolFont).foregroundStyle(Color.accentColor).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 4) { words }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        action
+      }
     }
   }
 }
@@ -116,13 +147,10 @@ struct SpeechStatusRow: View {
 
   var body: some View {
     let device = dictation.recommendation.deviceName
-    HStack(spacing: 12) {
-      Image(systemName: icon).font(.title2).foregroundStyle(Color.accentColor).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 4) {
-        Text(title).font(.headline)
-        detail(device).font(.subheadline).foregroundStyle(.secondary)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
+    StatusRowLayout(symbol: icon) {
+      Text(title).font(.headline)
+      detail(device).font(.subheadline).foregroundStyle(.secondary)
+    } action: {
       action
     }
     .accessibilityElement(children: .contain)
@@ -182,19 +210,16 @@ struct SpeechStatusRow: View {
 struct UpgradeNotice: View {
   @EnvironmentObject var dictation: DictationService
   var body: some View {
-    HStack(spacing: 12) {
-      Image(systemName: "sparkles").font(.title3).foregroundStyle(Color.accentColor).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 4) {
-        Text("A better speech model is out").font(.subheadline.weight(.semibold))
-        switch dictation.switchState {
-        case .downloading(let p)?: ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
-        case .loading?: Text("Preparing it…").font(.footnote).foregroundStyle(.secondary)
-        case .failed(let e)?: Text(e).font(.footnote).foregroundStyle(.secondary)
-        default:
-          Text("Fewer mistakes · \(dictation.betterModel?.downloadMB ?? 0) MB").font(.footnote).foregroundStyle(.secondary)
-        }
+    StatusRowLayout(symbol: "sparkles", symbolFont: .title3) {
+      Text("A better speech model is out").font(.subheadline.weight(.semibold))
+      switch dictation.switchState {
+      case .downloading(let p)?: ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
+      case .loading?: Text("Preparing it…").font(.footnote).foregroundStyle(.secondary)
+      case .failed(let e)?: Text(e).font(.footnote).foregroundStyle(.secondary)
+      default:
+        Text("Fewer mistakes · \(dictation.betterModel?.downloadMB ?? 0) MB").font(.footnote).foregroundStyle(.secondary)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+    } action: {
       if dictation.switchState == nil || dictation.switchState?.isFailed == true {
         Button(dictation.switchState == nil ? "Switch" : "Try again") { Task { await dictation.switchToBetterModel() } }
           .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
