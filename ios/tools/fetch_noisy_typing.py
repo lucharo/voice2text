@@ -9,8 +9,8 @@ plain files for `swift test --filter NoisyTypingEval`. Not committed; ios/setup.
     uv run tools/fetch_noisy_typing.py <out-dir>
 
 Source (see ios/THIRD_PARTY_NOTICES.md): Keith Vertanen and Per Ola Kristensson, "A Dataset of Noisy Typing on
-QWERTY Keyboards" (IUI 2023), https://osf.io/5xwng/, file vertanen_noisy_typing_iui2023.zip version 1 (18 MB),
-CC BY 4.0. Its phone group is sentences copied from the Enron mobile set on an iPhone 4 or a Nexus 4 keyboard,
+QWERTY Keyboards" (IUI 2023), https://zenodo.org/records/24225302 (moved from https://osf.io/5xwng/), file
+vertanen_noisy_typing_iui2023.zip version 1 (18 MB), CC BY 4.0. Its phone group is sentences copied from the Enron mobile set on an iPhone 4 or a Nexus 4 keyboard,
 typed a whole sentence before any recognition, often with no visual feedback, some blindfolded or on smaller
 keyboards. Only the `dev_word` and `test_word` folders are kept: the authors force aligned each sentence's taps
 to its reference words, so they can be typed a word at a time. `eyesfree_exp2` has no such folders and is left out.
@@ -36,7 +36,7 @@ from pathlib import Path
 
 BUILD = 1  # bump when the output changes for the same inputs
 UA = {"User-Agent": "voice2text-keyboard-eval/1.0 (https://github.com/lucharo/voice2text)"}
-URL = "https://osf.io/download/7ev5z/?version=1"
+URL = "https://zenodo.org/api/records/24225302/files/vertanen_noisy_typing_iui2023.zip/content"
 SHA = "76d9cc798b5694686333da8baec46ce025174068bbfef909a31fe01e67dcdf5d"
 SPLITS = {"dev": "dev_word", "test": "test_word"}
 LAYOUT_SUFFIX = re.compile(r"_(normal|small|tiny)$")
