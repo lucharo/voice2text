@@ -191,6 +191,7 @@ def _(mo, sys, tomllib):
         "coreml": "Core ML",
         "fluidaudio": "FluidAudio (Core ML)",
         "fermion": "Fermion",
+        "transformers": "transformers (PyTorch)",
         "cloud": "Cloud",
     }
     SHAPES = ["circle", "square", "diamond", "triangle-up", "cross", "triangle-down"]
