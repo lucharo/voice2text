@@ -17,7 +17,7 @@ import XCTest
     if let skinTone { app.launchEnvironment["V2T_SKIN_TONE"] = String(skinTone) }
     if let globe { app.launchEnvironment["V2T_PREVIEW_GLOBE"] = globe }
     app.launch()
-    _ = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ready. Transcription runs on this'")).firstMatch.waitForExistence(timeout: 120)
+    _ = modelReady(app).waitForExistence(timeout: 120)
     XCTAssertTrue(field.waitForExistence(timeout: 10))
     field.tap()
     // a keyboard extension's first start after an install can take several seconds

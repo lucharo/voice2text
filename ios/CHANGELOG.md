@@ -5,6 +5,9 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- A calmer app in four tabs: Try (a field to type or dictate into), History, Dictionary and Settings. Settings keeps dictation and keyboard settings on top; permissions, the model and everything rarely changed (the mic's timeout, which microphone, emoji skin tone, storage) sit under Permissions and Advanced lower down.
+- The first launch walks you through adding the keyboard and downloading speech, one step a screen, once.
+- When a better speech model comes out, one line on the Try tab offers it: tap Switch and keep dictating on the old one until the new one is ready.
 - Your recent dictations are in the keyboard: tap the clock in the suggestion bar, or hold the mic key, to see them; tap one to type it again or hold it to copy it, and ✕ to go back.
 - After a dictation the keyboard stays ready for the next one, with the mic and a clock for your recent dictations; the keyboard key brings the letters back.
 - While you dictate on iPhone, Cancel and Done are ✕ and ✓, and the strip shows which microphone is recording.
@@ -16,7 +19,6 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 - The iPhone keyboard shrinks to a strip during dictation, leaving more of your app visible.
 - On iPad, the recording waveform moves across the keyboard's whole width instead of stopping short.
 - The speech model is no longer copied into iPhone backups; after restoring one, download it again in the app.
-- Keyboard settings and Debugging are sections of the app's home page.
 - Debugging shows in TestFlight builds only. (Build 130 hid it there too; fixed.)
 - The home page ends with the version, the build number and the kind of build.
 - History cards are one height; tap one to read all of it.

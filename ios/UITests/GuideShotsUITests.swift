@@ -20,9 +20,10 @@ import XCTest
     shot("30-keyboard-handoff")
     app.buttons["Stop and stay here"].tap()
     XCTAssertTrue(app.staticTexts["Listening"].waitForNonExistence(timeout: 5))
-    let stop = app.buttons["v2t.stopMic"]
-    reveal(stop, in: app)
-    if stop.exists { stop.tap() }  // leave no microphone session on for the next test
+    openSettings(app)
+    let warm = app.switches["v2t.warm"].firstMatch
+    revealAbove(warm, in: app)
+    if "\(warm.value ?? "")" == "1" { warm.switches.firstMatch.tap() }  // leave no microphone session on for the next test
   }
 
   /// When the microphone cannot start, the keyboard's mic must not leave the handoff screen up saying the
@@ -36,7 +37,7 @@ import XCTest
     app.open(URL(string: "v2t://dictate")!)
     XCTAssertFalse(app.staticTexts["Mic is ready"].waitForExistence(timeout: 5), "handoff stayed up with no session")
     XCTAssertFalse(app.staticTexts["Listening"].exists)
-    XCTAssertTrue(app.staticTexts["v2t"].exists, app.debugDescription)
+    XCTAssertTrue(app.navigationBars["v2t"].exists, app.debugDescription)
   }
 
   /// The setup list before the speech model is on the device: its Download button sits at the row's end, whole
@@ -55,7 +56,8 @@ import XCTest
   func testDeviceCardNamesTheModel() {
     continueAfterFailure = false
     app.launch()
-    // the card's reason line; the speech model's name also appears in the setup list above it
+    openAdvanced(app)
+    // the card's reason line, under Advanced › Speech model
     let card = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Measured on an iPhone 16 Pro' OR label BEGINSWITH 'FluidAudio reports'")).firstMatch
     reveal(card, in: app)
     XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)

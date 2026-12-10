@@ -41,10 +41,19 @@ import V2TSpeech
 
   /// Re-read whenever the app comes forward, so turning Apple Intelligence on or off in Settings shows here.
   @Published private(set) var recommendation: Recommendation
+  /// The speech model dictation runs on: the recommended one, or one already on the device while the recommended
+  /// one is not (an update brought a better model). The old one keeps working until the user switches (#283).
+  @Published private(set) var speech: SpeechEngine.Model
+  /// The recommended model when it is not the one in use: the home screen offers it in one tap.
+  var betterModel: SpeechEngine.Model? { recommendation.tier == .notSupported || speech == recommendation.speech ? nil : recommendation.speech }
+  /// The switch to `betterModel` under way: its download and first load, while the old model keeps dictating.
+  @Published private(set) var switchState: SpeechEngine.State?
   let history: History
   let dictionary: PersonalDictionary
-  private let engine: any SpeechModel
-  private let store: ModelStore
+  private var engine: any SpeechModel
+  private var store: ModelStore
+  /// Makes the engine and files for another model, for the switch to a better one; unit tests give their own.
+  private let makeModel: (SpeechEngine.Model) -> (any SpeechModel, ModelStore)
   private let recorder: AudioSource
   /// The time now; unit tests move it on to reach the session's expiry.
   private let now: () -> Date
@@ -86,14 +95,32 @@ import V2TSpeech
   /// `recorder`, `store`, `engine`, `defaults` and `now` are for unit tests; the app records from the
   /// microphone (or the UI tests' fixture clip) and transcribes with FluidAudio.
   init(recommendation: Recommendation, history: History, dictionary: PersonalDictionary, recorder: AudioSource? = nil, store: ModelStore? = nil,
-       engine: (any SpeechModel)? = nil, defaults: UserDefaults = Settings.shared.defaults, now: @escaping () -> Date = Date.init) {
+       engine: (any SpeechModel)? = nil, speech: SpeechEngine.Model? = nil,
+       makeModel: ((SpeechEngine.Model) -> (any SpeechModel, ModelStore))? = nil,
+       defaults: UserDefaults = Settings.shared.defaults, now: @escaping () -> Date = Date.init) {
     self.recorder = recorder ?? Self.defaultRecorder()
     self.recommendation = recommendation
     self.history = history
     self.dictionary = dictionary
-    let models = store == nil ? Self.modelsDirectory(for: recommendation.speech) : nil
-    self.engine = engine ?? SpeechEngine(speech: recommendation.speech, modelsDirectory: models)
-    self.store = store ?? .forDevice(recommendation.speech, modelsDirectory: models)
+    let make = makeModel ?? { model in
+      let models = Self.modelsDirectory(for: model)
+      return (SpeechEngine(speech: model, modelsDirectory: models), .forDevice(model, modelsDirectory: models))
+    }
+    self.makeModel = make
+    // tests that give their own store run the recommended model unless they name one
+    let saved = defaults.string(forKey: DictationChannel.speechModelKey).flatMap(SpeechEngine.Model.init(rawValue:))
+    let inUse = speech ?? (store != nil ? recommendation.speech : Self.modelInUse(best: recommendation.speech, saved: saved) { model in
+      ModelStore.forDevice(model, modelsDirectory: Self.modelsDirectory(for: model)).isOnDevice
+    })
+    self.speech = inUse
+    if let store {
+      self.engine = engine ?? SpeechEngine(speech: inUse)  // a test's store: the engine never touches the App Group
+      self.store = store
+    } else {
+      let (e, s) = make(inUse)
+      self.engine = engine ?? e
+      self.store = s
+    }
     self.defaults = defaults
     self.now = now
     observers = [
@@ -134,6 +161,52 @@ import V2TSpeech
     if r != recommendation { recommendation = r; publishCanDictate() }
   }
 
+  /// The model to run: the one dictation last ran on (`saved`, written only once a model is ready) while its files
+  /// are on the device, so a switch whose first load failed keeps the old model across launches; else the best one
+  /// when its files are on the device or nothing is (it is the one to download); else the first other model on the
+  /// device, until the user switches.
+  nonisolated static func modelInUse(best: SpeechEngine.Model, saved: SpeechEngine.Model? = nil,
+                                     onDevice: (SpeechEngine.Model) -> Bool) -> SpeechEngine.Model {
+    if let saved, onDevice(saved) { return saved }
+    if onDevice(best) { return best }
+    return SpeechEngine.Model.allCases.first { $0 != best && onDevice($0) } ?? best
+  }
+
+  /// Nothing is recording, transcribing or loading, so the model can change under the service.
+  private var modelIdle: Bool {
+    pendingTranscriptions == 0 && resuming == nil && !engineState.isPreparing && state != .listening && state != .transcribing
+      && !deletingModel
+  }
+
+  /// Downloads and loads the better model while the old one keeps dictating, then swaps to it and deletes the old
+  /// one's files. One tap from the home screen's notice (#283).
+  func switchToBetterModel() async {
+    guard let better = betterModel, switchState == nil || switchState?.isFailed == true else { return }
+    let (newEngine, newStore) = makeModel(better)
+    switchState = .loading
+    do {
+      try await newEngine.prepare(language: Settings.shared.speechLanguage, allowDownload: true) { s in
+        Task { @MainActor in if self.switchState?.isPreparing == true { self.switchState = s } }
+      }
+    } catch {
+      switchState = .failed(error.localizedDescription)
+      return
+    }
+    // a dictation that started during the download finishes on the old model first
+    while !modelIdle { try? await Task.sleep(for: .milliseconds(200)) }
+    let old = (engine, store)
+    engine = newEngine
+    store = newStore
+    speech = better
+    store.markLoaded()
+    modelLoadedBefore = true
+    engineState = .ready
+    switchState = nil
+    await old.0.unload()
+    try? FileManager.default.removeItem(at: old.1.modelFolder)
+    refreshModelStorage()
+  }
+
   // MARK: model
 
   /// The speech model's folder: FluidAudio/Models in the App Group's container, where another app of the group
@@ -154,7 +227,7 @@ import V2TSpeech
 
   private func publishCanDictate() {
     defaults.set(!canDictate, forKey: DictationChannel.modelMissingKey)
-    defaults.set(recommendation.speech.rawValue, forKey: DictationChannel.speechModelKey)
+    defaults.set(speech.rawValue, forKey: DictationChannel.speechModelKey)
   }
 
   /// Dictation can record: the device's tier supports it, the model is on the device, did not fail to load

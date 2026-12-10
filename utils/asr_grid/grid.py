@@ -53,6 +53,10 @@ RESULTS = GRID / "results"
 LIBRISPEECH = EVAL / "labelled/LibriSpeech"
 FLEURS_ES = EVAL / "labelled/fleurs/es_419"
 NOISY = ("ami-sdm", "ami-ihm", "earnings22", "earnings22-aa")  # fetch_noisy.py, EVAL/labelled/<set>
+# fetch_transit.py's ls-clean clips mixed with transit and street noise (transit-<snr>) or
+# with London Underground recordings (tube-<snr>), and denoise_transit.py's copies of the
+# transit sets (transit-<snr>-<denoiser>), EVAL/labelled/<set>
+TRANSIT = ("transit-*", "tube-*")
 BOOTSTRAP = 2000  # resamples for each labelled row's 95% interval
 WISPR = EVAL / "wisprflow"
 SAMPLE = 150
@@ -207,6 +211,9 @@ SYSTEMS = {
     "bark-3.0-clean": ("bark", "ConwayResearch/Underdog-Bark-3.0-Clean#mlx-16", "offline"),
     # Parakeet v3 as v2t's `parakeet` backend loads it since 0.5.15 (8-bit), whole-file
     "parakeet-v3-8bit": ("parakeet-mlx", "mlx-community/parakeet-tdt-0.6b-v3#8bit", "offline"),
+    # Cohere Transcribe 2 Nano (7 Dec 2026, 456M, Apache-2.0) through transformers, as its
+    # model card runs it; MLX conversions exist but mlx-audio 0.5.7 has no cohere_asr_v2 (#275)
+    "cohere-transcribe-2-nano": ("transformers", "CohereLabs/cohere-transcribe-2.0-nano", "offline"),
     # Wispr Flow's cloud service through the desktop app's own gRPC route, run by
     # .ignored_scripts/wispr_api.py, local only (not `run`): one request per clip after release
     "wispr-flow-api": ("wispr-cloud", "flow_api.v1.TranscriptionService/Transcribe", "offline"),
@@ -251,12 +258,13 @@ def read_jsonl(path: Path) -> list[dict]:
 def prepare() -> None:
     private_dir(SETS)
     sets = {"wispr": wispr_set()}
-    if LIBRISPEECH.exists():
-        sets["ls-clean"] = librispeech_set("test-clean")
-        sets["ls-other"] = librispeech_set("test-other")
+    # each split only where it was downloaded (fetch_transit.py fetches test-clean alone)
+    for split, name in (("test-clean", "ls-clean"), ("test-other", "ls-other")):
+        if (LIBRISPEECH / split).is_dir():
+            sets[name] = librispeech_set(split)
+            sets[f"{name}-full"] = librispeech_set(split, None)
+    if all((LIBRISPEECH / split).is_dir() for split in ("test-clean", "test-other")):
         sets["ls-long"] = librispeech_long_set()
-        sets["ls-clean-full"] = librispeech_set("test-clean", None)
-        sets["ls-other-full"] = librispeech_set("test-other", None)
     if FLEURS_ES.exists():
         sets["fleurs-es"] = fleurs_set()
         sets["fleurs-es-full"] = fleurs_set(None)
@@ -266,6 +274,9 @@ def prepare() -> None:
             sets[name] = noisy_set(name)
         if (root / "transcripts-full.tsv").exists():
             sets[f"{name}-full"] = noisy_set(name, full=True)
+    for root in sorted(p for pattern in TRANSIT for p in (EVAL / "labelled").glob(pattern)):
+        if (root / "noise.tsv").exists():  # written last, so the set is complete
+            sets[root.name] = noisy_set(root.name)
     for name, clips in sets.items():
         path = SETS / f"{name}.jsonl"
         path.write_text("".join(json.dumps(c) + "\n" for c in clips))
@@ -380,11 +391,15 @@ def noisy_set(name: str, full: bool = False) -> list[dict]:
                           "lang": "en", "text": None, "parent": parent, "chunk": int(index)})
         return clips
     audio = root / ("audio-full" if full else "audio")
+    # the transit sets say which recording each clip was mixed with (fetch_transit.py)
+    noise = dict(line.split("\t")[:2] for line in (root / "noise.tsv").read_text().splitlines()) \
+        if (root / "noise.tsv").exists() else {}
     for line in (root / ("transcripts-full.tsv" if full else "transcripts.tsv")).read_text().splitlines():
         cid, text = line.split("\t", 1)
         path = audio / f"{cid}.wav"
         clips.append(
-            {"id": cid, "path": str(path), "duration_s": round(_duration(path), 3), "lang": "en", "text": text}
+            {"id": cid, "path": str(path), "duration_s": round(_duration(path), 3), "lang": "en", "text": text,
+             **({"noise": noise[cid]} if cid in noise else {})}
         )
     return clips
 
@@ -450,8 +465,10 @@ def release_cache() -> None:
     one: the cache grew about 3.5 GB per ls-long clip, so a 40-clip pass swapped a
     48 GB Mac and inflated the waits (2026-10-06).
     """
-    import mlx.core as mx
-
+    try:
+        import mlx.core as mx
+    except ImportError:  # a runtime without MLX (transformers)
+        return
     mx.clear_cache()
 
 
@@ -581,8 +598,8 @@ class MLXWhisper:
 
 
 class ParakeetCoreML:
-    """v2t's Core ML decode (backends.ParakeetCoreMLSTT.decode); reads FluidAudio's
-    files, never the repo.
+    """v2t's Core ML decode (backends.ParakeetCoreMLSTT.decode), reading the files
+    where v2t does (coreml.model_folder).
 
     Another repository in the same layout (Bark 3.0 Pro) is read from
     ~/.v2t/eval/grid-models/<name>-coreml: its .mlpackage files compiled (v2t's
@@ -592,11 +609,12 @@ class ParakeetCoreML:
 
     def __init__(self, repo: str, mode: str):
         sys.path.insert(0, str(REPO))
-        from v2t.coreml import COREML_REPO, LEAD_SILENCE_S, CoreMLParakeet
+        from v2t.coreml import COREML_REPO, LEAD_SILENCE_S, CoreMLParakeet, model_folder
 
         self.uses_mlx = False
         if repo == COREML_REPO:
-            self.model = CoreMLParakeet()
+            # where v2t itself finds them: FluidAudio's folder, else the Hugging Face cache
+            self.model = CoreMLParakeet(model_folder())
             return
         folder = EVAL / "grid-models" / f"{repo.split('/')[-1].lower()}-coreml"
         self.model = CoreMLParakeet(folder, LEAD_SILENCE_S.get(repo, 0.25))
@@ -1002,8 +1020,42 @@ class Bark:
         ).text.strip()
 
 
+class CohereTransformers:
+    """Cohere Transcribe 2 through transformers (its code is on transformers' main branch,
+    Dec 2026) on PyTorch's MPS device, as the model card runs it: told each clip's
+    language, verbatim mode (its default), greedy. Audio past 35 s it splits at quiet
+    points itself. Needs its own environment (`grid-envs/transformers`)."""
+
+    uses_mlx = False
+
+    def __init__(self, repo: str, mode: str):
+        import torch
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+
+        self.torch = torch
+        self.processor = AutoProcessor.from_pretrained(repo)
+        device = "mps" if torch.backends.mps.is_available() else "cpu"
+        self.model = AutoModelForSpeechSeq2Seq.from_pretrained(repo).to(device).eval()
+
+    def run(self, clip: dict) -> dict:
+        audio = load_audio(clip["path"])
+        t0 = time.perf_counter()
+        text = self.decode(audio, clip["lang"])
+        return {"offline": text, "offline_s": time.perf_counter() - t0}
+
+    def decode(self, audio: np.ndarray, lang: str = "en") -> str:
+        inputs = self.processor.apply_transcription_request(audio, language=lang)
+        inputs = inputs.to(self.model.device, dtype=self.model.dtype)
+        with self.torch.inference_mode():
+            out = self.model.generate(**inputs)
+        return self.processor.decode(
+            out, skip_special_tokens=True, audio_chunk_index=inputs["audio_chunk_index"]
+        )[0].strip()
+
+
 RUNTIMES = {
     "bark": Bark,
+    "transformers": CohereTransformers,
     "fermion": Fermion,
     "fluidaudio": FluidAudio,
     "parakeet-mlx": ParakeetMLX,
@@ -1098,8 +1150,10 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
     for k, clip in enumerate(clips):
         order = systems[k % len(systems):] + systems[: k % len(systems)]
         for system in order:
+            work = lambda e=engines[system], c=clip: e.run(c)
+            # MLX's peak means nothing for an engine without MLX (Core ML, transformers)
             row = {"id": clip["id"], "duration_s": clip["duration_s"],
-                   **measured(lambda e=engines[system], c=clip: e.run(c))}
+                   **(measured(work) if getattr(engines[system], "uses_mlx", True) else work())}
             release_cache()
             waits[system].append(wait_s(system, row))
             outs[system].write(json.dumps(row) + "\n")
