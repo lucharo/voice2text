@@ -423,14 +423,20 @@ class ParakeetSTT:
         return int(self.model.preprocessor_config.sample_rate)
 
     def transcribe(self, wav_path: str) -> str:
-        return self.model.transcribe(wav_path).text.strip()
+        return self.decode(read_audio(wav_path, self.sample_rate))
 
     def pieces(self) -> PieceDecoder:
         """Whole-file under WHOLE_FILE_S, pieces of about PIECE_S from there up."""
-        return PieceDecoder(self.decode, self.sample_rate, whole_s=WHOLE_FILE_S)
+        return PieceDecoder(self._decode_piece, self.sample_rate, whole_s=WHOLE_FILE_S)
 
     def decode(self, audio: np.ndarray) -> str:
-        """Whole-file decoding of audio at `sample_rate`."""
+        """Audio at `sample_rate`, any length: whole under WHOLE_FILE_S, else in
+        pieces of about PIECE_S (the same cuts a held recording gets)."""
+        pieces = self.pieces()
+        pieces.add(audio)
+        return pieces.finish()
+
+    def _decode_piece(self, audio: np.ndarray) -> str:
         pcm = np.asarray(audio, dtype=np.float32).reshape(-1)
         if pcm.size < int(self.model.preprocessor_config.hop_length):
             return ""  # under one hop the log-mel is empty and crashes Metal
