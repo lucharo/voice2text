@@ -292,6 +292,20 @@ reported = [
   { source = "aa", metric = "aa-wer", value = 4.57 },
 ]
 
+[models.cohere-transcribe-2-nano]
+label = "Cohere Transcribe 2 Nano"
+short = "Cohere Nano"
+creator = "Cohere"
+params_b = 0.456
+licence = "Apache-2.0"
+languages = 14
+card = "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"
+reported = [
+  { source = "card", metric = "ami-ihm", value = 7.70, note = "Open ASR Leaderboard v1.18.0 (4 Dec 2026) as its card quotes it; that version averages nine sets, so its 5.77 average is not this file's oasr-avg" },
+  { source = "card", metric = "earnings22-aa", value = 5.05, note = "same table" },
+  { source = "card", metric = "fleurs-es", value = 2.68, note = "Cohere's own FLEURS run with its own normaliser, language detected" },
+]
+
 [models.wispr-flow]
 label = "Wispr Flow"
 short = "Wispr Flow"
@@ -471,6 +485,13 @@ engine = "mlx-audio"
 precision = "16-bit"
 disk_gb = 4.132
 note = "The original checkpoint, from an ungated mirror; told each clip's language."
+
+[systems.cohere-transcribe-2-nano]
+model = "cohere-transcribe-2-nano"
+engine = "transformers"
+precision = "bf16"
+disk_gb = 0.914
+note = "transformers' main branch on PyTorch's MPS device, as its card runs it (mlx-audio 0.5.7 cannot load it); told each clip's language, verbatim, greedy."
 
 [systems.wispr-flow]
 model = "wispr-flow"

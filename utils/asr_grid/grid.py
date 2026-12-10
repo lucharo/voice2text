@@ -1041,7 +1041,13 @@ class CohereTransformers:
         audio = load_audio(clip["path"])
         t0 = time.perf_counter()
         text = self.decode(audio, clip["lang"])
-        return {"offline": text, "offline_s": time.perf_counter() - t0}
+        wait = time.perf_counter() - t0
+        row = {"offline": text, "offline_s": wait}
+        if self.model.device.type == "mps":
+            # MPS has no peak counter; its caching allocator keeps every block a clip
+            # used, so the driver's allocation after the clip covers its peak (weights included)
+            row["peak_mem_gb"] = round(self.torch.mps.driver_allocated_memory() / 1e9, 3)
+        return row
 
     def decode(self, audio: np.ndarray, lang: str = "en") -> str:
         inputs = self.processor.apply_transcription_request(audio, language=lang)

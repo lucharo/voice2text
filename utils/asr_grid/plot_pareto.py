@@ -41,6 +41,7 @@ SYSTEMS = {
     "qwen3-asr-1.7b": ("Qwen3-ASR 1.7B (bf16)", 4.076),
     "qwen3-asr-1.7b-8bit": ("Qwen3-ASR 1.7B (8-bit)", 2.463),
     "cohere-transcribe": ("Cohere Transcribe 2B", 4.132),
+    "cohere-transcribe-2-nano": ("Cohere Transcribe 2 Nano", 0.914),
     "parakeet-redux": ("Parakeet Redux", 0.178),
     "parakeet-unified-en": ("Parakeet Unified EN", 2.474),
     "phonon-2": ("Phonon-2", 0.164),
