@@ -199,14 +199,42 @@ struct SwipeDecoderTests {
 ///
 ///     V2T_KB_LOG=~/.v2t/eval/kb-logs/.../keyboard.jsonl swift test --filter SwipeLogReplay 2>&1 | grep '^swipe-replay'
 struct SwipeLogReplay {
-  @Test(.enabled(if: LogReplayEval.path != nil, "set V2T_KB_LOG=<path to keyboard.jsonl>"))
-  func replayLoggedSwipes() throws {
-    let path = try #require(LogReplayEval.path)
-    let lines = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").map(String.init)
-    let lexicons = ["en": try Fixtures.english.get(), "es": try Fixtures.spanish.get()]
+  struct Entry {
+    let idx: Int
+    let trace: [CGPoint]
+    let logged: [String]
+    let now: [String]
+    let scores: [Double]
+    var outcome: String
+    var picked: String?
+
+    /// Known target: kept swipes (with the #204 spread -> speed trace), replaced swipes (picked word),
+    /// plus the #204 poor -> put trace.
+    var target: String? {
+      if trace == SwipeDecoderTests.speed { "speed" }
+      else if trace == SwipeDecoderTests.putOvershotToR { "put" }
+      else if outcome == "kept" { logged.first }
+      else if outcome == "replaced" { picked }
+      else { nil }
+    }
+  }
+
+  struct Summary {
+    let total: Int
+    let matchedLogged: Int
+    let kept: Int
+    let replaced: Int
+    let deleted: Int
+    let known: Int
+    let top1: Int
+    let top4: Int
+    let swipes: [Entry]
+  }
+
+  static func replay(lines: [String], lexicons: [String: Lexicon]) -> Summary {
     var engine: TypingEngine?, proxy = FakeProxy(), decoder: MultiSwipeDecoder?
     var total = 0, matchedLogged = 0
-    var swipes: [(idx: Int, trace: [CGPoint], logged: [String], now: [String], scores: [Double], outcome: String, picked: String?)] = []
+    var swipes: [Entry] = []
     var openIdx: Int?
     for (lineNo, line) in lines.enumerated() {
       guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
@@ -229,11 +257,12 @@ struct SwipeLogReplay {
       case "field":
         e.traits = FieldTraits(autocorrect: o["autocorrect"] as? Bool ?? true)
         e.resync()
+        openIdx = nil
       case "key":
         guard let text = o["text"] as? String, o["search"] as? Bool != true else { continue }
         let p = (o["p"] as? [Double]).map { CGPoint(x: $0[0], y: $0[1]) }
         e.character(text, at: p, now: now)
-        if text.first?.isLetter == true { openIdx = nil }
+        openIdx = nil
       case "act":
         if o["search"] as? Bool == true { break }
         switch o["a"] as? String {
@@ -261,7 +290,7 @@ struct SwipeLogReplay {
         let words = got.map(\.word)
         total += 1
         if words.first == logged.first { matchedLogged += 1 }
-        swipes.append((lineNo + 1, trace, logged, words, got.map(\.score), "kept", nil))
+        swipes.append(Entry(idx: lineNo + 1, trace: trace, logged: logged, now: words, scores: got.map(\.score), outcome: "kept", picked: nil))
         openIdx = swipes.count - 1
         // keep context locked to what the phone actually committed
         if let first = logged.first { e.swipe([first] + Array(logged.dropFirst())) }
@@ -299,30 +328,46 @@ struct SwipeLogReplay {
       case "deleted": deleted += 1
       default: break
       }
-      // known target: kept swipes (with the #204 spread -> speed trace), replaced swipes (picked word),
-      // plus the #204 poor -> put trace
-      let target: String? = if s.trace == SwipeDecoderTests.speed {
-        "speed"
-      } else if s.trace == SwipeDecoderTests.putOvershotToR {
-        "put"
-      } else if s.outcome == "kept" {
-        s.logged.first
-      } else if s.outcome == "replaced" {
-        s.picked
-      } else {
-        nil
-      }
-      if let target {
+      if let target = s.target {
         known += 1
         if s.now.first?.lowercased() == target.lowercased() { top1 += 1 }
         if s.now.contains(where: { $0.lowercased() == target.lowercased() }) { top4 += 1 }
       }
-      if s.now.first != s.logged.first {
-        let top = zip(s.now.prefix(4), s.scores.prefix(4)).map { "\($0.0)(\(String(format: "%.2f", $0.1)))" }.joined(separator: ",")
-        print("swipe-replay | L\(s.idx) [\(s.outcome)] logged=\(s.logged.first ?? "-") target=\(target ?? "?") now=\(top)")
-      }
     }
-    print("swipe-replay | summary total=\(total) matchedLogged=\(matchedLogged)/\(total) kept=\(kept) replaced=\(replaced) deleted=\(deleted) known=\(known) top1=\(top1)/\(known) top4=\(top4)/\(known)")
+    return Summary(total: total, matchedLogged: matchedLogged, kept: kept, replaced: replaced,
+                   deleted: deleted, known: known, top1: top1, top4: top4, swipes: swipes)
+  }
+
+  @Test func punctuationThenDeleteKeepsSwipedWord() throws {
+    let layout = KeyboardLayout(width: 402, language: .english)
+    var rng = SeededRandom(state: 1)
+    let pts = try #require(syntheticTrace("hello", layout: layout, jitter: 0, rng: &rng))
+    let trace = pts.map { "[\($0.x),\($0.y)]" }.joined(separator: ",")
+    let lines = [
+      #"{"e":"appear","t":0,"form":"phone","width":402,"layout":"en","languages":["en"]}"#,
+      #"{"e":"swipe","t":100,"applied":true,"trace":[\#(trace)],"candidates":[{"w":"hello"},{"w":"help"}]}"#,
+      #"{"e":"key","t":200,"text":","}"#,
+      #"{"e":"act","t":300,"a":"delete"}"#,
+    ]
+    let summary = Self.replay(lines: lines, lexicons: ["en": try Fixtures.english.get()])
+    #expect(summary.total == 1)
+    #expect(summary.kept == 1)
+    #expect(summary.deleted == 0)
+    #expect(summary.known == 1)
+    #expect(summary.swipes.first?.outcome == "kept")
+  }
+
+  @Test(.enabled(if: LogReplayEval.path != nil, "set V2T_KB_LOG=<path to keyboard.jsonl>"))
+  func replayLoggedSwipes() throws {
+    let path = try #require(LogReplayEval.path)
+    let lines = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").map(String.init)
+    let lexicons = ["en": try Fixtures.english.get(), "es": try Fixtures.spanish.get()]
+    let summary = Self.replay(lines: lines, lexicons: lexicons)
+    for s in summary.swipes where s.now.first != s.logged.first {
+      let top = zip(s.now.prefix(4), s.scores.prefix(4)).map { "\($0.0)(\(String(format: "%.2f", $0.1)))" }.joined(separator: ",")
+      print("swipe-replay | L\(s.idx) [\(s.outcome)] logged=\(s.logged.first ?? "-") target=\(s.target ?? "?") now=\(top)")
+    }
+    print("swipe-replay | summary total=\(summary.total) matchedLogged=\(summary.matchedLogged)/\(summary.total) kept=\(summary.kept) replaced=\(summary.replaced) deleted=\(summary.deleted) known=\(summary.known) top1=\(summary.top1)/\(summary.known) top4=\(summary.top4)/\(summary.known)")
   }
 }
 
