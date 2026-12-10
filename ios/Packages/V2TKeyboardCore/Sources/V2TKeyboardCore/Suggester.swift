@@ -139,6 +139,11 @@ public final class Suggester: @unchecked Sendable {
   /// nats.
   public var ambiguousTapCost: Double = 1
   public var ambiguousTapGap: Double = 2
+  /// Weight on a version 3 lexicon's anchored signed bigram PMI (`min(contextCap, max(0, pmi - backoff))`, 0 for
+  /// unseen pairs). Non-negative so `correctionFloor` and out-of-corpus words keep their baseline floor. Set to 0
+  /// to fall back to the legacy top-24 `bigramWeight` lift.
+  public var contextWeight: Double = 0.5
+  public var contextCap: Double = 6
 
   private let centers: [CGPoint?]
   private let memoLock = NSLock()
@@ -172,7 +177,8 @@ public final class Suggester: @unchecked Sendable {
     var out = ranking(for: typed, context: context).bar
     // the literal word keeps a slot even when it is not a word, so it can always be chosen as typed
     if !out.prefix(limit).contains(where: { $0.word == literal }) {
-      out.insert(Suggestion(word: literal, kind: .typed, score: -.infinity), at: min(out.count, limit - 1))
+      let kept = out.first { $0.word == literal } ?? Suggestion(word: literal, kind: .typed, score: -.infinity)
+      out.insert(kept, at: min(out.count, limit - 1))
     }
     return Array(out.prefix(limit))
   }
@@ -196,7 +202,8 @@ public final class Suggester: @unchecked Sendable {
   /// What a ranking depends on besides the keys, the words before them and the search.
   private var rankTuning: [Double] {
     searchTuning + [frequencyWeight, completionPenalty, Double(minCompletionPrefix), properNounPenalty, acronymPenalty, bigramWeight,
-                    lastLetterPenalty, languagePrior.otherLanguage, languagePrior.cap, languagePrior.shortWordCap, followerLanguageGap]
+                    lastLetterPenalty, languagePrior.otherLanguage, languagePrior.cap, languagePrior.shortWordCap, followerLanguageGap,
+                    contextWeight, contextCap]
       + (languagePrior.recentLanguage.map { $0.unicodeScalars.map { Double($0.value) } } ?? [])
   }
 
@@ -221,6 +228,7 @@ public final class Suggester: @unchecked Sendable {
     let priors = languagePrior.priors(lexicons, primary: layout.language.rawValue, context: context)
     let followed = followerLanguages(context)
     let bonuses = lexicons.indices.map { bigramWeight > 0 && followed[$0] ? context.followerBonus(in: lexicons[$0], weight: bigramWeight) : [:] }
+    let slices = contextSlices(for: context, followed: followed)
     func offer(_ word: String, _ kind: Suggestion.Kind, _ raw: Double, lastLetter missed: Bool = false) {
       var score = raw
       if typedLower {
@@ -253,7 +261,7 @@ public final class Suggester: @unchecked Sendable {
           let w = lex.word(i)
           // the word as typed only when the bar would write it exactly so ("i'm" is not "I'm")
           let kind: Suggestion.Kind = Self.applyCase(of: literal, to: w) == literal ? .typed : .correction
-          offer(w, kind, -s.cost + prior(f) + lang + (bonus[i] ?? 0))
+          offer(w, kind, -s.cost + prior(f) + lang + contextScore(s.lex, i, slices: slices, bonuses: bonuses))
         }
         i += 1
       }
@@ -264,7 +272,7 @@ public final class Suggester: @unchecked Sendable {
         let common = s.prefix.count >= minCompletionPrefix ? commonest(lex, s.prefix, i..<s.range.upperBound) : []
         for (j, f) in common + followers where seen.insert(j).inserted {
           let extra = lex.keyLength(j) - s.prefix.count
-          offer(lex.word(j), .completion, -s.cost + prior(f) - completionPenalty * Double(extra) - 0.5 + lang + (bonus[j] ?? 0))
+          offer(lex.word(j), .completion, -s.cost + prior(f) - completionPenalty * Double(extra) - 0.5 + lang + contextScore(s.lex, j, slices: slices, bonuses: bonuses))
         }
       }
       // a last letter left off: the words one letter longer, at the cost of a letter missed inside a word
@@ -274,7 +282,7 @@ public final class Suggester: @unchecked Sendable {
           var j = r.lowerBound
           while j < r.upperBound, lex.keyLength(j) == s.prefix.count + 1 {
             let f = lex.frequency(j)
-            if f > 0 { offer(lex.word(j), .correction, -s.cost - cost + prior(f) + lang + (bonus[j] ?? 0), lastLetter: true) }
+            if f > 0 { offer(lex.word(j), .correction, -s.cost - cost + prior(f) + lang + contextScore(s.lex, j, slices: slices, bonuses: bonuses), lastLetter: true) }
             j += 1
           }
         }
@@ -433,11 +441,13 @@ public final class Suggester: @unchecked Sendable {
     guard !cuts.isEmpty else { return nil }
     let priors = languagePrior.priors(lexicons, primary: layout.language.rawValue, context: context)
     let followed = followerLanguages(context)
+    let bonuses = lexicons.indices.map { bigramWeight > 0 && followed[$0] ? context.followerBonus(in: lexicons[$0], weight: bigramWeight) : [:] }
+    let slices = contextSlices(for: context, followed: followed)
     var best: (words: String, score: Double)?
     for (n, a, b) in cuts {
       let lex = lexicons[n]
       guard let f = lex.followers(of: a).first(where: { $0.entry == b }) else { continue }
-      let bonus = bigramWeight > 0 && followed[n] ? context.followerBonus(in: lex, weight: bigramWeight)[a] ?? 0 : 0
+      let bonus = contextScore(n, a, slices: slices, bonuses: bonuses)
       let score = prior(lex.frequency(a)) + priors[n] + bonus + f.logProbability - missingSpacePenalty
       if best == nil || score > best!.score { best = (lex.word(a) + " " + lex.word(b), score) }
     }
@@ -455,6 +465,7 @@ public final class Suggester: @unchecked Sendable {
     let priors = languagePrior.priors(lexicons, primary: layout.language.rawValue, context: context)
     let followed = followerLanguages(context)
     let bonuses = lexicons.indices.map { bigramWeight > 0 && followed[$0] ? context.followerBonus(in: lexicons[$0], weight: bigramWeight) : [:] }
+    let slices = contextSlices(for: context, followed: followed)
     let typedLower = literal == lower
     /// The best entry spelled by `key` (only `exactly` when given), scored as the bar scores a finished word.
     func best(_ key: [UInt8], exactly: String? = nil) -> (word: String, score: Double)? {
@@ -463,7 +474,7 @@ public final class Suggester: @unchecked Sendable {
         for i in lex.exactRange(key) where lex.frequency(i) > 0 {
           let w = lex.word(i)
           if let e = exactly, w.lowercased() != e { continue }
-          var s = prior(lex.frequency(i)) + priors[n] + (bonuses[n][i] ?? 0)
+          var s = prior(lex.frequency(i)) + priors[n] + contextScore(n, i, slices: slices, bonuses: bonuses)
           if typedLower, EntryCase(w) != .lower { s -= properNounPenalty + (EntryCase(w) == .acronym ? acronymPenalty : 0) }
           if out == nil || s > out!.score { out = (w, s) }
         }
@@ -554,6 +565,30 @@ public final class Suggester: @unchecked Sendable {
   /// one and two letters (u, o, e, te, le). Any length lost 26 Spanish next words on RealTypoEval's Tatoeba
   /// sentences for 3 gained ("tom tiene": English knows Tom, not tiene).
   static let followerShortWord = 2
+
+  /// Pre-resolves each lexicon's CTXT slice for `context` once per ranking call (zero allocations).
+  func contextSlices(for context: TypingContext, followed: [Bool]) -> [Lexicon.ContextSlice?] {
+    guard bigramWeight > 0, contextWeight > 0 else { return [Lexicon.ContextSlice?](repeating: nil, count: lexicons.count) }
+    return lexicons.indices.map { n in
+      let lex = lexicons[n]
+      guard followed[n], lex.contextCount > 0 else { return nil }
+      if let prev = context.previous {
+        guard let e = lex.entry(of: prev) else { return nil }
+        return lex.contextSlice(for: e)
+      }
+      return context.sentenceStart ? lex.contextSlice(for: nil) : nil
+    }
+  }
+
+  /// Context score for candidate `entry` in `lexicons[n]`: anchored signed PMI from the version 3 CTXT section
+  /// when active (`min(contextCap, max(0, pmi - backoff))`, 0 for unseen pairs), falling back to the legacy top-24
+  /// BIGR follower lift on v1/v2 lexicons or when `contextWeight == 0`.
+  func contextScore(_ n: Int, _ entry: Int, slices: [Lexicon.ContextSlice?], bonuses: [[Int: Double]]) -> Double {
+    let lex = lexicons[n]
+    guard contextWeight > 0, lex.contextCount > 0 else { return bonuses[n][entry] ?? 0 }
+    guard let slice = slices[n], let pmi = lex.contextPair(entry, in: slice) else { return 0 }
+    return contextWeight * min(contextCap, max(0, pmi - slice.backoff))
+  }
 
   static let vowels: Set<UInt8> = Set("aeiou".utf8)
 

@@ -31,7 +31,7 @@ struct AutocorrectRulesTests {
     #expect(try suggester { $0.firstTouchPenalty = 0; $0.runnerUpLead = 0 }.autocorrection(for: Self.hvent, context: context) == "vent")
   }
 
-  @Test(arguments: [(som, "I also got ", "some"), (lov, "by my ", "love"), (taps("agre", layout), "I think the ", "agree")])
+  @Test(arguments: [(som, "I also got ", "some"), (lov, "by my ", "love"), (taps("agre", layout), "I think xyzzy ", "agree")])
   func aLastLetterLeftOffIsPutBack(typed: [TypedKey], before: String, expected: String) throws {
     let context = TypingContext(before: before)
     #expect(try suggester().autocorrection(for: typed, context: context) == expected)
@@ -39,7 +39,7 @@ struct AutocorrectRulesTests {
   }
 
   @Test func lettersThatACommonerLongerWordStartsWithAreLeftAsTyped() throws {
-    let context = TypingContext(before: "sizes we ")
+    let context = TypingContext(before: "sizes xyzzy ")
     #expect(try suggester().autocorrection(for: Self.wanre, context: context) == nil)  // "wanted" is in the bar
     #expect(try suggester { $0.completionLead = .infinity }.autocorrection(for: Self.wanre, context: context) == "wants")
   }
@@ -54,7 +54,7 @@ struct AutocorrectRulesTests {
   /// without the rule.
   @Test(arguments: [("saaame", "salaam"), ("soooo", "soon"), ("nooo", "noon"), ("yessss", "yeasts"), ("hmmm", "hamm")])
   func aStretchedWordIsLeftAsTyped(word: String, before: String) throws {
-    let typed = taps(word, Self.layout), context = TypingContext(before: "I think the ")
+    let typed = taps(word, Self.layout), context = TypingContext(before: "I think xyzzy ")
     #expect(try suggester().autocorrection(for: typed, context: context) == nil)
     #expect(try suggester { $0.stretchedRun = .max; $0.runnerUpLead = 0 }.autocorrection(for: typed, context: context) == before)
   }
@@ -114,14 +114,14 @@ struct AutocorrectRulesTests {
   /// "wanted" outranks the correction "wants" in the bar; when "wants" is still what space puts in (the
   /// unfinished-word rule off), the bar shows it, in the middle.
   @Test func theBarShowsTheWordASpaceWouldPutIn() throws {
-    let e = try engine("sizes we ") { $0.completionLead = .infinity }
+    let e = try engine("sizes xyzzy ") { $0.completionLead = .infinity }
     for k in Self.wanre { e.character(String(k.character), at: k.point) }
     #expect(e.pendingAutocorrection == "wants")
     #expect(e.suggestions().map(\.word) == ["wanre", "wants", "wanted"])
   }
 
   @Test func theBarKeepsItsCompletionsWhenSpaceWouldLeaveTheLetters() throws {
-    let e = try engine("sizes we ")
+    let e = try engine("sizes xyzzy ")
     for k in Self.wanre { e.character(String(k.character), at: k.point) }
     #expect(e.pendingAutocorrection == nil)
     #expect(e.suggestions().map(\.word) == ["wanre", "wanted", "wants"])

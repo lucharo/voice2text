@@ -50,4 +50,28 @@ struct LexiconTests {
     #expect(cancion.contains("canción"))
     #expect(words(es.exactRange(Array("ano".utf8)), es).contains("año"))
   }
+
+  @Test func v3ContextSectionReadsSignedPMIAndBackoff() throws {
+    let en = try Fixtures.english.get()
+    #expect(en.contextCount > 10_000)
+    #expect(en.contextPairCount > 200_000)
+    let start = try #require(en.contextSlice(for: nil))
+    #expect(!start.range.isEmpty && start.backoff < 0)
+    let can = try #require(en.entry(of: "can"))
+    let type = try #require(en.entry(of: "type"))
+    let the = try #require(en.entry(of: "the"))
+    let slice = try #require(en.contextSlice(for: can))
+    let canType = try #require(en.contextPair(type, in: slice))
+    let canThe = try #require(en.contextPair(the, in: slice))
+    #expect(canType > 0)
+    #expect(canThe < 0)
+    #expect(canType - canThe > 3)
+    #expect(small.contextCount == 0 && small.contextSlice(for: nil) == nil)
+  }
+
+  @Test func rejectsTruncatedV3ContextSection() throws {
+    let url = Fixtures.lexiconDir.appending(path: "en.v2tlex")
+    let full = try Data(contentsOf: url)
+    #expect(throws: Lexicon.FormatError.self) { try Lexicon(data: full.dropLast(5), language: "en") }
+  }
 }

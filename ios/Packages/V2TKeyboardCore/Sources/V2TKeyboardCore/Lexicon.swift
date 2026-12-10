@@ -24,7 +24,7 @@ public final class Lexicon: @unchecked Sendable {
     guard data.count >= 20, data.prefix(4) == Data("V2TL".utf8) else { throw FormatError(description: "not a v2tlex file") }
     func u32(_ at: Int) -> Int { Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt32.self).littleEndian }) }
     let version = u32(4)
-    guard version == 1 || version == 2 else { throw FormatError(description: "unsupported v2tlex version \(version)") }
+    guard version == 1 || version == 2 || version == 3 else { throw FormatError(description: "unsupported v2tlex version \(version)") }
     let n = u32(8), keyLen = u32(12), wordLen = u32(16)
     keyOffsets = 20
     wordOffsets = keyOffsets + 4 * (n + 1)
@@ -32,22 +32,49 @@ public final class Lexicon: @unchecked Sendable {
     keyBlob = freqs + n
     wordBlob = keyBlob + keyLen
     let end = wordBlob + wordLen
-    // version 2 appends the bigram section: "BIGR" u32 pairs, u32 prev[], u32 next[], u8 cost[], u8 lift[]
+    // version 2+ appends the bigram section: "BIGR" u32 pairs, u32 prev[], u32 next[], u8 cost[], u8 lift[]
     var pairs = 0
-    if version == 2 {
+    var bigrEnd = end
+    if version >= 2 {
       guard end + 8 <= data.count, data[data.startIndex + end..<data.startIndex + end + 4] == Data("BIGR".utf8) else {
         throw FormatError(description: "v2tlex bigram section missing")
       }
       pairs = u32(end + 4)
-      guard end + 8 + 10 * pairs == data.count else { throw FormatError(description: "v2tlex bigram size mismatch") }
+      bigrEnd = end + 8 + 10 * pairs
+      guard bigrEnd <= data.count else { throw FormatError(description: "v2tlex bigram size mismatch") }
+    }
+    // version 3 appends the context PMI section: "CTXT" u32 contexts, u32 c_pairs,
+    // u32 prev[contexts], u32 offsets[contexts+1], u8 backoff[contexts], u32 next[c_pairs], i8 pmi[c_pairs]
+    var cCount = 0, cPairs = 0, cPrev = bigrEnd, cOff = bigrEnd, cBack = bigrEnd, cNext = bigrEnd, cPMI = bigrEnd
+    if version == 3 {
+      guard bigrEnd + 12 <= data.count, data[data.startIndex + bigrEnd..<data.startIndex + bigrEnd + 4] == Data("CTXT".utf8) else {
+        throw FormatError(description: "v2tlex context section missing")
+      }
+      cCount = u32(bigrEnd + 4)
+      cPairs = u32(bigrEnd + 8)
+      cPrev = bigrEnd + 12
+      cOff = cPrev + 4 * cCount
+      cBack = cOff + 4 * (cCount + 1)
+      cNext = cBack + cCount
+      cPMI = cNext + 4 * cPairs
+      guard cPMI + cPairs == data.count else { throw FormatError(description: "v2tlex context size mismatch") }
+      let lastOff = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cOff + 4 * cCount, as: UInt32.self).littleEndian })
+      guard lastOff == cPairs else { throw FormatError(description: "v2tlex context offsets mismatch") }
     } else {
-      guard end == data.count else { throw FormatError(description: "v2tlex size mismatch") }
+      guard bigrEnd == data.count else { throw FormatError(description: "v2tlex size mismatch") }
     }
     bigramCount = pairs
     bigramPrev = end + 8
     bigramNext = bigramPrev + 4 * pairs
     bigramCost = bigramNext + 4 * pairs
     bigramLift = bigramCost + pairs
+    contextCount = cCount
+    contextPairCount = cPairs
+    ctxPrev = cPrev
+    ctxOffsets = cOff
+    ctxBackoff = cBack
+    ctxPairNext = cNext
+    ctxPairPMI = cPMI
     self.data = data
     self.count = n
     self.language = language
@@ -55,10 +82,45 @@ public final class Lexicon: @unchecked Sendable {
 
   // MARK: bigrams
 
-  /// Entry pairs (word, a word that often follows it), from version 2 files; 0 otherwise.
+  /// Entry pairs (word, a word that often follows it), from version 2+ files; 0 otherwise.
   public let bigramCount: Int
   private let bigramPrev: Int, bigramNext: Int, bigramCost: Int, bigramLift: Int
+  /// Scored context bigrams (all seen pairs with signed PMI and per-context backoff), from version 3 files; 0 otherwise.
+  public let contextCount: Int
+  public let contextPairCount: Int
+  private let ctxPrev: Int, ctxOffsets: Int, ctxBackoff: Int, ctxPairNext: Int, ctxPairPMI: Int
   static let sentenceStart = UInt32.max
+
+  /// The sorted pair slice of one previous word in a version 3 lexicon's CTXT section.
+  public struct ContextSlice: Equatable, Sendable {
+    public let range: Range<Int>
+    /// ln(gamma(prev)), at most 0: the PMI level of an unseen follower of this previous word.
+    public let backoff: Double
+  }
+
+  /// Looks up the CTXT slice for `previous` (nil: start of a sentence). O(log contextCount), zero allocations.
+  public func contextSlice(for previous: Int?) -> ContextSlice? {
+    guard contextCount > 0 else { return nil }
+    let key = previous.map(UInt32.init) ?? Self.sentenceStart
+    func prev(_ k: Int) -> UInt32 { data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: ctxPrev + 4 * k, as: UInt32.self).littleEndian } }
+    var lo = 0, hi = contextCount
+    while lo < hi { let mid = (lo + hi) / 2; if prev(mid) < key { lo = mid + 1 } else { hi = mid } }
+    guard lo < contextCount, prev(lo) == key else { return nil }
+    let start = offset(ctxOffsets, lo), end = offset(ctxOffsets, lo + 1)
+    guard start <= end, end <= contextPairCount else { return nil }
+    let backoff = -Double(data[data.startIndex + ctxBackoff + lo]) / 16
+    return ContextSlice(range: start..<end, backoff: backoff)
+  }
+
+  /// Looks up `next` inside `slice` via O(log M) binary search. Returns the signed PMI (in nats) if seen, nil otherwise.
+  public func contextPair(_ next: Int, in slice: ContextSlice) -> Double? {
+    let key = UInt32(next)
+    func entry(_ k: Int) -> UInt32 { data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: ctxPairNext + 4 * k, as: UInt32.self).littleEndian } }
+    var lo = slice.range.lowerBound, hi = slice.range.upperBound
+    while lo < hi { let mid = (lo + hi) / 2; if entry(mid) < key { lo = mid + 1 } else { hi = mid } }
+    guard lo < slice.range.upperBound, entry(lo) == key else { return nil }
+    return Double(Int8(bitPattern: data[data.startIndex + ctxPairPMI + lo])) / 16
+  }
 
   public struct Follower: Equatable, Sendable {
     /// The following word's entry.
