@@ -266,17 +266,13 @@ struct SwipeLogReplay {
         // keep context locked to what the phone actually committed
         if let first = logged.first { e.swipe([first] + Array(logged.dropFirst())) }
       case "pick":
-        if let oi = openIdx {
-          let bar = e.suggestions()
-          let w = o["word"] as? String ?? (o["slot"] as? Int).flatMap { $0 >= 0 && $0 < bar.count ? bar[$0].word : nil }
-          if let w, swipes[oi].logged.contains(where: { $0.lowercased() == w.lowercased() }) {
-            swipes[oi].outcome = "replaced"; swipes[oi].picked = w
-          }
-          openIdx = nil
-          if let w { e.pick(w) }
-        } else if let w = o["word"] as? String {
-          e.pick(w)
+        let bar = e.suggestions()
+        let w = o["word"] as? String ?? (o["slot"] as? Int).flatMap { $0 >= 0 && $0 < bar.count ? bar[$0].word : nil }
+        if let oi = openIdx, let w, swipes[oi].logged.contains(where: { $0.lowercased() == w.lowercased() }) {
+          swipes[oi].outcome = "replaced"; swipes[oi].picked = w
         }
+        openIdx = nil
+        if let w { e.pick(w) }
       case "cursor":
         let by = o["by"] as? Int ?? 0
         if by < 0 { proxy.text = String(proxy.text.dropLast(-by)) }
