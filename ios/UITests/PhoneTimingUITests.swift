@@ -20,7 +20,7 @@ import XCTest
     app.launchEnvironment["V2T_HISTORY"] = "[]"  // the cancelled dictations go to a History file of the run's own
     app.launch()
     // the mic session warm, so the keyboard's mic key records in place rather than opening the app
-    openTab(app, "Settings")
+    openSettings(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     func isOn() -> Bool { "\(warm.value ?? "")" == "1" }

@@ -15,7 +15,7 @@ extension XCTestCase {
       open.tap()
     } else {
       // the keyboard has opened with Full Access before: Permissions keeps Open Settings
-      openTab(app, "Settings")
+      openSettings(app)
       let row = app.buttons["v2t.permissions.open"]
       for _ in 0..<10 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
       row.tap()

@@ -28,6 +28,15 @@ extension XCTestCase {
     XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: 5), app.debugDescription)
   }
 
+  /// The Settings tab's first page, coming back from Advanced or a page under it if the tab was left there.
+  @MainActor func openSettings(_ app: XCUIApplication) {
+    openTab(app, "Settings")
+    for _ in 0..<3 where !app.navigationBars["Settings"].waitForExistence(timeout: 1) {
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+    XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), app.debugDescription)
+  }
+
   /// Opens Advanced from the Settings tab: the microphone's timeout and choice, the skin tone, the model, Storage
   /// and, in a test build, Debugging. The tab keeps the page it was left on.
   @MainActor func openAdvanced(_ app: XCUIApplication) {

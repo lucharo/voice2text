@@ -17,7 +17,7 @@ import XCTest
     app.launchEnvironment["V2T_SPEAK_LOOP"] = Self.sentence  // the phone's speaker, for the keyboard's own microphone
     app.launch()
     // no warm session: the keyboard must do it by itself
-    openTab(app, "Settings")
+    openSettings(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     if warm.waitForExistence(timeout: 5), "\(warm.value ?? "")" == "1" {

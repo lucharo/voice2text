@@ -20,7 +20,7 @@ import XCTest
     shot("30-keyboard-handoff")
     app.buttons["Stop and stay here"].tap()
     XCTAssertTrue(app.staticTexts["Listening"].waitForNonExistence(timeout: 5))
-    openTab(app, "Settings")
+    openSettings(app)
     let warm = app.switches["v2t.warm"].firstMatch
     revealAbove(warm, in: app)
     if "\(warm.value ?? "")" == "1" { warm.switches.firstMatch.tap() }  // leave no microphone session on for the next test

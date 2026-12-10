@@ -43,7 +43,7 @@ import XCTest
     app.launch()
     XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: 10), app.debugDescription)
     shot("24-home-try")
-    openTab(app, "Settings")
+    openSettings(app)
     XCTAssertTrue(app.buttons["Layout"].firstMatch.exists || app.staticTexts["Layout"].exists, app.debugDescription)
     XCTAssertFalse(app.buttons["settings.skinTone"].firstMatch.exists, "the skin tone is on the home screen")
     shot("25-settings")
@@ -66,7 +66,7 @@ import XCTest
     continueAfterFailure = false
     app.launch()
     shot("21-home-top")
-    openTab(app, "Settings")
+    openSettings(app)
     let cleanup = app.switches["v2t.cleanup"].firstMatch
     reveal(cleanup, in: app)
     guard cleanup.isEnabled else {
@@ -81,7 +81,7 @@ import XCTest
     reveal(card, in: app)
     XCTAssertTrue(card.exists, app.debugDescription)
     shot("22-cleanup-on")
-    backHome(app)
+    openSettings(app)
 
     flip(cleanup)
     openAdvanced(app)
@@ -89,7 +89,7 @@ import XCTest
     reveal(off, in: app)
     XCTAssertTrue(off.waitForExistence(timeout: 3))
     shot("23-cleanup-off")
-    backHome(app)
+    openSettings(app)
     flip(cleanup)
   }
 
