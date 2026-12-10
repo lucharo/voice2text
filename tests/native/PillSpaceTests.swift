@@ -72,11 +72,15 @@ func visibleWindowNumbers() -> Set<Int> {
     }
 }
 
-func makeSilentPill(logs: UnsafeMutablePointer<[String]>? = nil) -> Pill {
+final class LogBox {
+    var entries: [String] = []
+}
+
+func makeSilentPill(logs: LogBox? = nil) -> Pill {
     let pill = Pill()
     pill.opacity = 0
     if let logs {
-        pill.onLog = { logs.pointee.append($0) }
+        pill.onLog = { logs.entries.append($0) }
     }
     return pill
 }
@@ -101,8 +105,8 @@ func runTests() {
 
     // 1. Fresh panel on every show() and clean disposal of the old WindowServer window.
     runCase("fresh panel on every show and old window destroyed") {
-        var logs: [String] = []
-        let pill = makeSilentPill(logs: &logs)
+        let logs = LogBox()
+        let pill = makeSilentPill(logs: logs)
         defer { pill.teardown() }
 
         let firstID = step { () -> Int in
@@ -113,7 +117,7 @@ func runTests() {
         check(pill.isPanelVisible && visibleWindowNumbers() == [firstID], "only first panel is ordered in")
         check(waitUntil(0.5) { myPillWindowNumbers().contains(firstID) },
               "first window \(firstID) exists in WindowServer")
-        check(logs.contains(where: { $0.contains("pill shown:") && $0.contains("wid \(firstID)") }),
+        check(logs.entries.contains(where: { $0.contains("pill shown:") && $0.contains("wid \(firstID)") }),
               "shown log records windowNumber")
 
         step { pill.update(phase: "idle", partial: "", liveTranscript: false) }
@@ -133,8 +137,8 @@ func runTests() {
     // 2. Mid-dictation Space loss heals immediately on activeSpaceDidChangeNotification,
     //    including back-to-back Space swipes within the failure cooldown window.
     runCase("activeSpaceDidChangeNotification heals single and back-to-back Space switches immediately") {
-        var logs: [String] = []
-        let pill = makeSilentPill(logs: &logs)
+        let logs = LogBox()
+        let pill = makeSilentPill(logs: logs)
         defer { pill.teardown() }
 
         let id1 = step { () -> Int in
@@ -157,14 +161,14 @@ func runTests() {
         let id3 = pill.panelNumber
         check(healed2 && id3 != id2, "back-to-back Space swipe heals immediately without waiting for cooldown")
         check(visibleWindowNumbers() == [id3], "only third panel \(id3) is visible, got \(visibleWindowNumbers())")
-        check(logs.filter { $0.contains("pill rebuilt: was off the active space") }.count == 2,
+        check(logs.entries.filter { $0.contains("pill rebuilt: was off the active space") }.count == 2,
               "both rebuilds logged")
     }
 
     // 3. Mid-dictation silent Space loss heals via follow() timer without any Space notification.
     runCase("follow() timer heals silent Space loss without a notification") {
-        var logs: [String] = []
-        let pill = makeSilentPill(logs: &logs)
+        let logs = LogBox()
+        let pill = makeSilentPill(logs: logs)
         defer { pill.teardown() }
 
         let oldID = step { () -> Int in
@@ -177,14 +181,13 @@ func runTests() {
         let newID = pill.panelNumber
         check(healed, "follow() timer heals off-space panel within 1.5 s without a notification")
         check(visibleWindowNumbers() == [newID], "only rebuilt panel \(newID) is visible, got \(visibleWindowNumbers())")
-        check(logs.filter { $0.contains("pill rebuilt: was off the active space") }.count == 1,
+        check(logs.entries.filter { $0.contains("pill rebuilt: was off the active space") }.count == 1,
               "rebuilt logged once on follow() recovery")
     }
 
     // 4. Cancelled and status phases also recover on Space loss and preserve ignoresMouseEvents.
     runCase("cancelled and status phases heal and preserve ignoresMouseEvents") {
-        var logs: [String] = []
-        let pill = makeSilentPill(logs: &logs)
+        let pill = makeSilentPill()
         defer { pill.teardown() }
 
         // 4a: cancelled phase (Undo button clickable -> ignoresMouseEvents == false)
