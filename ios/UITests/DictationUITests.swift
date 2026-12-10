@@ -285,9 +285,11 @@ import XCTest
     app.terminate()
     app.launch()  // no mic session
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
+    openSettings(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is on; this test is for the mic key with it off")
+    openTab(app, "Try")
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)
     sleep(1)
@@ -315,6 +317,7 @@ import XCTest
     app.launch()
     downloadModelIfNeeded(app)
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
+    openSettings(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     func isOn() -> Bool { "\(warm.value ?? "")" == "1" }
@@ -325,6 +328,7 @@ import XCTest
     }
     XCTAssertTrue(isOn(), "mic-ready switch never turned on")
     sleep(1)
+    openTab(app, "Try")
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)
     sleep(1)
