@@ -2919,7 +2919,13 @@ class V2TSmokeTests(unittest.TestCase):
         self._recording_cleaner(voice, calls, fail_while_held=True)
 
         _statuses, paste, lines = self._hold_long(
-            voice, [None, lambda _p, ls: any("Cleanup while recording off" in line for line in ls), None]
+            voice,
+            [
+                None,
+                lambda _p, ls: any("Cleanup while recording off" in line for line in ls),
+                lambda p, _l: bool(p and "done." in p),
+            ],
+            settle=True,
         )
 
         raw = " ".join(pieces)
