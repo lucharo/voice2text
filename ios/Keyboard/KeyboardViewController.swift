@@ -708,7 +708,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         closeList(status: "Copied")
       }
       p.onClose = { [weak self] in self?.closeList() }
-      p.onLetters = { [weak self] in self?.showHistory(false) }
+      p.onLetters = { [weak self] in
+        guard let self else { return }
+        showHistory(false)
+        if keyboardView.layout.page != .letters { relayout(page: .letters) }  // the keyboard key means letters, from any page
+      }
       p.onDictate = { [weak self] in self?.startDictation() }
       p.onOpenList = { [weak self] in
         guard let self else { return }

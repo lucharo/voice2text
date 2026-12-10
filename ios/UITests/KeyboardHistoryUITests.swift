@@ -110,6 +110,15 @@ import XCTest
       XCTAssertFalse(any("v2t.history.0").exists, "\(exit) did not close the list")
       XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3) && key("letters-q").isHittable, "\(exit): no letters")
     }
+    // from the numbers, ✕ goes back to them and the keyboard key to the letters
+    key("page").tap()
+    XCTAssertTrue(key("numbers-1").waitForExistence(timeout: 3))
+    any("v2t.history.open").tap()
+    any("v2t.history.close").tap()
+    XCTAssertTrue(key("numbers-1").waitForExistence(timeout: 3) && key("numbers-1").isHittable, "✕ left the numbers")
+    any("v2t.history.open").tap()
+    any("v2t.history.keys").tap()
+    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3) && key("letters-q").isHittable, "the keyboard key kept the numbers")
     XCTAssertEqual(text, "")
     // the test runner may not read the pasteboard, so paste it into the field the way a person would
     field.press(forDuration: 1)
