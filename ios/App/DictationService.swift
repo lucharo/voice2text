@@ -435,6 +435,7 @@ import V2TSpeech
       live?.onPieces = { cleanup.offer(pieces: $0) }
     }
     live?.start()
+    defaults.set(now().timeIntervalSince1970, forKey: DictationChannel.listeningSinceKey)
     publish(.listening)
     levels = []
     meter?.invalidate()

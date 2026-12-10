@@ -265,9 +265,10 @@ struct MicReadyToggle: View {
   }
 
   var subtitle: String {
-    // where the keyboard dictates by itself (#243: Nemotron, the model it was measured with), off is the usual way
+    // the keyboard records by itself only where a UI test turned it on (#243, #280)
     guard dictation.state != .needsApp else {
-      return dictation.speech == .nemotron ? "Off: the keyboard dictates by itself." : "Off: the keyboard's mic opens v2t once."
+      return dictation.speech == .nemotron && Settings.shared.keyboardRecordsItself
+        ? "Off: the keyboard dictates by itself." : "Off: the keyboard's mic opens v2t once to turn it on."
     }
     if warmMinutes < 0 { return "On: turns off after each recording." }
     if let until = dictation.warmUntil { return "On until \(until.formatted(date: .omitted, time: .shortened)). The orange dot shows while it's on." }

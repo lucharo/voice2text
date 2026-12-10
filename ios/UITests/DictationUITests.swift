@@ -130,6 +130,7 @@ import XCTest
     let app = XCUIApplication.v2t()
     app.launchEnvironment["V2T_LAYOUT"] = "en"
     app.launchEnvironment["V2T_KEYBOARD_FIXTURE_AUDIO"] = Self.fixture
+    app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = "1"  // the in-keyboard recorder, off by default (#280)
     app.launch()
     downloadModelIfNeeded(app)
     openTab(app, "Dictionary")
@@ -201,6 +202,7 @@ import XCTest
     let app = XCUIApplication.v2t()
     app.launchEnvironment["V2T_LAYOUT"] = "en"
     app.launchEnvironment["V2T_KEYBOARD_FIXTURE_AUDIO"] = Self.fixture
+    app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = "1"  // the in-keyboard recorder, off by default (#280)
     app.launch()
     downloadModelIfNeeded(app)
     app.terminate()
@@ -252,5 +254,137 @@ import XCTest
     XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: transcribed, evaluatedWith: newest)], timeout: 180), .completed,
                    "the dictation was never transcribed: \(app.debugDescription)")
     shot("33-history-kept-after-leaving")
+  }
+
+  /// Raises the v2t keyboard on `field`, stepping past Apple's keyboard and its one-time tips, as a user would.
+  private func v2tKeyboard(on field: XCUIElement, in app: XCUIApplication) {
+    let q = app.descendants(matching: .any)["key.letters-q"]
+    for _ in 0..<2 where !q.exists {
+      field.tap()
+      for _ in 0..<5 where !q.waitForExistence(timeout: 3) {
+        if app.buttons["Continue"].exists { app.buttons["Continue"].tap(); continue }
+        if app.buttons["Next keyboard"].exists { app.buttons["Next keyboard"].tap() }
+      }
+    }
+    XCTAssertTrue(app.descendants(matching: .any)["key.mic"].waitForExistence(timeout: 10), app.debugDescription)
+  }
+
+  /// With v2t's mic session off, the keyboard's mic opens v2t, which starts recording in its session (#280): a
+  /// keyboard cannot keep recording once the screen locks or its app goes to the background, so it no longer
+  /// records by itself unless asked to (V2T_KEYBOARD_RECORDS_ITSELF).
+  func testWithNoSessionTheMicOpensV2T() throws {
+    continueAfterFailure = false
+    XCTAssertTrue(FileManager.default.fileExists(atPath: Self.fixture), "run ios/setup.sh to make \(Self.fixture)")
+    allowFullAccess()
+    let app = XCUIApplication.v2t()
+    app.launchEnvironment["V2T_LAYOUT"] = "en"
+    app.launchEnvironment["V2T_FIXTURE_AUDIO"] = Self.fixture
+    app.launchEnvironment["V2T_KEYBOARD_FIXTURE_AUDIO"] = Self.fixture  // what the keyboard would record by itself
+    app.launch()
+    downloadModelIfNeeded(app)
+    app.terminate()
+    app.launch()  // no mic session
+    XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
+    let warm = app.switches["v2t.warm"].firstMatch
+    reveal(warm, in: app)
+    XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is on; this test is for the mic key with it off")
+    let field = app.textFields["v2t.try"]
+    revealAbove(field, in: app)
+    sleep(1)
+    v2tKeyboard(on: field, in: app)
+    sleep(2)  // as long as the keyboard took to ready its own recorder before #280
+    app.descendants(matching: .any)["key.mic"].tap()
+    let stay = app.buttons["Stop and stay here"]
+    XCTAssertTrue(stay.waitForExistence(timeout: 10), "the mic key did not open v2t to record: \(app.debugDescription)")
+    XCTAssertTrue(app.staticTexts["Listening"].exists)
+    shot("40-no-session-mic-opens-v2t")
+    stay.tap()  // the dictation is v2t's: Stop keeps it in History
+  }
+
+  /// A dictation in v2t's session carries on through a lock, Notification Centre, Control Centre and leaving the app,
+  /// until Done (#280). The keyboard closes and reopens around each; the recording is the app's and never stops.
+  /// In the Simulator the clip stands in for the microphone, so this proves v2t's own code keeps the dictation; that
+  /// iOS keeps the app's audio session recording while locked is for a phone to show.
+  func testSessionDictationCarriesOnThroughLockAndLeaving() throws {
+    continueAfterFailure = false
+    XCTAssertTrue(FileManager.default.fileExists(atPath: Self.fixture), "run ios/setup.sh to make \(Self.fixture)")
+    allowFullAccess()
+    let app = XCUIApplication.v2t()
+    app.launchEnvironment["V2T_LAYOUT"] = "en"
+    app.launchEnvironment["V2T_FIXTURE_AUDIO"] = Self.fixture
+    app.launch()
+    downloadModelIfNeeded(app)
+    XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
+    let warm = app.switches["v2t.warm"].firstMatch
+    reveal(warm, in: app)
+    func isOn() -> Bool { "\(warm.value ?? "")" == "1" }
+    for _ in 0..<3 where !isOn() {
+      warm.switches.firstMatch.exists ? warm.switches.firstMatch.tap() : warm.tap()
+      let until = Date().addingTimeInterval(3)
+      while !isOn(), Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+    }
+    XCTAssertTrue(isOn(), "mic-ready switch never turned on")
+    sleep(1)
+    let field = app.textFields["v2t.try"]
+    revealAbove(field, in: app)
+    sleep(1)
+    v2tKeyboard(on: field, in: app)
+    app.descendants(matching: .any)["key.mic"].tap()
+    let done = app.buttons["v2t.recording.done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 10), app.debugDescription)
+    sleep(2)
+    shot("41-session-listening")
+
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    /// Back in v2t with its keyboard up: the strip is still there, so the dictation is still being recorded.
+    func stillListening(after what: String) {
+      app.activate()
+      if !done.waitForExistence(timeout: 3) {
+        revealAbove(field, in: app)
+        field.tap()
+      }
+      XCTAssertTrue(done.waitForExistence(timeout: 10), "the dictation stopped after \(what): \(app.debugDescription)")
+    }
+    // the screen locks, then is woken and unlocked
+    XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+    sleep(4)
+    XCUIDevice.shared.press(.home)
+    sleep(1)
+    XCUIDevice.shared.press(.home)
+    stillListening(after: "the lock")
+    // Notification Centre, pulled down from the top left, then pushed back up
+    let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.001))
+    top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.7)))
+    sleep(2)
+    shot("42-notification-centre")
+    springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
+      .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+    sleep(1)
+    stillListening(after: "Notification Centre")
+    // Control Centre, from the top right (where the Simulator has one)
+    springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.001))
+      .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.6)))
+    sleep(2)
+    shot("43-control-centre")
+    XCUIDevice.shared.press(.home)
+    sleep(1)
+    stillListening(after: "Control Centre")
+    // leaving for the home screen and coming back
+    XCUIDevice.shared.press(.home)
+    sleep(3)
+    stillListening(after: "leaving the app")
+    shot("44-still-listening-after-all")
+    // the strip times the whole recording, not the time since the keyboard last reopened
+    let status = app.staticTexts["v2t.recording.status"]
+    let parts = status.label.split(separator: ":").compactMap { Int($0) }
+    let seconds = parts.count == 2 ? parts[0] * 60 + parts[1] : -1
+    XCTAssertGreaterThanOrEqual(seconds, 15, "the timer restarted when the keyboard reopened: \(status.label)")
+    done.tap()
+    let deadline = Date().addingTimeInterval(120)
+    while !((field.value as? String) ?? "").lowercased().contains("keyboard"), Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    }
+    shot("45-text-after-done")
+    XCTAssertTrue(((field.value as? String) ?? "").lowercased().contains("keyboard"), "field: \(field.value ?? "nil")")
   }
 }

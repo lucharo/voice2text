@@ -99,6 +99,15 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "keyboardFixtureAudio") }
   }
 
+  /// The keyboard records and transcribes by itself when v2t's mic session is off (#243), instead of opening v2t to
+  /// start the session. Off: iOS suspends a keyboard when the screen locks or its app goes to the background, and a
+  /// keyboard cannot have background audio, so only the app's session keeps a dictation recording through a lock,
+  /// Control Centre and app switches (#280). The app sets it at every launch, on only for the UI tests that ask.
+  var keyboardRecordsItself: Bool {
+    get { defaults.bool(forKey: "keyboardRecordsItself") }
+    set { defaults.set(newValue, forKey: "keyboardRecordsItself") }
+  }
+
   var previewRecording: String? {
     get { defaults.string(forKey: "previewRecording") }
     set { defaults.set(newValue, forKey: "previewRecording") }

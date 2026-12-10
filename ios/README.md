@@ -63,7 +63,11 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 
 ### Dictation from the keyboard
 
-With no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
+Off by default since #280 (`Settings.keyboardRecordsItself`, set only by UI tests and the phone dictation run): iOS
+suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
+audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
+and app switches. With no session the mic key opens the app, as below, the way Wispr Flow's keyboard opens Flow.
+Turned on, and with no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
 recording strip, Done types the text in place, and the dictation joins History when v2t next opens. iOS refuses a
 keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
 it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
@@ -75,9 +79,9 @@ over), the app records:
 
 1. The keyboard's mic opens v2t once. v2t starts recording at once and asks you
    to swipe back to the app you were typing in (iOS offers no way to send you back automatically).
-2. The session then stays on for 15 minutes after your last dictation (Keep the mic ready for, under the switch:
+2. The session then stays on for 15 minutes after your last dictation (Keep the mic ready for, under Settings › Advanced:
    5 min, 15 min, 1 hour or until turned off). During that time the mic records from the keyboard without leaving your app. The orange
-   microphone dot shows while the session is on, and the app has a Stop microphone session button.
+   microphone dot shows while the session is on, and Settings has the Keep the mic ready switch to end it.
 3. Only what you say between tapping the mic and tapping it again is kept; nothing else is buffered or saved.
 4. The app and the iPad keyboard's recording view name the microphone in use ("iPhone Microphone", a wired headset).
    By default the session records from the iPhone's own microphone even with AirPods connected, so Bluetooth
@@ -89,7 +93,7 @@ over), the app records:
    dictation under 14.9 s is transcribed whole, as before (#112). Each dictation logs its timing under category
    `dictation`: how long speech took after Stop, and how many pieces were transcribed while you talked.
 6. A dictation can always be ended. The recording view keeps Cancel while the app transcribes or cleans up; Cancel
-   then, Stop microphone session, or the session's own expiry (counted from Done) stops the work after the piece
+   then, turning Keep the mic ready off, or the session's own expiry (counted from Done) stops the work after the piece
    already in the model, and nothing of that dictation is typed or kept in History.
 7. The speech model's first load after its download compiles it for the device, and nobody has timed that on an
    older chip. Until it has loaded once, the keyboard's mic opens v2t on "Preparing the speech model" instead of

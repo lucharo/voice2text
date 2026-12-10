@@ -79,34 +79,35 @@ dictate.
 
 Tap the red v2t mic key (on the iPhone, to the left of return).
 
-From the 2 December 2026 builds (TestFlight first), on an iPhone or iPad that can run Apple
-Intelligence, the keyboard records and transcribes by itself: you stay in your app, and nothing
-leaves the device. The keyboard needs Full Access for this. It uses its own copy of the speech model, which it loads when it appears. After iOS has
-closed the keyboard for a while, that load takes about 20 to 30 seconds (on an iPhone 16 Pro). The
-mic key records at once meanwhile, and the text comes once the model is ready.
+With the [microphone session](#the-microphone-session) off, the mic key opens the v2t app, which is
+already listening: go back to your app (tap ◀ at the top left, or swipe right along the bottom
+edge) and keep talking. iOS gives v2t no way to send you back. From then on the session stays on,
+and the mic key records without leaving your app. The keyboard needs Full Access for this.
 
-On other devices, or when the keyboard can't record (Lockdown Mode, or the microphone refused), the
-v2t app opens instead. It is already listening: go back to your app (tap ◀ at
-the top left, or swipe right along the bottom edge) and keep talking. iOS gives v2t no way to send
-you back. From then on the [microphone session](#the-microphone-session) stays on, and the mic key
-records without leaving your app.
+A dictation carries on when the screen locks, when you pull down Control Centre or Notification
+Centre, and when you switch apps, until you tap **Done** or **Cancel** on the v2t keyboard. v2t
+records it, not the keyboard: iOS stops a keyboard's own recording when the screen locks or you
+leave its app. (Builds from 2 to 9 December 2026 recorded in the keyboard when the session was off,
+and a lock ended the dictation.)
 
 <figure markdown>
   ![The v2t app's Listening screen: the microphone in use, then go back to your app and keep talking, how to go back, and tap Done on the v2t keyboard; a Stop and stay here button at the bottom](images/iphone/handoff.png){ width="300" }
-  <figcaption>What the mic key opens when the keyboard can't record by itself. On a phone it names the real microphone.</figcaption>
+  <figcaption>What the mic key opens when the microphone session is off. On a phone it names the real microphone.</figcaption>
 </figure>
 
 ```mermaid
 sequenceDiagram
     participant K as v2t keyboard, in your app
     participant A as v2t app
-    alt the keyboard can record
-        K->>K: records and transcribes with its own copy of the model
-    else it can't
+    alt the microphone session is off
         K->>A: the mic tap opens v2t, which records
         Note over K,A: you go back to your app and keep talking
+    else it is on
+        K->>A: the mic tap records in v2t, without leaving your app
     end
-    K->>K: Done: the text is typed where you were
+    Note over A: recording carries on through a lock, Control Centre and app switches
+    K->>A: Done: v2t transcribes
+    A->>K: the text is typed where you were
 ```
 
 While you talk on iPhone, the keyboard shrinks to a strip with a timer, waveform, **Cancel** and
@@ -114,8 +115,7 @@ While you talk on iPhone, the keyboard shrinks to a strip with a timer, waveform
 "Transcribing…", then "Cleaning up…" if cleanup is on, then
 types the text and brings the keys back. A dictation over about
 15 seconds is transcribed in pieces while you talk, so only the last piece is left after Done.
-**Cancel** stops without typing anything. When the keyboard records by itself, v2t keeps nothing of
-it; when the app records, v2t still saves the dictation in History. Cancel stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
+**Cancel** stops without typing anything; v2t still saves the dictation in History. Cancel stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
 nothing of the dictation.
 
 <figure markdown>
@@ -125,9 +125,8 @@ nothing of the dictation.
 
 ### The microphone session
 
-The keyboard dictates without it on most devices, so it is optional there. Turn it on with **Keep
-the mic ready**, in **Settings**, when you want dictation to start without the model's load after iOS has
-closed the keyboard.
+The keyboard dictates through it. The mic key turns it on when it is off (it opens v2t once), or
+turn it on yourself with **Keep the mic ready**, in v2t's **Settings**.
 
 - iOS shows the orange microphone dot while the session is on. v2t keeps only what you say between
   tapping the mic and tapping Done or Cancel; it records and saves nothing else.
@@ -139,8 +138,8 @@ closed the keyboard.
 - The session turns off 15 minutes after your last dictation. Change that with **Keep the mic
   ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
   yourself, as below. A dictation still being transcribed by then is stopped with it.
-- To turn it off now, open v2t's **Settings** and turn off **Keep the mic ready**. This also stops a dictation still being transcribed, which is then lost. After that,
-  the keyboard records by itself again, or opens v2t where it can't.
+- To turn it off now, open v2t's **Settings** and turn off **Keep the mic ready**. This also stops a dictation
+  still being transcribed, which is then lost. After that, the mic key opens v2t again.
 
 ### What happens to your words
 
@@ -225,10 +224,9 @@ iOS limits every third-party keyboard, v2t's included:
 - Apple's keyboard takes over in password and phone-number fields, and in apps that refuse other
   keyboards.
 - Key previews on the top row draw over the suggestion bar, not above the keyboard.
-- iOS gives a keyboard no microphone of its own and no way to open its app. v2t's keyboard records
-  through a hidden web page instead, on devices that can run Apple Intelligence; elsewhere the
-  first dictation of a session goes through the v2t app. This rests on WebKit behaviour Apple does
-  not promise, and a later iOS may change it.
+- iOS gives a keyboard no microphone of its own that keeps recording once the screen locks or you
+  leave its app, and no public way to open its app. So v2t records, and the first dictation of a
+  session opens the v2t app once.
 - A keyboard never sees taps outside itself, so it cannot hide when you tap away; the app you type
   in decides that. Use the chevron.
 - The globe and microphone below the keys on Face ID iPhones belong to iOS. v2t asks iOS to
@@ -241,21 +239,13 @@ iOS limits every third-party keyboard, v2t's included:
 **The mic key does nothing.** Full Access is off. Turn it on in Settings › v2t › Keyboards › Allow
 Full Access.
 
-**Tapping the mic opens the v2t app.** The keyboard couldn't record by itself, and no microphone
-session is on: the device can't run Apple Intelligence, Lockdown Mode is on, or the microphone
-didn't start. v2t is already listening; go back to your app and keep talking.
-
-**The text takes about 20 to 30 seconds after Done.** iOS had closed the keyboard, so its copy of
-the speech model was loading. Later dictations are quick while the keyboard stays open in iOS. To
-avoid the wait, turn on **Keep the mic ready** in v2t.
-
-**"The microphone didn't start in time, so nothing was recorded."** The keyboard's microphone took
-longer than usual to start, and nothing you said was recorded. Tap the mic again.
+**Tapping the mic opens the v2t app.** The microphone session is off: it turns off 15 minutes after
+your last dictation unless **Keep the mic ready for** says otherwise. v2t is already listening; go
+back to your app and keep talking.
 
 **The text never appeared.** v2t types the text once, into the field where you tapped Done. You can
 go to the v2t app and back before then. If you left the field before the text arrived, or tapped
-Cancel while the app was recording, find the text in the app's **History**. Cancel after Done, or
-while the keyboard recorded by itself, keeps nothing.
+Cancel while the app was recording, find the text in the app's **History**. Cancel after Done keeps nothing.
 
 **The orange dot stays on.** The microphone session is waiting for your next dictation. Open v2t and
 turn off **Keep the mic ready**.

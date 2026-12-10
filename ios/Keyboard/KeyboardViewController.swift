@@ -140,6 +140,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // the app may end without another notification (quit or crashed): the panel checks the heartbeat itself
     panel.liveState = { [weak self] in self?.dictation.state }
     panel.levelsSource = { [weak self] in self?.dictation.levels() }
+    panel.listeningSinceSource = { [weak self] in self?.dictation.listeningSince() }
     panel.microphoneSource = { [weak self] in self?.dictation.microphone() }
     dictation.onNotice = { [weak self] in self?.bar.showNotice($0) }
     panel.onStateChange = { [weak self] state in self?.showDictation(state) }
@@ -794,6 +795,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       FixtureAudio(path: path) ?? { preconditionFailure("V2T_KEYBOARD_FIXTURE_AUDIO is set but unreadable: \(path)") }()
     }
     guard hasFullAccess else { return off("no full access") }
+    // the app's session records through a lock and app switches; the keyboard cannot (#280)
+    guard Settings.shared.keyboardRecordsItself else { return off("records through v2t") }
     guard !Settings.shared.defaults.bool(forKey: DictationChannel.modelMissingKey) else { return off("no model") }
     if Self.speech == nil {
       guard SpeechLoader.hasRoom else { return off("memory") }
