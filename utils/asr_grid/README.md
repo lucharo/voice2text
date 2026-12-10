@@ -79,9 +79,16 @@ the level changes from set to set: `transit-clean` (the speech alone, the same c
 how much louder the speech is than the noise over the whole clip. Each clip keeps its stretch of
 noise at every level, and its manifest row names it (`noise`). `denoise_transit.py` writes a copy
 of every set through DeepFilterNet 3 (`<set>-dfn`), to see whether cleaning the audio before the
-model helps; `plot_transit.py` draws WER against SNR and prints the table below.
+model helps; `plot_transit.py` draws WER against SNR and prints the tables below.
 
-On Max (9 Dec 2026), all three models barely notice noise down to 0 dB, then break: at −10 dB
+DEMAND's metro is not the Tube, and no open dataset has speech transcribed on the Underground
+(CHiME-4's real bus and street recordings come closest, under a paid LDC licence). So the
+`tube-<snr>` sets mix the same clips, at the same levels, with twelve real London Underground
+recordings from Freesound: eight on board (Victoria, Jubilee, Bakerloo and District lines among
+them) and four on platforms, half the clips each, every recording listed with its author and
+licence (CC0 or CC BY) in `fetch_transit.py`. `transit-clean` is their clean point.
+
+On Max (9 and 10 Dec 2026), all three local models barely notice noise down to 0 dB, then break: at −10 dB
 v2t's default makes 23.5% errors. Noise from a busy metro station or inside a metro train costs
 by far the most (Parakeet v3 at −10 dB: 43.8% and 29.4%, street traffic 13.6%, inside a bus
 3.9%). DeepFilterNet 3 before the model never helps: it is within 0.6 points down to 5 dB and
@@ -91,6 +98,19 @@ noise than with the denoiser's artefacts. Paired on the same clips, that cost is
 Nano is lowest from 0 dB down; paired against the default it makes 2.2 points fewer errors at −5
 dB (0.8 to 3.7) and 4.4 fewer at −10 dB (1.7 to 7.0), and ties at 0 dB.
 
+Real Tube noise is far harder than DEMAND's at the same level. The default makes 43.6% errors
+at −10 dB on the Tube sets against 23.5% (paired, 12.7 to 27.8 points more) and 18.8% against
+8.1% at −5 dB; platforms (46.8%) are worse than on board (40.8%). Cohere Transcribe 2 Nano
+holds up best there too: 8.9 points under the default at −10 dB (5.7 to 12.3) and 6.5 at −5 dB
+(4.1 to 9.2).
+
+Wispr Flow (its cloud service, called clip by clip from a local script as in the `wispr` set,
+formatting off; it answered with its `canto_2.0` model) has the lowest WER down to −5 dB on
+DEMAND noise (1.3% clean, 4.8% at −5 dB) and level with Cohere Transcribe 2 Nano below that:
+paired, Wispr minus Cohere is −1.1 points at −5 dB (−2.2 to −0.1) on DEMAND, and a tie at
+every Tube level (−10 dB: +1.8, −0.8 to +4.5). On the device, Cohere Nano matches the cloud
+service in loud transit noise; the default trails both by 2 to 9 points from −5 dB down.
+
 | WER, 150 clips | clean | 20 dB | 10 dB | 5 dB | 0 dB | −5 dB | −10 dB |
 |---|--:|--:|--:|--:|--:|--:|--:|
 | Cohere Transcribe 2 Nano | 1.4% | 1.5% | 1.6% | 1.8% | 2.3% | 5.9% | 19.1% |
@@ -99,9 +119,18 @@ dB (0.8 to 3.7) and 4.4 fewer at −10 dB (1.7 to 7.0), and ties at 0 dB.
 | Parakeet v3, Core ML + DeepFilterNet 3 | 1.8% | 2.1% | 2.3% | 2.4% | 4.9% | 11.8% | 34.1% |
 | Bark 3.0 Pro (MLX, bf16) | 1.8% | 1.6% | 1.8% | 1.7% | 2.5% | 9.4% | 22.2% |
 | Bark 3.0 Pro + DeepFilterNet 3 | 1.8% | 1.9% | 2.0% | 2.3% | 3.8% | 10.7% | 31.1% |
+| Wispr Flow (cloud) | 1.3% | 1.3% | 1.4% | 1.5% | 1.9% | 4.8% | 20.3% |
+
+| WER, 150 clips, London Underground | clean | 20 dB | 10 dB | 5 dB | 0 dB | −5 dB | −10 dB |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Cohere Transcribe 2 Nano | 1.4% | 1.5% | 1.6% | 2.0% | 3.3% | 12.2% | 34.7% |
+| Parakeet v3, Core ML (v2t's default) | 1.7% | 1.7% | 2.0% | 2.5% | 5.0% | 18.8% | 43.6% |
+| Bark 3.0 Pro (MLX, bf16) | 1.8% | 1.6% | 1.7% | 2.2% | 3.9% | 16.3% | 42.1% |
+| Wispr Flow (cloud) | 1.3% | 1.3% | 1.4% | 1.8% | 2.8% | 13.4% | 36.5% |
 
 The SNR here is over the whole clip, and LibriSpeech is clean read speech close to the
-microphone, so these levels do not map one to one onto a phone held on a train; recordings made
+microphone, and the noise is added rather than spoken over (no one raises their voice, no phone
+microphone), so these levels do not map one to one onto a phone held on a train; recordings made
 there (#279's second part) are what places a real dictation on this curve.
 
 `<set>-full` (`ls-clean-full`, `ls-other-full`, `fleurs-es-full`, and `ami-ihm-full` after
@@ -151,7 +180,7 @@ hf download CohereLabs/cohere-transcribe-2.0-nano
 # parakeet-v3-coreml reads v2t's own copy of the Core ML files; the grid loads offline, so fetch them once
 HF_HUB_OFFLINE=0 .venv/bin/python -c 'from v2t.coreml import model_folder; print(model_folder())'
 
-uv run --script utils/asr_grid/fetch_transit.py     # transit-noise sets (downloads LibriSpeech test-clean, DEMAND)
+uv run --script utils/asr_grid/fetch_transit.py     # transit-* and tube-* sets (downloads LibriSpeech test-clean, DEMAND, Freesound)
 uv run --script utils/asr_grid/denoise_transit.py   # their DeepFilterNet 3 copies
 ~/.v2t/eval/grid-envs/mlxaudio/bin/python utils/asr_grid/grid.py prepare
 .venv/bin/python utils/asr_grid/grid.py run --system parakeet-v3 --set ls-clean
@@ -164,7 +193,8 @@ uv run --script utils/asr_grid/denoise_transit.py   # their DeepFilterNet 3 copi
 .venv/bin/python utils/asr_grid/plot_wait.py               # the README's wait-vs-length chart
 uv run --script utils/asr_grid/plot_pareto.py              # WER vs size and vs wait, short sets
 ~/.v2t/eval/grid-envs/transformers/bin/python utils/asr_grid/grid.py run --system cohere-transcribe-2-nano --set transit-0db
-uv run --script utils/asr_grid/plot_transit.py             # WER vs SNR on the transit sets
+bash utils/asr_grid/run_transit.sh                         # every transit and Tube cell, one at a time
+uv run --script utils/asr_grid/plot_transit.py             # WER vs SNR on the transit and Tube sets
 ```
 
 When disk is tight, sweep models one at a time: download one, run every set, delete it with
