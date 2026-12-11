@@ -885,9 +885,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       FixtureAudio(path: path) ?? { preconditionFailure("V2T_KEYBOARD_FIXTURE_AUDIO is set but unreadable: \(path)") }()
     }
     guard hasFullAccess else { return off("no full access") }
-    // the app's session records through a lock and app switches; the keyboard cannot (#280)
+    // The app's session is the default: it records through a lock and app switches (#280).
     guard Settings.shared.keyboardRecordsItself else { return off("records through v2t") }
-    guard !Settings.shared.defaults.bool(forKey: DictationChannel.modelMissingKey) else { return off("no model") }
+    let defaults = Settings.shared.defaults
+    guard !defaults.bool(forKey: DictationChannel.modelMissingKey) else { return off("no model") }
+    // The selected model can change while this keyboard process still holds a loaded Nemotron.
+    guard defaults.string(forKey: DictationChannel.speechModelKey) == SpeechEngine.Model.nemotron.rawValue else {
+      return off("model not usable here")
+    }
     if Self.speech == nil {
       guard SpeechLoader.hasRoom else { return off("memory") }
       Self.speech = SpeechLoader.forThisDevice()

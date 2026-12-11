@@ -63,7 +63,7 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 
 ### Dictation from the keyboard
 
-Off by default since #280 (`Settings.keyboardRecordsItself`, set only by UI tests and the phone dictation run): iOS
+**Settings › Advanced › Dictate in the keyboard** is off by default: iOS
 suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
 audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
 and app switches. With no session the mic key opens the app, as below, the way Wispr Flow's keyboard opens Flow.

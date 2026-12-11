@@ -255,6 +255,7 @@ struct TryField: View {
 struct MicReadyToggle: View {
   @EnvironmentObject var dictation: DictationService
   @AppStorage("warmMinutes", store: Settings.shared.defaults) private var warmMinutes = Settings.defaultWarmMinutes
+  @AppStorage(Settings.keyboardRecordsItselfKey, store: Settings.shared.defaults) private var keyboardRecordsItself = false
   var body: some View {
     Toggle(isOn: Binding(get: { dictation.state != .needsApp }, set: { $0 ? dictation.warmUp() : dictation.coolDown() })) {
       Text("Keep the mic ready")
@@ -265,10 +266,9 @@ struct MicReadyToggle: View {
   }
 
   var subtitle: String {
-    // the keyboard records by itself only where a UI test turned it on (#243, #280)
     guard dictation.state != .needsApp else {
-      return dictation.speech == .nemotron && Settings.shared.keyboardRecordsItself
-        ? "Off: the keyboard dictates by itself." : "Off: the keyboard's mic opens v2t once to turn it on."
+      return dictation.speech == .nemotron && keyboardRecordsItself
+        ? "Off: the keyboard tries to dictate in place." : "Off: the keyboard's mic opens v2t once to turn it on."
     }
     if warmMinutes < 0 { return "On: turns off after each recording." }
     if let until = dictation.warmUntil { return "On until \(until.formatted(date: .omitted, time: .shortened)). The orange dot shows while it's on." }
@@ -370,12 +370,20 @@ struct PermissionRow: View {
 /// Everything most people never change, on one page.
 struct AdvancedPage: View {
   @EnvironmentObject var dictation: DictationService
+  @AppStorage(Settings.keyboardRecordsItselfKey, store: Settings.shared.defaults) private var keyboardRecordsItself = false
   let build: DebuggingVisibility.Build
   var body: some View {
     List {
       Section("Microphone") {
         WarmLengthRow()
         MicrophoneRow()
+        if dictation.speech == .nemotron {
+          Toggle(isOn: $keyboardRecordsItself) {
+            Text("Dictate in the keyboard")
+            Text("When Keep the mic ready is off, try to record without opening v2t. Locking the screen or leaving the app ends the recording.")
+          }
+          .accessibilityIdentifier("v2t.keyboardRecordsItself")
+        }
       }
       SkinToneSection()
       Section("Speech model") { ModelCard() }

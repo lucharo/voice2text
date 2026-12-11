@@ -84,11 +84,14 @@ already listening: go back to your app (tap ◀ at the top left, or swipe right 
 edge) and keep talking. iOS gives v2t no way to send you back. From then on the session stays on,
 and the mic key records without leaving your app. The keyboard needs Full Access for this.
 
-A dictation carries on when the screen locks, when you pull down Control Centre or Notification
+If you use the Nemotron speech model, **Settings › Advanced › Dictate in the keyboard** lets you
+start and finish a dictation in the same field with **Keep the mic ready** off. If the keyboard
+can't use the microphone, it opens v2t as above. If you lock the screen or leave the app during
+an in-keyboard recording, the recording stops and is kept in History.
+
+A dictation recorded by v2t carries on when the screen locks, when you pull down Control Centre or Notification
 Centre, and when you switch apps, until you tap **Done** or **Cancel** on the v2t keyboard. v2t
-records it, not the keyboard: iOS stops a keyboard's own recording when the screen locks or you
-leave its app. (Builds from 2 to 9 December 2026 recorded in the keyboard when the session was off,
-and a lock ended the dictation.)
+uses its own microphone session for this.
 
 <figure markdown>
   ![The v2t app's Listening screen: the microphone in use, then go back to your app and keep talking, how to go back, and tap Done on the v2t keyboard; a Stop and stay here button at the bottom](images/iphone/handoff.png){ width="300" }
