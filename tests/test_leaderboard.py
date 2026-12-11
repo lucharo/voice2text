@@ -1,0 +1,73 @@
+"""The dictation leaderboard (utils/asr_grid/leaderboard.py): which setups it scores, under which
+kind, and its Pareto front, on a fake Voice Arena folder."""
+
+import csv
+import shutil
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "utils/asr_grid"))
+import leaderboard as lb
+import voicearena as va
+
+FIELDS = ["id", "domain", "spoken_text", "intended_text", "v2t_raw", "v2t_clean", "stt_s", "cleanup_s"]
+
+
+def write(path: Path, rows: list[dict]) -> None:
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+
+
+def row(i: int, raw: str, clean: str, stt: float = 0.2, cleanup: float = 0.1) -> dict:
+    return {"id": f"c{i}", "domain": "d", "spoken_text": "so um we ship it", "intended_text": "So we ship it.",
+            "v2t_raw": raw, "v2t_clean": clean, "stt_s": stt, "cleanup_s": cleanup}
+
+
+class Board(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        patch = unittest.mock.patch.object(va, "ROOT", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_cleanup_run_gives_the_raw_arm_and_a_hybrid_arm(self):
+        write(self.root / "data-asr-parakeet-v3-coreml+casual@0.8b.csv",
+              [row(1, "so we shipped it", "So we ship it."), row(2, "so we ship it", "So we ship it.")])
+        arms = lb.arms(proxy=True)
+        self.assertEqual([(a["run"], a["kind"]) for a in arms], [(None, "asr"), ("casual@0.8b", "hybrid")])
+        raw, hybrid = arms
+        self.assertEqual((raw["ZER"], hybrid["ZER"]), (0.5, 1.0))
+        self.assertAlmostEqual(hybrid["wait"], 0.3)
+        self.assertAlmostEqual(hybrid["gb"], 0.633 + 0.625)
+        self.assertEqual(hybrid["base"], raw["label"])
+
+    def test_a_clean_mode_model_alone_is_its_own_kind_and_with_cleanup_is_hybrid(self):
+        write(self.root / "data-asr-cohere-transcribe-2-nano-clean+casual@0.8b.csv", [row(1, "So we ship it.", "So we ship it.")])
+        self.assertEqual([a["kind"] for a in lb.arms(proxy=True)], ["clean", "hybrid"])
+
+    def test_a_system_with_no_cleanup_run_yet_still_shows_alone_in_the_stand_in(self):
+        write(self.root / "data-asr-whisper-turbo.csv", [row(1, "So we ship it.", "So we ship it.")])
+        self.assertEqual([(a["system"], a["run"]) for a in lb.arms(proxy=True)], [("whisper-turbo", None)])
+
+    def test_judged_arms_need_the_judges_scores(self):
+        write(self.root / "data-asr-parakeet-v3-coreml+casual@0.8b.csv", [row(1, "a", "b")])
+        self.assertEqual(lb.arms(proxy=False), [])
+
+    def test_the_front_keeps_only_setups_no_other_beats_on_both_axes(self):
+        pts = [{"wait": 0.1, "ZER": 0.4}, {"wait": 0.2, "ZER": 0.5}, {"wait": 0.3, "ZER": 0.45},
+               {"wait": 0.4, "ZER": 0.6}]
+        self.assertEqual([p["ZER"] for p in lb.front(pts, "wait")], [0.4, 0.5, 0.6])
+
+    def test_the_stand_in_counts_a_normalised_match_as_needing_no_edit(self):
+        s = lb.proxy_summary([row(1, "so we ship it", "So we ship it."), row(2, "so we shipped it", "So, we shipped it")])
+        self.assertEqual((s["v2t_raw"]["ZER"], s["v2t_clean"]["ZER"]), (0.5, 0.5))
+
+
+if __name__ == "__main__":
+    unittest.main()
