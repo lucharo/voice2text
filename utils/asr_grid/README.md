@@ -232,7 +232,7 @@ model facts from [`models.toml`](../model_intake/models.toml), where a new model
 public Dictation Bench clips with their AMEND judge (#220): the share of drafts that need no edit
 (ZER) and the character edit rate (AMEND), raw and cleaned, with bootstrap intervals. The clips are
 CC BY-NC and stay under `~/.v2t/eval/voicearena`. The judge is Claude Opus 5.5 at max effort, on
-Vertex AI by default (`--provider openrouter` for AMEND's own route); calls are cached by prompt,
+Vertex AI by default (`--provider openrouter` for the same model through OpenRouter); calls are cached by prompt,
 so a rerun after a cleanup change pays only for the drafts that changed (about $9 for a full run,
 2 Dec 2026). The steps are in the script's docstring.
 

@@ -33,6 +33,7 @@ class FakeClient:
 
     def stream(self, **kwargs):
         self.calls += 1
+        self.models = getattr(self, "models", []) + [kwargs["model"]]
         text = self.texts.pop(0)
         return FakeStream(SimpleNamespace(
             content=[SimpleNamespace(type="text", text=text)],
@@ -65,6 +66,20 @@ class VertexJudgeCache(unittest.TestCase):
         client = FakeClient([json.dumps({"fixed": "b"})])
         self.assertEqual(self.judge(client).fix("p"), "b")
         self.assertEqual(client.calls, 1)
+
+
+    def test_another_route_sends_its_own_model_name_and_shares_the_cache(self):
+        client = FakeClient([json.dumps({"fixed": "a"})])
+        va.VertexJudge("claude-opus-5-5", "max", 100, 2, client=client, cache_path=self.cache,
+                       wire_model="anthropic/claude-opus-5.5").fix("p")
+        self.assertEqual(client.models, ["anthropic/claude-opus-5.5"])
+        again = FakeClient([])
+        self.assertEqual(va.VertexJudge("claude-opus-5-5", "max", 100, 2, client=again, cache_path=self.cache).fix("p"), "a")
+        self.assertEqual(again.calls, 0)
+
+    def test_openrouter_names_anthropic_models_with_a_dot(self):
+        self.assertEqual(va.openrouter_model("claude-opus-5-5"), "anthropic/claude-opus-5.5")
+        self.assertEqual(va.openrouter_model("claude-sonnet-5"), "anthropic/claude-sonnet-5")
 
 
 class Summarise(unittest.TestCase):

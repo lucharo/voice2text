@@ -30,12 +30,13 @@ they live under ~/.v2t/eval/voicearena, never in this repo.
 text for each clip, so one pass gives both columns. Give that home a config.toml with
 `save_history = true` (and no dictionary, unless you mean to score yours).
 
-The judge is AMEND's own prompt and metric (amend-va). AMEND sends it to OpenRouter; with
-`--provider vertex` the same model (Claude Opus 5.5, adaptive thinking at max effort, the
-same JSON schema) is called on Vertex AI instead, through the Anthropic SDK, reading
-ANTHROPIC_VERTEX_PROJECT_ID and CLOUD_ML_REGION. Every call is cached by prompt in
-judge_cache.jsonl with its token usage, so a rerun pays only for new prompts and the
-cost comes from the provider's own counts.
+The judge is AMEND's own prompt and metric (amend-va): Claude Opus 5.5, adaptive thinking at
+max effort, AMEND's JSON schema. `--provider vertex` (the default) calls it on Vertex AI through
+the Anthropic SDK, reading ANTHROPIC_VERTEX_PROJECT_ID and CLOUD_ML_REGION; `--provider
+openrouter` calls the same model through OpenRouter's Anthropic-compatible endpoint, reading
+OPENROUTER_API_KEY, at the same list price. Every call is cached by prompt in judge_cache.jsonl
+with its token usage, keyed on the model's own name whichever route answered, so a rerun pays only
+for new prompts and the cost comes from the provider's own counts.
 """
 
 from __future__ import annotations
@@ -131,7 +132,7 @@ class VertexJudge:
     """AMEND's judge interface (`fix_many`) on Claude via Vertex AI, cached by prompt."""
 
     def __init__(self, model: str, effort: str, max_tokens: int, workers: int,
-                 client=None, cache_path: Path | None = None):
+                 client=None, cache_path: Path | None = None, wire_model: str | None = None):
         if client is None:
             from anthropic import AnthropicVertex
 
@@ -140,6 +141,7 @@ class VertexJudge:
                 project_id=os.environ["ANTHROPIC_VERTEX_PROJECT_ID"],
             )
         self.client = client
+        self.wire_model = wire_model or model  # the route's name for the model; the cache keys on `model`
         self.model, self.effort, self.max_tokens, self.workers = (
             model,
             effort,
@@ -171,7 +173,7 @@ class VertexJudge:
             try:
                 # streamed: the SDK refuses a plain call with AMEND's 64k output limit
                 with self.client.messages.stream(
-                    model=self.model,
+                    model=self.wire_model,
                     max_tokens=self.max_tokens,
                     thinking={"type": "adaptive"},
                     extra_body={
@@ -224,6 +226,20 @@ class VertexJudge:
         return [lookup[p] for p in prompts]
 
 
+def openrouter_model(model: str) -> str:
+    """OpenRouter's name for an Anthropic model: claude-opus-5-5 -> anthropic/claude-opus-5.5."""
+    family, _, version = model.rpartition("-")
+    head, _, major = family.rpartition("-")
+    return f"anthropic/{head}-{major}.{version}" if major.isdigit() and version.isdigit() else f"anthropic/{model}"
+
+
+def openrouter_client():
+    from anthropic import Anthropic
+
+    return Anthropic(base_url="https://openrouter.ai/api", api_key=None,
+                     auth_token=os.environ["OPENROUTER_API_KEY"])
+
+
 def cost(calls) -> float:
     return sum(
         c["input_tokens"] * PRICE["input"] + c["output_tokens"] * PRICE["output"] for c in calls
@@ -242,9 +258,11 @@ def cmd_judge(a) -> None:
         df = df.head(a.limit)
     if a.provider == "vertex":
         judge = VertexJudge(a.model, a.effort, a.max_tokens, a.workers)
-    else:  # AMEND's own route: OpenRouter, needs OPENROUTER_API_KEY
-        judge = Judge(model=f"anthropic/{a.model.replace('-5-5', '-5.5')}", effort=a.effort,
-                      max_tokens=a.max_tokens, workers=a.workers, verbose=True)
+    elif a.provider == "openrouter":
+        judge = VertexJudge(a.model, a.effort, a.max_tokens, a.workers, client=openrouter_client(),
+                            wire_model=openrouter_model(a.model))
+    else:  # AMEND's own judge, uncached: the Anthropic API (ANTHROPIC_API_KEY)
+        judge = Judge(model=a.model, effort=a.effort, max_tokens=a.max_tokens, workers=a.workers, verbose=True)
     out = score_dataframe(df, list(COLS), judge=judge, retries=a.retries)
     # data.csv scores as scored.csv; another cleanup's data-<run>.csv (cleanup_hillclimb.py) as scored-<run>.csv
     stem = Path(a.data).stem.removeprefix("data")
@@ -364,7 +382,7 @@ def main() -> None:
     sub.add_parser("fetch").set_defaults(fn=cmd_fetch)
     sub.add_parser("csv").set_defaults(fn=cmd_csv)
     j = sub.add_parser("judge")
-    j.add_argument("--provider", choices=["vertex", "openrouter"], default="vertex")
+    j.add_argument("--provider", choices=["vertex", "openrouter", "anthropic"], default="vertex")
     j.add_argument("--model", default=MODEL)
     j.add_argument("--effort", default="max")
     j.add_argument("--max-tokens", type=int, default=64000)
