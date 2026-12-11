@@ -133,9 +133,16 @@ import XCTest
     let app = XCUIApplication.v2t()
     app.launchEnvironment["V2T_LAYOUT"] = "en"
     app.launchEnvironment["V2T_KEYBOARD_FIXTURE_AUDIO"] = Self.fixture
-    app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = "1"  // the in-keyboard recorder, off by default (#280)
     app.launch()
     downloadModelIfNeeded(app)
+    openAdvanced(app)
+    let inKeyboard = app.switches["v2t.keyboardRecordsItself"].firstMatch
+    reveal(inKeyboard, in: app)
+    XCTAssertEqual(inKeyboard.value as? String, "0")
+    inKeyboard.tap()
+    XCTAssertEqual(inKeyboard.value as? String, "1")
+    // Use the preference set by the switch on subsequent launches, as a regular install would.
+    app.launchEnvironment.removeValue(forKey: "V2T_KEYBOARD_RECORDS_ITSELF")
     openTab(app, "Dictionary")
     if !app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 2) {
       typeWithAppleKeyboard("simulator", into: app.textFields["v2t.dict.heard"], app: app)
@@ -280,7 +287,7 @@ import XCTest
 
   /// With v2t's mic session off, the keyboard's mic opens v2t, which starts recording in its session (#280): a
   /// keyboard cannot keep recording once the screen locks or its app goes to the background, so it no longer
-  /// records by itself unless asked to (V2T_KEYBOARD_RECORDS_ITSELF).
+  /// records by itself unless asked to in Advanced.
   func testWithNoSessionTheMicOpensV2T() throws {
     continueAfterFailure = false
     XCTAssertTrue(FileManager.default.fileExists(atPath: Self.fixture), "run ios/setup.sh to make \(Self.fixture)")
