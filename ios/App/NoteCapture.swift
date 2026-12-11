@@ -5,13 +5,14 @@ import UIKit
 
 @MainActor @Observable final class NoteCapture {
   enum Error: LocalizedError, Equatable {
-    case busy, modelUnavailable, microphonePermission, microphoneUnavailable, liveActivitiesDisabled, liveActivityUnavailable, saveFailed
+    case busy, unfinished, modelUnavailable, microphonePermission, microphoneUnavailable, liveActivitiesDisabled, liveActivityUnavailable, saveFailed
 
     var errorDescription: String? {
       switch self {
       case .busy: "Finish the current dictation first."
+      case .unfinished: "Open Notes to finish saving your last recording."
       case .modelUnavailable: "Prepare the speech model in v2t before recording a note."
-      case .microphonePermission: "Allow microphone access for v2t in Settings to record a note."
+      case .microphonePermission: "Open Notes and tap the microphone to allow access. If you denied it, turn it on in iOS Settings."
       case .microphoneUnavailable: "Couldn't start the microphone. Open v2t and try again."
       case .liveActivitiesDisabled: "Turn on Live Activities for v2t in Settings to record with the Action button."
       case .liveActivityUnavailable: "Couldn't start the recording indicator. Open v2t and try again."
@@ -23,19 +24,32 @@ import UIKit
   private struct Recording {
     let id: UUID
     let date: Date
+    let language: String
     let live: LiveTranscription
     let activity: Activity<NoteRecordingAttributes>?
+  }
+
+  /// Keeps the latest take in memory if the phone couldn't write its recovery file, and keeps decoded text
+  /// after a failed save so a retry in this process doesn't have to run the model again.
+  private struct Unfinished {
+    let id: UUID
+    let date: Date
+    let language: String
+    var samples: [Float]
+    var text: String?
   }
 
   let store: NoteStore
   private let dictation: DictationService
   private var recording: Recording?
+  private var unfinished: Unfinished?
   private var watchActivity: Task<Void, Never>?
   private var starting = false
   private(set) var saving = false
   private(set) var message: String?
   var showNotes = false
   var startedAt: Date? { recording?.date }
+  var hasUnfinishedNote: Bool { unfinished != nil || store.pendingRecording() != nil }
 
   init(dictation: DictationService, store: NoteStore = NoteStore()) {
     self.dictation = dictation
@@ -68,6 +82,9 @@ import UIKit
 
   func start(requireActivity: Bool) async throws {
     guard recording == nil, !saving else { throw Error.busy }
+    store.load()
+    guard !hasUnfinishedNote else { throw Error.unfinished }
+    guard store.readError == nil else { throw Error.saveFailed }
     guard dictation.canDictate else { throw Error.modelUnavailable }
     // A terminated process can leave a Live Activity behind. End it before opening the microphone again.
     for stale in Activity<NoteRecordingAttributes>.activities {
@@ -84,15 +101,16 @@ import UIKit
     }
     if requireActivity, activity == nil { throw Error.liveActivityUnavailable }
     let live: LiveTranscription
+    let language = Settings.shared.speechLanguage
     do {
-      live = try dictation.beginNote(language: Settings.shared.speechLanguage) { [weak self] in
+      live = try dictation.beginNote(language: language) { [weak self] in
         Task { await self?.stopInApp() }
       }
     } catch {
       await activity?.end(nil, dismissalPolicy: .immediate)
       throw error
     }
-    recording = Recording(id: id, date: date, live: live, activity: activity)
+    recording = Recording(id: id, date: date, language: language, live: live, activity: activity)
     message = nil
     if let activity {
       watchActivity = Task { [weak self] in
@@ -110,6 +128,27 @@ import UIKit
     guard let recording else { return }
     do { _ = try await stop(id: recording.id) }
     catch { message = error.localizedDescription }
+  }
+
+  func retryUnfinishedNote() async {
+    guard !saving, !starting, recording == nil else { return }
+    store.load()
+    if unfinished == nil, let pending = store.pendingRecording(), let name = pending.audio,
+       let samples = store.readRecording(name) {
+      unfinished = Unfinished(id: pending.id, date: pending.date, language: pending.language, samples: samples)
+    }
+    guard let take = unfinished else { message = Error.saveFailed.localizedDescription; return }
+    saving = true
+    defer { saving = false }
+    do {
+      if take.text == nil {
+        try dictation.reserveNoteModel()
+        defer { dictation.releaseNoteModel() }
+        let raw = try await dictation.transcribeNoteRecording(take.samples, language: take.language)
+        setUnfinishedText(raw)
+      }
+      _ = try saveUnfinishedNote()
+    } catch { message = error.localizedDescription }
   }
 
   /// Checks the ID so a late press on a previous Live Activity can't stop a new note.
@@ -137,23 +176,40 @@ import UIKit
     let stoppedAt = ContinuousClock.now
     current.live.stopFeeding()
     let samples = dictation.endNoteAudio()
+    if samples.count > DictationService.minimumSamples {
+      unfinished = Unfinished(id: id, date: current.date, language: current.language, samples: samples)
+      // If storage is full, keep the take in memory and still attempt to save the smaller transcript.
+      try? store.keepRecording(samples, id: id, language: current.language)
+    }
     await current.activity?.update(ActivityContent(state: .init(saving: true), staleDate: nil))
     do {
-      var text = ""
-      if samples.count > DictationService.minimumSamples {
+      if unfinished != nil {
         guard await dictation.noteModelIsReady() else { throw Error.modelUnavailable }
         let raw = try await current.live.finish(samples, stoppedAt: stoppedAt).text
-        text = dictation.applyNoteDictionary(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        setUnfinishedText(raw)
       }
       guard !expired else { throw Error.saveFailed }
-      if !text.isEmpty { try store.save(VoiceNote(id: id, date: current.date, text: text)) }
-      message = text.isEmpty ? "No speech detected." : "Note saved."
+      let saved = try saveUnfinishedNote()
       await current.activity?.end(nil, dismissalPolicy: .immediate)
-      return !text.isEmpty
+      return saved
     } catch {
       message = Error.saveFailed.localizedDescription
       await current.activity?.end(nil, dismissalPolicy: .immediate)
       throw Error.saveFailed
     }
+  }
+
+  private func setUnfinishedText(_ raw: String) {
+    unfinished?.text = dictation.applyNoteDictionary(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+    unfinished?.samples = []
+  }
+
+  private func saveUnfinishedNote() throws -> Bool {
+    guard let take = unfinished, let text = take.text else { message = "No speech detected."; return false }
+    if !text.isEmpty { try store.save(VoiceNote(id: take.id, date: take.date, text: text)) }
+    store.removeRecording(take.id)
+    unfinished = nil
+    message = text.isEmpty ? "No speech detected." : "Note saved."
+    return !text.isEmpty
   }
 }

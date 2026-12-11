@@ -15,6 +15,7 @@ struct NoteRecordingWidget: Widget {
         if !context.state.saving { save(context) }
       }
       .padding()
+      .widgetURL(URL(string: "v2t://notes"))
     } dynamicIsland: { context in
       DynamicIsland {
         DynamicIslandExpandedRegion(.bottom) {
@@ -36,6 +37,7 @@ struct NoteRecordingWidget: Widget {
         Image(systemName: context.state.saving ? "ellipsis" : "mic.fill")
           .accessibilityLabel(context.state.saving ? "Saving note" : "Recording note")
       }
+      .widgetURL(URL(string: "v2t://notes"))
     }
   }
 

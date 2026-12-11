@@ -45,4 +45,28 @@ import Testing
     }
     #expect(try Data(contentsOf: file) == unreadable)
   }
+
+  @Test func retriesARecordingAfterSavingFailsAndTheAppReopens() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let speech = StubSpeech()
+    let dictation = try fixture.service(speech, loadedBefore: true)
+    let folder = fixture.dir.appending(path: "Voice Notes")
+    let noteFile = folder.appending(path: "notes.json")
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: folder))
+    try await capture.start(requireActivity: false)
+    // Block the notes file's atomic write, without blocking the sibling recovery directory.
+    try FileManager.default.createDirectory(at: noteFile, withIntermediateDirectories: true)
+    await capture.stopInApp()
+    #expect(capture.store.notes.isEmpty)
+    let pending = try #require(capture.store.pendingRecording())
+
+    try FileManager.default.removeItem(at: noteFile)
+    let reopened = NoteCapture(dictation: dictation, store: NoteStore(directory: folder))
+    await reopened.retryUnfinishedNote()
+    #expect(reopened.store.notes.map(\.id) == [pending.id])
+    #expect(reopened.store.notes.first?.text.isEmpty == false)
+    #expect(!reopened.hasUnfinishedNote)
+    #expect(dictation.history.items.isEmpty)
+  }
 }

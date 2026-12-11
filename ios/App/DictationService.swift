@@ -458,12 +458,11 @@ import V2TSpeech
 
   /// Notes share the installed model and recorder, but never post a keyboard result or write to History.
   func beginNote(language: String, interrupted: @escaping () -> Void) throws -> LiveTranscription {
-    guard !noteUsesModel, pendingTranscriptions == 0, resuming == nil, state == .idle || state == .needsApp else {
-      throw NoteCapture.Error.busy
+    try reserveNoteModel()
+    do { try recorder.warmUp() } catch {
+      releaseNoteModel()
+      throw NoteCapture.Error.microphoneUnavailable
     }
-    guard canDictate, !deletingModel else { throw NoteCapture.Error.modelUnavailable }
-    do { try recorder.warmUp() } catch { throw NoteCapture.Error.microphoneUnavailable }
-    noteUsesModel = true
     noteInterrupted = interrupted
     stopHeartbeat()
     recorder.begin()
@@ -472,6 +471,19 @@ import V2TSpeech
     }
     live.start()
     return live
+  }
+
+  func reserveNoteModel() throws {
+    guard !noteUsesModel, pendingTranscriptions == 0, resuming == nil, state == .idle || state == .needsApp else {
+      throw NoteCapture.Error.busy
+    }
+    guard canDictate, !deletingModel else { throw NoteCapture.Error.modelUnavailable }
+    noteUsesModel = true
+  }
+
+  func transcribeNoteRecording(_ samples: [Float], language: String) async throws -> String {
+    guard await noteModelIsReady() else { throw NoteCapture.Error.modelUnavailable }
+    return try await PieceTranscriber { [engine] in try await engine.transcribe($0, language: language) }.finish(samples).text
   }
 
   func endNoteAudio() -> [Float] {

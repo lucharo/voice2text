@@ -11,6 +11,7 @@ struct VoiceNote: Codable, Identifiable, Equatable {
 @MainActor @Observable final class NoteStore {
   private let directory: URL
   private var file: URL { directory.appending(path: "notes.json") }
+  private var pendingDirectory: URL { directory.appending(path: "Unfinished") }
   private(set) var notes: [VoiceNote] = []
   private(set) var readError: String?
   private var loaded = false
@@ -35,6 +36,26 @@ struct VoiceNote: Codable, Identifiable, Equatable {
     try write(notes.filter { $0.id != id })
   }
 
+  /// A stopped recording is kept here until its text is saved. This directory isn't shared with History or the keyboard.
+  func keepRecording(_ samples: [Float], id: UUID, language: String) throws {
+    try prepareDirectory()
+    guard UnfinishedAudio.write(samples, id: id, language: language, in: pendingDirectory) != nil else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+  }
+
+  func pendingRecording() -> Dictation? {
+    UnfinishedAudio.entries(in: pendingDirectory).first { entry in !notes.contains { $0.id == entry.id } }
+  }
+
+  func readRecording(_ name: String) -> [Float]? { UnfinishedAudio.read(name, in: pendingDirectory) }
+
+  func removeRecording(_ id: UUID) {
+    for recording in UnfinishedAudio.entries(in: pendingDirectory) where recording.id == id {
+      if let name = recording.audio { UnfinishedAudio.remove(name, in: pendingDirectory) }
+    }
+  }
+
   private func loadIfNeeded() throws {
     guard !loaded else { return }
     do {
@@ -47,12 +68,16 @@ struct VoiceNote: Codable, Identifiable, Equatable {
     readError = nil
   }
 
-  private func write(_ updated: [VoiceNote]) throws {
+  private func prepareDirectory() throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var folder = directory
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try folder.setResourceValues(values)
+  }
+
+  private func write(_ updated: [VoiceNote]) throws {
+    try prepareDirectory()
     try JSONEncoder().encode(updated).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     notes = updated
   }
