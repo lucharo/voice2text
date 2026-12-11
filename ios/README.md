@@ -39,7 +39,7 @@ An iOS pull request that changes what a person using the app or keyboard sees ad
 [CHANGELOG.md](CHANGELOG.md), and the next version's "What's New" (the tag's message) is written from that section.
 
 To upload from a Mac with the Apple Distribution certificate but no account in Xcode, sign manually instead. Install the
-"v2t App Store" and "v2t keyboard App Store" profiles (App Store Connect API `GET /v1/profiles`, `profileContent`,
+"v2t App Store", "v2t keyboard App Store" and "v2t Notes App Store" profiles (App Store Connect API `GET /v1/profiles`, `profileContent`,
 into `~/Library/Developer/Xcode/UserData/Provisioning Profiles/`), raise `CURRENT_PROJECT_VERSION` in `project.yml` above the last upload and rerun `./setup.sh`, then:
 
 ```sh
