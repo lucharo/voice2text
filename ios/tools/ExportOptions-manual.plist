@@ -11,6 +11,7 @@
   <dict>
     <key>es.luischav.v2t</key><string>v2t App Store</string>
     <key>es.luischav.v2t.keyboard</key><string>v2t keyboard App Store</string>
+    <key>es.luischav.v2t.notesactivity</key><string>v2t Notes App Store</string>
   </dict>
   <key>uploadSymbols</key><true/>
   <key>manageAppVersionAndBuildNumber</key><false/>

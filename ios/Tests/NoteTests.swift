@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+@testable import V2T
+
+@MainActor struct NoteTests {
+  @Test func stoppingKeepsNoteAcrossLaunchWithoutPostingAKeystroke() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let speech = StubSpeech()
+    let recorder = StoppedAudio()
+    let dictation = try fixture.service(speech, loadedBefore: true, recorder: recorder)
+    let folder = fixture.dir.appending(path: "Voice Notes")
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: folder))
+
+    try await capture.start(requireActivity: false)
+    #expect(recorder.running)
+    let staleSave = try await capture.stop(id: UUID())
+    #expect(!staleSave)
+    #expect(recorder.running)
+    await capture.stopInApp()
+
+    let reopened = NoteStore(directory: folder)
+    reopened.load()
+    let note = try #require(reopened.notes.first)
+    #expect(reopened.notes.count == 1)
+    let chunks = await speech.decodes
+    #expect(chunks.count > 1)
+    #expect(note.text == chunks.map { "<\($0)>" }.joined(separator: " "))
+    #expect(!recorder.running)
+    #expect(dictation.history.items.isEmpty)
+    #expect(fixture.defaults.string(forKey: DictationChannel.resultKey) == nil)
+  }
+
+  @Test func preservesAnUnreadableStore() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "note-tests-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.appending(path: "notes.json")
+    let unreadable = Data("unreadable".utf8)
+    try unreadable.write(to: file)
+
+    let store = NoteStore(directory: folder)
+    #expect(throws: (any Error).self) {
+      try store.save(VoiceNote(id: UUID(), date: .now, text: "A new note"))
+    }
+    #expect(try Data(contentsOf: file) == unreadable)
+  }
+
+  @Test func retriesARecordingAfterSavingFailsAndTheAppReopens() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let speech = StubSpeech()
+    let dictation = try fixture.service(speech, loadedBefore: true)
+    let folder = fixture.dir.appending(path: "Voice Notes")
+    let noteFile = folder.appending(path: "notes.json")
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: folder))
+    try await capture.start(requireActivity: false)
+    // Block the notes file's atomic write, without blocking the sibling recovery directory.
+    try FileManager.default.createDirectory(at: noteFile, withIntermediateDirectories: true)
+    await capture.stopInApp()
+    #expect(capture.store.notes.isEmpty)
+    let pending = try #require(capture.store.pendingRecording())
+
+    try FileManager.default.removeItem(at: noteFile)
+    let reopened = NoteCapture(dictation: dictation, store: NoteStore(directory: folder))
+    await reopened.retryUnfinishedNote()
+    #expect(reopened.store.notes.map(\.id) == [pending.id])
+    #expect(reopened.store.notes.first?.text.isEmpty == false)
+    #expect(!reopened.hasUnfinishedNote)
+    #expect(dictation.history.items.isEmpty)
+  }
+
+  @Test func aVeryShortNoteStillReachesTheModelsMinimumAudioLength() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let speech = StubSpeech()
+    let audio = StoppedAudio(samples: [Float](repeating: 0.1, count: 4_100))
+    let dictation = try fixture.service(speech, loadedBefore: true, recorder: audio)
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: fixture.dir.appending(path: "notes")))
+    try await capture.start(requireActivity: false)
+    await capture.stopInApp()
+
+    #expect(await speech.decodes == [4_800])
+    #expect(capture.store.notes.map(\.text) == ["<4800>"])
+    #expect(!capture.hasUnfinishedNote)
+  }
+
+  @Test func aMicrophoneChangeCannotInterruptANoteInAWarmSession() throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let dictation = try fixture.service(StubSpeech(), loadedBefore: true, recorder: SpyAudio())
+    dictation.warmUp()
+    var interrupted = false
+    let live = try dictation.beginNote(language: "en") { interrupted = true }
+    defer { live.abandon(); _ = dictation.endNoteAudio(); dictation.releaseNoteModel() }
+
+    #expect(!dictation.canChangeMicrophone)
+    dictation.applyMicrophoneChoice()
+    #expect(!interrupted)
+  }
+
+  @Test func recoveryKeepsTheOriginalRecordingDate() throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let store = NoteStore(directory: fixture.dir.appending(path: "notes"))
+    let started = Date(timeIntervalSince1970: 1_700_000_000)
+    try store.keepRecording([0.25], id: UUID(), date: started, language: "en")
+    #expect(store.pendingRecording()?.date == started)
+  }
+}

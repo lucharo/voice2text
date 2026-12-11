@@ -65,7 +65,7 @@ section shows what your device got and why, says so when your iPhone model is un
 4. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
    transcription works offline.
 
-The app has four tabs: **Try**, a field to type or dictate into; **History**; **Dictionary**; and **Settings**. A
+The app has **Try**, a field to type or dictate into; **Notes**; **History**; **Dictionary**; and **Settings**. A
 step you skip stays at the top of **Try** with the button that finishes it. Afterwards, **Settings** › **Permissions**
 shows whether the keyboard, Full Access and the microphone are on. iOS asks for the microphone the first time you
 dictate.
@@ -130,6 +130,18 @@ Tap the clock at the left of the suggestion bar, or hold the mic key, to see you
 the keys, newest first; scroll for older ones. Tap one to type it again, or hold it to copy it. ✕ at the top right
 goes back to where you were, and the keyboard key at the bottom left goes back to the letters. After a dictation,
 the clock in the strip opens the same list. The keyboard shows the newest 20 and needs Full Access to see them.
+
+### Voice notes
+
+In **Notes**, tap the microphone to record and **Stop and save** to keep the text. Notes work without adding the keyboard.
+
+On an iPhone with an Action button, open iOS **Settings** › **Action Button** › **Shortcut** › **Choose a Shortcut**.
+Under **v2t**, choose **Record a Voice Note**. Press and hold the button to start. Press and hold again, or tap
+**Save** on the recording Live Activity, to stop and save. The shortcut needs microphone access, a prepared speech
+model and Live Activities enabled for v2t. iOS may ask you to unlock or bring v2t forward.
+
+v2t transcribes on the device and keeps notes there, separate from History. Open a note to copy or share its text.
+If saving is interrupted, **Finish saving note** in Notes retries the stopped recording.
 
 ### The microphone session
 

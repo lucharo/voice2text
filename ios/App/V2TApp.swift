@@ -1,3 +1,4 @@
+import AppIntents
 import CloudKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -28,6 +29,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
   @StateObject private var dictionary: PersonalDictionary
   @StateObject private var dictation: DictationService
   @StateObject private var iCloud: ICloudSync
+  @State private var notes: NoteCapture
 
   init() {
     // UI tests pick the keyboard layout through the launch environment
@@ -87,7 +89,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     let d = PersonalDictionary()
     _history = StateObject(wrappedValue: h)
     _dictionary = StateObject(wrappedValue: d)
-    _dictation = StateObject(wrappedValue: DictationService(recommendation: .current, history: h, dictionary: d))
+    let service = DictationService(recommendation: .current, history: h, dictionary: d)
+    _dictation = StateObject(wrappedValue: service)
+    let capture = NoteCapture(dictation: service)
+    _notes = State(initialValue: capture)
+    AppDependencyManager.shared.add(dependency: capture)
     let sync = ICloudSync(dictionary: d)
     _iCloud = StateObject(wrappedValue: sync)
     // UI tests that start with nothing learned run without iCloud (below)
@@ -97,6 +103,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
   var body: some Scene {
     WindowGroup {
       HomeView()
+        .environment(notes)
         .environmentObject(history)
         .environmentObject(dictionary)
         .environmentObject(dictation)
@@ -249,7 +256,7 @@ struct MicrophoneRow: View {
       }
       .accessibilityIdentifier("v2t.microphoneChoice")
       // a choice made mid-dictation could only apply by restarting the session, which may be in the background
-      .disabled(!DictationService.allowsMicrophoneChange(dictation.state))
+      .disabled(!dictation.canChangeMicrophone)
       Text(choice == .iPhone
         ? "Speak towards your \(dictation.recommendation.deviceName). AirPods and other headphones keep playing music in full quality."
         : "Uses AirPods or a wired headset when one is connected. With AirPods, music drops to call quality while the mic is ready.")
