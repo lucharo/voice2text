@@ -37,11 +37,12 @@ struct VoiceNote: Codable, Identifiable, Equatable {
   }
 
   /// A stopped recording is kept here until its text is saved. This directory isn't shared with History or the keyboard.
-  func keepRecording(_ samples: [Float], id: UUID, language: String) throws {
+  func keepRecording(_ samples: [Float], id: UUID, date: Date, language: String) throws {
     try prepareDirectory()
-    guard UnfinishedAudio.write(samples, id: id, language: language, in: pendingDirectory) != nil else {
+    guard let name = UnfinishedAudio.write(samples, id: id, language: language, in: pendingDirectory) else {
       throw CocoaError(.fileWriteUnknown)
     }
+    try FileManager.default.setAttributes([.creationDate: date], ofItemAtPath: pendingDirectory.appending(path: name).path)
   }
 
   func pendingRecording() -> Dictation? {

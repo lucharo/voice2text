@@ -49,12 +49,16 @@ actor StubSpeech: SpeechModel {
 
 /// A microphone whose whole recording arrives at Stop (nothing while recording), so every piece is decoded then.
 final class StoppedAudio: AudioSource, @unchecked Sendable {
+  let samples: [Float]
+
   /// 13 s of speech, a pause, 11.5 s, a pause, 14 s: three pieces at Stop, the first 208,800 samples.
-  let samples: [Float] = {
-    func speech(_ s: Double) -> [Float] { (0..<Int(s * 16_000)).map { $0 % 2 == 0 ? 0.5 : -0.5 } }
-    let pause = [Float](repeating: 0, count: 8_000)
-    return speech(13) + pause + speech(11.5) + pause + speech(14)
-  }()
+  init(samples: [Float]? = nil) {
+    self.samples = samples ?? {
+      func speech(_ s: Double) -> [Float] { (0..<Int(s * 16_000)).map { $0 % 2 == 0 ? 0.5 : -0.5 } }
+      let pause = [Float](repeating: 0, count: 8_000)
+      return speech(13) + pause + speech(11.5) + pause + speech(14)
+    }()
+  }
   private(set) var running = false
   func warmUp() throws { running = true }
   func coolDown() { running = false }

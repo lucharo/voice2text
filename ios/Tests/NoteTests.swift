@@ -69,4 +69,42 @@ import Testing
     #expect(!reopened.hasUnfinishedNote)
     #expect(dictation.history.items.isEmpty)
   }
+
+  @Test func aVeryShortNoteStillReachesTheModelsMinimumAudioLength() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let speech = StubSpeech()
+    let audio = StoppedAudio(samples: [Float](repeating: 0.1, count: 4_100))
+    let dictation = try fixture.service(speech, loadedBefore: true, recorder: audio)
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: fixture.dir.appending(path: "notes")))
+    try await capture.start(requireActivity: false)
+    await capture.stopInApp()
+
+    #expect(await speech.decodes == [4_800])
+    #expect(capture.store.notes.map(\.text) == ["<4800>"])
+    #expect(!capture.hasUnfinishedNote)
+  }
+
+  @Test func aMicrophoneChangeCannotInterruptANoteInAWarmSession() throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let dictation = try fixture.service(StubSpeech(), loadedBefore: true, recorder: SpyAudio())
+    dictation.warmUp()
+    var interrupted = false
+    let live = try dictation.beginNote(language: "en") { interrupted = true }
+    defer { live.abandon(); _ = dictation.endNoteAudio(); dictation.releaseNoteModel() }
+
+    #expect(!dictation.canChangeMicrophone)
+    dictation.applyMicrophoneChoice()
+    #expect(!interrupted)
+  }
+
+  @Test func recoveryKeepsTheOriginalRecordingDate() throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let store = NoteStore(directory: fixture.dir.appending(path: "notes"))
+    let started = Date(timeIntervalSince1970: 1_700_000_000)
+    try store.keepRecording([0.25], id: UUID(), date: started, language: "en")
+    #expect(store.pendingRecording()?.date == started)
+  }
 }

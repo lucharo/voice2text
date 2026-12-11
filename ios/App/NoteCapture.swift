@@ -2,6 +2,7 @@
 import AVFAudio
 import Observation
 import UIKit
+import V2TSpeech
 
 @MainActor @Observable final class NoteCapture {
   enum Error: LocalizedError, Equatable {
@@ -175,17 +176,19 @@ import UIKit
     }
     let stoppedAt = ContinuousClock.now
     current.live.stopFeeding()
-    let samples = dictation.endNoteAudio()
-    if samples.count > DictationService.minimumSamples {
+    let captured = dictation.endNoteAudio()
+    if captured.count > DictationService.minimumSamples {
+      let padding = max(0, SpeechEngine.minimumInputSamples - captured.count)
+      let samples = padding == 0 ? captured : captured + [Float](repeating: 0, count: padding)
       unfinished = Unfinished(id: id, date: current.date, language: current.language, samples: samples)
       // If storage is full, keep the take in memory and still attempt to save the smaller transcript.
-      try? store.keepRecording(samples, id: id, language: current.language)
+      try? store.keepRecording(samples, id: id, date: current.date, language: current.language)
     }
     await current.activity?.update(ActivityContent(state: .init(saving: true), staleDate: nil))
     do {
-      if unfinished != nil {
+      if let take = unfinished {
         guard await dictation.noteModelIsReady() else { throw Error.modelUnavailable }
-        let raw = try await current.live.finish(samples, stoppedAt: stoppedAt).text
+        let raw = try await current.live.finish(take.samples, stoppedAt: stoppedAt).text
         setUnfinishedText(raw)
       }
       guard !expired else { throw Error.saveFailed }

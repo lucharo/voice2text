@@ -58,7 +58,7 @@ import V2TSpeech
   private let makeModel: (SpeechEngine.Model) -> (any SpeechModel, ModelStore)
   private let recorder: AudioSource
   private var noteInterrupted: (() -> Void)?
-  private var noteUsesModel = false
+  @Published private var noteUsesModel = false
   /// The time now; unit tests move it on to reach the session's expiry.
   private let now: () -> Date
   private static func defaultRecorder() -> AudioSource {
@@ -380,10 +380,12 @@ import V2TSpeech
   /// since a change applies by restarting the session, so never while listening, transcribing or cleaning up.
   static func allowsMicrophoneChange(_ state: DictationState) -> Bool { state == .idle || state == .needsApp }
 
+  var canChangeMicrophone: Bool { !noteUsesModel && Self.allowsMicrophoneChange(state) }
+
   /// The microphone choice changed (in the app, so in the foreground): a warm, idle session restarts with it.
   /// The picker is disabled while listening or transcribing; with no session, the next warm-up uses it.
   func applyMicrophoneChoice() {
-    guard recorder.running, state == .idle else { return }
+    guard canChangeMicrophone, recorder.running, state == .idle else { return }
     coolDown()  // the whole session (heartbeat, warm-until), so a failed restart leaves nothing running
     warmUp()
   }
