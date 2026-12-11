@@ -280,9 +280,35 @@ class RunFiles(unittest.TestCase):
         for run in ("casual-0.6.2@gguf-x", "v2+train3@gguf-x"):  # without and with the disfluency guard
             (self.root / "runs" / "va" / f"{run}.jsonl").write_text(json.dumps(rec) + "\n")
             with unittest.mock.patch.object(hc, "VA", va):
-                hc.cmd_va_csv(SimpleNamespace(run=run, model_text=False, length_guard_only=True))
+                hc.cmd_va_csv(SimpleNamespace(run=run, set="va", model_text=False, length_guard_only=True))
             out[run] = next(csv.DictReader(open(va / f"data-{run}+length.csv")))["v2t_clean"]
         self.assertEqual(out, {"casual-0.6.2@gguf-x": raw, "v2+train3@gguf-x": said})
+
+    def test_another_asrs_drafts_come_from_its_own_csv_and_export_beside_it(self):
+        va = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, va)
+        fields = ["id", "domain", "intended_text", "v2t_raw", "v2t_clean", "cleanup_model", "cleanup_s"]
+        for name, raw in (("data.csv", "parakeet draft"), ("data-asr-nano.csv", "nano draft")):
+            with open(va / name, "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=fields)
+                w.writeheader()
+                w.writerow({"id": "c1", "domain": "d", "intended_text": "it", "v2t_raw": raw, "v2t_clean": raw,
+                            "cleanup_model": "", "cleanup_s": 0})
+        with unittest.mock.patch.object(hc, "VA", va):
+            self.assertEqual([i["draft"] for i in hc.load_set("va@nano")], ["nano draft"])
+            (self.root / "runs" / "va@nano").mkdir(parents=True)
+            (self.root / "runs" / "va@nano" / "casual@0.8b.jsonl").write_text(
+                json.dumps({"id": "c1", "clean": "Nano draft.", "seconds": 0.2}) + "\n")
+            hc.cmd_va_csv(SimpleNamespace(run="casual@0.8b", set="va@nano", model_text=False, length_guard_only=False))
+        row = next(csv.DictReader(open(va / "data-asr-nano+casual@0.8b.csv")))
+        self.assertEqual((row["v2t_raw"], row["v2t_clean"], row["cleanup_s"]), ("nano draft", "Nano draft.", "0.2"))
+        self.assertFalse((va / "data-casual@0.8b.csv").exists())
+
+    def test_a_set_name_is_a_known_set_or_a_grid_system(self):
+        self.assertEqual(hc.set_name("va@cohere-transcribe-2-nano"), "va@cohere-transcribe-2-nano")
+        for bad in ("va@", "nope"):
+            with self.assertRaises(Exception):
+                hc.set_name(bad)
 
     def test_an_empty_model_reply_counts_against_the_model_only_score(self):
         rec = {"model_parts": [""], "limited_parts": [False], "stats": {"chunks": 1, "guarded": 1, "limited": 0}, "seconds": 0}

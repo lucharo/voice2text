@@ -59,6 +59,7 @@ NOISY = ("ami-sdm", "ami-ihm", "earnings22", "earnings22-aa")  # fetch_noisy.py,
 TRANSIT = ("transit-*", "tube-*")
 BOOTSTRAP = 2000  # resamples for each labelled row's 95% interval
 WISPR = EVAL / "wisprflow"
+VOICEARENA = Path(os.environ.get("V2T_VOICEARENA", EVAL / "voicearena")).expanduser()  # voicearena.py
 SAMPLE = 150
 SEED = 20260929
 SAMPLE_RATE = 16000
@@ -214,6 +215,11 @@ SYSTEMS = {
     # Cohere Transcribe 2 Nano (7 Dec 2026, 456M, Apache-2.0) through transformers, as its
     # model card runs it; MLX conversions exist but mlx-audio 0.5.7 has no cohere_asr_v2 (#275)
     "cohere-transcribe-2-nano": ("transformers", "CohereLabs/cohere-transcribe-2.0-nano", "offline"),
+    # ...in its clean mode (transcript_mode="clean": fillers and repeated words left out, which
+    # its card says suits dictation), and the 2B Cohere Transcribe 2 both ways
+    "cohere-transcribe-2-nano-clean": ("transformers", "CohereLabs/cohere-transcribe-2.0-nano#clean", "offline"),
+    "cohere-transcribe-2": ("transformers", "CohereLabs/cohere-transcribe-2.0", "offline"),
+    "cohere-transcribe-2-clean": ("transformers", "CohereLabs/cohere-transcribe-2.0#clean", "offline"),
     # ...and FluidInference's Core ML port of it through FluidAudio's CoherePipeline
     # (fa_helper), encoder and decoder on the Neural Engine, as an iPhone would run it:
     # the INT8 encoder (q8/, 345 MB) a phone would ship, and the fp16 one (f16/, 685 MB);
@@ -291,6 +297,8 @@ def prepare() -> None:
     for root in sorted(p for pattern in TRANSIT for p in (EVAL / "labelled").glob(pattern)):
         if (root / "noise.tsv").exists():  # written last, so the set is complete
             sets[root.name] = noisy_set(root.name)
+    if (VOICEARENA / "meta.csv").exists():
+        sets["voicearena"] = voicearena_set()
     for name, clips in sets.items():
         path = SETS / f"{name}.jsonl"
         path.write_text("".join(json.dumps(c) + "\n" for c in clips))
@@ -415,6 +423,27 @@ def noisy_set(name: str, full: bool = False) -> list[dict]:
             {"id": cid, "path": str(path), "duration_s": round(_duration(path), 3), "lang": "en", "text": text,
              **({"noise": noise[cid]} if cid in noise else {})}
         )
+    return clips
+
+
+def voicearena_set() -> list[dict]:
+    """Voice Arena's 151 public Dictation Bench clips (voicearena.py fetch), for the dictation
+    leaderboard (leaderboard.py). The reference is what was read aloud (`spoken_text`, fillers
+    and restarts included), so WER here is verbatim accuracy; the leaderboard's score is the
+    AMEND judge's against what the speaker meant."""
+    import csv
+    import subprocess
+
+    out = private_dir(VOICEARENA / "clips-16k")
+    clips = []
+    for r in csv.DictReader(open(VOICEARENA / "meta.csv")):
+        # its FLACs are 44.1 kHz; every grid engine reads 16 kHz mono (load_audio)
+        path = out / f"{r['id']}.wav"
+        if not path.exists():
+            subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", r["path"], str(path)],
+                           check=True)
+        clips.append({"id": r["id"], "path": str(path), "duration_s": round(_duration(path), 3),
+                      "lang": "en", "text": r["spoken_text"]})
     return clips
 
 
@@ -1046,8 +1075,9 @@ class Bark:
 class CohereTransformers:
     """Cohere Transcribe 2 through transformers (its code is on transformers' main branch,
     Dec 2026) on PyTorch's MPS device, as the model card runs it: told each clip's
-    language, verbatim mode (its default), greedy. Audio past 35 s it splits at quiet
-    points itself. Needs its own environment (`grid-envs/transformers`)."""
+    language, verbatim mode (its default; `#clean` asks for its clean mode), greedy.
+    Audio past 35 s it splits at quiet points itself. Needs its own environment
+    (`grid-envs/transformers`)."""
 
     uses_mlx = False
 
@@ -1055,6 +1085,8 @@ class CohereTransformers:
         import torch
         from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
+        repo, _, flag = repo.partition("#")
+        self.transcript_mode = flag or "verbatim"
         self.torch = torch
         self.processor = AutoProcessor.from_pretrained(repo)
         device = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -1073,7 +1105,9 @@ class CohereTransformers:
         return row
 
     def decode(self, audio: np.ndarray, lang: str = "en") -> str:
-        inputs = self.processor.apply_transcription_request(audio, language=lang)
+        inputs = self.processor.apply_transcription_request(
+            audio, language=lang, transcript_mode=self.transcript_mode
+        )
         inputs = inputs.to(self.model.device, dtype=self.model.dtype)
         with self.torch.inference_mode():
             out = self.model.generate(**inputs)
