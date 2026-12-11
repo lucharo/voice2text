@@ -173,7 +173,7 @@ def table(pts: list[dict], proxy: bool) -> str:
     score = "Matches intended (stand-in)" if proxy else "ZER (95% CI)"
     edit = "Word edits (stand-in)" if proxy else "AMEND (95% CI)"
     lines = [f"| Setup | Kind | {score} | {edit} | Wait, median | Weights |", "|---|---|--:|--:|--:|--:|"]
-    for p in sorted(pts, key=lambda p: -p["ZER"]):
+    for p in sorted(pts, key=lambda p: (-p["ZER"], p["AMEND"])):
         z, (zl, zh) = 100 * p["ZER"], (100 * x for x in p["ZER_ci"])
         e, (el, eh) = 100 * p["AMEND"], (100 * x for x in p["AMEND_ci"])
         lines.append(f"| {p['label']} | {KINDS[p['kind']][0]} | {z:.1f}% ({zl:.1f} to {zh:.1f}) | "
@@ -191,10 +191,10 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
 
     ink, grey = "#1d2026", "#6b7280"
     plt.rcParams.update({"font.size": 10, "text.color": ink, "axes.labelcolor": ink})
-    ranked = sorted(pts, key=lambda p: -p["ZER"])
+    ranked = sorted(pts, key=lambda p: (-p["ZER"], p["AMEND"]))  # a tie in ZER goes to fewer edits
     num = {id(p): i for i, p in enumerate(ranked, 1)}
-    fig = plt.figure(figsize=(22, 8.6), dpi=200)
-    gs = fig.add_gridspec(1, 4, width_ratios=[0.8, 1, 1, 0.78], wspace=0.28)
+    fig = plt.figure(figsize=(24, 8.6), dpi=200)
+    gs = fig.add_gridspec(1, 4, width_ratios=[0.75, 1, 1, 1.05], wspace=0.25)
     axes = [fig.add_subplot(gs[0, i]) for i in range(3)]
     ylabel = "Drafts matching the intended text (stand-in), %" if proxy else "Drafts needing no edit (ZER), %"
 
@@ -244,23 +244,25 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
         placed = []  # number labels go where they cover no earlier label (offsets in points)
         for p in sorted(pts, key=lambda p: p not in f):
             x, y = ax.transData.transform((p[key], 100 * p["ZER"]))
-            for dx, dy in ((7, -12), (7, 4), (-16, 4), (-16, -12), (7, 14), (-16, 14), (7, -22), (-16, -22)):
+            for dx, dy in ((9, -13), (9, 6), (-9, 6), (-9, -13), (12, 17), (-12, 17), (12, -24), (-12, -24)):
                 bx, by = x + dx * fig.dpi / 72, y + dy * fig.dpi / 72
                 if all(abs(bx - qx) > 16 * fig.dpi / 72 or abs(by - qy) > 9 * fig.dpi / 72 for qx, qy in placed):
                     break
             placed.append((bx, by))
+            # a hairline from each number to its own marker, so a crowded pair cannot be swapped
             ax.annotate(str(num[id(p)]), (p[key], 100 * p["ZER"]), xytext=(dx, dy), textcoords="offset points",
-                        fontsize=8.5, fontweight="bold" if p in f else "normal")
+                        fontsize=8.5, fontweight="bold" if p in f else "normal", ha="left" if dx > 0 else "right",
+                        arrowprops=dict(arrowstyle="-", color=grey, lw=0.5, shrinkA=1, shrinkB=4))
     axes[1].set_title("Quality against speed", loc="left", fontweight="bold")
     axes[2].set_title("Quality against storage", loc="left", fontweight="bold")
     for ax in axes:
         ax.spines[["top", "right"]].set_visible(False)
     keyax = fig.add_subplot(gs[0, 3])
     keyax.axis("off")
-    keyax.set_title("Key", loc="left", fontweight="bold")
+    keyax.set_title("Key (rank by score; a tie goes to fewer edits)", loc="left", fontweight="bold")
     for i, p in enumerate(ranked):
         keyax.text(0, 1 - i / max(len(ranked), 18), f"{num[id(p)]:>2}  {p['label']}", transform=keyax.transAxes,
-                   va="top", fontsize=8.5, family="monospace")
+                   va="top", fontsize=8, family="monospace")
     handles = [plt.Line2D([], [], ls="", marker=m, ms=9, color="white" if k == "hybrid" else ink, mec=ink,
                           label=name) for k, (name, m) in KINDS.items()]
     handles += [plt.Line2D([], [], ls="--", color=ink, label="Pareto front (bold numbers lie on it)"),
