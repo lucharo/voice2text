@@ -310,6 +310,20 @@ reported = [
   { source = "card", metric = "fleurs-es", value = 2.68, note = "Cohere's own FLEURS run with its own normaliser, language detected" },
 ]
 
+[models.cohere-transcribe-2]
+label = "Cohere Transcribe 2"
+short = "Cohere 2"
+creator = "Cohere"
+params_b = 2.0
+licence = "Apache-2.0"
+languages = 14
+card = "https://huggingface.co/CohereLabs/cohere-transcribe-2.0"
+note = "Nano's 2B sibling with the same modes (verbatim or clean transcripts, language detection, word timestamps)."
+reported = [
+  { source = "card", metric = "ami-ihm", value = 6.52, note = "Open ASR Leaderboard v1.18.0 (4 Dec 2026) as its card quotes it; that version averages nine sets, so its 4.97 average is not this file's oasr-avg" },
+  { source = "card", metric = "earnings22-aa", value = 4.27, note = "same table" },
+]
+
 [models.wispr-flow]
 label = "Wispr Flow"
 short = "Wispr Flow"
@@ -496,6 +510,27 @@ engine = "transformers"
 precision = "bf16"
 disk_gb = 0.914
 note = "transformers' main branch on PyTorch's MPS device, as its card runs it (mlx-audio 0.5.7 cannot load it); told each clip's language, verbatim, greedy."
+
+[systems.cohere-transcribe-2-nano-clean]
+model = "cohere-transcribe-2-nano"
+engine = "transformers"
+precision = "bf16"
+disk_gb = 0.914
+note = "As cohere-transcribe-2-nano in its clean mode (transcript_mode=\"clean\": fillers and repeated words left out). Run on Voice Arena's clips only (leaderboard.py)."
+
+[systems.cohere-transcribe-2]
+model = "cohere-transcribe-2"
+engine = "transformers"
+precision = "bf16"
+disk_gb = 4.295
+note = "transformers' main branch on PyTorch's MPS device, as its card runs it; told each clip's language, verbatim, greedy. Run on Voice Arena's clips only (leaderboard.py)."
+
+[systems.cohere-transcribe-2-clean]
+model = "cohere-transcribe-2"
+engine = "transformers"
+precision = "bf16"
+disk_gb = 4.295
+note = "As cohere-transcribe-2 in its clean mode. Run on Voice Arena's clips only (leaderboard.py)."
 
 [systems.cohere-transcribe-2-nano-coreml]
 model = "cohere-transcribe-2-nano"
