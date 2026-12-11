@@ -34,7 +34,8 @@ The judge is AMEND's own prompt and metric (amend-va): Claude Opus 5.5, adaptive
 max effort, AMEND's JSON schema. `--provider vertex` (the default) calls it on Vertex AI through
 the Anthropic SDK, reading ANTHROPIC_VERTEX_PROJECT_ID and CLOUD_ML_REGION; `--provider
 openrouter` calls the same model through OpenRouter's Anthropic-compatible endpoint, reading
-OPENROUTER_API_KEY, at the same list price. Every call is cached by prompt in judge_cache.jsonl
+OPENROUTER_API_KEY, at the same list price; `--provider subscription` runs it through Claude Code
+(`claude -p`) on the logged-in Claude subscription, so it costs no API money. Every call is cached by prompt in judge_cache.jsonl
 with its token usage, keyed on the model's own name whichever route answered, so a rerun pays only
 for new prompts and the cost comes from the provider's own counts.
 """
@@ -48,7 +49,9 @@ import json
 import os
 import random
 import sqlite3
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -161,6 +164,31 @@ class VertexJudge:
     def _key(self, prompt: str) -> str:
         return hashlib.sha1(f"{self.model}|{self.effort}|{prompt}".encode()).hexdigest()
 
+    route = None  # recorded on each cached call when it is not the API
+
+    def _call(self, prompt: str) -> dict:
+        # streamed: the SDK refuses a plain call with AMEND's 64k output limit
+        with self.client.messages.stream(
+            model=self.wire_model,
+            max_tokens=self.max_tokens,
+            thinking={"type": "adaptive"},
+            extra_body={
+                "output_config": {
+                    "effort": self.effort,
+                    "format": {"type": "json_schema", "schema": SCHEMA},
+                }
+            },
+            messages=[{"role": "user", "content": prompt}],
+        ) as stream:
+            r = stream.get_final_message()
+        return {
+            "model": r.model,
+            "stop_reason": r.stop_reason,
+            "input_tokens": r.usage.input_tokens,
+            "output_tokens": r.usage.output_tokens,
+            "text": "".join(b.text for b in r.content if b.type == "text"),
+        }
+
     def _log(self, msg: str) -> None:
         print(msg, file=sys.stderr, flush=True)
 
@@ -171,20 +199,7 @@ class VertexJudge:
         started = time.time()
         for attempt in range(5):
             try:
-                # streamed: the SDK refuses a plain call with AMEND's 64k output limit
-                with self.client.messages.stream(
-                    model=self.wire_model,
-                    max_tokens=self.max_tokens,
-                    thinking={"type": "adaptive"},
-                    extra_body={
-                        "output_config": {
-                            "effort": self.effort,
-                            "format": {"type": "json_schema", "schema": SCHEMA},
-                        }
-                    },
-                    messages=[{"role": "user", "content": prompt}],
-                ) as stream:
-                    r = stream.get_final_message()
+                r = self._call(prompt)
                 break
             except (ValueError, TypeError):  # our own request is wrong: retrying won't help
                 raise
@@ -193,30 +208,29 @@ class VertexJudge:
                 time.sleep(min(2**attempt * 5, 120))
         else:
             return None
-        text = "".join(b.text for b in r.content if b.type == "text")
         fixed = None
-        if r.stop_reason == "end_turn":
+        if r["stop_reason"] == "end_turn":
             try:
-                fixed = json.loads(text)["fixed"].strip()
+                fixed = json.loads(r["text"])["fixed"].strip()
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass
         rec = {
             "key": key,
-            "model": r.model,
+            "model": r["model"],
             "effort": self.effort,
-            "stop_reason": r.stop_reason,
-            "input_tokens": r.usage.input_tokens,
-            "output_tokens": r.usage.output_tokens,
+            "stop_reason": r["stop_reason"],
+            "input_tokens": r["input_tokens"],
+            "output_tokens": r["output_tokens"],
             "seconds": round(time.time() - started, 2),
             "fixed": fixed,
-        }
+        } | ({"route": self.route} if self.route else {})
         with self.lock:
             with open(self.cache_path, "a") as f:
                 f.write(json.dumps(rec) + "\n")
             if fixed is not None:
                 self.cache[key] = rec
             self.new_calls.append(rec)
-            self._log(f"call {len(self.new_calls)}: {r.stop_reason} {rec['output_tokens']} out tokens")
+            self._log(f"call {len(self.new_calls)}: {r['stop_reason']} {rec['output_tokens']} out tokens")
         return fixed
 
     def fix_many(self, prompts: list[str], mode: str = "sync") -> list[str | None]:
@@ -224,6 +238,46 @@ class VertexJudge:
         with ThreadPoolExecutor(max_workers=self.workers) as ex:
             lookup = dict(zip(unique, ex.map(self.fix, unique)))
         return [lookup[p] for p in prompts]
+
+
+class SubscriptionJudge(VertexJudge):
+    """The same judge through Claude Code (`claude -p`) on the logged-in Claude subscription.
+
+    Same model, effort, prompt and schema; Claude Code returns the schema through its own
+    structured-output tool rather than the API's output_config, and adds its tool definitions to
+    the input. Calls share the API routes' cache, since the model answers the same prompt."""
+
+    route = "claude-code"
+
+    def __init__(self, model: str, effort: str, workers: int, cache_path: Path | None = None,
+                 run=subprocess.run):
+        super().__init__(model, effort, 0, workers, client=object(), cache_path=cache_path)
+        self.run = run
+
+    def _call(self, prompt: str) -> dict:
+        cmd = ["claude", "-p", "--model", self.model, "--effort", self.effort, "--tools", "",
+               "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
+               # AMEND sends no system prompt; the API refuses an empty one, so the shortest neutral one
+               "--no-session-persistence", "--system-prompt", "Follow the user's instructions.",
+               "--json-schema", json.dumps(SCHEMA), "--output-format", "json"]
+        # a nested Claude Code session would refuse or inherit this one's state
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE") and k != "CLAUDECODE"}
+        with tempfile.TemporaryDirectory() as empty:  # no CLAUDE.md to discover
+            p = self.run(cmd, input=prompt, capture_output=True, text=True, cwd=empty, env=env,
+                         timeout=1800)
+        if p.returncode != 0:
+            raise RuntimeError(f"claude -p exited {p.returncode}: {(p.stderr or p.stdout).strip()[-300:]}")
+        d = json.loads(p.stdout)
+        u = d["usage"]
+        done = d.get("subtype") == "success" and d.get("structured_output") is not None
+        return {
+            "model": next(iter(d.get("modelUsage") or {self.model: 0})),
+            "stop_reason": "end_turn" if done else d.get("stop_reason") or d.get("subtype"),
+            "input_tokens": u["input_tokens"] + u.get("cache_creation_input_tokens", 0)
+            + u.get("cache_read_input_tokens", 0),
+            "output_tokens": u["output_tokens"],
+            "text": json.dumps(d["structured_output"]) if done else "",
+        }
 
 
 def openrouter_model(model: str) -> str:
@@ -261,6 +315,8 @@ def cmd_judge(a) -> None:
     elif a.provider == "openrouter":
         judge = VertexJudge(a.model, a.effort, a.max_tokens, a.workers, client=openrouter_client(),
                             wire_model=openrouter_model(a.model))
+    elif a.provider == "subscription":
+        judge = SubscriptionJudge(a.model, a.effort, a.workers)
     else:  # AMEND's own judge, uncached: the Anthropic API (ANTHROPIC_API_KEY)
         judge = Judge(model=a.model, effort=a.effort, max_tokens=a.max_tokens, workers=a.workers, verbose=True)
     out = score_dataframe(df, list(COLS), judge=judge, retries=a.retries)
@@ -272,7 +328,8 @@ def cmd_judge(a) -> None:
     if isinstance(judge, VertexJudge):
         new = judge.new_calls
         everything = [json.loads(line) for line in judge.cache_path.read_text().splitlines()]
-        print(f"new calls: {len(new)}, ${cost(new):.2f}; all calls so far: {len(everything)}, ${cost(everything):.2f}")
+        paid = "list-price equivalent, billed to the Claude subscription" if judge.route else "list price"
+        print(f"new calls: {len(new)}, ${cost(new):.2f} ({paid}); all calls so far: {len(everything)}, ${cost(everything):.2f}")
         if new:
             print(f"per call: ${cost(new) / len(new):.4f}; at 302 calls: ${cost(new) / len(new) * 302:.2f}")
 
@@ -382,7 +439,8 @@ def main() -> None:
     sub.add_parser("fetch").set_defaults(fn=cmd_fetch)
     sub.add_parser("csv").set_defaults(fn=cmd_csv)
     j = sub.add_parser("judge")
-    j.add_argument("--provider", choices=["vertex", "openrouter", "anthropic"], default="vertex")
+    j.add_argument("--provider", choices=["vertex", "openrouter", "subscription", "anthropic"],
+                   default="vertex")
     j.add_argument("--model", default=MODEL)
     j.add_argument("--effort", default="max")
     j.add_argument("--max-tokens", type=int, default=64000)

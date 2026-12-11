@@ -1,8 +1,10 @@
 import csv
 import json
+import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -76,6 +78,40 @@ class VertexJudgeCache(unittest.TestCase):
         again = FakeClient([])
         self.assertEqual(va.VertexJudge("claude-opus-5-5", "max", 100, 2, client=again, cache_path=self.cache).fix("p"), "a")
         self.assertEqual(again.calls, 0)
+
+    def test_the_subscription_route_reads_claude_codes_structured_answer(self):
+        sent = []
+
+        def run(cmd, input, **kw):
+            sent.append((cmd, input, kw["env"]))
+            out = {"subtype": "success", "stop_reason": "tool_use", "structured_output": {"fixed": " a "},
+                   "usage": {"input_tokens": 2, "cache_creation_input_tokens": 1000, "output_tokens": 7},
+                   "modelUsage": {"claude-opus-5-5": {}}}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(out), stderr="")
+
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "x"}):
+            judge = va.SubscriptionJudge("claude-opus-5-5", "max", 2, cache_path=self.cache, run=run)
+            self.assertEqual(judge.fix("p"), "a")
+        cmd, prompt, env = sent[0]
+        self.assertEqual((cmd[cmd.index("--model") + 1], cmd[cmd.index("--effort") + 1], prompt),
+                         ("claude-opus-5-5", "max", "p"))
+        self.assertNotIn("CLAUDECODE", env)
+        self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
+        rec = json.loads(self.cache.read_text())
+        self.assertEqual((rec["route"], rec["input_tokens"], rec["output_tokens"]), ("claude-code", 1002, 7))
+        # the API routes reuse the subscription's answer for the same prompt
+        again = FakeClient([])
+        self.assertEqual(va.VertexJudge("claude-opus-5-5", "max", 100, 2, client=again, cache_path=self.cache).fix("p"), "a")
+        self.assertEqual(again.calls, 0)
+
+    def test_a_failed_claude_code_run_is_retried_then_left_unscored(self):
+        def run(cmd, input, **kw):
+            return SimpleNamespace(returncode=1, stdout="", stderr="rate limited")
+
+        judge = va.SubscriptionJudge("claude-opus-5-5", "max", 2, cache_path=self.cache, run=run)
+        with mock.patch.object(va.time, "sleep"):
+            self.assertIsNone(judge.fix("p"))
+        self.assertFalse(self.cache.exists())
 
     def test_openrouter_names_anthropic_models_with_a_dot(self):
         self.assertEqual(va.openrouter_model("claude-opus-5-5"), "anthropic/claude-opus-5.5")
