@@ -41,18 +41,25 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     if env["V2T_RESET_DICTIONARY"] == "1" { try? PersonalDictionary().save(PersonalDictionary.header) }
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
     Settings.shared.keyboardFixtureAudio = env["V2T_KEYBOARD_FIXTURE_AUDIO"]
+    Settings.shared.keyboardRecordsItself = env["V2T_KEYBOARD_RECORDS_ITSELF"] == "1"
     Settings.shared.previewGlobeKey = env["V2T_PREVIEW_GLOBE"].map { $0 == "1" }
     // UI tests start the emoji keyboard from a known skin tone (0 yellow); the keyboard's own tones give way to it
     if let t = env["V2T_SKIN_TONE"].flatMap(Int.init) { Settings.shared.emojiSkinTone = SkinTone(rawValue: t) }
     // the debug log UI test starts with the log off and empty, and leaves it off
-    if env["V2T_KEYBOARD_LOG_OFF"] == "1" { Settings.shared.keyboardDebugLogUntil = nil }
+    if env["V2T_KEYBOARD_LOG_OFF"] == "1" {
+      Settings.shared.keyboardDebugLogUntil = nil
+      Settings.shared.keyboardDebugLogKeptOn = false
+    }
     // tools/phone_kb_timing.sh: the log goes off again only if the typing exercise turned it on
     if env["V2T_EXERCISE_LOG_OFF"] == "1", Settings.shared.keyboardDebugLogByTimingRun {
       Settings.shared.keyboardDebugLogUntil = nil
       Settings.shared.keyboardDebugLogByTimingRun = false
     }
-    // UI tests start as after install ("1": About v2t opens by itself) or with it already seen ("0")
-    if let first = env["V2T_FIRST_LAUNCH"] { Settings.shared.aboutShown = first != "1" }
+    // UI tests start as after install ("1": onboarding opens by itself) or with it already seen ("0")
+    if let first = env["V2T_FIRST_LAUNCH"] {
+      Settings.shared.aboutShown = first != "1"
+      if first == "1" { Settings.shared.keyboardFullAccessSeen = nil }  // as just installed: the keyboard never opened
+    }
     if let sentence = env["V2T_SPEAK_LOOP"] { SpokenClip.shared = SpokenClip(sentence: sentence) }
     // tools/fetch_kb_log.sh: devicectl may not read the App Group on a phone ("outside the directories the container
     // access policy allows"), only the app's own container, so the app copies the log there first, marked with the
@@ -64,15 +71,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     if env["V2T_RESET_KEYBOARD_LOG"] == "1" {
       Settings.shared.keyboardDebugLogUntil = nil
+      Settings.shared.keyboardDebugLogKeptOn = false
       if let dir = KeyboardLogStore.groupDirectory { KeyboardDebugLog.clear(in: dir) }
     }
     // UI tests show History with dictations of their own (V2T_HISTORY: a JSON array as History stores it), kept
     // in a file of their own, so the Simulator's History is left as it was
-    var h = History(inbox: KeyboardDictationInbox.file)
+    var h = History(inbox: KeyboardDictationInbox.file, audio: UnfinishedAudio.directory, recent: RecentDictations.file)
     if let seed = env["V2T_HISTORY"] {
       let file = FileManager.default.temporaryDirectory.appending(path: "v2t-ui-test-history.json")
       try? Data(seed.utf8).write(to: file)
-      h = History(file: file)
+      // the keyboard's history UI tests (V2T_SEED_RECENT=1) show these in the keyboard too; the next launch without a
+      // seed writes the real History's copy again
+      h = History(file: file, recent: env["V2T_SEED_RECENT"] == "1" ? RecentDictations.file : nil)
     }
     let d = PersonalDictionary()
     _history = StateObject(wrappedValue: h)
@@ -97,7 +107,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         .onOpenURL { url in
           if url.scheme == "v2t", url.host == "dictate" { dictation.handleKeyboardLaunch() }
         }
-        .task { await dictation.loadModelIfOnDevice() }  // downloads only when the user taps Download (#124)
+        .task {
+          await dictation.loadModelIfOnDevice()  // downloads only when the user taps Download (#124)
+          history.takeKeyboardDictations()
+          dictation.transcribeUnfinished()  // a dictation the keyboard kept but could not finish (#273)
+        }
     }
   }
 }
@@ -108,73 +122,18 @@ struct HomeView: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var tryText = ""
   @State private var keyboardSeen = Settings.shared.keyboardFullAccessSeen
-  /// About v2t over the setup list, once after install; dismissing it shows the setup list.
+  /// Onboarding over the home screen, once after install (#283).
   @State private var showAbout = !Settings.shared.aboutShown
+  /// Where onboarding opens: the welcome after install, the keyboard step from the home screen's Set up.
+  @State private var onboardingStart = OnboardingView.Step.welcome
   /// Which build this is: Debugging is for TestFlight, debug and Simulator builds. Known in part at launch (the
   /// receipt's name), in full once StoreKit has answered.
   @State private var build = DebuggingVisibility.buildAtLaunch
 
   var body: some View {
-    NavigationStack {
-      List {
-        Section("Set up") {
-          SetupRow(number: 1, title: "Add the v2t keyboard",
-                   detail: keyboardSeen == nil ? "Settings › v2t › Keyboards › turn on v2t." : "Done: the v2t keyboard is on.",
-                   done: keyboardSeen != nil) {
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-          }
-          SetupRow(number: 2, title: "Allow Full Access",
-                   detail: keyboardSeen == nil
-                     ? "Lets the keyboard ask v2t to dictate. Nothing you type leaves the \(dictation.recommendation.deviceName). Then open the v2t keyboard once in Try it below: iOS only lets v2t see both steps through the keyboard."
-                     : "Done: the keyboard last opened with Full Access \(keyboardSeen!.formatted(date: .abbreviated, time: .shortened)).",
-                   done: keyboardSeen != nil) {
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-          }
-          ModelRow()
-        }
-        Section("Try it") {
-          TextField("Type, swipe or dictate here", text: $tryText, axis: .vertical)
-            .lineLimit(3...6)
-            // UI tests try the keyboard in a numbers-and-punctuation field (V2T_TRY_KEYBOARD=numbers) whose app
-            // rewrites the text after each change, as a field that formats its input does: it adds a "#"
-            .keyboardType(ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers" ? .numbersAndPunctuation : .default)
-            .onChange(of: tryText) {
-              // after the edit's own update, which a change made inside it would be lost to
-              if ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers", !tryText.isEmpty, !tryText.hasSuffix("#") {
-                DispatchQueue.main.async { tryText += "#" }
-              }
-            }
-            .accessibilityIdentifier("v2t.try")
-        }
-        Section("Dictation") {
-          WarmRow()
-          WarmLengthRow()
-          MicrophoneRow()
-          CleanupRow()
-          Picker("Speech language", selection: Binding(get: { Settings.shared.speechLanguage }, set: { Settings.shared.speechLanguage = $0 })) {
-            Text("English").tag("en")
-            Text("Español").tag("es")
-            Text("Detect").tag("auto")
-          }
-          NavigationLink("Dictionary") { DictionaryView() }
-          NavigationLink("History (\(history.items.count))") { HistoryView() }
-        }
-        KeyboardSection()
-        Section("This \(dictation.recommendation.deviceName)") { RecommendationCard(rec: dictation.recommendation) }
-        Section("Storage") { StorageRows() }
-        if build.showsDebugging { KeyboardLogSection() }
-        Section {
-          NavigationLink("About v2t") { AboutView() }
-            .accessibilityIdentifier("v2t.about.open")
-        } footer: {
-          Text(HomeView.versionLine(build: build)).accessibilityIdentifier("v2t.version")
-        }
-      }
-      .navigationTitle("v2t")
-      // a readable column on an iPad, as Settings keeps its rows; no effect at iPhone widths
-      .frame(maxWidth: 720)
-      .frame(maxWidth: .infinity)
-      .background(Color(.systemGroupedBackground))
+    HomeTabs(keyboardSeen: keyboardSeen, tryText: $tryText, build: build) {
+      onboardingStart = .keyboard
+      showAbout = true
     }
     .onChange(of: scenePhase) { _, phase in
       guard phase == .active else { return }
@@ -182,6 +141,7 @@ struct HomeView: View {
       dictation.refreshRecommendation()
       dictation.refreshModelStorage()
       history.takeKeyboardDictations()
+      dictation.transcribeUnfinished()  // a dictation the keyboard kept but could not finish (#273)
     }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
     .task {
@@ -189,15 +149,21 @@ struct HomeView: View {
                                                settings: .shared)
     }
     .fullScreenCover(isPresented: $dictation.cameFromKeyboard) { KeyboardHandoffView() }
-    // the keyboard's mic opened v2t before it was ever opened: recording comes first, About waits for a later launch
-    .sheet(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard }, set: { showAbout = $0 }),
-           onDismiss: { if !dictation.cameFromKeyboard { Settings.shared.aboutShown = true } }) {
-      AboutView { showAbout = false }
+    // the keyboard's mic opened v2t before it was ever opened: recording comes first, onboarding waits for a later launch
+    .fullScreenCover(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard }, set: { showAbout = $0 })) {
+      OnboardingView(start: onboardingStart) {
+        Settings.shared.aboutShown = true
+        keyboardSeen = Settings.shared.keyboardFullAccessSeen
+        showAbout = false
+      }
     }
   }
 }
 
 extension HomeView {
+  /// "0.7.0", for a row's value.
+  static var shortVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
+
   /// The line under About v2t: the version, the build number and which kind of build this is, so a report can say
   /// which build it is about and a phone where Debugging is missing shows what the app made of itself.
   nonisolated static func versionLine(build: DebuggingVisibility.Build, info: [String: Any]? = Bundle.main.infoDictionary) -> String {
@@ -207,22 +173,6 @@ extension HomeView {
   }
 }
 
-struct SetupRow: View {
-  let number: Int, title: String, detail: String, done: Bool
-  let action: () -> Void
-  var body: some View {
-    Button(action: action) {
-      HStack(alignment: .top, spacing: 12) {
-        Image(systemName: done ? "checkmark.circle.fill" : "\(number).circle")
-          .font(.title2).foregroundStyle(done ? .green : .accentColor)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title).foregroundStyle(.primary)
-          Text(detail).font(.footnote).foregroundStyle(.secondary)
-        }
-      }
-    }
-  }
-}
 
 struct ModelRow: View {
   @EnvironmentObject var dictation: DictationService
@@ -284,78 +234,8 @@ struct ModelRow: View {
   var color: Color { dictation.engineState == .ready ? .green : .accentColor }
 }
 
-struct WarmRow: View {
-  @EnvironmentObject var dictation: DictationService
-  @AppStorage("warmMinutes", store: Settings.shared.defaults) private var warmMinutes = Settings.defaultWarmMinutes
-  var body: some View {
-    Toggle(isOn: Binding(get: { dictation.state != .needsApp }, set: { $0 ? dictation.warmUp() : dictation.coolDown() })) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text("Mic ready for the keyboard")
-        Text(subtitle).font(.footnote).foregroundStyle(.secondary)
-        if let mic = dictation.microphone { MicrophoneLabel(mic: mic) }
-      }
-    }
-    .accessibilityIdentifier("v2t.warm")
-    if dictation.state != .needsApp {
-      Button("Stop microphone session", role: .destructive) { dictation.coolDown() }
-        .accessibilityIdentifier("v2t.stopMic")
-    }
-  }
-  var subtitle: String {
-    // where the keyboard dictates by itself (#243: Nemotron, the model it was measured with), off is the usual way
-    guard dictation.state != .needsApp else {
-      return dictation.recommendation.speech == .nemotron
-        ? "Off: the keyboard's mic records and transcribes in the keyboard, without opening v2t."
-        : "Off: the keyboard's mic opens v2t once to turn it on."
-    }
-    if warmMinutes < 0 { return "On: turns off after each recording." }
-    if let until = dictation.warmUntil { return "On: dictate from any app until \(until.formatted(date: .omitted, time: .shortened)), 15 minutes after your last dictation unless changed below. The orange dot shows while it's on; only what you say between the mic taps is kept." }
-    return "Dictate from any app until you turn this off. The orange dot shows while it's on."
-  }
-}
 
-/// Apple Intelligence cleanup on or off. Off, or where Apple Intelligence is unavailable, a dictation keeps the
-/// words as heard, with only the dictionary's replacements applied.
-struct CleanupRow: View {
-  @EnvironmentObject var dictation: DictationService
-  @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
-  var available: Bool { dictation.recommendation.cleanup == .appleIntelligence }
-  var body: some View {
-    Toggle(isOn: $cleanup) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text("Clean up with Apple Intelligence")
-        Text(subtitle).font(.footnote).foregroundStyle(.secondary)
-      }
-    }
-    .disabled(!available)
-    .accessibilityIdentifier("v2t.cleanup")
-  }
-  var subtitle: String {
-    guard available else { return dictation.recommendation.cleanupUnavailable }
-    return cleanup
-      ? "On: fixes punctuation and drops fillers on the \(dictation.recommendation.deviceName), keeping your words and dictionary spellings."
-      : "Off: you get the words as heard, plus your dictionary's replacements."
-  }
-}
 
-struct RecommendationCard: View {
-  /// The FAQ answer on the iPhone models we measured and why this one ships.
-  static let evaluation = URL(string: "https://v2t.luischav.es/faq/#what-would-v2t-on-an-iphone-use")!
-  let rec: Recommendation
-  @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Label(rec.speechName, systemImage: "waveform").font(.subheadline.weight(.semibold))
-      Label(rec.cleanup == .appleIntelligence && !cleanup ? "Cleanup: off (turned off above)" : rec.cleanupName, systemImage: "sparkles").font(.subheadline)
-      Text(rec.reason).font(.footnote).foregroundStyle(.secondary)
-      if !rec.measured { Text("Untested on this \(rec.deviceName) model.").font(.footnote).foregroundStyle(.orange) }
-      // one model that just works, picked from our tests, rather than a choice to make; the tests are public
-      Link("How we chose this model", destination: Self.evaluation).font(.footnote)
-        .accessibilityIdentifier("v2t.model.evaluation")
-    }
-    .padding(.vertical, 4)
-  }
-}
 
 /// Which microphone dictation uses: this iPhone's by default, or a connected headset's or AirPods'.
 struct MicrophoneRow: View {
@@ -420,7 +300,7 @@ struct StorageRows: View {
     VStack(alignment: .leading, spacing: 4) {
       LabeledContent("Dictations", value: !history.hasFiles ? "None" : "\(history.items.count) · \(Self.size(history.bytes))")
         .accessibilityIdentifier("v2t.storage.history")
-      Text("Text only. Audio is never saved.")
+      Text("Text only. A recording is kept only until it is transcribed.")
         .font(.footnote).foregroundStyle(.secondary)
       Button("Clear History", role: .destructive) { confirmHistory = true }
         .disabled(!history.hasFiles)
@@ -636,64 +516,42 @@ struct WarmLengthRow: View {
   }
 }
 
-/// The keyboard's layout, its suggestion languages and the emoji skin tone, as a section of the home page.
-struct KeyboardSection: View {
-  @State private var layout = Settings.shared.layoutLanguage
-  @State private var bilingual = Settings.shared.suggestionLanguages.count > 1
-  /// 0 is yellow, 1 to 5 the skin tones.
-  @State private var skinTone = Settings.shared.emojiSkinTone?.rawValue ?? 0
-  var body: some View {
-    Section {
-      Picker("Layout", selection: $layout) {
-        Text("English (QWERTY)").tag(KeyboardLanguage.english)
-        Text("Español (con ñ)").tag(KeyboardLanguage.spanish)
-      }
-      Toggle("Suggest English and Spanish together", isOn: $bilingual)
-      // written on every pick, the one already shown too: picking it again resets the tones picked for
-      // single emoji in the keyboard since
-      Picker("Emoji skin tone", selection: Binding(get: { skinTone }, set: {
-        skinTone = $0
-        Settings.shared.emojiSkinTone = SkinTone(rawValue: $0)
-      })) {
-        Text("👋 Yellow").tag(0)
-        ForEach(SkinTone.allCases, id: \.rawValue) { t in Text("👋" + t.modifier).tag(t.rawValue) }
-      }
-      .accessibilityIdentifier("settings.skinTone")
-    } header: {
-      Text("Keyboard")
-    } footer: {
-      Text("Every emoji with skin tones shows this tone until you pick another for it: touch and hold an emoji in the v2t keyboard. iOS keeps the Apple keyboard's skin tones to itself, so v2t cannot follow them.")
-    }
-    .onChange(of: layout) { Settings.shared.layoutLanguage = layout; saveLanguages() }
-    .onChange(of: bilingual) { saveLanguages() }
-  }
-
-  private func saveLanguages() {
-    Settings.shared.suggestionLanguages = bilingual ? [layout, layout == .english ? .spanish : .english] : [layout]
-  }
-}
 
 /// The opt-in keyboard debug log (#162): the switch, when it turns itself off, Export and Clear log. A section of
 /// the home page, shown only where `DebuggingVisibility` says.
 struct KeyboardLogSection: View {
   @State private var until = KeyboardLogSection.activeUntil
+  @State private var keptOn = Settings.shared.keyboardDebugLogKeptOn
   @State private var size = 0
   private let dir = KeyboardLogStore.groupDirectory
 
   static var activeUntil: Date? { Settings.shared.keyboardDebugLogUntil.flatMap { $0 > Date() ? $0 : nil } }
 
+  private func setUntil(_ u: Date?) {
+    Settings.shared.keyboardDebugLogUntil = u
+    Settings.shared.keyboardDebugLogByTimingRun = false
+    until = u
+  }
+
   var body: some View {
     Section {
       Toggle("Keyboard debug log", isOn: Binding(get: { until != nil }, set: { on in
-        let u = on ? Date().addingTimeInterval(KeyboardLogStore.lifetime) : nil
-        Settings.shared.keyboardDebugLogUntil = u
-        Settings.shared.keyboardDebugLogByTimingRun = false
-        until = u
+        setUntil(on ? KeyboardLogStore.deadline(keptOn: keptOn) : nil)
       }))
       .accessibilityIdentifier("settings.debugLog")
+      // #281: no 24-hour limit, so every glitch is in the log when it is shared; remembered for the next time
+      Toggle("Keep it on", isOn: Binding(get: { keptOn }, set: { on in
+        keptOn = on
+        Settings.shared.keyboardDebugLogKeptOn = on
+        if until != nil { setUntil(KeyboardLogStore.deadline(keptOn: on)) }
+      }))
+      .accessibilityIdentifier("settings.debugLogKeptOn")
       if let until {
-        Text("On until \(until.formatted(date: .abbreviated, time: .shortened)). A red dot in the keyboard's suggestion bar shows it is recording.")
+        Text(KeyboardLogStore.isKeptOn(until)
+             ? "On until you turn it off, keeping the newest 8 MB. A red dot in the keyboard's suggestion bar shows it is recording."
+             : "On until \(until.formatted(date: .abbreviated, time: .shortened)). A red dot in the keyboard's suggestion bar shows it is recording.")
           .font(.footnote).foregroundStyle(.secondary)
+          .accessibilityIdentifier("settings.debugLogUntil")
         if Settings.shared.keyboardFullAccessSeen == nil {
           Text("The keyboard records only with Full Access: without it, iOS keeps this switch from the keyboard.").font(.footnote)
         }
@@ -717,10 +575,11 @@ struct KeyboardLogSection: View {
     } header: {
       Text("Debugging")
     } footer: {
-      Text("Records what you type with the v2t keyboard (keys, swipes, suggestions, corrections) to a file on this \(UIDevice.current.model), never in password, one-time-code or card fields, and turns itself off after 24 hours.")
+      Text("Records what you type with the v2t keyboard (keys, swipes, suggestions, corrections) to a file on this \(UIDevice.current.model), never in password, one-time-code or card fields. It turns itself off after 24 hours unless Keep it on is set.")
     }
     .onAppear {
       until = Self.activeUntil
+      keptOn = Settings.shared.keyboardDebugLogKeptOn
       size = dir.map(KeyboardDebugLog.size(in:)) ?? 0
     }
   }

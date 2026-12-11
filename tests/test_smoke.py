@@ -31,7 +31,7 @@ import numpy as np
 from scipy.io import wavfile
 
 from v2t import (
-    app, backends, bench, cli, config, coreml, menubar, models, nemotron, permissions, service, update,
+    app, backends, bench, cli, config, coreml, menubar, models, nemotron, permissions, priority, service, update,
 )
 
 
@@ -1473,14 +1473,122 @@ class V2TSmokeTests(unittest.TestCase):
         self.addCleanup(lock.close)
         config.ensure_dirs()
         config.last_audio_path().write_bytes(b"stale")
+        config.recordings_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (config.recordings_dir() / "2026-12-06T18-09-36Z-1.wav").write_bytes(b"stale")
         self._process_ones(
             config.Config(cleanup_enabled=False, keep_last_audio=False), 8
         )
         self.assertFalse(config.last_audio_path().exists())
+        self.assertEqual(config.kept_recordings(), [])
         self.assertEqual(config.read_status()["state"], "idle")
+
+        # keep_audio_count = 0 also disables retention and removes kept audio
+        config.last_audio_path().write_bytes(b"stale")
+        config.recordings_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (config.recordings_dir() / "2026-12-06T18-09-36Z-2.wav").write_bytes(b"stale")
+        self._process_ones(
+            config.Config(cleanup_enabled=False, keep_last_audio=True, keep_audio_count=0), 8
+        )
+        self.assertFalse(config.last_audio_path().exists())
+        self.assertEqual(config.kept_recordings(), [])
+
+    def test_recent_recordings_are_kept_up_to_keep_audio_count_and_matched_to_history(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        cfg = config.Config(cleanup_enabled=False, keep_audio_count=3)
+        for samples in (8, 16, 24, 32):
+            self._process_ones(cfg, samples)
+
+        rows = config.read_history()
+        self.assertEqual(len(rows), 4)
+        kept = config.kept_recordings()
+        self.assertEqual(len(kept), 3)
+        self.assertEqual(stat.S_IMODE(config.recordings_dir().stat().st_mode), 0o700)
+        self.assertIsNone(config.recording_for_id(rows[0]["id"]))
+
+        for row, expected_samples in zip(rows[1:], (16, 24, 32)):
+            path = config.recording_for_id(row["id"], row["ts"])
+            self.assertIsNotNone(path)
+            self.assertEqual(
+                path.name,
+                f"{config.recording_stamp(row['ts'])}-{row['id']}.wav",
+            )
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            rate, pcm = wavfile.read(path)
+            self.assertEqual((rate, pcm.shape), (16000, (expected_samples,)))
+
+        # A stale file sharing only the row id (e.g. from a rebuilt history.sqlite)
+        # must not match a newer row with a different timestamp.
+        stale = config.recordings_dir() / f"2020-01-01T00-00-00Z-{rows[0]['id']}.wav"
+        stale.write_bytes(b"old")
+        self.assertIsNone(config.recording_for_id(rows[0]["id"], rows[0]["ts"]))
+
+        last = config.last_audio_path()
+        self.assertEqual(wavfile.read(last)[1].shape, (32,))
+        self.assertEqual(last.stat().st_ino, config.recording_for_id(rows[-1]["id"], rows[-1]["ts"]).stat().st_ino)
+
+        code, out, _err = self._history_output([])
+        self.assertEqual(code, 0)
+        self.assertIn(config.recording_for_id(rows[-1]["id"], rows[-1]["ts"]).name, out)
+        self.assertNotIn(stale.name, out)
+
+    def test_recent_recordings_keep_last_n_when_history_is_off(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        cfg = config.Config(cleanup_enabled=False, save_history=False, keep_audio_count=3)
+        # 6 recordings in one UTC second (> 2 * keep_audio_count): pruned names must not
+        # be reused and mis-sorted ahead of newer recordings.
+        for samples in (8, 16, 24, 32, 40, 48):
+            self._process_ones(cfg, samples)
+
+        kept = config.kept_recordings()
+        self.assertEqual([wavfile.read(p)[1].shape[0] for p in kept], [32, 40, 48])
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (48,))
+
+    def test_keep_audio_count_config_defaults_sets_and_validates(self):
+        self.assertEqual(config.load().keep_audio_count, 10)
+        config.set_value("behavior.keep_audio_count", "5")
+        self.assertEqual(config.load().keep_audio_count, 5)
+        for bad in ("-1", "ten"):
+            with self.assertRaises(SystemExit):
+                config.set_value("behavior.keep_audio_count", bad)
+        config.write_config("[behavior]\nkeep_audio_count = true\n")
+        with self.assertRaises(SystemExit):
+            config.load()
+        # --path still prints all four paths even when config.toml is invalid
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = cli.cmd_config(["--path"])
+        self.assertEqual(code, 0)
+        for label in ("home:", "config:", "history:", "audio:"):
+            self.assertIn(label, output.getvalue())
+
+    def _fake_parakeet_stt(self):
+        """A ParakeetSTT wired to fake mlx/parakeet_mlx modules; returns (stt, sizes, clear_cache, modules)."""
+        sizes: list[int] = []
+        model = mock.Mock()
+        model.preprocessor_config.sample_rate = 16000
+        model.preprocessor_config.hop_length = 160
+        model.generate.side_effect = lambda mel: (
+            sizes.append(mel[1]) or [mock.Mock(text=f" part{len(sizes)} ")]
+        )
+        fake_mx = types.SimpleNamespace(array=np.asarray, clear_cache=mock.Mock())
+        audio_module = types.SimpleNamespace(
+            get_logmel=mock.Mock(side_effect=lambda pcm, cfg: ("mel", pcm.size))
+        )
+        stt = object.__new__(backends.ParakeetSTT)  # no model download
+        stt.model = model
+        modules = {
+            "mlx": mock.Mock(core=fake_mx),
+            "mlx.core": fake_mx,
+            "parakeet_mlx": mock.Mock(audio=audio_module),
+            "parakeet_mlx.audio": audio_module,
+        }
+        return stt, sizes, fake_mx.clear_cache, modules
 
     def test_parakeet_decode_runs_the_model_frees_its_buffers_and_skips_a_sub_hop_piece(self):
         model = mock.Mock()
+        model.preprocessor_config.sample_rate = 16000
         model.preprocessor_config.hop_length = 160
         model.generate.return_value = [mock.Mock(text=" piece words ")]
         fake_mx = types.SimpleNamespace(array=np.asarray, clear_cache=mock.Mock())
@@ -1506,6 +1614,34 @@ class V2TSmokeTests(unittest.TestCase):
         model.generate.assert_called_once_with(("mel", 16000))
         model.transcribe_stream.assert_not_called()
         fake_mx.clear_cache.assert_called_once()  # after the decode: freed buffers go back
+
+    def test_parakeet_decode_and_transcribe_cut_long_audio_into_pieces(self):
+        stt, sizes, clear_cache, modules = self._fake_parakeet_stt()
+        long_audio = self._speech_with_pauses(70, (27.0, 58.0))
+        short_audio = np.full(16000 * 59, 0.5, dtype=np.float32)
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+        ):
+            empty = stt.decode(np.zeros((0, 1), dtype=np.float32))
+            short_text = stt.decode(short_audio)
+            sizes_after_short = list(sizes)
+            sizes.clear()
+            long_text = stt.decode(long_audio)
+            sizes_after_decode = list(sizes)
+            sizes.clear()
+            file_text = stt.transcribe("long.wav")
+
+        self.assertEqual(empty, "")
+        self.assertEqual((short_text, sizes_after_short), ("part1", [16000 * 59]))
+        self.assertEqual(long_text, "part1 part2 part3")
+        self.assertEqual(sizes_after_decode, list(self._PIECE_SIZES))
+        self.assertEqual(file_text, "part1 part2 part3")
+        self.assertEqual(sizes, list(self._PIECE_SIZES))
+        read.assert_called_once_with("long.wav", 16000)
+        stt.model.transcribe.assert_not_called()
+        self.assertEqual(clear_cache.call_count, 1 + 3 + 3)
 
     @staticmethod
     def _speech_with_pauses(seconds: float, pauses_at: tuple[float, ...]) -> np.ndarray:
@@ -2591,35 +2727,54 @@ class V2TSmokeTests(unittest.TestCase):
     # 70 s with pauses at 27 s and 58 s: pieces end at 27.05 s and 58.05 s
     _PIECE_SIZES = (432800, 496000, 1120000 - 928800)
 
-    def _hold_long(self, voice, expect: list[str | None]):
+    def _hold_long(self, voice, expect: list, *, settle: bool = False):
         """Hold a 70 s recording, fed as 0-5 s, 5-60 s and 60-70 s; after each slice
-        wait for the worker to drain it and, where `expect` names one, for that
-        partial. Returns the partial seen after each slice, the paste mock and
-        the log lines."""
+        wait for the worker to drain it and, where `expect` names a partial string or
+        predicate `(partial, lines) -> bool`, for that evidence. With `settle`, also
+        wait for one full extra pass of the worker loop after the evidence lands so
+        tests asserting no follow-up preview ran observe that pass. Returns the
+        partial seen after each slice, the paste mock and the log lines."""
         lines: list[str] = []
         sink = app.logger.add(lambda m: lines.append(str(m)), format="{message}")
         self.addCleanup(app.logger.remove, sink)
         audio = self._speech_with_pauses(70, (27.0, 58.0))
+        ticks = [0]
+        check_input = voice._check_input
+
+        def count_tick():
+            check_input()
+            ticks[0] += 1
+
         with mock.patch.object(app.sd, "InputStream"):
             voice.start_recording()
-        worker = app.threading.Thread(target=voice.process_next)
-        worker.start()
-        self.addCleanup(worker.join)
-        statuses = []
-        for (lo, hi), wanted in zip(((0, 5), (5, 60), (60, 70)), expect):
-            frame = audio[lo * 16000 : hi * 16000].reshape(-1, 1)
-            voice.audio_callback(frame, len(frame), None, None)
-            for _ in range(100):
-                partial = config.read_status().get("partial")
-                drained = voice.live.fed == len(voice.live.frames)
-                if drained and (wanted is None or partial == wanted):
-                    break
-                app.time.sleep(0.02)
-            app.time.sleep(0.25)  # one more pass of the worker's 0.1 s loop
-            statuses.append(config.read_status().get("partial"))
-        with mock.patch.object(voice, "paste_to_cursor") as paste:
-            voice.stop_recording()  # a moment of wall clock: the audio decides
-            worker.join(timeout=5)
+        with mock.patch.object(voice, "_check_input", side_effect=count_tick):
+            worker = app.threading.Thread(target=voice.process_next)
+            worker.start()
+            self.addCleanup(worker.join)
+            statuses = []
+            for (lo, hi), wanted in zip(((0, 5), (5, 60), (60, 70)), expect):
+                frame = audio[lo * 16000 : hi * 16000].reshape(-1, 1)
+                voice.audio_callback(frame, len(frame), None, None)
+                for _ in range(250):
+                    partial = config.read_status().get("partial")
+                    drained = voice.live.fed == len(voice.live.frames)
+                    ready = (
+                        wanted is None
+                        or (wanted(partial, lines) if callable(wanted) else partial == wanted)
+                    )
+                    if drained and ready:
+                        break
+                    app.time.sleep(0.02)
+                if settle:
+                    target = ticks[0] + 2
+                    for _ in range(250):
+                        if ticks[0] >= target:
+                            break
+                        app.time.sleep(0.02)
+                statuses.append(config.read_status().get("partial"))
+            with mock.patch.object(voice, "paste_to_cursor") as paste:
+                voice.stop_recording()  # a moment of wall clock: the audio decides
+                worker.join(timeout=5)
         voice.live = None
         self.assertFalse(worker.is_alive())
         return statuses, paste, lines
@@ -2632,7 +2787,10 @@ class V2TSmokeTests(unittest.TestCase):
         order: list = []
         self._pieces_or_tail(voice, lambda audio: "tail", pieces=order)
 
-        statuses, paste, lines = self._hold_long(voice, [None, "piece tail", None])
+        statuses, paste, lines = self._hold_long(
+            voice,
+            [None, "piece tail", lambda _p, ls: any(line.startswith("Heard so far") and "70s" in line for line in ls)],
+        )
 
         self.assertEqual(order, list(self._PIECE_SIZES), "each piece once, the first at 60 s")
         self.assertEqual(statuses[1], "piece tail", "the first piece plus a preview of the rest")
@@ -2681,7 +2839,7 @@ class V2TSmokeTests(unittest.TestCase):
         previews: list[int] = []
         stt = self._pieces_only_stt(voice, decoded, previews)
 
-        statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        statuses, paste, lines = self._hold_long(voice, [None, "p tail", "p p tail"])
 
         self.assertEqual(decoded, list(self._PIECE_SIZES), "each piece once, the last on release")
         self.assertEqual(statuses[1], "p tail", "the pieces so far plus a preview of the rest")
@@ -2711,7 +2869,7 @@ class V2TSmokeTests(unittest.TestCase):
         )
         voice.stt = stt
 
-        statuses, paste, _lines = self._hold_long(voice, [None, "p", None])
+        statuses, paste, _lines = self._hold_long(voice, [None, "p", "p p"], settle=True)
 
         stt.decode.assert_not_called()  # Qwen3-ASR: a preview would be a full decode
         self.assertEqual(decoded, list(self._PIECE_SIZES))
@@ -2766,7 +2924,9 @@ class V2TSmokeTests(unittest.TestCase):
         calls: list = []
         self._recording_cleaner(voice, calls)
 
-        _statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        _statuses, paste, lines = self._hold_long(
+            voice, [None, lambda _p, _l: len(calls) >= 1, lambda p, _l: bool(p and "done." in p)]
+        )
 
         segment = "word " * 85 + "stop."
         rest = "after " + "more " * 10 + "done. last bit."
@@ -2793,7 +2953,7 @@ class V2TSmokeTests(unittest.TestCase):
             backends.PieceDecoder, "finish",
             lambda decoder: "Word " + " ".join(decoder.texts[0].split()[1:]) + " more last bit.",
         ):
-            _statuses, paste, _lines = self._hold_long(voice, [None, None, None])
+            _statuses, paste, _lines = self._hold_long(voice, [None, lambda _p, _l: len(calls) >= 1, None])
 
         whole = "Word " + "word " * 84 + "stop. after more last bit."
         self.assertEqual(calls[-1], (whole, False))
@@ -2810,7 +2970,15 @@ class V2TSmokeTests(unittest.TestCase):
         calls: list = []
         self._recording_cleaner(voice, calls, fail_while_held=True)
 
-        _statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        _statuses, paste, lines = self._hold_long(
+            voice,
+            [
+                None,
+                lambda _p, ls: any("Cleanup while recording off" in line for line in ls),
+                lambda p, _l: bool(p and "done." in p),
+            ],
+            settle=True,
+        )
 
         raw = " ".join(pieces)
         self.assertEqual(calls, [("word " * 85 + "stop.", True), (raw, False)])
@@ -2911,7 +3079,15 @@ class V2TSmokeTests(unittest.TestCase):
 
         self._pieces_or_tail(voice, tail)
 
-        statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        statuses, paste, lines = self._hold_long(
+            voice,
+            [
+                lambda _p, ls: any("Live preview off for this recording" in line for line in ls),
+                "piece",
+                "piece piece",
+            ],
+            settle=True,
+        )
 
         self.assertEqual(len(previews), 1, "off for the rest of the recording")
         self.assertIn("Live preview off for this recording: metal out of memory\n", lines)
@@ -3025,6 +3201,96 @@ class V2TSmokeTests(unittest.TestCase):
             (record["raw"], record["streamed"]), ("whole-file words", False)
         )
         self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (88000,))
+
+    def test_long_whole_file_paths_route_parakeet_through_piece_decoder(self):
+        long_audio = self._speech_with_pauses(70, (27.0, 58.0))
+        frame = long_audio.reshape(-1, 1)
+
+        # 1a. process_audio at matching sample_rate -> ParakeetSTT.decode -> PieceDecoder
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice.stt = stt
+        voice.processing = True
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(voice, "paste_to_cursor") as paste:
+            voice.process_audio([frame], 70.0)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "process_audio decodes in pieces")
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 1b. process_audio at a different capture rate -> temp WAV -> ParakeetSTT.transcribe -> PieceDecoder
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_48 = app.VoiceToText(
+            config.Config(cleanup_enabled=False, save_history=False, sample_rate=48000)
+        )
+        voice_48.stt = stt
+        voice_48.processing = True
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+            mock.patch.object(voice_48, "paste_to_cursor") as paste,
+        ):
+            voice_48.process_audio([np.full((48000, 1), 0.5, dtype=np.float32)], 70.0)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "WAV fallback decodes in pieces")
+        self.assertEqual(read.call_args.args[1], 16000)
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 2. process_live fallback when streaming fails while the key is held
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_held = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice_held.stt = stt
+        real_pieces = stt.pieces
+        calls = {"n": 0}
+
+        def fail_once_pieces():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("stream failed while held")
+            return real_pieces()
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(stt, "pieces", side_effect=fail_once_pieces),
+            mock.patch.object(app.sd, "InputStream"),
+            mock.patch.object(voice_held, "paste_to_cursor") as paste,
+        ):
+            voice_held.start_recording()
+            self.assertTrue(voice_held.process_next(timeout=0))  # fails while held, detaches
+            self.assertIsNone(voice_held.live)
+            voice_held.audio_callback(frame, len(frame), None, None)
+            voice_held.stop_recording()  # queues (frames, duration) for process_audio
+            self.assertTrue(voice_held.process_next(timeout=0))
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "while-held fallback decodes in pieces")
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 3. process_live fallback when streaming fails at release
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_rel = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice_rel.stt = stt
+        real_finish = backends.PieceDecoder.finish
+        finish_calls = {"n": 0}
+
+        def fail_first_finish(decoder):
+            finish_calls["n"] += 1
+            if finish_calls["n"] == 1:
+                raise RuntimeError("piece failed at release")
+            return real_finish(decoder)
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends.PieceDecoder, "finish", fail_first_finish),
+            mock.patch.object(app.sd, "InputStream"),
+            mock.patch.object(voice_rel, "paste_to_cursor") as paste,
+        ):
+            voice_rel.start_recording()
+            voice_rel.audio_callback(frame, len(frame), None, None)
+            voice_rel.stop_recording()
+            self.assertTrue(voice_rel.process_next(timeout=0))
+        # 1 live piece ran in the while loop before finish() raised; then the
+        # at-release fallback re-decoded the whole 70 s recording in pieces
+        self.assertEqual(sizes[:1], [self._PIECE_SIZES[0]])
+        self.assertEqual(sizes[1:], list(self._PIECE_SIZES), "at-release fallback decodes in pieces")
+        paste.assert_called_once_with("part2 part3 part4")
 
     def test_partials_reach_the_status_file_but_never_the_log(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -3329,16 +3595,155 @@ class V2TSmokeTests(unittest.TestCase):
             kCGHIDEventTap=0,
         )
 
-        with (
-            mock.patch.dict(
-                sys.modules, {"AppKit": fake_appkit, "Quartz": fake_quartz}
-            ),
-            mock.patch.object(app.time, "sleep"),
-        ):
+        with mock.patch.dict(sys.modules, {"AppKit": fake_appkit, "Quartz": fake_quartz}):
             voice.paste_to_cursor("dictated")
+            voice.restore_clipboard()
 
         pasteboard.clearContents.assert_called_once()
         pasteboard.writeObjects_.assert_not_called()
+
+    class _Item:
+        """An NSPasteboardItem: alloc().init(), then data by type."""
+
+        @classmethod
+        def alloc(cls):
+            return cls()
+
+        def init(self):
+            self.data = {}
+            return self
+
+        def setData_forType_(self, data, kind):
+            self.data[kind] = data
+
+        def types(self):
+            return list(self.data)
+
+        def dataForType_(self, kind):
+            return self.data.get(kind)
+
+    class _Pasteboard:
+        """The general pasteboard: items, and a change count every write bumps."""
+
+        TEXT = "public.utf8-plain-text"
+
+        def __init__(self, item_class, text):
+            self.item_class, self.changes, self.items = item_class, 0, []
+            self.copy(text)
+
+        def copy(self, text):  # what Cmd+C in another app does
+            self.clearContents()
+            self.setString_forType_(text, self.TEXT)
+
+        def text(self):
+            return self.items[0].dataForType_(self.TEXT) if self.items else None
+
+        def changeCount(self):
+            return self.changes
+
+        def pasteboardItems(self):
+            return list(self.items)
+
+        def clearContents(self):
+            self.items, self.changes = [], self.changes + 1
+
+        def setString_forType_(self, text, kind):
+            item = self.item_class.alloc().init()
+            item.setData_forType_(text, kind)
+            self.items = [item]
+            return True
+
+        def writeObjects_(self, items):
+            self.items = list(items)
+            return True
+
+    def _clipboard(self, text):
+        board = self._Pasteboard(self._Item, text)
+        appkit = types.SimpleNamespace(NSPasteboardItem=self._Item, NSPasteboardTypeString=board.TEXT)
+        patch = mock.patch.dict(sys.modules, {"AppKit": appkit})
+        patch.start()
+        self.addCleanup(patch.stop)
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        self.addCleanup(voice.restore_clipboard)
+        return voice, board
+
+    def test_an_app_slow_to_take_the_paste_still_gets_the_dictation(self):
+        # #276: v2t put the old clipboard back 0.3 s after Cmd+V, so an app that read the
+        # clipboard later pasted that instead of the dictation.
+        voice, board = self._clipboard("copied earlier")
+        pasted = []
+        reader = threading.Timer(0.6, lambda: pasted.append(board.text()))
+
+        t0 = time.perf_counter()
+        voice._paste(board, "dictated", reader.start)
+        returned_s = time.perf_counter() - t0
+        timer = voice.pending_restore[0]
+        reader.join(5)
+        timer.join(5)
+
+        self.assertEqual(pasted, ["dictated"])
+        self.assertEqual(board.text(), "copied earlier")
+        self.assertLess(returned_s, 0.25)  # the wait no longer holds up the next dictation
+
+    def test_a_paste_before_the_last_restore_keeps_the_users_clipboard(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "one", lambda: None)
+        voice._paste(board, "two", lambda: None)
+        voice.restore_clipboard()
+
+        self.assertEqual(board.text(), "copied earlier")
+
+    def test_a_timer_never_restores_a_later_paste(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "one", lambda: None)
+        first = voice.pending_restore
+        voice._paste(board, "two", lambda: None)
+        voice.restore_clipboard(only=first[1])  # the first paste's timer, firing late
+
+        self.assertEqual(board.text(), "two")
+        voice.restore_clipboard()
+        self.assertEqual(board.text(), "copied earlier")
+
+    def test_a_restart_brings_the_clipboard_back_first(self):
+        voice, board = self._clipboard("copied earlier")
+        voice._paste(board, "dictated", lambda: None)
+
+        with (
+            mock.patch.object(app, "CLIPBOARD_RESTORE_S", 0.05),
+            mock.patch.object(voice, "_await_mic_closed"),
+            mock.patch.object(voice, "_clear_status"),
+            mock.patch.object(app.os, "execv") as execv,
+        ):
+            voice._reload()
+
+        execv.assert_called_once()
+        self.assertEqual(board.text(), "copied earlier")
+        self.assertIsNone(voice.pending_restore)
+
+    def test_a_stop_while_the_clipboard_settles_stops_rather_than_restarts(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+
+        def stop_meanwhile():
+            voice.stopping = True
+
+        with (
+            mock.patch.object(voice, "settle_clipboard", side_effect=stop_meanwhile),
+            mock.patch.object(app.os, "execv") as execv,
+        ):
+            voice._restart_for_microphone()
+
+        execv.assert_not_called()
+
+    def test_a_copy_after_the_paste_is_kept(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "dictated", lambda: None)
+        board.copy("copied after")
+        voice.restore_clipboard()
+
+        self.assertEqual(board.text(), "copied after")
 
     def test_paste_aborts_before_clear_if_clipboard_snapshot_keeps_changing(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -3825,7 +4230,8 @@ class V2TSmokeTests(unittest.TestCase):
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
                 "cleanup.mode": "casual", "hotkey.key": "alt_r", "audio.sample_rate": 16000,
                 "behavior.pause_music": False, "behavior.save_history": True,
-                "behavior.keep_last_audio": True, "ollama.url": "http://localhost:11434",
+                "behavior.keep_last_audio": True, "behavior.keep_audio_count": 10,
+                "ollama.url": "http://localhost:11434",
             },
         })
 
@@ -4704,6 +5110,7 @@ class V2TSmokeTests(unittest.TestCase):
                 "--start",
             ],
         )
+        self.assertEqual(data["ProcessType"], "Interactive")
         self.assertTrue(data["RunAtLoad"])
         self.assertNotIn("KeepAlive", data)
         launchctl.assert_called_once_with("bootstrap", f"gui/{os.getuid()}", str(plist))
@@ -5214,10 +5621,10 @@ class V2TSmokeTests(unittest.TestCase):
             ("ship it", "Ship it to Claude.", "Ship it."),
             ("we think it is", "We think it's.", "We think it is."),
             # a dictionary word fixes one misheard word, not the phrase it swallowed
-            ("send clod the report today", "Send Claude today.", "Send Clod the report today."),
+            ("send clod the report today", "Send Claude today.", "Send clod the report today."),
             ("clock code is great", "Claude Code is great.", "Claude Code is great."),
             ("she leaves clod stays", "She left. Claude stays.", "She leaves. Claude stays."),
-            ("send clod one today", "Send Claude today.", "Send Clod one today."),
+            ("send clod one today", "Send Claude today.", "Send clod one today."),
             # one of a repeated word the cleanup dropped whole comes back
             ("I can can attend on Friday", "I attend on Friday.", "I can attend on Friday."),
             # words put back at the end go before the full stop, capitals kept
@@ -5254,7 +5661,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("fifty three cents", "US$53.", "Fifty three cents."),
             ("the balance is forty dollars today", "The balance is -US$40 today.", "The balance is forty dollars today."),
             ("one dollar and fifty cents", "$1+$50.", "one dollar and fifty cents."),
-            ("the balance is forty dollars today", "The balance is US$-40 today.", "The balance is Forty dollars today."),
+            ("the balance is forty dollars today", "The balance is US$-40 today.", "The balance is forty dollars today."),
             ("we ranked first and second", "We ranked 1st.", "We ranked first and second."),
             ("wait one second", "Wait 12th.", "Wait one second."),
             ("the twenty second of may", "The 20 of May.", "The twenty second of May."),
@@ -5386,17 +5793,43 @@ class V2TSmokeTests(unittest.TestCase):
             ("please ask clot clot about it", "Please ask Claude about it.", "Please ask Claude about it."),
             # a dictionary term in digits for the number words said
             ("use model five point one", "Use model 5.1.", "Use model 5.1."),
-            # a dictionary word swapped in for an unrelated word, or for a filler
-            ("we met him yesterday", "We met Claude yesterday.", "We met Him yesterday."),
+            # a dictionary word swapped in for an unrelated word, or for a filler (#89: mid-sentence stays lowercase)
+            ("we met him yesterday", "We met Claude yesterday.", "We met him yesterday."),
             ("uh at a good size", "Codex at a good size.", "Uh at a good size."),
+            ("she left. him too", "She left. Claude too.", "She left. Him too."),
+            ("she left? him too", "She left? Claude too.", "She left? Him too."),
+            ("she left! him too", "She left! Claude too.", "She left! Him too."),
+            ('she said "done." him', 'She said "done." Claude.', 'She said "done." Him.'),
+            ("she leaves him", "She left. Claude.", "She leaves. Him."),
+            ("she leaves him", "She left, Claude.", "She leaves, him."),
             # dictionary words recited beside the word they replace
-            ("ship it on friday", "Ship Claude Code Codex on Friday.", "Ship It on Friday."),
-            ("ask clot today", "Ask Claude Codex today.", "Ask Clot today."),
+            ("ship it on friday", "Ship Claude Code Codex on Friday.", "Ship it on Friday."),
+            ("ask clot today", "Ask Claude Codex today.", "Ask clot today."),
+            # (#90) numbers, digit-bearing dictionary terms, and bare "#" require spoken backing, used once
+            ("please send clod reports", "Please send 5 Claude reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send Claude GPT-4 reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send GPT-4 Claude reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send Claude 5.1 reports.", "Please send clod reports."),
+            ("please send four reports", "Please send 4 GPT-4 reports.", "Please send four reports."),
+            ("please send four reports", "Please send GPT-4 GPT-4 reports.", "Please send four reports."),
+            ("please send four reports", "Please send GPT-4 reports.", "Please send four reports."),
+            ("ask gpt four", "Ask GPT-4 4.", "Ask gpt four."),
+            ("ask gpt four", "Ask GPT-4 GPT-4.", "Ask gpt four."),
+            ("ask gpt five", "Ask GPT-4 5.", "Ask gpt five."),
+            ("ask gpt", "Ask GPT-4.", "Ask gpt."),
+            ("please send clod reports", "Please send # Claude reports.", "Please send clod reports."),
+            ("please send five reports", "Please send # 5 reports.", "Please send five reports."),
+            ("ask gpt four five", "Ask GPT-4 5.", "Ask GPT-4 5."),
         ]
         for raw, clean, expected in cases:
-            with self.subTest(raw=raw):
-                text, _counts = backends.keep_spoken_words(raw, clean, vocabulary)
-                self.assertEqual(text, expected)
+            for disfluencies in (False, True):
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, vocabulary, disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+        # without a dictionary entry, stray letters around digits are rejected too
+        for disfluencies in (False, True):
+            text, _counts = backends.keep_spoken_words("ask four", "Ask GPT-4.", [], disfluencies=disfluencies)
+            self.assertEqual(text, "Ask four.")
 
     def test_keep_spoken_words_with_disfluencies_lets_restarts_fillers_and_retractions_go(self):
         cases = [
@@ -5422,7 +5855,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("I can help but no promises tonight", "I can help tonight.", "I can help but no promises tonight."),
             ("Do you know if it runs?", "Do if it runs?", "Do you know if it runs?"),
             ("mail jo at brightline dot co", "Mail jo.brightline.co.", "Mail jo at brightline dot co."),
-            ("it needs 256 megs", "It needs 256 GB.", "It needs 256 Megs."),
+            ("it needs 256 megs", "It needs 256 GB.", "It needs 256 megs."),
             ("it was forty bucks", "It was 40.", "It was forty bucks."),
             ("mail jo at brightline dot co", "Mail jo@bright.lineco.", "Mail jo at brightline dot co."),
             ("I hope I can help", "I can help.", "I hope I can help."),
@@ -5492,7 +5925,7 @@ class V2TSmokeTests(unittest.TestCase):
             # two restarts never erase every copy of the word they repeat; an address never splits
             ("I uh I uh went home", "Uh went home.", "I I Uh went home."),
             ("mail jo at brightline dot co", "Mail jo@brightline .co.", "Mail jo at brightline dot .co."),
-            ("it was -40 bucks and two gigs", "It was -40 GB.", "It was -40 Bucks and two gigs."),
+            ("it was -40 bucks and two gigs", "It was -40 GB.", "It was -40 bucks and two gigs."),
             ("mail first dot middle dot last at team dot example dot co dot uk",
              "Mail first.middle.last@team.example.co.uk.", "Mail first.middle.last@team.example.co.uk."),
             # one restart of a repeated one goes, not both
@@ -7861,6 +8294,83 @@ class V2TSmokeTests(unittest.TestCase):
             meter.add(100.0 + 0.3 * index, samples)
         self.assertEqual(meter.segments(16000), [(0, 104000, 16000)])
 
+    def test_the_rate_meter_reads_sub_millisecond_blocks_with_jitter_at_the_rate_asked_for(self):
+        # Built-in MacBook Pro microphone with blocksize=0 delivers 15 frames every
+        # 0.9375 ms; occasional 1-3 ms scheduling delays must not be misread as 8 kHz.
+        import random
+
+        rng = random.Random(42)
+        meter, now = app.RateMeter(), 100.0
+        total = 0
+        for index in range(10667):  # ~10 s at 16 kHz in 15-frame blocks
+            due = 100.0 + (index + 1) * (15 / 16000)
+            if rng.random() < 0.03:
+                due += rng.uniform(0.0012, 0.003)
+            else:
+                due += abs(rng.gauss(0, 0.00005))
+            if 4.0 <= (index + 1) * (15 / 16000) < 4.35:
+                due = 104.35 + 1e-5 * index  # a 350 ms stall and catch-up burst
+            now = max(now + 1e-6, due)
+            meter.add(now, 15)
+            total += 15
+        self.assertEqual(meter.segments(16000), [(0, total, 16000)])
+
+    def test_the_rate_meter_detects_switches_on_sub_millisecond_and_narrowband_streams(self):
+        # Fixed 15-frame blocks switching from 16 kHz (0.9375 ms) to 48 kHz (0.3125 ms)
+        meter, now = app.RateMeter(), 100.0
+        for _ in range(2133):
+            now += 15 / 16000
+            meter.add(now, 15)
+        switch = meter.frames
+        for _ in range(6400):
+            now += 15 / 48000
+            meter.add(now, 15)
+        runs = meter.segments(16000)
+        self.assertEqual([rate for *_x, rate in runs], [16000, 48000], runs)
+        self.assertLessEqual(abs(runs[0][1] - switch), 480, runs)
+
+        # A genuine 8 kHz narrowband stream (e.g. Bluetooth HFP) is still detected
+        narrow = self._meter((2, 16000), (1.0, 0), (2, 8000))
+        self.assertEqual(narrow.segments(16000), [(0, 32000, 16000), (32000, 48000, 8000)])
+
+    def test_the_rate_meter_handles_micro_bursts_and_degenerate_inputs(self):
+        # Hardware delivering 3 rapid callbacks per 3 ms cycle at 16 kHz and 48 kHz
+        for rate in (16000, 48000):
+            meter, now = app.RateMeter(), 100.0
+            per = rate * 3 // 1000 // 3
+            for _ in range(1000):
+                for dt in (0.0029, 0.00005, 0.00005):
+                    now += dt
+                    meter.add(now, per)
+            with self.subTest(rate=rate):
+                self.assertEqual(meter.segments(16000), [(0, meter.frames, rate)])
+
+        # Frequent 100 ms stalls (every 200 ms) must not create a low-rate bias
+        stalled, now = app.RateMeter(), 100.0
+        for index in range(600):  # 6 s at 16 kHz in 10 ms blocks
+            due = 100.0 + 0.01 * (index + 1)
+            cycle = (index * 0.01) % 0.25
+            if 0.15 <= cycle < 0.25:
+                due = 100.0 + ((index * 0.01) // 0.25 + 1) * 0.25 + 1e-5 * index
+            now = max(now + 1e-6, due)
+            stalled.add(now, 160)
+        self.assertEqual(stalled.segments(16000), [(0, 600 * 160, 16000)])
+
+        # Empty, prefilled-only, single-block, frozen-clock, and zero-frame meters
+        self.assertEqual(app.RateMeter().segments(16000), [])
+        self.assertEqual(app.RateMeter(prefilled=500).segments(16000), [(0, 500, 16000)])
+        one = app.RateMeter()
+        one.add(100.0, 160)
+        self.assertEqual(one.segments(16000), [(0, 160, 16000)])
+        frozen = app.RateMeter()
+        for _ in range(50):
+            frozen.add(100.0, 160)
+        self.assertEqual(frozen.segments(16000), [(0, 8000, 16000)])
+        zeros = app.RateMeter()
+        for index in range(50):
+            zeros.add(100.0 + 0.01 * index, 0)
+        self.assertEqual(zeros.segments(16000), [])
+
     @staticmethod
     def _speak(voice, clock, seconds: float, rate: int, level: float = 0.25) -> np.ndarray:
         """Deliver `seconds` of audio to the callback in 10 ms blocks of the wall clock,
@@ -8087,6 +8597,158 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertIn("mic sent 48 kHz, resampled", first)
         self.assertIn("switched to MacBook Pro Microphone", first)
         self.assertNotIn("resampled", second)
+
+    def test_pinned_files_locks_within_limit_dedupes_and_handles_refusal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            small = root / "decoder.bnnsir"
+            small.write_bytes(b"a" * 32768)
+            other = root / "joint.bnnsir"
+            other.write_bytes(b"b" * 16384)
+            too_big = root / "huge.bnnsir"
+            too_big.write_bytes(b"c" * 65536)
+            empty = root / "empty.bnnsir"
+            empty.write_bytes(b"")
+
+            ok_lib = mock.Mock(mlock=mock.Mock(return_value=0), munlock=mock.Mock(return_value=0))
+            with mock.patch.object(priority, "_libc", return_value=ok_lib):
+                pinned = priority.PinnedFiles.pin(
+                    [small, small, empty, other, too_big], max_bytes=60000
+                )
+                try:
+                    self.assertEqual(pinned.paths, [small, other])
+                    self.assertEqual(pinned.bytes, 32768 + 16384)
+                    self.assertEqual(ok_lib.mlock.call_count, 2)
+                finally:
+                    pinned.close()
+                self.assertEqual(ok_lib.munlock.call_count, 2)
+            self.assertEqual(pinned.bytes, 0)
+            self.assertEqual(pinned.paths, [])
+
+            refused_lib = mock.Mock(
+                mlock=mock.Mock(return_value=-1), munlock=mock.Mock(return_value=0)
+            )
+            with mock.patch.object(priority, "_libc", return_value=refused_lib):
+                refused = priority.PinnedFiles.pin([small], max_bytes=60000)
+            self.assertEqual(refused.bytes, 0)
+            self.assertEqual(refused.paths, [])
+            refused_lib.mlock.assert_called_once()
+            refused_lib.munlock.assert_not_called()
+
+    def test_coreml_pins_newly_mapped_bnns_files_and_warms_only_after_idle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir()
+            (folder / coreml.FILES[4]).write_text("{}")
+            existing = folder / "existing.bnnsir"
+            existing.write_bytes(b"x" * 16384)
+            decoder_bnns = folder / "decoder.bnnsir"
+            decoder_bnns.write_bytes(b"y" * 32768)
+
+            ok_lib = mock.Mock(mlock=mock.Mock(return_value=0), munlock=mock.Mock(return_value=0))
+            with (
+                mock.patch.object(priority, "_libc", return_value=ok_lib),
+                mock.patch.object(coreml, "_import_coremltools", return_value=mock.Mock()),
+                mock.patch.object(
+                    priority,
+                    "mapped_coreml_files",
+                    side_effect=[[existing], [existing, decoder_bnns]],
+                ),
+                mock.patch.object(priority.PinnedFiles, "pin", wraps=priority.PinnedFiles.pin) as pin,
+            ):
+                model = coreml.CoreMLParakeet(folder)
+                pin.assert_called_once_with([decoder_bnns])
+                self.assertEqual(model._pinned.paths, [decoder_bnns])
+                model.close()
+            ok_lib.munlock.assert_called_once()
+            self.assertIsNone(model._pinned)
+
+            calls = []
+            model.window = lambda pcm: calls.append(len(pcm)) or ""
+            with mock.patch.object(coreml.time, "perf_counter", side_effect=[100.0, 130.0, 200.0, 200.0, 200.05]):
+                model._last_used = coreml.time.perf_counter()
+                self.assertIsNone(model.warm_if_idle(idle_s=60.0))
+                self.assertEqual(calls, [])
+                elapsed = model.warm_if_idle(idle_s=60.0)
+            self.assertAlmostEqual(elapsed, 0.05, places=2)
+            self.assertEqual(calls, [coreml.SAMPLE_RATE])
+
+    def test_live_dictation_prefetches_stt_warms_while_recording_and_ends_activity(self):
+        voice, _tap = self._tapper()
+        voice.stt = mock.Mock(streaming=True, sample_rate=16000)
+        voice.cleaner = mock.Mock()
+
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+
+        voice.stt.prefetch.assert_called_once_with()
+        voice.cleaner.prefetch.assert_called_once_with()
+
+        live = app.LiveTranscription([np.full((1600, 1), 0.1, dtype=np.float32)])
+        warmed = []
+
+        def warm():
+            warmed.append(not live.done.is_set())
+            live.finish(0.1)
+
+        voice.stt.warm_if_idle.side_effect = warm
+        voice.stt.pieces.return_value = backends.PieceDecoder(lambda _a: "hello", 16000)
+        voice.cleaner = None
+        voice.paste_to_cursor = mock.Mock()
+        token = object()
+        with (
+            mock.patch.object(priority, "set_thread_qos") as set_qos,
+            mock.patch.object(priority, "begin_activity", return_value=token) as begin,
+            mock.patch.object(priority, "end_activity") as end,
+        ):
+            voice.process_live(live)
+
+        self.assertEqual(warmed, [True])
+        set_qos.assert_called_with(priority.QOS_USER_INTERACTIVE)
+        begin.assert_called_once_with("Voice2Text active dictation", latency_critical=True)
+        end.assert_called_once_with(token)
+
+    def test_non_streaming_recording_warms_stt_while_recording_on_model_thread(self):
+        voice, _tap = self._tapper()
+        voice.cfg = config.Config(sample_rate=48000, cleanup_enabled=False)
+        voice.stt = mock.Mock(streaming=True, sample_rate=16000)
+        voice.cleaner = None
+        self.assertFalse(voice.can_stream())
+
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        self.assertTrue(voice.recording)
+        self.assertTrue(voice.jobs.empty())
+        voice.stt.warm_if_idle.assert_not_called()
+
+        warmed_while_recording = []
+        voice.stt.warm_if_idle.side_effect = lambda: warmed_while_recording.append(voice.recording)
+        self.assertTrue(voice.process_next(timeout=0))
+        self.assertEqual(warmed_while_recording, [True])
+        voice.stt.warm_if_idle.assert_called_once_with()
+
+        voice.audio_callback(np.ones((8, 1), dtype=np.float32), 8, None, None)
+        voice.stop_recording()
+        frames, _duration = voice.jobs.get_nowait()
+        self.assertEqual(len(frames), 1)
+
+    def test_priority_helpers_are_safe_noops_off_darwin(self):
+        priority.end_activity(None)
+        priority.end_activity(object())
+        if sys.platform == "darwin":
+            token = priority.begin_activity("smoke test", latency_critical=True)
+            self.assertIsNotNone(token)
+            priority.end_activity(token)
+            priority.end_activity(token)
+        with mock.patch.object(priority.sys, "platform", "linux"):
+            self.assertFalse(priority.set_thread_qos())
+            self.assertFalse(priority.set_important_io())
+            self.assertIsNone(priority.begin_activity("test"))
+            priority.end_activity(object())
+            self.assertEqual(priority.mapped_coreml_files(), [])
+            pinned = priority.PinnedFiles.pin([Path("/nonexistent")])
+            self.assertEqual(pinned.bytes, 0)
 
 
 if __name__ == "__main__":

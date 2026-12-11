@@ -25,14 +25,24 @@ struct Voice2TextApp {
 final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
-    private var engine: Process?
+    private var engine: Process? {
+        didSet { updateActivity() }
+    }
+    /// Activity tokens keeping macOS from App-Napping this accessory app and throttling its
+    /// child engine to Utility QoS (PRI 20): engineActivity holds while the engine runs (still
+    /// allowing Mac idle sleep), dictationActivity adds latencyCritical while dictating.
+    private var engineActivity: NSObjectProtocol?
+    private var dictationActivity: NSObjectProtocol?
     /// When this app started the engine and when it asked it to stop, for the
     /// seconds in v2t.log's "engine exited" line (#207).
     private var engineStartedAt: Date?
     private var engineStopAskedAt: Date?
     private var timer: Timer?
     private var phase = "off" {
-        didSet { noteLifecycle(from: oldValue) }
+        didSet {
+            noteLifecycle(from: oldValue)
+            updateActivity()
+        }
     }
     /// A restart in progress (Restart, an update, a setting applied by the engine), so the
     /// pill says "Restarting…" for the stop and keeps going through the loads.
@@ -88,6 +98,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var checkingForUpdate = false
     private var updating = false
     private var updateFailed = false
+    /// The app's version on disk when brew replaced the bundle under the running app, read as the menu opens.
+    private var appliedUpdate: String?
+    private var appliedCheckedAt: Date?
 
     /// The running engine reloads on SIGHUP and reads the config.toml these switches write
     /// (not one from --config, and no flags overriding it).
@@ -144,6 +157,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.refresh()
             self?.checkForUpdate()
+            self?.refreshAppliedUpdate()
         }
         // Opening the app starts dictation once both grants exist, so nobody
         // has to press Start after a login, an upgrade or a relaunch. Without
@@ -187,9 +201,52 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             while engine.isRunning && Date() < deadline { usleep(50_000) }
             if engine.isRunning { kill(engine.processIdentifier, SIGKILL) }
         }
+        endActivities()
         logHandle?.closeFile()
         logHandle = nil
         if lockFD >= 0 { close(lockFD) }
+    }
+
+    private static let activeDictationPhases: Set<String> = [
+        "recording", "transcribing", "cleaning", "delivering",
+    ]
+
+    /// Holds `.userInitiatedAllowingIdleSystemSleep` while our engine runs so macOS never
+    /// App-Naps this accessory app or cascades Utility QoS throttling to its Python child,
+    /// and adds `.latencyCritical` during active dictation for zero timer coalescing.
+    private func updateActivity() {
+        let shouldHoldEngine = engine != nil
+        if shouldHoldEngine && engineActivity == nil {
+            engineActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep],
+                reason: "Keep Voice2Text push-to-talk engine responsive"
+            )
+        } else if !shouldHoldEngine, let token = engineActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            engineActivity = nil
+        }
+
+        let shouldHoldDictation = Self.activeDictationPhases.contains(phase)
+        if shouldHoldDictation && dictationActivity == nil {
+            dictationActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "Voice2Text active dictation"
+            )
+        } else if !shouldHoldDictation, let token = dictationActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            dictationActivity = nil
+        }
+    }
+
+    private func endActivities() {
+        if let token = dictationActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            dictationActivity = nil
+        }
+        if let token = engineActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            engineActivity = nil
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -603,7 +660,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateCheckedAt = Date()
         checkingForUpdate = true
         var arguments = ["update", "--json", "--app", Bundle.main.bundlePath]
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+        if let version = Self.runningVersion {
             arguments += ["--app-version", version]
         }
         let environment = engineEnvironment(python: python)
@@ -617,6 +674,25 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.render()
             }
         }
+    }
+
+    private static let runningVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+
+    /// The version in the bundle's Info.plist on disk, which brew rewrites when it upgrades the app in place.
+    private static var versionOnDisk: String? {
+        let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
+        return NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"] as? String
+    }
+
+    /// Notices, at most once a minute or as the menu opens, that brew put a newer app on disk
+    /// under the running one, for the badge and the "update applied" row.
+    private func refreshAppliedUpdate(force: Bool = false) {
+        if !force, let last = appliedCheckedAt, Date().timeIntervalSince(last) < 60 { return }
+        appliedCheckedAt = Date()
+        let onDisk = Self.versionOnDisk.flatMap { $0 == Self.runningVersion ? nil : $0 }
+        guard onDisk != appliedUpdate else { return }
+        appliedUpdate = onDisk
+        render()
     }
 
     private var availableUpdate: String? {
@@ -688,34 +764,42 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Quits, and runs `command` (reopen, or rebuild and reopen) once this process
-    /// has gone. The waiter leaves this app's process group first, so a login
-    /// agent's teardown of the group does not take it along.
-    private func relaunchApp(_ command: [String], python: String) {
-        let waiter = Process()
-        waiter.executableURL = URL(fileURLWithPath: python)
-        waiter.arguments = ["-c", """
-            import os, sys, time
-            if os.fork(): os._exit(0)
-            os.setsid()
-            pid = int(sys.argv[1])
-            while True:
-                try: os.kill(pid, 0)
-                except ProcessLookupError: break
-                time.sleep(0.5)
-            os.execv(sys.argv[2], sys.argv[2:])
-            """, String(getpid())] + command
-        waiter.environment = engineEnvironment(python: python)
-        waiter.standardInput = FileHandle.nullDevice
-        do {
-            try waiter.run()
-            waiter.waitUntilExit()  // the fork returns at once
-        } catch {
-            appendLog("could not relaunch: \(error.localizedDescription); quit and reopen Voice2Text")
+    /// has gone. The waiter is a shell in a session of its own, so a login agent's
+    /// teardown of this app's process group does not take it along, and it needs no
+    /// engine: a relaunch into an app brew replaced works before v2t is installed.
+    private func relaunchApp(_ command: [String], python: String?) {
+        let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.5; done; shift; exec \"$@\""
+        let arguments = ["/bin/sh", "-c", script, "sh", String(getpid())] + command
+        let environment = (python.map(engineEnvironment) ?? ProcessInfo.processInfo.environment).map { "\($0)=\($1)" }
+        let log = home.appendingPathComponent("run/v2t.log").path
+        guard Self.spawnInOwnSession(arguments, environment: environment, log: log) else {
+            appendLog("could not relaunch; quit and reopen Voice2Text")
             return
         }
         appendLog("quitting to relaunch: \(command.joined(separator: " "))")
         restarting = true  // the pill says "Restarting…", not "Stopping…", while the update relaunches
         quitSoon()
+    }
+
+    /// Starts `arguments` as the leader of a new session, with stdin from /dev/null and its
+    /// output appended to `log`. It inherits no other descriptor: holding menubar.lock would
+    /// make the reopened app quit as a second copy.
+    private static func spawnInOwnSession(_ arguments: [String], environment: [String], log: String) -> Bool {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, log, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+        posix_spawn_file_actions_adddup2(&actions, 1, 2)
+        let argv = arguments.map { strdup($0) } + [nil]
+        let envp = environment.map { strdup($0) } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+        var pid: pid_t = 0
+        return posix_spawn(&pid, arguments[0], &actions, &attributes, argv, envp) == 0
     }
 
     private func refresh() {
@@ -879,9 +963,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let lifecycleFlashSeconds: TimeInterval = 1.4
 
     // The menu is rebuilt on every state change and every open. Layout, top to
-    // bottom: state (bold, with its symbol) and the models under it in small
-    // grey type; start/stop; the last transcription with a copy action; the two
-    // permission rows with coloured status dots; links; quit.
+    // bottom: a header with the state's badge and a start/stop switch, then any
+    // row that needs a click (grants, another copy); tiles for History, Dictionary,
+    // Log and the window; the last transcription, a click copies it; the three
+    // pickers with their current values in grey; the version or a two-line update
+    // row with Release Notes; More (settings, config, restart, feedback); Quit.
     private func render() {
         updatePill()
         syncAppState()
@@ -898,7 +984,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // likewise the speech model, prepared by a helper process meanwhile (#244)
         let sttLoading = status["stt_loading"] as? Bool == true
         let other = otherCopy
-        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
@@ -921,7 +1007,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let icon = NSImage(systemSymbolName: presentation.0, accessibilityDescription: presentation.1)
             ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: presentation.1)
         icon?.isTemplate = true
-        item.button?.image = icon
+        item.button?.image = icon.map { availableUpdate != nil || appliedUpdate != nil ? badgedForUpdate($0) : $0 }
         item.button?.imagePosition = .imageOnly
         item.button?.title = ""
         item.button?.toolTip = heardTail.isEmpty ? presentation.1 : "\(presentation.1)\n…\(heardTail)"
@@ -930,84 +1016,49 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // would close a submenu under the pointer. Opening rebuilds it fresh.
         guard !menuIsOpen else { return }
         menu.removeAllItems()
+        let busy = ["permissions", "starting", "stopping", "awaiting-accessibility"].contains(phase)
 
-        let state = add(presentation.1, image: symbol(presentation.0, color: presentation.2), enabled: false)
-        state.attributedTitle = NSAttributedString(
-            string: presentation.1,
-            attributes: [.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)]
-        )
-        if !stt.isEmpty && !cleanup.isEmpty {
-            let models = "\(stt) · \(cleanup == "off" ? "no cleanup" : "clean: \(cleanup)")"
-            add(models, enabled: false).attributedTitle = secondary(models)
-        }
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-            add("Version \(version)", enabled: false).attributedTitle = secondary("Version \(version)")
-        }
-        if phase == "no-engine" {
-            // A prebuilt shell (brew cask) with no engine to run: name the one command.
-            let hint = "Run: uv tool install --python 3.13 --compile-bytecode voice2text"
-            add(hint, enabled: false).attributedTitle = secondary(hint)
-        }
-        if let other {
-            let folder = (other.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
-            let warning = add("Another copy in \(folder)", image: symbol("exclamationmark.triangle", color: .systemOrange), enabled: false)
-            warning.toolTip = "Both copies share one identity, so each takes the other's Microphone and Accessibility permissions."
-            if engine == nil && canResolveOtherCopy {
-                add(runningFromSystemCopy ? "Move Other Copy to Bin" : "Switch to /Applications Copy",
-                    action: #selector(resolveOtherCopy), image: symbol(runningFromSystemCopy ? "trash" : "arrow.right.circle"))
-            }
-        }
+        // The header: what v2t is doing, and a switch that starts and stops it, as Tailscale's does.
+        let header = NSMenuItem()
+        header.view = MenuHeaderView(
+            title: "Voice2Text", subtitle: externalEngine ? "\(presentation.1) · running from terminal" : presentation.1,
+            glyph: presentation.0, tint: presentation.2,
+            on: engine != nil || externalEngine,
+            switchEnabled: !busy && !externalEngine,  // a terminal's engine stops in its terminal
+            target: self, action: #selector(toggleEngine(_:)))
+        menu.addItem(header)
+        addAttentionRows(other: other, microphone: microphone, accessibility: accessibility)
         menu.addItem(.separator())
 
-        if phase == "cancelled" {
-            add("Undo Cancel · Resume Dictation", action: #selector(undoDictation), image: symbol("arrow.uturn.backward"))
-        }
-        if externalEngine { add("Running from terminal", image: symbol("terminal"), enabled: false) }
-        else if phase == "permissions" || phase == "starting" { add("Starting…", image: symbol("hourglass"), enabled: false) }
-        else if phase == "stopping" { add("Stopping…", image: symbol("hourglass"), enabled: false) }
-        else if phase == "awaiting-accessibility" { add("Cancel Start", action: #selector(cancelStart), image: symbol("xmark")) }
-        else if engine == nil { add("Start v2t", action: #selector(start), image: symbol("play.fill"), key: "s") }
-        else { add("Stop v2t", action: #selector(stop), image: symbol("stop.fill"), key: "s") }
-        // Restart only the engine: the app stays, and so does its menu-bar icon.
-        if !["permissions", "starting", "stopping", "awaiting-accessibility"].contains(phase)
-            && (engine != nil || (externalEngine && engineRestartsOnSignal)) {
-            add("Restart v2t", action: #selector(restartEngine), image: symbol("arrow.clockwise"), key: "r")
-        }
-        if updating {
-            add("Updating Voice2Text…", image: symbol("hourglass"), enabled: false)
-        } else if let latest = availableUpdate {
-            add("Update to v\(latest)", action: #selector(runUpdate), image: symbol("arrow.down.circle"))
-            if updateFailed {
-                add("Last update failed — open Log", enabled: false).attributedTitle = secondary("Last update failed — open Log")
-            }
-        }
+        let tiles = NSMenuItem()
+        tiles.view = MenuTilesView(tiles: [
+            ("clock.arrow.circlepath", "History", #selector(openHistory)),
+            ("character.book.closed", "Dictionary", #selector(openDictionary)),
+            ("doc.text", "Log", #selector(openLog)),
+            ("macwindow", "Open", #selector(openWindow)),
+        ], target: self)
+        menu.addItem(tiles)
         menu.addItem(.separator())
 
         if let last = lastTranscription {
-            add("Last transcription", enabled: false).attributedTitle = secondary("Last transcription")
-            let preview = add(excerpt(last), enabled: false)
-            preview.attributedTitle = NSAttributedString(string: excerpt(last), attributes: [.font: NSFont.menuFont(ofSize: 12)])
-            preview.toolTip = last
-            add("Copy Last Transcription", action: #selector(copyLast), image: symbol("doc.on.doc"), key: "c")
+            let row = add("Copy Last Transcription", action: #selector(copyLast), key: "c")
+            row.attributedTitle = twoLine(excerpt(last, limit: 44), "Click to copy the last transcription")
+            row.toolTip = last
             menu.addItem(.separator())
         }
 
-        // Only what still needs doing: granted permissions no longer take two rows.
-        if !microphone {
-            add("Microphone · Click to grant", action: #selector(openMicrophone), image: statusDot(false))
+        if let rows = models["transcription"] as? [[String: Any]], !rows.isEmpty {
+            transcriptionPicker = NSMenu()
+            fillModelMenu(transcriptionPicker, rows)
+            add("Transcription").attributedTitle = withValue("Transcription", stt.isEmpty ? Self.currentLabel(rows) : stt)
+            menu.items.last?.submenu = transcriptionPicker
         }
-        if !accessibility {
-            add("Accessibility · Click to grant", action: #selector(openAccessibility), image: statusDot(false))
+        if let rows = models["cleanup"] as? [[String: Any]], !rows.isEmpty {
+            cleanupPicker = NSMenu()
+            fillModelMenu(cleanupPicker, rows)
+            add("Cleanup").attributedTitle = withValue("Cleanup", cleanup.isEmpty ? Self.currentLabel(rows) : cleanup == "off" ? "Off" : cleanup)
+            menu.items.last?.submenu = cleanupPicker
         }
-        if globeKeyOpensSomething {
-            let row = add("Globe Key · Click to set Do Nothing", action: #selector(openKeyboardSettings), image: statusDot(false))
-            row.toolTip = "Until \"Press 🌐 key to\" is Do Nothing, pressing Fn can also open the emoji picker or switch input source, and dictated text can land there."
-        }
-        if ["permission-error", "awaiting-accessibility"].contains(phase) {
-            add("Reset Permissions", action: #selector(resetPermissions), image: symbol("arrow.counterclockwise"))
-        }
-        if !microphone || !accessibility || globeKeyOpensSomething { menu.addItem(.separator()) }
-
         let pillStyles = NSMenu()
         for style in PillStyle.allCases {
             let row = NSMenuItem(title: style.title, action: #selector(choosePill(_:)), keyEquivalent: "")
@@ -1016,31 +1067,126 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row.state = style == pill.style ? .on : .off
             pillStyles.addItem(row)
         }
-        if appState.onboarding != nil {
-            add("Finish Setting Up…", action: #selector(openWindow), image: symbol("checklist"))
-        }
-        add("Open Voice2Text…", action: #selector(openWindow), image: symbol("macwindow"), key: ",")
-        add("Pill", image: symbol("capsule")).submenu = pillStyles
-        if let rows = models["transcription"] as? [[String: Any]], !rows.isEmpty {
-            transcriptionPicker = NSMenu()
-            fillModelMenu(transcriptionPicker, rows)
-            add("Transcription Model", image: symbol("waveform")).submenu = transcriptionPicker
-        }
-        if let rows = models["cleanup"] as? [[String: Any]], !rows.isEmpty {
-            cleanupPicker = NSMenu()
-            fillModelMenu(cleanupPicker, rows)
-            add("Cleanup Model", image: symbol("text.badge.checkmark")).submenu = cleanupPicker
-        }
-        if !settings.isEmpty { add("Settings", image: symbol("slider.horizontal.3")).submenu = settingsMenu() }
-        add("Config Folder", image: symbol("gearshape")).submenu = configMenu()
-        add("Transcription History", action: #selector(openHistory), image: symbol("clock.arrow.circlepath"))
-        // the menu is built on the main thread, where the sync lives
-        let dictionary = add("Dictionary", image: symbol("character.book.closed"))
-        MainActor.assumeIsolated { dictionary.submenu = dictionaryMenu() }
-        add("Log", action: #selector(openLog), image: symbol("doc.text"))
-        add("Send Feedback…", action: #selector(openFeedback), image: symbol("bubble.left"))
+        add("Pill").attributedTitle = withValue("Pill", pill.style.title)
+        menu.items.last?.submenu = pillStyles
         menu.addItem(.separator())
+
+        addUpdateRows()
+        menu.addItem(.separator())
+
+        if appState.onboarding != nil { add("Finish Setting Up…", action: #selector(openWindow)) }
+        // The rest, opened less often, under More.
+        let more = NSMenu()
+        func moreRow(_ title: String, _ action: Selector?, key: String = "") -> NSMenuItem {
+            let row = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            row.target = self
+            more.addItem(row)
+            return row
+        }
+        if !settings.isEmpty { moreRow("Settings", nil).submenu = settingsMenu() }
+        // the menu is built on the main thread, where the sync lives
+        let dictionary = moreRow("Dictionary", nil)
+        MainActor.assumeIsolated { dictionary.submenu = dictionaryMenu() }
+        moreRow("Config Folder", nil).submenu = configMenu()
+        _ = moreRow("Open Voice2Text…", #selector(openWindow), key: ",")
+        if !busy && (engine != nil || (externalEngine && engineRestartsOnSignal)) {
+            _ = moreRow("Restart v2t", #selector(restartEngine), key: "r")
+        }
+        _ = moreRow("Send Feedback…", #selector(openFeedback))
+        add("More").submenu = more
         add("Quit Voice2Text", action: #selector(quit), key: "q")
+    }
+
+    /// Rows that only show when something needs a click: another copy, an undo, missing grants.
+    private func addAttentionRows(other: URL?, microphone: Bool, accessibility: Bool) {
+        if phase == "no-engine" {
+            // A prebuilt shell (brew cask) with no engine to run: name the one command.
+            let hint = "Run: uv tool install --python 3.13 --compile-bytecode voice2text"
+            add(hint, enabled: false).attributedTitle = secondary(hint)
+        }
+        if let other {
+            let folder = (other.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+            let warning = add("⚠︎ Another copy in \(folder)", enabled: false)
+            warning.toolTip = "Both copies share one identity, so each takes the other's Microphone and Accessibility permissions."
+            if engine == nil && canResolveOtherCopy {
+                add(runningFromSystemCopy ? "Move Other Copy to Bin" : "Switch to /Applications Copy", action: #selector(resolveOtherCopy))
+            }
+        }
+        if phase == "cancelled" {
+            add("Undo Cancel · Resume Dictation", action: #selector(undoDictation))
+        }
+        if !microphone {
+            add("Microphone", action: #selector(openMicrophone)).attributedTitle = twoLine("Microphone", "Click to grant")
+        }
+        if !accessibility {
+            add("Accessibility", action: #selector(openAccessibility)).attributedTitle = twoLine("Accessibility", "Click to grant")
+        }
+        if globeKeyOpensSomething {
+            let row = add("Globe Key", action: #selector(openKeyboardSettings))
+            row.attributedTitle = twoLine("Globe Key", "Click to set Do Nothing")
+            row.toolTip = "Until \"Press 🌐 key to\" is Do Nothing, pressing Fn can also open the emoji picker or switch input source, and dictated text can land there."
+        }
+        if phase == "awaiting-accessibility" { add("Cancel Start", action: #selector(cancelStart)) }
+        if ["permission-error", "awaiting-accessibility"].contains(phase) {
+            add("Reset Permissions", action: #selector(resetPermissions))
+        }
+    }
+
+    /// The version, and Tailscale's two-line update rows: one to update, or one to relaunch
+    /// into a version already on disk (brew upgraded the app underneath it).
+    private func addUpdateRows() {
+        if updating {
+            add("Updating…", enabled: false).attributedTitle = twoLine("Updating to v\(availableUpdate ?? "")…", "v2t restarts when it is done")
+        } else if let applied = appliedUpdate {
+            add("Relaunch", action: #selector(relaunchApplied)).attributedTitle = twoLine("Version \(applied) update applied", "Click to relaunch Voice2Text")
+            add("Release Notes", action: #selector(openReleaseNotes)).representedObject = applied
+        } else if let latest = availableUpdate {
+            add("Update", action: #selector(runUpdate)).attributedTitle = twoLine("Version \(latest) available",
+                updateFailed ? "Last update failed, see Log" : "Click to update and restart")
+            add("Release Notes", action: #selector(openReleaseNotes)).representedObject = latest
+        } else {
+            let version = "Version \(Self.runningVersion ?? "?")"
+            add(version, enabled: false).attributedTitle = secondary(version)
+        }
+    }
+
+    /// The configured choice in a picker's rows, for when no engine runs to report one.
+    private static func currentLabel(_ rows: [[String: Any]]) -> String {
+        rows.first { $0["current"] as? Bool == true }?["label"] as? String ?? ""
+    }
+
+    /// A row's name with its current value after it in grey: "Cleanup   Off".
+    private func withValue(_ title: String, _ value: String) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+        if !value.isEmpty { text.append(NSAttributedString(string: "   ")); text.append(secondary(value)) }
+        return text
+    }
+
+    private func twoLine(_ title: String, _ detail: String, titleFont: NSFont = .menuFont(ofSize: 0)) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: title, attributes: [.font: titleFont])
+        guard !detail.isEmpty else { return text }
+        text.append(NSAttributedString(string: "\n" + detail, attributes: [
+            .font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+        ]))
+        return text
+    }
+
+    /// Closes the menu first: while it is open the header is not redrawn, so a switch left
+    /// in hand could show a start the engine's stopping phase had refused.
+    @objc private func toggleEngine(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        menu.cancelTracking()
+        DispatchQueue.main.async { [weak self] in if on { self?.start() } else { self?.stop() } }
+    }
+
+    @objc private func relaunchApplied() {
+        relaunchApp(["/usr/bin/open", Bundle.main.bundlePath], python: pythonExecutable)
+    }
+
+    @objc private func openReleaseNotes(_ sender: NSMenuItem) {
+        guard let version = sender.representedObject as? String,
+              let url = URL(string: "https://github.com/lucharo/voice2text/releases/tag/v\(version)") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// A picker about to open re-reads the rows (about 90 ms), unless they were read
@@ -1056,6 +1202,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard menu === self.menu else { return }
         loadLastTranscription()
         loadSettings()
+        refreshAppliedUpdate(force: true)
         rendered = ""
         render()
         menuIsOpen = true
@@ -1081,10 +1228,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @discardableResult
-    private func add(_ title: String, action: Selector? = nil, image: NSImage? = nil, key: String = "", enabled: Bool = true) -> NSMenuItem {
+    private func add(_ title: String, action: Selector? = nil, key: String = "", enabled: Bool = true) -> NSMenuItem {
         let row = NSMenuItem(title: title, action: action, keyEquivalent: key)
         row.target = self
-        row.image = image
         row.isEnabled = enabled
         menu.addItem(row)
         return row
@@ -1095,18 +1241,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .font: NSFont.menuFont(ofSize: 11),
             .foregroundColor: NSColor.secondaryLabelColor,
         ])
-    }
-
-    private func symbol(_ name: String, color: NSColor? = nil) -> NSImage? {
-        var configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-        if let color { configuration = configuration.applying(.init(paletteColors: [color])) }
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
-        image?.isTemplate = color == nil
-        return image
-    }
-
-    private func statusDot(_ granted: Bool) -> NSImage? {
-        symbol(granted ? "checkmark.circle.fill" : "circle", color: granted ? .systemGreen : .systemOrange)
     }
 
     private func excerpt(_ text: String, limit: Int = 60) -> String {
@@ -1278,7 +1412,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         submenu.addItem(hotkeyRow)
         submenu.addItem(.separator())
         toggle("Save History", "behavior.save_history")
-        toggle("Keep Last Recording", "behavior.keep_last_audio")
+        toggle("Keep Recent Recordings", "behavior.keep_last_audio")
         if needsRestart {
             let running = status["config"] as? String
             let note = status["reload"] as? Bool == false ? "This v2t's launch flags override these settings"
@@ -1551,6 +1685,375 @@ enum PillStyle: String, CaseIterable {
     }
 }
 
+/// Tracks accessibility switches (`AXManualAccessibility` for Electron apps,
+/// `AXEnhancedUserInterface` for Chromium and Gecko browsers) turned on while
+/// dictating so each is switched back off when idle or when v2t quits.
+///
+/// Electron and Chromium build their accessibility tree only for an assistive
+/// client that asks, and only 2 s after the last request: each request restarts
+/// the countdown (`electron_application.mm`, `enableScreenReaderCompleteModeAfterDelay`).
+/// So each app is asked at most once, never on every read, or the tree never
+/// arrives while the pill shows.
+///
+/// For Electron apps, `AXManualAccessibility` is held across back-to-back
+/// dictations without re-writing `true` (avoiding both the 2 s warmup on bursts
+/// and Electron 44's second-write `accessibility-support-changed` event, which
+/// flips editors like VS Code into screen-reader mode), then switched back to
+/// `false` after `manualHoldDuration` (60 s) idle or immediately on quit so
+/// renderer and browser CPU return to baseline. For browsers,
+/// `AXEnhancedUserInterface` is switched back off as soon as the dictation ends
+/// because leaving it on slows tiling window managers such as Amethyst. Native
+/// apps and apps whose text caret is already readable (including apps where
+/// another assistive tool already enabled the tree) are skipped.
+///
+/// All methods run on one serial queue (`Pill.followQueue`), so a release can
+/// never overtake the request it undoes.
+final class PillAccessibility {
+    enum AppKind: Equatable { case electron, browser, other }
+    enum BoolRead: Equatable { case value(Bool), unsupported, cannotComplete }
+    enum WriteResult: Equatable { case ok, unsupported, cannotComplete }
+
+    struct Target: Hashable {
+        let pid: pid_t
+        let attribute: String
+    }
+
+    static let manualAttribute = "AXManualAccessibility"
+    static let enhancedAttribute = "AXEnhancedUserInterface"
+    static let manualHoldDuration: TimeInterval = 60
+    static let retryInterval: TimeInterval = 5
+    static let maxReleaseRetries = 12
+
+    private let readBool: (pid_t, String) -> BoolRead
+    private let writeBool: (pid_t, String, Bool) -> WriteResult
+    private let isRunning: (pid_t) -> Bool
+    private let isVoiceOverEnabled: () -> Bool
+    private let now: () -> TimeInterval
+    private let schedule: (TimeInterval, @escaping () -> Void) -> Void
+
+    private struct PendingRelease {
+        var remaining: Int
+        var retryAt: TimeInterval
+    }
+
+    /// Apps touched in the current dictation, and which switches v2t owns there.
+    private var asked: [pid_t: Set<String>] = [:]
+    /// Electron apps whose AXManualAccessibility v2t is holding across back-to-back
+    /// dictations, mapped to the monotonic deadline when each releases if idle.
+    private var heldManual: [pid_t: TimeInterval] = [:]
+    /// Switches whose off-write timed out (a busy or hung app), mapped to remaining
+    /// release attempts (1 initial + `maxReleaseRetries` retries, 60 s cap) and next retry time.
+    private var unreleased: [Target: PendingRelease] = [:]
+    /// Browsers whose AXEnhancedUserInterface on-write timed out: confirmed on the next poll.
+    private var unconfirmedEnhanced: Set<pid_t> = []
+    private var active = false
+    private var timerGeneration = 0
+
+    init(
+        readBool: @escaping (pid_t, String) -> BoolRead,
+        writeBool: @escaping (pid_t, String, Bool) -> WriteResult,
+        isRunning: @escaping (pid_t) -> Bool,
+        isVoiceOverEnabled: @escaping () -> Bool,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        scheduleRetry: @escaping (TimeInterval, @escaping () -> Void) -> Void
+    ) {
+        self.readBool = readBool
+        self.writeBool = writeBool
+        self.isRunning = isRunning
+        self.isVoiceOverEnabled = isVoiceOverEnabled
+        self.now = now
+        self.schedule = scheduleRetry
+    }
+
+    static func live(on queue: DispatchQueue) -> PillAccessibility {
+        PillAccessibility(
+            readBool: { pid, attribute in
+                var value: CFTypeRef?
+                let err = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), attribute as CFString, &value)
+                switch err {
+                case .success:
+                    return .value((value as? Bool) ?? (value as? NSNumber)?.boolValue ?? false)
+                case .cannotComplete:
+                    return .cannotComplete
+                default:
+                    return .unsupported
+                }
+            },
+            writeBool: { pid, attribute, on in
+                let err = AXUIElementSetAttributeValue(
+                    AXUIElementCreateApplication(pid), attribute as CFString, on ? kCFBooleanTrue : kCFBooleanFalse)
+                switch err {
+                case .success: return .ok
+                case .cannotComplete: return .cannotComplete
+                default: return .unsupported
+                }
+            },
+            isRunning: { NSRunningApplication(processIdentifier: $0) != nil },
+            isVoiceOverEnabled: { NSWorkspace.shared.isVoiceOverEnabled },
+            now: { ProcessInfo.processInfo.systemUptime },
+            scheduleRetry: { delay, work in queue.asyncAfter(deadline: .now() + delay, execute: work) }
+        )
+    }
+
+    /// Keeps an active dictation from triggering idle releases and promotes any
+    /// switch v2t already owns for `pid`, without enabling new switches or marking
+    /// an unowned pid as already readable.
+    func noteActive(pid: pid_t) {
+        active = true
+        timerGeneration += 1
+        if isVoiceOverEnabled() {
+            heldManual = [:]
+            unreleased = [:]
+            unconfirmedEnhanced = []
+            return
+        }
+        if heldManual.removeValue(forKey: pid) != nil {
+            asked[pid, default: []].insert(Self.manualAttribute)
+        }
+        let manualTarget = Target(pid: pid, attribute: Self.manualAttribute)
+        if unreleased.removeValue(forKey: manualTarget) != nil {
+            asked[pid, default: []].insert(Self.manualAttribute)
+        }
+        let enhancedTarget = Target(pid: pid, attribute: Self.enhancedAttribute)
+        if unreleased.removeValue(forKey: enhancedTarget) != nil {
+            asked[pid, default: []].insert(Self.enhancedAttribute)
+        }
+    }
+
+    /// Called when `readFocus` already measured a caret without needing to flip an
+    /// accessibility switch. Keeps any owned switch alive, clears any unconfirmed
+    /// browser write, and records an unowned pid as already readable (`asked[pid] = []`)
+    /// so a later non-caret poll (empty rich field or blur) in the same dictation
+    /// cannot write `AXManualAccessibility` and take ownership from another
+    /// assistive tool that already enabled the app's tree.
+    func noteReadable(pid: pid_t) {
+        noteActive(pid: pid)
+        guard !isVoiceOverEnabled() else { return }
+        unconfirmedEnhanced.remove(pid)
+        if asked[pid] == nil {
+            asked[pid] = []
+        }
+    }
+
+    /// Routes one `readFocus` outcome for `pid`:
+    /// - `caretMeasured`: a caret was measured, so skip requesting and record unowned pids as already readable.
+    /// - `nonText`: focus is on a button/control; pause idle releases and keep holds alive without requesting or locking out a later text-field poll.
+    /// - otherwise: no caret was measured yet (cold or partial-AX Electron/browser, Gecko marker-field, or nil focus); request accessibility lazily.
+    func handleFocus(pid: pid_t, caretMeasured: Bool, nonText: Bool = false, kind: @autoclosure () -> AppKind) {
+        if caretMeasured {
+            noteReadable(pid: pid)
+        } else if nonText {
+            noteActive(pid: pid)
+        } else {
+            request(pid: pid, kind: kind())
+        }
+    }
+
+    func request(pid: pid_t, kind: @autoclosure () -> AppKind) {
+        active = true
+        timerGeneration += 1
+        if isVoiceOverEnabled() {
+            asked[pid] = []
+            heldManual = [:]
+            unreleased = [:]
+            unconfirmedEnhanced = []
+            return
+        }
+        if unconfirmedEnhanced.contains(pid) {
+            confirmEnhanced(pid)
+            return
+        }
+        guard asked[pid] == nil else { return }
+        if heldManual.removeValue(forKey: pid) != nil {
+            // Still holding AXManualAccessibility from a recent dictation: reuse it
+            // without re-writing true (avoids restarting Electron's 2 s countdown or
+            // emitting accessibility-support-changed on Electron 44 / VS Code).
+            asked[pid] = [Self.manualAttribute]
+            return
+        }
+        let resolvedKind = kind()
+        if resolvedKind == .browser {
+            requestEnhanced(pid)
+            return
+        }
+        requestManual(pid, isElectron: resolvedKind == .electron)
+    }
+
+    private func requestManual(_ pid: pid_t, isElectron: Bool) {
+        let target = Target(pid: pid, attribute: Self.manualAttribute)
+        if unreleased[target] != nil {
+            // Prior release timed out (and may not have applied); Electron 44's
+            // AXManualAccessibility getter returns false even while its scoped
+            // mode is active (0x60f != 0xf in electron_application.mm), so flush
+            // false first to avoid stacking a second true onto an active mode or
+            // pending 2 s timer (where a short <2 s dictation's single false would
+            // only cancel the timer and leave the active scoped mode stuck on).
+            if writeBool(pid, Self.manualAttribute, false) == .cannotComplete {
+                return
+            }
+            unreleased.removeValue(forKey: target)
+        }
+        switch readBool(pid, Self.manualAttribute) {
+        case .cannotComplete:
+            // Busy app: retry on the next follow poll rather than blocking recording start
+            // for a second AX timeout.
+            return
+        case .value(true):
+            // Already enabled (e.g. Electron's app.setAccessibilitySupportEnabled(true)):
+            // leave it alone.
+            asked[pid] = []
+        case .value(false):
+            // Not repeated even when the reply times out: a busy Electron app (Slack just
+            // launched) may have applied it, and a repeat restarts its 2 s countdown.
+            let result = writeBool(pid, Self.manualAttribute, true)
+            asked[pid] = (result == .ok || result == .cannotComplete) ? [Self.manualAttribute] : []
+        case .unsupported:
+            // Native apps reject AXManualAccessibility; Electron apps without a readable
+            // getter still accept the write.
+            guard isElectron else {
+                asked[pid] = []
+                return
+            }
+            let result = writeBool(pid, Self.manualAttribute, true)
+            asked[pid] = (result == .ok || result == .cannotComplete) ? [Self.manualAttribute] : []
+        }
+    }
+
+    private func requestEnhanced(_ pid: pid_t) {
+        let target = Target(pid: pid, attribute: Self.enhancedAttribute)
+        let ownedFromPrior = unreleased[target] != nil
+        // Only a switch read as off (or already owned by v2t) is v2t's to turn on and later
+        // off: an unreadable one may belong to another assistive app, so it is read again next time.
+        guard case .value(let on) = readBool(pid, Self.enhancedAttribute) else { return }
+        if on {
+            if ownedFromPrior {
+                unreleased.removeValue(forKey: target)
+                asked[pid] = [Self.enhancedAttribute]
+            } else {
+                asked[pid] = []
+            }
+            return
+        }
+        asked[pid] = [Self.enhancedAttribute]  // v2t's from here, even if the write below times out after applying
+        unreleased.removeValue(forKey: target)
+        // Chromium answers an error to this write even though it applies it, so
+        // only a timeout leaves it unknown; the next read checks it.
+        if writeBool(pid, Self.enhancedAttribute, true) == .cannotComplete {
+            unconfirmedEnhanced.insert(pid)
+        }
+    }
+
+    /// After a timed-out write: switch AXEnhancedUserInterface on if it did not
+    /// take, without repeating a write that did (each restarts the 2 s countdown).
+    private func confirmEnhanced(_ pid: pid_t) {
+        guard case .value(let on) = readBool(pid, Self.enhancedAttribute) else { return }
+        if on || writeBool(pid, Self.enhancedAttribute, true) != .cannotComplete {
+            unconfirmedEnhanced.remove(pid)
+        }
+    }
+
+    /// Switch back off attributes v2t turned on once the dictation ends, holding
+    /// Electron `AXManualAccessibility` for `manualHoldDuration` idle (unless
+    /// `immediate: true`, used on app quit), and forget which apps were asked.
+    func release(immediate: Bool = false) {
+        active = false
+        timerGeneration += 1
+        let currentTime = now()
+        for (pid, attributes) in asked {
+            for attribute in attributes {
+                if !immediate && attribute == Self.manualAttribute {
+                    heldManual[pid] = currentTime + Self.manualHoldDuration
+                } else {
+                    unreleased[Target(pid: pid, attribute: attribute)] = PendingRelease(
+                        remaining: Self.maxReleaseRetries + 1, retryAt: currentTime)
+                }
+            }
+        }
+        asked = [:]
+        unconfirmedEnhanced = []
+        if isVoiceOverEnabled() {
+            // VoiceOver now owns accessibility on every app: do not switch its flags off.
+            heldManual = [:]
+            unreleased = [:]
+            return
+        }
+        collectDueHeld(now: currentTime, immediate: immediate)
+        flushUnreleased(now: currentTime, immediate: immediate)
+        if !immediate {
+            scheduleNextPass()
+        }
+    }
+
+    private func runIdlePass() {
+        guard !active else { return }
+        if isVoiceOverEnabled() {
+            heldManual = [:]
+            unreleased = [:]
+            return
+        }
+        let currentTime = now()
+        collectDueHeld(now: currentTime, immediate: false)
+        flushUnreleased(now: currentTime, immediate: false)
+        scheduleNextPass()
+    }
+
+    private func collectDueHeld(now currentTime: TimeInterval, immediate: Bool) {
+        for (pid, deadline) in heldManual where immediate || deadline <= currentTime {
+            heldManual.removeValue(forKey: pid)
+            unreleased[Target(pid: pid, attribute: Self.manualAttribute)] = PendingRelease(
+                remaining: Self.maxReleaseRetries + 1, retryAt: currentTime)
+        }
+    }
+
+    private func flushUnreleased(now currentTime: TimeInterval, immediate: Bool) {
+        let targets = unreleased.keys.sorted { ($0.pid, $0.attribute) < ($1.pid, $1.attribute) }
+        for target in targets {
+            guard let pending = unreleased[target], immediate || pending.retryAt <= currentTime else { continue }
+            if !isRunning(target.pid) || writeBool(target.pid, target.attribute, false) != .cannotComplete {
+                unreleased.removeValue(forKey: target)
+            } else if pending.remaining > 1 {
+                unreleased[target] = PendingRelease(
+                    remaining: pending.remaining - 1, retryAt: now() + Self.retryInterval)
+            } else {
+                // Hung app exceeded the retry cap: stop stalling followQueue.
+                unreleased.removeValue(forKey: target)
+            }
+        }
+    }
+
+    private func scheduleNextPass() {
+        let currentTime = now()
+        let earliestRetry = unreleased.values.map(\.retryAt).min()
+        let earliestHeld = heldManual.values.min()
+        let earliest: TimeInterval?
+        switch (earliestRetry, earliestHeld) {
+        case let (r?, h?): earliest = min(r, h)
+        case let (r?, nil): earliest = r
+        case let (nil, h?): earliest = h
+        case (nil, nil): earliest = nil
+        }
+        guard let earliest else { return }
+        let delay = max(0, earliest - currentTime)
+        timerGeneration += 1
+        let gen = timerGeneration
+        schedule(delay) { [weak self] in
+            guard let self, self.timerGeneration == gen, !self.active else { return }
+            self.runIdlePass()
+        }
+    }
+    /// Electron apps ship "Electron Framework.framework" and take
+    /// AXManualAccessibility; Chromium browsers ship "<Name> Framework.framework"
+    /// and Gecko browsers ship the XUL library, and both take AXEnhancedUserInterface.
+    static func appKind(bundleURL: URL?) -> AppKind {
+        guard let bundle = bundleURL else { return .other }
+        if FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/MacOS/XUL").path) { return .browser }
+        let frameworks = (try? FileManager.default.contentsOfDirectory(atPath: bundle.appendingPathComponent("Contents/Frameworks").path)) ?? []
+        if frameworks.contains("Electron Framework.framework") { return .electron }
+        if frameworks.contains(where: { $0.hasSuffix(" Framework.framework") }) { return .browser }
+        return .other
+    }
+}
+
 /// Floats the pill over every app while the engine records, transcribes or
 /// cleans up. The panel never becomes key and ignores the mouse, so focus,
 /// and with it the paste, stays in the app the user is typing in.
@@ -1572,10 +2075,15 @@ final class Pill: NSObject {
     /// Twice a second: a moved caret or a click into another field brings the
     /// bubble along within half a second, for two accessibility reads a second.
     private static let followInterval: TimeInterval = 0.5
+    /// Minimum gap between mid-dictation Space-loss rebuilds, so a Space that no
+    /// window may join cannot cause a rebuild loop.
+    static let rebuildCooldown: TimeInterval = 1.0
     private var follower: Timer?
     private var following = false  // a read in flight; a hung app skips polls, never stacks them
     private var dictating = false  // from recording until the pill is put away: accessibility to release
     private var followGeneration = 0  // bumped on hide and on a new recording: stale reads are dropped
+    private var renewableAt: TimeInterval = -.infinity
+    private var spaceObserver: NSObjectProtocol?
     private static let followQueue = DispatchQueue(label: "voice2text.pill.follow")
     private var followQueue: DispatchQueue { Self.followQueue }
     private var target: NSRect?  // the caret the bubble's tail points at, real or estimated
@@ -1585,6 +2093,14 @@ final class Pill: NSObject {
     var onLog: ((String) -> Void)?
     /// The menu bar icon's frame on screen: the engine's start and stop show under it.
     var anchor: (() -> NSRect?)?
+    /// Peak opacity when visible; tests set 0 so real panels never flash on screen.
+    var opacity: CGFloat = 1
+    /// Injectable Space membership check and monotonic clock for native tests.
+    var isPanelOnActiveSpace: (NSPanel) -> Bool = { $0.isOnActiveSpace }
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var panelNumber: Int { panel.windowNumber }
+    var isPanelVisible: Bool { panel.isVisible }
+    var panelIgnoresMouseEvents: Bool { panel.ignoresMouseEvents }
     private let undoButton = NSButton(title: "Undo", target: nil, action: nil)
     var style: PillStyle {
         get { PillStyle(rawValue: UserDefaults.standard.string(forKey: "pillPlacement") ?? "") ?? .cursorBubble }
@@ -1623,6 +2139,34 @@ final class Pill: NSObject {
         undoButton.action = #selector(undo)
         undoButton.isHidden = true
         view.addSubview(undoButton)
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.keepOnActiveSpace()
+        }
+    }
+
+    deinit {
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+        }
+    }
+
+    /// Replace the panel with a fresh one and destroy the old WindowServer window.
+    /// Closing a macOS full-screen Space collapses an existing `.canJoinAllSpaces`
+    /// panel onto a single desktop; a fresh panel joins every desktop and
+    /// full-screen Space again (#46, #49).
+    private func renewPanel() {
+        let ignoresMouse = panel.ignoresMouseEvents
+        autoreleasepool {
+            let old = panel
+            old.orderOut(nil)
+            old.contentView = nil
+            old.close()
+            panel = Self.makePanel()
+        }
+        panel.ignoresMouseEvents = ignoresMouse
+        panel.contentView = view
     }
 
     @objc private func undo() { onUndo?() }
@@ -1633,6 +2177,7 @@ final class Pill: NSObject {
                 lifecycle: (text: String, icon: PillView.StatusIcon)? = nil) {
         let dictationPhases: Set = ["recording", "transcribing", "cleaning", "cancelled", "delivering"]
         if let lifecycle, !dictationPhases.contains(phase) {
+            if dictating { dictating = false; followQueue.async { Self.releaseAccessibility() } }
             showStatus(lifecycle)
             return
         }
@@ -1710,30 +2255,38 @@ final class Pill: NSObject {
     /// is a document or terminal pane, and the pill sits at its bottom centre.
     private func show() {
         guard view.phase == "status" ? screen != nil : place() else { return }
+        renewableAt = -.infinity
+        renewPanel()
         position()
         panel.invalidateShadow()
         panel.alphaValue = 0
         panel.orderFrontRegardless()
-        // A day-old panel was found pinned to one desktop despite joining all
-        // of them, so it never showed on the others (2026-10-13, cause unknown);
-        // a new panel joins every desktop.
-        if !panel.isOnActiveSpace {
-            log("rebuilt: was off the active space")
-            let stale = panel
-            panel = Self.makePanel()
-            panel.ignoresMouseEvents = stale.ignoresMouseEvents
-            stale.orderOut(nil)
-            panel.contentView = view
-            position()
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-        }
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 1 }
         visible = true
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = opacity }
         startTicker()
         let follower = Timer(timeInterval: Self.followInterval, repeats: true) { [weak self] _ in self?.follow() }
         RunLoop.main.add(follower, forMode: .common)
         self.follower = follower
+    }
+
+    /// If macOS dropped the visible panel off the active Space (e.g. switching to a
+    /// full-screen app or another desktop mid-dictation), replace it immediately.
+    @discardableResult
+    func keepOnActiveSpace() -> Bool {
+        guard visible, !isPanelOnActiveSpace(panel) else { return false }
+        let currentTime = now()
+        guard currentTime >= renewableAt else { return false }
+        let oldID = panel.windowNumber
+        renewPanel()
+        position()
+        panel.invalidateShadow()
+        panel.alphaValue = opacity
+        panel.orderFrontRegardless()
+        if !isPanelOnActiveSpace(panel) {
+            renewableAt = currentTime + Self.rebuildCooldown
+        }
+        log("rebuilt: was off the active space (from wid \(oldID))")
+        return true
     }
 
     /// Animation frames at half the original 20 Hz history speed, with two-sample
@@ -1753,7 +2306,9 @@ final class Pill: NSObject {
     /// timeout) and move the bubble when the caret or the field changed. The
     /// Undo chip stays put: it belongs to the dictation just cancelled.
     private func follow() {
-        guard visible, !following, view.phase != "cancelled", view.phase != "status", style == .cursorBubble else { return }
+        guard visible else { return }
+        keepOnActiveSpace()
+        guard !following, view.phase != "cancelled", view.phase != "status", style == .cursorBubble else { return }
         following = true
         let generation = followGeneration
         followQueue.async { [weak self] in
@@ -1767,6 +2322,7 @@ final class Pill: NSObject {
                 else { return }
                 self.focus = now
                 if self.place() { self.position() }
+                self.keepOnActiveSpace()
                 self.log("moved")
             }
         }
@@ -1799,7 +2355,11 @@ final class Pill: NSObject {
     }
 
     private func position() {
+        let screen = self.screen.flatMap { current in
+            NSScreen.screens.first(where: { $0 == current })
+        } ?? NSScreen.main
         guard let screen else { return }
+        self.screen = screen
         let area = screen.visibleFrame
         var size = view.phase == "cancelled" ? NSSize(width: 214, height: 34) : view.compactSize
         size.width = min(size.width, area.width - 16)
@@ -1856,8 +2416,8 @@ final class Pill: NSObject {
         // AXUIElementSetMessagingTimeout): a hung app holds the queue, and a
         // recording start waiting on it, for 1 s, not 6.
         AXUIElementSetMessagingTimeout(system, 1)
+        guard let primary = NSScreen.screens.first else { return nil }
         let app = NSWorkspace.shared.frontmostApplication
-        if let app, requestingAccessibility { requestAccessibility(app) }
         var focused: CFTypeRef?
         // The system-wide lookup can fail with kAXErrorCannotComplete where asking
         // the frontmost app directly works (measured from a child of Claude.app,
@@ -1866,9 +2426,10 @@ final class Pill: NSObject {
             AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
                                           kAXFocusedUIElementAttribute as CFString, &focused)
         }
-        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(),
-              let primary = NSScreen.screens.first
-        else { return nil }
+        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+            if let app, requestingAccessibility { handleFocusAccessibility(app, caretMeasured: false) }
+            return nil
+        }
         let element = focused as! AXUIElement
         var result = Focus()
         var role: CFTypeRef?
@@ -1876,7 +2437,10 @@ final class Pill: NSObject {
         result.source = "\(app?.bundleIdentifier ?? "?") \(role as? String ?? "?")"
         // A focused button or option can carry a text range (Claude's question
         // panel, 2026-10-08) but is not where the text goes.
-        if let role = role as? String, nonText.contains(role) { return result }
+        if let role = role as? String, nonText.contains(role) {
+            if let app, requestingAccessibility { handleFocusAccessibility(app, caretMeasured: false, nonText: true) }
+            return result
+        }
         let flip = { (rect: CGRect) in
             NSRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
@@ -1930,6 +2494,14 @@ final class Pill: NSObject {
             }
         } else {
             result.source += " no-text"
+        }
+        // Only ask an app to build its full accessibility tree when no caret was
+        // measured (cold or partial-AX Electron/Chromium, Gecko marker-field).
+        // Apps that already exposed a measurable caret (native apps, held Electron
+        // apps, or apps where another assistive tool already enabled the tree)
+        // skip the request without re-writing true or stealing ownership.
+        if let app, requestingAccessibility {
+            handleFocusAccessibility(app, caretMeasured: result.caret != nil)
         }
         return result
     }
@@ -2091,110 +2663,51 @@ final class Pill: NSObject {
     private static let textRoles: Set<String> = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"]
     private static let nonText: Set<String> = ["AXButton", "AXRadioButton", "AXCheckBox", "AXLink", "AXMenuItem", "AXPopUpButton"]
 
-    /// Apps asked for their accessibility tree in this dictation, and whether
-    /// v2t switched on AXEnhancedUserInterface there and must switch it off.
-    /// Touched only on `followQueue`, which runs every read, request and release
-    /// in order, so a release can never overtake the request it undoes.
-    private static var asked: [pid_t: Bool] = [:]
-    /// Apps whose switch-off timed out (a busy or hung browser): retried when the next dictation ends.
-    private static var unreleased: Set<pid_t> = []
-    /// Apps whose switch-on timed out: whether it took is read on the next poll.
-    private static var unconfirmed: Set<pid_t> = []
+    /// Tracks accessibility switches turned on for this dictation so each is
+    /// switched back off when it ends. Touched only on `followQueue`, which runs
+    /// every read, request and release in order, so a release can never overtake
+    /// the request it undoes.
+    private static let accessibility = PillAccessibility.live(on: followQueue)
 
-    /// Electron and Chromium build their accessibility tree only for an assistive
-    /// client that asks, and only 2 s after the last request: each request restarts
-    /// the countdown (electron_application.mm, enableScreenReaderCompleteModeAfterDelay).
-    /// So each app is asked once per dictation, never on every read, or the tree
-    /// never comes while the pill shows. Electron apps (Slack, Claude) take
-    /// AXManualAccessibility; Chromium browsers reject it and, like Gecko ones
-    /// (Firefox, Zen), take only AXEnhancedUserInterface, the VoiceOver switch.
-    /// That one makes window managers such as Amethyst move the app's windows
-    /// slowly, so it is on only while dictating. Native apps reject both, harmlessly.
-    private static func requestAccessibility(_ app: NSRunningApplication) {
-        let pid = app.processIdentifier
-        let element = AXUIElementCreateApplication(pid)
-        if unconfirmed.contains(pid) {
-            confirmEnhanced(element, pid)
-            return
-        }
-        guard asked[pid] == nil else { return }
-        // Not repeated even when the reply times out: a busy Electron app (Slack just
-        // launched) may have applied it, and a repeat restarts its 2 s countdown.
-        AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        guard isBrowserEngine(app) else {
-            asked[pid] = false
-            return
-        }
-        // Only a switch read as off is v2t's to turn on and later off: an unreadable
-        // one may belong to another assistive app, so it is read again next time.
-        var enhanced: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, "AXEnhancedUserInterface" as CFString, &enhanced) == .success
-        else { return }
-        guard (enhanced as? Bool) != true else {
-            asked[pid] = false
-            return
-        }
-        asked[pid] = true  // v2t's from here, even if the write below times out after applying
-        unreleased.remove(pid)
-        // Chromium answers an error to this write even though it applies it, so
-        // only a timeout leaves it unknown; the next read checks it.
-        if AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) == .cannotComplete {
-            unconfirmed.insert(pid)
-        }
+    private static func handleFocusAccessibility(_ app: NSRunningApplication, caretMeasured: Bool, nonText: Bool = false) {
+        accessibility.handleFocus(
+            pid: app.processIdentifier,
+            caretMeasured: caretMeasured,
+            nonText: nonText,
+            kind: PillAccessibility.appKind(bundleURL: app.bundleURL))
     }
 
-    /// After a timed-out write: switch AXEnhancedUserInterface on if it did not
-    /// take, without repeating a write that did (each restarts the 2 s countdown).
-    private static func confirmEnhanced(_ element: AXUIElement, _ pid: pid_t) {
-        var enhanced: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, "AXEnhancedUserInterface" as CFString, &enhanced) == .success
-        else { return }
-        if (enhanced as? Bool) == true
-            || AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) != .cannotComplete {
-            unconfirmed.remove(pid)
-        }
+    private static func releaseAccessibility(immediate: Bool = false) {
+        accessibility.release(immediate: immediate)
     }
 
-    /// Switch AXEnhancedUserInterface back off where v2t switched it on, once the
-    /// dictation ends, and forget which apps were asked.
-    private static var retryScheduled = false
-
-    private static func releaseAccessibility() {
-        unreleased.formUnion(asked.filter(\.value).keys)
-        asked = [:]
-        unconfirmed = []
-        for pid in unreleased {
-            let gone = NSRunningApplication(processIdentifier: pid) == nil
-            if gone || AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXEnhancedUserInterface" as CFString,
-                                                    kCFBooleanFalse) != .cannotComplete {
-                unreleased.remove(pid)
-            }
-        }
-        // A browser that recovers while v2t is idle is switched off on a later
-        // pass: one pending at a time, every 5 s, until none is left. A dictation
-        // that starts meanwhile takes the app over (requestAccessibility).
-        guard !unreleased.isEmpty, !retryScheduled else { return }
-        retryScheduled = true
-        followQueue.asyncAfter(deadline: .now() + 5) {
-            retryScheduled = false
-            if asked.isEmpty { releaseAccessibility() }
-        }
+    /// Stop timers and clear visible/following state without starting a fade animation.
+    private func stopTracking() {
+        visible = false
+        renewableAt = -.infinity
+        ticker?.invalidate()
+        ticker = nil
+        follower?.invalidate()
+        follower = nil
+        followGeneration += 1
+        following = false
     }
 
-    /// On quit, mid-dictation included: no browser is left with the VoiceOver switch on.
+    /// On quit, mid-dictation or idle-hold included: no app is left with an accessibility switch on.
     func teardown() {
-        hide()
-        followQueue.sync { Self.releaseAccessibility() }
-    }
-
-    /// A Chromium browser ships "<Name> Framework.framework" (Electron apps ship
-    /// "Electron Framework.framework" and take AXManualAccessibility); a Gecko
-    /// browser ships the XUL library.
-    private static func isBrowserEngine(_ app: NSRunningApplication) -> Bool {
-        guard let bundle = app.bundleURL else { return false }
-        if FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/MacOS/XUL").path) { return true }
-        let frameworks = (try? FileManager.default.contentsOfDirectory(atPath: bundle.appendingPathComponent("Contents/Frameworks").path)) ?? []
-        return frameworks.contains { $0.hasSuffix(" Framework.framework") && $0 != "Electron Framework.framework" }
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver = nil
+        }
+        stopTracking()
+        autoreleasepool {
+            let old = panel
+            old.orderOut(nil)
+            old.contentView = nil
+            old.close()
+            panel = Self.makePanel()
+        }
+        followQueue.sync { Self.releaseAccessibility(immediate: true) }
     }
 
     /// One line in the engine's log per show and move: where the bubble went and
@@ -2202,21 +2715,24 @@ final class Pill: NSObject {
     private func log(_ event: String) {
         let at = { (rect: NSRect?) in rect.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "none" }
         onLog?("pill \(event): \(focus.source.isEmpty ? "no focus" : focus.source), caret \(at(focus.caret)), box \(at(focus.box)), "
-            + "frame \(at(visible ? panel.frame : nil)), screen \(at(screen?.frame)), on active space \(panel.isOnActiveSpace)")
+            + "frame \(at(visible ? panel.frame : nil)), screen \(at(screen?.frame)), on active space \(isPanelOnActiveSpace(panel)), wid \(panel.windowNumber)")
     }
 
     private func hide() {
         guard visible else { return }
-        visible = false
-        ticker?.invalidate()
-        ticker = nil
-        follower?.invalidate()
-        follower = nil
-        followGeneration += 1
-        following = false
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; panel.animator().alphaValue = 0 }) { [weak self] in
-            guard let self, !self.visible else { return }
-            self.panel.orderOut(nil)
+        stopTracking()
+        let closing = panel
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; closing.animator().alphaValue = 0 }) { [weak self] in
+            autoreleasepool {
+                guard let self, !self.visible, self.panel === closing else { return }
+                let ignoresMouse = closing.ignoresMouseEvents
+                closing.orderOut(nil)
+                closing.contentView = nil
+                closing.close()
+                let idle = Self.makePanel()
+                idle.ignoresMouseEvents = ignoresMouse
+                self.panel = idle
+            }
         }
     }
 }

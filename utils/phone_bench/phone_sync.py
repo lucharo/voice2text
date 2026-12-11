@@ -51,12 +51,21 @@ def progress(job: dict, out: Path, now: float, total: int | None = None) -> dict
             last = r
     done = sum(v["done"] for v in arms.values())
     want = total * len(job["arms"]) if total is not None else None
+    launch_starts = [i for i, r in enumerate(log) if r.get("event") in ("launch", "start")]
+    tail = log[launch_starts[-1]:] if launch_starts else log
+    end_idx = max((i for i, r in enumerate(tail) if r.get("event") == "end"), default=-1)
+    err_idx = max((i for i, r in enumerate(tail) if r.get("event") == "error"), default=-1)
+    stop_idx = max((i for i, r in enumerate(tail) if r.get("event") == "stopped"), default=-1)
     s = {"job": job["name"], "at": now, "done": done, "total": want, "arms": arms,
-         "ended": any(r.get("event") == "end" for r in log[log.index(starts[-1]):]) if starts else False}
-    # an arm that could not load (Apple Intelligence off, a missing model) stops the launch for good
-    stopped = [r for r in log[log.index(starts[-1]):] if r.get("event") in ("stopped", "arm_failed")] if starts else []
-    if stopped and not s["ended"] and any(r.get("event") == "stopped" for r in stopped):
-        s["stopped"] = [r.get("msg") or f"stopped, failed arms: {r.get('failed')}" for r in stopped]
+         "ended": bool(starts) and end_idx > err_idx}
+    # an error emitted before `start` (malformed inputs, missing resource) ends that launch for good,
+    # superseding any earlier launch's `end` or `stopped`; an arm that could not load does the same via `stopped`
+    if err_idx > max(end_idx, stop_idx):
+        s["stopped"] = [r.get("msg") or "error" for r in tail[err_idx:] if r.get("event") == "error"]
+    else:
+        stopped = [r for r in tail if r.get("event") in ("stopped", "arm_failed")] if starts else []
+        if stopped and not s["ended"] and any(r.get("event") == "stopped" for r in stopped):
+            s["stopped"] = [r.get("msg") or f"stopped, failed arms: {r.get('failed')}" for r in stopped]
     if done_t:
         done_t.sort()
         recent = [t for t in done_t if t >= done_t[-1] - RATE_WINDOW]
@@ -134,10 +143,11 @@ def sync_once(job: dict, out: Path, udid: str, relaunch_after: float | None) -> 
     stale = now - s["last_row"]["t"] if "last_row" in s else None
     # relaunch only on fresh evidence, and only if the phone would resume this job rather than a newer one
     fresh = link and all(v in ("copied", "unchanged") for v in pulled.values())
+    log_fresh = link and pulled.get(f"{job['name']}.log.jsonl") in ("copied", "unchanged")
     # a stop counts only when this poll read the phone's own log: an old local copy may hold a stop that a
     # relaunch on the phone has since put behind it
-    s["stopped_now"] = bool(s.get("stopped") and fresh and not s["diverged"])
-    if fresh and relaunch_after and not s["ended"] and stale is not None and stale > relaunch_after * 60:
+    s["stopped_now"] = bool(s.get("stopped") and log_fresh and not s["diverged"])
+    if fresh and relaunch_after and not s["ended"] and not s["stopped_now"] and stale is not None and stale > relaunch_after * 60:
         current = phone_job_name(udid)
         s["relaunched"] = pc.launch(udid) if current == job["name"] else f"no: the phone's job is {current}"
     print(line(s, link, now) + (f" | relaunched: {s['relaunched']}" if "relaunched" in s else ""), flush=True)

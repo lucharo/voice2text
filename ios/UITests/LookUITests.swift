@@ -19,7 +19,7 @@ import XCTest
     app.launch()
     // the setup list changes height as the model row goes from Preparing to Ready; tapping the field before
     // then can land on the row that moved under it
-    _ = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ready. Transcription runs on this'")).firstMatch.waitForExistence(timeout: 120)
+    _ = modelReady(app).waitForExistence(timeout: 120)
     XCTAssertTrue(field.waitForExistence(timeout: 10))
     field.tap()
     // the simulator may start on Apple's keyboard: switch with its globe once that has slid in and can be tapped

@@ -23,6 +23,8 @@ from typing import Callable, Iterable, NamedTuple, TypeVar
 
 import numpy as np
 
+from . import priority
+
 T = TypeVar("T")
 
 PARAKEET_DEFAULT = "mlx-community/parakeet-tdt-0.6b-v3"
@@ -370,6 +372,8 @@ def load_nemo_layout(folder: Path):
 class ParakeetSTT:
     default_model = PARAKEET_DEFAULT
     streaming = True  # the app decodes it while held: whole-file under WHOLE_FILE_S, else pieces
+    _pages: tuple[list, list[tuple[int, int]]] = ([], [])
+    _prefetching: threading.Thread | None = None
 
     def __init__(self, model: str = ""):
         try:
@@ -380,6 +384,38 @@ class ParakeetSTT:
             ) from e
         repo = model or self.default_model
         self.model = _quantized(load_cache_first(repo, lambda: _load_parakeet(repo, from_pretrained)))
+        try:
+            self._remember_pages()
+        except Exception:  # prefetch is only a head start: never a load failure
+            self._pages = ([], [])
+
+    def _remember_pages(self) -> None:
+        from mlx.utils import tree_flatten
+
+        arrays = [a for _, a in tree_flatten(self.model.parameters())]
+        self._pages = (arrays, buffer_spans(arrays))
+
+    def prefetch(self) -> None:
+        """Bring MLX speech weights back into RAM while the user speaks."""
+        arrays, spans = self._pages
+        if not spans or (self._prefetching is not None and self._prefetching.is_alive()):
+            return
+
+        def run(arrays=arrays) -> None:
+            priority.set_thread_qos(priority.QOS_USER_INITIATED)
+            began = time.perf_counter()
+            size = touch_pages(spans)
+            seconds = time.perf_counter() - began
+            if seconds >= PREFETCH_LOG_S:
+                from loguru import logger
+
+                logger.info(
+                    f"Brought the speech model back into memory ({size / 2**30:.1f} GB "
+                    f"in {seconds:.1f}s, while recording)"
+                )
+
+        self._prefetching = threading.Thread(target=run, name="stt prefetch", daemon=True)
+        self._prefetching.start()
 
     @property
     def sample_rate(self) -> int:
@@ -387,14 +423,20 @@ class ParakeetSTT:
         return int(self.model.preprocessor_config.sample_rate)
 
     def transcribe(self, wav_path: str) -> str:
-        return self.model.transcribe(wav_path).text.strip()
+        return self.decode(read_audio(wav_path, self.sample_rate))
 
     def pieces(self) -> PieceDecoder:
         """Whole-file under WHOLE_FILE_S, pieces of about PIECE_S from there up."""
-        return PieceDecoder(self.decode, self.sample_rate, whole_s=WHOLE_FILE_S)
+        return PieceDecoder(self._decode_piece, self.sample_rate, whole_s=WHOLE_FILE_S)
 
     def decode(self, audio: np.ndarray) -> str:
-        """Whole-file decoding of audio at `sample_rate`."""
+        """Audio at `sample_rate`, any length: whole under WHOLE_FILE_S, else in
+        pieces of about PIECE_S (the same cuts a held recording gets)."""
+        pieces = self.pieces()
+        pieces.add(audio)
+        return pieces.finish()
+
+    def _decode_piece(self, audio: np.ndarray) -> str:
         pcm = np.asarray(audio, dtype=np.float32).reshape(-1)
         if pcm.size < int(self.model.preprocessor_config.hop_length):
             return ""  # under one hop the log-mel is empty and crashes Metal
@@ -446,6 +488,14 @@ class ParakeetCoreMLSTT:
     def decode(self, audio: np.ndarray) -> str:
         """Whole-file decoding of audio at `sample_rate`, any length."""
         return self.coreml.decode(np.asarray(audio, dtype=np.float32).reshape(-1))
+
+    def warm_if_idle(self) -> float | None:
+        """Wake Core ML and the Neural Engine while recording after an idle stretch."""
+        return self.coreml.warm_if_idle()
+
+    def close(self) -> None:
+        """Release pinned Core ML weight mappings when swapping models or shutting down."""
+        self.coreml.close()
 
 
 def read_audio(path: str, rate: int) -> np.ndarray:
@@ -958,6 +1008,7 @@ CASUAL_DROPPABLE = frozenset({"um", "uh", "erm", "er", "uhm", "hmm", "mm", "ah"}
 _BARE = re.compile(r"[^\w']+")
 _TRAILING = re.compile(r"[.,;:!?…]+$")
 _END = re.compile(r"[.!?…]+$")
+_SENTENCE_END_TOKEN = re.compile(r"[.!?…][\"'”’)\]]*$")
 # words a number written in digits can stand for ("twenty five percent" -> "25%")
 _NUMBER_WORDS = frozenset(
     "zero oh one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
@@ -1300,13 +1351,25 @@ class WrittenNumber(NamedTuple):
     seconds: bool
 
 
-def _written_numbers(token: str) -> list[WrittenNumber] | None:
+_CLOCK_SUFFIXES = ("a.m.", "p.m.", "am", "pm")
+# All letter suffixes a plain number token (not a dictionary term) may carry, longest first.
+_NUMBER_SUFFIXES = tuple(sorted(
+    (*_SCALE_SUFFIX, *_ORDINAL_SUFFIXES, *_SECOND_SUFFIXES, *_CLOCK_SUFFIXES),
+    key=len,
+    reverse=True,
+))
+_CURRENCY_PREFIX = re.compile(r"[A-Za-z]{1,3}(?=[$\u00a3\u20ac])")
+
+
+def _written_numbers(token: str, *, allow_words: bool = False) -> list[WrittenNumber] | None:
     """The numbers written in digits in `token`, in order, each with the signs around it: those between the
     number before and it ("$25" -> 25 in money, "$1+$50" -> two amounts in money), and those after it up to
     the next ("3:30pm" -> 3:30, "53\u00a2" -> 53 cents, "$1.5M" -> 1.5 times a million). Only the first
     may be negative, by a minus not right after a letter ("-40", "-US$40", "US$-40"; "GPT-4" -> 4, "10-20"
     -> 10 and 20).
-    None when it holds another kind of digit ("x\u00b2", "\u0663"), which no number word is written as."""
+    None when it holds another kind of digit ("x\u00b2", "\u0663"), or — unless `allow_words` is set for a
+    dictionary term — letters outside recognized currency prefixes and number suffixes ("GPT-4" with no
+    dictionary entry, "3OO")."""
     spans, i, n = [], 0, len(token)
     while i < n:
         ch = token[i]
@@ -1329,6 +1392,19 @@ def _written_numbers(token: str) -> list[WrittenNumber] | None:
         def suffix(words) -> bool:
             return any(after[: len(w)].lower() == w and not (len(w) < len(after) and _ascii_letter(after[len(w)]))
                        for w in words)
+
+        if not allow_words:
+            if k == 0 and any(ch.isalpha() for ch in _CURRENCY_PREFIX.sub("", prefix, count=1)):
+                return None
+            rest = after
+            for w in _NUMBER_SUFFIXES:
+                if rest[: len(w)].lower() == w and not (len(w) < len(rest) and _ascii_letter(rest[len(w)])):
+                    rest = rest[len(w) :]
+                    break
+            if k + 1 < len(spans):
+                rest = _CURRENCY_PREFIX.sub("", rest, count=1)
+            if any(ch.isalpha() for ch in rest):
+                return None
 
         scale = next((power for word, power in _SCALE_SUFFIX.items() if suffix((word,))), 0)
         out.append(WrittenNumber(
@@ -1451,14 +1527,14 @@ def _says_number(words: list[str], written: WrittenNumber, minus: bool, cents: s
 
 def numbers_said(
     runs: list[tuple[list[tuple[list[str], str]], bool, str, bool]],
-    written: list[tuple[WrittenNumber, bool]],
+    written: list[WrittenNumber],
     compounds: dict[int, str] | None = None,
 ) -> bool:
-    """Whether the numbers `written` in digits, in order, are the amounts said in `runs`, in order (#258).
+    """Whether the numbers `written` in digits, in order, are the amounts said in `runs`, in order (#258, #90).
     Each run is the number words said in a row, as (the ways it may be read, each a list of words and
     how a "second" it ended on is read (`_says_number`), then whether "minus" comes before it, whether "cents" after it is "dropped" or "kept" (or ""), whether
-    "o'clock" or "am" or "pm" comes after it); each
-    written number is (the number, whether it may be left unsaid: one in a dictionary word, "GPT-4");
+    "o'clock" or "am" or "pm" comes after it); every number in `written` (plain or inside a dictionary term)
+    must match spoken number words, each spoken number used once;
     `compounds` maps a run to the amount it says with the next one when a unit of money joins them ("one
     dollar and fifty cents" -> "1.5"), which one number behind a currency symbol may say ("$1.50"). A run is cut into pieces where no amount runs
     across (`_crosses`), each saying the next number written (`_says_number`); "and" may stand alone, as
@@ -1482,26 +1558,22 @@ def numbers_said(
                         todo.append((s + 1, k))
                     if s and _crosses(words, s):
                         continue
-                    for e in range(s + 1, len(words) + 1):
-                        if e < len(words) and _crosses(words, e):
-                            continue
-                        for m in range(k, len(written)):
-                            if _says_number(words[s:e], written[m][0], minus and s == 0,
+                    if k < len(written):
+                        for e in range(s + 1, len(words) + 1):
+                            if e < len(words) and _crosses(words, e):
+                                continue
+                            if _says_number(words[s:e], written[k], minus and s == 0,
                                             cents if e == len(words) else "", clock and e == len(words),
                                             second if e == len(words) else ""):
-                                todo.append((e, m + 1))
-                            if not written[m][1]:
-                                break
+                                todo.append((e, k + 1))
         if r in compounds:
             for start in reach[r]:
-                for m in range(start, len(written)):
-                    number = written[m][0]
+                if start < len(written):
+                    number = written[start]
                     if (number.money and not (number.cent or number.negative or number.scale)
                             and _canonical(_ungrouped(number.text)) == compounds[r]):
-                        reach[r + 2].add(m + 1)
-                    if not written[m][1]:
-                        break
-    return any(all(optional for _number, optional in written[k:]) for k in reach[-1])
+                        reach[r + 2].add(start + 1)
+    return len(written) in reach[-1]
 
 
 def _shows_amount(text: str, forms: tuple, digits: str) -> bool:
@@ -1923,7 +1995,7 @@ def keep_spoken_words(
     allowed = {_bare(w) for term in vocabulary for w in term.split()}
 
     def number(token: str) -> bool:
-        return any(ch.isdigit() for ch in token) or "#" in token
+        return any(ch.isdigit() for ch in token)
 
     def license(token: str) -> bool:
         """A word the cleanup may write: a number in digits or a dictionary word."""
@@ -1976,10 +2048,10 @@ def keep_spoken_words(
         for t in tokens:
             if not any(ch.isdigit() for ch in t) or _bare(t) in spoken:
                 continue
-            found = _written_numbers(t)
+            found = _written_numbers(t, allow_words=_bare(t) in allowed)
             if found is None:
                 return False
-            written += [(n, _bare(t) in allowed) for n in found]
+            written += found
         if apart and (cuts(i1) or cuts(i2)):
             return False
         runs, said = [], runs_in(i1, i2, written_bare)
@@ -2057,11 +2129,16 @@ def keep_spoken_words(
                 or (repeats and i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == w)
             )
         ]
-        # dictionary words written here that were not said; one holding a digit is a
-        # number as well ("five point one" -> "5.1"), so like any number written in
-        # digits it need not replace a word, but it may ("gpt four" -> "GPT-4")
+        # dictionary words written here that were not said; a pure-number term ("5.1")
+        # has no letters to pair with a spoken word and is checked by amounts_said alone,
+        # while any term with letters ("Claude", "GPT-4") must also replace one
+        # similar-sounding spoken word in order
         swapped = [
-            (_bare(t), number(t)) for t in tokens if _bare(t) in allowed and _bare(t) not in spoken
+            _bare(t)
+            for t in tokens
+            if _bare(t) in allowed
+            and _bare(t) not in spoken
+            and (not number(t) or any(ch.isalpha() for ch in _bare(t)))
         ]
 
         def pairs_up() -> bool:
@@ -2070,14 +2147,9 @@ def keep_spoken_words(
             never an unrelated word ("the" -> "Claude"), a phrase it swallowed
             ("clod the report") or nothing at all (a model reciting the dictionary
             from its prompt)."""
-            said = iter(unwritten)
-            pending = next(said, None)
-            for word, has_digit in swapped:
-                if pending is not None and sounds_alike(pending, word):
-                    pending = next(said, None)
-                elif not has_digit:
-                    return False
-            return pending is None
+            return len(swapped) == len(unwritten) and all(
+                sounds_alike(said, word) for said, word in zip(unwritten, swapped)
+            )
 
         return (
             all(license(t) or _bare(t) in set(spoken) for t in tokens)
@@ -2085,9 +2157,11 @@ def keep_spoken_words(
             and pairs_up()
         )
 
-    def cased(word: str, like: str) -> str:
-        """`word` capitalised when the cleaned word it replaces starts a sentence."""
-        return word[:1].upper() + word[1:] if like[:1].isupper() and word[:1].islower() else word
+    def cased(word: str, like: str, prev: str = "") -> str:
+        """`word` capitalised when the cleaned word it replaces starts the text or
+        follows a sentence end (`.`, `!`, `?`, `…`)."""
+        starts_sentence = not prev or bool(_SENTENCE_END_TOKEN.search(prev))
+        return word[:1].upper() + word[1:] if starts_sentence and like[:1].isupper() and word[:1].islower() else word
 
     def put_back(words: list[str], trailing: str = "") -> None:
         """Append `words`, ending with `trailing` unless they carry their own."""
@@ -2273,7 +2347,11 @@ def keep_spoken_words(
                     license(clean_tokens[j1]) or unit_for(clean_tokens[j1], stretch)
                 ):
                     mark = _TRAILING.search(clean_tokens[j1])
-                    head.append(cased(raw_tokens[i1], clean_tokens[j1]))
+                    if head and pending:
+                        head[-1] += pending
+                        pending = ""
+                    prev = head[-1] if head else (out[-1] if out else "")
+                    head.append(cased(raw_tokens[i1], clean_tokens[j1], prev))
                     pending = mark.group() if mark and not _TRAILING.search(raw_tokens[i1]) else ""
                     i1, j1 = i1 + 1, j1 + 1
                 while i1 < i2 and j1 < j2 and not number(raw_tokens[i2 - 1]) and not (
@@ -2295,8 +2373,8 @@ def keep_spoken_words(
                     elif i1 < i2:
                         mark = _TRAILING.search(clean_tokens[j2 - 1]) if j1 < j2 and not tail else None
                         words = raw_tokens[i1:i2]
-                        if j1 < j2 and not head:
-                            words = [cased(words[0], clean_tokens[j1]), *words[1:]]
+                        if j1 < j2:
+                            words = [cased(words[0], clean_tokens[j1], out[-1] if out else ""), *words[1:]]
                         put_back(words, (mark.group() if mark else "") or pending)
                         counts["reverted"] += i2 - i1
                 out.extend(tail)
@@ -2563,6 +2641,7 @@ class MLXCleanup(_ChunkedCleanup):
             return
 
         def run(arrays=arrays) -> None:  # the arrays stay alive while their memory is read
+            priority.set_thread_qos(priority.QOS_USER_INITIATED)
             began = time.perf_counter()
             size = touch_pages(spans)
             seconds = time.perf_counter() - began

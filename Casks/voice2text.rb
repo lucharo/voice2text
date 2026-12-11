@@ -8,8 +8,8 @@
 # `scripts/release-macos.sh --publish` rewrites version and sha256 on every
 # release.
 cask "voice2text" do
-  version "0.6.2"
-  sha256 "7ae7a7a627491025882fe82c3a762b29e2b168b3f5801f82f6b30458cd9f217d"
+  version "0.7.0"
+  sha256 "67464da70283f39bf186f6c8f2a8efafed2b0986b08e9d0f371a3e1518d6f1a9"
 
   url "https://github.com/lucharo/voice2text/releases/download/v#{version}/Voice2Text-#{version}.zip"
   name "Voice2Text"

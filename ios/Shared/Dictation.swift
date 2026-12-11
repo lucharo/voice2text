@@ -31,6 +31,84 @@ public enum DictationState: String, Sendable {
   }
 }
 
+/// Tracks when a dictation's post-Done wait began, keyed on its request id rather than panel visibility.
+/// If the app's heartbeat lapses for over 3 s mid-transcription, the recording panel hides and later reopens
+/// for the same request; keeping the earlier stop time prevents the wait counter and "Done in" from restarting (#170).
+struct DictationWaitTimer: Equatable, Sendable {
+  struct Stopped: Equatable, Sendable {
+    let requestId: String
+    let at: Date
+  }
+
+  /// The request whose wait is being timed, and when Done was tapped (or its wait was first shown).
+  private(set) var stopped: Stopped?
+  /// Seconds from Done to the delivered text, held until the panel closes and the suggestion bar is back.
+  private(set) var doneIn: TimeInterval?
+  private var lastState: DictationState = .idle
+
+  /// The user tapped Done while listening for `requestId`.
+  mutating func stopTapped(requestId: String, at now: Date = Date()) {
+    stopped = Stopped(requestId: requestId, at: now)
+  }
+
+  /// A new dictation started or the user cancelled: discard any earlier wait and pending "Done in".
+  mutating func reset() {
+    stopped = nil
+    doneIn = nil
+  }
+
+  /// Updates state for `requestId` and returns the stop time to display while waiting (nil otherwise).
+  /// Hiding the panel on `.needsApp` (heartbeat lapse) or `.idle` (text still on its way) keeps a keyed stop
+  /// time so reopening in `.transcribing`/`.cleaningUp` for the same request continues the same count.
+  @discardableResult
+  mutating func stateChanged(to state: DictationState, requestId: String, cancelled: Bool, at now: Date = Date()) -> Date? {
+    let previous = lastState
+    lastState = state
+    if cancelled {
+      reset()
+      return nil
+    }
+    switch state {
+    case .listening:
+      // a new recording forgets any earlier wait; Done's tap immediately re-reports .listening for the same
+      // request and must keep its stop time
+      if previous != .listening || stopped?.requestId != requestId {
+        stopped = nil
+      }
+      doneIn = nil
+      return nil
+    case .transcribing, .cleaningUp:
+      if let existing = stopped, existing.requestId == requestId {
+        return existing.at
+      }
+      stopped = Stopped(requestId: requestId, at: now)
+      return now
+    case .idle, .needsApp, .unavailable:
+      // without a request id there is nothing to match a reopened wait against
+      if stopped?.requestId.isEmpty == true { stopped = nil }
+      return nil
+    }
+  }
+
+  /// Records the elapsed wait when text arrives for `requestId`, consuming the stop time so it is never reused.
+  mutating func textArrived(requestId: String, cancelled: Bool, at now: Date = Date()) {
+    guard !cancelled, let existing = stopped, existing.requestId == requestId else {
+      stopped = nil
+      return
+    }
+    stopped = nil
+    doneIn = max(0, now.timeIntervalSince(existing.at))
+  }
+
+  /// Returns and clears the pending "Done in" duration once the panel is hidden.
+  mutating func takeDoneIn(panelHidden: Bool) -> TimeInterval? {
+    guard panelHidden, let seconds = doneIn else { return nil }
+    doneIn = nil
+    stopped = nil
+    return seconds
+  }
+}
+
 /// The microphone the app records from, as the keyboard and the app show it (beside a mic icon) while dictating.
 struct Microphone: Equatable, Sendable {
   /// What iOS calls the input ("iPhone Microphone", "Headset Microphone").
@@ -60,6 +138,9 @@ enum DictationChannel {
   /// The field the result belongs in (UITextDocumentProxy.documentIdentifier), stamped when the keyboard asks
   /// for a dictation and again when it stops one, so a keyboard opened in another field never types it.
   static let requestDocumentKey = "dictation.requestDocument"
+  /// When the app's current recording began (seconds since 1970), so a keyboard that reopens mid-dictation (after a
+  /// lock or an app switch, #280) counts the recording's time from its start rather than from its own appearance.
+  static let listeningSinceKey = "dictation.listeningSince"
   /// The app refreshes the heartbeat every second while warm; older than this means no session.
   static let heartbeatTimeout: TimeInterval = 3
   static let url = URL(string: "v2t://dictate")!
@@ -90,9 +171,14 @@ enum DictationChannel {
   /// The slowest load measured inside the keyboard was 31 s (iPhone 16 Pro, first open after an install).
   static let keyboardLoadTimeout: TimeInterval = 120
 
-  static func keyboardIsLoading(_ defaults: UserDefaults, now: Date = Date()) -> Bool {
+  /// A keyboard that is running writes the mark again every 30 s (`SpeechLoader`'s refresh) while it holds the model;
+  /// one iOS suspended or ended stops. Twice that, so the app transcribes a dictation the keyboard left unfinished
+  /// within a minute of the keyboard stopping (#273).
+  static let keyboardAliveTimeout: TimeInterval = 60
+
+  static func keyboardIsLoading(_ defaults: UserDefaults, now: Date = Date(), within: TimeInterval = keyboardLoadTimeout) -> Bool {
     let since = defaults.double(forKey: keyboardLoadingKey)
-    return since > 0 && now.timeIntervalSince1970 - since < keyboardLoadTimeout
+    return since > 0 && now.timeIntervalSince1970 - since < within
   }
 
   /// How many levels the app keeps (12.8 s at 20 a second): one per bar of the keyboard's waveform, which draws a bar

@@ -16,6 +16,7 @@ cd ios
 ./setup.sh                 # word lists (pinned AOSP commit) and next-word counts (pinned Tatoeba revision) via uv, then V2T.xcodeproj with xcodegen
 ./setup.sh test            # the app's unit and UI tests on an iPhone simulator (iPad UI tests skip there)
 tools/sim_soft_keyboard.sh <udid>             # before iPad UI tests on a Simulator run without Simulator.app (#231)
+xcrun simctl spawn <udid> defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool YES   # once per new Simulator, booted: Apple's slide-to-type intro otherwise covers the keyboard and the keyboard UI tests fail (#291)
 (cd Packages/V2TKeyboardCore && swift test)   # keyboard engines and cleanup guard, on the Mac
 (cd Packages/V2TSpeech && swift test)         # the speech engine's model choice, files and progress, on the Mac
 ```
@@ -57,12 +58,16 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 | Speech engine | `Packages/V2TSpeech` (`V2TSpeech`) | The model each device gets, its files on the device, downloading and loading it, and 16 kHz mono samples to text (FluidAudio on the Neural Engine, pinned in its `Package.swift`). No UIKit; other apps use it too (below). |
 | Cleanup guard | `Packages/V2TKeyboardCore` (`V2TCleanup`) | The Mac app's cleanup prompt and `keep_spoken_words` guard, ported to Swift and checked against the Python output (`tools/cleanup_golden.py`). |
 | Keyboard | `Keyboard/` | The keyboard extension: keys drawn with Core Animation, touch handling, previews, long-press accents, swipe trail, held delete, space-bar cursor, the suggestion bar and the mic. |
-| App | `App/` | About v2t (opens by itself on the first launch, then from its row), setup, the model download (only when you tap Download), the microphone session, transcription (through `V2TSpeech`), cleanup, dictionary and its iCloud sync, history. |
+| App | `App/` | Onboarding (opens by itself on the first launch: welcome, the keyboard, the speech download), the home screen (#283: four tabs, Try, History, Dictionary and Settings; Settings holds the everyday settings, then Permissions, Advanced and About as rows), the one-tap switch to a better speech model, the model download (only when you tap Download), the microphone session, transcription (through `V2TSpeech`), cleanup, dictionary and its iCloud sync, history. |
 | Shared | `Shared/` | Settings and the dictionary in the App Group, the keyboard-to-app dictation channel, and the dictation code the app and the keyboard both run (pieces while recording, cleanup, the keyboard's own dictation and its History inbox). |
 
 ### Dictation from the keyboard
 
-With no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
+Off by default since #280 (`Settings.keyboardRecordsItself`, set only by UI tests and the phone dictation run): iOS
+suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
+audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
+and app switches. With no session the mic key opens the app, as below, the way Wispr Flow's keyboard opens Flow.
+Turned on, and with no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
 recording strip, Done types the text in place, and the dictation joins History when v2t next opens. iOS refuses a
 keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
 it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
@@ -74,9 +79,9 @@ over), the app records:
 
 1. The keyboard's mic opens v2t once. v2t starts recording at once and asks you
    to swipe back to the app you were typing in (iOS offers no way to send you back automatically).
-2. The session then stays on for 15 minutes after your last dictation (Keep the mic ready for, under the switch:
+2. The session then stays on for 15 minutes after your last dictation (Keep the mic ready for, under Settings › Advanced:
    5 min, 15 min, 1 hour or until turned off). During that time the mic records from the keyboard without leaving your app. The orange
-   microphone dot shows while the session is on, and the app has a Stop microphone session button.
+   microphone dot shows while the session is on, and Settings has the Keep the mic ready switch to end it.
 3. Only what you say between tapping the mic and tapping it again is kept; nothing else is buffered or saved.
 4. The app and the iPad keyboard's recording view name the microphone in use ("iPhone Microphone", a wired headset).
    By default the session records from the iPhone's own microphone even with AirPods connected, so Bluetooth
@@ -88,13 +93,19 @@ over), the app records:
    dictation under 14.9 s is transcribed whole, as before (#112). Each dictation logs its timing under category
    `dictation`: how long speech took after Stop, and how many pieces were transcribed while you talked.
 6. A dictation can always be ended. The recording view keeps Cancel while the app transcribes or cleans up; Cancel
-   then, Stop microphone session, or the session's own expiry (counted from Done) stops the work after the piece
+   then, turning Keep the mic ready off, or the session's own expiry (counted from Done) stops the work after the piece
    already in the model, and nothing of that dictation is typed or kept in History.
 7. The speech model's first load after its download compiles it for the device, and nobody has timed that on an
    older chip. Until it has loaded once, the keyboard's mic opens v2t on "Preparing the speech model" instead of
    recording audio that could not be transcribed until it ends. Later launches reload the compiled copy, and a
    recording may start while they do. A file in the model's folder (`.v2t-loaded-<bundle id>`, one for each app
    that loads the model) records the first load.
+
+After Done the keyboard stays ready for the next dictation (#282): a strip with how long the wait took, a
+keyboard key back to the letters, a clock for the recent dictations and the mic to dictate again. The suggestion
+bar's clock, or a held mic key, opens the same list of recent dictations over the bar and the keys (#278); ✕ goes
+back to where it was opened from and the keyboard key to the letters. A tap types one again, a long press copies it.
+The iPhone's recording strip shows ✕ and ✓ as icons and the microphone's name beside the waveform.
 
 ### What stays on the iPhone
 
@@ -106,8 +117,19 @@ over), the app records:
   the model downloads again on request. A download made in v2t's own Application Support by an earlier version
   moves there at launch, by renames only; while that move fails, the old copy is used where it is. Deleting the
   model in v2t deletes it for every app of the group.
-- History keeps each dictation as text only, in one file; Storage shows its size and clears it. Audio is never
-  saved: the app holds it in memory while it transcribes, then drops it.
+- History keeps each dictation as text only, in one file; Storage shows its size and clears it. Audio is kept only
+  until its dictation is transcribed. The app holds its own recordings in memory. A dictation the keyboard records
+  by itself is written to the App Group (`unfinished-audio/`, one WAV each) with an unfinished History entry
+  before it is transcribed, because iOS may end a closed keyboard at any moment: leaving mid-dictation (an app
+  switch, the keyboard swiped away) stops it as Done would instead of cancelling it (#273). The finished text
+  replaces the entry and the WAV is deleted. If the keyboard is ended first, the app transcribes the recording as
+  it opens, or from the card's Transcribe button. iOS taking the app's microphone mid-dictation (a call, Siri)
+  likewise stops it as Done would.
+- The keyboard cannot read History (complete file protection, the app's own container), so the app copies the
+  newest 20 finished dictations, text only, to the App Group as `recent-dictations.json` whenever History changes
+  (`Shared/RecentDictations.swift`), readable once the device has been unlocked since starting; Clear History
+  deletes it. The keyboard adds its own dictations still waiting for the app. Without Full Access it reads neither
+  and says so.
 - History shows each dictation as a card of one height: the cleaned text in three lines (tap for all of it), a
   divider, then its figures (words, speech and cleanup time, spoken length; words only for dictations saved before
   timings), the date, **Heard** (the words before cleanup, closed by default) and **Copy**. Export in its toolbar
@@ -183,7 +205,8 @@ TestFlight build's sync fails and says so on the Dictionary screen.
 ### Keyboard debug log
 
 An opt-in log of everything the keyboard does while you type, to find where it gets typing wrong (#162). Off by
-default; the home page's Debugging section turns it on for 24 hours, and a red dot in the suggestion bar shows
+default; Settings › Advanced › Debugging turns it on for 24 hours, or until turned off with **Keep it on** (#281,
+remembered for the next time; the deadline is then `Date.distantFuture`, so the keyboard needs no other case), and a red dot in the suggestion bar shows
 while it records. It is written by `KeyboardDebugLog` (V2TKeyboardCore) as JSON lines to `KeyboardLog/keyboard.jsonl`
 in the App Group, moving to `keyboard.1.jsonl` past 4 MB, so it never holds more than 8 MB. The app's Export
 shares both files joined; Clear log deletes them, and the copy a phone fetch leaves in the app's Documents.
@@ -194,7 +217,7 @@ the install came from tells them apart, and a release build reads that from two 
 (`.sandbox` for TestFlight, `.production` for the App Store) and the file name of the App Store receipt
 (`sandboxReceipt` for TestFlight, `receipt` for the App Store). Either one naming the sandbox shows Debugging; with
 neither, it stays hidden. Build 130 read StoreKit alone, got no answer on a TestFlight install and hid the section.
-The line under About v2t on the home page gives the version, the build number and the build type the app settled
+The line under About in the Settings tab gives the version, the build number and the build type the app settled
 on, and when the signals do not settle it, what each one read. Where the section is hidden, the app turns the log
 off. Where it shows, the app
 records which install it approved (the app bundle's path, which iOS changes when a build replaces another), and
@@ -206,7 +229,7 @@ is used before v2t is opened, rather than recording out its 24 hours.
 time (seven English and three Spanish when Spanish is among the suggestion languages, picked at random from 24 and
 8 written for v2t, `App/ExerciseSentences.swift`), the person types each with the v2t keyboard in a field with
 iOS's default traits, and a summary shows the words that came out different and characters per second. It turns
-the log on for its 24 hours if it is off. Each sentence is one `exercise` line in `KeyboardLog/exercises.jsonl`
+the log on if it is off, for 24 hours or, with Keep it on, until turned off. Each sentence is one `exercise` line in `KeyboardLog/exercises.jsonl`
 (moving to `exercises.1.jsonl` past 256 KB), written only while the log is on; Export appends these files after
 the keyboard's, and Clear log deletes them too.
 
@@ -288,6 +311,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `ins`, `del` | text (chars for dictation) | the keyboard edited the document |
 | `host` | kind, chars (text before the cursor, up to 160) | the app changed the text or moved the cursor |
 | `page`, `emoji`, `dictation` | page, form, width; emoji, from; chars, words | |
+| `history` | chars | a recent dictation typed again from the keyboard |
 | `kt` | kind (key, delete, pick, swipe-apply, emoji), engine, bar, bold, ms (the whole handling) | the keyboard handled an edit |
 | `frame` | kind, fromLift, fromEdit (to the frame showing the edit), commit, tick, vsync (each from the start of the handling), period (the display link's frame length) | the first frame after an edit |
 | `dictation-state` | state (idle, needsApp, listening, transcribing, cleaningUp, …) | the keyboard's dictation state changed |
@@ -309,6 +333,13 @@ iPads follow the same rule. The iPads on iPadOS 26 with A12 to A14 chips are not
 generation), iPad Air (3rd and 4th generation), iPad (8th, 9th and 10th generation), iPad Pro 11-inch (1st and 2nd
 generation) and iPad Pro 12.9-inch (3rd and 4th generation). Identifiers come from Xcode's own device table
 (`device_traits.db`), chips from Apple's iPad comparison page; the sources are in `Shared/Recommendation.swift`.
+
+When an update recommends a model other than the one on the device, nothing breaks and nothing downloads by itself
+(#283): `DictationService.modelInUse` keeps dictating on the model it last ran on (`dictation.speechModel`) while its
+files are there, so a switch whose first load failed keeps the old model across launches, and the Try tab shows
+one line, "A better speech model is out", with **Switch**. The switch downloads and loads the new model while the old
+one keeps working, waits for any dictation under way, then swaps them, tells the keyboard (`dictation.speechModel`)
+and deletes the old model's folder. A failed download leaves the old model in use and the line offers Try again.
 
 Model files come from Hugging Face at pinned revisions (`Packages/V2TSpeech/Sources/V2TSpeech/SpeechEngine.swift`).
 

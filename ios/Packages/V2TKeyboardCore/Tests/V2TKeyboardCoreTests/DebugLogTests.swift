@@ -63,6 +63,19 @@ struct DebugLogTests {
     #expect(lines(dir).map { $0["e"] as? String } == ["key", "auto-off"])
   }
 
+  /// Keep it on (#281): the app gives the far future as the deadline, and the log records past any day.
+  @Test func aLogKeptOnOutlivesTheDay() {
+    let dir = tempDir(), clock = TestClock()
+    let log = KeyboardDebugLog(directory: dir, clock: { clock.now })
+    log.start(until: .distantFuture)
+    log.log("key")
+    clock.now += 30 * 24 * 3600
+    #expect(log.isOn)
+    log.log("key")
+    log.flush(wait: true)
+    #expect(lines(dir).map { $0["e"] as? String } == ["key", "key"])
+  }
+
   @Test func aDeadlineAlreadyPastLeavesItOff() {
     let log = KeyboardDebugLog(directory: tempDir())
     log.start(until: Date().addingTimeInterval(-1))
@@ -126,16 +139,39 @@ struct DebugLogTests {
     #expect(lines(dir).map { $0["text"] as? String } == ["after"])
   }
 
-  @Test func flushesOnItsOwnAfterTheDelay() async throws {
-    let dir = tempDir()
-    let log = KeyboardDebugLog(directory: dir, flushDelay: 0.05)
+  @Test func flushesOnItsOwnAfterTheDelay() {
+    final class Scheduled: @unchecked Sendable {
+      let lock = NSLock()
+      var items: [(TimeInterval, @Sendable () -> Void)] = []
+      func add(_ delay: TimeInterval, _ work: @escaping @Sendable () -> Void) {
+        lock.lock(); items.append((delay, work)); lock.unlock()
+      }
+      func takeAll() -> [(TimeInterval, @Sendable () -> Void)] {
+        lock.lock(); defer { lock.unlock() }
+        let out = items; items = []; return out
+      }
+    }
+    let dir = tempDir(), scheduled = Scheduled()
+    let log = KeyboardDebugLog(directory: dir, flushDelay: 0.05, schedule: { scheduled.add($0, $1) })
     log.start(until: Date().addingTimeInterval(60))
     log.log("key", [LogField("text", .s("a"))])
-    // nothing else flushes: the line can only come from the timer. Polled, since a loaded Mac can run the
-    // utility-queue timer well after its 0.05 s
-    let deadline = ContinuousClock.now + .seconds(5)
-    while lines(dir).isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-    #expect(lines(dir).count == 1)
+    log.log("key", [LogField("text", .s("b"))])
+    // one delayed flush scheduled for both events; nothing written until the timer fires
+    let first = scheduled.takeAll()
+    #expect(first.count == 1)
+    #expect(first.first?.0 == 0.05)
+    log.waitForWrites()
+    #expect(lines(dir).isEmpty)
+    first.first?.1()
+    log.waitForWrites()
+    #expect(lines(dir).map { $0["text"] as? String } == ["a", "b"])
+    // a later event schedules a fresh timer
+    log.log("key", [LogField("text", .s("c"))])
+    let second = scheduled.takeAll()
+    #expect(second.count == 1)
+    second.first?.1()
+    log.waitForWrites()
+    #expect(lines(dir).map { $0["text"] as? String } == ["a", "b", "c"])
   }
 
   @Test func samplesKeepTheEnds() {

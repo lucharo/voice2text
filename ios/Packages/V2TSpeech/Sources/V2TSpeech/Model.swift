@@ -7,7 +7,7 @@ extension SpeechEngine {
   /// The speech model a device runs. There is no catalogue: each hardware class has a single choice, grounded in
   /// what was measured on an iPhone 16 Pro (#52, #85, #67) and on FluidAudio's known limits. The v2t app's
   /// `Recommendation` adds the cleanup, the tier and the words the user sees.
-  public enum Model: String, Sendable {
+  public enum Model: String, Sendable, CaseIterable {
     case nemotron, parakeet
 
     /// Nemotron on Apple Intelligence-compatible devices; Parakeet on the rest, because FluidAudio reports its int8

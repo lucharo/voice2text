@@ -1,7 +1,7 @@
 // fa-helper: FluidAudio models behind a JSON-lines pipe, for grid.py's `fluidaudio` runtime.
 //
 //     swift build -c release --package-path utils/asr_grid/fa_helper
-//     .build/release/fa-helper --nemotron-dir DIR [--parakeet-dir DIR]
+//     .build/release/fa-helper --nemotron-dir DIR [--parakeet-dir DIR] [--cohere-dir DIR]
 //
 // One request per stdin line, one reply per stdout line prefixed "@@ " (FluidAudio logs
 // to stderr, but the prefix keeps any stray stdout line from being read as a reply).
@@ -13,6 +13,11 @@
 //    "path": "clip.wav"}
 //   {"arm": "nemotron", "mode": "stream", "context": "70,7,7", "precision": ..., "lang": ..., "path": ...}
 //   {"arm": "parakeet-v3", "path": ...}   FluidAudio's Parakeet v3 (Encoder_v2, int8), whole-file
+//   {"arm": "cohere-nano", "precision": "q8"|"f16", "lang": "en"|"es"|..., "path": ...}
+//       Cohere Transcribe 2 Nano's Core ML port from --cohere-dir/<precision> (q8: INT8
+//       encoder, f16: fp16 encoder; both with the fp16 decoder), encoder and decoder on
+//       the Neural Engine (FluidAudio's default), told the clip's language, verbatim,
+//       no word timestamps; transcribeLong, so audio past 35 s goes in windows.
 //
 // Offline replies: {"text", "decode_s"}. Stream replies: the audio is appended one chunk
 // (the context's middle number of 80 ms frames) at a time and decoded as soon as each
@@ -73,12 +78,14 @@ struct Helper {
     static func main() async {
         var nemotronDir: URL?
         var parakeetDir: URL?
+        var cohereDir: URL?
         let args = CommandLine.arguments
         var i = 1
         while i < args.count {
             switch args[i] {
             case "--nemotron-dir": nemotronDir = URL(fileURLWithPath: args[i + 1]); i += 1
             case "--parakeet-dir": parakeetDir = URL(fileURLWithPath: args[i + 1]); i += 1
+            case "--cohere-dir": cohereDir = URL(fileURLWithPath: args[i + 1]); i += 1
             default: break
             }
             i += 1
@@ -87,6 +94,8 @@ struct Helper {
         var offline: [String: UnifiedAsrManager] = [:]
         var streaming: [String: StreamingUnifiedAsrManager] = [:]
         var parakeet: AsrManager?
+        var cohere: [String: CoherePipeline.LoadedModels] = [:]
+        let coherePipeline = CoherePipeline()
 
         while let line = readLine() {
             guard !line.isEmpty else { continue }
@@ -176,6 +185,25 @@ struct Helper {
                     var state = try TdtDecoderState(decoderLayers: 2)
                     let t0 = now()
                     out["text"] = try await parakeet!.transcribe(samples, decoderState: &state).text
+                    out["decode_s"] = now() - t0
+                case ("cohere-nano", _):
+                    let precision = request.precision ?? "q8"
+                    if cohere[precision] == nil {
+                        let t0 = now()
+                        let dir = cohereDir!.appendingPathComponent(precision)
+                        cohere[precision] = try await CoherePipeline.loadModels(
+                            encoderDir: dir, decoderDir: dir, vocabDir: dir,
+                            model: .transcribe2Nano, wordTimestamps: false)
+                        out["load_s"] = now() - t0
+                    }
+                    guard let lang = CohereAsrConfig.Language(rawValue: request.lang ?? "en") else {
+                        throw NSError(domain: "fa-helper", code: 1,
+                                      userInfo: [NSLocalizedDescriptionKey: "unknown lang \(request.lang ?? "")"])
+                    }
+                    let t0 = now()
+                    out["text"] = try await coherePipeline.transcribeLong(
+                        audio: samples, models: cohere[precision]!, language: lang, transcriptMode: .verbatim
+                    ).text
                     out["decode_s"] = now() - t0
                 default:
                     throw NSError(domain: "fa-helper", code: 2,

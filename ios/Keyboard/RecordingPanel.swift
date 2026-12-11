@@ -1,6 +1,10 @@
 import UIKit
+#if V2T_TESTS
+@testable import V2T
+#endif
 
-/// A recording strip on iPhone and a full keyboard panel on iPad. Cancel stays while the app transcribes.
+/// A recording strip on iPhone and a full keyboard panel on iPad. Cancel stays while the app transcribes. Cancel and
+/// Done are a ✕ and a ✓ with no words, so the waveform has the room (#282).
 final class RecordingPanel: UIView {
   private static let stripButtonHeight: CGFloat = 44
   static let stripHeight = stripButtonHeight + 20  // room for the controls plus 10 pt above and below
@@ -13,6 +17,8 @@ final class RecordingPanel: UIView {
   /// The waveform's levels and the microphone's name: the keyboard's own while it records by itself (#243), else
   /// what the app writes to the App Group.
   var levelsSource: (() -> [Float]?)?
+  /// When the recording shown began, if known; otherwise the strip counts from when it appeared.
+  var listeningSinceSource: (() -> Date?)?
   var microphoneSource: (() -> Microphone?)?
   /// The state read through liveState changed without a notification (the app quit or crashed).
   var onStateChange: ((DictationState) -> Void)?
@@ -21,7 +27,8 @@ final class RecordingPanel: UIView {
 
   private let wave = CAShapeLayer()
   private let status = UILabel()
-  /// The microphone the app records from, top right while listening ("iPhone Microphone", "AirPods Pro").
+  /// The microphone the app records from while listening ("iPhone Microphone", "AirPods Pro"): top right on iPad,
+  /// under the timer in the iPhone's strip (#282).
   private let mic = UILabel()
   private var shownMicrophone: Microphone?
   private let dot = UIView()
@@ -59,50 +66,42 @@ final class RecordingPanel: UIView {
     spinner.hidesWhenStopped = true
     for v in [status, mic, dot, spinner, cancel, done] as [UIView] { addSubview(v) }
 
-    done.configuration = Self.filled(title: "Done", symbol: "checkmark", color: .systemBlue)
+    done.configuration = Self.icon("checkmark", background: .systemBlue, foreground: .white)
+    done.accessibilityLabel = "Done"
     done.accessibilityIdentifier = "v2t.recording.done"
     done.addAction(UIAction { [weak self] _ in
       self?.stoppedAt = Date()  // the tap itself, before the app hears of it
       self?.onStop?()
     }, for: .touchUpInside)
-    var c = UIButton.Configuration.filled()
-    c.title = "Cancel"
-    c.baseBackgroundColor = Palette.key
-    c.baseForegroundColor = .label
-    c.cornerStyle = .large
-    c.titleTextAttributesTransformer = .init { var a = $0; a.font = .systemFont(ofSize: 18, weight: .medium); return a }
-    cancel.configuration = c
-    if isCompact {
-      for button in [cancel, done] {
-        button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
-        button.configuration?.titleLineBreakMode = .byClipping  // one line, never a wrapped "Don / e"
-      }
-      done.configuration?.imagePadding = 4
-    }
+    cancel.configuration = Self.icon("xmark", background: Palette.key, foreground: .label)
+    cancel.accessibilityLabel = "Cancel"
     cancel.accessibilityIdentifier = "v2t.recording.cancel"
     cancel.addAction(UIAction { [weak self] _ in self?.onCancel?() }, for: .touchUpInside)
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-  private static func filled(title: String, symbol: String, color: UIColor) -> UIButton.Configuration {
+  /// A round button with one symbol and no title.
+  static func icon(_ symbol: String, background: UIColor, foreground: UIColor) -> UIButton.Configuration {
     var c = UIButton.Configuration.filled()
-    c.title = title
-    c.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
-    c.imagePadding = 8
-    c.baseBackgroundColor = color
-    c.baseForegroundColor = .white
+    c.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold))
+    c.baseBackgroundColor = background
+    c.baseForegroundColor = foreground
     c.cornerStyle = .capsule
-    c.titleTextAttributesTransformer = .init { var a = $0; a.font = .systemFont(ofSize: 19, weight: .semibold); return a }
+    c.contentInsets = .zero
     return c
   }
 
   /// On iPad, lay the buttons over the keyboard's `bottomRow`; on iPhone, put them in the strip.
-  func show(_ state: DictationState, bottomRow: CGRect) {
-    if isHidden || state != self.state { started = state == .listening ? Date() : started }
+  /// `stoppedAt` carries an earlier stop time when reopening in a waiting state for the same request (#170).
+  func show(_ state: DictationState, bottomRow: CGRect, stoppedAt: Date? = nil) {
+    if isHidden || state != self.state { started = state == .listening ? listeningSinceSource?() ?? Date() : started }
     // a new recording forgets the last wait; Done's own tap re-shows .listening and must keep its time
-    if state == .listening, isHidden || self.state != .listening { stoppedAt = nil }
-    if state != .listening, stoppedAt == nil { stoppedAt = Date() }
+    if state == .listening {
+      if isHidden || self.state != .listening { self.stoppedAt = nil }
+    } else {
+      self.stoppedAt = stoppedAt ?? self.stoppedAt ?? Date()
+    }
     self.state = state
     self.bottomRow = bottomRow
     isHidden = false
@@ -110,7 +109,7 @@ final class RecordingPanel: UIView {
     cancel.isHidden = ![.listening, .transcribing, .cleaningUp].contains(state)
     done.isHidden = !listening
     dot.isHidden = !listening
-    mic.isHidden = !listening || isCompact
+    mic.isHidden = !listening
     refreshMicrophone()
     if listening { spinner.stopAnimating() } else { spinner.startAnimating() }
     if timer == nil {
@@ -162,25 +161,27 @@ final class RecordingPanel: UIView {
   }
 
   private func layoutStrip() {
-    let side: CGFloat = 12, gap: CGFloat = 8, height = Self.stripButtonHeight
-    let y = bounds.midY - height / 2
-    // each button as wide as its title and icon need: a fixed 88 pt broke "Done" over two lines (19 pt type)
-    func width(_ b: UIButton) -> CGFloat { ceil(b.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: height)).width) }
-    let doneWidth = width(done), cancelWidth = width(cancel)
-    done.frame = CGRect(x: bounds.maxX - side - doneWidth, y: y, width: doneWidth, height: height)
-    cancel.frame = CGRect(x: (done.isHidden ? bounds.maxX - side : done.frame.minX - gap) - cancelWidth,
-                          y: y, width: cancelWidth, height: height)
-    dot.frame = CGRect(x: side, y: bounds.midY - 4, width: 8, height: 8)
-    let statusX = dot.isHidden ? side : dot.frame.maxX + 6
+    let side: CGFloat = 12, gap: CGFloat = 8, size = Self.stripButtonHeight
+    let y = bounds.midY - size / 2
+    done.frame = CGRect(x: bounds.maxX - side - size, y: y, width: size, height: size)
+    cancel.frame = CGRect(x: (done.isHidden ? bounds.maxX - side : done.frame.minX - gap) - size, y: y, width: size, height: size)
     status.sizeToFit()
+    mic.sizeToFit()
+    // the timer, and under it the microphone while listening; the waveform takes the rest of the strip
+    let twoLines = !mic.isHidden && mic.attributedText != nil
+    let statusY = twoLines ? bounds.midY - status.frame.height : bounds.midY - status.frame.height / 2
+    dot.frame = CGRect(x: side, y: statusY + status.frame.height / 2 - 4, width: 8, height: 8)
+    let statusX = dot.isHidden ? side : dot.frame.maxX + 6
     let spinnerWidth = spinner.isAnimating ? spinner.bounds.width + gap : 0
-    status.frame = CGRect(x: statusX, y: bounds.midY - status.frame.height / 2,
+    status.frame = CGRect(x: statusX, y: statusY,
                           width: min(status.frame.width, max(0, cancel.frame.minX - gap - spinnerWidth - statusX)),
                           height: status.frame.height)
     spinner.center = CGPoint(x: status.frame.maxX + gap + spinner.bounds.width / 2, y: bounds.midY)
-    let waveX = status.frame.maxX + gap
+    let micWidth = min(mic.frame.width, 150)
+    mic.frame = CGRect(x: side, y: bounds.midY + 1, width: micWidth, height: mic.frame.height)
+    let waveX = max(status.frame.maxX, twoLines ? mic.frame.maxX : 0) + gap + 4
     let waveWidth = max(0, cancel.frame.minX - gap - waveX)
-    drawWave(in: done.isHidden ? .zero : CGRect(x: waveX, y: bounds.midY - 10, width: waveWidth, height: 20))
+    drawWave(in: done.isHidden ? .zero : CGRect(x: waveX, y: bounds.midY - 14, width: waveWidth, height: 28))
   }
 
   private func tick() {

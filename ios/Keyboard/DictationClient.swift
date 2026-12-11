@@ -23,6 +23,9 @@ import UIKit
 
   init(controller: UIInputViewController) { self.controller = controller }
 
+  /// The current dictation request's id, used to keep the wait timer across a transient heartbeat lapse (#170).
+  var requestId: String { defaults.string(forKey: DictationChannel.requestIdKey) ?? "" }
+
   var state: DictationState {
     guard controller?.hasFullAccess == true else { return .unavailable }
     if let local, local.isActive { return local.state }
@@ -36,17 +39,37 @@ import UIKit
     changed()  // a result that finished while the keyboard was away (the user was in the v2t app)
   }
 
-  /// The keyboard closed: an in-keyboard recording ends unkept (nothing could type it); one already transcribing
-  /// carries on into History.
+  /// The keyboard closed (an app switch, the keyboard swiped away): an in-keyboard recording stops as at Done and goes
+  /// to History, kept unfinished until transcribed, so the app can finish it if iOS ends the keyboard first (#273). It
+  /// is not typed: the field it was for is gone.
   func detach() {
     observer = nil
-    if let local, local.state == .listening { local.cancel() }
+    hostLeft()
+  }
+
+  /// The app the keyboard types into went to the background, or the keyboard closed: an in-keyboard recording is
+  /// kept as at Done, never typed (#273).
+  func hostLeft() {
+    guard let local, local.state == .listening else { return }
+    dictationLog.log("host left or keyboard closed mid-dictation")
+    defaults.set("", forKey: DictationChannel.requestDocumentKey)
+    local.keyboardClosed()
   }
 
   /// The levels for the recording panel's waveform: the keyboard's own while it records, else the app's file.
   func levels() -> [Float]? {
     if let local, local.isActive { return local.levels }
     return DictationChannel.readLevels()
+  }
+
+  /// When the app's recording began, for the recording panel's timer; nil for the keyboard's own recording, which
+  /// cannot outlive the panel that times it.
+  func listeningSince() -> Date? {
+    if let local, local.isActive { return nil }
+    let t = defaults.double(forKey: DictationChannel.listeningSinceKey)
+    guard t > 0, state == .listening else { return nil }
+    let since = Date(timeIntervalSince1970: t)
+    return since <= Date() ? since : nil
   }
 
   /// The microphone the recording panel names: the keyboard's own while it records, else the app's.

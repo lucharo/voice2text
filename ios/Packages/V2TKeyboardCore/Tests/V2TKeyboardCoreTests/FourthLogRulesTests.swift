@@ -35,8 +35,9 @@ struct FourthLogRulesTests {
   @Test func oneShortSpanishWordDoesNotTurnTheCompletionsSpanish() throws {
     let context = TypingContext(before: "Can u ")
     #expect(try suggester().suggestions(for: Self.sho, context: context).map(\.word) == ["show", "short", "sho"])
-    #expect(try suggester { $0.languagePrior.shortWordCap = .infinity; $0.followerLanguageGap = .infinity }
-      .suggestions(for: Self.sho, context: context).map(\.word) == ["ahora", "hombres", "sho"])
+    let without = try suggester { $0.languagePrior.shortWordCap = .infinity; $0.followerLanguageGap = .infinity }
+      .suggestions(for: Self.sho, context: context).map(\.word)
+    #expect(without == ["ahora", "show", "sho"])
   }
 
   /// A Spanish sentence, and two Spanish words after English ones, still get Spanish next words.

@@ -12,6 +12,7 @@ public actor SpeechEngine {
       default: false
       }
     }
+    public var isFailed: Bool { if case .failed = self { true } else { false } }
   }
 
   /// Model repositories pinned to the revisions the phone benchmarks used (checked 2026-11-02).

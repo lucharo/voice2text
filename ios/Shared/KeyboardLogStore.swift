@@ -4,8 +4,20 @@ import V2TKeyboardCore
 /// Where the keyboard debug log lives (#162), for the keyboard that writes it and the app that exports and
 /// clears it. The writing itself is `KeyboardDebugLog` in V2TKeyboardCore.
 enum KeyboardLogStore {
-  /// The log switches itself off this long after it was turned on.
+  /// The log switches itself off this long after it was turned on, unless it is kept on.
   static let lifetime: TimeInterval = 24 * 3600
+
+  /// The deadline of a log kept on until turned off (#281): far enough that it never comes. The keyboard needs no
+  /// other case, and its 8 MB cap (two files of 4 MB) still bounds the log, dropping the oldest events.
+  static let untilTurnedOff = Date.distantFuture
+
+  /// When a log turned on now switches itself off: in 24 hours, or never when `keptOn`.
+  static func deadline(keptOn: Bool, from now: Date = Date()) -> Date {
+    keptOn ? untilTurnedOff : now.addingTimeInterval(lifetime)
+  }
+
+  /// A deadline that means "until turned off" rather than a time to show.
+  static func isKeptOn(_ until: Date) -> Bool { until >= untilTurnedOff }
 
   /// In the App Group, where the app can read it and `ios/tools/fetch_kb_log.sh` can copy it off the phone. The
   /// keyboard reaches it only with Full Access.

@@ -18,12 +18,12 @@ import XCTest
     app.launchEnvironment["V2T_RESET_KEYBOARD_LOG"] = "1"
     app.launch()
     // a fresh Simulator clone has not added the keyboard yet: add it once, as KeyboardUITests does
-    if !app.staticTexts["Done: the v2t keyboard is on."].waitForExistence(timeout: 5) {
+    if !keyboardIsOn(app, timeout: 5) {
       app.terminate()
       allowFullAccess()
       app.launch()
     }
-    _ = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ready. Transcription runs on this'")).firstMatch.waitForExistence(timeout: 120)
+    _ = modelReady(app).waitForExistence(timeout: 120)
   }
 
   /// Scrolls the list until `element` sits clear of the bottom edge: `reveal` stops at a row that is only just
@@ -33,11 +33,11 @@ import XCTest
     for _ in 0..<8 where !(element.exists && element.isHittable && element.frame.maxY < bottom) { app.swipeUp(velocity: .slow) }
   }
 
-  /// The home page's Debugging section, scrolled into view: its rows are on the first page, with no screen to open.
+  /// Advanced › Debugging, scrolled into view.
   func scrollToDebugging() {
+    openAdvanced(app)
     scrollIntoView(logSwitch)
     XCTAssertTrue(logSwitch.waitForExistence(timeout: 5), app.debugDescription)
-    XCTAssertTrue(app.navigationBars["v2t"].exists, "Debugging is not on the first page")
   }
 
   /// The Log row's text ("Log", then "Empty" or a size), however SwiftUI exposes the LabeledContent.
@@ -74,7 +74,8 @@ import XCTest
     shot("20-debug-log-switch-on")
 
     // the keyboard: its dot shows, and what is typed is recorded
-    revealAbove(field, in: app)  // back up the long first page, from Debugging at its foot
+    backHome(app)
+    revealAbove(field, in: app)
     // a tap while the list still glides after the swipe can miss the field: tap until a keyboard shows
     for _ in 0..<3 where !(key("letters-q").exists || app.keyboards.firstMatch.exists) {
       field.tap()
@@ -124,5 +125,42 @@ import XCTest
     shot("22-debug-log-recorded")
     flip(logSwitch)
     XCTAssertEqual(logSwitch.value as? String, "0")
+  }
+
+  /// Keep it on (#281): the log runs with no 24-hour limit, and the choice is remembered when the log is next
+  /// turned on, across launches.
+  func testKeepItOn() {
+    launch()
+    addTeardownBlock { @MainActor in
+      let app = XCUIApplication.v2t()
+      app.terminate()
+      app.launchEnvironment["V2T_KEYBOARD_LOG_OFF"] = "1"  // off, and Keep it on back to its default
+      app.launch()
+      app.terminate()
+    }
+    let keep = app.switches["settings.debugLogKeptOn"]
+    let note = app.staticTexts["settings.debugLogUntil"]
+    scrollToDebugging()
+    XCTAssertEqual(keep.value as? String, "0", "Keep it on is off by default")
+    flip(logSwitch)
+    XCTAssertTrue(note.waitForExistence(timeout: 3))
+    XCTAssertTrue(note.label.hasPrefix("On until "), note.label)
+    XCTAssertFalse(note.label.contains("turn it off"), note.label)
+    flip(keep)
+    XCTAssertEqual(keep.value as? String, "1")
+    XCTAssertTrue(note.label.hasPrefix("On until you turn it off"), note.label)
+    shot("23-debug-log-kept-on")
+    flip(logSwitch)
+    XCTAssertEqual(logSwitch.value as? String, "0")
+    XCTAssertFalse(note.exists)
+
+    app.terminate()
+    app.launchEnvironment["V2T_RESET_KEYBOARD_LOG"] = nil
+    app.launch()
+    scrollToDebugging()
+    XCTAssertEqual(keep.value as? String, "1", "Keep it on was not remembered")
+    flip(logSwitch)
+    XCTAssertTrue(note.waitForExistence(timeout: 3))
+    XCTAssertTrue(note.label.hasPrefix("On until you turn it off"), note.label)
   }
 }

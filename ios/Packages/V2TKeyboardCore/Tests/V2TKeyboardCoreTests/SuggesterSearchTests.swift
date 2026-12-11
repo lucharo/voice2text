@@ -93,4 +93,26 @@ struct SuggesterSearchTests {
     #expect(lex.commonest(after: []).isEmpty)
     #expect(lex.commonest(after: Array("the".utf8)).isEmpty)
   }
+
+  @Test func anchoredPMIFlipsAeeAfterWillAndInvalidatesMemo() throws {
+    let lexicons = try lexicons()
+    let s = Suggester(lexicons: lexicons, layout: layout)
+    // "aee" has equal 1-key horizontal distance to "are" (e->r) and "see" (a->s); "see" is outside "will"'s top-24 BIGR
+    let typed = taps("aee", layout)
+    let ctx = TypingContext(before: "you will ")
+    s.contextWeight = 0
+    #expect(s.autocorrection(for: typed, context: ctx) == "are")
+    s.contextWeight = 0.5
+    #expect(s.autocorrection(for: typed, context: ctx) == "see")
+  }
+
+  @Test func nonSentenceStartEmptyContextDoesNotUseSentenceStartSlice() throws {
+    let lexicons = try lexicons()
+    let s = Suggester(lexicons: lexicons, layout: layout)
+    let afterNumber = TypingContext(before: "10 ")
+    #expect(afterNumber.previous == nil && !afterNumber.sentenceStart)
+    #expect(s.contextSlices(for: afterNumber, followed: [true, false]).allSatisfy { $0 == nil })
+    let atStart = TypingContext(before: "")
+    #expect(s.contextSlices(for: atStart, followed: [true, false])[0] != nil)
+  }
 }

@@ -10,7 +10,7 @@ import XCTest
     app.launchEnvironment["V2T_LAYOUT"] = "en"
     app.launchEnvironment["V2T_FIXTURE_AUDIO"] = DictationUITests.fixture
     app.launch()
-    if !app.staticTexts["Done: the v2t keyboard is on."].waitForExistence(timeout: 5) {
+    if !keyboardIsOn(app, timeout: 5) {
       app.terminate()
       allowFullAccess()
       app.launch()
@@ -18,6 +18,7 @@ import XCTest
     downloadModelIfNeeded(app)
 
     // the mic session on, as for a user who dictates from other apps
+    openSettings(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     func isOn() -> Bool { "\(warm.value ?? "")" == "1" }
@@ -29,10 +30,11 @@ import XCTest
     XCTAssertTrue(isOn(), "mic-ready switch never turned on")
 
     // Storage: the model's size, and that History keeps text only
+    openAdvanced(app)
     let delete = app.buttons["v2t.storage.deleteModel"]
     reveal(delete, in: app)
     XCTAssertTrue(delete.waitForExistence(timeout: 5) && delete.isEnabled, app.debugDescription)
-    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == 'Text only. Audio is never saved.'")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == 'Text only. A recording is kept only until it is transcribed.'")).firstMatch.exists)
     // the card above Storage links to how the model was chosen (one model, no choice to make)
     XCTAssertTrue(app.descendants(matching: .any)["v2t.model.evaluation"].exists, app.debugDescription)
     shot("30-storage-with-model")
@@ -50,8 +52,10 @@ import XCTest
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == 'Speech model, Not downloaded'")).firstMatch.waitForExistence(timeout: 30), app.debugDescription)
     XCTAssertFalse(delete.isEnabled)
     shot("31-storage-model-deleted")
+    backHome(app)
 
     // the keyboard's mic, with the session still on, opens the download screen rather than recording
+    openTab(app, "Try")
     let field = app.textFields["v2t.try"]
     revealAbove(field, in: app)
     sleep(1)

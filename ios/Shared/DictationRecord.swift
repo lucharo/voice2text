@@ -10,6 +10,14 @@ struct Dictation: Codable, Equatable, Identifiable, Sendable {
   var language: String
   /// How long it took, kept since #123; nil for dictations saved before that.
   var timings: DictationTimings? = nil
+  /// The recording's file in `UnfinishedAudio` while the dictation is not transcribed yet (#273): its text is empty
+  /// until the app transcribes it. Nil once finished.
+  var audio: String? = nil
+
+  var isUnfinished: Bool { audio != nil }
+
+  /// Of two entries with the same id, the one to keep: a finished one replaces the unfinished one it was made from.
+  static func newer(_ a: Dictation, _ b: Dictation) -> Dictation { a.isUnfinished && !b.isUnfinished ? b : a }
 }
 
 /// How long one dictation took after Done, in seconds (#123).
@@ -81,24 +89,31 @@ enum KeyboardDictationInbox {
   /// Posted after a dictation is appended, so an app already in front adds it to History at once.
   static let kept = "es.luischav.v2t.dictation.kept"
 
-  /// Appends one dictation, under a file coordinator so the app never reads half of it.
-  static func append(_ d: Dictation, to url: URL? = file) {
-    guard let url, var line = try? JSONEncoder.v2t.encode(d) else { return }
+  /// Appends one dictation, under a file coordinator so the app never reads half of it; `announce` tells an app in front.
+  /// False when it was not written (a full disk): a caller holding the recording must keep it.
+  @discardableResult
+  static func append(_ d: Dictation, to url: URL? = file, announce: Bool = true) -> Bool {
+    guard let url, var line = try? JSONEncoder.v2t.encode(d) else { return false }
     line.append(0x0A)
-    var error: NSError?
+    var error: NSError?, written = false
     NSFileCoordinator().coordinate(writingItemAt: url, options: .forMerging, error: &error) { u in
-      if let h = try? FileHandle(forWritingTo: u) {
-        defer { try? h.close() }
-        _ = try? h.seekToEnd()
-        try? h.write(contentsOf: line)
-      } else {
-        try? line.write(to: u, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      }
+      do {
+        if let h = try? FileHandle(forWritingTo: u) {
+          defer { try? h.close() }
+          try h.seekToEnd()
+          try h.write(contentsOf: line)
+        } else {
+          try line.write(to: u, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        written = true
+      } catch {}
     }
-    DictationChannel.post(kept)
+    if written, announce { DictationChannel.post(kept) }
+    return written && error == nil
   }
 
-  /// Every dictation waiting, oldest first; the inbox is left as it is. A line that does not decode is skipped.
+  /// Every dictation waiting, oldest first, one per id (a finished one over the unfinished one it replaces); the inbox is
+  /// left as it is. A line that does not decode is skipped.
   static func read(from url: URL? = file) -> [Dictation] {
     guard let url else { return [] }
     var out: [Dictation] = []
@@ -129,6 +144,28 @@ enum KeyboardDictationInbox {
     }
   }
 
+  /// Removes the dictations History took, and any unfinished entry a taken finished one replaces, keeping every other
+  /// line: a finished entry the keyboard appended after the read stays for the next take (#273).
+  static func acknowledge(_ taken: [Dictation], in url: URL? = file) {
+    guard let url, !taken.isEmpty else { return }
+    let byId = Dictionary(taken.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    var error: NSError?
+    NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { u in
+      guard let data = try? Data(contentsOf: u) else { return }
+      let lines = data.split(separator: 0x0A).filter { line in
+        guard let d = try? JSONDecoder.v2t.decode(Dictation.self, from: Data(line)) else { return false }
+        guard let t = byId[d.id] else { return true }
+        return !(t == d || (d.isUnfinished && !t.isUnfinished))
+      }
+      if lines.isEmpty {
+        try? FileManager.default.removeItem(at: u)
+      } else {
+        var out = Data(lines.joined(separator: [0x0A])); out.append(0x0A)
+        try? out.write(to: u, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      }
+    }
+  }
+
   /// Deletes every waiting dictation (Clear History).
   static func clear(_ url: URL? = file) throws {
     guard let url else { return }
@@ -141,6 +178,11 @@ enum KeyboardDictationInbox {
   }
 
   static func decode(_ data: Data) -> [Dictation] {
-    data.split(separator: 0x0A).compactMap { try? JSONDecoder.v2t.decode(Dictation.self, from: Data($0)) }
+    var out: [Dictation] = [], at: [UUID: Int] = [:]
+    for line in data.split(separator: 0x0A) {
+      guard let d = try? JSONDecoder.v2t.decode(Dictation.self, from: Data(line)) else { continue }
+      if let i = at[d.id] { out[i] = Dictation.newer(out[i], d) } else { at[d.id] = out.count; out.append(d) }
+    }
+    return out
   }
 }
