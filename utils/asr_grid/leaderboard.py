@@ -241,18 +241,27 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
         ax.set_ylabel(ylabel + ", higher is better")
         ax.grid(color="#e8eaed")
         fig.canvas.draw()
-        placed = []  # number labels go where they cover no earlier label (offsets in points)
+        # number labels: each goes where it covers no earlier label and sits nearer its own marker
+        # than any other, with a hairline to it, so a crowded pair cannot be read swapped
+        pt = fig.dpi / 72
+        xy = {id(p): ax.transData.transform((p[key], 100 * p["ZER"])) for p in pts}
+        placed = []
         for p in sorted(pts, key=lambda p: p not in f):
-            x, y = ax.transData.transform((p[key], 100 * p["ZER"]))
-            for dx, dy in ((9, -13), (9, 6), (-9, 6), (-9, -13), (12, 17), (-12, 17), (12, -24), (-12, -24)):
-                bx, by = x + dx * fig.dpi / 72, y + dy * fig.dpi / 72
-                if all(abs(bx - qx) > 16 * fig.dpi / 72 or abs(by - qy) > 9 * fig.dpi / 72 for qx, qy in placed):
+            x, y = xy[id(p)]
+            others = [v for k, v in xy.items() if k != id(p)]
+            options = [(dx, dy) for r in (11, 18, 26) for dx, dy in
+                       ((r, -r), (r, r), (-r, r), (-r, -r), (0, r + 4), (0, -r - 4), (r + 6, 0), (-r - 6, 0))]
+            for dx, dy in options:
+                cx, cy = x + (dx + (5 if dx > 0 else -5 if dx < 0 else 0)) * pt, y + dy * pt
+                own = (cx - x) ** 2 + (cy - y) ** 2
+                if all(abs(cx - qx) > 14 * pt or abs(cy - qy) > 10 * pt for qx, qy in placed) and \
+                        all((cx - ox) ** 2 + (cy - oy) ** 2 > 2 * own for ox, oy in others):  # 1.4x nearer its own
                     break
-            placed.append((bx, by))
-            # a hairline from each number to its own marker, so a crowded pair cannot be swapped
+            placed.append((cx, cy))
             ax.annotate(str(num[id(p)]), (p[key], 100 * p["ZER"]), xytext=(dx, dy), textcoords="offset points",
-                        fontsize=8.5, fontweight="bold" if p in f else "normal", ha="left" if dx > 0 else "right",
-                        arrowprops=dict(arrowstyle="-", color=grey, lw=0.5, shrinkA=1, shrinkB=4))
+                        fontsize=8.5, fontweight="bold" if p in f else "normal", va="center",
+                        ha="left" if dx > 0 else "right" if dx < 0 else "center",
+                        arrowprops=dict(arrowstyle="-", color=ink, lw=0.7, shrinkA=0, shrinkB=4))
     axes[1].set_title("Quality against speed", loc="left", fontweight="bold")
     axes[2].set_title("Quality against storage", loc="left", fontweight="bold")
     for ax in axes:
