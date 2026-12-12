@@ -301,7 +301,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `field` | keyboardType, contentType, autocorrect, capitalization, return | a new text field |
 | `skip`, `resume`, `auto-off` | reason | a field the log never records; the 24 hours are up |
 | `down` | n (finger), key, p, fingers down | a finger lands |
-| `power` | lowPower, thermal, battery, charging | Low Power Mode or the thermal state changed while the keyboard was open |
+| `power` | lowPower, thermal, battery, charging | Low Power Mode or the thermal state changed while the keyboard was open, and after each `resume` |
 | `stray` | p (in the keys' coordinates), in (the view it landed in) | a finger lands on the keyboard off the keys (`StrayTouchLog`) |
 | `up` | n, key, liftKey, p, ms, travel, verdict (tap, swipe, accent, trackpad, rolled, cancelled), path (24 points) | it lifts |
 | `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting; a finger becomes a swipe |

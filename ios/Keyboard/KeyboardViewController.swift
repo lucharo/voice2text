@@ -489,6 +489,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     } else {
       log.suspend(false)
       log.log("resume")
+      log.log("power", Self.powerFields())  // a change while the log was paused went unrecorded
     }
     debugSkip = reason
     bar.showsDebugDot = log.isOn
