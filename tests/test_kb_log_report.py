@@ -521,15 +521,24 @@ class ExerciseTests(unittest.TestCase):
         # "frm": the next word's first key lands before the autocorrect line, and the pace never changes
         e, t = word(t, "frm", [150, 150])
         ev += e + [{"t": t, "e": "down", "n": 2, "key": "letters-t", "fingers": 2}, {"t": t + 1, "e": "autocorrect", "from": "frm", "to": "from"}]
+        # a doubled letter could be lost on either side of its twin: no gap is read
+        e, t = word(t + 100, "mesage", [150, 300, 150, 150, 150])
+        ev += e + [{"t": t, "e": "autocorrect", "from": "mesage", "to": "message"}]
+        # iPad: a full stop ends the word, and the correction it brings reads this word's taps, not an earlier one's
+        e, t = word(t + 100, "thik", [150, 150, 150])
+        ev += e[:-2] + [{"t": t, "e": "down", "n": 1, "key": "letters-.", "fingers": 1}, {"t": t + 1, "e": "autocorrect", "from": "thik", "to": "think"}]
+        e, t = word(t + 100, "thik", [150, 150, 450])
+        ev += e[:-2] + [{"t": t, "e": "down", "n": 1, "key": "letters-.", "fingers": 1}, {"t": t + 1, "e": "autocorrect", "from": "thik", "to": "think"}]
         # a correction of another kind, and one with the letter at the end, read no gap
         ev += [{"t": t + 10, "e": "autocorrect", "from": "i", "to": "I"}, {"t": t + 11, "e": "autocorrect", "from": "dont", "to": "don't"}]
         ev += [{"t": t + 20, "e": "stray", "p": [200, -12], "in": "SuggestionBar"}, {"t": t + 30, "e": "stray", "p": [10, -3], "in": "SuggestionBar"}]
         r = rep.analyse(ev)
-        self.assertEqual([(a, b, c, round(x, 2)) for a, b, c, x in r.dropped], [("mssage", "message", "e", 2.0), ("frm", "from", "o", 1.0)])
+        self.assertEqual([(a, b, c, round(x, 2)) for a, b, c, x in r.dropped], [("mssage", "message", "e", 2.0), ("frm", "from", "o", 1.0),
+                                                                                      ("thik", "think", "n", 1.0), ("thik", "think", "n", 3.0)])
         self.assertEqual(r.stray, {"SuggestionBar": 2})
         text = rep.text_report(r)
-        self.assertIn("Dropped letters (autocorrect put one back)\n  2, with a gap of 1.5x", text)
-        self.assertIn("1 of 2 (50%)", text)
+        self.assertIn("Dropped letters (autocorrect put one back)\n  4, with a gap of 1.5x", text)
+        self.assertIn("2 of 4 (50%)", text)
         self.assertIn("    mssage -> message (e, 2.0x)", text)
         self.assertIn("Touches off the keys\n  SuggestionBar 2", text)
         j = rep.json_report(r)
