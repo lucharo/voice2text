@@ -524,6 +524,9 @@ class ExerciseTests(unittest.TestCase):
         # a doubled letter could be lost on either side of its twin: no gap is read
         e, t = word(t + 100, "mesage", [150, 300, 150, 150, 150])
         ev += e + [{"t": t, "e": "autocorrect", "from": "mesage", "to": "message"}]
+        # "agre": the second e may be the last letter, which has no gap, so the long gap before the e is not read
+        e, t = word(t + 100, "agre", [150, 150, 300])
+        ev += e + [{"t": t, "e": "autocorrect", "from": "agre", "to": "agree"}]
         # iPad: a full stop ends the word, and the correction it brings reads this word's taps, not an earlier one's
         e, t = word(t + 100, "thik", [150, 150, 150])
         ev += e[:-2] + [{"t": t, "e": "down", "n": 1, "key": "letters-.", "fingers": 1}, {"t": t + 1, "e": "autocorrect", "from": "thik", "to": "think"}]

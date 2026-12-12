@@ -681,10 +681,10 @@ def dropped_letter(typed: str, corrected: str, downs: list[tuple[float, str]]) -
     a, b = typed.lower(), corrected.lower().replace("'", "")
     if len(b) != len(a) + 1 or len(a) < 3 or "".join(c for _, c in downs[-len(a):]) != a:
         return None
-    # not first or last: no gap to read. A doubled letter fits either side of its twin ("mesage"), so which gap
-    # it was lost in is unknown: left out rather than guessed
-    places = [i for i in range(1, len(a)) if b[:i] + b[i + 1:] == a]
-    if len(places) != 1:
+    # a doubled letter fits either side of its twin ("mesage", "agre"), so which gap it was lost in is unknown, and
+    # a letter first or last has no gap to read: both left out rather than guessed
+    places = [i for i in range(len(b)) if b[:i] + b[i + 1:] == a]
+    if len(places) != 1 or not 0 < places[0] < len(a):
         return None
     at = places[0]
     times = [t for t, _ in downs[-len(a):]]
