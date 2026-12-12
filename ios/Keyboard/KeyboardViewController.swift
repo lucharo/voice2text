@@ -15,6 +15,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var syncObserver: DarwinObserver?
   /// The app the keyboard types into going to the background (#273): its view may not disappear first.
   private var hostObserver: NSObjectProtocol?
+  private var powerObservers: [NSObjectProtocol] = []
   private var proxy: ProxyAdapter!
   /// The opt-in debug log (#162), while the app's switch is on.
   private var debugLog: KeyboardDebugLog?
@@ -94,6 +95,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // recording is kept as at Done before iOS suspends or ends the keyboard (#273)
     hostObserver = NotificationCenter.default.addObserver(forName: .NSExtensionHostDidEnterBackground, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.dictation.hostLeft() }
+    }
+    // Low Power Mode and heat can each hold the screen at 60 Hz: the log says when either changes mid-session
+    powerObservers = ([.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] as [Notification.Name]).map {
+      NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.dlog("power", Self.powerFields()) }
+      }
     }
     syncObserver = DictationChannel.observe(DictationChannel.dictionarySynced) { [weak self] in
       guard let self else { return }
@@ -382,12 +389,27 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                     // the screen's top rate, and whether this extension may draw above 60 Hz on an iPhone (#237)
                     .init("maxFPS", .i(view.window?.windowScene?.screen.maximumFramesPerSecond ?? -1)),
                     .init("over60", .b(Bundle.main.object(forInfoDictionaryKey: "CADisableMinimumFrameDurationOnPhone") as? Bool ?? false)),
-                    // either can hold the screen at 60 Hz whatever the keyboard asks for
-                    .init("lowPower", .b(ProcessInfo.processInfo.isLowPowerModeEnabled)),
-                    .init("thermal", .s(Self.thermalName(ProcessInfo.processInfo.thermalState))),
+                    .init("os", .s(UIDevice.current.systemVersion)), .init("model", .s(Recommendation.Device.hardwareModel)),
+                    .init("reduceMotion", .b(UIAccessibility.isReduceMotionEnabled))] + Self.powerFields() + [
                     .init("version", .s(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))])
     loggedField = nil  // the field gets its line again, after this one
     typedSinceHost = false
+  }
+
+  /// Low Power Mode, the thermal state and the battery: what can hold the screen at 60 Hz whatever the keyboard asks
+  /// for. iOS gives a keyboard no public way to tell which app it is typing in (#310's review), so these stand in.
+  static func powerFields() -> [LogField] {
+    let device = UIDevice.current
+    device.isBatteryMonitoringEnabled = true
+    let state = switch device.batteryState {
+    case .charging: "charging"
+    case .full: "full"
+    case .unplugged: "unplugged"
+    default: "unknown"
+    }
+    return [.init("lowPower", .b(ProcessInfo.processInfo.isLowPowerModeEnabled)),
+            .init("thermal", .s(thermalName(ProcessInfo.processInfo.thermalState))),
+            .init("battery", .d(Double(device.batteryLevel))), .init("charging", .s(state))]
   }
 
   static func thermalName(_ t: ProcessInfo.ThermalState) -> String {

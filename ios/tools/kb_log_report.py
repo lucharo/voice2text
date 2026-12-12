@@ -150,6 +150,8 @@ class Report:
     frame_late: Counter = field(default_factory=Counter)  # frame lines 1 s or more after their lift, by kind
     frame_edit_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromEdit by kind
     frame_period_ms: list = field(default_factory=list)  # frame lines' period: the display link's frame length
+    # the same periods by the phone's state then (appear and power lines): "Low Power Mode", "thermal fair", "normal"
+    frame_period_by_state: dict = field(default_factory=lambda: defaultdict(list))
     mic_to_panel_ms: list = field(default_factory=list)
     decode_ms: list = field(default_factory=list)  # swipe lines' decodeMs: the decoder's own time per swipe
     # autocorrections that put back one letter: (typed, corrected, letter, the gap where it is missing over the
@@ -462,6 +464,7 @@ def analyse(events: list[dict]) -> Report:
     key_at: float | None = None  # a character key, until the bar line it leads to
     rolled = False  # a finger typed early by rollover: the keys that follow its lift are not one touch's
     mic_at: float | None = None  # the mic key, until the panel shows or the state moves on
+    phone_state: str | None = None  # from appear and power lines that carry lowPower and thermal
     word_downs: list[tuple[float, str]] = []  # the letter keys touched since the last other key: (t, letter)
     last_word: list[tuple[float, str]] = []  # the word before, which autocorrect may be about
 
@@ -488,6 +491,8 @@ def analyse(events: list[dict]) -> Report:
             last_tap_up = None
             swipe_lifts.clear()
         last_t = t
+        if e == "appear" or (e == "power" and "lowPower" in ev):
+            phone_state = phone_state_name(ev) if "lowPower" in ev else None
         if e == "appear":
             r.sessions += 1
             width = ev.get("width", 0.0)
@@ -530,6 +535,8 @@ def analyse(events: list[dict]) -> Report:
                 r.frame_edit_ms[ev.get("kind", "key")].append(ev["fromEdit"])
             if isinstance(ev.get("period"), (int, float)) and ev["period"] > 0:
                 r.frame_period_ms.append(ev["period"])
+                if phone_state:
+                    r.frame_period_by_state[phone_state].append(ev["period"])
         elif e == "act" and ev.get("a") == "mic":
             mic_at = t
         elif e == "dictation-state":
@@ -674,6 +681,14 @@ def analyse(events: list[dict]) -> Report:
     return r
 
 
+def phone_state_name(ev: dict) -> str:
+    """What may hold the screen at 60 Hz, from an appear or power line: Low Power Mode, then heat."""
+    if ev.get("lowPower"):
+        return "Low Power Mode"
+    thermal = ev.get("thermal", "nominal")
+    return "normal" if thermal == "nominal" else f"thermal {thermal}"
+
+
 def dropped_letter(typed: str, corrected: str, downs: list[tuple[float, str]]) -> tuple | None:
     """An autocorrection that put back one letter inside the word, with the touches that typed it: (typed,
     corrected, the letter, the gap where it is missing over the median of the word's other gaps). A finger that
@@ -787,6 +802,8 @@ def text_report(r: Report) -> str:
     if r.frame_period_ms:
         period = statistics.median(r.frame_period_ms)
         out += [f"  frame period: median {period:.1f} ms ({1000 / period:.0f} Hz; {len(r.frame_period_ms)} frames)"]
+        for state, v in sorted(r.frame_period_by_state.items(), key=lambda kv: -len(kv[1])):
+            out.append(f"    {state}: median {statistics.median(v):.1f} ms ({1000 / statistics.median(v):.0f} Hz; {len(v)} frames)")
     if r.decode_ms:
         out += ["", f"Swipe decode (the decoder's own time, ms; {len(r.decode_ms)}): {spread(r.decode_ms)}"]
     if r.mic_to_panel_ms:
@@ -859,6 +876,7 @@ def json_report(r: Report) -> dict:
         "frame_late": dict(r.frame_late),
         "frame_edit_ms": {kind: spread_json(v) for kind, v in r.frame_edit_ms.items()},
         "frame_period_ms": spread_json(r.frame_period_ms),
+        "frame_period_by_state": {state: spread_json(v) for state, v in r.frame_period_by_state.items()},
         "mic_to_panel_ms": spread_json(r.mic_to_panel_ms),
         "decode_ms": spread_json(r.decode_ms),
         "dropped_letters": [{"typed": a, "corrected": b, "letter": c, "gap_ratio": round(x, 2)} for a, b, c, x in r.dropped],
