@@ -549,5 +549,22 @@ class ExerciseTests(unittest.TestCase):
         self.assertEqual(j["stray_touches"], {"SuggestionBar": 2})
 
 
+    def test_frame_periods_by_the_phone_state(self):
+        ev = [{"t": 0, "e": "appear", "lowPower": False, "thermal": "nominal"},
+              {"t": 10, "e": "frame", "kind": "key", "fromLift": 40, "fromEdit": 20, "period": 8.33},
+              {"t": 20, "e": "power", "lowPower": False, "thermal": "serious"},
+              {"t": 30, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67},
+              {"t": 40, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67},
+              {"t": 50, "e": "appear", "lowPower": True, "thermal": "nominal"},
+              {"t": 60, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67},
+              {"t": 70, "e": "appear"},  # an older build's line: its frames keep no state
+              {"t": 80, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67}]
+        r = rep.analyse(ev)
+        self.assertEqual(dict(r.frame_period_by_state), {"normal": [8.33], "thermal serious": [16.67, 16.67], "Low Power Mode": [16.67]})
+        text = rep.text_report(r)
+        self.assertIn("    thermal serious: median 16.7 ms (60 Hz; 2 frames)\n    normal: median 8.3 ms (120 Hz; 1 frames)", text)
+        self.assertEqual(rep.json_report(r)["frame_period_by_state"]["normal"], {"median": 8.33, "p95": 8.33, "n": 1})
+
+
 if __name__ == "__main__":
     unittest.main()

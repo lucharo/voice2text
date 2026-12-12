@@ -297,10 +297,11 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 
 | `e` | Fields | When |
 | --- | --- | --- |
-| `appear`, `disappear` | full access, store, layout, languages, width, form, wall (the clock time), maxFPS (the screen's top rate), over60 (the keyboard may draw above 60 Hz), lowPower and thermal (Low Power Mode and the thermal state: either can hold the screen at 60 Hz), build | the keyboard opens or closes |
+| `appear`, `disappear` | full access, store, layout, languages, width, form, wall (the clock time), maxFPS (the screen's top rate), over60 (the keyboard may draw above 60 Hz), os, model (hardware id), reduceMotion, lowPower, thermal, battery (0 to 1, -1 unknown) and charging (Low Power Mode and heat can each hold the screen at 60 Hz; iOS gives a keyboard no public way to name the app it types in), build | the keyboard opens or closes |
 | `field` | keyboardType, contentType, autocorrect, capitalization, return | a new text field |
 | `skip`, `resume`, `auto-off` | reason | a field the log never records; the 24 hours are up |
 | `down` | n (finger), key, p, fingers down | a finger lands |
+| `power` | lowPower, thermal, battery, charging | Low Power Mode or the thermal state changed while the keyboard was open, and after each `resume` |
 | `stray` | p (in the keys' coordinates), in (the view it landed in) | a finger lands on the keyboard off the keys (`StrayTouchLog`) |
 | `up` | n, key, liftKey, p, ms, travel, verdict (tap, swipe, accent, trackpad, rolled, cancelled), path (24 points) | it lifts |
 | `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting; a finger becomes a swipe |
