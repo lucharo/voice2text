@@ -154,6 +154,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       view.addSubview(v)
     }
     view.bringSubviewToFront(keyboardView)
+    let stray = StrayTouchLog(target: nil, action: nil)
+    stray.keys = keyboardView
+    stray.onStray = { [weak self] p, hit in self?.dlog("stray", [.init("p", .pt(p)), .init("in", .s(hit))]) }
+    view.addGestureRecognizer(stray)
     view.bringSubviewToFront(panel)  // the recording view covers the keys (key previews draw outside them)
     let h = view.heightAnchor.constraint(equalToConstant: SuggestionBar.height + layout.height)
     h.priority = .defaultHigh
@@ -378,9 +382,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                     // the screen's top rate, and whether this extension may draw above 60 Hz on an iPhone (#237)
                     .init("maxFPS", .i(view.window?.windowScene?.screen.maximumFramesPerSecond ?? -1)),
                     .init("over60", .b(Bundle.main.object(forInfoDictionaryKey: "CADisableMinimumFrameDurationOnPhone") as? Bool ?? false)),
+                    // either can hold the screen at 60 Hz whatever the keyboard asks for
+                    .init("lowPower", .b(ProcessInfo.processInfo.isLowPowerModeEnabled)),
+                    .init("thermal", .s(Self.thermalName(ProcessInfo.processInfo.thermalState))),
                     .init("version", .s(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))])
     loggedField = nil  // the field gets its line again, after this one
     typedSinceHost = false
+  }
+
+  static func thermalName(_ t: ProcessInfo.ThermalState) -> String {
+    switch t {
+    case .nominal: "nominal"
+    case .fair: "fair"
+    case .serious: "serious"
+    case .critical: "critical"
+    @unknown default: "unknown"
+    }
   }
 
   /// The field the log last described, so each field gets one line.

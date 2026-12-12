@@ -53,6 +53,7 @@ FAST_TYPING_MS = 350  # TouchArbiter.fastTypingWindow
 SHORT_SWIPE_MS = 300
 BURST_GAP_MS = 2000
 FRAME_MS = 8  # one frame at 120 Hz: per-key work over this can hold up the next touch
+LOST_GAP = 1.5  # a gap this many times the word's other gaps, where a letter is missing, has room for a tap
 EDGE_PT = 30  # iOS's edge gestures hold back touches this close to the left and right screen edges
 # actions that type or edit, as KeyboardViewController logs them; shift, pages and the globe do neither
 TYPING_ACTS = {"space", "returnKey", "tab"}
@@ -151,6 +152,10 @@ class Report:
     frame_period_ms: list = field(default_factory=list)  # frame lines' period: the display link's frame length
     mic_to_panel_ms: list = field(default_factory=list)
     decode_ms: list = field(default_factory=list)  # swipe lines' decodeMs: the decoder's own time per swipe
+    # autocorrections that put back one letter: (typed, corrected, letter, the gap where it is missing over the
+    # word's other gaps); a long gap there means the finger likely tapped and the touch never reached the keys
+    dropped: list = field(default_factory=list)
+    stray: Counter = field(default_factory=Counter)  # stray lines: touches that landed off the keys, by view
     exercises: ExerciseReport | None = None
 
 
@@ -457,6 +462,8 @@ def analyse(events: list[dict]) -> Report:
     key_at: float | None = None  # a character key, until the bar line it leads to
     rolled = False  # a finger typed early by rollover: the keys that follow its lift are not one touch's
     mic_at: float | None = None  # the mic key, until the panel shows or the state moves on
+    word_downs: list[tuple[float, str]] = []  # the letter keys touched since the last other key: (t, letter)
+    last_word: list[tuple[float, str]] = []  # the word before, which autocorrect may be about
 
     def zone(ev: dict) -> str | None:
         p = ev.get("p")
@@ -542,7 +549,14 @@ def analyse(events: list[dict]) -> Report:
                 r.delete_delivery[delete_down[1]].append(t - delete_down[0])
             delete_down = None
             key_at = None  # the bar a delete brings back is not the last character's
+        elif e == "stray":
+            r.stray[ev.get("in", "?")] += 1
         elif e == "down":
+            letter = str(ev.get("key", "")).removeprefix("letters-")
+            if len(letter) == 1 and letter != ev.get("key"):
+                word_downs.append((t, letter))
+            elif word_downs:
+                last_word, word_downs = word_downs, []
             if ev.get("fingers", 0) > 1:  # counts the finger landing too
                 r.multi_finger_downs += 1
             z = zone(ev)
@@ -607,6 +621,10 @@ def analyse(events: list[dict]) -> Report:
             corrected[(str(ev.get("to")).lower(), str(ev.get("from")).lower())] += 1
             if len(r.correction_examples) < 20:
                 r.correction_examples.append(f"{ev.get('from')} -> {ev.get('to')}")
+            # the word just ended by a space, or by a key a quick finger landed before the space lifted
+            gap = next(filter(None, (dropped_letter(str(ev.get("from", "")), str(ev.get("to", "")), w) for w in (last_word, word_downs))), None)
+            if gap:
+                r.dropped.append(gap)
         elif e == "revert-offer":
             pending_offer = ev
         elif e == "revert":
@@ -656,6 +674,24 @@ def analyse(events: list[dict]) -> Report:
     return r
 
 
+def dropped_letter(typed: str, corrected: str, downs: list[tuple[float, str]]) -> tuple | None:
+    """An autocorrection that put back one letter inside the word, with the touches that typed it: (typed,
+    corrected, the letter, the gap where it is missing over the median of the word's other gaps). A finger that
+    skips a letter keeps its pace (about 1.0); a tap that never reached the keyboard leaves a gap near two."""
+    a, b = typed.lower(), corrected.lower().replace("'", "")
+    if len(b) != len(a) + 1 or len(a) < 3 or "".join(c for _, c in downs[-len(a):]) != a:
+        return None
+    at = next((i for i in range(1, len(a)) if b[:i] + b[i + 1:] == a), None)  # not first or last: no gap to read
+    if at is None:
+        return None
+    times = [t for t, _ in downs[-len(a):]]
+    gaps = [times[i + 1] - times[i] for i in range(len(a) - 1)]
+    others = gaps[:at - 1] + gaps[at:]
+    if not others or statistics.median(others) <= 0:
+        return None
+    return (typed, corrected, b[at], gaps[at - 1] / statistics.median(others))
+
+
 def window(events: list[dict], after: str | None = None, before: str | None = None) -> list[dict]:
     """The keyboard sessions opened at or after `after` and before `before` (ISO 8601, as an appear line's wall), and
     the exercise lines written in that time: a timing run's own, in a log that holds the phone's earlier typing too.
@@ -694,6 +730,15 @@ def text_report(r: Report) -> str:
     out += ["", "Likely misses (finished, deleted, retyped differently)", f"  {len(r.misses)}"]
     out += [f"    {a} -> {b}" for a, b in r.misses[:20]]
     outcomes = Counter(s.outcome for s in r.swipes)
+    if r.dropped:
+        long = [d for d in r.dropped if d[3] >= LOST_GAP]
+        out += ["", "Dropped letters (autocorrect put one back)",
+                f"  {len(r.dropped)}, with a gap of {LOST_GAP}x the word's pace or more where the letter is missing "
+                f"(a tap that likely never reached the keys) {pct(len(long), len(r.dropped))}; "
+                f"median {statistics.median(d[3] for d in r.dropped):.1f}x, against about 1.0x for any gap in a word"]
+        out += [f"    {a} -> {b} ({c}, {x:.1f}x)" for a, b, c, x in r.dropped[:10]]
+    if r.stray:
+        out += ["", "Touches off the keys", "  " + ", ".join(f"{k} {n}" for k, n in r.stray.most_common())]
     out += ["", "Swipes", f"  {len(r.swipes)} decoded: " + ", ".join(f"{k} {v}" for k, v in outcomes.most_common())]
     typed = [s for s in r.swipes if s.applied]
     if typed:
@@ -813,6 +858,8 @@ def json_report(r: Report) -> dict:
         "frame_period_ms": spread_json(r.frame_period_ms),
         "mic_to_panel_ms": spread_json(r.mic_to_panel_ms),
         "decode_ms": spread_json(r.decode_ms),
+        "dropped_letters": [{"typed": a, "corrected": b, "letter": c, "gap_ratio": round(x, 2)} for a, b, c, x in r.dropped],
+        "stray_touches": dict(r.stray),
         "exercises": exercise_json(r.exercises) if r.exercises else None,
     }
 
