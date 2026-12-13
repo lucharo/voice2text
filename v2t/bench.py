@@ -265,8 +265,58 @@ def _pid_rss_gb(pid: int) -> float | None:
     return (int(out) * 1024 / 1e9) if out.isdigit() else None
 
 
+def _ollama_ps_models(url: str) -> list[dict] | None:
+    """List resident models reported by Ollama's `GET /api/ps`, or None if unreachable."""
+    try:
+        req = urllib.request.Request(f"{url.rstrip('/')}/api/ps")
+        with urllib.request.urlopen(req, timeout=10) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace") or "{}")
+    except Exception:
+        return None
+    models = payload.get("models")
+    return models if isinstance(models, list) else None
+
+
+def _match_ollama_ps_entry(models: list[dict], model_id: str) -> dict | None:
+    target = model_id.strip().lower()
+    if not target:
+        return None
+    target_base = target.partition(":")[0]
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        for attr in ("name", "model"):
+            seen = str(entry.get(attr) or "").strip().lower()
+            if not seen:
+                continue
+            if seen == target or (":" not in target and seen.partition(":")[0] == target_base):
+                return entry
+    return None
+
+
+def ollama_model_memory_gb(model_id: str | None, url: str | None) -> float | None:
+    """Memory held by `model_id` on the Ollama server at `url`, in decimal GB.
+
+    Reads the model's own `size` from `GET {url}/api/ps`, so other concurrently loaded
+    Ollama models never contaminate the measurement; returns None if the model or server
+    cannot be identified (never summing unrelated runner processes or client memory).
+    """
+    if not model_id or not url:
+        return None
+    models = _ollama_ps_models(url)
+    if models is None:
+        return None
+    entry = _match_ollama_ps_entry(models, model_id)
+    if entry is None:
+        return None
+    size = entry.get("size")
+    if isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0:
+        return round(float(size) / 1e9, 3)
+    return None
+
+
 def ollama_runner_gb() -> float | None:
-    """Memory held by Ollama's runner process(es), in decimal GB."""
+    """Memory held by local Ollama runner process(es), in decimal GB (legacy aggregate)."""
     try:
         pids = subprocess.run(
             ["pgrep", "-f", "ollama runner|lib/ollama/llama-server"],
@@ -305,19 +355,20 @@ def _is_local_url(url: str | None) -> bool:
 
 
 def peak_memory_gb(
-    uses_mlx: bool = True, engine: str = "", url: str | None = None
+    uses_mlx: bool = True,
+    engine: str = "",
+    url: str | None = None,
+    model_id: str | None = None,
 ) -> float | None:
     """Peak memory for the current benchmark step, in decimal GB.
 
     Combines MLX's peak Metal allocation (which RSS misses on Apple Silicon) with the
-    kernel's peak physical footprint; for Ollama reports only a local server's runner
-    process memory (returning None for remote URLs or when no local runner is visible,
-    never substituting the Python client's own footprint).
+    kernel's peak physical footprint; for Ollama queries the server's `/api/ps` entry for
+    `model_id` (returning None if unavailable, never substituting unrelated Ollama models
+    or the Python client's own footprint).
     """
     if engine == "ollama":
-        if not _is_local_url(url):
-            return None
-        return ollama_runner_gb()
+        return ollama_model_memory_gb(model_id, url)
     candidates: list[float] = []
     _current, peak = process_memory_gb()
     if peak is not None:
@@ -363,27 +414,10 @@ def _init_stt_model(stt) -> None:
 
 def _ollama_model_resident(model_id: str, url: str) -> bool | None:
     """Whether `model_id` is currently loaded in Ollama (`/api/ps`), or None if unreachable."""
-    try:
-        req = urllib.request.Request(f"{url.rstrip('/')}/api/ps")
-        with urllib.request.urlopen(req, timeout=10) as response:
-            payload = json.loads(response.read().decode("utf-8", "replace") or "{}")
-    except Exception:
+    models = _ollama_ps_models(url)
+    if models is None:
         return None
-    models = payload.get("models")
-    if not isinstance(models, list):
-        return None
-    target = model_id.strip().lower()
-    target_base = target.partition(":")[0]
-    for entry in models:
-        if not isinstance(entry, dict):
-            continue
-        for attr in ("name", "model"):
-            seen = str(entry.get(attr) or "").strip().lower()
-            if not seen:
-                continue
-            if seen == target or (":" not in target and seen.partition(":")[0] == target_base):
-                return True
-    return False
+    return _match_ollama_ps_entry(models, model_id) is not None
 
 
 def _ensure_ollama_cold(model_id: str, url: str) -> bool:
@@ -738,7 +772,12 @@ def _bench_one_cleanup(spec: str, samples: list[str], repeat: int, url: str) -> 
             totals.append(total)
         row[i] = (_median(ttfts), _median(totals))
         print(f"    sample {i}: ttft {row[i][0]:.2f}s  total {row[i][1]:.2f}s")
-    row["peak_mem_gb"] = peak_memory_gb(uses_mlx=(engine == "mlx"), engine=engine, url=url)
+    row["peak_mem_gb"] = peak_memory_gb(
+        uses_mlx=(engine == "mlx"),
+        engine=engine,
+        url=url,
+        model_id=getattr(cleaner, "model_id", model),
+    )
     peak_str = f"{row['peak_mem_gb']:.2f} GB" if row["peak_mem_gb"] is not None else "n/a"
     print(f"    load cold/init: {_fmt_sec(row['load_cold'])} / {_fmt_sec(load_init)}  peak: {peak_str}")
     del cleaner

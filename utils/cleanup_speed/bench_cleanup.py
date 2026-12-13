@@ -221,7 +221,8 @@ def main(argv: list[str]) -> int:
             print(f"  {n}/{len(clips)}", flush=True)
     run_config["peak_mem_gb"] = bench.peak_memory_gb(uses_mlx=True)
     engines.clear()
-    del lookup_engine
+    engine = None  # release loop variable reference before GC + warm probe
+    del engine, lookup_engine
     bench._release_memory()
     warm = bench.measure_warm_load_cleanup(f"mlx:{a.model}")
     run_config["load_warm_s"] = round(warm, 3) if warm is not None else None

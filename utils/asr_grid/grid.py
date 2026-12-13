@@ -638,6 +638,9 @@ class MLXWhisper:
             audio, path_or_hf_repo=self.stt.model_path
         )["text"].strip()
 
+    def close(self) -> None:
+        self.stt.close()
+
 
 def _coreml_model_folder(repo: str) -> Path:
     """Resolve the Core ML model directory used by `ParakeetCoreML` for `repo`."""

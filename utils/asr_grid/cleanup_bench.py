@@ -92,19 +92,22 @@ def _machine() -> dict:
     }
 
 
-def _memory(engine: str, url: str | None = None) -> dict:
+def _memory(engine: str, url: str | None = None, model_id: str | None = None) -> dict:
     if str(grid.REPO) not in sys.path:
         sys.path.insert(0, str(grid.REPO))
     from v2t import bench
 
     pid = os.getpid()
+    peak = bench.peak_memory_gb(
+        uses_mlx=(engine == "mlx"), engine=engine, url=url, model_id=model_id
+    )
     out = {
         "footprint_mb": _footprint_mb(pid),
         "rss_mb": _rss_mb(pid),
-        "peak_mem_gb": bench.peak_memory_gb(uses_mlx=(engine == "mlx"), engine=engine, url=url),
+        "peak_mem_gb": peak,
     }
-    if engine == "ollama" and bench._is_local_url(url):
-        out["ollama_runner_mb"] = _ollama_runner_mb()
+    if engine == "ollama":
+        out["ollama_runner_mb"] = round(peak * 1024, 1) if peak is not None else None
     return out
 
 
@@ -134,7 +137,8 @@ def run(args) -> None:
     if args.cleanup:
         engine, _, model = args.cleanup.partition(":")
     machine = bench.machine_info()
-    before = {**_machine(), **_memory(engine, cfg.ollama_url)}
+    initial_model = model or backends.CLEANUP[engine].default_model
+    before = {**_machine(), **_memory(engine, cfg.ollama_url, model_id=initial_model)}
     cold_verified = True
     t0 = time.perf_counter()
     cleaner = backends.make_cleanup(engine, model, cfg.ollama_url)
@@ -155,7 +159,7 @@ def run(args) -> None:
     cleaner.cleanup("so um I think we should meet on Tuesday", mode)
     load_cold_s = (time.perf_counter() - t0) if cold_verified else None
     loaded = {
-        **_memory(engine, cfg.ollama_url),
+        **_memory(engine, cfg.ollama_url, model_id=cleaner.model_id),
         "load_s": round(load_cold_s, 2) if load_cold_s is not None else round(load_init_s, 2),
         "load_init_s": round(load_init_s, 2),
         "load_cold_s": round(load_cold_s, 2) if load_cold_s is not None else None,
@@ -187,7 +191,7 @@ def run(args) -> None:
                         row["load1"] = round(os.getloadavg()[0], 1)
                     f.write(json.dumps(row) + "\n")
                     done_rows += 1
-    after = {**_machine(), **_memory(engine, cfg.ollama_url)}
+    after = {**_machine(), **_memory(engine, cfg.ollama_url, model_id=cleaner.model_id)}
     model_id = cleaner.model_id
     del cleaner
     bench._release_memory()

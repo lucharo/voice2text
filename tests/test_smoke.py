@@ -4236,26 +4236,62 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(seen_req["url"], "http://127.0.0.1:11434/api/generate")
         self.assertEqual(seen_req["body"], {"model": "qwen3:4b", "prompt": "", "stream": False})
 
-        # Remote Ollama URL or missing local runner must report None, never client memory.
+        # Ollama memory is scoped to the exact requested model on that server (/api/ps),
+        # so another concurrently resident Ollama model never contaminates the reading,
+        # and missing/unattributed models return None (never Python client memory).
+        ps_models = [
+            {"name": "llama3:8b", "size": 5_000_000_000},
+            {"name": "qwen3:1.7b", "size": 1_850_000_000},
+        ]
         with (
-            mock.patch.object(bench, "ollama_runner_gb", return_value=3.2) as runner_mock,
+            mock.patch.object(bench, "_ollama_ps_models", return_value=ps_models),
             mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.09)),
         ):
-            self.assertIsNone(
-                bench.peak_memory_gb(uses_mlx=False, engine="ollama", url="http://gpu-box.lan:11434")
-            )
-            runner_mock.assert_not_called()
             self.assertEqual(
-                bench.peak_memory_gb(uses_mlx=False, engine="ollama", url="http://localhost:11434"),
-                3.2,
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id="qwen3:1.7b",
+                ),
+                1.85,
+            )
+            self.assertIsNone(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id="other:latest",
+                )
+            )
+            self.assertIsNone(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id=None,
+                )
             )
         with (
-            mock.patch.object(bench, "ollama_runner_gb", return_value=None),
+            mock.patch.object(bench, "_ollama_ps_models", return_value=None),
             mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.09)),
         ):
             self.assertIsNone(
-                bench.peak_memory_gb(uses_mlx=False, engine="ollama", url="http://127.0.0.1:11434")
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://127.0.0.1:11434",
+                    model_id="qwen3:1.7b",
+                )
             )
+
+        # MLXWhisper.close() delegates to WhisperSTT.close() so weights are freed before warm probes.
+        from utils.asr_grid import grid
+
+        wrapper = object.__new__(grid.MLXWhisper)
+        wrapper.stt = mock.Mock()
+        wrapper.close()
+        wrapper.stt.close.assert_called_once_with()
 
         # Subprocess probe env includes repo root on PYTHONPATH for out-of-checkout launches.
         env = bench._probe_env()
