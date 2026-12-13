@@ -510,7 +510,15 @@ its accuracy (#302). With the INT8 encoder on the Neural Engine (0.53 GB on disk
 3.62% against transformers' 1.42 / 3.27 / 3.52%, and stays within 0.32 points of transformers on all 20
 transit and Tube sets. Its median wait is 0.25 to 0.29 s on English clips (0.43 s on FLEURS), about
 twice Parakeet v3 Core ML's, and flat with clip length because its encoder always runs a 35 s window.
-The iPhone numbers are still to come; mlx-audio 0.6 is not measured.
+mlx-audio 0.6 is not measured.
+
+On an iPhone 16 Pro (`jobs/cohere-nano.json`, the same 450 clips, ABBA blocks of 50 beside Parakeet v3
+int8) the Core ML port keeps the Mac's accuracy: 1.45 / 3.35 / 3.60% (mean 2.80%), against Parakeet's
+1.90 / 3.91 / 4.03% (mean 3.28%). Its median decode is 0.27 s against Parakeet's 0.10 s (95th
+percentile 0.51 s against 0.25 s), so on the phone it is about 2.6 times slower. The first load took
+20 s against 16 s, and reloads under a second. The app's footprint peaked at 0.73 GB with Nano and
+0.71 GB with Parakeet. The phone ran hot: iOS reported its thermal state as serious for 82% of Nano's
+clips and 89% of Parakeet's, so these are hot-phone times for both.
 
 ### Sources
 
@@ -519,7 +527,8 @@ The iPhone numbers are still to come; mlx-audio 0.6 is not measured.
 - [PR #302](https://github.com/lucharo/voice2text/pull/302), the Core ML port.
 - [#275](https://github.com/lucharo/voice2text/issues/275).
 
-_Created: 2026-12-10 · Verified: 2026-12-10 against `~/.v2t/eval/grid/nano-pareto-scores.json` on Max._
+_Created: 2026-12-10 · Verified: 2026-12-11 against `~/.v2t/eval/grid/nano-pareto-scores.json` on Max
+and `~/.v2t/eval/phone-jobs/cohere-nano/` on the M1._
 
 ## Which Macs were the benchmarks run on?
 

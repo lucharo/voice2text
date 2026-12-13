@@ -527,6 +527,8 @@ final class AmountReader {
   func wholeDigits(_ words: ArraySlice<PyStr>) -> PyStr? {
     if words.count == 1 && (words.first == "zero".py || words.first == "oh".py) { return "0".py }
     if words.count == 1 && words.first == "a".py { return nil }
+    // a number the dictation has in digits
+    if words.count == 1, let w = words.first, !w.isEmpty, w.allSatisfy(isASCIIDigit) { return w }
     guard let value = amount(words), !value.contains(".") else { return nil }
     return value
   }
@@ -563,6 +565,7 @@ final class AmountReader {
   /// The amount said in `words`, or a decimal before a scale (backends._piece_amount).
   func pieceAmount(_ words: ArraySlice<PyStr>) -> PyStr? {
     if words.count == 1 && words.first == "a".py { return nil }
+    if words.count == 1, let w = words.first, isPlainNumber(w) { return w }  // a number the dictation has in digits
     if let value = amount(words) { return value }
     guard words.count > 1, let last = words.last, let scale = scalesValue[last],
       let inner = amount(words.dropLast())
@@ -1065,6 +1068,56 @@ func bare(_ token: PyStr) -> PyStr { Py.lower(token.filter { Py.isWord($0) || $0
 
 func bare(_ token: String) -> PyStr { bare(token.py) }
 
+private let numberLeading: Set<Unicode.Scalar> = ["\"", "'", "\u{201c}", "\u{2018}", "(", "["]
+private let numberTrailing: Set<Unicode.Scalar> = [
+  ".", ",", ";", ":", "!", "?", "\u{2026}", "\"", "'", "\u{201d}", "\u{2019}", ")", "]",
+]
+
+/// The token without the punctuation around it (backends._NUMBER_EDGES).
+private func numberCore(_ token: PyStr) -> PyStr {
+  var lo = 0, hi = token.count
+  while lo < hi && numberLeading.contains(token[lo]) { lo += 1 }
+  while hi > lo && numberTrailing.contains(token[hi - 1]) { hi -= 1 }
+  return Array(token[lo..<hi])
+}
+
+/// The words beside a number that change what it says, and the sign a number written in digits must carry for
+/// each to go (backends.UNIT_SIGNS, #315).
+let unitSigns: [PyStr: Unicode.Scalar] = [
+  "percent".py: "%", "dollars".py: "$", "dollar".py: "$", "pounds".py: "\u{00a3}", "pound".py: "\u{00a3}",
+  "euros".py: "\u{20ac}", "euro".py: "\u{20ac}",
+]
+
+/// The signs a word for the minor unit of money may become (backends.MINOR_UNIT_SIGNS).
+let minorUnitSigns: [PyStr: Set<Unicode.Scalar>] = [
+  "cents".py: ["\u{00a2}", "$", "\u{20ac}"], "cent".py: ["\u{00a2}", "$", "\u{20ac}"], "pence".py: ["\u{00a3}"],
+]
+
+/// What the guard compares a token by: its bare word, but a token with a digit keeps its signs, so "1.5" never
+/// matches "15"; a hyphen after a letter is no minus and goes ("GPT-4" is "gpt4"; backends._match_key, #315).
+func matchKey(_ token: PyStr) -> PyStr {
+  guard token.contains(where: Py.isDigit) else { return bare(token) }
+  let core = numberCore(token)
+  var out: PyStr = []
+  for (k, c) in core.enumerated() where !((c == "-" || c == "\u{2212}") && k > 0 && isASCIILetter(core[k - 1])) {
+    out.append(c)
+  }
+  return Py.lower(out)
+}
+
+/// Whether `text` is digits with at most one decimal part ("53", "1.5"; backends._PLAIN_NUMBER).
+private func isPlainNumber(_ text: PyStr) -> Bool {
+  let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+  return (1...2).contains(parts.count) && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(isASCIIDigit) }
+}
+
+/// A token that is a number in plain digits ("2,500." -> "2500"), or nil (backends._plain_number).
+func plainNumber(_ token: PyStr) -> PyStr? {
+  guard token.contains(where: Py.isDigit) else { return nil }
+  let text = ungrouped(numberCore(token))
+  return isPlainNumber(text) ? text : nil
+}
+
 func soundsAlike(_ spoken: PyStr, _ written: PyStr) -> Bool {
   func skeleton(_ word: PyStr) -> PyStr {
     let word = bare(word)
@@ -1104,7 +1157,9 @@ public func keepSpokenWords(
 ) -> (text: String, counts: SpokenWordCounts) {
   let allowed = Set(vocabulary.flatMap { Py.split($0.py) }.map { bare($0) })
   let rawTokens = Py.split(raw.py), cleanTokens = Py.split(clean.py)
-  let rawBare = rawTokens.map { bare($0) }, cleanBare = cleanTokens.map { bare($0) }
+  let rawBare = rawTokens.map { bare($0) }
+  let rawKeys = rawTokens.map { matchKey($0) }, cleanKeys = cleanTokens.map { matchKey($0) }
+  let rawNumbers = rawTokens.map { plainNumber($0) }
   let plan = disfluencies ? DisfluencyPlan(rawTokens) : nil
   var out: [PyStr] = []
   var counts = SpokenWordCounts()
@@ -1128,10 +1183,19 @@ public func keepSpokenWords(
 
   /// The runs of amount words said in raw words i1..<i2, each a list of their indices: fillers inside a run are
   /// passed over, and punctuation, any other word or one in `skip` ends it (keep_spoken_words.runs_in).
-  func runsIn(_ i1: Int, _ i2: Int, _ skip: Set<PyStr>) -> [[Int]] {
+  /// A number the dictation has in plain digits is a run of its own unless written as it is (in `skipKeys`, #315).
+  func runsIn(_ i1: Int, _ i2: Int, _ skip: Set<PyStr>, _ skipKeys: Set<PyStr> = []) -> [[Int]] {
     var runs: [[Int]] = [], run: [Int] = []
     for i in i1..<max(i1, i2) {
       let w = rawBare[i]
+      if rawNumbers[i] != nil {
+        if !run.isEmpty {
+          runs.append(run)
+          run = []
+        }
+        if !skipKeys.contains(rawKeys[i]) { runs.append([i]) }
+        continue
+      }
       if amountWords.contains(w) && !skip.contains(w) {
         run.append(i)
       } else if !casualDroppable.contains(w) && !run.isEmpty {
@@ -1146,7 +1210,7 @@ public func keepSpokenWords(
     return run.isEmpty ? runs : runs + [run]
   }
 
-  func amountWordsOf(_ run: [Int]) -> [PyStr] { run.map { rawBare[$0] } }
+  func amountWordsOf(_ run: [Int]) -> [PyStr] { run.map { rawNumbers[$0] ?? rawBare[$0] } }
 
   let amountRuns = runsIn(0, rawTokens.count, [])
 
@@ -1161,15 +1225,16 @@ public func keepSpokenWords(
   /// Whether the numbers written in digits in `tokens` say the amounts said in raw words i1..<i2
   /// (keep_spoken_words.amounts_said, #258).
   func amountsSaid(_ tokens: ArraySlice<PyStr>, _ i1: Int, _ i2: Int, repeats: Bool, apart: Bool) -> Bool {
-    let spoken = Set(rawBare[i1..<i2]), writtenBare = Set(tokens.map { bare($0) })
+    let spoken = Set(rawKeys[i1..<i2]), writtenBare = Set(tokens.map { bare($0) })
+    let writtenKeys = Set(tokens.map { matchKey($0) })
     var written: [WrittenNumber] = []
-    for t in tokens where t.contains(where: Py.isDigit) && !spoken.contains(bare(t)) {
+    for t in tokens where t.contains(where: Py.isDigit) && !spoken.contains(matchKey(t)) {
       guard let found = writtenNumbers(t, allowWords: allowed.contains(bare(t))) else { return false }
       written += found
     }
     if apart && (cuts(i1) || cuts(i2)) { return false }
     var runs: [(variants: [(words: [PyStr], second: SecondWord)], minus: Bool, cents: CentsWord, clock: Bool)] = []
-    let said = runsIn(i1, i2, writtenBare)
+    let said = runsIn(i1, i2, writtenBare, writtenKeys)
     for run in said {
       // "second" at the end is "two" before an ordinal suffix ("22nd") or the unit of time before a seconds suffix
       // ("20s"); read as time, the amount before it ends on a number ("first and second" is no "1st")
@@ -1199,7 +1264,7 @@ public func keepSpokenWords(
         .first { !casualDroppable.contains(rawBare[$0]) }
       let after = next.map { rawBare[$0] } ?? []
       // "cents" left out by the cleanup lies in this stretch and is not written
-      let cents: CentsWord = after != "cents".py && after != "pence".py
+      let cents: CentsWord = after != "cents".py && after != "cent".py && after != "pence".py
         ? .none : (next! < i2 && !writtenBare.contains(after) ? .dropped : .kept)
       runs.append((variants, before.map { rawBare[$0] == "minus".py } == true && !writtenBare.contains("minus".py),
         cents, after == "o'clock".py || after == "am".py || after == "pm".py))
@@ -1213,7 +1278,7 @@ public func keepSpokenWords(
       // never a total in the major unit beside "cents" kept ("$1.50 cents")
       // the second amount is cents: "cents" or "pence" after it that the cleanup drops, or nothing more said in
       // its sentence ("one dollar fifty."), never "one dollar and fifty employees"
-      let centsSaid = ((unit == "cents".py || unit == "pence".py) && next! < i2 && !writtenBare.contains(unit))
+      let centsSaid = ((unit == "cents".py || unit == "cent".py || unit == "pence".py) && next! < i2 && !writtenBare.contains(unit))
         || next == nil || rawMarks[b[b.count - 1]]
       let centsWords = rawBare[b[0]] == "and".py ? Array(amountWordsOf(b).dropFirst()) : amountWordsOf(b)
       guard between.count == 1, moneyWords.contains(rawBare[between[0]]), !writtenBare.contains(rawBare[between[0]]),
@@ -1235,11 +1300,32 @@ public func keepSpokenWords(
     let spoken = Set(rawBare[i1..<i2])
     let digits = tokens.contains(where: number)
     if digits && !amountsSaid(tokens, i1, i2, repeats: repeats, apart: apart) { return false }
+    let signs = Array(tokens.joined())
+
+    /// Whether number word raw[i], gone, is written with the numbers in `tokens`: a unit or sign that changes the
+    /// amount must be (keep_spoken_words.licensed.carried, #315).
+    func carried(_ i: Int) -> Bool {
+      let w = rawBare[i]
+      let per = i > 0 && rawBare[i - 1] == "per".py
+      if w == "percent".py || (w == "cent".py && per) { return signs.contains("%") }
+      if let sign = unitSigns[w] { return signs.contains(sign) }
+      if let allowed = minorUnitSigns[w] { return signs.contains { allowed.contains($0) } }
+      if w == "minus".py {
+        return tokens.contains { t in (writtenNumbers(t, allowWords: true) ?? []).contains { $0.negative } }
+      }
+      if w == "am".py || w == "pm".py {
+        return tokens.contains { t in number(t) && bare(t).count >= w.count && Array(bare(t).suffix(w.count)) == w }
+      }
+      if w == "o'clock".py { return tokens.contains { number($0) && $0.contains(":") } }
+      return true
+    }
+
     let unwritten = (i1..<i2).map { rawBare[$0] }.enumerated().compactMap { offset, w -> PyStr? in
       let i = i1 + offset
       let accounted =
         written.contains(w)
-        || (digits && numberWords.contains(w))
+        || (digits && numberWords.contains(w) && carried(i))
+        || (digits && rawNumbers[i] != nil)  // read as an amount by amountsSaid
         || casualDroppable.contains(w)
         || (repeats && i > 0 && rawBare[i - 1] == w)
         || (repeats && i == i2 - 1 && i + 1 < rawBare.count && rawBare[i + 1] == w)
@@ -1340,7 +1426,7 @@ public func keepSpokenWords(
       if i == i2 { return j == j2 && changed }
       let key = (((i * (j2 + 1) + j) * 2 + (changed ? 1 : 0)) * 2 + (dropped ? 1 : 0)) * 4 + joined
       if let known = memo[key] { return known }
-      var ok = j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false, 0)
+      var ok = j < j2 && rawKeys[i] == cleanKeys[j] && fits(i + 1, j + 1, changed, false, 0)
       if !ok && !dropped { ok = drops(i).contains { fits($0, j, true, true, joined) } }
       if !ok { ok = pieces(i, j, joined).contains { fits($0.e, $0.f, true, false, $0.join) } }
       memo[key] = ok
@@ -1350,7 +1436,7 @@ public func keepSpokenWords(
     guard fits(i1, j1, false, false, 0) else { return nil }
     var letGo: [[Int]] = [], joins: [[Int]] = [], i = i1, j = j1, changed = false, dropped = false, joined = 0
     while i < i2 {  // the way fits found, for the stretches it leaves out
-      if j < j2 && rawBare[i] == cleanBare[j] && fits(i + 1, j + 1, changed, false, 0) {
+      if j < j2 && rawKeys[i] == cleanKeys[j] && fits(i + 1, j + 1, changed, false, 0) {
         (i, j, dropped, joined) = (i + 1, j + 1, false, 0)
         continue
       }
@@ -1366,7 +1452,7 @@ public func keepSpokenWords(
     return (letGo, joins)
   }
 
-  let opcodes = SequenceMatcher(a: rawBare, b: cleanBare, autojunk: false).opcodes()
+  let opcodes = SequenceMatcher(a: rawKeys, b: cleanKeys, autojunk: false).opcodes()
 
   /// Opcode `at` with up to templateReach words of the kept stretches either side, and with `hops`, past a
   /// kept stretch that short, the change beyond it too (backends.keep_spoken_words.window).

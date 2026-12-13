@@ -6,6 +6,7 @@ extension XCUIApplication {
   static func v2t() -> XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["V2T_FIRST_LAUNCH"] = "0"
+    app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = "0"
     return app
   }
 }
