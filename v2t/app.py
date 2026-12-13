@@ -6,6 +6,7 @@ macOS-only at runtime (native pasteboard, System Events paste, global hotkey).
 from __future__ import annotations
 
 import array
+import bisect
 import collections
 import ctypes
 import dataclasses
@@ -497,27 +498,43 @@ class RateMeter:
                 elif b_dt > 0.0:
                     buckets.append([b_lo, s_hi, b_frames, b_dt, b_burst, b_max_gap])
 
-            stretch_gaps = [gaps[i] for i in range(s_lo + 1, s_hi) if gaps[i] > 0.0]
-            median_gap = statistics.median(stretch_gaps) if stretch_gaps else 0.0
+            def usual_gap(blk_lo: int, blk_hi: int, s_lo=s_lo, s_hi=s_hi) -> float:
+                """The usual block gap around blocks blk_lo..blk_hi-1: the larger of the
+                median gaps in the RATE_GAP_S before and after them. Judged locally, not
+                over the whole stretch: after a switch with no pause from a headset's
+                64 ms blocks to the built-in microphone's 0.94 ms ones, the small blocks
+                outnumber the large and a stretch-wide median made every headset bucket
+                look like a stall (#314). The larger side, so a catch-up burst's
+                near-zero gaps on one side of a stall do not hide it."""
+                start, end = self.times[blk_lo - 1], self.times[blk_hi - 1]
+                before = bisect.bisect_left(self.times, start - RATE_GAP_S, s_lo + 1, blk_lo)
+                after = bisect.bisect_right(self.times, end + RATE_GAP_S, blk_hi, s_hi)
+                sides = (
+                    [gaps[i] for i in range(before, blk_lo) if gaps[i] > 0.0],
+                    [gaps[i] for i in range(blk_hi, after) if gaps[i] > 0.0],
+                )
+                medians = [statistics.median(side) for side in sides if side]
+                if medians:
+                    return max(medians)
+                # nothing around it (a stretch of one bucket): the stretch's own median
+                own = [gaps[i] for i in range(s_lo + 1, s_hi) if gaps[i] > 0.0]
+                return statistics.median(own) if own else 0.0
 
-            # Exclude empty buckets, buckets containing a stall wait (>= one bucket
-            # and > 3x the usual block gap), and catch-up burst buckets right after a
-            # pause or stall gap.
+            # A stall wait: a gap of at least one bucket and > 3x the usual block gap.
+            # Only buckets with such a long gap need the (slower) local look.
+            stall_wait = [
+                b[5] >= RATE_BUCKET_S and b[5] > 3 * usual_gap(b[0], b[1]) for b in buckets
+            ]
+
+            # Exclude empty buckets, buckets containing a stall wait, and catch-up burst
+            # buckets right after a pause or stall gap.
             steady_idx: list[int] = []
             for idx, b in enumerate(buckets):
                 if b[2] <= 0:
                     continue
-                is_stall_wait = b[5] >= RATE_BUCKET_S and b[5] > 3 * median_gap
-                after_stall = (
-                    (idx == 0 and s_after_pause)
-                    or (
-                        idx > 0
-                        and buckets[idx - 1][5] >= RATE_BUCKET_S
-                        and buckets[idx - 1][5] > 3 * median_gap
-                    )
-                )
+                after_stall = (idx == 0 and s_after_pause) or (idx > 0 and stall_wait[idx - 1])
                 is_stall_burst = after_stall and b[4] * 2 >= b[2]
-                if not is_stall_wait and not is_stall_burst:
+                if not stall_wait[idx] and not is_stall_burst:
                     steady_idx.append(idx)
 
             steady_blocks = sum(buckets[idx][1] - buckets[idx][0] for idx in steady_idx)
@@ -1330,8 +1347,11 @@ class VoiceToText:
         """Whether a kept stream must not be reused: the default input changed, another
         app changed its nominal rate, or the last recording came at the wrong rate. A
         stream opened at one rate can go on delivering another, unlabelled (#241)."""
-        if self._input_changed() or self.rate_mismatch_seen:
-            return True
+        return self._input_changed() or self.rate_mismatch_seen or self._nominal_rate_changed()
+
+    def _nominal_rate_changed(self) -> bool:
+        """Whether another app changed the input's nominal rate since v2t last opened it
+        (an unreadable rate is not known to have changed)."""
         rate = _input_nominal_rate(self.devices_input_id)
         return rate is not None and self.input_rate is not None and rate != self.input_rate
 
@@ -1393,7 +1413,14 @@ class VoiceToText:
                         self.recording = True
                 else:
                     opened_at = time.perf_counter()
-                    refresh = not self._devices_current() or self.rate_mismatch_seen
+                    # PortAudio's device list is a snapshot: a new default input, a
+                    # mismatch seen, or a nominal rate another app changed (#313) all
+                    # leave it describing the device as it was, so re-read it first
+                    refresh = (
+                        not self._devices_current()
+                        or self.rate_mismatch_seen
+                        or self._nominal_rate_changed()
+                    )
                     try:
                         self.open_phases = self._open_stream(refresh)
                     except Exception as error:

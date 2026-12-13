@@ -8392,6 +8392,29 @@ class V2TSmokeTests(unittest.TestCase):
         narrow = self._meter((2, 16000), (1.0, 0), (2, 8000))
         self.assertEqual(narrow.segments(16000), [(0, 32000, 16000), (32000, 48000, 8000)])
 
+    def test_the_rate_meter_places_a_switch_from_large_blocks_to_sub_millisecond_ones(self):
+        # A Bluetooth headset at 16 kHz in 64 ms blocks, then (no pause) the built-in
+        # microphone at 48 kHz in 0.9375 ms blocks: the small blocks soon outnumber the
+        # large ones, which must still not read as stall waits (#314). Both orders.
+        def blocks(meter, now, seconds, rate, block_s):
+            frames = round(rate * block_s)
+            for _ in range(round(seconds / block_s)):
+                now += block_s
+                meter.add(now, frames)
+            return now
+
+        for first, second in (((20, 16000, 0.064), (2, 48000, 45 / 48000)),
+                              ((2, 48000, 45 / 48000), (20, 16000, 0.064))):
+            with self.subTest(first=first):
+                meter = app.RateMeter()
+                now = blocks(meter, 100.0, *first)
+                switch = meter.frames
+                blocks(meter, now, *second)
+                runs = meter.segments(16000)
+                self.assertEqual([rate for *_x, rate in runs], [first[1], second[1]], runs)
+                self.assertEqual((runs[0][0], runs[-1][1]), (0, meter.frames))
+                self.assertLessEqual(abs(runs[0][1] - switch), round(first[1] * 0.13), runs)
+
     def test_the_rate_meter_handles_micro_bursts_and_degenerate_inputs(self):
         # Hardware delivering 3 rapid callbacks per 3 ms cycle at 16 kHz and 48 kHz
         for rate in (16000, 48000):
@@ -8634,13 +8657,17 @@ class V2TSmokeTests(unittest.TestCase):
         voice.on_release("HOTKEY")
         nominal[0] = 48000.0  # a call app set the microphone to 48 kHz between the taps
         clock.return_value = 100.3
-        voice.on_press("HOTKEY")
+        with mock.patch.object(voice, "_refresh_audio_devices", wraps=voice._refresh_audio_devices) as refresh:
+            voice.on_press("HOTKEY")
         clock.return_value = 100.4
         voice.on_release("HOTKEY")
 
         self.assertIs(voice.stream, second)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
+        # PortAudio's device list predates the new rate: re-read it before opening (#313)
+        refresh.assert_called_once()
+        self.assertEqual(voice.input_rate, 48000.0)
 
     def test_history_command_flags_a_dictation_resampled_from_another_rate(self):
         config.append_history(
