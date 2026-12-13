@@ -1061,6 +1061,213 @@ func runTests() {
               "no further writes after Pill-Off retry recovers")
         print("ok   switching Pill Off releases active and held switches off-thread and retries if hung")
     }
+
+    // 21. Stale session requests are ignored and a true-write racing with release() cleans itself up (#48).
+    do {
+        // 21a: Delayed request carrying a pre-release session token performs zero AX reads or writes.
+        let ax = FakeAX()
+        ax.running = [401]
+        ax.readHandler = { _, _ in .value(false) }
+        ax.writeHandler = { _, _, _ in .ok }
+        let tracker = ax.makeTracker()
+
+        let staleSession = tracker.beginSession()
+        tracker.release(immediate: true)
+        tracker.handleFocus(pid: 401, caretMeasured: false, kind: .browser, session: staleSession)
+        check(ax.reads.isEmpty && ax.writes.isEmpty,
+              "stale session focus read after release performs zero AX calls, got reads=\(ax.reads) writes=\(ax.writes)")
+
+        // 21b: If release() fires while writeBool(..., true) is already in flight, the late enable is immediately undone.
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-race-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let store = PillAccessibility.fileStore(at: dir.appendingPathComponent("pill-ax-owned.json"))
+
+        var raceWrites: [WriteCall] = []
+        var lateTracker: PillAccessibility?
+        var releasedDuringWrite = false
+        lateTracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in
+                raceWrites.append(WriteCall(pid: pid, attribute: attr, value: val))
+                if val && !releasedDuringWrite {
+                    releasedDuringWrite = true
+                    // Simulate dictation ending / Pill switched Off while the true-write was in flight.
+                    lateTracker?.release(immediate: true)
+                }
+                return .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { _ in 402_000 },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+        let s2 = lateTracker!.beginSession()
+        lateTracker!.request(pid: 402, kind: .electron, session: s2)
+        check(raceWrites == [
+            WriteCall(pid: 402, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 402, attribute: "AXManualAccessibility", value: false),
+        ], "late true-write that raced with release() is automatically cleaned up, got \(raceWrites)")
+        check(store.load().isEmpty, "persisted file cleared after late-write cleanup")
+        print("ok   stale session reads are dropped and late in-flight true-writes self-clean after release")
+    }
+
+    // 22. Exceeding the 60 s idle retry cap stops timers while retaining durable ownership for Quit and next launch (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-cap-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("run/pill-ax-owned.json")
+        let store = PillAccessibility.fileStore(at: storeURL)
+
+        let ax1 = FakeAX()
+        ax1.running = [403]
+        ax1.readHandler = { _, _ in .value(false) }
+        ax1.writeHandler = { _, _, val in val ? .ok : .cannotComplete }
+        let tracker1 = PillAccessibility(
+            readBool: { pid, attr in ax1.reads.append(ReadCall(pid: pid, attribute: attr)); return ax1.readHandler(pid, attr) },
+            writeBool: { pid, attr, val in ax1.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return ax1.writeHandler(pid, attr, val) },
+            isRunning: { ax1.running.contains($0) },
+            isVoiceOverEnabled: { ax1.voiceOver },
+            now: { ax1.time },
+            scheduleRetry: { delay, work in ax1.scheduled.append((fireAt: ax1.time + delay, delay: delay, work: work)) },
+            processStartTime: { _ in 403_000 },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+
+        tracker1.request(pid: 403, kind: .browser)
+        tracker1.release()
+        ax1.advance(to: 120)
+        let offWrites = ax1.writes.filter { !$0.value }.count
+        check(offWrites == PillAccessibility.maxReleaseRetries + 1 && ax1.scheduled.isEmpty,
+              "idle retries stop at 13 off-writes, got \(offWrites)")
+        check(store.load() == [
+            PillAccessibility.PersistedSwitch(pid: 403, attribute: "AXEnhancedUserInterface", startTimeMicros: 403_000),
+        ], "durable recovery entry is retained on disk past the idle retry cap, got \(store.load())")
+
+        // Quit retries the retained entry once; still hung -> stays persisted.
+        tracker1.release(immediate: true, synchronous: true)
+        check(ax1.writes.filter { !$0.value }.count == PillAccessibility.maxReleaseRetries + 2,
+              "Quit attempts one more release on retained target")
+        check(store.load().count == 1, "retained entry still persisted after timed-out Quit")
+
+        // Next launch after browser recovers restores it and deletes the file.
+        let ax2 = FakeAX()
+        ax2.running = [403]
+        ax2.writeHandler = { _, _, _ in .ok }
+        let tracker2 = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in ax2.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return ax2.writeHandler(pid, attr, val) },
+            isRunning: { ax2.running.contains($0) },
+            isVoiceOverEnabled: { false },
+            now: { ax2.time },
+            scheduleRetry: { _, _ in },
+            processStartTime: { _ in 403_000 },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+        tracker2.restorePersisted()
+        check(ax2.writes == [WriteCall(pid: 403, attribute: "AXEnhancedUserInterface", value: false)],
+              "next launch restores retained entry after browser recovers, got \(ax2.writes)")
+        check(!fm.fileExists(atPath: storeURL.path), "recovery file deleted after restore")
+        print("ok   idle retry cap retains durable ownership for Quit and next-launch recovery")
+    }
+
+    // 23. noteReadable while same-PID off-write is in flight allows re-enabling once off-write completes (#48).
+    do {
+        let releaseQueue = DispatchQueue(label: "v2t.test.release.23")
+        let writeLock = NSLock()
+        var writes: [WriteCall] = []
+        let offEntered = DispatchSemaphore(value: 0)
+        let unblockOff = DispatchSemaphore(value: 0)
+        let offDone = DispatchSemaphore(value: 0)
+
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in
+                if pid == 404 && !val {
+                    offEntered.signal()
+                    _ = unblockOff.wait(timeout: .now() + 5)
+                    writeLock.lock(); writes.append(WriteCall(pid: pid, attribute: attr, value: val)); writeLock.unlock()
+                    offDone.signal()
+                    return .ok
+                }
+                writeLock.lock(); writes.append(WriteCall(pid: pid, attribute: attr, value: val)); writeLock.unlock()
+                return .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { delay, work in releaseQueue.asyncAfter(deadline: .now() + delay, execute: work) },
+            runRelease: { work in releaseQueue.async(execute: work) }
+        )
+
+        tracker.request(pid: 404, kind: .browser)
+        tracker.release()
+        check(offEntered.wait(timeout: .now() + 2) == .success, "PID 404 off-write started on releaseQueue")
+
+        // New dictation starts and measures a caret before the off-write finishes.
+        let s = tracker.beginSession()
+        tracker.noteReadable(pid: 404, session: s)
+
+        // Off-write completes and turns the switch off.
+        unblockOff.signal()
+        check(offDone.wait(timeout: .now() + 2) == .success, "PID 404 off-write finished")
+        releaseQueue.sync {}
+
+        // Next poll loses caret and requests accessibility again: must NOT be blocked by stale asked[404].
+        tracker.request(pid: 404, kind: .browser, session: s)
+        writeLock.lock(); let snapshot = writes; writeLock.unlock()
+        check(snapshot == [
+            WriteCall(pid: 404, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 404, attribute: "AXEnhancedUserInterface", value: false),
+            WriteCall(pid: 404, attribute: "AXEnhancedUserInterface", value: true),
+        ], "next poll after in-flight off-write cleanly re-enables PID 404, got \(snapshot)")
+        print("ok   noteReadable during in-flight off-write does not lock out later re-enable")
+    }
+
+    // 24. Provisional persistence before manual true-write (both getter=false and write-only Electron) + rollback on rejection (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-prov-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let store = PillAccessibility.fileStore(at: dir.appendingPathComponent("pill-ax-owned.json"))
+
+        var persistedDuringWrite: [pid_t: [PillAccessibility.PersistedSwitch]] = [:]
+        let tracker = PillAccessibility(
+            readBool: { pid, _ in pid == 405 ? .value(false) : .unsupported },
+            writeBool: { pid, _, val in
+                if val { persistedDuringWrite[pid] = store.load() }
+                return pid == 407 ? .unsupported : .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { UInt64($0) * 1_000 },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+
+        tracker.request(pid: 405, kind: .electron)  // getter == false
+        tracker.request(pid: 406, kind: .electron)  // write-only getter == unsupported
+        tracker.request(pid: 407, kind: .electron)  // definitively rejected write == unsupported
+        check(persistedDuringWrite[405]?.contains(where: { $0.pid == 405 && $0.startTimeMicros == 405_000 }) == true,
+              "getter=false Electron persisted before writeBool returns")
+        check(persistedDuringWrite[406]?.contains(where: { $0.pid == 406 && $0.startTimeMicros == 406_000 }) == true,
+              "write-only Electron persisted before writeBool returns")
+        check(persistedDuringWrite[407]?.contains(where: { $0.pid == 407 && $0.startTimeMicros == 407_000 }) == true,
+              "provisional entry written before rejected writeBool")
+        check(!store.load().contains(where: { $0.pid == 407 }),
+              "definitively rejected write rolls back provisional persisted entry, got \(store.load())")
+        check(store.load().map(\.pid) == [405, 406],
+              "accepted Electron entries stay persisted, got \(store.load())")
+        print("ok   manual AX ownership is persisted provisionally before writeBool and rolled back on rejection")
+    }
 }
 
 @main
@@ -1071,6 +1278,6 @@ struct PillAccessibilityTestRunner {
             print("\(failures) failed")
             exit(1)
         }
-        print("all 20 pill accessibility cases passed")
+        print("all 24 pill accessibility cases passed")
     }
 }

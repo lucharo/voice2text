@@ -306,7 +306,7 @@ func runTests() {
 
         let readerEntered = DispatchSemaphore(value: 0)
         let unblockReader = DispatchSemaphore(value: 0)
-        pill.focusReader = { _ in
+        pill.focusReader = { _, _ in
             readerEntered.signal()
             _ = unblockReader.wait(timeout: .now() + 5)
             return Pill.Focus(
