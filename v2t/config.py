@@ -735,9 +735,7 @@ def set_values(pairs: list[tuple[str, str]]) -> Config:
     return cfg
 
 
-# Any TOML table or array-of-tables header (`[cleanup]`, `[cleanup.apps]`,
-# `["profile.name"]`, `[[items]]`), plus quote-aware key path segments.
-_ANY_HEADER_LINE = re.compile(r"^\s*\[(.+)\]\s*(?:#.*)?$")
+# Quote-aware TOML table key segment and assignment line patterns.
 _HEADER_SEGMENT = re.compile(
     r"""\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*"""
 )
@@ -755,10 +753,35 @@ def _parse_section_header(line: str) -> tuple[str, ...] | None:
         return None
     if stripped.startswith("[["):
         return ()
-    match = _ANY_HEADER_LINE.match(line)
-    if not match:
+    # Find the closing `]` outside quotes so bracketed text in trailing comments
+    # (e.g. `[cleanup] # See [cleanup.apps]`) never blends into the table path.
+    i, n = 1, len(stripped)
+    in_quote: str | None = None
+    close_idx = -1
+    while i < n:
+        ch = stripped[i]
+        if in_quote is not None:
+            if in_quote == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+        elif ch == "]":
+            close_idx = i
+            break
+        elif ch == "#":
+            break
+        i += 1
+    if close_idx < 0:
         return ()
-    body = match.group(1)
+    trailing = stripped[close_idx + 1 :].lstrip()
+    if trailing and not trailing.startswith("#"):
+        return ()
+    body = stripped[1:close_idx]
     parts: list[str] = []
     pos = 0
     while True:

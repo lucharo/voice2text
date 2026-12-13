@@ -4392,6 +4392,15 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertIn("invalid processing mode", str(refused.exception))
         self.assertEqual(config.config_path().read_text(), before)
 
+        # Bracketed comments on table headers (`[cleanup] # See [cleanup.apps]`) are
+        # parsed cleanly and preserved verbatim.
+        config.write_config('[cleanup] # See [cleanup.apps]\nmode = "casual"\n')
+        config.set_value("cleanup.mode", "strict")
+        self.assertEqual(
+            config.config_path().read_text(),
+            '[cleanup] # See [cleanup.apps]\nmode = "strict"\n',
+        )
+
         # Quoted dotted table headers, [[array]] headers, and multiline string literals
         # containing key-like text are preserved untouched when editing [cleanup].
         config.write_config(
