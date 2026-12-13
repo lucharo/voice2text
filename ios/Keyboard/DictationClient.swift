@@ -81,10 +81,13 @@ import UIKit
   /// The stored microphone choice shared with the app (#248).
   var microphoneChoice: MicrophoneChoice { Settings(defaults: defaults).microphoneChoice }
 
-  /// Saves `choice` and switches the active recording or warm session in place (#248).
+  /// Saves `choice` and switches the active recording or warm session in place (#248). Reselecting the current
+  /// choice is a no-op so tapping the already-selected pill to dismiss the picker never interrupts capture.
   func chooseMicrophone(_ choice: MicrophoneChoice) {
     guard controller?.hasFullAccess == true else { return }
-    Settings(defaults: defaults).microphoneChoice = choice
+    let settings = Settings(defaults: defaults)
+    guard choice != settings.microphoneChoice else { return }
+    settings.microphoneChoice = choice
     if let local, local.isActive {
       local.switchMicrophone(to: choice)
     } else {

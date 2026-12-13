@@ -81,7 +81,8 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     let words = PersonalDictionary(file: dir.appending(path: "dictionary.txt"))
     try words.save(PersonalDictionary.header + dictionary)
     let d = LocalDictation(source: mic, speech: SpeechLoader(model: speech, language: { "en" }, defaults: defaults), dictionary: words,
-                           cleaner: { nil }, inbox: inbox, audio: dir.appending(path: "audio"), language: { "en" })
+                           cleaner: { nil }, inbox: inbox, audio: dir.appending(path: "audio"), language: { "en" },
+                           microphoneChoice: { .iPhone })
     let box = Box()
     d.onText = { box.texts.append($0) }
     d.onError = { box.errors.append($0) }
@@ -125,10 +126,15 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
 
     d.start()
     #expect(d.microphone == Microphone(name: "Test mic"))
+    // Reselecting the current microphone does not restart capture (roborev #19565).
+    d.switchMicrophone(to: .iPhone)
+    #expect(mic.switchedTo == [])
     d.switchMicrophone(to: .connected)
     #expect(d.state == .listening)
     #expect(mic.switchedTo == [.connected])
     #expect(d.microphone == Microphone(name: "Test headset"))
+    d.switchMicrophone(to: .connected)
+    #expect(mic.switchedTo == [.connected])
     d.stop()
     try await waitUntilIdle(d)
     #expect(box.texts == ["after switching mics"])

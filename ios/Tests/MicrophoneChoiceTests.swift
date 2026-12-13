@@ -100,6 +100,11 @@ private final class ReadySpeech: SpeechModel, @unchecked Sendable {
     #expect(spy.calls == ["warmUp", "begin", "switch:connected"])
     #expect(dictation.microphone == Microphone(name: "Spy Headset"))
     #expect(DictationChannel.readMicrophone(from: defaults) == Microphone(name: "Spy Headset"))
+
+    // Reselecting the already-active microphone must be a no-op so capture is never interrupted (roborev #19565).
+    dictation.chooseMicrophone(.connected)
+    dictation.applyMicrophoneChoice()
+    #expect(spy.calls == ["warmUp", "begin", "switch:connected"])
     dictation.coolDown()
   }
 

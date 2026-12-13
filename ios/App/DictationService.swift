@@ -18,6 +18,8 @@ import V2TSpeech
   @Published private(set) var microphone: Microphone?
   /// Which microphone the user chose, kept in sync when the keyboard changes it (#248).
   @Published private(set) var microphoneChoice: MicrophoneChoice
+  /// The choice currently applied to `recorder` while running, so reselecting it never restarts capture.
+  private var appliedMicrophoneChoice: MicrophoneChoice?
 
   /// The speech model's files are on the device (downloaded only when the user asks, #124).
   @Published private(set) var modelOnDevice = false
@@ -338,7 +340,10 @@ import V2TSpeech
   /// Opens the microphone session and keeps it warm (call while the app is in front).
   func warmUp() {
     do {
+      let choice = Settings(defaults: defaults).microphoneChoice
+      if microphoneChoice != choice { microphoneChoice = choice }
       try recorder.warmUp()
+      appliedMicrophoneChoice = choice
       publishMicrophone()
       extendWarmth()
       publish(.idle)
@@ -348,6 +353,7 @@ import V2TSpeech
       }
       beat()
     } catch {
+      appliedMicrophoneChoice = nil
       publish(.needsApp)
     }
   }
@@ -360,6 +366,7 @@ import V2TSpeech
     liveCleanup?.abandon()
     liveCleanup = nil
     recorder.coolDown()
+    appliedMicrophoneChoice = nil
     publishMicrophone()
     stopHeartbeat()
     endFinishBackgroundTask()
@@ -376,6 +383,7 @@ import V2TSpeech
     // the active audio session was what kept v2t running in the background: hold on until the text is typed
     if backgroundTask == .invalid { beginFinishBackgroundTask() }
     recorder.coolDown()
+    appliedMicrophoneChoice = nil
     publishMicrophone()
   }
 
@@ -387,7 +395,9 @@ import V2TSpeech
 
   /// Saves `choice` and applies it immediately to a warm or listening session (#248).
   func chooseMicrophone(_ choice: MicrophoneChoice) {
-    Settings(defaults: defaults).microphoneChoice = choice
+    let settings = Settings(defaults: defaults)
+    guard choice != microphoneChoice || choice != settings.microphoneChoice else { return }
+    settings.microphoneChoice = choice
     microphoneChoice = choice
     applyMicrophoneChoice()
   }
@@ -397,11 +407,13 @@ import V2TSpeech
   func applyMicrophoneChoice() {
     let choice = Settings(defaults: defaults).microphoneChoice
     if microphoneChoice != choice { microphoneChoice = choice }
-    guard recorder.running, state == .idle || state == .listening else { return }
+    guard recorder.running, state == .idle || state == .listening, choice != appliedMicrophoneChoice else { return }
     do {
       try recorder.switchMicrophone(to: choice)
+      appliedMicrophoneChoice = choice
       publishMicrophone()
     } catch {
+      appliedMicrophoneChoice = nil
       if state == .listening {
         audioLost()  // keeps and transcribes what was recorded so far (#273)
       } else {
@@ -503,6 +515,7 @@ import V2TSpeech
       beginFinishBackgroundTask()
       if backgroundTask != .invalid {
         recorder.coolDown()
+        appliedMicrophoneChoice = nil
         publishMicrophone()
       }
     }

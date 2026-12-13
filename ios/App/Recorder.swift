@@ -12,6 +12,7 @@ final class Recorder: AudioSource, @unchecked Sendable {
   private var resetConverter = false
   private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
   private(set) var running = false
+  private var activeChoice: MicrophoneChoice?
   private var lastLevel: Float = 0
   /// True while `switchMicrophone` or our own configuration-change recovery is restarting the engine, so our
   /// observer ignores the notification we triggered.
@@ -51,20 +52,22 @@ final class Recorder: AudioSource, @unchecked Sendable {
   func warmUp() throws {
     guard !running else { return }
     reattachTimes = []
+    let choice = Settings.shared.microphoneChoice
     do {
-      try runConfigure(choice: Settings.shared.microphoneChoice, activate: true)
+      try runConfigure(choice: choice, activate: true)
     } catch {
       // roll back, so a retry does not install a second tap on the same bus (which crashes)
       release(clearSamples: true)
       throw error
     }
+    activeChoice = choice
     running = true
   }
 
   /// Switches the active microphone without deactivating the audio session or dropping captured samples, so a live
   /// dictation or background warm session switches input in place (#248).
   func switchMicrophone(to choice: MicrophoneChoice) throws {
-    guard running else { return }
+    guard running, choice != activeChoice else { return }
     reconfiguring = true
     reattachTimes = []
     defer { reconfiguring = false }
@@ -74,9 +77,11 @@ final class Recorder: AudioSource, @unchecked Sendable {
     } catch {
       // Keep any samples already recorded so DictationService.audioLost() -> stop() -> end() can transcribe them.
       release(clearSamples: false)
+      activeChoice = nil
       running = false
       throw error
     }
+    activeChoice = choice
   }
 
   private func runConfigure(choice: MicrophoneChoice, activate: Bool) throws {
@@ -144,6 +149,7 @@ final class Recorder: AudioSource, @unchecked Sendable {
   func coolDown() {
     guard running else { return }
     release(clearSamples: true)
+    activeChoice = nil
     running = false
   }
 
