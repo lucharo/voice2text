@@ -170,8 +170,11 @@ flowchart LR
 
 - **Cleanup** runs only on a device that can run Apple Intelligence, with Apple Intelligence turned
   on. It adds punctuation and capitals, drops "um" and repeated words, writes numbers as digits and
-  uses your dictionary's spellings. Any other word it changes reverts to what you said. Cleanup adds
-  about a second. Turn it off with **Tidy punctuation**; the switch is greyed out
+  uses your dictionary's spellings. Any other word it changes reverts to what you said. Across 330
+  real iPhone 16 Pro dictations up to 17.8 minutes
+  ([#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816)), speech
+  transcription stays at **0.16–0.20 s** after Done while cleanup takes **1.65–2.82 s** median
+  (about 90% of the wait). Turn it off with **Tidy punctuation**; the switch is greyed out
   when Apple Intelligence is off or not ready, or when the device can't run it.
 - **Dictionary** has two lists. **Spell exactly** holds names and jargon: cleanup spells them as
   written, and the keyboard never autocorrects them. **Replace** turns what v2t heard into what you
@@ -305,11 +308,16 @@ in apps that refuse other keyboards. v2t cannot change it.
 Each part was measured separately, and the gaps are listed too. Details and sources:
 [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
 
-- **Transcription:** speech models timed and scored on one iPhone 16 Pro, in a benchmark app.
-- **Cleanup:** Apple Intelligence scored on the same iPhone 16 Pro, also in a benchmark app.
-- **Keyboard:** swipe accuracy comes from simulated touches, autocorrect from checks against Apple's
-  keyboard and lists of real misspellings, and the typing rules from tests in the iPhone Simulator.
-  Nobody has measured accuracy with real fingers, or anything on an iPad.
+- **Transcription:** speech models timed and scored on one iPhone 16 Pro in a benchmark app, plus
+  330 real dictations up to 17.8 minutes where speech wait stayed at 0.16–0.20 s
+  ([#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816)).
+- **Cleanup:** Apple Intelligence scored on the same iPhone 16 Pro in a benchmark app, and timed
+  across those 330 real dictations at 1.65–2.82 s median (~90% of the Done-to-text wait).
+- **Keyboard:** typing rules and autocorrect are covered by unit and Simulator tests; on real
+  iPhone 16 Pro typing logs (12 December 2026, 300 sessions,
+  [#75](https://github.com/lucharo/voice2text/issues/75#issuecomment-7680761222)), 70% of real-finger
+  swipes were kept (44 of 63), 0.03% of taps were read as swipes (2 of 6,426), and median
+  key-to-suggestions-bar time was 5.0 ms. Nothing has been measured on a physical iPad yet.
 
 ## Build it yourself
 

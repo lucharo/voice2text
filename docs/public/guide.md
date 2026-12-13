@@ -71,7 +71,7 @@ v2t transcribe memo.opus > notes.txt
 v2t transcribe --clean memo.opus
 ```
 
-In a terminal, the first command prints the transcript and copies it to the clipboard. Redirecting output writes plain text without touching the clipboard. Any audio or video format supported by `ffmpeg` works, and recordings over 60 s are automatically decoded in ~30 s pieces cut at quiet moments so memory stays low.
+In a terminal, the first command prints the transcript and copies it to the clipboard. Redirecting output writes plain text without touching the clipboard. Any audio or video format supported by `ffmpeg` works. Long recordings are cut at quiet moments according to the backend: the default `parakeet-coreml` backend uses ~12 s cuts (15 s maximum window), `parakeet` (MLX) cuts files of 60 s or more into ~30 s pieces, `qwen3-asr` decodes in ~30 s pieces, and `whisper` decodes files whole.
 
 Files skip LLM cleanup by default; `--clean` (or `--casual` / `--strict`) enables it. Dictionary replacements apply either way.
 

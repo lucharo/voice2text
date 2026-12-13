@@ -14,6 +14,8 @@
 
 ```bash
 uv tool install --python 3.13 --compile-bytecode voice2text
+brew trust --tap lucharo/voice2text
+brew trust --cask lucharo/voice2text/voice2text
 brew tap lucharo/voice2text https://github.com/lucharo/voice2text.git
 brew install --cask voice2text
 ```

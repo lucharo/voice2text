@@ -58,7 +58,7 @@ v2t transcribe --clean meeting.mp4 > notes.txt
 | `--casual` | | Light cleanup; implies `--clean` |
 | `--strict` | | Restructuring cleanup; implies `--clean` |
 
-Requires `ffmpeg`. In a terminal, it prints the result and copies it to the clipboard. Redirected output is plain text without a clipboard copy. Dictionary replacements apply with cleanup on or off. Recordings of 60 s or more are decoded in ~30 s pieces cut at quiet moments.
+Requires `ffmpeg`. In a terminal, it prints the result and copies it to the clipboard. Redirected output is plain text without a clipboard copy. Dictionary replacements apply with cleanup on or off. Long recordings are split at quiet moments by `parakeet-coreml` (~12 s cuts, 15 s maximum window), `parakeet` on MLX (files of 60 s or more into ~30 s pieces) and `qwen3-asr` (~30 s pieces); `whisper` decodes files whole.
 
 ## serve { #serve }
 

@@ -2,7 +2,19 @@
 (() => {
   "use strict";
 
+  function syncTopNav() {
+    const path = location.pathname;
+    document.querySelectorAll("[data-v2t-nav]").forEach((link) => {
+      const key = link.dataset.v2tNav || "";
+      const active = Boolean(key) && path.includes("/" + key);
+      link.classList.toggle("is-current", active);
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+  }
+
   function wire() {
+    syncTopNav();
     document.querySelectorAll("[data-v2t-tabs]").forEach((group) => {
       if (group.dataset.wired) return;
       group.dataset.wired = "1";

@@ -3,7 +3,10 @@
 {% block extrahead %}
   {{ super() }}
   <style>
-    .md-sidebar--primary, .md-sidebar--secondary { display: none !important; }
+    @media screen and (min-width: 76.25em) {
+      .md-sidebar--primary { display: none !important; }
+    }
+    .md-sidebar--secondary { display: none !important; }
     .md-main__inner { margin-top: 0 !important; max-width: none !important; }
     .md-content { max-width: none !important; margin: 0 !important; }
     .md-content__inner { margin: 0 !important; padding: 0 !important; }

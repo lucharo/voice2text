@@ -164,7 +164,7 @@ textarea,
 .v2t-header .md-source { color: var(--v2t-muted) !important; }
 .v2t-header .md-header__button:hover,
 .v2t-header .md-source:hover { color: var(--v2t-text) !important; }
-@media (max-width: 1180px) {
+@media screen and (max-width: 76.234375em) {
   .v2t-top-links { display: none; }
 }
 
