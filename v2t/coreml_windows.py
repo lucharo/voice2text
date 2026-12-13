@@ -12,7 +12,7 @@ valid frame while cutting end-to-end short-dictation wait nearly in half.
 
 This module rebuilds a multifunction Core ML package (`w5` and `w8`) directly from the
 already-downloaded `Encoder_v2.mlmodelc/model.mil` and hardlinks its `weights/weight.bin`
-(only ~3.2 MB extra disk, zero PyTorch/NeMo dependencies, zero extra downloads).
+(only ~1.5 MB extra disk, zero PyTorch/NeMo dependencies, zero extra downloads).
 """
 
 from __future__ import annotations
@@ -90,21 +90,29 @@ def can_build_short_windows(folder: Path) -> bool:
     return _HEADER_SIG in head
 
 
-def source_fingerprint(
+def _fingerprint_with_weight_sha(
     src_enc: Path, windows: tuple[tuple[str, int], ...] = SHORT_WINDOWS
-) -> str | None:
-    """Stable cache key for `src_enc`'s MIL program, weight size, and window set."""
+) -> tuple[str, str] | None:
+    """Return `(fingerprint, weight_sha256)` for `src_enc`'s MIL, weights, and window set."""
     mil_path = src_enc / "model.mil"
     weight_path = src_enc / "weights" / "weight.bin"
     try:
         mil_bytes = mil_path.read_bytes()
-        weight_size = weight_path.resolve().stat().st_size
+        weight_sha = _file_sha256(weight_path.resolve())
     except OSError:
         return None
     h = hashlib.sha256()
-    h.update(f"v{SHORT_FORMAT_VERSION}:{windows}:{weight_size}:".encode())
+    h.update(f"v{SHORT_FORMAT_VERSION}:{windows}:{weight_sha}:".encode())
     h.update(mil_bytes)
-    return h.hexdigest()
+    return h.hexdigest(), weight_sha
+
+
+def source_fingerprint(
+    src_enc: Path, windows: tuple[tuple[str, int], ...] = SHORT_WINDOWS
+) -> str | None:
+    """Stable content-addressed cache key for `src_enc`'s MIL program, weights, and window set."""
+    res = _fingerprint_with_weight_sha(src_enc, windows=windows)
+    return None if res is None else res[0]
 
 
 def short_encoder_ready(target: Path, fingerprint: str) -> bool:
@@ -497,14 +505,13 @@ def build_short_package(
 
 
 def _file_sha256(path: Path) -> str:
-    h = hashlib.sha256()
     with path.open("rb") as f:
-        while chunk := f.read(1 << 20):
-            h.update(chunk)
-    return h.hexdigest()
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def _deduplicate_weights(src_weight: Path, compiled_weight: Path) -> bool:
+def _deduplicate_weights(
+    src_weight: Path, compiled_weight: Path, *, src_digest: str | None = None
+) -> bool:
     """Replace `compiled_weight` with a hardlink to `src_weight` iff byte-identical."""
     src_real = src_weight.resolve()
     try:
@@ -512,7 +519,8 @@ def _deduplicate_weights(src_weight: Path, compiled_weight: Path) -> bool:
             return False
         if os.path.samefile(src_real, compiled_weight):
             return True
-        if _file_sha256(src_real) != _file_sha256(compiled_weight):
+        expected = src_digest if src_digest is not None else _file_sha256(src_real)
+        if expected != _file_sha256(compiled_weight):
             return False
         tmp_link = compiled_weight.with_name(f"weight.bin.link-{os.getpid()}")
         try:
@@ -539,9 +547,10 @@ def ensure_short_encoder(
     if not can_build_short_windows(folder):
         return None
     src_enc = _source_encoder(folder)
-    fp = source_fingerprint(src_enc, windows=windows)
-    if fp is None:
+    res = _fingerprint_with_weight_sha(src_enc, windows=windows)
+    if res is None:
         return None
+    fp, weight_sha = res
     target = target or short_encoder_dir()
     if short_encoder_ready(target, fp):
         return target
@@ -565,7 +574,11 @@ def ensure_short_encoder(
         try:
             build_short_package(src_enc, pkg, windows=windows)
             ct.utils.compile_model(str(pkg), str(partial))
-            _deduplicate_weights(src_enc / "weights" / "weight.bin", partial / "weights" / "weight.bin")
+            _deduplicate_weights(
+                src_enc / "weights" / "weight.bin",
+                partial / "weights" / "weight.bin",
+                src_digest=weight_sha,
+            )
             (partial / "fingerprint").write_text(fp + "\n")
             if target.exists():
                 target.rename(backup)
