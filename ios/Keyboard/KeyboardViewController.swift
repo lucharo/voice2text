@@ -13,6 +13,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// Reloads the words autocorrect leaves alone when the app's iCloud sync downloads some while the keyboard is
   /// open, as a background push lets it do; the keyboard also reloads them each time it appears.
   private var syncObserver: DarwinObserver?
+  /// Reloads or clears the on-device personal word/pair counts when the app toggles the switch or taps Reset (#191).
+  private var personalObserver: DarwinObserver?
+  private var personalModel: PersonalLanguageModel?
+  private let personalQueue = DispatchQueue(label: "v2t.personal-model", qos: .utility)
   /// The app the keyboard types into going to the background (#273): its view may not disappear first.
   private var hostObserver: NSObjectProtocol?
   private var powerObservers: [NSObjectProtocol] = []
@@ -94,7 +98,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // leaving the app mid-dictation (home, an app switch) can suspend the keyboard without viewDidDisappear: the
     // recording is kept as at Done before iOS suspends or ends the keyboard (#273)
     hostObserver = NotificationCenter.default.addObserver(forName: .NSExtensionHostDidEnterBackground, object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.dictation.hostLeft() }
+      MainActor.assumeIsolated {
+        self?.dictation.hostLeft()
+        self?.flushPersonalModel(wait: false)
+      }
     }
     // Low Power Mode and heat can each hold the screen at 60 Hz: the log says when either changes mid-session
     powerObservers = ([.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] as [Notification.Name]).map {
@@ -107,7 +114,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       engine.learned = userWords()
       refresh()
     }
+    personalObserver = DictationChannel.observe(PersonalLanguageStore.changedNotification) { [weak self] in
+      guard let self else { return }
+      engine.discardPendingPersonal()
+      applyPersonalLearning(reload: true)
+      refresh()
+    }
     engine.onLearn = { Settings.shared.learn($0) }
+    engine.onPersonalRecord = { [weak self] in
+      guard let self, let model = self.personalModel, model.pendingWrites >= PersonalLanguageStore.flushEveryWords,
+            let dir = PersonalLanguageStore.groupDirectory else { return }
+      self.personalQueue.async { _ = model.flush(to: dir) }
+    }
     // a word you keep that no word list knows ("marimo") becomes a v2t dictionary term, for dictation too
     engine.onNewWord = { [weak self] word in
       guard (try? PersonalDictionary().addTerm(word)) != nil else { return }  // already there, or the App Group is closed
@@ -250,6 +268,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
+    flushPersonalModel(wait: true)
     showHistory(false)  // it opens with the dictations as they are then
     dictation.detach()
     panel.stopTimer()
@@ -314,12 +333,45 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     loadSystemLexicon()
     let settings = Settings.shared
     engine.learned = userWords()
+    applyPersonalLearning(reload: true)
     let wanted = settings.suggestionLanguages.map(\.rawValue)
     if settings.layoutLanguage != language || engine.suggester.lexicons.map(\.language) != wanted {
       language = settings.layoutLanguage
       let lexicons = settings.suggestionLanguages.compactMap { LexiconStore.load($0) }
       engine.replaceLayout(with: Suggester(lexicons: lexicons, layout: keyboardView.layout))
       relayout(page: .letters)
+    }
+  }
+
+  /// Connects or detaches the on-device personal word/pair store according to Full Access and the app's switch (#191).
+  private func applyPersonalLearning(reload: Bool) {
+    let on = hasFullAccess && Settings.shared.personalLearningEnabled
+    guard on, let dir = PersonalLanguageStore.groupDirectory else {
+      personalModel = nil
+      engine.suggester.personal = nil
+      engine.recordPersonal = false
+      engine.discardPendingPersonal()
+      return
+    }
+    let model = personalModel ?? PersonalLanguageModel()
+    if personalModel == nil || reload {
+      personalQueue.sync {
+        _ = model.flush(to: dir)
+        model.load(from: dir)
+      }
+      personalModel = model
+    }
+    engine.suggester.personal = model
+    engine.recordPersonal = Self.unloggedReason(textDocumentProxy) == nil
+  }
+
+  private func flushPersonalModel(wait: Bool) {
+    engine.flushPersonal()
+    guard let model = personalModel, model.pendingWrites > 0, let dir = PersonalLanguageStore.groupDirectory else { return }
+    if wait {
+      personalQueue.sync { _ = model.flush(to: dir) }
+    } else {
+      personalQueue.async { _ = model.flush(to: dir) }
     }
   }
 
@@ -508,6 +560,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     t.autocorrect = p.autocorrectionType != .no && ![.URL, .emailAddress, .webSearch, .twitter].contains(type)
     if [.URL, .emailAddress].contains(type) { t.capitalization = .none }
     engine.traits = t
+    // Never count words typed in password, one-time-code, payment or secure fields (#191).
+    let allowPersonal = hasFullAccess && Settings.shared.personalLearningEnabled && Self.unloggedReason(p) == nil
+    engine.recordPersonal = allowPersonal
+    if !allowPersonal { engine.discardPendingPersonal() }
     applyDebugSkip()
     if let log = debugLog, log.isOn, let id = documentID, id != loggedField {
       loggedField = id
@@ -687,6 +743,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     guard emojiSearch == nil else { dlog("swipe", [.init("ignored", .s("emoji search"))]); return }
     var decoder = MultiSwipeDecoder(decoders)
     decoder.languagePrior = engine.suggester.languagePrior  // the language last written in, as the bar's
+    decoder.personal = engine.suggester.personal
+    let swipeDecoder = decoder
     let t0 = CACurrentMediaTime()
     let epoch = inputEpoch, document = documentID
     // the words before the swipe pick the language and promote the words that usually come next; the engine's
@@ -698,7 +756,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     decodeQueue.async {
       defer { latencyLog.log("swipe-decode \(String(format: "%.2f", (CACurrentMediaTime() - t0) * 1000), privacy: .public) ms") }
       let d0 = CACurrentMediaTime()  // after any earlier swipe's decode: decodeMs is the decoder's own time
-      let scored = decoder.decodeScored(trace, context: context, limit: 4)
+      let scored = swipeDecoder.decodeScored(trace, context: context, limit: 4)
       let words = scored.map(\.word), ms = (CACurrentMediaTime() - d0) * 1000
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }

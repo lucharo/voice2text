@@ -36,9 +36,25 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
       Settings.shared.defaults.removeObject(forKey: "learnedWords")  // each UI test starts with nothing learned
     }
     let env = ProcessInfo.processInfo.environment
-    // the keyboard UI tests start with an empty dictionary: a word an earlier test kept ("Teh") would stop
-    // the next one's autocorrect (#147)
-    if env["V2T_RESET_DICTIONARY"] == "1" { try? PersonalDictionary().save(PersonalDictionary.header) }
+    // the keyboard UI tests start with an empty dictionary and personal counts: a word an earlier test kept ("Teh")
+    // would stop the next one's autocorrect (#147, #191)
+    if env["V2T_RESET_DICTIONARY"] == "1" {
+      try? PersonalDictionary().save(PersonalDictionary.header)
+      PersonalLanguageStore.clear()
+    }
+    #if DEBUG
+    if env["V2T_SEED_PERSONAL"] == "1", let dir = PersonalLanguageStore.groupDirectory {
+      PersonalLanguageStore.clear(in: dir)
+      let model = PersonalLanguageModel()
+      model.load(from: dir)
+      for _ in 0..<3 {
+        model.record(word: "grab", sentenceStart: true)
+        model.record(word: "some", previous: "grab")
+        model.record(word: "espresso", previous: "some")
+      }
+      _ = model.flush(to: dir)
+    }
+    #endif
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
     Settings.shared.keyboardFixtureAudio = env["V2T_KEYBOARD_FIXTURE_AUDIO"]
     if let recordsItself = env["V2T_KEYBOARD_RECORDS_ITSELF"] {
