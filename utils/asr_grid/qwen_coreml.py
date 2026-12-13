@@ -18,12 +18,15 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
 import numpy as np
+
+REPO = Path(__file__).resolve().parents[2]
 
 SAMPLE_RATE = 16_000
 MEL_BINS = 128
@@ -286,6 +289,16 @@ def _make_provider(mapping: dict[str, object]):
     return prov
 
 
+def _piece_decoder():
+    """Import `PieceDecoder` even when invoked from a grid venv without voice2text installed."""
+    repo = str(REPO)
+    if repo not in sys.path:
+        sys.path.insert(0, repo)
+    from v2t.backends import PieceDecoder
+
+    return PieceDecoder
+
+
 def resolve_model_dir(repo_or_path: str) -> Path:
     """Resolve a local path, grid-models folder, dev cache, or Hugging Face snapshot."""
     direct = Path(repo_or_path).expanduser()
@@ -434,7 +447,7 @@ class MatttQwenCoreML:
             return ""
         if pcm.size <= 35 * SAMPLE_RATE:
             return self._decode_segment(pcm, lang=lang)
-        from v2t.backends import PieceDecoder
+        PieceDecoder = _piece_decoder()
 
         pd = PieceDecoder(
             lambda piece: self._decode_segment(piece, lang=lang),
@@ -641,7 +654,7 @@ class XpchuQwenCoreMLANE:
         # 24 s = 312 audio tokens, leaving ~180 output tokens inside max_seq=512
         if pcm.size <= 24 * SAMPLE_RATE:
             return self._decode_segment(pcm, lang=lang)
-        from v2t.backends import PieceDecoder
+        PieceDecoder = _piece_decoder()
 
         pd = PieceDecoder(
             lambda piece: self._decode_segment(piece, lang=lang),
