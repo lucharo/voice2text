@@ -37,4 +37,31 @@ struct MicrophoneTests {
   @Test func theIPhoneMicrophoneIsTheDefault() {
     #expect(Settings(defaults: defaults).microphoneChoice == .iPhone)
   }
+
+  /// Neither microphone option ducks other apps' playback (#112).
+  @Test func neitherChoiceDucksOtherAppsAudio() {
+    for choice in MicrophoneChoice.allCases {
+      let opts = Recorder.options(for: choice)
+      #expect(opts.contains(.mixWithOthers))
+      #expect(!opts.contains(.duckOthers))
+    }
+  }
+
+  /// Simulator measurement for #112: configuring AVAudioSession as Recorder does keeps mode .default, leaves
+  /// outputVolume unchanged, never sets .duckOthers or .allowBluetoothHFP for .iPhone, and cleanly deactivates.
+  @Test func audioSessionKeepsDefaultModeAndUnchangedOutputVolume() throws {
+    let session = AVAudioSession.sharedInstance()
+    let volumeBefore = session.outputVolume
+    try session.setCategory(.playAndRecord, mode: .default, options: Recorder.options(for: .iPhone))
+    try session.setActive(true)
+    defer { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+
+    #expect(session.category == .playAndRecord)
+    #expect(session.mode == .default)
+    #expect(session.categoryOptions.contains(.mixWithOthers))
+    #expect(session.categoryOptions.contains(.allowBluetoothA2DP))
+    #expect(!session.categoryOptions.contains(.duckOthers))
+    #expect(!session.categoryOptions.contains(.allowBluetoothHFP))
+    #expect(abs(session.outputVolume - volumeBefore) < 0.001)
+  }
 }

@@ -13,6 +13,7 @@ Zero config works: the defaults below are the shipped behaviour
 from __future__ import annotations
 
 import contextlib
+import copy
 import fcntl
 import json
 import os
@@ -21,11 +22,61 @@ import socket
 import sqlite3
 import tempfile
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .nemotron import LANGUAGES
+
+# Per-app processing modes applied to transcribed text before delivery (#233).
+# Kept as a tuple + metadata table so a future mode (such as a terminal command
+# mode) plugs in cleanly across config validation, engine dispatch, and the menu.
+PROCESSING_MODES: tuple[str, ...] = ("none", "cleanup")
+PROCESSING_MODE_LABELS: dict[str, str] = {
+    "none": "Raw",
+    "cleanup": "Cleanup",
+}
+
+# Terminals, coding editors, and coding-agent desktop apps that default to raw text
+# (`none`, no LLM cleanup) when per-app processing mode is on. Each entry gives
+# (display_name, bundle_ids, alias_names). Matched case-insensitively on bundle ID
+# or localized app name.
+DEFAULT_RAW_APPS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    ("Terminal", ("com.apple.Terminal",), ()),
+    ("iTerm2", ("com.googlecode.iterm2",), ("iTerm",)),
+    ("Ghostty", ("com.mitchellh.ghostty",), ()),
+    ("Warp", ("dev.warp.Warp-Stable", "dev.warp.Warp"), ()),
+    ("WezTerm", ("com.github.wez.wezterm",), ()),
+    ("kitty", ("net.kovidgoyal.kitty",), ()),
+    ("Alacritty", ("org.alacritty",), ()),
+    ("Hyper", ("co.zeit.hyper",), ()),
+    ("Rio", ("com.raphaelamorim.rio",), ()),
+    ("Tabby", ("org.tabby",), ()),
+    (
+        "Visual Studio Code",
+        ("com.microsoft.VSCode", "com.microsoft.VSCodeInsiders"),
+        ("Code", "VS Code"),
+    ),
+    ("Cursor", ("com.todesktop.230313mzl4w4u92",), ()),
+    ("Zed", ("dev.zed.Zed", "dev.zed.Zed-Preview"), ()),
+    ("Xcode", ("com.apple.dt.Xcode",), ()),
+    ("Windsurf", ("com.exafunction.windsurf",), ()),
+    ("Sublime Text", ("com.sublimetext.4", "com.sublimetext.3"), ()),
+    ("Claude", ("com.anthropic.claudefordesktop",), ()),
+    ("Codex", ("com.openai.codex",), ()),
+    ("fluide", ("com.thenewcomputer.fluide",), ()),
+)
+
+_DEFAULT_RAW_NAMES: frozenset[str] = frozenset(
+    name.lower()
+    for display, _bundles, aliases in DEFAULT_RAW_APPS
+    for name in (display, *aliases)
+)
+_DEFAULT_RAW_BUNDLES: frozenset[str] = frozenset(
+    bundle.lower()
+    for _display, bundles, _aliases in DEFAULT_RAW_APPS
+    for bundle in bundles
+)
 
 
 @dataclass
@@ -39,6 +90,8 @@ class Config:
     cleanup_engine: str = "mlx"  # mlx (in-process via mlx-lm) | ollama
     cleanup_model: str = ""  # blank = the engine's own default
     mode: str = "casual"  # casual (default) | strict
+    cleanup_per_app: bool = True  # choose processing mode (`none` | `cleanup`) by frontmost app
+    app_modes: dict[str, str] = field(default_factory=dict)  # app name or bundle id -> processing mode
     hotkey: str = "fn"
     sample_rate: int = 16000
     pause_music: bool = False
@@ -46,6 +99,71 @@ class Config:
     keep_last_audio: bool = True  # run/recordings/ (last N) and run/last-recording.wav
     keep_audio_count: int = 10  # how many recent recordings to keep (0 keeps none)
     ollama_url: str = "http://localhost:11434"
+
+
+def is_default_raw_app(app_name: str | None = None, bundle_id: str | None = None) -> bool:
+    """Whether `(app_name, bundle_id)` is in the built-in terminal/editor/agent list
+    that defaults to raw text (`none`) instead of LLM cleanup."""
+    if bundle_id and bundle_id.strip().lower() in _DEFAULT_RAW_BUNDLES:
+        return True
+    if app_name and app_name.strip().lower() in _DEFAULT_RAW_NAMES:
+        return True
+    return False
+
+
+def app_mode_override(
+    app_modes: dict[str, str],
+    app_name: str | None = None,
+    bundle_id: str | None = None,
+) -> tuple[str, str] | None:
+    """Return `(matched_key, mode)` from `app_modes` for `(app_name, bundle_id)`, or None.
+
+    Matches case-insensitively, preferring a bundle-identifier match over a display name.
+    """
+    if not app_modes:
+        return None
+    by_lower = {k.strip().lower(): (k, v) for k, v in app_modes.items() if k.strip()}
+    if bundle_id and (hit := by_lower.get(bundle_id.strip().lower())) is not None:
+        return hit
+    if app_name and (hit := by_lower.get(app_name.strip().lower())) is not None:
+        return hit
+    return None
+
+
+def processing_mode_for_app(
+    cfg: Config,
+    app_name: str | None = None,
+    bundle_id: str | None = None,
+) -> tuple[str, str]:
+    """Effective `(mode, source)` for dictating into `(app_name, bundle_id)`.
+
+    `mode` is in `PROCESSING_MODES` (`"none"` | `"cleanup"`).
+    `source` explains why: `"off"` (global cleanup disabled), `"override"` (explicit
+    entry in `[cleanup.apps]`), `"default-app"` (built-in terminal/editor/agent raw
+    default), or `"global"` (fallback default).
+    """
+    if not cfg.cleanup_enabled:
+        return ("none", "off")
+    if not cfg.cleanup_per_app:
+        return ("cleanup", "global")
+    if hit := app_mode_override(cfg.app_modes, app_name=app_name, bundle_id=bundle_id):
+        return (hit[1], "override")
+    if is_default_raw_app(app_name=app_name, bundle_id=bundle_id):
+        return ("none", "default-app")
+    return ("cleanup", "global")
+
+
+def processing_metadata() -> dict:
+    """Single source of truth for per-app processing modes and built-in defaults,
+    exported via `v2t config --json` so the menu app never drifts from Python."""
+    return {
+        "modes": [
+            {"id": mode_id, "label": PROCESSING_MODE_LABELS[mode_id]}
+            for mode_id in PROCESSING_MODES
+        ],
+        "default_raw_apps": sorted(_DEFAULT_RAW_NAMES),
+        "default_raw_bundles": sorted(_DEFAULT_RAW_BUNDLES),
+    }
 
 
 def home() -> Path:
@@ -302,6 +420,7 @@ _SECTIONS = {
         "engine": "cleanup_engine",
         "model": "cleanup_model",
         "mode": "mode",
+        "per_app": "cleanup_per_app",
     },
     "hotkey": {"key": "hotkey"},
     "audio": {"sample_rate": "sample_rate"},
@@ -325,6 +444,11 @@ def load(overrides: dict | None = None) -> Config:
             for key, field in mapping.items():
                 if key in data.get(section, {}):
                     setattr(cfg, field, data[section][key])
+        if "apps" in data.get("cleanup", {}):
+            raw_apps = data["cleanup"]["apps"]
+            if not isinstance(raw_apps, dict):
+                raise SystemExit("cleanup.apps must be a table of app = mode pairs")
+            cfg.app_modes = dict(raw_apps)
     for field, value in (overrides or {}).items():
         if value is not None:
             setattr(cfg, field, value)
@@ -341,11 +465,11 @@ def _validate(cfg: Config) -> None:
         "preview": {"backend", "nemotron"},
         "preview_language": set(LANGUAGES),
     }
-    for field, allowed in choices.items():
-        value = getattr(cfg, field)
+    for attr, allowed in choices.items():
+        value = getattr(cfg, attr)
         if value not in allowed:
             raise SystemExit(
-                f"invalid {field} {value!r}; choose: {', '.join(sorted(allowed))}"
+                f"invalid {attr} {value!r}; choose: {', '.join(sorted(allowed))}"
             )
     if (
         isinstance(cfg.sample_rate, bool)
@@ -359,18 +483,30 @@ def _validate(cfg: Config) -> None:
         or cfg.keep_audio_count < 0
     ):
         raise SystemExit("behavior.keep_audio_count must be a non-negative integer")
-    for field in (
+    for attr in (
         "cleanup_enabled",
+        "cleanup_per_app",
         "live_transcript",
         "pause_music",
         "save_history",
         "keep_last_audio",
     ):
-        if not isinstance(getattr(cfg, field), bool):
-            raise SystemExit(f"{field} must be true or false")
-    for field in ("stt_model", "cleanup_model", "ollama_url"):
-        if not isinstance(getattr(cfg, field), str):
-            raise SystemExit(f"{field} must be a string")
+        if not isinstance(getattr(cfg, attr), bool):
+            raise SystemExit(f"{attr} must be true or false")
+    for attr in ("stt_model", "cleanup_model", "ollama_url"):
+        if not isinstance(getattr(cfg, attr), str):
+            raise SystemExit(f"{attr} must be a string")
+    if not isinstance(cfg.app_modes, dict):
+        raise SystemExit("cleanup.apps must be a table of app = mode pairs")
+    allowed_modes = set(PROCESSING_MODES)
+    for app_key, app_mode in cfg.app_modes.items():
+        if not isinstance(app_key, str) or not app_key.strip():
+            raise SystemExit("cleanup.apps keys must be non-empty app names or bundle IDs")
+        if not isinstance(app_mode, str) or app_mode not in allowed_modes:
+            raise SystemExit(
+                f"invalid processing mode {app_mode!r} for {app_key!r}; "
+                f"choose: {', '.join(PROCESSING_MODES)}"
+            )
 
 
 DEFAULT_TOML = """\
@@ -395,6 +531,12 @@ enabled = true
 engine = "mlx"         # mlx (in-process via mlx-lm, default) | ollama
 model = ""             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)
 mode = "casual"        # casual (punctuation + fillers only, default) | strict (restructures)
+per_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)
+
+# Per-app processing mode overrides ("none" | "cleanup"), keyed by app name or bundle ID:
+# [cleanup.apps]
+# Ghostty = "cleanup"
+# Slack = "none"
 
 [hotkey]
 key = "fn"             # fn (the 🌐 key, bottom-left) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l
@@ -435,19 +577,42 @@ def write_config(text: str, path: Path | None = None) -> Path:
 def settings(cfg: Config | None = None) -> dict:
     """The effective config keyed as the file spells it: `cleanup.mode`."""
     cfg = cfg or load()
-    return {
+    out: dict = {
         f"{section}.{key}": getattr(cfg, field)
         for section, mapping in _SECTIONS.items()
         for key, field in mapping.items()
     }
+    out["cleanup.apps"] = dict(cfg.app_modes)
+    return out
 
 
-def _parse_setting(setting: str, raw: str) -> tuple[str, str, str, object, str]:
-    """(section, key, field, value, TOML literal) for one `section.key` and its text."""
+_BARE_TOML_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _toml_key(key: str) -> str:
+    return key if _BARE_TOML_KEY.match(key) else json.dumps(key, ensure_ascii=False)
+
+
+def _parse_setting(setting: str, raw: str) -> tuple[str, str, str, object, str | None]:
+    """(section, key, field, value, TOML literal | None to delete) for one setting."""
+    if setting.startswith("cleanup.apps."):
+        app_key = setting[len("cleanup.apps.") :].strip()
+        if not app_key:
+            raise SystemExit("cleanup.apps.<app> needs an app name or bundle ID")
+        if raw in ("", "default"):
+            return "cleanup.apps", app_key, "app_modes", None, None
+        if raw not in PROCESSING_MODES:
+            raise SystemExit(
+                f"invalid processing mode {raw!r} for {app_key!r}; "
+                f"choose: {', '.join(PROCESSING_MODES)}, default"
+            )
+        return "cleanup.apps", app_key, "app_modes", raw, json.dumps(raw, ensure_ascii=False)
     section, _, key = setting.partition(".")
     field = _SECTIONS.get(section, {}).get(key)
     if field is None:
-        known = ", ".join(f"{s}.{k}" for s, m in _SECTIONS.items() for k in m)
+        known = ", ".join(
+            [*(f"{s}.{k}" for s, m in _SECTIONS.items() for k in m), "cleanup.apps.<app>"]
+        )
         raise SystemExit(f"unknown setting {setting!r}; choose: {known}")
     default = getattr(Config(), field)
     if isinstance(default, bool):
@@ -484,18 +649,83 @@ def set_values(pairs: list[tuple[str, str]]) -> Config:
     # back the other's old value.
     with open(_private_dir(run_dir()) / "config.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        cfg = load({field: value for _, _, field, value, _ in parsed})
         path = config_path().resolve()  # a symlinked config (dotfiles) keeps its link
-        text = path.read_text() if path.exists() else DEFAULT_TOML
+        original_text = path.read_text() if path.exists() else DEFAULT_TOML
+        text = original_text
+        try:
+            before_doc = tomllib.loads(original_text)
+        except tomllib.TOMLDecodeError as error:
+            raise SystemExit(f"cannot read {path}: {error}") from None
+        overrides: dict = {}
+        touched_apps = any(section == "cleanup.apps" for section, *_ in parsed)
+        app_modes: dict = {}
+        if touched_apps and path.exists():
+            raw_apps = before_doc.get("cleanup", {}).get("apps", {})
+            if isinstance(raw_apps, dict):
+                app_modes = dict(raw_apps)
+        for section, key, attr, value, _literal in parsed:
+            if section == "cleanup.apps":
+                # Case-insensitive replacement so "ghostty" and "Ghostty" never coexist.
+                for existing in [k for k in app_modes if k.strip().lower() == key.lower()]:
+                    del app_modes[existing]
+                if value is not None:
+                    app_modes[key] = str(value)
+            else:
+                overrides[attr] = value
+        if touched_apps:
+            overrides["app_modes"] = app_modes
+        cfg = load(overrides)
         for section, key, _, _, literal in parsed:
-            text = _set_line(text, section, key, literal)
+            if section == "cleanup.apps":
+                if literal is None:
+                    text = _delete_line(text, section, key, ignore_case=True)
+                else:
+                    text = _set_line(text, section, key, literal, ignore_case=True)
+            else:
+                assert literal is not None
+                text = _set_line(text, section, key, literal)
+        try:
+            loaded = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as error:
+            names = ", ".join(setting for setting, _ in pairs)
+            raise SystemExit(f"could not write {names} to {path}: {error}") from None
+        # Verify every requested change landed AND no unrelated table/key/multiline value changed.
+        expected_doc = copy.deepcopy(before_doc)
         for (setting, _), (section, key, _, value, _) in zip(pairs, parsed):
-            try:
-                written = tomllib.loads(text).get(section, {}).get(key)
-            except tomllib.TOMLDecodeError as error:
-                raise SystemExit(f"could not write {setting} to {path}: {error}") from None
-            if written != value:
-                raise SystemExit(f"could not write {setting} to {path}")
+            if section == "cleanup.apps":
+                written_apps = loaded.get("cleanup", {}).get("apps", {})
+                if not isinstance(written_apps, dict):
+                    raise SystemExit(f"could not write {setting} to {path}")
+                matched = [v for k, v in written_apps.items() if k.strip().lower() == key.lower()]
+                if value is None:
+                    if matched:
+                        raise SystemExit(f"could not remove {setting} from {path}")
+                elif matched != [value]:
+                    raise SystemExit(f"could not write {setting} to {path}")
+                expected_cleanup = expected_doc.setdefault("cleanup", {})
+                if not isinstance(expected_cleanup, dict):
+                    raise SystemExit(f"could not write {setting} to {path}")
+                expected_apps = expected_cleanup.get("apps")
+                if not isinstance(expected_apps, dict):
+                    expected_apps = {}
+                    expected_cleanup["apps"] = expected_apps
+                for existing in [k for k in expected_apps if k.strip().lower() == key.lower()]:
+                    del expected_apps[existing]
+                if value is not None:
+                    expected_apps[key] = value
+                elif not expected_apps and "apps" not in loaded.get("cleanup", {}):
+                    expected_cleanup.pop("apps", None)
+            else:
+                written = loaded.get(section, {}).get(key)
+                if written != value:
+                    raise SystemExit(f"could not write {setting} to {path}")
+                expected_section = expected_doc.setdefault(section, {})
+                if not isinstance(expected_section, dict):
+                    raise SystemExit(f"could not write {setting} to {path}")
+                expected_section[key] = value
+        if loaded != expected_doc:
+            names = ", ".join(setting for setting, _ in pairs)
+            raise SystemExit(f"could not write {names} to {path} without changing other settings")
         _config_parent(path)
         fd, temp = tempfile.mkstemp(dir=path.parent)
         with os.fdopen(fd, "w") as handle:
@@ -505,37 +735,212 @@ def set_values(pairs: list[tuple[str, str]]) -> Config:
     return cfg
 
 
-# `[cleanup]`, `["cleanup"]` or `['cleanup']`; not `[[arrays]]`.
-_SECTION_HEADER = re.compile(r"""\s*\[\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*\]\s*(#.*)?$""")
+# Quote-aware TOML table key segment and assignment line patterns.
+_HEADER_SEGMENT = re.compile(
+    r"""\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*"""
+)
+_ASSIGNMENT_LINE = re.compile(
+    r"""^(\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s#]+)(.*)$"""
+)
 
 
-def _set_line(text: str, section: str, key: str, literal: str) -> str:
+def _parse_section_header(line: str) -> tuple[str, ...] | None:
+    """Return the tuple of key segments for a `[table]` header, `()` for any other
+    table header (`[[array]]` or unrecognised header) so active sections always end
+    at every table boundary, or `None` when `line` is not a table header."""
+    stripped = line.lstrip()
+    if not stripped.startswith("["):
+        return None
+    if stripped.startswith("[["):
+        return ()
+    # Find the closing `]` outside quotes so bracketed text in trailing comments
+    # (e.g. `[cleanup] # See [cleanup.apps]`) never blends into the table path.
+    i, n = 1, len(stripped)
+    in_quote: str | None = None
+    close_idx = -1
+    while i < n:
+        ch = stripped[i]
+        if in_quote is not None:
+            if in_quote == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+        elif ch == "]":
+            close_idx = i
+            break
+        elif ch == "#":
+            break
+        i += 1
+    if close_idx < 0:
+        return ()
+    trailing = stripped[close_idx + 1 :].lstrip()
+    if trailing and not trailing.startswith("#"):
+        return ()
+    body = stripped[1:close_idx]
+    parts: list[str] = []
+    pos = 0
+    while True:
+        seg = _HEADER_SEGMENT.match(body, pos)
+        if not seg:
+            return ()
+        if seg.group(1) is not None:
+            try:
+                parts.append(json.loads(f'"{seg.group(1)}"'))
+            except json.JSONDecodeError:
+                return ()
+        elif seg.group(2) is not None:
+            parts.append(seg.group(2))
+        else:
+            parts.append(seg.group(3))
+        pos = seg.end()
+        if pos == len(body):
+            return tuple(parts)
+        if body[pos] != ".":
+            return ()
+        pos += 1
+
+
+def _assignment_key(match: re.Match) -> str:
+    if match.group(2) is not None:
+        return json.loads(f'"{match.group(2)}"')
+    if match.group(3) is not None:
+        return match.group(3)
+    return match.group(4)
+
+
+def _keys_match(found: str, target: str, ignore_case: bool) -> bool:
+    return found.strip().lower() == target.strip().lower() if ignore_case else found == target
+
+
+def _advance_multiline(line: str, delim: str | None) -> str | None:
+    """Track TOML multiline string delimiters (`\"\"\"` / `'''`) across lines so text
+    inside multiline strings is never parsed as a table header or assignment."""
+    i, n = 0, len(line)
+    in_single: str | None = None
+    while i < n:
+        if delim is not None:
+            if delim == '"""' and line[i] == "\\":
+                i += 2
+                continue
+            if line.startswith(delim, i):
+                delim = None
+                i += 3
+                continue
+            i += 1
+            continue
+        if in_single is not None:
+            if in_single == '"' and line[i] == "\\":
+                i += 2
+                continue
+            if line[i] == in_single:
+                in_single = None
+            i += 1
+            continue
+        ch = line[i]
+        if ch == "#":
+            break
+        if line.startswith('"""', i):
+            delim = '"""'
+            i += 3
+            continue
+        if line.startswith("'''", i):
+            delim = "'''"
+            i += 3
+            continue
+        if ch in ('"', "'"):
+            in_single = ch
+        i += 1
+    return delim
+
+
+def _delete_line(text: str, section: str, key: str, *, ignore_case: bool = False) -> str:
+    """Remove `key` from `[section]`, keeping comments and other entries intact."""
+    target_section = tuple(section.split("."))
+    lines = text.splitlines()
+    out: list[str] = []
+    current: tuple[str, ...] | None = None
+    multiline: str | None = None
+    for line in lines:
+        if multiline is not None:
+            out.append(line)
+            multiline = _advance_multiline(line, multiline)
+            continue
+        if (header := _parse_section_header(line)) is not None:
+            current = header
+            out.append(line)
+            continue
+        next_multiline = _advance_multiline(line, None)
+        if next_multiline is None and current == target_section and (match := _ASSIGNMENT_LINE.match(line)):
+            if _keys_match(_assignment_key(match), key, ignore_case):
+                continue
+        out.append(line)
+        multiline = next_multiline
+    return "\n".join(out) + "\n"
+
+
+def _set_line(
+    text: str, section: str, key: str, literal: str, *, ignore_case: bool = False
+) -> str:
     """Replace `key`'s value in `[section]`, keeping its trailing comment; add the
     key at the end of the section, or the section at the end of the file."""
+    target_section = tuple(section.split("."))
     lines = text.splitlines()
-    name = re.escape(key)
-    assignment = re.compile(
-        rf"""(\s*(?:{name}|"{name}"|'{name}')\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s#]+)(.*)$"""
-    )
-    current, last_in_section = None, None
-    for index, line in enumerate(lines):
-        if header := _SECTION_HEADER.match(line):
-            current = next(group for group in header.groups()[:3] if group)
-            if current == section:
-                last_in_section = index
+    formatted_key = _toml_key(key)
+    current: tuple[str, ...] | None = None
+    last_in_section: int | None = None
+    multiline: str | None = None
+    replaced = False
+    out: list[str] = []
+    for line in lines:
+        if multiline is not None:
+            out.append(line)
+            multiline = _advance_multiline(line, multiline)
+            if current == target_section:
+                last_in_section = len(out) - 1
             continue
-        if current != section:
+        if (header := _parse_section_header(line)) is not None:
+            current = header
+            out.append(line)
+            if current == target_section:
+                last_in_section = len(out) - 1
             continue
-        if match := assignment.match(line):
-            lines[index] = match.group(1) + literal + match.group(3)
-            return "\n".join(lines) + "\n"
-        if line.strip():
-            last_in_section = index
+        next_multiline = _advance_multiline(line, None)
+        if (
+            next_multiline is None
+            and current == target_section
+            and (match := _ASSIGNMENT_LINE.match(line))
+            and _keys_match(_assignment_key(match), key, ignore_case)
+        ):
+            if not replaced:
+                if ignore_case:
+                    indent = line[: len(line) - len(line.lstrip())]
+                    out.append(f"{indent}{formatted_key} = {literal}{match.group(6)}")
+                else:
+                    out.append(f"{match.group(1)}{literal}{match.group(6)}")
+                replaced = True
+                continue
+            if ignore_case:
+                # Deduplicate differently-cased keys inside `[cleanup.apps]`.
+                continue
+        out.append(line)
+        multiline = next_multiline
+        if current == target_section and line.strip():
+            last_in_section = len(out) - 1
+    if replaced:
+        return "\n".join(out) + "\n"
     if last_in_section is None:
-        lines += ([""] if lines and lines[-1].strip() else []) + [f"[{section}]", f"{key} = {literal}"]
+        out += ([""] if out and out[-1].strip() else []) + [
+            f"[{section}]",
+            f"{formatted_key} = {literal}",
+        ]
     else:
-        lines.insert(last_in_section + 1, f"{key} = {literal}")
-    return "\n".join(lines) + "\n"
+        out.insert(last_in_section + 1, f"{formatted_key} = {literal}")
+    return "\n".join(out) + "\n"
 
 
 # --- history: one big table, one row per dictation or file transcription ----
@@ -561,6 +966,8 @@ HISTORY_COLUMNS: tuple[tuple[str, str], ...] = (
     ("cleanup_engine", "TEXT"),
     ("cleanup_model", "TEXT"),
     ("mode", "TEXT"),
+    ("app", "TEXT"),  # frontmost app dictated into (#233)
+    ("processing_mode", "TEXT"),  # none | cleanup (per-app resolved mode, #233)
     ("cleanup_chunks", "INTEGER"),
     ("cleanup_guarded", "INTEGER"),  # chunks pasted raw: length changed too much
     ("cleanup_limited", "INTEGER"),  # chunks pasted raw: hit the token limit
