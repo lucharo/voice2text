@@ -39,6 +39,7 @@ struct VoiceNote: Codable, Identifiable, Equatable {
   /// A stopped recording is kept here until its text is saved. This directory isn't shared with History or the keyboard.
   func keepRecording(_ samples: [Float], id: UUID, date: Date, language: String) throws {
     try prepareDirectory()
+    try preparePendingDirectory()
     guard let name = UnfinishedAudio.write(samples, id: id, language: language, in: pendingDirectory) else {
       throw CocoaError(.fileWriteUnknown)
     }
@@ -71,7 +72,12 @@ struct VoiceNote: Codable, Identifiable, Equatable {
 
   private func prepareDirectory() throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    var folder = directory
+  }
+
+  /// Temporary recordings waiting to be transcribed are excluded from device backups; saved notes stay eligible.
+  private func preparePendingDirectory() throws {
+    try FileManager.default.createDirectory(at: pendingDirectory, withIntermediateDirectories: true)
+    var folder = pendingDirectory
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try folder.setResourceValues(values)

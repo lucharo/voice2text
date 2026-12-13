@@ -107,4 +107,20 @@ import Testing
     try store.keepRecording([0.25], id: UUID(), date: started, language: "en")
     #expect(store.pendingRecording()?.date == started)
   }
+
+  @Test func savedNotesStayEligibleForDeviceBackupWhileUnfinishedAudioIsExcluded() throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let folder = fixture.dir.appending(path: "notes")
+    let store = NoteStore(directory: folder)
+    try store.save(VoiceNote(id: UUID(), date: .now, text: "Remember the milk"))
+    try store.keepRecording([0.25], id: UUID(), date: .now, language: "en")
+
+    let notesValues = try folder.appending(path: "notes.json").resourceValues(forKeys: [.isExcludedFromBackupKey])
+    let folderValues = try folder.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    let pendingValues = try folder.appending(path: "Unfinished").resourceValues(forKeys: [.isExcludedFromBackupKey])
+    #expect(notesValues.isExcludedFromBackup != true)
+    #expect(folderValues.isExcludedFromBackup != true)
+    #expect(pendingValues.isExcludedFromBackup == true)
+  }
 }
