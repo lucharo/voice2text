@@ -56,6 +56,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var rendered = ""
     private var terminationPending = false
     private var lastTranscription: String?
+    /// Current microphone (live CoreAudio default input, else newest history row), shown
+    /// in the menu so a dead Bluetooth HFP link is visible before dictating (#26).
+    private var currentInputDevice: String?
     private let pill = Pill()
     /// What the Voice2Text window (AppWindow.swift) shows, kept current by `syncAppState`.
     private let appState = AppState()
@@ -983,8 +986,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let cleanupLoading = status["cleanup_loading"] as? Bool == true
         // likewise the speech model, prepared by a helper process meanwhile (#244)
         let sttLoading = status["stt_loading"] as? Bool == true
+        let audioWarning = status["warning"] as? String ?? ""
+        let inputDevice = currentInputDevice ?? ""
         let other = otherCopy
-        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
@@ -1027,7 +1032,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switchEnabled: !busy && !externalEngine,  // a terminal's engine stops in its terminal
             target: self, action: #selector(toggleEngine(_:)))
         menu.addItem(header)
-        addAttentionRows(other: other, microphone: microphone, accessibility: accessibility)
+        addAttentionRows(other: other, microphone: microphone, accessibility: accessibility, audioWarning: audioWarning)
         menu.addItem(.separator())
 
         let tiles = NSMenuItem()
@@ -1069,6 +1074,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         add("Pill").attributedTitle = withValue("Pill", pill.style.title)
         menu.items.last?.submenu = pillStyles
+        if !inputDevice.isEmpty {
+            let inputRow = add("Input", action: #selector(openSoundInputSettings))
+            inputRow.attributedTitle = withValue("Input", inputDevice)
+            inputRow.toolTip = "Current input device. Click to open System Settings → Sound → Input."
+        }
         menu.addItem(.separator())
 
         addUpdateRows()
@@ -1097,8 +1107,18 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Quit Voice2Text", action: #selector(quit), key: "q")
     }
 
-    /// Rows that only show when something needs a click: another copy, an undo, missing grants.
-    private func addAttentionRows(other: URL?, microphone: Bool, accessibility: Bool) {
+    /// Rows that only show when something needs a click: near-silent warning, another copy, an undo, missing grants.
+    private func addAttentionRows(other: URL?, microphone: Bool, accessibility: Bool, audioWarning: String) {
+        if let warning = InputAudio.formatWarning(audioWarning, inputDevice: currentInputDevice) {
+            let row = NSMenuItem()
+            row.view = MenuWarningView(
+                message: warning.message,
+                detail: warning.detail,
+                target: self,
+                action: #selector(openSoundInputSettings)
+            )
+            menu.addItem(row)
+        }
         if phase == "no-engine" {
             // A prebuilt shell (brew cask) with no engine to run: name the one command.
             let hint = "Run: uv tool install --python 3.13 --compile-bytecode voice2text"
@@ -1201,6 +1221,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === self.menu else { return }
         loadLastTranscription()
+        loadInputDevice()
         loadSettings()
         refreshAppliedUpdate(force: true)
         rendered = ""
@@ -1265,6 +1286,15 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if sqlite3_step(row) == SQLITE_ROW, let text = sqlite3_column_text(row, 0) {
             lastTranscription = String(cString: text)
         }
+    }
+
+    private func loadInputDevice() {
+        currentInputDevice = InputAudio.currentInputDevice(
+            historyURL: home.appendingPathComponent("history/history.sqlite"))
+    }
+
+    @objc private func openSoundInputSettings() {
+        NSWorkspace.shared.open(InputAudio.soundInputSettingsURL)
     }
 
     @objc private func choosePill(_ sender: NSMenuItem) {
