@@ -10074,6 +10074,23 @@ class V2TSmokeTests(unittest.TestCase):
                 self.assertNotEqual(path_b2, path_b)
                 self.assertEqual(len(compile_calls), 3)
 
+            # Direct _MLModelProxy runtime forwards function_name without importing coremltools.
+            proxy_calls: list[tuple] = []
+
+            class FakeProxy:
+                def __init__(self, path, unit, fn_name, hints, asset):
+                    proxy_calls.append((path, unit, fn_name, hints, asset))
+
+            with mock.patch.object(
+                coreml, "_import_libcoremlpython", return_value=mock.Mock(_MLModelProxy=FakeProxy)
+            ):
+                rt, label = coreml._import_coreml_runtime()
+                self.assertEqual(label, "libcoremlpython")
+                rt.models.CompiledMLModel(
+                    str(path_a), compute_units=rt.ComputeUnit.CPU_AND_NE, function_name="w5"
+                )
+            self.assertEqual(proxy_calls, [(str(path_a), "CPU_AND_NE", "w5", {}, None)])
+
             # CoreMLParakeet loads w5/w8 synchronously during __init__ (so STT_PRIMER finishes
             # preparing them before exiting and _finish_stt_load guards them with lifecycle_lock),
             # falls back cleanly to 15 s on error, and close() releases the handles.
@@ -10086,7 +10103,9 @@ class V2TSmokeTests(unittest.TestCase):
 
             fake_ct.models.CompiledMLModel.side_effect = fake_compiled_model
             with (
-                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct),
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(fake_ct, "libcoremlpython")
+                ),
                 mock.patch.object(coreml_windows, "can_build_short_windows", return_value=True),
                 mock.patch.object(coreml_windows, "ensure_short_encoder", return_value=path_a),
             ):
@@ -10097,7 +10116,9 @@ class V2TSmokeTests(unittest.TestCase):
                 self.assertEqual(parakeet._short_encs, ())
 
             with (
-                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct),
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(fake_ct, "libcoremlpython")
+                ),
                 mock.patch.object(coreml_windows, "can_build_short_windows", return_value=True),
                 mock.patch.object(
                     coreml_windows, "ensure_short_encoder", side_effect=RuntimeError("boom")

@@ -271,11 +271,21 @@ class _ProxyCompiledModel:
     Calling the native proxy directly skips `import coremltools` (~1.3 s warm, #222).
     """
 
-    def __init__(self, proxy_cls, path: str, compute_units: str):
+    def __init__(
+        self,
+        proxy_cls,
+        path: str,
+        compute_units: str,
+        function_name: str | None = None,
+    ):
         if not isinstance(path, str):
             raise TypeError('The "path" parameter must be of type "str".')
+        if function_name is None:
+            function_name = ""
+        if not isinstance(function_name, str):
+            raise TypeError('The "function_name" parameter must be of type "str".')
         unit = compute_units.name if hasattr(compute_units, "name") else compute_units
-        self._proxy = proxy_cls(path, unit, "", {}, None)
+        self._proxy = proxy_cls(path, unit, function_name, {}, None)
 
     def predict(self, data: dict) -> dict:
         if not isinstance(data, dict):
@@ -387,15 +397,26 @@ def _import_coreml_runtime():
     if native is not None:
         proxy_cls = native._MLModelProxy
 
-        def compiled_model(path: str, compute_units: str = _ComputeUnit.ALL):
+        def compiled_model(
+            path: str,
+            compute_units: str = _ComputeUnit.ALL,
+            function_name: str | None = None,
+        ):
             try:
-                return _ProxyCompiledModel(proxy_cls, path, compute_units)
+                return _ProxyCompiledModel(
+                    proxy_cls, path, compute_units, function_name=function_name
+                )
             except TypeError:
-                if not isinstance(path, str):
+                if not isinstance(path, str) or (
+                    function_name is not None and not isinstance(function_name, str)
+                ):
                     raise
                 ct = _import_coremltools()
                 unit = compute_units.name if hasattr(compute_units, "name") else compute_units
-                return ct.models.CompiledMLModel(path, compute_units=getattr(ct.ComputeUnit, unit))
+                kwargs = {"compute_units": getattr(ct.ComputeUnit, unit)}
+                if function_name is not None:
+                    kwargs["function_name"] = function_name
+                return ct.models.CompiledMLModel(path, **kwargs)
 
         runtime = types.SimpleNamespace(
             ComputeUnit=_ComputeUnit,
