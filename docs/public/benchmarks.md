@@ -40,8 +40,8 @@ All phone benchmarks ran on an iPhone 16 Pro, in a separate benchmark app. The i
 
 ## In noise: the Tube and the street { #in-noise }
 
-To test transit noise, 150 LibriSpeech clips were mixed with recorded noise at seven levels, from
-20 dB to −10 dB signal-to-noise ratio. The noise came from DEMAND's metro, station, street and bus
+To test transit noise, 150 LibriSpeech clips were mixed with recorded noise at six levels, from
+20 dB to −10 dB signal-to-noise ratio, and also scored clean. The noise came from DEMAND's metro, station, street and bus
 recordings, and from twelve real London Underground recordings ([#279](https://github.com/lucharo/voice2text/issues/279),
 [PR #289](https://github.com/lucharo/voice2text/pull/289), measured on a Mac in December 2026).
 

@@ -68,7 +68,7 @@ Start with the default. [Benchmarks](benchmarks.md) shows the measured accuracy 
 
 ## How well does it work on the Tube or in the street?
 
-Well down to moderate noise, and worse on a loud Underground platform. [Benchmarks](benchmarks.md#in-noise) shows word errors at seven noise levels with real London Underground recordings, and why a denoiser does not help.
+Well down to moderate noise, and worse on a loud Underground platform. [Benchmarks](benchmarks.md#in-noise) shows word errors at six noise levels with real London Underground recordings, and why a denoiser does not help.
 
 ## Are there separate iPhone transcription and cleanup results?
 
