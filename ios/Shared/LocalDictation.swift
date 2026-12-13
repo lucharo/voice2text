@@ -136,6 +136,9 @@ import V2TSpeech
   /// Where recordings wait until their text is in History (`UnfinishedAudio`).
   private let audio: URL?
   private let language: @MainActor () -> String
+  private let microphoneChoice: @MainActor () -> MicrophoneChoice
+  /// The choice this recording is capturing from, so reselecting the same choice never restarts capture (#248).
+  private var activeChoice: MicrophoneChoice?
 
   private(set) var state: DictationState = .idle { didSet { if state != oldValue { onState?(state) } } }
   var onState: ((DictationState) -> Void)?
@@ -188,7 +191,8 @@ import V2TSpeech
 
   init(source: AudioSource, speech: SpeechLoader, dictionary: PersonalDictionary = PersonalDictionary(), cleaner: @escaping @MainActor () -> Cleaner?,
        inbox: URL? = KeyboardDictationInbox.file, audio: URL? = UnfinishedAudio.directory,
-       language: @escaping @MainActor () -> String = { Settings.shared.speechLanguage }) {
+       language: @escaping @MainActor () -> String = { Settings.shared.speechLanguage },
+       microphoneChoice: @escaping @MainActor () -> MicrophoneChoice = { Settings.shared.microphoneChoice }) {
     self.source = source
     self.speech = speech
     self.dictionary = dictionary
@@ -196,6 +200,7 @@ import V2TSpeech
     self.inbox = inbox
     self.audio = audio
     self.language = language
+    self.microphoneChoice = microphoneChoice
   }
 
   var isActive: Bool { state != .idle }
@@ -207,10 +212,18 @@ import V2TSpeech
   /// The microphone recording now, for the recording panel.
   var microphone: Microphone? { state == .listening ? source.microphone : nil }
 
+  /// Switches the active microphone mid-dictation while keeping the audio already recorded (#248).
+  func switchMicrophone(to choice: MicrophoneChoice) {
+    guard state == .listening, sourceOpen, choice != activeChoice else { return }
+    activeChoice = choice
+    try? source.switchMicrophone(to: choice)
+  }
+
   func start() {
     guard state == .idle, canRecord else { return }
     generation += 1
     currentLanguage = language()
+    activeChoice = microphoneChoice()
     startedAt = .now
     speech.preload()
     hold = ReadingHold(speech)

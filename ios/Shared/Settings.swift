@@ -7,6 +7,20 @@ enum MicrophoneChoice: String, CaseIterable, Sendable {
   case iPhone = "iphone"
   /// Wired headphones, a USB mic or AirPods when one is connected; the iPhone's otherwise.
   case connected
+
+  func label(isPad: Bool) -> String {
+    switch self {
+    case .iPhone: isPad ? "This iPad" : "This iPhone"
+    case .connected: "Connected headset"
+    }
+  }
+
+  func symbolName(isPad: Bool) -> String {
+    switch self {
+    case .iPhone: isPad ? "ipad" : "iphone"
+    case .connected: "headphones"
+    }
+  }
 }
 
 final class Settings: @unchecked Sendable {

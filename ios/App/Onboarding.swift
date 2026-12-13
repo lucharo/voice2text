@@ -77,6 +77,9 @@ struct OnboardingView: View {
     }
     Text("Full Access lets the keyboard ask v2t to dictate. Nothing you type leaves this \(device).")
       .font(.subheadline).foregroundStyle(.secondary)
+    Text("To hide Apple's own mic button below the keyboard, turn off Enable Dictation in Settings › General › Keyboard.")
+      .font(.footnote).foregroundStyle(.secondary)
+      .accessibilityIdentifier("v2t.onboarding.dictationTip")
     TextField("Switch to v2t here", text: $tryText, axis: .vertical)
       .lineLimit(2...4).padding(12)
       .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 12))
