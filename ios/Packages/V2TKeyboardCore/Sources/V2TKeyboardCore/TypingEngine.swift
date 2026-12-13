@@ -57,8 +57,16 @@ public final class TypingEngine {
   /// What the engine decided, for the keyboard's debug log (#162): nil when nobody listens.
   public var onEvent: ((Event) -> Void)?
   /// Whether kept words are recorded into `suggester.personal` (#191). Set false in password, one-time-code and
-  /// card fields, or when the user turns learning off.
-  public var recordPersonal = true
+  /// card fields, or when the user turns learning off. Disabling discards any staged words immediately so
+  /// field transitions cannot leak excluded text.
+  public var recordPersonal = true {
+    didSet {
+      if !recordPersonal {
+        pendingPersonal = nil
+        composingPersonal = nil
+      }
+    }
+  }
   /// Called whenever one or more words were recorded into `suggester.personal`, so the keyboard can schedule a
   /// deferred flush without writing on every key.
   public var onPersonalRecord: (() -> Void)?
@@ -118,6 +126,9 @@ public final class TypingEngine {
   /// Most recently finished word, waiting to be confirmed as kept: committed once the user moves on (next word,
   /// return, send, disappear), discarded if they backspace into it, revert an autocorrect or undo an address.
   private var pendingPersonal: (word: String, previous: String?, sentenceStart: Bool)?
+  /// Currently composing eligible word (not resynced, not in an address, typed while `recordPersonal` is true),
+  /// recorded if the host clears the field without a trailing space (e.g. tapping Send in Messages).
+  private var composingPersonal: (word: String, previous: String?, sentenceStart: Bool)?
   private var lastSpaceAt: TimeInterval = -1
   private var lastShiftAt: TimeInterval = -1
   static let doubleTap: TimeInterval = 0.35
@@ -158,6 +169,7 @@ public final class TypingEngine {
       let text = shift == .off ? s : s.uppercased()  // "ß" uppercases to two letters, "SS"
       proxy.insertText(text)
       composing += text.map { TypedKey($0, at: point) }
+      updateComposingPersonal()
       if shift == .on { shift = .off }
       if traits.capitalization == .all { shift = .on }
     } else {
@@ -173,7 +185,7 @@ public final class TypingEngine {
     // stops only ("teh..."), it is an ellipsis still waiting for what follows
     if "@_+/:#\\=".contains(s) || s == "." && correctionThenMark?.contains(where: { $0 != "." }) == true { undoCorrectionBeforeMark() }
     // before "@" or "_" the word is an email address or a handle ("jhon@", "jhon_doe"): left as typed
-    let corrected = ["@", "_"].contains(s) ? { composing = []; pendingPersonal = nil; return false }() : commitWord()
+    let corrected = ["@", "_"].contains(s) ? { composing = []; pendingPersonal = nil; composingPersonal = nil; return false }() : commitWord()
     if attaches, autoSpace, before.hasSuffix(" ") {
       proxy.deleteBackward()
       proxy.insertText(s + " ")
@@ -253,13 +265,20 @@ public final class TypingEngine {
     lastSwipe = nil
     lastSwipeContext = nil
     proxy.deleteBackward()
-    if !composing.isEmpty { composing.removeLast() } else { resync() }
+    if !composing.isEmpty {
+      composing.removeLast()
+      updateComposingPersonal()
+    } else {
+      composingPersonal = nil
+      resync()
+    }
     refreshShift()
   }
 
   /// Delete held long enough to go a word at a time: the word before the cursor and the spaces after it.
   public func deleteWord() {
     pendingPersonal = nil
+    composingPersonal = nil
     lastCorrection = nil
     lastCorrectionContext = nil
     revertOffer = nil
@@ -404,9 +423,10 @@ public final class TypingEngine {
     if revertOffer == word || word == literal { learn(word) }
     proxy.insertText(word + " ")
     if !isEmojiPick, !isShortcutExpansion {
-      pendingPersonal = (word, pickedContext.previous, pickedContext.sentenceStart)
+      stagePersonal(word, previous: pickedContext.previous, sentenceStart: pickedContext.sentenceStart)
     }
     composing = []
+    composingPersonal = nil
     revertOffer = nil
     lastCorrection = nil
     lastCorrectionContext = nil
@@ -435,9 +455,10 @@ public final class TypingEngine {
     revertOffer = nil
     lastSwipe = (word, Array(words.dropFirst()))
     lastSwipeContext = swipeCtx
-    pendingPersonal = (word, swipeCtx.previous, swipeCtx.sentenceStart)
+    stagePersonal(word, previous: swipeCtx.previous, sentenceStart: swipeCtx.sentenceStart)
     onEvent?(.swiped(word: word, alternatives: Array(words.dropFirst())))
     composing = []
+    composingPersonal = nil
     noteLanguage()
   }
 
@@ -447,6 +468,7 @@ public final class TypingEngine {
     flushPersonal()
     proxy.insertText(s)
     composing = []
+    composingPersonal = nil
     lastSwipe = nil
     lastSwipeContext = nil
     autoSpace = false
@@ -486,9 +508,12 @@ public final class TypingEngine {
 
   /// The host moved the cursor or changed the text itself: forget our state and read the word at the cursor.
   public func resync() {
+    let tail = composingPersonal
+    composingPersonal = nil
     // When the host cleared the field (e.g. Send tapped) or moved past our finished word, confirm the pending word.
     if before.isEmpty {
       flushPersonal()
+      if let tail { recordPending(tail) }
     } else if let p = pendingPersonal, before.hasSuffix(p.word) || before.hasSuffix(p.word + " ") {
       flushPersonal()
     } else {
@@ -509,12 +534,31 @@ public final class TypingEngine {
   /// Discards any pending uncommitted word without recording it (e.g. entering a secure field or after Reset).
   public func discardPendingPersonal() {
     pendingPersonal = nil
+    composingPersonal = nil
   }
 
   /// Commits any pending kept word into `suggester.personal` (call when a session or field ends).
   public func flushPersonal() {
     guard let pending = pendingPersonal else { return }
     pendingPersonal = nil
+    recordPending(pending)
+  }
+
+  private func stagePersonal(_ word: String, previous: String?, sentenceStart: Bool) {
+    guard recordPersonal else { pendingPersonal = nil; return }
+    pendingPersonal = (word, previous, sentenceStart)
+  }
+
+  private func updateComposingPersonal() {
+    guard recordPersonal, !composing.isEmpty, !composingResynced, !inAddress else {
+      composingPersonal = nil
+      return
+    }
+    let ctx = context
+    composingPersonal = (literal, ctx.previous, ctx.sentenceStart)
+  }
+
+  private func recordPending(_ pending: (word: String, previous: String?, sentenceStart: Bool)) {
     guard recordPersonal, let model = suggester.personal else { return }
     let parts = pending.word.split(whereSeparator: \.isWhitespace).map(String.init)
     var prev = pending.previous
@@ -611,7 +655,10 @@ public final class TypingEngine {
 
   /// Autocorrects the word under construction, if it needs it; true when it changed it.
   @discardableResult func commitWord() -> Bool {
-    defer { composing = [] }
+    defer {
+      composing = []
+      composingPersonal = nil
+    }
     guard !composing.isEmpty else { return false }
     flushPersonal()
     let original = literal
@@ -621,7 +668,7 @@ public final class TypingEngine {
     let shortcut = pendingReplacement
     guard let fix = pendingAutocorrection else {
       if !wasResynced, !wasAddress {
-        pendingPersonal = (original, ctx.previous, ctx.sentenceStart)
+        stagePersonal(original, previous: ctx.previous, sentenceStart: ctx.sentenceStart)
       }
       return false
     }
@@ -631,7 +678,7 @@ public final class TypingEngine {
     lastCorrectionContext = ctx
     correctionReadBack = wasResynced
     if !wasResynced, !wasAddress, shortcut == nil {
-      pendingPersonal = (fix, ctx.previous, ctx.sentenceStart)
+      stagePersonal(fix, previous: ctx.previous, sentenceStart: ctx.sentenceStart)
     }
     onEvent?(.autocorrected(original: original, replacement: fix))
     return true

@@ -423,9 +423,13 @@ public final class PersonalLanguageModel: @unchecked Sendable {
       }
       Self.enforceCaps(on: &disk, maxUnigrams: maxUnigrams, maxBigrams: maxBigrams, maxFollowersPerPrev: maxFollowersPerPrev)
       if let data = try? JSONEncoder().encode(disk) {
-        try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        wrote = true
-        mergedSnapshot = disk
+        do {
+          try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+          wrote = true
+          mergedSnapshot = disk
+        } catch {
+          wrote = false
+        }
       }
     }
 

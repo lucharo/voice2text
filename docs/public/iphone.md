@@ -216,8 +216,8 @@ when you hold the space bar and slide. Their settings are in the app's **Keyboar
   word pairs you type and keep (counts only, never sentences, never in password, one-time-code, card
   or secure fields) to adapt next-word suggestions, completions and autocorrect to how you write. A
   new word you type and keep three times stops being corrected and appears in suggestions. Counts
-  stay on this device and never sync to iCloud; turn the switch off or tap **Reset learned
-  suggestions** at any time to clear them.
+  stay on this device and never sync to iCloud; turn the switch off to pause learning while keeping
+  existing counts, or tap **Reset learned suggestions** at any time to delete them.
 - **Hide the keyboard** with the chevron at the right end of the suggestion bar (on the iPad, the
   hide key in the bottom row).
 - **Keyboard debug log:** off unless you turn it on, in the app's **Advanced** › **Debugging** section

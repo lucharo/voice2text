@@ -216,6 +216,78 @@ struct PersonalLanguageModelTests {
     #expect(afterReset.stats.isEmpty)
   }
 
+  @Test func failedFlushRetainsPendingDeltasForLaterRetry() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: "v2t-personal-fail-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+
+    // Place a directory where counts.json would be written so Data.write fails deterministically.
+    let blockedDir = base.appending(path: "blocked")
+    try FileManager.default.createDirectory(at: blockedDir.appending(path: PersonalLanguageModel.countsFileName), withIntermediateDirectories: true)
+
+    let model = PersonalLanguageModel()
+    model.record(word: "espresso", previous: "grab")
+    #expect(model.pendingWrites == 1)
+    #expect(!model.flush(to: blockedDir))
+    #expect(model.pendingWrites == 1)
+
+    // A later flush to a healthy directory persists the retained deltas cleanly.
+    let healthyDir = base.appending(path: "healthy")
+    #expect(model.flush(to: healthyDir))
+    #expect(model.pendingWrites == 0)
+    let reloaded = PersonalLanguageModel()
+    reloaded.load(from: healthyDir)
+    #expect(reloaded.unigramCount("espresso") == 1)
+    #expect(reloaded.bigramCount(previous: "grab", next: "espresso") == 1)
+  }
+
+  @Test func transitionOutOfExcludedFieldNeverLeaksSensitiveText() throws {
+    let personal = PersonalLanguageModel()
+    let (e, p) = try makeEngine(personal: personal)
+
+    // Type a word with space and a word without space inside a credit-card-name field (recordPersonal = false).
+    e.recordPersonal = false
+    type("Jane ", into: e, start: 0)
+    type("Doe", into: e, start: 10)
+
+    // Host switches focus to an empty ordinary field: applyTraits flips recordPersonal = true BEFORE resync().
+    e.recordPersonal = true
+    p.text = ""
+    e.resync()
+    e.flushPersonal()
+
+    #expect(personal.unigramCount("jane") == 0)
+    #expect(personal.unigramCount("doe") == 0)
+  }
+
+  @Test func hostSendClearingFieldRecordsUnspacedFinalWordAndSingleWordMessage() throws {
+    let personal = PersonalLanguageModel()
+    let (e, p) = try makeEngine(personal: personal)
+
+    // Single-word message sent without trailing space.
+    type("thanks", into: e, start: 0)
+    p.text = ""
+    e.resync()
+    #expect(personal.unigramCount("thanks") == 1)
+    #expect(personal.bigramCount(previous: nil, sentenceStart: true, next: "thanks") == 1)
+
+    // Multi-word message sent without trailing space: final word gets its previous-word bigram.
+    type("see you soon", into: e, start: 20)
+    p.text = ""
+    e.resync()
+    #expect(personal.unigramCount("see") == 1)
+    #expect(personal.unigramCount("you") == 1)
+    #expect(personal.unigramCount("soon") == 1)
+    #expect(personal.bigramCount(previous: "you", next: "soon") == 1)
+
+    // Text read back from the host (not typed here) must NOT be learned when cleared.
+    p.text = "preexisting"
+    e.resync()
+    p.text = ""
+    e.resync()
+    #expect(personal.unigramCount("preexisting") == 0)
+  }
+
   @Test func memoryBoundsCapUnigramsAndBigramsUnderOverflow() {
     func alphaWord(_ n: Int) -> String {
       let letters = Array("abcdefghijklmnopqrstuvwxyz")
