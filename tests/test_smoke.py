@@ -204,6 +204,12 @@ class V2TSmokeTests(unittest.TestCase):
         notify = mock.patch.object(app, "_notify")
         notify.start()
         self.addCleanup(notify.stop)
+        # Host frontmost app varies across dev Macs (Terminal, Ghostty, fluide):
+        # isolate tests from whatever window has focus; per-app tests patch this explicitly.
+        self.real_frontmost_app = app._frontmost_app
+        frontmost = mock.patch.object(app, "_frontmost_app", return_value=(None, None))
+        frontmost.start()
+        self.addCleanup(frontmost.stop)
         # Nor start the helper process that prepares Core ML's speech model (#244): warmup
         # loads in this process, as for every other backend; the helper's tests use the real one.
         self.real_prime_stt = app.VoiceToText._prime_stt
@@ -4239,17 +4245,256 @@ class V2TSmokeTests(unittest.TestCase):
             "home": self.tempdir.name,
             "config": str(config.config_path()),
             "models": {"transcription": [], "cleanup": []},
+            "processing": config.processing_metadata(),
             "settings": {
                 "transcription.backend": "parakeet-coreml", "transcription.model": "",
                 "transcription.live_transcript": False,
                 "transcription.preview": "backend", "transcription.preview_language": "auto",
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
-                "cleanup.mode": "casual", "hotkey.key": "alt_r", "audio.sample_rate": 16000,
+                "cleanup.mode": "casual", "cleanup.per_app": True, "cleanup.apps": {},
+                "hotkey.key": "alt_r", "audio.sample_rate": 16000,
                 "behavior.pause_music": False, "behavior.save_history": True,
                 "behavior.keep_last_audio": True, "behavior.keep_audio_count": 10,
                 "ollama.url": "http://localhost:11434",
             },
         })
+
+    def test_per_app_processing_mode_defaults_and_overrides(self):
+        cfg = config.Config(cleanup_enabled=True, cleanup_per_app=True)
+        for app_name, bundle_id in (
+            ("Terminal", "com.apple.Terminal"),
+            ("iTerm2", "com.googlecode.iterm2"),
+            ("Ghostty", "com.mitchellh.ghostty"),
+            ("Warp", "dev.warp.Warp-Stable"),
+            ("WezTerm", "com.github.wez.wezterm"),
+            ("kitty", "net.kovidgoyal.kitty"),
+            ("Alacritty", "org.alacritty"),
+            ("Visual Studio Code", "com.microsoft.VSCode"),
+            ("Cursor", "com.todesktop.230313mzl4w4u92"),
+            ("Zed", "dev.zed.Zed"),
+            ("Claude", "com.anthropic.claudefordesktop"),
+            ("Codex", "com.openai.codex"),
+            ("fluide", "com.thenewcomputer.fluide"),
+        ):
+            with self.subTest(app=app_name):
+                self.assertEqual(
+                    config.processing_mode_for_app(cfg, app_name=app_name),
+                    ("none", "default-app"),
+                )
+                self.assertEqual(
+                    config.processing_mode_for_app(cfg, bundle_id=bundle_id),
+                    ("none", "default-app"),
+                )
+
+        for prose_app, bundle_id in (
+            ("Slack", "com.tinyspeck.slackmacgap"),
+            ("Mail", "com.apple.mail"),
+            ("Safari", "com.apple.Safari"),
+            ("Messages", "com.apple.MobileSMS"),
+        ):
+            with self.subTest(app=prose_app):
+                self.assertEqual(
+                    config.processing_mode_for_app(cfg, app_name=prose_app, bundle_id=bundle_id),
+                    ("cleanup", "global"),
+                )
+
+        # User overrides take precedence (bundle ID beats display name when both set).
+        cfg_override = config.Config(
+            cleanup_enabled=True,
+            cleanup_per_app=True,
+            app_modes={
+                "Ghostty": "cleanup",
+                "Slack": "none",
+                "com.mitchellh.ghostty": "none",
+            },
+        )
+        self.assertEqual(
+            config.processing_mode_for_app(cfg_override, app_name="Ghostty"),
+            ("cleanup", "override"),
+        )
+        self.assertEqual(
+            config.processing_mode_for_app(
+                cfg_override, app_name="Ghostty", bundle_id="com.mitchellh.ghostty"
+            ),
+            ("none", "override"),
+        )
+        self.assertEqual(
+            config.processing_mode_for_app(cfg_override, app_name="Slack"),
+            ("none", "override"),
+        )
+
+        # Turning per-app off falls back to global cleanup everywhere; turning global cleanup off yields none.
+        self.assertEqual(
+            config.processing_mode_for_app(
+                config.Config(cleanup_enabled=True, cleanup_per_app=False),
+                app_name="Ghostty",
+            ),
+            ("cleanup", "global"),
+        )
+        self.assertEqual(
+            config.processing_mode_for_app(
+                config.Config(cleanup_enabled=False, app_modes={"Slack": "cleanup"}),
+                app_name="Slack",
+            ),
+            ("none", "off"),
+        )
+
+    def test_config_set_and_reset_per_app_modes_round_trips_toml(self):
+        config.write_config('[cleanup]\nenabled = true  # keep comment\nper_app = true\n')
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.Ghostty", "cleanup"]), 0
+            )
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.Visual Studio Code", "cleanup"]), 0
+            )
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.com.apple.Terminal", "cleanup"]), 0
+            )
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.Slack", "none"]), 0
+            )
+
+        loaded = config.load()
+        self.assertEqual(
+            loaded.app_modes,
+            {
+                "Ghostty": "cleanup",
+                "Visual Studio Code": "cleanup",
+                "com.apple.Terminal": "cleanup",
+                "Slack": "none",
+            },
+        )
+        self.assertIn("# keep comment", config.config_path().read_text())
+
+        # Case-insensitive update replaces rather than duplicating.
+        config.set_value("cleanup.apps.ghostty", "none")
+        loaded = config.load()
+        self.assertEqual(
+            [k for k in loaded.app_modes if k.lower() == "ghostty"], ["ghostty"]
+        )
+        self.assertEqual(loaded.app_modes["ghostty"], "none")
+
+        # Setting to `default` deletes the override cleanly.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.Ghostty", "default"]), 0
+            )
+        self.assertIn("cleanup.apps.Ghostty = default", out.getvalue())
+        self.assertNotIn("ghostty", {k.lower() for k in config.load().app_modes})
+
+        # Invalid mode refused without altering config.toml.
+        before = config.config_path().read_text()
+        with self.assertRaises(SystemExit) as refused:
+            config.set_value("cleanup.apps.Slack", "magic")
+        self.assertIn("invalid processing mode", str(refused.exception))
+        self.assertEqual(config.config_path().read_text(), before)
+
+    def test_dictation_applies_frontmost_app_processing_mode_and_skips_early_cleanup_in_terminals(self):
+        config.ensure_dirs()
+        speech = np.full((16000, 1), 0.1, dtype=np.float32)
+
+        def run_whole_file(voice, frontmost):
+            pasted: list[str] = []
+            with (
+                mock.patch.object(app, "_frontmost_app", return_value=frontmost),
+                mock.patch.object(voice, "paste_to_cursor", side_effect=pasted.append),
+                mock.patch.object(voice, "_open_stream", side_effect=lambda _r: setattr(voice, "recording", True) or (0.0, 0.0, 0.0)),
+                mock.patch.object(voice, "_close_stream"),
+                mock.patch.object(voice, "_devices_current", return_value=True),
+                mock.patch.object(voice, "_nominal_rate_changed", return_value=False),
+            ):
+                voice._open_microphone(show=True, resume=None)
+                voice.frames.append(speech)
+                voice.stop_recording()
+                voice.process_next(timeout=0)
+            return pasted
+
+        voice = app.VoiceToText(config.Config(cleanup_enabled=True, cleanup_per_app=True))
+        voice.stt = mock.Mock(streaming=False, transcribe=mock.Mock(return_value="um run C L I tests"))
+        voice.cleaner = mock.Mock(
+            model_id="qwen-test",
+            cleanup=mock.Mock(return_value=("Run CLI tests.", 0.01, 0.05)),
+            prefetch=mock.Mock(),
+        )
+        config.write_dictionary([], [("tests", "checks")])
+
+        # 1) Terminal default -> mode `none`: no cleanup, no prefetch, acronyms + replacements still run.
+        pasted = run_whole_file(voice, ("Ghostty", "com.mitchellh.ghostty"))
+        self.assertEqual(pasted, ["um run CLI checks"])
+        voice.cleaner.cleanup.assert_not_called()
+        voice.cleaner.prefetch.assert_not_called()
+
+        # 2) Messaging app -> mode `cleanup`: prefetch + cleanup both run.
+        pasted = run_whole_file(voice, ("Slack", "com.tinyspeck.slackmacgap"))
+        self.assertEqual(pasted, ["Run CLI checks."])
+        voice.cleaner.cleanup.assert_called_once()
+        voice.cleaner.prefetch.assert_called_once()
+
+        # History records the target app and resolved processing mode.
+        rows = config.read_history()
+        self.assertEqual(rows[-2]["app"], "Ghostty")
+        self.assertEqual(rows[-2]["processing_mode"], "none")
+        self.assertNotIn("cleanup_engine", rows[-2])
+        self.assertEqual(rows[-1]["app"], "Slack")
+        self.assertEqual(rows[-1]["processing_mode"], "cleanup")
+        self.assertEqual(rows[-1]["cleanup_engine"], "mlx")
+
+        # 3) Live config reload of [cleanup.apps] applies in place with no model reload.
+        config.set_values([("cleanup.apps.Ghostty", "cleanup"), ("cleanup.apps.Slack", "none")])
+        with mock.patch.object(voice, "_free_models") as free_models:
+            voice.reload_requested.set()
+            voice._apply_settings()
+        free_models.assert_not_called()
+        voice.cleaner.cleanup.reset_mock()
+        self.assertEqual(run_whole_file(voice, ("Ghostty", "com.mitchellh.ghostty")), ["Run CLI checks."])
+        voice.cleaner.cleanup.assert_called_once()
+        voice.cleaner.cleanup.reset_mock()
+        self.assertEqual(run_whole_file(voice, ("Slack", "com.tinyspeck.slackmacgap")), ["um run CLI checks"])
+        voice.cleaner.cleanup.assert_not_called()
+
+        # 4) Streaming path: EarlyCleanup is skipped when target app resolves to `none`.
+        class FakePieces:
+            def __init__(self):
+                self.pieces = 0
+                self.texts: list[str] = []
+                self.text = ""
+                self.decoded_samples = 0
+                self.pending_samples = 0
+
+            def add(self, frame):
+                self.pending_samples += len(frame)
+
+            def step(self):
+                if self.pieces == 0 and self.pending_samples > 0:
+                    self.pieces = 1
+                    self.texts.append("first sentence here.")
+                    self.text = "first sentence here."
+                    self.decoded_samples = self.pending_samples
+                    self.pending_samples = 0
+                    return True
+                return False
+
+            def finish(self):
+                return "first sentence here. second sentence."
+
+        stream_voice = app.VoiceToText(config.Config(cleanup_enabled=True, cleanup_per_app=True))
+        stream_voice.stt = mock.Mock(
+            streaming=True, sample_rate=16000, previews=False, pieces=mock.Mock(side_effect=FakePieces)
+        )
+        stream_voice.cleaner = mock.Mock(
+            model_id="qwen-test",
+            cleanup=mock.Mock(return_value=("Cleaned.", 0.01, 0.05)),
+        )
+        live = app.LiveTranscription([speech], target_app=("Ghostty", "com.mitchellh.ghostty"))
+        live.finish(1.0)
+        pasted_stream: list[str] = []
+        with mock.patch.object(stream_voice, "paste_to_cursor", side_effect=pasted_stream.append):
+            stream_voice.process_live(live)
+        self.assertEqual(pasted_stream, ["first sentence here. second sentence."])
+        stream_voice.cleaner.cleanup.assert_not_called()
 
     def test_config_set_needs_a_key_and_a_value(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
