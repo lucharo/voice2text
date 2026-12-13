@@ -144,8 +144,18 @@ def proxy_summary(rows: list[dict]) -> dict:
 
 def arms(proxy: bool) -> list[dict]:
     """Every setup with a score: each ASR alone, and each ASR with each cleanup run exported for
-    it. A judged arm needs its scored-asr-<s>+<run>.csv; a proxy arm only its data csv."""
+    it. A judged arm needs its scored-asr-<s>+<run>.csv (or scored-asr-<s>.csv for the ASR alone);
+    a proxy arm only its data csv. A judged arm with any unscored draft is left out, so every
+    setup on the board is scored on all the clips."""
     out = []
+
+    def complete(score: dict, name: str) -> bool:
+        if score["failed"] or score["ZER"] is None:
+            print(f"left out {name}: {score['failed']} of {score['rows'] + score['failed']} drafts unscored; "
+                  "rerun the judge to fill them", file=sys.stderr)
+            return False
+        return True
+
     for system, (label, gb, kind) in ASR.items():
         raw_done = False
         for run, (clabel, cgb) in CLEANUP.items():
@@ -157,17 +167,21 @@ def arms(proxy: bool) -> list[dict]:
             s = proxy_summary(rows) if proxy else va.summarise(scored)
             stt = [float(r["stt_s"]) for r in rows]
             both = [float(r["stt_s"]) + float(r["cleanup_s"] or 0) for r in rows]
-            if not raw_done:
+            if not raw_done and complete(s["v2t_raw"], label):
                 out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
                                 wait=statistics.median(stt), **s["v2t_raw"]))
                 raw_done = True
-            out.append(dict(system=system, run=run, label=f"{label} + {clabel}", kind="hybrid",
-                            gb=gb + cgb, wait=statistics.median(both), base=label, **s["v2t_clean"]))
-        if not raw_done and proxy and (va.ROOT / f"data-asr-{system}.csv").exists():
-            rows = read_csv(va.ROOT / f"data-asr-{system}.csv")
-            out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
-                            wait=statistics.median(float(r["stt_s"]) for r in rows),
-                            **proxy_summary(rows)["v2t_raw"]))
+            if complete(s["v2t_clean"], f"{label} + {clabel}"):
+                out.append(dict(system=system, run=run, label=f"{label} + {clabel}", kind="hybrid",
+                                gb=gb + cgb, wait=statistics.median(both), base=label, **s["v2t_clean"]))
+        # the ASR alone, from its own data csv when no cleanup run carried it
+        data, scored = va.ROOT / f"data-asr-{system}.csv", va.ROOT / f"scored-asr-{system}.csv"
+        if not raw_done and data.exists() and (proxy or scored.exists()):
+            rows = read_csv(data)
+            s = (proxy_summary(rows) if proxy else va.summarise(scored))["v2t_raw"]
+            if complete(s, label):
+                out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
+                                wait=statistics.median(float(r["stt_s"]) for r in rows), **s))
     return out
 
 

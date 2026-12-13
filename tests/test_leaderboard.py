@@ -59,6 +59,27 @@ class Board(unittest.TestCase):
         write(self.root / "data-asr-parakeet-v3-coreml+casual@0.8b.csv", [row(1, "a", "b")])
         self.assertEqual(lb.arms(proxy=False), [])
 
+    def scored(self, name: str, edits: list[tuple[str, str]]) -> None:
+        """A judge's scored csv: each draft's (raw, clean) edit counts, "" for an unscored one."""
+        with open(self.root / name, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=["id", "v2t_raw_edits", "v2t_raw_chars", "v2t_clean_edits", "v2t_clean_chars"])
+            w.writeheader()
+            w.writerows({"id": f"c{i}", "v2t_raw_edits": r, "v2t_raw_chars": "10", "v2t_clean_edits": c,
+                         "v2t_clean_chars": "10"} for i, (r, c) in enumerate(edits))
+
+    def test_a_judged_setup_with_an_unscored_draft_is_left_out(self):
+        write(self.root / "data-asr-parakeet-v3-coreml+casual@0.8b.csv", [row(1, "a", "b"), row(2, "a", "b")])
+        self.scored("scored-asr-parakeet-v3-coreml+casual@0.8b.csv", [("0", "0"), ("1", "")])
+        with unittest.mock.patch("sys.stderr"):
+            arms = lb.arms(proxy=False)
+        self.assertEqual([(a["run"], a["ZER"]) for a in arms], [(None, 0.5)])
+
+    def test_a_speech_model_judged_alone_shows_without_a_cleanup_run(self):
+        write(self.root / "data-asr-whisper-turbo.csv", [row(1, "a", "a"), row(2, "a", "a")])
+        self.scored("scored-asr-whisper-turbo.csv", [("0", "0"), ("2", "2")])
+        self.assertEqual([(a["system"], a["run"], a["ZER"]) for a in lb.arms(proxy=False)],
+                         [("whisper-turbo", None, 0.5)])
+
     def test_the_front_keeps_only_setups_no_other_beats_on_both_axes(self):
         pts = [{"wait": 0.1, "ZER": 0.4}, {"wait": 0.2, "ZER": 0.5}, {"wait": 0.3, "ZER": 0.45},
                {"wait": 0.4, "ZER": 0.6}]
