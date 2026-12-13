@@ -8589,13 +8589,17 @@ class V2TSmokeTests(unittest.TestCase):
         voice.on_release("HOTKEY")
         nominal[0] = 48000.0  # a call app set the microphone to 48 kHz between the taps
         clock.return_value = 100.3
-        voice.on_press("HOTKEY")
+        with mock.patch.object(voice, "_refresh_audio_devices", wraps=voice._refresh_audio_devices) as refresh:
+            voice.on_press("HOTKEY")
         clock.return_value = 100.4
         voice.on_release("HOTKEY")
 
         self.assertIs(voice.stream, second)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
+        # PortAudio's device list predates the new rate: re-read it before opening (#313)
+        refresh.assert_called_once()
+        self.assertEqual(voice.input_rate, 48000.0)
 
     def test_history_command_flags_a_dictation_resampled_from_another_rate(self):
         config.append_history(
