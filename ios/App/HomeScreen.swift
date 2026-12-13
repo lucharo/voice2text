@@ -397,9 +397,13 @@ struct PermissionsPage: View {
         PermissionRow(title: "Microphone", detail: "Asked the first time you dictate",
                       on: AVAudioApplication.shared.recordPermission == .granted)
       } footer: {
-        Text(keyboardSeen == nil
-          ? "iOS tells v2t the keyboard is on only once it opens: switch to it in Try it with the globe key."
-          : "Nothing you type or say leaves this \(dictation.recommendation.deviceName).")
+        VStack(alignment: .leading, spacing: 6) {
+          Text(keyboardSeen == nil
+            ? "iOS tells v2t the keyboard is on only once it opens: switch to it in Try it with the globe key."
+            : "Nothing you type or say leaves this \(dictation.recommendation.deviceName).")
+          Text("To hide Apple's own mic button below the keyboard, turn off Enable Dictation in Settings › General › Keyboard.")
+            .accessibilityIdentifier("v2t.permissions.dictationTip")
+        }
       }
       Section {
         Button("Open Settings") {

@@ -52,6 +52,7 @@ SLOTS = ["left", "middle", "right"]
 FAST_TYPING_MS = 350  # TouchArbiter.fastTypingWindow
 SHORT_SWIPE_MS = 300
 BURST_GAP_MS = 2000
+CORRECTION_RETYPE_MS = 60_000  # deleting and retyping a corrected word at the same position within 60 s counts as taken back (#171)
 FRAME_MS = 8  # one frame at 120 Hz: per-key work over this can hold up the next touch
 LOST_GAP = 1.5  # a gap this many times the word's other gaps, where a letter is missing, has room for a tap
 EDGE_PT = 30  # iOS's edge gestures hold back touches this close to the left and right screen edges
@@ -161,22 +162,66 @@ class Report:
     exercises: ExerciseReport | None = None
 
 
+@dataclass
+class TrackedCorrection:
+    """An autocorrection placed in the current field, matched by position and time rather than over the whole log (#171)."""
+    start: int
+    t: float
+    frm: str
+    to: str
+    finished: bool = False
+    offered_left: bool = False
+    reverted_by_kb: bool = False
+
+
 class Document:
     """The text before the cursor as the keyboard's own edits and the host's reports leave it, with the words
-    finished in it, to find words deleted and retyped differently."""
+    finished in it and any autocorrections at their positions, to find words deleted and retyped differently."""
 
     def __init__(self) -> None:
         self.text = ""
         self.finished: list[tuple[int, str]] = []  # (start, word) of words followed by a space
         self.deleted: dict[int, str] = {}  # start -> word deleted at that position, waiting to be retyped
-        self.misses: list[tuple[str, str]] = []
+        self.corrections: dict[int, TrackedCorrection] = {}  # start -> autocorrection at that position in this field
+        self.pending_correction: TrackedCorrection | None = None
+        self.last_correction: TrackedCorrection | None = None
 
     def reset(self, before: str) -> None:
         self.text = before
         self.finished = []
         self.deleted = {}
+        self.corrections = {}
+        self.pending_correction = None
+        self.last_correction = None
 
-    def insert(self, s: str) -> None:
+    def record_correction(self, t: float, frm: str, to: str) -> TrackedCorrection:
+        c = TrackedCorrection(start=-1, t=t, frm=frm, to=to)
+        low_text, low_to = self.text.lower(), to.lower()
+        if low_to and low_text.endswith(low_to):
+            pos = len(self.text) - len(to)
+            if pos == 0 or not (self.text[pos - 1].isalnum() or self.text[pos - 1] in "'’"):
+                c.start = pos
+                self.corrections[pos] = c
+                self.last_correction = c
+                self.pending_correction = None
+                return c
+        self.pending_correction = c
+        self.last_correction = c
+        return c
+
+    def find_correction(self, frm: str, to: str) -> TrackedCorrection | None:
+        key = (frm.lower(), to.lower())
+        matches = [c for pos, c in self.corrections.items() if pos <= len(self.text) and (c.frm.lower(), c.to.lower()) == key]
+        if matches:
+            return max(matches, key=lambda c: (c.start, c.t))
+        if self.last_correction is not None and (self.last_correction.frm.lower(), self.last_correction.to.lower()) == key:
+            return self.last_correction
+        return None
+
+    def insert(self, s: str, t: float) -> list[tuple[str, str, TrackedCorrection | None]]:
+        """Inserts `s` and returns each (old, new, matching_correction) where a deleted word was retyped differently
+        at the same position."""
+        replaced: list[tuple[str, str, TrackedCorrection | None]] = []
         for ch in s:
             if ch in " \n\t,.!?;:":
                 start = len(self.text)
@@ -185,10 +230,33 @@ class Document:
                 word = self.text[start:]
                 if word:
                     old = self.deleted.pop(start, None)
-                    if old is not None and old.lower() != word.lower():
-                        self.misses.append((old, word))
+                    existing = self.corrections.get(start)
+                    just_finished = existing is not None and not existing.finished and existing.to.lower() == word.lower()
+                    if just_finished:
+                        existing.finished = True
+                        if old is not None and old.lower() != word.lower():
+                            replaced.append((old, word, None))
+                    elif old is not None:
+                        c = self.corrections.pop(start, None)
+                        if old.lower() != word.lower():
+                            matched = (c if c is not None
+                                       and c.finished
+                                       and c.to.lower() == old.lower()
+                                       and c.frm.lower() == word.lower()
+                                       and (c.reverted_by_kb or 0 <= t - c.t <= CORRECTION_RETYPE_MS)
+                                       else None)
+                            replaced.append((old, word, matched))
+                    if self.pending_correction is not None:
+                        if word.lower() == self.pending_correction.to.lower():
+                            self.pending_correction.start = start
+                            self.pending_correction.finished = True
+                            self.corrections[start] = self.pending_correction
+                        self.pending_correction = None
+                    elif not just_finished and old is None and existing is not None and existing.to.lower() != word.lower():
+                        del self.corrections[start]
                     self.finished.append((start, word))
             self.text += ch
+        return replaced
 
     def move(self, by: int) -> None:
         """The space-bar trackpad moved the cursor (the host sends no update for it). Left: the text before the
@@ -198,7 +266,9 @@ class Document:
                 self.text = drop_last_character(self.text)
             n = len(self.text)
             self.deleted = {k: v for k, v in self.deleted.items() if k <= n}
+            self.corrections = {k: v for k, v in self.corrections.items() if k <= n}
             self.finished = [(st, w) for st, w in self.finished if st + len(w) <= n]
+            self.pending_correction = None
         else:
             self.reset("")
 
@@ -213,6 +283,7 @@ class Document:
                 self.deleted[start] = word
             else:
                 self.deleted.setdefault(start, word)
+        self.corrections = {k: v for k, v in self.corrections.items() if k <= n}
 
 
 # The phone keyboard's letter rows, as KeyboardLayout.buildPhone lays them out (Layout.swift, Metrics.phone):
@@ -449,15 +520,16 @@ def analyse(events: list[dict]) -> Report:
     doc = Document()
     open_swipe: Swipe | None = None  # the last swipe's word, until it is kept or lost
     swipe_end = 0  # where the open swipe's word ends in the document
-    pending_offer: dict | None = None
+    pending_offer: tuple[dict, TrackedCorrection | None] | None = None
     last_bar: dict | None = None
     last_tap_up: float | None = None
-    swipe_lifts: list[dict] = []  # lifted swipes waiting for their decode, in order (the decoder is one queue)
+    # lifted swipes waiting for their decode: matched by gesture number `n` when logged (#171), with a FIFO queue
+    # kept for older logs whose `swipe` lines carry no `n`
+    swipe_lifts: list[dict] = []
+    swipe_lifts_by_n: dict[int, dict] = {}
     last_t: float | None = None
     segment_start = events[0].get("t", 0)
     key_times: list[float] = []
-    corrected: Counter = Counter()  # (replacement, original), lowercase
-    offered_left: Counter = Counter()  # the same pairs, for offers counted as left
     width = 0.0  # the keyboard's width, from the session's appear line
     lifted: tuple[float, str] | None = None  # a tapped character key's lift, until its key line
     delete_down: tuple[float, str] | None = None  # delete's touch, until its first act line
@@ -473,7 +545,6 @@ def analyse(events: list[dict]) -> Report:
         if not width or not p:
             return None
         return "edge" if p[0] < EDGE_PT or p[0] > width - EDGE_PT else "middle"
-    reverted_by_keyboard: Counter = Counter()
 
     def settle_swipe(outcome: str) -> None:
         nonlocal open_swipe
@@ -483,31 +554,51 @@ def analyse(events: list[dict]) -> Report:
 
     for ev in events:
         e, t = ev.get("e"), ev.get("t", 0)
-        if last_t is not None and t < last_t - 1000:
+        # Swipe decodes are logged at their original lift timestamp (`liftedAt`), so a slow decode or one returning
+        # after a skipped field can sit >1 s behind `last_t` without indicating a reboot (#171, roborev #19563).
+        backdated_swipe = e == "swipe" and last_t is not None and t < last_t
+        if not backdated_swipe and last_t is not None and t < last_t - 1000:
             # uptime went back: the phone restarted. Times before and after cannot be compared
             r.span_s += (last_t - segment_start) / 1000
             segment_start = t
             key_times.append(float("nan"))  # ends the typing burst
             last_tap_up = None
             swipe_lifts.clear()
-        last_t = t
+            swipe_lifts_by_n.clear()
+            doc.reset("")
+            pending_offer = None
+        if not backdated_swipe:
+            last_t = t
         if e == "appear" or (e == "power" and "lowPower" in ev):
             phone_state = phone_state_name(ev) if "lowPower" in ev else None
         if e == "appear":
             r.sessions += 1
             width = ev.get("width", 0.0)
             lifted = delete_down = key_at = None
+            doc.reset("")
+            pending_offer = None
         elif e == "skip":
             r.skipped_fields[ev.get("reason", "?")] += 1
-            swipe_lifts.clear()  # their decodes land while the log is paused, unrecorded
+            swipe_lifts.clear()  # legacy FIFO: decodes without gesture ids land unrecorded while paused
+            doc.reset("")
+            pending_offer = None
         elif e == "host":
             # the keyboard logs only how much text is before the cursor: a placeholder keeps positions right
             doc.reset("█" * ev.get("chars", 0))
             settle_swipe("kept")
             key_at = None
+            pending_offer = None
         elif e == "ins":
             # dictation is logged by length only: a placeholder keeps the positions right and forms no word
-            doc.insert(ev["text"] if "text" in ev else "█" * ev.get("chars", 0))
+            for old, new, corr in doc.insert(ev["text"] if "text" in ev else "█" * ev.get("chars", 0), t):
+                if corr is None:
+                    r.misses.append((old, new))
+                elif not corr.reverted_by_kb:
+                    r.corrections_reverted["retyped"] += 1
+                    if corr.offered_left:  # offered back, left, then typed again: one taking back, not two
+                        r.corrections_reverted["offered, left"] -= 1
+                        if r.corrections_reverted["offered, left"] == 0:
+                            del r.corrections_reverted["offered, left"]
             if open_swipe is not None and "text" in ev and ev["text"] != open_swipe.word:
                 # a letter or a space after the swiped word: it stays (a pick or delete settles it otherwise)
                 if any(c.isalnum() or c.isspace() for c in ev["text"]):
@@ -559,6 +650,8 @@ def analyse(events: list[dict]) -> Report:
         elif e == "stray":
             r.stray[ev.get("in", "?")] += 1
         elif e == "down":
+            if ev.get("n") is not None:
+                swipe_lifts_by_n.pop(ev["n"], None)  # a fresh keyboard process reusing gesture numbers drops any stale entry
             letter = str(ev.get("key", "")).removeprefix("letters-")
             if len(letter) == 1 and letter.isalpha() and letter != ev.get("key"):  # iPad's "letters-." ends a word
                 word_downs.append((t, letter))
@@ -577,7 +670,11 @@ def analyse(events: list[dict]) -> Report:
                 r.taps += 1
                 last_tap_up = t
             elif ev.get("verdict") == "swipe":
-                swipe_lifts.append({"ms": ev.get("ms"), "after_tap_ms": (t - ev.get("ms", 0) - last_tap_up) if last_tap_up is not None else None})
+                n = ev.get("n")
+                lift = {"n": n, "ms": ev.get("ms"), "after_tap_ms": (t - ev.get("ms", 0) - last_tap_up) if last_tap_up is not None else None}
+                swipe_lifts.append(lift)
+                if n is not None:
+                    swipe_lifts_by_n[n] = lift
         elif e == "rollover":
             r.rollovers += 1
             last_tap_up = t
@@ -585,8 +682,14 @@ def analyse(events: list[dict]) -> Report:
             lifted = None
             rolled = True
         elif e == "swipe" and "ignored" in ev:
-            if swipe_lifts:
-                swipe_lifts.pop(0)  # lifted in emoji search, never decoded
+            if ev.get("n") is not None:
+                lift = swipe_lifts_by_n.pop(ev["n"], None)
+                if lift is not None and lift in swipe_lifts:
+                    swipe_lifts.remove(lift)
+            elif swipe_lifts:
+                lift = swipe_lifts.pop(0)  # lifted in emoji search, never decoded
+                if lift["n"] is not None and swipe_lifts_by_n.get(lift["n"]) is lift:
+                    swipe_lifts_by_n.pop(lift["n"], None)
         elif e == "swipe":
             if ev.get("applied"):  # a swipe that typed nothing leaves the last one's word as it was
                 settle_swipe("kept")
@@ -594,9 +697,17 @@ def analyse(events: list[dict]) -> Report:
                 r.decode_ms.append(ev["decodeMs"])
             cands = ev.get("candidates", [])
             s = Swipe(t=t, word=cands[0]["w"] if cands else None, candidates=cands, applied=bool(ev.get("applied")))
-            if swipe_lifts:
+            if ev.get("n") is not None:
+                lift = swipe_lifts_by_n.pop(ev["n"], None)
+                if lift is not None:
+                    s.ms, s.after_tap_ms = lift["ms"], lift["after_tap_ms"]
+                    if lift in swipe_lifts:
+                        swipe_lifts.remove(lift)
+            elif swipe_lifts:
                 lift = swipe_lifts.pop(0)
                 s.ms, s.after_tap_ms = lift["ms"], lift["after_tap_ms"]
+                if lift["n"] is not None and swipe_lifts_by_n.get(lift["n"]) is lift:
+                    swipe_lifts_by_n.pop(lift["n"], None)
             if not cands:
                 s.outcome = "empty"
             elif not s.applied:
@@ -625,49 +736,42 @@ def analyse(events: list[dict]) -> Report:
                 settle_swipe("replaced")
         elif e == "autocorrect":
             r.corrections += 1
-            corrected[(str(ev.get("to")).lower(), str(ev.get("from")).lower())] += 1
+            frm, to = ev.get("from"), ev.get("to")
+            if frm is not None and to is not None:
+                doc.record_correction(t, str(frm), str(to))
             if len(r.correction_examples) < 20:
-                r.correction_examples.append(f"{ev.get('from')} -> {ev.get('to')}")
+                r.correction_examples.append(f"{frm} -> {to}")
             # the word just ended by a space, or by a key a quick finger landed before the space lifted
             gap = next(filter(None, (dropped_letter(str(ev.get("from", "")), str(ev.get("to", "")), w) for w in (last_word, word_downs))), None)
             if gap:
                 r.dropped.append(gap)
         elif e == "revert-offer":
-            pending_offer = ev
+            frm, to = ev.get("from"), ev.get("to")
+            corr = doc.find_correction(str(frm), str(to)) if frm is not None and to is not None else None
+            pending_offer = (ev, corr)
         elif e == "revert":
             r.corrections_reverted[ev.get("how", "?")] += 1
-            reverted_by_keyboard[(str(ev.get("to")).lower(), str(ev.get("from")).lower())] += 1
+            frm, to = ev.get("from"), ev.get("to")
+            corr = pending_offer[1] if pending_offer is not None else None
+            if corr is None and frm is not None and to is not None:
+                corr = doc.find_correction(str(frm), str(to))
+            if corr is not None:
+                corr.reverted_by_kb = True
             if len(r.reverted_examples) < 20:
-                r.reverted_examples.append(f"{ev.get('from')} -> {ev.get('to')} ({ev.get('how')})")
+                r.reverted_examples.append(f"{frm} -> {to} ({ev.get('how')})")
             pending_offer = None
             continue
         edits = e in ("key", "emoji", "dictation") or (e == "act" and ev.get("a") in EDITING_ACTS) \
-            or (e == "pick" and pending_offer is not None and ev.get("word") != pending_offer.get("from"))
+            or (e == "pick" and pending_offer is not None and ev.get("word") != pending_offer[0].get("from"))
         if pending_offer is not None and edits:
             # the original was offered back after a delete, and the next thing done was something else
             r.corrections_reverted["offered, left"] += 1
-            offered_left[(str(pending_offer.get("to")).lower(), str(pending_offer.get("from")).lower())] += 1
+            if pending_offer[1] is not None:
+                pending_offer[1].offered_left = True
             pending_offer = None
     settle_swipe("kept")
     if last_t is not None:
         r.span_s += (last_t - segment_start) / 1000
-    # a corrected word deleted and the original typed again is a correction taken back, not a miss; the
-    # keyboard's own reverts (from the bar, in an address) show up the same way in the text and are counted above
-    for old, new in doc.misses:
-        pair = (old.lower(), new.lower())
-        if reverted_by_keyboard[pair] > 0:
-            reverted_by_keyboard[pair] -= 1
-            corrected[pair] -= 1  # that correction is accounted for
-        elif corrected[pair] > 0:
-            corrected[pair] -= 1
-            r.corrections_reverted["retyped"] += 1
-            if offered_left[pair] > 0:  # offered back, left, then typed again: one taking back, not two
-                offered_left[pair] -= 1
-                r.corrections_reverted["offered, left"] -= 1
-                if r.corrections_reverted["offered, left"] == 0:
-                    del r.corrections_reverted["offered, left"]
-        else:
-            r.misses.append((old, new))
 
     # keys per second within bursts
     burst: list[float] = []
