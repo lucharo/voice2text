@@ -4,6 +4,9 @@ import Foundation
 /// On-device speech to text through FluidAudio on the Neural Engine. The model is fetched once from Hugging
 /// Face at a pinned revision, then loaded from the app's own storage; audio never leaves the phone.
 public actor SpeechEngine {
+  /// The minimum Parakeet accepts even when the recording will fit in one model window.
+  public static var minimumInputSamples: Int { ASRConstants.minimumRequiredSamples(forSampleRate: ASRConstants.sampleRate) }
+
   public enum State: Equatable, Sendable {
     case notDownloaded, downloading(Double), loading, ready, failed(String)
     public var isPreparing: Bool {

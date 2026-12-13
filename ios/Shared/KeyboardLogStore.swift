@@ -48,6 +48,15 @@ enum KeyboardLogStore {
   /// Deletes the fetch's copy, if any.
   static func removeFetchCopy() { try? FileManager.default.removeItem(at: fetchDirectory) }
 
+  /// Shared Clear-log generation counter in the App Group's `UserDefaults`, so the app's Clear log and the
+  /// keyboard's writes never depend on the wall clock (#171).
+  static let generation = UserDefaultsClearGeneration(defaults: Settings.shared.defaults)
+
+  /// Clears the App Group log and bumps its shared generation counter.
+  static func clear(in dir: URL) {
+    KeyboardDebugLog.clear(in: dir, generation: generation)
+  }
+
   /// The keyboard's own container: used when it cannot write to the App Group. The app cannot export from it.
   static var localDirectory: URL { URL.cachesDirectory.appending(path: "KeyboardLog") }
 }

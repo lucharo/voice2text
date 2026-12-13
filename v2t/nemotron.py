@@ -249,7 +249,7 @@ class NemotronStream:
         orphan_held(self)
 
     def __init__(self, folder: Path | None = None, language: str = "auto"):
-        from .coreml import CoreMLParakeet, _import_coremltools
+        from .coreml import CoreMLParakeet, _import_coreml_runtime
 
         # Core ML's late release of input arrays crashes Python 3.12+ (coremltools 9.0,
         # v2t #66): borrow CoreMLParakeet's guard, which keeps each input referenced.
@@ -260,7 +260,7 @@ class NemotronStream:
         missing = missing_files(folder)
         if missing:
             raise FileNotFoundError(f"Nemotron preview needs {', '.join(missing)} in {folder}")
-        ct = _import_coremltools()
+        ct, _ = _import_coreml_runtime()
         self._ct, self.folder = ct, folder
         self._held: dict[int, np.ndarray] = {}
         self.prompt = np.array([LANGUAGES[language]], np.int32)

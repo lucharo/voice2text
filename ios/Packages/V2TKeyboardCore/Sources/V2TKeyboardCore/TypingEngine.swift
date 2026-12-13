@@ -56,6 +56,21 @@ public final class TypingEngine {
   public var emojiShown: ((String) -> String)?
   /// What the engine decided, for the keyboard's debug log (#162): nil when nobody listens.
   public var onEvent: ((Event) -> Void)?
+  /// Whether kept words are recorded into `suggester.personal` (#191). Set false in password, one-time-code and
+  /// card fields, or when the user turns learning off. Disabling discards any staged words immediately so
+  /// field transitions cannot leak excluded text.
+  public var recordPersonal = true {
+    didSet {
+      if !recordPersonal {
+        pendingPersonal = nil
+        pendingAfterAddressMark = false
+        composingPersonal = nil
+      }
+    }
+  }
+  /// Called whenever one or more words were recorded into `suggester.personal`, so the keyboard can schedule a
+  /// deferred flush without writing on every key.
+  public var onPersonalRecord: (() -> Void)?
 
   /// Decisions the debug log records: what autocorrect changed, what the user took back, what a tap on the bar
   /// replaced, what a swipe typed.
@@ -105,6 +120,20 @@ public final class TypingEngine {
   /// We put a space after a suggestion, swipe or correction; punctuation typed next pulls it back.
   private var autoSpace = false
   private var lastSwipe: (word: String, alternatives: [String])?
+  /// Context before the last swiped word (so tapping a swipe alternative records it with the right previous word).
+  private var lastSwipeContext: (previous: String?, sentenceStart: Bool)?
+  /// Context before `lastCorrection` (so reverting an autocorrect records the original with the right previous word).
+  private var lastCorrectionContext: (previous: String?, sentenceStart: Bool)?
+  /// Most recently finished word, waiting to be confirmed as kept: committed once the user moves on (next word,
+  /// return, send, disappear), discarded if they backspace into it, revert an autocorrect or undo an address.
+  private var pendingPersonal: (word: String, previous: String?, sentenceStart: Bool)?
+  /// True when `pendingPersonal` was immediately followed by an address mark (".", ":", "+", "/") with no space
+  /// yet: if the next key continues without a space ("example.com", "https://"), the staged word is part of an
+  /// address and discarded; if a space or return follows ("done. "), it is ordinary punctuation and kept.
+  private var pendingAfterAddressMark = false
+  /// Currently composing eligible word (not resynced, not in an address, typed while `recordPersonal` is true),
+  /// recorded if the host clears the field without a trailing space (e.g. tapping Send in Messages).
+  private var composingPersonal: (word: String, previous: String?, sentenceStart: Bool)?
   private var lastSpaceAt: TimeInterval = -1
   private var lastShiftAt: TimeInterval = -1
   static let doubleTap: TimeInterval = 0.35
@@ -134,14 +163,24 @@ public final class TypingEngine {
     if ch.isLetter || ch.isNumber || Self.isApostrophe(ch) && !composing.isEmpty {
       // "exmaple." then "c": an address, not a sentence end; put the word back as typed
       undoCorrectionBeforeMark()
+      // Uncorrected address prefix ("example.com"): a letter/digit right after an address mark with no space
+      // confirms the staged prefix belongs to an address, so drop it rather than flushing it.
+      if pendingAfterAddressMark {
+        pendingPersonal = nil
+        pendingAfterAddressMark = false
+      }
+      if composing.isEmpty { flushPersonal() }  // starting the next word confirms the previous word was kept
       if lastSwipe != nil { spaceIfNeeded() }  // a letter after a swiped word starts the next word
       lastSwipe = nil
+      lastSwipeContext = nil
       autoSpace = false
       lastCorrection = nil
+      lastCorrectionContext = nil
       revertOffer = nil
       let text = shift == .off ? s : s.uppercased()  // "ß" uppercases to two letters, "SS"
       proxy.insertText(text)
       composing += text.map { TypedKey($0, at: point) }
+      updateComposingPersonal()
       if shift == .on { shift = .off }
       if traits.capitalization == .all { shift = .on }
     } else {
@@ -156,28 +195,44 @@ public final class TypingEngine {
     // a full stop after a corrected word's plus sign ("teh+.tag") is inside an email tag too; after full
     // stops only ("teh..."), it is an ellipsis still waiting for what follows
     if "@_+/:#\\=".contains(s) || s == "." && correctionThenMark?.contains(where: { $0 != "." }) == true { undoCorrectionBeforeMark() }
-    // before "@" or "_" the word is an email address or a handle ("jhon@", "jhon_doe"): left as typed
-    let corrected = ["@", "_"].contains(s) ? { composing = []; return false }() : commitWord()
+    // A second address separator without a space ("https://", "foo+bar", "a/b") confirms an address prefix,
+    // while ordinary sentence punctuation clusters ("what?! ", "done... ") stay eligible until space or letters.
+    if pendingAfterAddressMark && "@_+/:#\\=".contains(s) {
+      pendingPersonal = nil
+      pendingAfterAddressMark = false
+    }
+    // before "@" or "_" the word is an email address or a handle ("jhon@", "jhon_doe"): left as typed.
+    // A preceding whitespace-separated word ("hello @alice") is already finished and gets flushed.
+    let corrected = ["@", "_"].contains(s) ? {
+      if composing.isEmpty && !pendingAfterAddressMark { flushPersonal() } else { pendingPersonal = nil }
+      composing = []; pendingAfterAddressMark = false; composingPersonal = nil; return false
+    }() : commitWord()
     if attaches, autoSpace, before.hasSuffix(" ") {
       proxy.deleteBackward()
       proxy.insertText(s + " ")
       autoSpace = true
+      pendingAfterAddressMark = false
     } else {
       proxy.insertText(s)
       autoSpace = false
+      if pendingPersonal != nil, (Self.addressMarks.contains(s) || s == "/" || s == "\\") {
+        pendingAfterAddressMark = true
+      }
     }
     lastSwipe = nil
+    lastSwipeContext = nil
     // marks an email address can hold straight after a word ("teh!tag@", "teh#tag@"): a letter next undoes it.
     // They add up until something else decides: "teh+!tag@" is an address, "teh?! " a sentence (#136)
     let mark = Self.addressMarks.contains(s)
     if corrected { correctionThenMark = mark ? s : nil } else if mark, let m = correctionThenMark { correctionThenMark = m + s } else { correctionThenMark = nil }
-    if correctionThenMark == nil { lastCorrection = nil }
+    if correctionThenMark == nil { lastCorrection = nil; lastCorrectionContext = nil }
     revertOffer = nil
     refreshShift()
   }
 
   public func space(now: TimeInterval = 0) {
     defer { lastSpaceAt = now }
+    pendingAfterAddressMark = false
     revertOffer = nil
     if composing.isEmpty, now - lastSpaceAt < Self.doubleTap, before.hasSuffix(" "),
        let prev = before.dropLast().last, prev.isLetter || prev.isNumber {
@@ -190,6 +245,7 @@ public final class TypingEngine {
       return
     }
     lastSwipe = nil
+    lastSwipeContext = nil
     correctionThenMark = nil  // a space after "the?!" ends the sentence: the correction stays
     if autoSpace { autoSpace = false; refreshShift(); return }  // the space is already there
     commitWord()
@@ -198,17 +254,23 @@ public final class TypingEngine {
   }
 
   public func returnKey() {
+    pendingAfterAddressMark = false
     revertOffer = nil
     commitWord()
+    flushPersonal()
     proxy.insertText("\n")
     autoSpace = false
     lastSwipe = nil
+    lastSwipeContext = nil
     lastCorrection = nil
+    lastCorrectionContext = nil
     refreshShift()
   }
 
   public func delete() {
     revertOffer = nil
+    pendingPersonal = nil  // backspacing into a finished word means it was not kept
+    pendingAfterAddressMark = false
     if let c = lastCorrection, before.hasSuffix(c.replacement + " ") {
       proxy.deleteBackward()
       revertOffer = c.original
@@ -226,19 +288,32 @@ public final class TypingEngine {
       return
     }
     lastCorrection = nil
+    lastCorrectionContext = nil
     autoSpace = false
     lastSwipe = nil
+    lastSwipeContext = nil
     proxy.deleteBackward()
-    if !composing.isEmpty { composing.removeLast() } else { resync() }
+    if !composing.isEmpty {
+      composing.removeLast()
+      updateComposingPersonal()
+    } else {
+      composingPersonal = nil
+      resync()
+    }
     refreshShift()
   }
 
   /// Delete held long enough to go a word at a time: the word before the cursor and the spaces after it.
   public func deleteWord() {
+    pendingPersonal = nil
+    pendingAfterAddressMark = false
+    composingPersonal = nil
     lastCorrection = nil
+    lastCorrectionContext = nil
     revertOffer = nil
     autoSpace = false
     lastSwipe = nil
+    lastSwipeContext = nil
     var text = before
     var n = 0
     while let last = text.last, Self.isGap(last) { text.removeLast(); n += 1 }
@@ -348,7 +423,49 @@ public final class TypingEngine {
   /// word the same way, as Apple's does.
   public func pick(_ word: String) {
     let replacing: Int
-    if let s = lastSwipe { replacing = s.word.count } else if revertOffer == word, let ph = revertPhrase, before.hasSuffix(ph) { replacing = ph.count } else { replacing = composing.count }
+    let pickedPrev: String?
+    let pickedStart: Bool
+    let isEmojiPick = emojiSuggestion == word
+    let isShortcutExpansion = pendingReplacement == word
+    let wasAddress = inAddress
+    if let s = lastSwipe {
+      replacing = s.word.count
+      // replacing a swiped word with an alternative discards the wrong top-1 and records the chosen word instead
+      pendingPersonal = nil
+      if let sc = lastSwipeContext {
+        pickedPrev = sc.previous; pickedStart = sc.sentenceStart
+      } else {
+        let bt = String(before.dropLast(min(before.count, s.word.count)))
+        let ctx = TypingContext(before: bt)
+        pickedPrev = personalPrevious(for: ctx, beforeText: bt); pickedStart = ctx.sentenceStart
+      }
+    } else if revertOffer == word, let ph = revertPhrase, before.hasSuffix(ph) {
+      replacing = ph.count
+      pendingPersonal = nil
+      if let cc = lastCorrectionContext {
+        pickedPrev = cc.previous; pickedStart = cc.sentenceStart
+      } else {
+        let bt = String(before.dropLast(min(before.count, ph.count)))
+        let ctx = TypingContext(before: bt)
+        pickedPrev = personalPrevious(for: ctx, beforeText: bt); pickedStart = ctx.sentenceStart
+      }
+    } else if revertOffer == word {
+      replacing = composing.count
+      pendingPersonal = nil
+      if let cc = lastCorrectionContext {
+        pickedPrev = cc.previous; pickedStart = cc.sentenceStart
+      } else {
+        let bt = String(before.dropLast(composing.count))
+        let ctx = context
+        pickedPrev = personalPrevious(for: ctx, beforeText: bt); pickedStart = ctx.sentenceStart
+      }
+    } else {
+      replacing = composing.count
+      flushPersonal()
+      let bt = String(before.dropLast(composing.count))
+      let ctx = context
+      pickedPrev = personalPrevious(for: ctx, beforeText: bt); pickedStart = ctx.sentenceStart
+    }
     if let onEvent {
       if revertOffer == word, let c = lastCorrection { onEvent(.reverted(original: c.original, replacement: c.replacement, how: "bar")) }
       else { onEvent(.picked(word: word, replaced: lastSwipe?.word ?? literal)) }
@@ -356,10 +473,16 @@ public final class TypingEngine {
     for _ in 0..<replacing { proxy.deleteBackward() }
     if revertOffer == word || word == literal { learn(word) }
     proxy.insertText(word + " ")
+    if !isEmojiPick, !isShortcutExpansion, !wasAddress {
+      stagePersonal(word, previous: pickedPrev, sentenceStart: pickedStart)
+    }
     composing = []
+    composingPersonal = nil
     revertOffer = nil
     lastCorrection = nil
+    lastCorrectionContext = nil
     lastSwipe = nil
+    lastSwipeContext = nil
     autoSpace = true
     refreshShift()
   }
@@ -369,7 +492,10 @@ public final class TypingEngine {
   public func swipe(_ candidates: [String]) {
     guard !candidates.isEmpty else { return }
     commitWord()
+    flushPersonal()
     spaceIfNeeded()
+    let swipeCtx = context
+    let swipePrev = personalPrevious(for: swipeCtx, beforeText: before)
     let words = candidates.map(styled)
     let word = words[0]
     if shift == .on { shift = .off }
@@ -377,21 +503,32 @@ public final class TypingEngine {
     proxy.insertText(word)
     autoSpace = false
     lastCorrection = nil
+    lastCorrectionContext = nil
     revertOffer = nil
     lastSwipe = (word, Array(words.dropFirst()))
+    lastSwipeContext = (swipePrev, swipeCtx.sentenceStart)
+    stagePersonal(word, previous: swipePrev, sentenceStart: swipeCtx.sentenceStart)
     onEvent?(.swiped(word: word, alternatives: Array(words.dropFirst())))
     composing = []
+    composingPersonal = nil
     noteLanguage()
   }
 
   /// An emoji from the emoji panel. It ends the word in progress as typed, without autocorrecting it (the user
   /// left the letters to pick a picture, not to accept a correction), and needs no space before or after it.
   public func emoji(_ s: String) {
+    flushPersonal()
+    if let tail = composingPersonal {
+      stagePersonal(tail.word, previous: tail.previous, sentenceStart: tail.sentenceStart)
+    }
     proxy.insertText(s)
     composing = []
+    composingPersonal = nil
     lastSwipe = nil
+    lastSwipeContext = nil
     autoSpace = false
     lastCorrection = nil
+    lastCorrectionContext = nil
     revertOffer = nil
     refreshShift()
   }
@@ -400,11 +537,14 @@ public final class TypingEngine {
   public func insertFinished(_ text: String) {
     revertOffer = nil
     commitWord()
+    flushPersonal()
     lastCorrection = nil  // the text after it is not ours to revert
+    lastCorrectionContext = nil
     spaceIfNeeded()
     proxy.insertText(text)
     composing = []
     lastSwipe = nil
+    lastSwipeContext = nil
     autoSpace = false
     refreshShift()
   }
@@ -416,20 +556,104 @@ public final class TypingEngine {
   public func replaceLayout(with suggester: Suggester) {
     let moved = suggester.layout.letterCenters != self.suggester.layout.letterCenters || suggester.layout.unitWidth != self.suggester.layout.unitWidth
     suggester.languagePrior.recentLanguage = self.suggester.languagePrior.recentLanguage
+    if suggester.personal == nil { suggester.personal = self.suggester.personal }
     self.suggester = suggester
     if moved { composing = composing.map { TypedKey($0.character) } }
   }
 
   /// The host moved the cursor or changed the text itself: forget our state and read the word at the cursor.
   public func resync() {
+    let tail = composingPersonal
+    composingPersonal = nil
+    pendingAfterAddressMark = false
+    // When the host cleared the field (e.g. Send tapped) or moved past our finished word, confirm the pending word.
+    if before.isEmpty {
+      flushPersonal()
+      // iOS does not tell a keyboard whether an empty context came from Send or a Clear (⊗) button.
+      // Record an unspaced final word only when autocorrect is active (ruling out search/URL bars) AND the word
+      // is already a known lexicon word, so repeated Clear actions on unfinished or typo text can never pollute
+      // personal vocabulary or promote typos to known words.
+      if let tail, traits.autocorrect, suggester.isWord(tail.word) {
+        recordPending(tail)
+      }
+    } else if let p = pendingPersonal, before.hasSuffix(p.word) || before.hasSuffix(p.word + " ") {
+      flushPersonal()
+    } else {
+      pendingPersonal = nil
+    }
     composing = []
     lastSwipe = nil
+    lastSwipeContext = nil
     autoSpace = false
     lastCorrection = nil
+    lastCorrectionContext = nil
     revertOffer = nil
     composing = Self.trailingWord(before)
     composingResynced = !composing.isEmpty
     refreshShift()
+  }
+
+  /// Discards any pending uncommitted word without recording it (e.g. entering a secure field or after Reset).
+  public func discardPendingPersonal() {
+    pendingPersonal = nil
+    pendingAfterAddressMark = false
+    composingPersonal = nil
+  }
+
+  /// Commits any pending kept word into `suggester.personal` (call when a session or field ends).
+  public func flushPersonal() {
+    guard let pending = pendingPersonal else { return }
+    pendingPersonal = nil
+    pendingAfterAddressMark = false
+    recordPending(pending)
+  }
+
+  private func stagePersonal(_ word: String, previous: String?, sentenceStart: Bool) {
+    guard recordPersonal else { pendingPersonal = nil; return }
+    pendingPersonal = (word, previous, sentenceStart)
+  }
+
+  /// Returns `ctx.previous` only when the preceding raw token is an ordinary word (not a mention, hashtag, URL,
+  /// email, handle or digit-bearing token), so excluded tokens never enter `PersonalLanguageModel.bigrams`.
+  private func personalPrevious(for ctx: TypingContext, beforeText: String) -> String? {
+    guard let prev = ctx.previous else { return nil }
+    var slice = beforeText[...]
+    while let last = slice.last, Self.isGap(last) { slice = slice.dropLast() }
+    guard !slice.isEmpty else { return nil }
+    let token = String(slice.split(whereSeparator: Self.isGap).last ?? "")
+    let trimmed = token.trimmingCharacters(in: CharacterSet(charactersIn: ",;:)\"”»…'([{\"«"))
+    guard !trimmed.isEmpty,
+          !trimmed.contains(where: { "@#/.:_\\=".contains($0) || $0.isNumber }) else {
+      return nil
+    }
+    return prev
+  }
+
+  private func updateComposingPersonal() {
+    guard recordPersonal, !composing.isEmpty, !composingResynced, !inAddress else {
+      composingPersonal = nil
+      return
+    }
+    let bt = String(before.dropLast(composing.count))
+    let ctx = context
+    composingPersonal = (literal, personalPrevious(for: ctx, beforeText: bt), ctx.sentenceStart)
+  }
+
+  private func recordPending(_ pending: (word: String, previous: String?, sentenceStart: Bool)) {
+    guard recordPersonal, let model = suggester.personal else { return }
+    let parts = pending.word.split(whereSeparator: \.isWhitespace).map(String.init)
+    var prev = pending.previous
+    var start = pending.sentenceStart
+    var recordedAny = false
+    for part in parts {
+      let allowSingle = suggester.isWord(part)
+      if model.record(word: part, previous: prev, sentenceStart: start, allowSingleLetter: allowSingle) {
+        recordedAny = true
+        prev = part
+        start = false
+      }
+    }
+    if recordedAny { onPersonalRecord?() }
   }
 
   /// The word at the end of `text`, as character() composes it.
@@ -450,6 +674,7 @@ public final class TypingEngine {
   func undoCorrectionBeforeMark() {
     defer { correctionThenMark = nil }
     guard let m = correctionThenMark, let c = lastCorrection, before.hasSuffix(c.replacement + m) else { return }
+    pendingPersonal = nil  // part of a URL or email address: never count it
     onEvent?(.reverted(original: c.original, replacement: c.replacement, how: "address"))
     for _ in 0..<(c.replacement.count + m.count) { proxy.deleteBackward() }
     proxy.insertText(c.original + m)
@@ -511,13 +736,32 @@ public final class TypingEngine {
 
   /// Autocorrects the word under construction, if it needs it; true when it changed it.
   @discardableResult func commitWord() -> Bool {
-    defer { composing = [] }
-    guard let fix = pendingAutocorrection else { return false }
+    defer {
+      composing = []
+      composingPersonal = nil
+    }
+    guard !composing.isEmpty else { return false }
+    flushPersonal()
     let original = literal
+    let wasResynced = composingResynced
+    let wasAddress = inAddress
+    let ctx = context
+    let prevForPersonal = personalPrevious(for: ctx, beforeText: String(before.dropLast(composing.count)))
+    let shortcut = pendingReplacement
+    guard let fix = pendingAutocorrection else {
+      if !wasResynced, !wasAddress {
+        stagePersonal(original, previous: prevForPersonal, sentenceStart: ctx.sentenceStart)
+      }
+      return false
+    }
     for _ in 0..<composing.count { proxy.deleteBackward() }
     proxy.insertText(fix)
     lastCorrection = (original, fix)
-    correctionReadBack = composingResynced
+    lastCorrectionContext = (prevForPersonal, ctx.sentenceStart)
+    correctionReadBack = wasResynced
+    if !wasResynced, !wasAddress, shortcut == nil {
+      stagePersonal(fix, previous: prevForPersonal, sentenceStart: ctx.sentenceStart)
+    }
     onEvent?(.autocorrected(original: original, replacement: fix))
     return true
   }
