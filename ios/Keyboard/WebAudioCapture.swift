@@ -322,6 +322,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     } catch (e) {
       if (gone()) { drop(st); if (c) c.close(); return; }
       drop(st); if (c) c.close();
+      if (navigator.audioSession) navigator.audioSession.type = 'ambient';
       cur = -1;
       post({ t: 'error', g, name: (e && e.name) || 'Error', message: (e && e.message) || String(e) });
     }
@@ -333,6 +334,8 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
       if (src) src.disconnect();
       if (stream) stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
       if (ctx) ctx.close();
+      // release play-and-record so other apps' music is not held at call/record routing after dictation (#112)
+      if (navigator.audioSession) navigator.audioSession.type = 'ambient';
     } catch (e) {}
     stream = ctx = src = proc = null;
   }
