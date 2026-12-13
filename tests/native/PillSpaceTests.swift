@@ -286,6 +286,75 @@ func runTests() {
         check(waitUntil(1.5) { visibleWindowNumbers().isEmpty && myPillWindowNumbers().isEmpty },
               "all layer-25 windows cleaned up after 25 show/hide cycles, left NS=\(visibleWindowNumbers()) CG=\(myPillWindowNumbers())")
     }
+
+    // 7. Non-blocking recording start in cursorBubble mode behind a hung focusReader + Pill-Off cleanup (#48).
+    runCase("cursorBubble recording start never blocks main thread and Pill-Off releases owned AX switches") {
+        var writes: [(pid_t, String, Bool)] = []
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in writes.append((pid, attr, val)); return .ok },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in }
+        )
+
+        let pill = Pill(accessibility: tracker)
+        pill.styleOverride = .cursorBubble
+        pill.opacity = 0
+        pill.initialFocusTimeout = 0.05
+        defer { pill.teardown() }
+
+        let readerEntered = DispatchSemaphore(value: 0)
+        let unblockReader = DispatchSemaphore(value: 0)
+        pill.focusReader = { _, _ in
+            readerEntered.signal()
+            _ = unblockReader.wait(timeout: .now() + 5)
+            return Pill.Focus(
+                caret: NSRect(x: 240, y: 240, width: 2, height: 18),
+                box: NSRect(x: 200, y: 200, width: 300, height: 80),
+                editable: true,
+                source: "fake-browser"
+            )
+        }
+
+        // Seed an owned browser switch before starting so we can verify Pill-Off releases it.
+        tracker.request(pid: 777, kind: .browser)
+        check(pill.style == .cursorBubble, "pill starts in cursorBubble mode")
+
+        let startAt = ProcessInfo.processInfo.systemUptime
+        step { pill.update(phase: "recording", partial: "", liveTranscript: false) }
+        let updateElapsed = ProcessInfo.processInfo.systemUptime - startAt
+        check(updateElapsed < 0.03,
+              "recording start returned immediately without blocking main thread (\(updateElapsed)s)")
+        check(readerEntered.wait(timeout: .now() + 1) == .success, "focusReader launched on followQueue")
+
+        // Fallback timer shows the pill even while focusReader is still hung.
+        check(waitUntil(0.5) { pill.isPanelVisible },
+              "pill showed via initialFocusTimeout fallback while focusReader was blocked")
+        let fallbackID = pill.panelNumber
+
+        // Once focusReader finishes, the pill stays visible and healthy.
+        unblockReader.signal()
+        spin(0.1)
+        check(pill.isPanelVisible && pill.panelNumber == fallbackID,
+              "pill remained visible after delayed focusReader completed")
+
+        // Switching Pill Off mid-dictation hides the panel and immediately releases owned AX switches.
+        step { pill.style = .off }
+        check(waitUntil(0.5) { !pill.isPanelVisible }, "switching Pill Off hides panel")
+        check(writes.contains(where: { $0.0 == 777 && $0.1 == "AXEnhancedUserInterface" && !$0.2 }),
+              "switching Pill Off released owned browser AX switch, writes=\(writes)")
+
+        // Switching Cursor Bubble -> Compact Bottom keeps Electron idle hold, then Bottom -> Off flushes it immediately.
+        pill.style = .cursorBubble
+        tracker.request(pid: 778, kind: .electron)
+        step { pill.style = .compactBottom }
+        check(!writes.contains(where: { $0.0 == 778 && !$0.2 }),
+              "switching Cursor Bubble -> Bottom preserves Electron idle hold, writes=\(writes)")
+        step { pill.style = .off }
+        check(writes.contains(where: { $0.0 == 778 && $0.1 == "AXManualAccessibility" && !$0.2 }),
+              "switching Bottom -> Off immediately releases held Electron AX switch, writes=\(writes)")
+    }
 }
 
 @main
@@ -296,6 +365,6 @@ struct PillSpaceTestRunner {
             print("\(failures) failed")
             exit(1)
         }
-        print("all 6 pill space cases passed")
+        print("all 7 pill space cases passed")
     }
 }
