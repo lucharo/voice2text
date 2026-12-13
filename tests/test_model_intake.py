@@ -103,6 +103,73 @@ class ModelIntakeSnapshotTest(unittest.TestCase):
         self.assertNotIn("tracked separately", faq)
         self.assertIsNone(re.search(r"issues/121", md))
 
+    def test_merge_prefers_fresh_disk_rerun_even_with_equal_wer_and_count(self) -> None:
+        cached = [
+            {
+                "set": "ls-clean",
+                "system": "parakeet-v3-coreml",
+                "base": "parakeet-v3-coreml",
+                "chunked": False,
+                "mode": "offline",
+                "n": 150,
+                "wer": 1.68,
+                "wait_p50": 0.05,
+                "wait_p90": 0.09,
+                "rtf": 0.008,
+                "peak_gb": 0.3,
+                "waits": [0.05, 0.06],
+            },
+            {
+                "set": "earnings22-aa",
+                "system": "parakeet-v3-coreml",
+                "base": "parakeet-v3-coreml",
+                "chunked": False,
+                "mode": "offline",
+                "n": 341,
+                "wer": 7.15,
+                "wait_p50": 0.18,
+                "wait_p90": 0.35,
+                "rtf": 0.009,
+                "peak_gb": 0.0,
+                "waits": [0.18],
+            },
+        ]
+        rerun = [
+            {
+                **cached[0],
+                "wait_p50": 0.08,
+                "wait_p90": 0.14,
+                "rtf": 0.012,
+                "peak_gb": 0.45,
+                "waits": [0.08, 0.10],
+            },
+        ]
+        merged = export_intake._merge_scored_rows(cached, rerun)
+        fresh = merged[("ls-clean", "parakeet-v3-coreml")]
+        self.assertEqual(fresh["wait_p50"], 0.08)
+        self.assertEqual(fresh["rtf"], 0.012)
+        self.assertEqual(fresh["peak_gb"], 0.45)
+        self.assertEqual(fresh["waits"], [0.08, 0.1])
+        # Cached row for an offloaded set without fresh disk scoring is preserved.
+        self.assertEqual(merged[("earnings22-aa", "parakeet-v3-coreml")]["wer"], 7.15)
+
+    def test_measurement_window_tracks_result_mtimes_not_rescore_time(self) -> None:
+        # 2026-09-29 and 2026-10-29 UTC
+        t_start = 1790640000.0
+        t_end = 1793232000.0
+        self.assertEqual(
+            export_intake._measurement_window([t_start, t_end]),
+            ("2026-09-29", "2026-10-29"),
+        )
+        # Missing disk mtimes fall back to prior snapshot provenance or 'unknown'.
+        self.assertEqual(
+            export_intake._measurement_window(
+                [], prior_meta={"measured_from": "2026-09-29", "measured_to": "2026-10-29"}
+            ),
+            ("2026-09-29", "2026-10-29"),
+        )
+        self.assertEqual(export_intake._measurement_window([]), ("unknown", "unknown"))
+
 
 if __name__ == "__main__":
     unittest.main()

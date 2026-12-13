@@ -1,7 +1,7 @@
 """Build the portable public snapshot and read-only WASM docs export for intake.py.
 
     # Rebuild snapshot.json from local ~/.v2t/eval/grid and models.toml, then export HTML
-    uv run --with polars python utils/model_intake/export_intake.py --rebuild-snapshot
+    uv run --with polars --with kaldialign --with num2words --with regex python utils/model_intake/export_intake.py --rebuild-snapshot
 
     # Re-export docs/public/intake/index.html from committed snapshot.json + intake.py
     uv run python utils/model_intake/export_intake.py
@@ -129,6 +129,55 @@ def _round_row(row: dict) -> dict:
     }
 
 
+def _merge_scored_rows(
+    cached_rows: list[dict],
+    disk_rows: list[dict],
+) -> dict[tuple[str, str], dict]:
+    """Merge cached parquet rows with freshly scored disk rows.
+
+    Freshly scored rows from current result files always win — even when WER and
+    clip count match — so reruns with updated latency, RTF, or memory replace
+    stale cache metrics. Cached rows are kept for cells whose external references
+    were offloaded (e.g. earnings22-aa when parents.tsv is absent).
+    """
+    by_key: dict[tuple[str, str], dict] = {}
+    for r in cached_rows:
+        if r["set"] in EXCLUDED_SETS or r["base"] in EXCLUDED_SYSTEMS:
+            continue
+        if r["set"] not in PUBLIC_SETS:
+            continue
+        by_key[(r["set"], r["system"])] = _round_row(r)
+
+    for r in disk_rows:
+        if r["set"] in EXCLUDED_SETS or r["base"] in EXCLUDED_SYSTEMS:
+            continue
+        if r["set"] not in PUBLIC_SETS:
+            continue
+        by_key[(r["set"], r["system"])] = _round_row(r)
+    return by_key
+
+
+def _measurement_window(
+    mtimes: list[float],
+    prior_meta: dict | None = None,
+) -> tuple[str, str]:
+    """Derive (measured_from, measured_to) strictly from result-file provenance.
+
+    Rescoring historical results updates scored_at to time.time(), which must not
+    extend measured_to. When no result files are on disk, preserve known dates
+    from an existing snapshot or report 'unknown'.
+    """
+    if mtimes:
+        first_dt = datetime.fromtimestamp(min(mtimes), timezone.utc)
+        last_dt = datetime.fromtimestamp(max(mtimes), timezone.utc)
+        return first_dt.strftime("%Y-%m-%d"), last_dt.strftime("%Y-%m-%d")
+    if prior_meta:
+        m_from = str(prior_meta.get("measured_from") or "unknown")
+        m_to = str(prior_meta.get("measured_to") or "unknown")
+        return m_from, m_to
+    return "unknown", "unknown"
+
+
 def build_snapshot() -> dict:
     """Assemble the public aggregate snapshot from ~/.v2t/eval/grid and models.toml."""
     import polars as pl
@@ -145,26 +194,19 @@ def build_snapshot() -> dict:
     meta = json.loads(meta_path.read_text())
     pq_rows = pl.read_parquet(pq_path).to_dicts()
 
-    by_key: dict[tuple[str, str], dict] = {}
-    for r in pq_rows:
-        if r["set"] in EXCLUDED_SETS or r["base"] in EXCLUDED_SYSTEMS:
-            continue
-        if r["set"] not in PUBLIC_SETS:
-            continue
-        by_key[(r["set"], r["system"])] = _round_row(r)
-
-    # Also include any complete public cells on disk that finished after scores.parquet
-    # (for example Nemotron Unified and Parakeet FluidAudio on Oct 28-29, 2026), while
-    # verifying every cell already in scores.parquet matches within 1e-6 WER points.
+    # Score every public set whose references are available on disk so fresh runs
+    # (including reruns with identical WER/n and updated waits/RTF/memory) always
+    # supersede scores.parquet, while offloaded sets keep their cached rows.
+    disk_rows: list[dict] = []
     for set_name in sorted(PUBLIC_SETS):
         if set_name == "earnings22-aa" and not grid.parent_texts(set_name):
-            # parents.tsv may be offloaded; earnings22-aa is already in scores.parquet.
+            # parents.tsv may be offloaded; earnings22-aa is preserved from scores.parquet.
             continue
         for r in grid.score_set(set_name):
             base = r["system"].removesuffix(grid.CHUNKED)
             if base in EXCLUDED_SYSTEMS:
                 continue
-            cand = _round_row({
+            disk_rows.append({
                 "set": set_name,
                 "system": r["system"],
                 "base": base,
@@ -178,16 +220,8 @@ def build_snapshot() -> dict:
                 "peak_gb": r["peak_gb"],
                 "waits": r["waits"],
             })
-            key = (set_name, r["system"])
-            if key in by_key:
-                prev = by_key[key]
-                if abs(prev["wer"] - cand["wer"]) > 1e-4 or prev["n"] != cand["n"]:
-                    raise SystemExit(
-                        f"Mismatch between scores.parquet and disk for {key}: "
-                        f"parquet=({prev['n']}, {prev['wer']}) vs disk=({cand['n']}, {cand['wer']})"
-                    )
-            else:
-                by_key[key] = cand
+
+    by_key = _merge_scored_rows(pq_rows, disk_rows)
 
     reg = tomllib.loads(MODELS_TOML.read_text())
     all_models, all_systems, all_sources = reg["models"], reg["systems"], reg["sources"]
@@ -213,7 +247,7 @@ def build_snapshot() -> dict:
         if by_key[k]["base"] in systems
     ]
 
-    # Measurement timestamps from the grid's public results on disk (or meta.json fallback).
+    # Measurement window comes strictly from public result-file provenance (not scored_at).
     mtimes: list[float] = []
     for set_name in PUBLIC_SETS:
         set_dir = grid.RESULTS / set_name
@@ -222,18 +256,22 @@ def build_snapshot() -> dict:
                 base = p.stem.removesuffix(".chunked")
                 if base in systems:
                     mtimes.append(p.stat().st_mtime)
-    first_dt = datetime.fromtimestamp(min(mtimes), timezone.utc) if mtimes else datetime.fromtimestamp(meta["scored_at"], timezone.utc)
-    last_ts = max([meta["scored_at"], *mtimes]) if mtimes else meta["scored_at"]
-    last_dt = datetime.fromtimestamp(last_ts, timezone.utc)
+    prior_meta = (
+        json.loads(SNAPSHOT_JSON.read_text(encoding="utf-8")).get("meta")
+        if SNAPSHOT_JSON.exists()
+        else None
+    )
+    measured_from, measured_to = _measurement_window(mtimes, prior_meta=prior_meta)
+    scored_at = round(float(meta["scored_at"]), 3)
 
     snapshot = {
         "schema": 1,
         "meta": {
             "scope": "Mac speech-to-text models and engines only (iPhone transcription and cleanup benchmarks are separate).",
             "machine": "Apple M4 Pro, one model on the GPU or Neural Engine at a time.",
-            "measured_from": first_dt.strftime("%Y-%m-%d"),
-            "measured_to": last_dt.strftime("%Y-%m-%d"),
-            "scored_at": round(float(last_ts), 3),
+            "measured_from": measured_from,
+            "measured_to": measured_to,
+            "scored_at": scored_at,
             "scorer": "Open ASR Leaderboard normalisation and compound-merging word alignment (utils/asr_grid/oasr).",
             "excluded": "Personal dictations (wispr) and audio recordings are excluded from this public snapshot.",
             "incomplete": {},
