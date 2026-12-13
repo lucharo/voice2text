@@ -2124,6 +2124,9 @@ final class Pill: NSObject {
     override init() {
         super.init()
         panel.contentView = view
+        view.onSizeChange = { [weak self] in
+            if self?.visible == true { self?.position() }
+        }
         // Drawn as a light chip: an inline bezel reads as disabled in a panel
         // that is never key.
         undoButton.isBordered = false
@@ -2387,9 +2390,10 @@ final class Pill: NSObject {
         }
         x = min(max(x, area.minX + 8), area.maxX - size.width - 8)
         y = min(max(y, area.minY + 8), top - size.height - 8)
-        // The tail's base, as far along as keeps its tip on the caret after clamping.
-        view.tailX = min(max((tipX ?? (x + size.width / 2)) - x + PillView.tail + 3, PillView.tail + 9),
-                         size.width - 12)
+        // The tail's base, as far along the pill capsule as keeps its tip on the caret after clamping.
+        let bodyWidth = min(view.pillBodyWidth, size.width)
+        view.tailX = min(max((tipX ?? (x + bodyWidth / 2)) - x + PillView.tail + 3, PillView.tail + 9),
+                         max(PillView.tail + 9, bodyWidth - 12))
         panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
         undoButton.frame = NSRect(x: size.width - 92, y: 6, width: 80, height: 22)
         panel.invalidateShadow()
@@ -2745,11 +2749,26 @@ final class PillView: NSView {
     var statusText = ""
     var statusIcon = StatusIcon.spinner
     var style = PillStyle.cursorBubble
+    /// Injectable monotonic clock for deterministic native tests.
+    var now: () -> TimeInterval = { CACurrentMediaTime() }
+    /// Notifies `Pill` when the elapsed counter widens across a digit boundary (e.g. 9:59 -> 10:00).
+    var onSizeChange: (() -> Void)?
     var phase = "idle" {
         didSet {
-            if phase == "cleaning" && oldValue != "cleaning" { cleaningSince = CACurrentMediaTime(); cleaningTenths = 0 }
+            if phase == "recording" && oldValue != "recording" {
+                recordingSince = now()
+                recordingSeconds = 0
+            }
+            if phase == "cleaning" && oldValue != "cleaning" {
+                cleaningSince = now()
+                cleaningTenths = 0
+            }
         }
     }
+    private var recordingSince: TimeInterval = 0
+    /// Whole seconds elapsed since recording started, moved on only by begin()/tick() so
+    /// the menu app's one-second refresh redraw cannot shift a second early.
+    private(set) var recordingSeconds = 0
     private var cleaningSince = CACurrentMediaTime()
     /// The cleanup count in tenths of a second, moved on only by tick(). The menu app's
     /// one-second refresh redraws the pill between ticks, and a count read off the clock
@@ -2766,22 +2785,52 @@ final class PillView: NSView {
     /// The tail tip's distance from the bubble's left edge with the base's middle
     /// at its leftmost (tail + 9 pt in): the tip runs tail + 3 pt left of it.
     static let tipInset: CGFloat = 6
+    static let timerGap: CGFloat = 6
+    static let timerHeight: CGFloat = 24
+    static let timerFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
 
-    var compactSize: NSSize {
+    var showsRecordingTimer: Bool { phase == "recording" }
+    var recordingTimerText: String { Self.formatElapsed(recordingSeconds) }
+
+    /// Format elapsed seconds as `m:ss` (`0:00`, `0:14`, `1:05`, `12:34`), switching to
+    /// `h:mm:ss` at one hour (`1:00:00`).
+    static func formatElapsed(_ totalSeconds: Int) -> String {
+        let clamped = max(0, totalSeconds)
+        let hours = clamped / 3600
+        let minutes = (clamped % 3600) / 60
+        let seconds = clamped % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+
+    var timerChipWidth: CGFloat {
+        let digits = ceil((recordingTimerText as NSString).size(withAttributes: [.font: Self.timerFont]).width)
+        return max(44, digits + 16)
+    }
+
+    var pillBodyWidth: CGFloat {
         // Reuse the waveform-only pill width when there are no words to show.
         let textWidth = min(252, ceil((partial as NSString).size(withAttributes: [.font: Self.font]).width))
         let statusWidth = ceil((statusText as NSString).size(withAttributes: [.font: Self.font]).width)
         let noticeWidth = min(320, ceil((notice as NSString).size(withAttributes: [.font: Self.font]).width))
-        let width: CGFloat = phase == "recording" && !notice.isEmpty ? 16 + 44 + 12 + noticeWidth + 16
+        return phase == "recording" && !notice.isEmpty ? 16 + 44 + 12 + noticeWidth + 16
             : phase == "recording" && !partial.isEmpty ? 16 + 44 + 12 + textWidth + 16
             : phase == "status" ? 14 + (statusIcon == .spinner ? 28 : 16) + 8 + statusWidth + 16
             : phase == "cleaning" ? 132 : 116
-        return NSSize(width: width, height: 34 + (style == .cursorBubble ? Self.tail : 0))
+    }
+
+    var compactSize: NSSize {
+        let timerExtra = showsRecordingTimer ? Self.timerGap + timerChipWidth : 0
+        return NSSize(width: pillBodyWidth + timerExtra, height: 34 + (style == .cursorBubble ? Self.tail : 0))
     }
 
     func begin() {
         bars = [CGFloat](repeating: 0, count: bars.count)
         loudest = nil
+        recordingSince = now()
+        recordingSeconds = 0
     }
 
     func push(_ rms: Double) {
@@ -2796,8 +2845,11 @@ final class PillView: NSView {
             bars.removeFirst()
             bars.append(((bars.last ?? 0) + next) / 2)
             loudest = nil
+            let previousWidth = timerChipWidth
+            recordingSeconds = max(0, Int(now() - recordingSince))
+            if timerChipWidth != previousWidth { onSizeChange?() }
         } else if phase == "cleaning" {
-            cleaningTenths = Int((CACurrentMediaTime() - cleaningSince) * 10)
+            cleaningTenths = Int((now() - cleaningSince) * 10)
         }
         needsDisplay = true
     }
@@ -2810,6 +2862,11 @@ final class PillView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         var body = bounds
+        let timerReserved = showsRecordingTimer ? Self.timerGap + timerChipWidth : 0
+        let drawTimerChip = showsRecordingTimer && body.width > timerReserved + 44
+        if drawTimerChip {
+            body.size.width -= timerReserved
+        }
         let bubble = hasTail
         if bubble {
             body.size.height -= Self.tail
@@ -2896,6 +2953,26 @@ final class PillView: NSView {
         } else {
             drawBars(in: body.insetBy(dx: 16, dy: 9))
         }
+        if drawTimerChip {
+            let chipWidth = bounds.width - body.maxX - Self.timerGap
+            let chipRect = NSRect(
+                x: body.maxX + Self.timerGap,
+                y: body.midY - Self.timerHeight / 2,
+                width: chipWidth,
+                height: Self.timerHeight
+            )
+            let chipPath = NSBezierPath(
+                roundedRect: chipRect.insetBy(dx: 0.5, dy: 0.5),
+                xRadius: Self.timerHeight / 2, yRadius: Self.timerHeight / 2
+            )
+            NSColor(white: 0.07, alpha: 0.92).setFill()
+            chipPath.fill()
+            NSColor(white: 1, alpha: 0.14).setStroke()
+            chipPath.stroke()
+            let recordingElapsed = recordingTimerText
+            drawText(recordingElapsed, in: chipRect, color: NSColor(white: 1, alpha: 0.88),
+                     font: Self.timerFont, alignment: .center)
+        }
     }
 
     /// Drop the oldest whole words when live text overflows the compact width.
@@ -2937,10 +3014,11 @@ final class PillView: NSView {
         }
     }
 
-    private func drawText(_ text: String, in rect: NSRect, color: NSColor, truncation: NSLineBreakMode = .byTruncatingTail) {
+    private func drawText(_ text: String, in rect: NSRect, color: NSColor, truncation: NSLineBreakMode = .byTruncatingTail,
+                          font: NSFont = PillView.font, alignment: NSTextAlignment = .left) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = truncation
-        let font = Self.font
+        paragraph.alignment = alignment
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
         let line = ceil(font.ascender - font.descender)
         let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
