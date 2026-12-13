@@ -236,6 +236,46 @@ Vertex AI by default (`--provider openrouter` for the same model through OpenRou
 so a rerun after a cleanup change pays only for the drafts that changed (about $9 for a full run,
 2 Dec 2026). The steps are in the script's docstring.
 
+### Dictation leaderboard
+
+[`leaderboard.py`](leaderboard.py) ranks whole dictation setups on the same 151 clips in three
+kinds: a speech model alone (raw transcript), a speech model followed by a cleanup model, and a
+speech model with a built-in clean mode (Cohere Transcribe 2's `transcript_mode="clean"`). The
+speech models run through the grid (`grid.py run --set voicearena`, clips converted to 16 kHz), the
+cleanup through `cleanup_hillclimb.py run --set va@<system> --variant casual` with v2t's shipped
+casual prompt, and the judge is the one above. Waits are medians on Max (M1 Max, 64 GB, 11 Dec
+2026); a cleanup setup's wait is the speech model's plus the cleanup's.
+
+![Dictation leaderboard on Voice Arena's 151 public clips](fig/2026-12-13-dictation-leaderboard.png)
+
+| Setup | Kind | ZER (95% CI) | AMEND (95% CI) | Wait, median | Weights |
+|---|---|--:|--:|--:|--:|
+| Cohere Transcribe 2, clean mode + Qwen3.5 0.8B cleanup | ASR + cleanup | 64.9% (57.0 to 72.2) | 0.92% (0.67 to 1.20) | 0.74 s | 4.92 GB |
+| Cohere Transcribe 2, clean mode | ASR with built-in clean mode | 64.9% (57.0 to 72.2) | 1.01% (0.74 to 1.34) | 0.60 s | 4.29 GB |
+| Cohere Transcribe 2 + Qwen3.5 0.8B cleanup | ASR + cleanup | 62.3% (54.3 to 69.5) | 1.08% (0.80 to 1.40) | 0.73 s | 4.92 GB |
+| Cohere Transcribe 2 | ASR alone | 60.9% (53.0 to 68.2) | 1.22% (0.92 to 1.58) | 0.60 s | 4.29 GB |
+| Cohere Transcribe 2 Nano, clean mode + Qwen3.5 0.8B cleanup | ASR + cleanup | 55.6% (47.7 to 63.6) | 1.11% (0.85 to 1.42) | 0.43 s | 1.54 GB |
+| Cohere Transcribe 2 Nano + Qwen3.5 0.8B cleanup | ASR + cleanup | 55.0% (47.0 to 62.9) | 1.25% (0.96 to 1.60) | 0.43 s | 1.54 GB |
+| Cohere Transcribe 2 Nano, clean mode | ASR with built-in clean mode | 54.3% (46.4 to 62.3) | 1.20% (0.93 to 1.52) | 0.31 s | 0.91 GB |
+| Cohere Transcribe 2 Nano | ASR alone | 53.0% (45.0 to 60.9) | 1.36% (1.05 to 1.71) | 0.30 s | 0.91 GB |
+| Parakeet v3 Core ML (v2t default) + Qwen3.5 0.8B cleanup | ASR + cleanup | 47.7% (39.7 to 55.6) | 1.61% (1.26 to 1.99) | 0.27 s | 1.26 GB |
+| Parakeet v3 Core ML (v2t default) | ASR alone | 45.7% (37.7 to 53.6) | 1.86% (1.47 to 2.29) | 0.15 s | 0.63 GB |
+
+Paired over the same clips, the speech model matters more than either cleanup: Cohere Transcribe 2
+Nano alone needs no edit on 7.3 points more drafts than Parakeet v3 (+2.0 to +12.6), and Cohere
+Transcribe 2 in clean mode on 10.6 more than Nano in clean mode (+6.0 to +15.9). The 0.8B cleanup
+adds 0.0 to 2.0 points to each speech model, every interval crossing zero. Clean mode adds 4.0
+points to Cohere Transcribe 2 (+1.3 to +7.3) and 1.3 to Nano (−1.3 to +4.0), whose clean mode
+changes only 14 of 151 drafts. Parakeet's raw score here (45.7%) is two points under the 47.7% in
+the cleanup table below, which came through `v2t transcribe` rather than the grid; the intervals
+overlap.
+
+Only the core ten setups were judged (492 new judge prompts, 13 Dec 2026, on the Claude
+subscription through `--provider subscription`; about $25 at list price had it gone through the API).
+Whisper large-v3 turbo, Underdog Bark 3.0 Clean and the 2B cleanup have drafts and the free stand-in
+score (`leaderboard.py board --proxy`), not judge scores. Adding a model: the
+[`onboard-asr-model`](../../.claude/skills/onboard-asr-model/SKILL.md) skill, section 5.
+
 ### Hill-climbing the casual cleanup
 
 [`cleanup_hillclimb.py`](cleanup_hillclimb.py) tunes the casual cleanup without tuning on Voice

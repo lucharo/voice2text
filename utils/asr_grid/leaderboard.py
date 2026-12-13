@@ -218,7 +218,7 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
     ax = axes[0]
     for y, p in enumerate(reversed(ranked)):
         lo, hi = (100 * x for x in p["ZER_ci"])
-        ax.plot([lo, hi], [y, y], color=grey, lw=1.4)
+        ax.plot([lo, hi], [y, y], color=grey, lw=1.4, marker="|", ms=6)
         mark(ax, 100 * p["ZER"], y, p, 55)
         ax.annotate(f"{100 * p['ZER']:.1f}", (hi, y), xytext=(5, 0), textcoords="offset points", va="center",
                     fontsize=8.5, color=grey)
@@ -264,26 +264,57 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
         renderer = fig.canvas.get_renderer()
         r = 7 * fig.dpi / 72
         dots = [ax.transData.transform((p[key], 100 * p["ZER"])) for p in pts]
-        cis = [(ax.transData.transform((p[key], 100 * p["ZER_ci"][0])), ax.transData.transform((p[key], 100 * p["ZER_ci"][1])))
-               for p in pts]
         boxes = []
+        # the front and each arrow, sampled every 3 px, so no name sits on a line
+        segs = [(f[i], f[i + 1]) for i in range(len(f) - 1)] + [(alone[p["system"]], p) for p in pts
+                                                                  if p["run"] and p["system"] in alone]
+        for p in pts:  # each interval as a segment too
+            segs.append((dict(p, ZER=p["ZER_ci"][0]), dict(p, ZER=p["ZER_ci"][1])))
+        lines = []  # each line as its sampled points
+        for a, b in segs:
+            (x0, y0), (x1, y1) = (ax.transData.transform((q[key], 100 * q["ZER"])) for q in (a, b))
+            n = max(2, int(((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5 / 3))
+            lines.append([(x0 + (x1 - x0) * t / n, y0 + (y1 - y0) * t / n) for t in range(n + 1)])
+
+        def clash(bb, own, ambiguous_ok=False):
+            """How badly a name's box collides: leaving the axes, then other names and markers, then lines,
+            then sitting nearer another marker than its own."""
+            def gap(x, y):  # from the box's nearest edge to a point
+                return ((max(bb.x0 - x, 0, x - bb.x1)) ** 2 + (max(bb.y0 - y, 0, y - bb.y1)) ** 2) ** 0.5
+            mine = gap(*own)
+            out = not (ax.bbox.x0 + r < bb.x0 and bb.x1 < ax.bbox.x1 - r and ax.bbox.y0 < bb.y0 and bb.y1 < ax.bbox.y1)
+            return (1000 * out + 100 * sum(bb.overlaps(b) for b in boxes)
+                    + 40 * sum(bb.x0 - r < x < bb.x1 + r and bb.y0 - r < y < bb.y1 + r for x, y in dots)
+                    + 30 * sum(any(bb.x0 - 3 < x < bb.x1 + 3 and bb.y0 - 3 < y < bb.y1 + 3 for x, y in line)
+                               for line in lines)
+                    + 20 * (not ambiguous_ok and any(gap(x, y) < mine for x, y in dots)))
+
+        near = [(dx * k, dy) for k in (1, 2) for dx, dy in ((-9, 0), (9, 0), (-9, -11), (-9, 11), (9, -11), (9, 11),
+                                                            (-9, -22), (-9, 22), (9, -22), (9, 22))]
+        # farther out, tied to the point by a hairline, so crowding never leaves a name ambiguous
+        far = [(dx, dy) for dy in (-45, 45, -30, 30, -60, 60, 0) for dx in (-45, 45, -25, 25)]
         for p in sorted(alone.values(), key=lambda p: -p["ZER"]):
-            for dx, dy, ha in ((-9, 0, "right"), (9, 0, "left"), (-9, -11, "right"), (-9, 11, "right"), (9, -11, "left"),
-                               (9, 11, "left"), (-9, -22, "right"), (-9, 22, "right"), (9, 0, "left")):
-                t = ax.annotate(SHORT.get(p["system"], p["label"]), (p[key], 100 * p["ZER"]), xytext=(dx, dy),
-                                textcoords="offset points", ha=ha, va="center", fontsize=9)
-                bb = t.get_window_extent(renderer).expanded(1.05, 1.15)
-                inside = ax.bbox.x0 + r < bb.x0 and bb.x1 < ax.bbox.x1 - r
-                if inside and not any(bb.x0 - r < x < bb.x1 + r and bb.y0 - r < y < bb.y1 + r for x, y in dots) and \
-                        not any(bb.x0 < lo[0] < bb.x1 and lo[1] < bb.y1 and hi[1] > bb.y0 for lo, hi in cis) and \
-                        not any(bb.overlaps(b) for b in boxes):
+            xy = (p[key], 100 * p["ZER"])
+            best = None
+            for dx, dy in near + far:  # the nearest clear place first; else the least crowded
+                leader = (dx, dy) in far
+                t = ax.annotate(SHORT.get(p["system"], p["label"]), xy, xytext=(dx, dy), textcoords="offset points",
+                                ha="right" if dx < 0 else "left", va="center", fontsize=9,
+                                arrowprops=dict(arrowstyle="-", color=grey, lw=0.6, shrinkA=1, shrinkB=6)
+                                if leader else None)
+                # the text's own box: an Annotation's extent also spans its hairline
+                t.update_positions(renderer)
+                bb = matplotlib.text.Text.get_window_extent(t, renderer).expanded(1.05, 1.15)
+                c = clash(bb, ax.transData.transform(xy), ambiguous_ok=leader) + 5 * leader
+                if best is None or c < best[0]:
+                    if best:
+                        best[1].remove()
+                    best = (c, t, bb)
+                else:
+                    t.remove()
+                if c == 0:
                     break
-                t.remove()
-            else:  # nowhere clear: keep the first place
-                t = ax.annotate(SHORT.get(p["system"], p["label"]), (p[key], 100 * p["ZER"]), xytext=(-9, 0),
-                                textcoords="offset points", ha="right", va="center", fontsize=9)
-                bb = t.get_window_extent(renderer)
-            boxes.append(bb)
+            boxes.append(best[2])
     axes[1].set_title("Quality against speed", loc="left", fontweight="bold")
     axes[2].set_title("Quality against storage", loc="left", fontweight="bold")
     for ax in axes:

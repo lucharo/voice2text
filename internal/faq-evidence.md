@@ -530,6 +530,40 @@ clips and 89% of Parakeet's, so these are hot-phone times for both.
 _Created: 2026-12-10 · Verified: 2026-12-11 against `~/.v2t/eval/grid/nano-pareto-scores.json` on Max
 and `~/.v2t/eval/phone-jobs/cohere-nano/` on the M1._
 
+## How does Cohere Transcribe 2 Nano do on Voice Arena's dictation edits, and which dictation setup scores best?
+
+**Short answer:** On Voice Arena's 151 public Dictation Bench clips, judged by their AMEND judge
+(Claude Opus 5.5), Cohere Transcribe 2 Nano's raw transcripts need no edit 53.0% of the time
+(45.0 to 60.9) with 1.36% of characters edited, against Parakeet v3 Core ML's 45.7% and 1.86%:
+7.3 points more drafts with no edit, paired over the same clips (+2.0 to +12.6). Its clean mode
+changes only 14 drafts and reaches 54.3%; with v2t's casual cleanup on Qwen3.5 0.8B it reaches
+55.0% verbatim and 55.6% in clean mode. The best setup measured is Cohere Transcribe 2 (2B) in
+clean mode, 64.9% alone (0.60 s, 4.29 GB) and 64.9% with the cleanup, which only lowers its edit
+rate (1.01% to 0.92%). Its clean mode adds 4.0 points over verbatim (+1.3 to +7.3). The 0.8B
+cleanup adds 0.0 to 2.0 points to each speech model, every interval crossing zero, so on these
+clips the speech model matters more than the cleanup.
+
+| Setup | ZER (95% CI) | AMEND | Wait, median | Weights |
+|---|--:|--:|--:|--:|
+| Cohere Transcribe 2, clean mode (+ 0.8B cleanup) | 64.9% (57.0 to 72.2) | 1.01% (0.92%) | 0.60 s (0.74 s) | 4.29 GB (4.92 GB) |
+| Cohere Transcribe 2 (+ 0.8B cleanup) | 60.9% (62.3%) | 1.22% (1.08%) | 0.60 s (0.73 s) | 4.29 GB (4.92 GB) |
+| Cohere Transcribe 2 Nano, clean mode (+ 0.8B cleanup) | 54.3% (55.6%) | 1.20% (1.11%) | 0.31 s (0.43 s) | 0.91 GB (1.54 GB) |
+| Cohere Transcribe 2 Nano (+ 0.8B cleanup) | 53.0% (55.0%) | 1.36% (1.25%) | 0.30 s (0.43 s) | 0.91 GB (1.54 GB) |
+| Parakeet v3 Core ML, v2t's default (+ 0.8B cleanup) | 45.7% (47.7%) | 1.86% (1.61%) | 0.15 s (0.27 s) | 0.63 GB (1.26 GB) |
+
+Waits are medians on Max (M1 Max, 64 GB) through the grid, so Nano's runs through transformers;
+its Core ML port waits about the same (see the Nano Pareto entry above). Every interval is wide
+at 151 clips: neighbouring rows overlap. The full table, figure and method are in
+[`utils/asr_grid/README.md`](../utils/asr_grid/README.md), "Dictation leaderboard".
+
+### Sources
+
+- `utils/asr_grid/leaderboard.py board` over `~/.v2t/eval/voicearena/scored-asr-*+casual@0.8b.csv`
+  on the M1 (the drafts were made on Max, `~/.v2t/eval/grid/results/voicearena/`).
+- [#220](https://github.com/lucharo/voice2text/issues/220), the Voice Arena judge.
+
+_Created: 2026-12-13 · Verified: 2026-12-13 against `~/.v2t/eval/voicearena/board.json` on the M1._
+
 ## Which Macs were the benchmarks run on?
 
 **Short answer:** The ASR grid (#54, #51, #56) ran on an M4 Pro with 48 GB. The `just bench`
