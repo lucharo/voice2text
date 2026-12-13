@@ -2242,26 +2242,85 @@ class VoiceToText:
         cleaned_text = config.apply_replacements(cleaned_text, self.replacements)
 
         t0 = time.perf_counter()
+        with self.lifecycle_lock:
+            if self.cancel_requested:
+                return
+        # Acquire the shared clipboard lease before publishing "delivering" so a
+        # recent-dictation paste finishes its delivery window and restores the user's
+        # clipboard first, and so a focus switch during the wait never pastes into
+        # the wrong app (#225).
+        intended_pid = self._frontmost_pid()
+        clipboard_lock = None
+        paste_error = None
+        try:
+            clipboard_lock, waited = self._acquire_clipboard_lock()
+            if waited and intended_pid is not None and self._frontmost_pid() != intended_pid:
+                paste_error = "destination app changed while waiting for clipboard"
+        except RuntimeError as error:
+            paste_error = str(error)
+
+        if paste_error is not None:
+            if clipboard_lock is not None:
+                try:
+                    os.close(clipboard_lock)
+                except OSError:
+                    pass
+            with self.lifecycle_lock:
+                if self.cancel_requested:
+                    return
+            logger.warning(f"Skipped paste ({paste_error}); transcript saved to history")
+            warning = self._warn_about_level(levels, audio_s)
+            self._record(
+                audio_s,
+                levels,
+                level_warning=warning or None,
+                streamed=streamed,
+                stt_s=round(stt_s, 3),
+                cleanup_engine=self.cfg.cleanup_engine if self.cleaner else None,
+                cleanup_model=self.cleaner.model_id if self.cleaner else None,
+                mode=self.cfg.mode,
+                cleanup_chunks=stats.get("chunks"),
+                cleanup_guarded=stats.get("guarded"),
+                cleanup_limited=stats.get("limited"),
+                cleanup_s=round(cleanup_s, 3),
+                replacements=len(fired),
+                raw=raw_text,
+                clean=cleaned_text,
+                outcome=f"error: {paste_error}",
+                **extra,
+            )
+            return
+
         # An Esc queued behind a hotkey event (the release that queued this dictation)
         # gets its turn before the paste decision; it is handled within milliseconds
         # unless a microphone is opening, so the wait is bounded.
         deadline = time.perf_counter() + 2.0
-        while True:
-            with self.lifecycle_lock:
-                if self.cancel_requested:
-                    return
-                # Serialize the final paste decision with Esc. Once pasted, Esc
-                # belongs to the target app; never claim that a paste was cancelled.
-                with self.paste_gate:
-                    go = not self.esc_waiting or time.perf_counter() >= deadline
+        self._pending_clipboard_lock = clipboard_lock
+        try:
+            while True:
+                with self.lifecycle_lock:
+                    if self.cancel_requested:
+                        return
+                    # Serialize the final paste decision with Esc. Once pasted, Esc
+                    # belongs to the target app; never claim that a paste was cancelled.
+                    with self.paste_gate:
+                        go = not self.esc_waiting or time.perf_counter() >= deadline
+                        if go:
+                            self.delivered = True
                     if go:
-                        self.delivered = True
-                if go:
-                    # The pill fades out as the paste lands, before the caret moves.
-                    self._set_state("delivering")
-                    self.paste_to_cursor(cleaned_text)
-                    break
-            time.sleep(0.01)  # outside the lock: the queued cancel needs it
+                        # The pill fades out as the paste lands, before the caret moves.
+                        self._set_state("delivering")
+                        self.paste_to_cursor(cleaned_text)
+                        break
+                time.sleep(0.01)  # outside the lock: the queued cancel needs it
+        finally:
+            leftover = getattr(self, "_pending_clipboard_lock", None)
+            self._pending_clipboard_lock = None
+            if leftover is not None:
+                try:
+                    os.close(leftover)
+                except OSError:
+                    pass
         paste_s = time.perf_counter() - t0
         logger.success(f"Pasted ({paste_s:.2f}s)")
 
@@ -2360,7 +2419,71 @@ class VoiceToText:
             self.restore_clipboard()  # an earlier paste's clipboard first, so it is the one saved
             self._paste_locked(pasteboard, text, press, NSPasteboardTypeString)
 
+    def _frontmost_pid(self) -> int | None:
+        """Process ID of the currently frontmost macOS application, or None if unavailable."""
+        try:
+            from AppKit import NSWorkspace
+
+            app = NSWorkspace.sharedWorkspace().frontmostApplication()
+            return int(app.processIdentifier()) if app is not None else None
+        except Exception:
+            return None
+
+    def _acquire_clipboard_lock(self) -> tuple[int | None, bool]:
+        """Exclusive flock(2) on run/clipboard.lock shared with the Mac menu app's Recent
+        dictations menu (#225), held across a paste until its clipboard restore finishes.
+        Returns (fd_or_none_if_open_failed, waited). Raises RuntimeError on contention
+        timeout so the clipboard is never overwritten while another owner holds it."""
+        import fcntl
+
+        # Flush our own prior paste first so we never contend with our own lock fd.
+        self.restore_clipboard()
+
+        lock_path = config.run_dir() / "clipboard.lock"
+        try:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        except OSError:
+            return None, False
+        deadline = time.monotonic() + CLIPBOARD_RESTORE_S + 1.0
+        waited = False
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd, waited
+            except BlockingIOError:
+                waited = True
+                if time.monotonic() >= deadline:
+                    os.close(fd)
+                    raise RuntimeError("clipboard lease timed out") from None
+                time.sleep(0.025)
+            except OSError:
+                os.close(fd)
+                return None, waited
+
     def _paste_locked(self, pasteboard, text: str, press, text_type) -> None:
+        handed = getattr(self, "_pending_clipboard_lock", None)
+        if handed is not None:
+            self._pending_clipboard_lock = None
+            lock_fd, waited = handed, False
+            intended_pid = None
+        else:
+            intended_pid = self._frontmost_pid()
+            lock_fd, waited = self._acquire_clipboard_lock()
+
+        def release_lock() -> None:
+            nonlocal lock_fd
+            if lock_fd is not None:
+                fd, lock_fd = lock_fd, None
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+        if waited and intended_pid is not None and self._frontmost_pid() != intended_pid:
+            release_lock()
+            raise RuntimeError("destination app changed while waiting for clipboard")
+
         saved = None
         for _ in range(2):
             snapshot_change = pasteboard.changeCount()
@@ -2376,15 +2499,19 @@ class VoiceToText:
                 saved = snapshot
                 break
         if saved is None:
+            release_lock()
             raise RuntimeError("clipboard changed while preparing paste")
         dictated_change = None
 
         def restore():
-            if dictated_change is not None and pasteboard.changeCount() != dictated_change:
-                return  # the user (or an app) wrote the clipboard since: keep theirs
-            pasteboard.clearContents()
-            if saved:
-                pasteboard.writeObjects_(_pasteboard_items(saved))
+            try:
+                if dictated_change is not None and pasteboard.changeCount() != dictated_change:
+                    return  # the user (or an app) wrote the clipboard since: keep theirs
+                pasteboard.clearContents()
+                if saved:
+                    pasteboard.writeObjects_(_pasteboard_items(saved))
+            finally:
+                release_lock()
 
         try:
             pasteboard.clearContents()

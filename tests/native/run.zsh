@@ -8,6 +8,7 @@
 #   PillSpaceTests.swift         the Mac pill's Space recovery, panel renewal and hide/show lifecycle
 #   MenuAppModeTests.swift       the Mac menu's per-app processing mode row (#233)
 #   PillTimerTests.swift         the Mac pill's recording elapsed-time counter
+#   RecentDictationsTests.swift  the Mac Recent dictations menu (#225)
 set -euo pipefail
 repo="${0:A:h:h:h}"
 out="$(mktemp -d)"
@@ -44,6 +45,9 @@ xcrun swiftc -parse-as-library -target "$target" \
 xcrun swiftc -parse-as-library -target "$target" \
   "$out/PillSlice.swift" "$repo/tests/native/PillTimerTests.swift" \
   -framework AppKit -framework ApplicationServices -o "$out/pill-timer-tests"
+xcrun swiftc -parse-as-library -target "$target" \
+  "$out/PillSlice.swift" "$repo/v2t/native/RecentDictationsMenu.swift" "$repo/tests/native/RecentDictationsTests.swift" \
+  -framework AppKit -framework ApplicationServices -framework Carbon -lsqlite3 -o "$out/recent-dictations-tests"
 "$out/dictionary-sync-tests"
 "$out/external-engine-tests"
 "$out/input-audio-tests"
@@ -52,3 +56,4 @@ xcrun swiftc -parse-as-library -target "$target" \
 "$out/pill-space-tests" -pillPlacement bottom
 "$out/menu-app-mode-tests"
 "$out/pill-timer-tests"
+"$out/recent-dictations-tests"
