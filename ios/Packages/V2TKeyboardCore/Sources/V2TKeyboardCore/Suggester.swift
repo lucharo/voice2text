@@ -482,7 +482,9 @@ public final class Suggester: @unchecked Sendable {
   func isNameEntry(_ word: String) -> Bool {
     guard EntryCase(word) == .name else { return false }
     let key = Lexicon.fold(word)
-    return lexicons.contains { lex in lex.exactRange(key).contains { lex.word($0) == word } }
+    if lexicons.contains(where: { lex in lex.exactRange(key).contains { lex.word($0) == word } }) { return true }
+    if let model = personal, model.isKnown(word), EntryCase(model.displayWord(for: word)) == .name { return true }
+    return false
   }
 
   /// The ways `literal` cuts into two words of one lexicon, each a lowercase word the bar may suggest (frequency

@@ -410,6 +410,9 @@ struct PersonalLanguageModelTests {
     s.personal = personal
     let bar = s.suggestions(for: taps("zorbl", en), context: TypingContext(before: "meet ")).map(\.word)
     #expect(bar.contains("Zorblax"), "expected capitalised Zorblax in \(bar)")
+    // A capitalised mid-sentence typo of a learned personal name autocorrects to that name.
+    let fix = s.autocorrection(for: taps("Zorblxa", en), context: TypingContext(before: "meet "))
+    #expect(fix == "Zorblax", "expected mid-sentence typo Zorblxa to autocorrect to Zorblax, got \(String(describing: fix))")
   }
 
   @Test func personallyFrequentBuiltInWordOutsideStaticTopThreeEntersCompletionsInUnseenContext() throws {
@@ -432,11 +435,16 @@ struct PersonalLanguageModelTests {
     let (e, _) = try makeEngine(personal: personal)
 
     type("hello @alice ", into: e, start: 0)
+    type("@bob morning\n", into: e, start: 20)
     type("jhon@example.com ", into: e, start: 40)
     e.flushPersonal()
 
     #expect(personal.unigramCount("hello") == 1)
+    #expect(personal.unigramCount("morning") == 1)
     #expect(personal.unigramCount("alice") == 0)
+    #expect(personal.unigramCount("bob") == 0)
+    #expect(personal.bigramCount(previous: "bob", next: "morning") == 0)
+    #expect(personal.snapshot().bigrams["bob"] == nil)
     #expect(personal.unigramCount("jhon") == 0)
     #expect(personal.unigramCount("example") == 0)
     #expect(personal.unigramCount("com") == 0)

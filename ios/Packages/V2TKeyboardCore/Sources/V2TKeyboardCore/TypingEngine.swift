@@ -121,9 +121,9 @@ public final class TypingEngine {
   private var autoSpace = false
   private var lastSwipe: (word: String, alternatives: [String])?
   /// Context before the last swiped word (so tapping a swipe alternative records it with the right previous word).
-  private var lastSwipeContext: TypingContext?
+  private var lastSwipeContext: (previous: String?, sentenceStart: Bool)?
   /// Context before `lastCorrection` (so reverting an autocorrect records the original with the right previous word).
-  private var lastCorrectionContext: TypingContext?
+  private var lastCorrectionContext: (previous: String?, sentenceStart: Bool)?
   /// Most recently finished word, waiting to be confirmed as kept: committed once the user moves on (next word,
   /// return, send, disappear), discarded if they backspace into it, revert an autocorrect or undo an address.
   private var pendingPersonal: (word: String, previous: String?, sentenceStart: Bool)?
@@ -423,7 +423,8 @@ public final class TypingEngine {
   /// word the same way, as Apple's does.
   public func pick(_ word: String) {
     let replacing: Int
-    let pickedContext: TypingContext
+    let pickedPrev: String?
+    let pickedStart: Bool
     let isEmojiPick = emojiSuggestion == word
     let isShortcutExpansion = pendingReplacement == word
     let wasAddress = inAddress
@@ -431,19 +432,39 @@ public final class TypingEngine {
       replacing = s.word.count
       // replacing a swiped word with an alternative discards the wrong top-1 and records the chosen word instead
       pendingPersonal = nil
-      pickedContext = lastSwipeContext ?? TypingContext(before: String(before.dropLast(min(before.count, s.word.count))))
+      if let sc = lastSwipeContext {
+        pickedPrev = sc.previous; pickedStart = sc.sentenceStart
+      } else {
+        let bt = String(before.dropLast(min(before.count, s.word.count)))
+        let ctx = TypingContext(before: bt)
+        pickedPrev = personalPrevious(for: ctx, beforeText: bt); pickedStart = ctx.sentenceStart
+      }
     } else if revertOffer == word, let ph = revertPhrase, before.hasSuffix(ph) {
       replacing = ph.count
       pendingPersonal = nil
-      pickedContext = lastCorrectionContext ?? TypingContext(before: String(before.dropLast(min(before.count, ph.count))))
+      if let cc = lastCorrectionContext {
+        pickedPrev = cc.previous; pickedStart = cc.sentenceStart
+      } else {
+        let bt = String(before.dropLast(min(before.count, ph.count)))
+        let ctx = TypingContext(before: bt)
+        pickedPrev = personalPrevious(for: ctx, beforeText: bt); pickedStart = ctx.sentenceStart
+      }
     } else if revertOffer == word {
       replacing = composing.count
       pendingPersonal = nil
-      pickedContext = lastCorrectionContext ?? context
+      if let cc = lastCorrectionContext {
+        pickedPrev = cc.previous; pickedStart = cc.sentenceStart
+      } else {
+        let bt = String(before.dropLast(composing.count))
+        let ctx = context
+        pickedPrev = personalPrevious(for: ctx, beforeText: bt); pickedStart = ctx.sentenceStart
+      }
     } else {
       replacing = composing.count
       flushPersonal()
-      pickedContext = context
+      let bt = String(before.dropLast(composing.count))
+      let ctx = context
+      pickedPrev = personalPrevious(for: ctx, beforeText: bt); pickedStart = ctx.sentenceStart
     }
     if let onEvent {
       if revertOffer == word, let c = lastCorrection { onEvent(.reverted(original: c.original, replacement: c.replacement, how: "bar")) }
@@ -453,7 +474,7 @@ public final class TypingEngine {
     if revertOffer == word || word == literal { learn(word) }
     proxy.insertText(word + " ")
     if !isEmojiPick, !isShortcutExpansion, !wasAddress {
-      stagePersonal(word, previous: pickedContext.previous, sentenceStart: pickedContext.sentenceStart)
+      stagePersonal(word, previous: pickedPrev, sentenceStart: pickedStart)
     }
     composing = []
     composingPersonal = nil
@@ -474,6 +495,7 @@ public final class TypingEngine {
     flushPersonal()
     spaceIfNeeded()
     let swipeCtx = context
+    let swipePrev = personalPrevious(for: swipeCtx, beforeText: before)
     let words = candidates.map(styled)
     let word = words[0]
     if shift == .on { shift = .off }
@@ -484,8 +506,8 @@ public final class TypingEngine {
     lastCorrectionContext = nil
     revertOffer = nil
     lastSwipe = (word, Array(words.dropFirst()))
-    lastSwipeContext = swipeCtx
-    stagePersonal(word, previous: swipeCtx.previous, sentenceStart: swipeCtx.sentenceStart)
+    lastSwipeContext = (swipePrev, swipeCtx.sentenceStart)
+    stagePersonal(word, previous: swipePrev, sentenceStart: swipeCtx.sentenceStart)
     onEvent?(.swiped(word: word, alternatives: Array(words.dropFirst())))
     composing = []
     composingPersonal = nil
@@ -591,13 +613,30 @@ public final class TypingEngine {
     pendingPersonal = (word, previous, sentenceStart)
   }
 
+  /// Returns `ctx.previous` only when the preceding raw token is an ordinary word (not a mention, hashtag, URL,
+  /// email, handle or digit-bearing token), so excluded tokens never enter `PersonalLanguageModel.bigrams`.
+  private func personalPrevious(for ctx: TypingContext, beforeText: String) -> String? {
+    guard let prev = ctx.previous else { return nil }
+    var slice = beforeText[...]
+    while let last = slice.last, Self.isGap(last) { slice = slice.dropLast() }
+    guard !slice.isEmpty else { return nil }
+    let token = String(slice.split(whereSeparator: Self.isGap).last ?? "")
+    let trimmed = token.trimmingCharacters(in: CharacterSet(charactersIn: ",;:)\"”»…'([{\"«"))
+    guard !trimmed.isEmpty,
+          !trimmed.contains(where: { "@#/.:_\\=".contains($0) || $0.isNumber }) else {
+      return nil
+    }
+    return prev
+  }
+
   private func updateComposingPersonal() {
     guard recordPersonal, !composing.isEmpty, !composingResynced, !inAddress else {
       composingPersonal = nil
       return
     }
+    let bt = String(before.dropLast(composing.count))
     let ctx = context
-    composingPersonal = (literal, ctx.previous, ctx.sentenceStart)
+    composingPersonal = (literal, personalPrevious(for: ctx, beforeText: bt), ctx.sentenceStart)
   }
 
   private func recordPending(_ pending: (word: String, previous: String?, sentenceStart: Bool)) {
@@ -707,20 +746,21 @@ public final class TypingEngine {
     let wasResynced = composingResynced
     let wasAddress = inAddress
     let ctx = context
+    let prevForPersonal = personalPrevious(for: ctx, beforeText: String(before.dropLast(composing.count)))
     let shortcut = pendingReplacement
     guard let fix = pendingAutocorrection else {
       if !wasResynced, !wasAddress {
-        stagePersonal(original, previous: ctx.previous, sentenceStart: ctx.sentenceStart)
+        stagePersonal(original, previous: prevForPersonal, sentenceStart: ctx.sentenceStart)
       }
       return false
     }
     for _ in 0..<composing.count { proxy.deleteBackward() }
     proxy.insertText(fix)
     lastCorrection = (original, fix)
-    lastCorrectionContext = ctx
+    lastCorrectionContext = (prevForPersonal, ctx.sentenceStart)
     correctionReadBack = wasResynced
     if !wasResynced, !wasAddress, shortcut == nil {
-      stagePersonal(fix, previous: ctx.previous, sentenceStart: ctx.sentenceStart)
+      stagePersonal(fix, previous: prevForPersonal, sentenceStart: ctx.sentenceStart)
     }
     onEvent?(.autocorrected(original: original, replacement: fix))
     return true
