@@ -127,16 +127,92 @@ struct DebugLogTests {
   }
 
   @Test func clearDropsEventsStillWaitingToBeWritten() {
-    let dir = tempDir(), clock = TestClock()
-    let log = KeyboardDebugLog(directory: dir, clock: { clock.now })
+    let dir = tempDir(), clock = TestClock(), gen = InMemoryClearGeneration()
+    let log = KeyboardDebugLog(directory: dir, clock: { clock.now }, generation: gen)
     log.start(until: Date().addingTimeInterval(3600))
     log.log("key", [LogField("text", .s("before"))])
-    Thread.sleep(forTimeInterval: 0.02)
-    KeyboardDebugLog.clear(in: dir)  // the app clears while the keyboard still holds it
-    Thread.sleep(forTimeInterval: 0.02)
+    KeyboardDebugLog.clear(in: dir, generation: gen)  // the app clears while the keyboard still holds it
     log.log("key", [LogField("text", .s("after"))])
     log.flush(wait: true)
     #expect(lines(dir).map { $0["text"] as? String } == ["after"])
+  }
+
+  /// Clear log uses a monotonic generation counter rather than wall clock (#171): flushing only pre-clear
+  /// events leaves no file behind, and two separate instances sharing a generation store behave identically
+  /// across processes without depending on the system clock.
+  @Test func clearUsesGenerationCounterAcrossProcessesAndLeavesNoEmptyFile() {
+    let dir = tempDir(), clock = TestClock(), shared = InMemoryClearGeneration()
+    // Simulate a keyboard instance and an app clear sharing only the App Group generation store + folder.
+    let keyboard = KeyboardDebugLog(directory: dir, clock: { clock.now }, generation: shared)
+    keyboard.start(until: Date().addingTimeInterval(3600))
+    keyboard.log("key", [LogField("text", .s("stale-1"))], at: 900)
+    keyboard.log("key", [LogField("text", .s("stale-2"))], at: 1100)  // future timestamp relative to clock.now
+    KeyboardDebugLog.clear(in: dir, generation: shared)
+    #expect(shared.current == 1)
+    #expect(KeyboardDebugLog.readGeneration(in: dir) == 1)
+    keyboard.flush(wait: true)
+    // All pre-clear events dropped; no empty keyboard.jsonl created behind Clear.
+    #expect(KeyboardDebugLog.files(in: dir).isEmpty)
+
+    // Events logged after Clear carry generation 1 and survive even with an older uptime timestamp.
+    keyboard.log("key", [LogField("text", .s("fresh"))], at: 500)
+    keyboard.flush(wait: true)
+    #expect(lines(dir).map { $0["text"] as? String } == ["fresh"])
+
+    // A second Clear bumps to 2 and drops buffered generation-1 events while keeping generation-2 events.
+    keyboard.log("key", [LogField("text", .s("stale-gen1"))])
+    KeyboardDebugLog.clear(in: dir, generation: shared)
+    #expect(shared.current == 2)
+    keyboard.log("key", [LogField("text", .s("fresh-gen2"))])
+    keyboard.flush(wait: true)
+    #expect(lines(dir).map { $0["text"] as? String } == ["fresh-gen2"])
+  }
+
+  /// Migrating from a pre-#171 floating-point wall-clock `cleared` file: treated as generation 0 until cleared,
+  /// and a new log instance syncs its generation counter from the persisted `cleared` file on start.
+  @Test func clearMigratesLegacyWallClockMarkerAndSyncsFromDisk() throws {
+    let dir = tempDir()
+    try "1765628000.12345".write(to: dir.appending(path: KeyboardDebugLog.clearedName), atomically: true, encoding: .utf8)
+    #expect(KeyboardDebugLog.readGeneration(in: dir) == 0)
+
+    let shared = InMemoryClearGeneration()
+    let log = KeyboardDebugLog(directory: dir, generation: shared)
+    log.start(until: Date().addingTimeInterval(3600))
+    log.log("key", [LogField("text", .s("before"))])
+    log.flush(wait: true)
+    #expect(lines(dir).map { $0["text"] as? String } == ["before"])
+
+    KeyboardDebugLog.clear(in: dir, generation: shared)
+    #expect(KeyboardDebugLog.readGeneration(in: dir) == 1)
+
+    // A fresh store starting at 0 syncs up to the on-disk generation 1 on init/start so its events are not dropped.
+    let restarted = InMemoryClearGeneration(0)
+    let log2 = KeyboardDebugLog(directory: dir, generation: restarted)
+    log2.start(until: Date().addingTimeInterval(3600))
+    #expect(restarted.current == 1)
+    log2.log("key", [LogField("text", .s("after-restart"))])
+    log2.flush(wait: true)
+    #expect(lines(dir).map { $0["text"] as? String } == ["after-restart"])
+  }
+
+  /// UserDefaultsClearGeneration shares the counter across instances backed by the same UserDefaults suite.
+  @Test func userDefaultsClearGenerationSharesCounter() {
+    let suiteName = "es.luischav.v2t.tests.debuglog.generation"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defaults.removePersistentDomain(forName: suiteName)
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let dir = tempDir()
+    let keyboardGen = UserDefaultsClearGeneration(defaults: defaults)
+    let appGen = UserDefaultsClearGeneration(defaults: defaults)
+
+    let log = KeyboardDebugLog(directory: dir, generation: keyboardGen)
+    log.start(until: Date().addingTimeInterval(3600))
+    log.log("key", [LogField("text", .s("before"))])
+    KeyboardDebugLog.clear(in: dir, generation: appGen)
+    log.log("key", [LogField("text", .s("after"))])
+    log.flush(wait: true)
+    #expect(lines(dir).map { $0["text"] as? String } == ["after"])
+    #expect(keyboardGen.current == 1)
   }
 
   @Test func flushesOnItsOwnAfterTheDelay() {

@@ -379,7 +379,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if debugLog == nil {
       let group = hasFullAccess ? KeyboardLogStore.groupDirectory : nil
       let writable = group.map { (try? FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)) != nil } ?? false
-      setDebugLog(KeyboardDebugLog(directory: writable ? group! : KeyboardLogStore.localDirectory))
+      setDebugLog(KeyboardDebugLog(directory: writable ? group! : KeyboardLogStore.localDirectory,
+                                   generation: writable ? KeyboardLogStore.generation : nil))
     }
     debugLog?.start(until: until)
     dlog("appear", [.init("fullAccess", .b(hasFullAccess)), .init("store", .s(debugLog?.directory == KeyboardLogStore.localDirectory ? "keyboard" : "group")),
@@ -682,9 +683,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     refresh()
   }
 
-  func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint]) {
+  func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint], gesture: Int) {
+    let gestureField: [LogField] = gesture > 0 ? [.init("n", .i(gesture))] : []
     // search takes taps only; the line tells the report this lifted swipe has no decode coming
-    guard emojiSearch == nil else { dlog("swipe", [.init("ignored", .s("emoji search"))]); return }
+    guard emojiSearch == nil else { dlog("swipe", gestureField + [.init("ignored", .s("emoji search"))]); return }
     var decoder = MultiSwipeDecoder(decoders)
     decoder.languagePrior = engine.suggester.languagePrior  // the language last written in, as the bar's
     let t0 = CACurrentMediaTime()
@@ -704,7 +706,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         guard let self else { return }
         let applies = !words.isEmpty && self.inputEpoch == epoch && self.emojiSearch == nil
           && document != nil && self.documentID == document  // nil once the keyboard has closed
-        if loggable { self.dlog("swipe", [.init("points", .i(trace.count)), .init("trace", .list(KeyboardDebugLog.sample(trace, limit: 48).map { .pt($0) })),
+        if loggable { self.dlog("swipe", gestureField + [.init("points", .i(trace.count)), .init("trace", .list(KeyboardDebugLog.sample(trace, limit: 48).map { .pt($0) })),
                             .init("candidates", .list(scored.map { .obj([.init("w", .s($0.word)), .init("s", .d($0.score))]) })),
                             .init("applied", .b(applies)), .init("decodeMs", .d(ms))], at: liftedAt) }
         guard applies else { return }

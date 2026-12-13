@@ -24,6 +24,73 @@ public struct LogField: Sendable, Equatable {
   }
 }
 
+/// Shared Clear-log generation counter, so events recorded before Clear are dropped without comparing wall clocks (#171).
+/// Production backs this with the App Group's `UserDefaults` (`UserDefaultsClearGeneration`); unit tests use an
+/// in-memory counter (`InMemoryClearGeneration`) so no preference plists are created.
+public protocol ClearGeneration: AnyObject, Sendable {
+  /// The current generation; read on every `log()` call, so it must stay in-memory fast.
+  var current: Int { get }
+  /// Records a newer generation (monotonically non-decreasing).
+  func advance(to generation: Int)
+}
+
+/// Thread-safe in-memory generation counter for tests and single-process logs.
+public final class InMemoryClearGeneration: ClearGeneration, @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: Int
+
+  public init(_ initial: Int = 0) { self.value = max(0, initial) }
+
+  public var current: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return value
+  }
+
+  public func advance(to generation: Int) {
+    lock.lock()
+    if generation > value { value = generation }
+    lock.unlock()
+  }
+}
+
+/// App Group `UserDefaults`-backed generation counter shared between the app (Clear log) and the keyboard (`log()`).
+public final class UserDefaultsClearGeneration: ClearGeneration, @unchecked Sendable {
+  public static let defaultKey = "keyboardDebugLogGeneration"
+  private let lock = NSLock()
+  public let defaults: UserDefaults
+  public let key: String
+
+  public init(defaults: UserDefaults, key: String = UserDefaultsClearGeneration.defaultKey) {
+    self.defaults = defaults
+    self.key = key
+  }
+
+  public var current: Int { defaults.integer(forKey: key) }
+
+  public func advance(to generation: Int) {
+    lock.lock()
+    if generation > defaults.integer(forKey: key) { defaults.set(generation, forKey: key) }
+    lock.unlock()
+  }
+}
+
+/// Default per-directory counters when callers omit an explicit `ClearGeneration` (single-process tests, local fallback).
+private final class DirectoryGenerations: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stores: [URL: InMemoryClearGeneration] = [:]
+
+  func store(for directory: URL) -> InMemoryClearGeneration {
+    let key = directory.standardizedFileURL
+    lock.lock()
+    defer { lock.unlock() }
+    if let existing = stores[key] { return existing }
+    let created = InMemoryClearGeneration(KeyboardDebugLog.readGeneration(in: key))
+    stores[key] = created
+    return created
+  }
+}
+
 /// The opt-in keyboard debug log (#162): every touch, key, swipe, suggestion and correction as one JSON line,
 /// for working out where the keyboard gets typing wrong. Off unless the app's switch is on, and it switches
 /// itself off at the deadline the app set (24 hours after it was turned on).
@@ -36,14 +103,16 @@ public struct LogField: Sendable, Equatable {
 public final class KeyboardDebugLog: @unchecked Sendable {
   public static let fileName = "keyboard.jsonl"
   public static let rotatedName = "keyboard.1.jsonl"
-  /// Written by `clear`: the wall-clock time of the last Clear log. Events from before it that the keyboard still
-  /// holds in memory or in its write queue are dropped rather than written to a fresh file.
+  /// Written by `clear`: the generation number of the last Clear log (#171). Events from an earlier generation
+  /// that the keyboard still holds in memory or in its write queue are dropped rather than written to a fresh file.
   public static let clearedName = "cleared"
   /// 4 MB a file, about 40,000 events; two files at most.
   public static let defaultMaxFileBytes = 4 << 20
+  private static let defaultGenerations = DirectoryGenerations()
 
   public let directory: URL
   public let maxFileBytes: Int
+  public let generation: any ClearGeneration
   /// Seconds on the same clock as UITouch timestamps and CACurrentMediaTime (system uptime).
   public let clock: @Sendable () -> TimeInterval
   /// The log's clock unless a test passes its own: system uptime, which the app's typing exercise uses too.
@@ -69,21 +138,25 @@ public final class KeyboardDebugLog: @unchecked Sendable {
   private struct Pending {
     /// Seconds of uptime.
     let t: TimeInterval
-    /// Wall-clock seconds when it happened, to compare with the app's Clear log time.
-    var wall = Date().timeIntervalSince1970
+    /// Clear-log generation when the event was recorded, compared with the cleared generation on write.
+    let generation: Int
     let event: String
     let fields: [LogField]
   }
 
   public init(directory: URL, maxFileBytes: Int = KeyboardDebugLog.defaultMaxFileBytes, flushCount: Int = 64,
               flushDelay: TimeInterval = 1, clock: @escaping @Sendable () -> TimeInterval = KeyboardDebugLog.systemClock,
-              schedule: @escaping Scheduler = KeyboardDebugLog.defaultScheduler) {
+              schedule: @escaping Scheduler = KeyboardDebugLog.defaultScheduler,
+              generation: (any ClearGeneration)? = nil) {
     self.directory = directory
     self.maxFileBytes = maxFileBytes
     self.flushCount = flushCount
     self.flushDelay = flushDelay
     self.clock = clock
     self.schedule = schedule
+    let store = generation ?? Self.defaultGenerations.store(for: directory)
+    store.advance(to: Self.readGeneration(in: directory))
+    self.generation = store
   }
 
   /// True while events are recorded: started, before the deadline, and not suspended.
@@ -96,6 +169,7 @@ public final class KeyboardDebugLog: @unchecked Sendable {
   /// Starts recording until `until` (a wall-clock time, as the app stores it). A time already past leaves it off.
   /// Calling it again with the same deadline changes nothing.
   public func start(until: Date, now: Date = Date()) {
+    generation.advance(to: Self.readGeneration(in: directory))
     let remaining = until.timeIntervalSince(now)
     lock.lock()
     let wasOn = started
@@ -122,19 +196,19 @@ public final class KeyboardDebugLog: @unchecked Sendable {
 
   /// Records one event, at `t` (seconds of uptime, a touch's own timestamp) or now. Does nothing while off.
   public func log(_ event: String, _ fields: [LogField] = [], at t: TimeInterval? = nil) {
+    let gen = generation.current
     lock.lock()
     guard started, !suspended else { lock.unlock(); return }
     let now = clock()
     if now >= deadline {
       // the 24 hours are up: one last line says so, then nothing more
       started = false
-      pending.append(Pending(t: now, event: "auto-off", fields: []))
+      pending.append(Pending(t: now, generation: gen, event: "auto-off", fields: []))
       lock.unlock()
       flush()
       return
     }
-    // the wall time of when it happened (a touch's own time), not of when it was logged: Clear log compares it
-    pending.append(Pending(t: t ?? now, wall: Date().timeIntervalSince1970 - (now - (t ?? now)), event: event, fields: fields))
+    pending.append(Pending(t: t ?? now, generation: gen, event: event, fields: fields))
     let full = pending.count >= flushCount
     let schedule = !full && !flushScheduled
     if schedule { flushScheduled = true }
@@ -172,11 +246,12 @@ public final class KeyboardDebugLog: @unchecked Sendable {
   }
 
   private func appendCoordinated(_ batch: [Pending]) {
-    // events from before the app's last Clear log stay cleared
-    let cleared = (try? String(contentsOf: directory.appending(path: Self.clearedName), encoding: .utf8)).flatMap(Double.init) ?? 0
+    // events from before the app's last Clear log stay cleared, regardless of wall-clock jumps (#171)
+    let cleared = max(Self.readGeneration(in: directory), generation.current)
+    generation.advance(to: cleared)
     var out = ""
     out.reserveCapacity(batch.count * 96)
-    for p in batch where p.wall > cleared {
+    for p in batch where p.generation >= cleared {
       out += "{\"t\":"
       Self.number(p.t * 1000, decimals: 1, into: &out)
       out += ",\"e\":"
@@ -189,11 +264,12 @@ public final class KeyboardDebugLog: @unchecked Sendable {
       }
       out += "}\n"
     }
+    guard !out.isEmpty else { return }
     let fm = FileManager.default
     try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
     let file = directory.appending(path: Self.fileName)
     if !fm.fileExists(atPath: file.path) { fm.createFile(atPath: file.path, contents: nil) }
-    guard !out.isEmpty, let h = try? FileHandle(forWritingTo: file) else { return }
+    guard let h = try? FileHandle(forWritingTo: file) else { return }
     let size = (try? h.seekToEnd()) ?? 0
     try? h.write(contentsOf: Data(out.utf8))
     try? h.close()
@@ -202,6 +278,15 @@ public final class KeyboardDebugLog: @unchecked Sendable {
       try? fm.removeItem(at: rotated)
       try? fm.moveItem(at: file, to: rotated)
     }
+  }
+
+  /// Reads the persisted Clear-log generation from `directory/cleared`; returns 0 when absent or legacy (a
+  /// floating-point Unix timestamp written before #171).
+  public static func readGeneration(in directory: URL) -> Int {
+    guard let raw = try? String(contentsOf: directory.appending(path: clearedName), encoding: .utf8)
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      let gen = Int(raw), gen >= 0 else { return 0 }
+    return gen
   }
 
   // MARK: files, for the app
@@ -217,10 +302,14 @@ public final class KeyboardDebugLog: @unchecked Sendable {
     files(in: directory).reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
   }
 
-  public static func clear(in directory: URL, now: Date = Date()) {
+  public static func clear(in directory: URL, generation: (any ClearGeneration)? = nil) {
+    let store = generation ?? defaultGenerations.store(for: directory)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     coordinate(directory, writing: true) {
-      try? String(now.timeIntervalSince1970).write(to: directory.appending(path: clearedName), atomically: true, encoding: .utf8)
+      let next = max(readGeneration(in: directory), store.current) + 1
+      // advance the shared counter first, so events recorded after Clear carry `next`
+      store.advance(to: next)
+      try? String(next).write(to: directory.appending(path: clearedName), atomically: true, encoding: .utf8)
       for f in files(in: directory) { try? FileManager.default.removeItem(at: f) }
     }
   }
