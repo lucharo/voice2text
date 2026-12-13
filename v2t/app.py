@@ -643,6 +643,13 @@ def _snap_rate(measured: float, expected: int) -> int:
     return min((expected, *STANDARD_RATES), key=lambda rate: abs(math.log(measured / rate)))
 
 
+def pcm16(audio: np.ndarray) -> np.ndarray:
+    """16-bit PCM of float audio (full scale 1). Clipped first: resampling overshoots
+    ±1.0 on loud transients, and a bare int16 cast wraps those samples into
+    full-scale clicks of the opposite sign (#312)."""
+    return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
+
+
 def resample_runs(audio: np.ndarray, runs: list[tuple[int, int, int]], rate: int) -> np.ndarray:
     """`audio` (frames along the first axis) brought to `rate`, each run from its own."""
     from scipy.signal import resample_poly
@@ -1749,9 +1756,7 @@ class VoiceToText:
             stamp = config.recording_stamp(now_iso)
             target = config.next_recording_path(stamp)
             temp_path = target.with_suffix(".wav.tmp")
-            wavfile.write(
-                temp_path, self.cfg.sample_rate, (audio * 32767).astype(np.int16)
-            )
+            wavfile.write(temp_path, self.cfg.sample_rate, pcm16(audio))
             temp_path.chmod(0o600)
             os.replace(temp_path, target)
             temp_path = None
@@ -1785,9 +1790,7 @@ class VoiceToText:
         if isinstance(rate, int) and rate == self.cfg.sample_rate:
             return self.stt.decode(audio)
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-            wavfile.write(
-                f.name, self.cfg.sample_rate, (audio * 32767).astype(np.int16)
-            )
+            wavfile.write(f.name, self.cfg.sample_rate, pcm16(audio))
             temp_path = f.name
         try:
             return self.stt.transcribe(temp_path)

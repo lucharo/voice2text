@@ -1373,6 +1373,22 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual((text, seen), ("raw words", [48000]))
 
+    def test_audio_past_full_scale_saturates_in_wavs_instead_of_wrapping(self):
+        # resample_poly overshoots ±1.0 on loud transients; int16 must clip, not wrap (#312)
+        loud = np.array([[0.5], [1.15], [-1.15], [2.0], [-0.25]], dtype=np.float32)
+        expected = [16383, 32767, -32767, 32767, -8191]
+        voice = app.VoiceToText(config.Config(save_history=False, sample_rate=48000))
+        seen = []
+        voice.stt = types.SimpleNamespace(
+            sample_rate=16000,
+            transcribe=lambda path: seen.append(wavfile.read(path)[1].tolist()) or "raw",
+        )
+        voice._transcribe_whole(loud)
+        self.assertEqual(seen, [expected])
+
+        voice._keep_audio(loud)
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].tolist(), expected)
+
     def test_parakeet_loads_its_model_quantized(self):
         loaded = mock.Mock(name="bf16")
         fake = types.SimpleNamespace(from_pretrained=mock.Mock(return_value=loaded))
