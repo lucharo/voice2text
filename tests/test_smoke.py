@@ -4318,7 +4318,8 @@ class V2TSmokeTests(unittest.TestCase):
             self.assertEqual(clip_rows[0]["peak_mem_gb"], 0.12)
 
             self.assertEqual(len(scored), 1)
-            self.assertEqual(scored[0]["peak_gb"], 0.12)
+            # Summary peak keeps the recorded physical-footprint run peak (0.34), never discarding it to 0.12
+            self.assertEqual(scored[0]["peak_gb"], 0.34)
             self.assertEqual(scored[0]["load_cold_s"], 14.2)
             self.assertIsNone(scored[0]["load_warm_s"])
             self.assertEqual(scored[0]["machine"], "Apple M1 Pro · 8 cores · 16 GB")
@@ -4326,7 +4327,7 @@ class V2TSmokeTests(unittest.TestCase):
             report_text = next(root.glob("*-report.md")).read_text()
             self.assertIn("Apple M1 Pro · 8 cores · 16 GB", report_text)
             self.assertIn("14.2s / –", report_text)
-            self.assertIn("0.12 GB", report_text)
+            self.assertIn("0.34 GB", report_text)
 
         # Grid warm-load probe is valid Python, and Bark Core ML resolves to grid-models.
         compile(grid._GRID_WARM_LOAD_PROBE, "<grid-warm-probe>", "exec")
@@ -4361,6 +4362,42 @@ class V2TSmokeTests(unittest.TestCase):
             no_peaks = grid.measured_engine(ext_none, lambda: grid.chunked(ext_none, audio))
             self.assertEqual(no_peaks["pieces"], 2)
             self.assertNotIn("peak_mem_gb", no_peaks)
+
+    def test_bench_ollama_cold_load_verifies_unloaded_server_state_or_reports_none(self):
+        from v2t import backends, bench
+
+        fake_ollama = backends.OllamaCleanup(model="qwen3:1.7b", url="http://localhost:11434")
+
+        # 1) Resident model successfully unloaded (`keep_alive: 0` + `/api/ps` confirms absent) -> numeric load_cold
+        with (
+            mock.patch.object(backends, "make_cleanup", return_value=fake_ollama),
+            mock.patch.object(bench, "_ollama_model_resident", side_effect=[True, False]),
+            mock.patch.object(bench.urllib.request, "urlopen") as mock_open,
+            mock.patch.object(bench, "_init_cleanup_model"),
+            mock.patch.object(fake_ollama, "cleanup", return_value=("clean", 0.05, 0.1)),
+            mock.patch.object(bench, "peak_memory_gb", return_value=2.1),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            mock_open.return_value.__enter__.return_value.read.return_value = b"{}"
+            row = bench._bench_one_cleanup("ollama:qwen3:1.7b", ["hi there"], 1, "http://localhost:11434")
+        self.assertIsNotNone(row)
+        self.assertIsNotNone(row["load_cold"])
+        self.assertGreaterEqual(row["load_cold"], 0.0)
+        sent_req = mock_open.call_args.args[0]
+        self.assertEqual(json.loads(sent_req.data.decode())["keep_alive"], 0)
+
+        # 2) Resident model cannot be verified cold -> load_cold is None (never mislabels warm hit as cold)
+        with (
+            mock.patch.object(backends, "make_cleanup", return_value=fake_ollama),
+            mock.patch.object(bench, "_ensure_ollama_cold", return_value=False),
+            mock.patch.object(bench, "_init_cleanup_model"),
+            mock.patch.object(fake_ollama, "cleanup", return_value=("clean", 0.05, 0.1)),
+            mock.patch.object(bench, "peak_memory_gb", return_value=2.1),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            row_warm = bench._bench_one_cleanup("ollama:qwen3:1.7b", ["hi there"], 1, "http://localhost:11434")
+        self.assertIsNotNone(row_warm)
+        self.assertIsNone(row_warm["load_cold"])
 
     def test_cleanup_eval_writers_include_machine_load_and_peak_memory(self):
         from utils.asr_grid import cleanup_bench

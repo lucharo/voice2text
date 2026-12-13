@@ -135,8 +135,12 @@ def run(args) -> None:
         engine, _, model = args.cleanup.partition(":")
     machine = bench.machine_info()
     before = {**_machine(), **_memory(engine, cfg.ollama_url)}
+    cold_verified = True
     t0 = time.perf_counter()
     cleaner = backends.make_cleanup(engine, model, cfg.ollama_url)
+    if isinstance(cleaner, backends.OllamaCleanup):
+        cold_verified = bench._ensure_ollama_cold(cleaner.model_id, cfg.ollama_url)
+        t0 = time.perf_counter()
     bench._init_cleanup_model(cleaner, cfg.ollama_url)
     load_init_s = time.perf_counter() - t0
     cleaner.vocabulary = tuple(vocabulary)
@@ -149,12 +153,12 @@ def run(args) -> None:
     model_text = _record_model_text(cleaner) if args.cleanup else []
     # the first call builds the prompt's prefix cache (MLX) or loads the model (Ollama)
     cleaner.cleanup("so um I think we should meet on Tuesday", mode)
-    load_cold_s = time.perf_counter() - t0
+    load_cold_s = (time.perf_counter() - t0) if cold_verified else None
     loaded = {
         **_memory(engine, cfg.ollama_url),
-        "load_s": round(load_cold_s, 2),
+        "load_s": round(load_cold_s, 2) if load_cold_s is not None else round(load_init_s, 2),
         "load_init_s": round(load_init_s, 2),
-        "load_cold_s": round(load_cold_s, 2),
+        "load_cold_s": round(load_cold_s, 2) if load_cold_s is not None else None,
     }
     done_rows = 0
     for set_name in args.sets:

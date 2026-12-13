@@ -361,6 +361,66 @@ def _init_stt_model(stt) -> None:
         ModelHolder.get_model(stt.model_path, mx.float16)
 
 
+def _ollama_model_resident(model_id: str, url: str) -> bool | None:
+    """Whether `model_id` is currently loaded in Ollama (`/api/ps`), or None if unreachable."""
+    try:
+        req = urllib.request.Request(f"{url.rstrip('/')}/api/ps")
+        with urllib.request.urlopen(req, timeout=10) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace") or "{}")
+    except Exception:
+        return None
+    models = payload.get("models")
+    if not isinstance(models, list):
+        return None
+    target = model_id.strip().lower()
+    target_base = target.partition(":")[0]
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        for attr in ("name", "model"):
+            seen = str(entry.get(attr) or "").strip().lower()
+            if not seen:
+                continue
+            if seen == target or (":" not in target and seen.partition(":")[0] == target_base):
+                return True
+    return False
+
+
+def _ensure_ollama_cold(model_id: str, url: str) -> bool:
+    """Ensure `model_id` is not resident in Ollama before a cold-load timing.
+
+    Unloads a resident model (`keep_alive: 0`) and checks `/api/ps` until it leaves
+    memory. Returns True only when `/api/ps` confirms a cold server state; False when
+    cold state cannot be ensured or verified (callers then report `load_cold = None`).
+    """
+    resident = _ollama_model_resident(model_id, url)
+    if resident is None:
+        return False
+    if not resident:
+        return True
+    try:
+        req = urllib.request.Request(
+            f"{url.rstrip('/')}/api/generate",
+            data=json.dumps(
+                {"model": model_id, "prompt": "", "keep_alive": 0, "stream": False}
+            ).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=30) as response:
+            response.read()
+    except Exception:
+        return False
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        state = _ollama_model_resident(model_id, url)
+        if state is False:
+            return True
+        if state is None:
+            return False
+        time.sleep(0.1)
+    return _ollama_model_resident(model_id, url) is False
+
+
 def _warm_ollama_model(model_id: str, url: str) -> None:
     """Trigger an actual Ollama server model load (empty prompt to `/api/generate`)."""
     req = urllib.request.Request(
@@ -652,13 +712,17 @@ def _bench_one_cleanup(spec: str, samples: list[str], repeat: int, url: str) -> 
     engine, _, model = spec.partition(":")
     print(f"  cleanup {spec} ...")
     _reset_mlx_peak()
+    cold_verified = True
     t0 = time.perf_counter()
     try:
         cleaner = backends.make_cleanup(engine, model, url)
+        if isinstance(cleaner, backends.OllamaCleanup):
+            cold_verified = _ensure_ollama_cold(cleaner.model_id, url)
+            t0 = time.perf_counter()
         _init_cleanup_model(cleaner, url)
         load_init = time.perf_counter() - t0
         cleaner.cleanup("hi")  # warm / pull / build prefix cache & compile kernels
-        load_cold = time.perf_counter() - t0
+        load_cold = (time.perf_counter() - t0) if cold_verified else None
     except (
         Exception,
         SystemExit,

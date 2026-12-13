@@ -1704,10 +1704,11 @@ def score_set(set_name: str) -> list[dict]:
         runs = cell_runs(set_name, system)
         last_run = runs[-1] if runs else None
         run_peaks = [r["peak_mem_gb"] for r in runs if r.get("peak_mem_gb") is not None]
+        known_peaks = [p for p in peaks if p is not None] + run_peaks
         peak_gb = (
-            max(peaks)
-            if None not in peaks
-            else (max(run_peaks) if run_peaks else None)
+            max(known_peaks)
+            if (None not in peaks or run_peaks) and known_peaks
+            else None
         )
         machines = []
         for r in runs:
