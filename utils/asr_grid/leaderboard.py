@@ -227,7 +227,7 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
     ax.set_yticks(range(len(ranked)), names, fontsize=8.5)
     ax.set_xlabel(f"{ylabel}, with its 95% interval\n(a tie goes to the setup with fewer edits)")
     ax.set_title("Leaderboard", loc="left", fontweight="bold")
-    zs = [100 * p["ZER"] for p in pts]
+    runs = [run for run in CLEANUP if any(p["run"] == run for p in pts)]
     for ax, key, xlabel in ((axes[1], "wait", "Wait after release, median (s, log scale):\nspeech model, plus cleanup"),
                             (axes[2], "gb", "Weights on disk (GB, log scale):\nspeech model, plus cleanup model")):
         f = front(pts, key)
@@ -235,32 +235,37 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
         alone = {p["system"]: p for p in pts if p["run"] is None}
         for p in pts:
             lo, hi = (100 * x for x in p["ZER_ci"])
-            ax.plot([p[key]] * 2, [lo, hi], color=grey, lw=0.8, alpha=0.3, zorder=0)
+            # capped, so an interval never reads as a gridline
+            ax.plot([p[key]] * 2, [lo, hi], color=grey, lw=0.8, alpha=0.45, marker="_", ms=6, zorder=0)
             if p["run"] and p["system"] in alone:  # arrow from the speech model alone to it with cleanup
                 b = alone[p["system"]]
+                # with two cleanup models, one model's two arrows bend opposite ways so they part
+                rad = 0 if len(runs) == 1 else (0.25 if p["run"] == runs[0] else -0.25)
                 ax.annotate("", (p[key], 100 * p["ZER"]), (b[key], 100 * b["ZER"]),
-                            # bent opposite ways per cleanup model, so one model's two arrows part
-                            arrowprops=dict(arrowstyle="-|>", color=grey, lw=0.9, shrinkA=5, shrinkB=6,
-                                            connectionstyle=f"arc3,rad={0.25 if p['run'] == 'casual@0.8b' else -0.25}"),
+                            arrowprops=dict(arrowstyle="-|>", color=grey, lw=1.0, shrinkA=5, shrinkB=6,
+                                            ls=":" if b["kind"] == "clean" else "-",
+                                            connectionstyle=f"arc3,rad={rad}"),
                             zorder=2)
         for p in pts:
             mark(ax, p[key], 100 * p["ZER"], p, 95 if p in f else 55)
         ax.set_xscale("log")
         lo_x, hi_x = min(p[key] for p in pts), max(p[key] for p in pts)
         ax.set_xlim(lo_x / 3.2, hi_x * 1.4)  # room on the left for the names
-        ax.set_ylim(min(zs) - 3, max(zs) + 3)
+        ax.set_ylim(min(100 * p["ZER_ci"][0] for p in pts) - 2, max(100 * p["ZER_ci"][1] for p in pts) + 2)
         ticks = [t for t in (0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 3, 5, 10) if lo_x / 3.2 <= t <= hi_x * 1.4]
         ax.set_xticks(ticks)
         ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:g}"))
         ax.xaxis.set_minor_formatter(plt.NullFormatter())
         ax.set_xlabel(xlabel)
         ax.set_ylabel(ylabel + ", higher is better")
-        ax.grid(color="#e8eaed")
+        ax.grid(axis="y", color="#e8eaed")
         # each name goes beside its own point where its box clears every marker and earlier name
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
         r = 7 * fig.dpi / 72
         dots = [ax.transData.transform((p[key], 100 * p["ZER"])) for p in pts]
+        cis = [(ax.transData.transform((p[key], 100 * p["ZER_ci"][0])), ax.transData.transform((p[key], 100 * p["ZER_ci"][1])))
+               for p in pts]
         boxes = []
         for p in sorted(alone.values(), key=lambda p: -p["ZER"]):
             for dx, dy, ha in ((-9, 0, "right"), (9, 0, "left"), (-9, -11, "right"), (-9, 11, "right"), (9, -11, "left"),
@@ -270,6 +275,7 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
                 bb = t.get_window_extent(renderer).expanded(1.05, 1.15)
                 inside = ax.bbox.x0 + r < bb.x0 and bb.x1 < ax.bbox.x1 - r
                 if inside and not any(bb.x0 - r < x < bb.x1 + r and bb.y0 - r < y < bb.y1 + r for x, y in dots) and \
+                        not any(bb.x0 < lo[0] < bb.x1 and lo[1] < bb.y1 and hi[1] > bb.y0 for lo, hi in cis) and \
                         not any(bb.overlaps(b) for b in boxes):
                     break
                 t.remove()
@@ -285,10 +291,11 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
     handles = [plt.Line2D([], [], ls="", marker="o", ms=9, color=ink, label="ASR alone"),
                plt.Line2D([], [], ls="", marker="^", ms=9, color=ink, label="ASR with built-in clean mode")]
     handles += [plt.Line2D([], [], ls="", marker="s", ms=9, color=FILL[run], mec=ink,
-                           label=f"ASR + {CLEANUP[run][0]}") for run in CLEANUP]
+                           label=f"ASR + {CLEANUP[run][0]}") for run in runs]
     handles += [plt.Line2D([], [], ls="--", color=ink, label="Pareto front (larger markers lie on it)"),
                 plt.Line2D([], [], color=grey, marker=">", ms=5, label="speech model alone → with cleanup"),
-                plt.Line2D([], [], color=grey, alpha=0.5, lw=1, label="95% interval (vertical line)")]
+                plt.Line2D([], [], color=grey, ls=":", marker=">", ms=5, label="clean mode → with cleanup"),
+                plt.Line2D([], [], color=grey, alpha=0.6, lw=1, marker="_", ms=6, label="95% interval (capped line)")]
     fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False)
     judge = ("free stand-in: normalised match with the intended text" if proxy
              else "Voice Arena's AMEND judge (Claude Opus 5.5, max effort)")
