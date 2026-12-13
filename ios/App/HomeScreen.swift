@@ -2,23 +2,35 @@ import AVFAudio
 import SwiftUI
 import V2TKeyboardCore
 
-/// The home screen (#283, Luis's pick B): four tabs. Try is the field to dictate or type into, with any step left
-/// above it; History and Dictionary are a tap away; Settings holds what most people change, then rows for
+/// Try is the field to dictate or type into, with any step left above it. Notes, History and Dictionary
+/// are a tap away; Settings holds what most people change, then rows for
 /// Permissions, Advanced (everything rarely changed) and About.
 struct HomeTabs: View {
+  @Environment(NoteCapture.self) private var notes
   let keyboardSeen: Date?
   @Binding var tryText: String
   let build: DebuggingVisibility.Build
   /// Opens onboarding again from the keyboard row, for a step left undone.
   let setUp: () -> Void
+  private enum Page { case tryIt, notes, history, dictionary, settings }
+  @State private var selectedTab = Page.tryIt
 
   var body: some View {
-    TabView {
+    TabView(selection: $selectedTab) {
       // Luis: the mic, with the keyboard it dictates into, as one icon
-      Tab("Try", image: "MicKeyboard") { NavigationStack { TryPage(keyboardSeen: keyboardSeen, tryText: $tryText, setUp: setUp) } }
-      Tab("History", systemImage: "clock") { NavigationStack { HistoryView() } }
-      Tab("Dictionary", systemImage: "character.book.closed") { NavigationStack { DictionaryView() } }
-      Tab("Settings", systemImage: "gearshape") { NavigationStack { SettingsPage(keyboardSeen: keyboardSeen, build: build) } }
+      Tab("Try", image: "MicKeyboard", value: Page.tryIt) { NavigationStack { TryPage(keyboardSeen: keyboardSeen, tryText: $tryText, setUp: setUp) } }
+      Tab("Notes", systemImage: "note.text", value: Page.notes) { NavigationStack { NotesView() } }
+      Tab("History", systemImage: "clock", value: Page.history) { NavigationStack { HistoryView() } }
+      Tab("Dictionary", systemImage: "character.book.closed", value: Page.dictionary) { NavigationStack { DictionaryView() } }
+      Tab("Settings", systemImage: "gearshape", value: Page.settings) { NavigationStack { SettingsPage(keyboardSeen: keyboardSeen, build: build) } }
+    }
+    .onChange(of: notes.showNotes, initial: true) { _, show in
+      guard show else { return }
+      selectedTab = .notes
+      notes.showNotes = false
+    }
+    .onOpenURL { url in
+      if url.scheme == "v2t", url.host == "notes" { selectedTab = .notes }
     }
   }
 }

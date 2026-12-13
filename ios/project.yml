@@ -24,6 +24,8 @@ targets:
     sources:
       - App
       - Shared
+      - NoteActivity/NoteRecordingAttributes.swift
+      - NoteActivity/SaveNoteIntent.swift
       # the dictionary, its iCloud merge and its CloudKit records, shared with the Mac app (v2t/native/dictionary)
       - ../v2t/native/dictionary
     entitlements:
@@ -41,6 +43,7 @@ targets:
         aps-environment: development
     dependencies:
       - target: V2TKeyboard
+      - target: V2TNoteActivity
       - package: V2TSpeech
         product: V2TSpeech
       - package: V2TKeyboardCore
@@ -58,6 +61,7 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes: [audio, remote-notification]  # remote-notification: woken by iCloud's silent pushes (App/ICloudSync.swift)
         NSMicrophoneUsageDescription: "v2t turns your speech into text on this device. Audio never leaves it."
+        NSSupportsLiveActivities: true
         CFBundleURLTypes:
           - CFBundleURLName: es.luischav.v2t
             CFBundleURLSchemes: [v2t]
@@ -70,6 +74,23 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: es.luischav.v2t
       TARGETED_DEVICE_FAMILY: "1,2"  # iPhone and iPad, each with its own keyboard layout
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon  # assets/logo/logo.svg at 1024 px
+  V2TNoteActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - NoteActivity
+    info:
+      path: NoteActivity/Info.plist
+      properties:
+        CFBundleDisplayName: v2t Notes
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: es.luischav.v2t.notesactivity
+      TARGETED_DEVICE_FAMILY: "1,2"
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) V2T_NOTE_WIDGET"
   V2TKeyboard:
     type: app-extension
     platform: iOS
