@@ -175,22 +175,26 @@ def main(argv: list[str]) -> int:
     terms, _ = config.read_dictionary()
 
     machine = bench.machine_info()
+    # Load and warm the shipped `lookup` engine first, before competing variants load or
+    # warm shared MLX kernels, so `load_cold_s` includes true first-call compilation.
     t_load = time.perf_counter()
     lookup_engine = backends.MLXCleanup(a.model)
     load_init_s = time.perf_counter() - t_load
+    lookup_engine.vocabulary = tuple(terms)
+    timed_chunks(lookup_engine, clips[0]["v2t_raw"])
+    load_cold_s = time.perf_counter() - t_load
     engines = {
         "baseline": StreamCleanup(a.model),
         "prefix": PrefixOnlyCleanup(a.model),
         "lookup": lookup_engine,
     }
     for name, engine in engines.items():
+        if name == "lookup":
+            continue
         engine.vocabulary = tuple(terms)
-        t_warm = time.perf_counter()
         timed_chunks(
             engine, clips[0]["v2t_raw"]
         )  # warm-up: compile kernels, build prefix
-        if name == "lookup":
-            load_cold_s = load_init_s + (time.perf_counter() - t_warm)
 
     run_config = {
         "model": a.model,

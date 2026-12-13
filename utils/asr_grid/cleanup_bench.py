@@ -288,13 +288,18 @@ def answers(rows) -> int:
 
 def _memory_cell(runs: list[dict]) -> str:
     """Largest footprint once loaded and warm, then after cleaning (MLX keeps a buffer cache);
-    for Ollama the runner process, which holds the model instead of v2t's worker."""
+    for Ollama the runner process, which holds the model instead of v2t's worker.
+    Returns `–` when measurements are unavailable (e.g. a remote Ollama server)."""
     if not runs:
         return "–"
     key = "ollama_runner_mb" if runs[0]["engine"] == "ollama" else "footprint_mb"
-    loaded = max(r["loaded"].get(key) or 0 for r in runs) / 1024
-    after = max(r["after"].get(key) or 0 for r in runs) / 1024
-    return f"{loaded:.1f} / {after:.1f} GB" + (" (Ollama runner)" if key == "ollama_runner_mb" else "")
+    loaded_vals = [r["loaded"][key] for r in runs if r.get("loaded", {}).get(key) is not None]
+    after_vals = [r["after"][key] for r in runs if r.get("after", {}).get(key) is not None]
+    if not loaded_vals and not after_vals:
+        return "–"
+    loaded_str = "–" if not loaded_vals else f"{max(loaded_vals) / 1024:.1f}"
+    after_str = "–" if not after_vals else f"{max(after_vals) / 1024:.1f}"
+    return f"{loaded_str} / {after_str} GB" + (" (Ollama runner)" if key == "ollama_runner_mb" else "")
 
 
 def _load_cell(runs: list[dict]) -> str:

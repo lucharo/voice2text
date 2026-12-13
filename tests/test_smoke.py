@@ -4311,9 +4311,14 @@ class V2TSmokeTests(unittest.TestCase):
             # Initial constructor duration is never mislabelled as load_warm_s
             self.assertIsNone(runs[0]["load_warm_s"])
             self.assertEqual(runs[0]["peak_mem_gb"], 0.34)
+            self.assertEqual(runs[0]["process_peak_mem_gb"], 0.34)
+
+            # Per-clip row records scoped current footprint (0.12), not lifetime high-water mark (0.34)
+            clip_rows = grid.read_jsonl(root / "results" / "fixture" / "parakeet-v3-coreml.jsonl")
+            self.assertEqual(clip_rows[0]["peak_mem_gb"], 0.12)
 
             self.assertEqual(len(scored), 1)
-            self.assertEqual(scored[0]["peak_gb"], 0.34)
+            self.assertEqual(scored[0]["peak_gb"], 0.12)
             self.assertEqual(scored[0]["load_cold_s"], 14.2)
             self.assertIsNone(scored[0]["load_warm_s"])
             self.assertEqual(scored[0]["machine"], "Apple M1 Pro · 8 cores · 16 GB")
@@ -4321,7 +4326,7 @@ class V2TSmokeTests(unittest.TestCase):
             report_text = next(root.glob("*-report.md")).read_text()
             self.assertIn("Apple M1 Pro · 8 cores · 16 GB", report_text)
             self.assertIn("14.2s / –", report_text)
-            self.assertIn("0.34 GB", report_text)
+            self.assertIn("0.12 GB", report_text)
 
         # Grid warm-load probe is valid Python, and Bark Core ML resolves to grid-models.
         compile(grid._GRID_WARM_LOAD_PROBE, "<grid-warm-probe>", "exec")
@@ -4372,6 +4377,17 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(
             cleanup_bench._load_cell([{"load_cold_s": 3.4, "load_warm_s": 1.2}]),
             "3.4s / 1.2s",
+        )
+        # Remote Ollama run with no local runner measurement renders as unavailable, never 0.0 GB.
+        self.assertEqual(
+            cleanup_bench._memory_cell([{"engine": "ollama", "loaded": {}, "after": {}}]),
+            "–",
+        )
+        self.assertEqual(
+            cleanup_bench._memory_cell([
+                {"engine": "ollama", "loaded": {"ollama_runner_mb": 2048}, "after": {"ollama_runner_mb": 2560}}
+            ]),
+            "2.0 / 2.5 GB (Ollama runner)",
         )
 
         with tempfile.TemporaryDirectory() as directory:

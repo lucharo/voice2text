@@ -494,33 +494,34 @@ def _bench_mod():
 
 
 def measured(work) -> dict:
-    """`work()`'s result plus peak memory while it ran (max of MLX Metal peak and
-    process physical footprint, weights included), in GB."""
+    """`work()`'s result plus MLX peak memory while this clip ran (weights included),
+    in GB. Scoped strictly to `work()` via `mx.reset_peak_memory()`, so a heavy clip
+    never bleeds its high-water mark into later per-clip rows; process-lifetime
+    physical footprint peak is recorded at the run level in `.runs.jsonl`."""
     import mlx.core as mx
 
     mx.reset_peak_memory()
     result = work()
-    peak_gb = _bench_mod().peak_memory_gb(uses_mlx=True)
-    if peak_gb is None:
-        peak_gb = round(mx.get_peak_memory() / 1e9, 3)
     # a runtime outside this process (fluidaudio) reports its own peak
-    return {"peak_mem_gb": peak_gb, **result}
+    return {"peak_mem_gb": round(mx.get_peak_memory() / 1e9, 3), **result}
 
 
 def measured_engine(engine, work) -> dict:
-    """`work()`'s result with `peak_mem_gb` recorded for both MLX and non-MLX engines.
+    """`work()`'s result with per-clip memory recorded for both MLX and non-MLX engines.
 
     Runtimes whose model lives in a child process (`external_memory = True`, e.g.
     `FluidAudio`) report their own peak; when they return none, leave memory
-    unavailable rather than substituting the Python parent's footprint.
+    unavailable rather than substituting the Python parent's footprint. Non-MLX
+    in-process runtimes record their current physical footprint after the clip so an
+    earlier heavy clip's lifetime high-water mark does not contaminate later rows.
     """
     if getattr(engine, "uses_mlx", True):
         return measured(work)
     result = work()
     if "peak_mem_gb" not in result and not getattr(engine, "external_memory", False):
-        _current, peak_gb = _bench_mod().process_memory_gb()
-        if peak_gb is not None:
-            result = {"peak_mem_gb": peak_gb, **result}
+        current_gb, _peak_gb = _bench_mod().process_memory_gb()
+        if current_gb is not None:
+            result = {"peak_mem_gb": current_gb, **result}
     return result
 
 
@@ -1280,11 +1281,11 @@ def run(
             if n % 10 == 0 or n == len(todo):
                 print(f"  {n}/{len(todo)}", flush=True)
     end = machine_state()
-    peak_mem_gb = (
-        max(peaks)
-        if peaks
-        else (None if external_memory else bench_mod.peak_memory_gb(uses_mlx=uses_mlx))
+    process_peak_gb = (
+        None if external_memory else bench_mod.peak_memory_gb(uses_mlx=uses_mlx)
     )
+    peak_candidates = [*peaks, *( [process_peak_gb] if process_peak_gb is not None else [] )]
+    peak_mem_gb = max(peak_candidates) if peak_candidates else None
     getattr(engine, "close", lambda: None)()
     engine = None
     bench_mod._release_memory()
@@ -1304,6 +1305,7 @@ def run(
             "load_cold_s": round(load_cold_s, 3) if load_cold_s is not None else None,
             "warm_s": round(warm_s, 3),
             "peak_mem_gb": peak_mem_gb,
+            "process_peak_mem_gb": process_peak_gb,
             "clips": len(todo),
         },
     )
@@ -1496,11 +1498,11 @@ def run_chunked(system: str, set_name: str, limit: int | None) -> None:
             if n % 10 == 0 or n == len(todo):
                 print(f"  {n}/{len(todo)}", flush=True)
     end = machine_state()
-    peak_mem_gb = (
-        max(peaks)
-        if peaks
-        else (None if external_memory else bench_mod.peak_memory_gb(uses_mlx=uses_mlx))
+    process_peak_gb = (
+        None if external_memory else bench_mod.peak_memory_gb(uses_mlx=uses_mlx)
     )
+    peak_candidates = [*peaks, *( [process_peak_gb] if process_peak_gb is not None else [] )]
+    peak_mem_gb = max(peak_candidates) if peak_candidates else None
     getattr(engine, "close", lambda: None)()
     engine = None
     bench_mod._release_memory()
@@ -1520,6 +1522,7 @@ def run_chunked(system: str, set_name: str, limit: int | None) -> None:
             "load_cold_s": load_cold_s,
             "warm_s": round(warm_s, 3),
             "peak_mem_gb": peak_mem_gb,
+            "process_peak_mem_gb": process_peak_gb,
             "clips": len(todo),
         },
     )
