@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- With Nemotron, turn on **Settings › Advanced › Dictate in the keyboard** to stay in your app when **Keep the mic ready** is off. Leaving your app or locking the screen ends an in-keyboard recording.
 - A calmer app in four tabs: Try (a field to type or dictate into), History, Dictionary and Settings. Settings keeps dictation and keyboard settings on top; permissions, the model and everything rarely changed (the mic's timeout, which microphone, emoji skin tone, storage) sit under Permissions and Advanced lower down.
 - The first launch walks you through adding the keyboard and downloading speech, one step a screen, once.
 - A fifth tab, **Notes**, keeps voice notes on this device. Add **Record a Voice Note** to the iPhone's Action button for quick capture, and stop to save from the same button or the recording Live Activity.

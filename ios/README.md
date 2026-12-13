@@ -64,7 +64,7 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 
 ### Dictation from the keyboard
 
-Off by default since #280 (`Settings.keyboardRecordsItself`, set only by UI tests and the phone dictation run): iOS
+**Settings › Advanced › Dictate in the keyboard** is off by default: iOS
 suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
 audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
 and app switches. With no session the mic key opens the app, as below, the way Wispr Flow's keyboard opens Flow.
@@ -298,10 +298,12 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 
 | `e` | Fields | When |
 | --- | --- | --- |
-| `appear`, `disappear` | full access, store, layout, languages, width, form, wall (the clock time), maxFPS (the screen's top rate), over60 (the keyboard may draw above 60 Hz), build | the keyboard opens or closes |
+| `appear`, `disappear` | full access, store, layout, languages, width, form, wall (the clock time), maxFPS (the screen's top rate), over60 (the keyboard may draw above 60 Hz), os, model (hardware id), reduceMotion, lowPower, thermal, battery (0 to 1, -1 unknown) and charging (Low Power Mode and heat can each hold the screen at 60 Hz; iOS gives a keyboard no public way to name the app it types in), build | the keyboard opens or closes |
 | `field` | keyboardType, contentType, autocorrect, capitalization, return | a new text field |
 | `skip`, `resume`, `auto-off` | reason | a field the log never records; the 24 hours are up |
 | `down` | n (finger), key, p, fingers down | a finger lands |
+| `power` | lowPower, thermal, battery, charging | Low Power Mode or the thermal state changed while the keyboard was open, and after each `resume` |
+| `stray` | p (in the keys' coordinates), in (the view it landed in) | a finger lands on the keyboard off the keys (`StrayTouchLog`) |
 | `up` | n, key, liftKey, p, ms, travel, verdict (tap, swipe, accent, trackpad, rolled, cancelled), path (24 points) | it lifts |
 | `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting; a finger becomes a swipe |
 | `key`, `act`, `cursor` | text, p and search (typed into emoji search); action and search; by | a character, another key, the space-bar trackpad |

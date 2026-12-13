@@ -507,5 +507,64 @@ class ExerciseTests(unittest.TestCase):
         self.assertEqual([e["e"] for e in rep.window(ev, after="2026-11-30T00:00:00Z")], [])
 
 
+    def test_a_dropped_letter_reads_the_gap_where_it_belongs(self):
+        def word(t, letters, gaps):
+            out = []
+            for ch, gap in zip(letters, gaps + [150]):
+                out += [{"t": t, "e": "down", "n": 1, "key": f"letters-{ch}", "fingers": 1}, {"t": t + 40, "e": "key", "text": ch}]
+                t += gap
+            return out + [{"t": t, "e": "down", "n": 1, "key": "space", "fingers": 1}, {"t": t + 40, "e": "act", "a": "space"}], t + 100
+        ev = [{"t": 0, "e": "appear", "width": 402}]
+        # "mssage": a 300 ms gap from m to s, where the e belongs, against 150 ms elsewhere
+        e, t = word(10, "mssage", [300, 150, 150, 150, 150])
+        ev += e + [{"t": t, "e": "autocorrect", "from": "mssage", "to": "message"}]
+        # "frm": the next word's first key lands before the autocorrect line, and the pace never changes
+        e, t = word(t, "frm", [150, 150])
+        ev += e + [{"t": t, "e": "down", "n": 2, "key": "letters-t", "fingers": 2}, {"t": t + 1, "e": "autocorrect", "from": "frm", "to": "from"}]
+        # a doubled letter could be lost on either side of its twin: no gap is read
+        e, t = word(t + 100, "mesage", [150, 300, 150, 150, 150])
+        ev += e + [{"t": t, "e": "autocorrect", "from": "mesage", "to": "message"}]
+        # "agre": the second e may be the last letter, which has no gap, so the long gap before the e is not read
+        e, t = word(t + 100, "agre", [150, 150, 300])
+        ev += e + [{"t": t, "e": "autocorrect", "from": "agre", "to": "agree"}]
+        # iPad: a full stop ends the word, and the correction it brings reads this word's taps, not an earlier one's
+        e, t = word(t + 100, "thik", [150, 150, 150])
+        ev += e[:-2] + [{"t": t, "e": "down", "n": 1, "key": "letters-.", "fingers": 1}, {"t": t + 1, "e": "autocorrect", "from": "thik", "to": "think"}]
+        e, t = word(t + 100, "thik", [150, 150, 450])
+        ev += e[:-2] + [{"t": t, "e": "down", "n": 1, "key": "letters-.", "fingers": 1}, {"t": t + 1, "e": "autocorrect", "from": "thik", "to": "think"}]
+        # a correction of another kind, and one with the letter at the end, read no gap
+        ev += [{"t": t + 10, "e": "autocorrect", "from": "i", "to": "I"}, {"t": t + 11, "e": "autocorrect", "from": "dont", "to": "don't"}]
+        ev += [{"t": t + 20, "e": "stray", "p": [200, -12], "in": "SuggestionBar"}, {"t": t + 30, "e": "stray", "p": [10, -3], "in": "SuggestionBar"}]
+        r = rep.analyse(ev)
+        self.assertEqual([(a, b, c, round(x, 2)) for a, b, c, x in r.dropped], [("mssage", "message", "e", 2.0), ("frm", "from", "o", 1.0),
+                                                                                      ("thik", "think", "n", 1.0), ("thik", "think", "n", 3.0)])
+        self.assertEqual(r.stray, {"SuggestionBar": 2})
+        text = rep.text_report(r)
+        self.assertIn("Dropped letters (autocorrect put one back)\n  4, with a gap of 1.5x", text)
+        self.assertIn("2 of 4 (50%)", text)
+        self.assertIn("    mssage -> message (e, 2.0x)", text)
+        self.assertIn("Touches off the keys\n  SuggestionBar 2", text)
+        j = rep.json_report(r)
+        self.assertEqual(j["dropped_letters"][0], {"typed": "mssage", "corrected": "message", "letter": "e", "gap_ratio": 2.0})
+        self.assertEqual(j["stray_touches"], {"SuggestionBar": 2})
+
+
+    def test_frame_periods_by_the_phone_state(self):
+        ev = [{"t": 0, "e": "appear", "lowPower": False, "thermal": "nominal"},
+              {"t": 10, "e": "frame", "kind": "key", "fromLift": 40, "fromEdit": 20, "period": 8.33},
+              {"t": 20, "e": "power", "lowPower": False, "thermal": "serious"},
+              {"t": 30, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67},
+              {"t": 40, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67},
+              {"t": 50, "e": "appear", "lowPower": True, "thermal": "nominal"},
+              {"t": 60, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67},
+              {"t": 70, "e": "appear"},  # an older build's line: its frames keep no state
+              {"t": 80, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67}]
+        r = rep.analyse(ev)
+        self.assertEqual(dict(r.frame_period_by_state), {"normal": [8.33], "thermal serious": [16.67, 16.67], "Low Power Mode": [16.67]})
+        text = rep.text_report(r)
+        self.assertIn("    thermal serious: median 16.7 ms (60 Hz; 2 frames)\n    normal: median 8.3 ms (120 Hz; 1 frames)", text)
+        self.assertEqual(rep.json_report(r)["frame_period_by_state"]["normal"], {"median": 8.33, "p95": 8.33, "n": 1})
+
+
 if __name__ == "__main__":
     unittest.main()
