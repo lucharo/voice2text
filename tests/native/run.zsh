@@ -28,7 +28,11 @@ xcrun swiftc -parse-as-library -target "$target" \
 xcrun swiftc -parse-as-library -target "$target" \
   "$out/PillSlice.swift" "$repo/tests/native/PillSpaceTests.swift" \
   -framework AppKit -framework ApplicationServices -o "$out/pill-space-tests"
+xcrun swiftc -parse-as-library -target "$target" \
+  "$out/PillSlice.swift" "$repo/v2t/native/RecentDictationsMenu.swift" "$repo/tests/native/RecentDictationsTests.swift" \
+  -framework AppKit -framework ApplicationServices -framework Carbon -lsqlite3 -o "$out/recent-dictations-tests"
 "$out/dictionary-sync-tests"
 "$out/spelled-acronyms-tests"
 "$out/pill-accessibility-tests"
 "$out/pill-space-tests" -pillPlacement bottom
+"$out/recent-dictations-tests"

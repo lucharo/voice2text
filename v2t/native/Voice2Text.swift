@@ -57,6 +57,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var terminationPending = false
     private var lastTranscription: String?
     private let pill = Pill()
+    private lazy var recentDictations = RecentDictationsController(
+        historyURL: { [weak self] in
+            (self?.home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".v2t"))
+                .appendingPathComponent("history/history.sqlite")
+        }
+    )
     /// What the Voice2Text window (AppWindow.swift) shows, kept current by `syncAppState`.
     private let appState = AppState()
     private lazy var appWindow = AppWindow(state: appState)
@@ -146,6 +152,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pill.onUndo = { [weak self] in self?.undoDictation() }
         pill.onLog = { [weak self] in self?.appendLog($0) }
         pill.anchor = { [weak self] in self?.item.button?.window?.frame }
+        recentDictations.startHotKey()
         menu.delegate = self
         listenForLiveEvents()
         dictionarySync.onChange = { [weak self] in
@@ -184,6 +191,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        recentDictations.teardown()
         pill.teardown()
         if let liveSource {  // a second launch that lost the lock never bound it
             liveSource.cancel()
@@ -1044,8 +1052,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let row = add("Copy Last Transcription", action: #selector(copyLast), key: "c")
             row.attributedTitle = twoLine(excerpt(last, limit: 44), "Click to copy the last transcription")
             row.toolTip = last
-            menu.addItem(.separator())
         }
+        let recentRow = add("Recent Dictations…", action: #selector(openRecentDictations))
+        recentRow.attributedTitle = withValue("Recent Dictations…", recentDictations.shortcutDisplay)
+        menu.addItem(.separator())
 
         if let rows = models["transcription"] as? [[String: Any]], !rows.isEmpty {
             transcriptionPicker = NSMenu()
@@ -1307,6 +1317,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(last, forType: .string)
+    }
+
+    @objc private func openRecentDictations() {
+        DispatchQueue.main.async { [weak self] in
+            self?.recentDictations.open()
+        }
     }
 
     private func openPane(_ pane: String) {
@@ -2399,6 +2415,15 @@ final class Pill: NSObject {
     /// element's frame (in a terminal such as Ghostty, the split being typed in),
     /// in Cocoa coordinates. One focused-element lookup, so a hung app blocks the
     /// main thread for one AX timeout, not two.
+    /// Reads the current text caret or focused field off the main thread for popups
+    /// anchored where the user is typing (such as the recent-dictations menu, #225).
+    static func readCaretAnchor(completion: @escaping (Focus?) -> Void) {
+        followQueue.async {
+            let read = readFocus(requestingAccessibility: false)
+            DispatchQueue.main.async { completion(read) }
+        }
+    }
+
     private static func focused(requestingAccessibility: Bool) -> Focus {
         readFocus(requestingAccessibility: requestingAccessibility) ?? Focus()
     }
