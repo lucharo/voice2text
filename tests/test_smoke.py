@@ -5669,6 +5669,8 @@ class V2TSmokeTests(unittest.TestCase):
             ("meet at three pm", "Meet at 3.", "Meet at three pm."),
             ("it costs fifty euros", "It costs $50.", "It costs fifty euros."),
             ("one cent", "$1.", "one cent."),
+            ("fifty pence", "$0.50.", "fifty pence."),
+            ("fifty three cents", "£0.53.", "fifty three cents."),
             # ... and every way of writing the same amount stays
             ("take 1.5 milligrams", "Take 1.5 milligrams.", "Take 1.5 milligrams."),
             ("it costs 53 cents", "It costs $0.53.", "It costs $0.53."),
@@ -5682,12 +5684,18 @@ class V2TSmokeTests(unittest.TestCase):
             ("meet at three pm", "Meet at 3 p.m.", "Meet at 3 p.m."),
             ("it costs fifty euros", "It costs €50.", "It costs €50."),
             ("one cent", "1¢.", "1¢."),
+            ("fifty pence", "£0.50.", "£0.50."),
         ]
         for disfluencies in (False, True):
             for raw, clean, expected in cases:
                 with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
                     text, _counts = backends.keep_spoken_words(raw, clean, disfluencies=disfluencies)
                     self.assertEqual(text, expected)
+            # a hyphen after a letter is no minus: a dictionary term only re-punctuated stays
+            for raw, clean in (("ask GPT4", "Ask GPT-4."), ("the COVID19 data", "The COVID-19 data.")):
+                with self.subTest(raw=raw, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, ["GPT-4", "COVID-19"], disfluencies=disfluencies)
+                    self.assertEqual(text, clean)
 
     def test_keep_spoken_words_keeps_a_number_in_digits_only_with_the_value_said(self):
         # (#258) the number words come back when the digits say another amount

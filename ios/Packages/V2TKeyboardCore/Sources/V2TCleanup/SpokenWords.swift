@@ -1088,11 +1088,21 @@ let unitSigns: [PyStr: Unicode.Scalar] = [
   "euros".py: "\u{20ac}", "euro".py: "\u{20ac}",
 ]
 
+/// The signs a word for the minor unit of money may become (backends.MINOR_UNIT_SIGNS).
+let minorUnitSigns: [PyStr: Set<Unicode.Scalar>] = [
+  "cents".py: ["\u{00a2}", "$", "\u{20ac}"], "cent".py: ["\u{00a2}", "$", "\u{20ac}"], "pence".py: ["\u{00a3}"],
+]
+
 /// What the guard compares a token by: its bare word, but a token with a digit keeps its signs, so "1.5" never
-/// matches "15" (backends._match_key, #315).
+/// matches "15"; a hyphen after a letter is no minus and goes ("GPT-4" is "gpt4"; backends._match_key, #315).
 func matchKey(_ token: PyStr) -> PyStr {
   guard token.contains(where: Py.isDigit) else { return bare(token) }
-  return Py.lower(numberCore(token))
+  let core = numberCore(token)
+  var out: PyStr = []
+  for (k, c) in core.enumerated() where !((c == "-" || c == "\u{2212}") && k > 0 && isASCIILetter(core[k - 1])) {
+    out.append(c)
+  }
+  return Py.lower(out)
 }
 
 /// Whether `text` is digits with at most one decimal part ("53", "1.5"; backends._PLAIN_NUMBER).
@@ -1299,9 +1309,7 @@ public func keepSpokenWords(
       let per = i > 0 && rawBare[i - 1] == "per".py
       if w == "percent".py || (w == "cent".py && per) { return signs.contains("%") }
       if let sign = unitSigns[w] { return signs.contains(sign) }
-      if w == "cents".py || w == "cent".py || w == "pence".py {
-        return signs.contains { $0 == "\u{00a2}" || $0 == "$" || $0 == "\u{00a3}" || $0 == "\u{20ac}" }
-      }
+      if let allowed = minorUnitSigns[w] { return signs.contains { allowed.contains($0) } }
       if w == "minus".py {
         return tokens.contains { t in (writtenNumbers(t, allowWords: true) ?? []).contains { $0.negative } }
       }

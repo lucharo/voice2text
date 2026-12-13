@@ -1022,6 +1022,9 @@ def _bare(token: str) -> str:
 
 _NUMBER_EDGES = re.compile(r"^[\"'“‘(\[]+|[.,;:!?…\"'”’)\]]+$")
 _PLAIN_NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")
+_LETTER_HYPHEN = re.compile(r"(?<=[A-Za-z])[-\u2212]")
+# the signs a word for the minor unit of money may become: never "pence" -> "$0.50" or "cents" -> "£0.53"
+MINOR_UNIT_SIGNS = {"cents": "¢$€", "cent": "¢$€", "pence": "£"}
 # The words beside a number that change what it says, and the sign a number written in digits must carry
 # for each to go (#315): "fifty percent" may be "50%", never "50"; "fifty euros" "€50", never "$50".
 UNIT_SIGNS = {"percent": "%", "dollars": "$", "dollar": "$", "pounds": "£", "pound": "£",
@@ -1031,10 +1034,11 @@ UNIT_SIGNS = {"percent": "%", "dollars": "$", "dollar": "$", "pounds": "£", "po
 def _match_key(token: str) -> str:
     """What the guard compares a token by: its bare word (_bare), but a token with a digit keeps its
     signs, so "1.5", "-40", "€50", "50%" and "1/2" never match "15", "40", "$50", "50" and "12" (#315); only
-    punctuation around it goes ("15." is "15")."""
+    punctuation around it goes ("15." is "15"), and a hyphen after a letter, which is no minus ("GPT-4" is
+    "gpt4")."""
     if not any(ch.isdigit() for ch in token):
         return _bare(token)
-    return _NUMBER_EDGES.sub("", token).lower()
+    return _LETTER_HYPHEN.sub("", _NUMBER_EDGES.sub("", token)).lower()
 
 
 def _plain_number(token: str) -> str | None:
@@ -2165,8 +2169,8 @@ def keep_spoken_words(
                 return "%" in signs
             if w in UNIT_SIGNS:
                 return UNIT_SIGNS[w] in signs
-            if w in ("cents", "cent", "pence"):
-                return any(c in signs for c in "¢$£€")
+            if w in MINOR_UNIT_SIGNS:
+                return any(c in signs for c in MINOR_UNIT_SIGNS[w])
             if w == "minus":
                 return any(n.negative for t in tokens for n in _written_numbers(t, allow_words=True) or ())
             if w in ("am", "pm"):

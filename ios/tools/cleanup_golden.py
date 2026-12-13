@@ -227,6 +227,11 @@ KEEP = [
     ("one cent", "$1.", []),
     ("one cent", "1\u00a2.", []),
     ("version 1,5 ships", "Version 15 ships.", []),
+    ("fifty pence", "$0.50.", []),
+    ("fifty pence", "\u00a30.50.", []),
+    ("fifty three cents", "\u00a30.53.", []),
+    ("ask GPT4", "Ask GPT-4.", ["GPT-4"]),
+    ("the COVID19 data", "The COVID-19 data.", ["COVID-19"]),
     # the sixth review of #258: "second" as time after any amount, a cent sign beside a currency symbol
     ("set a twenty second timeout", "Set a 20s timeout.", []),
     ("set a twenty second timeout", "Set a 22s timeout.", []),

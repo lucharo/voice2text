@@ -4677,6 +4677,134 @@
    }
   },
   {
+   "raw": "fifty pence",
+   "clean": "$0.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty pence.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty pence",
+   "clean": "$0.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty pence.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty pence",
+   "clean": "\u00a30.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "\u00a30.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty pence",
+   "clean": "\u00a30.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "\u00a30.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "\u00a30.53.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "\u00a30.53.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask GPT4",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Ask GPT-4.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask GPT4",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Ask GPT-4.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the COVID19 data",
+   "clean": "The COVID-19 data.",
+   "vocabulary": [
+    "COVID-19"
+   ],
+   "disfluencies": false,
+   "text": "The COVID-19 data.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the COVID19 data",
+   "clean": "The COVID-19 data.",
+   "vocabulary": [
+    "COVID-19"
+   ],
+   "disfluencies": true,
+   "text": "The COVID-19 data.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "set a twenty second timeout",
    "clean": "Set a 20s timeout.",
    "vocabulary": [],
