@@ -71,11 +71,11 @@ public final class PersonalLanguageModel: @unchecked Sendable {
   private var bigrams: [String: [String: UInt32]] = [:]
   private var prevTotals: [String: UInt32] = [:]
   private var totalBigramEntries = 0
+  /// Preferred mid-sentence display spelling keyed by normalized word.
+  /// - absent (`nil`): seen only at sentence start so far (no mid-sentence casing evidence yet)
+  /// - equals `key`: confirmed lowercase mid-sentence (prevents a one-off capitalised use from overriding it)
+  /// - differs from `key`: confirmed capitalised mid-sentence name/term (e.g. "Zorblax", "iPhone")
   private var displayForms: [String: String] = [:]
-  /// Normalized keys observed in all-lowercase mid-sentence, so a one-off capitalised use of an ordinary word
-  /// does not overwrite its lowercase form while names first typed at sentence start still acquire their
-  /// preferred capitalisation on mid-sentence use.
-  private var seenLowerMidSentence: Set<String> = []
 
   /// Unflushed increments since the last load/save, so concurrent writers merge cleanly and a reset from the app
   /// drops pending in-memory counts instead of resurrecting pre-reset data.
@@ -187,16 +187,17 @@ public final class PersonalLanguageModel: @unchecked Sendable {
     var displayChanged = false
     if !sentenceStart {
       if hasUpper && !allUpper {
-        if !seenLowerMidSentence.contains(key), displayForms[key] != straightened {
+        // Set capitalised display form unless lowercase mid-sentence usage was already observed.
+        if displayForms[key] != key, displayForms[key] != straightened {
           displayForms[key] = straightened
           deltaDisplay[key] = .some(straightened)
           displayChanged = true
         }
       } else if !hasUpper {
-        seenLowerMidSentence.insert(key)
-        if displayForms[key] != nil {
-          displayForms.removeValue(forKey: key)
-          deltaDisplay[key] = .some(nil)
+        // Record explicit lowercase mid-sentence evidence so it survives flushes and reloads.
+        if displayForms[key] != key {
+          displayForms[key] = key
+          deltaDisplay[key] = .some(key)
           displayChanged = true
         }
       }
@@ -594,7 +595,6 @@ public final class PersonalLanguageModel: @unchecked Sendable {
     prevTotals = [:]
     totalBigramEntries = 0
     displayForms = [:]
-    seenLowerMidSentence = []
     deltaUnigrams = [:]
     deltaBigrams = [:]
     deltaDisplay = [:]
@@ -613,7 +613,6 @@ public final class PersonalLanguageModel: @unchecked Sendable {
     prevTotals = snap.bigrams.mapValues { $0.values.reduce(0, +) }
     totalBigramEntries = snap.bigrams.values.reduce(0) { $0 + $1.count }
     displayForms = snap.display
-    seenLowerMidSentence = []
     deltaUnigrams = [:]
     deltaBigrams = [:]
     deltaDisplay = [:]

@@ -414,10 +414,19 @@ struct PersonalLanguageModelTests {
     let fix = s.autocorrection(for: taps("Zorblxa", en), context: TypingContext(before: "meet "))
     #expect(fix == "Zorblax", "expected mid-sentence typo Zorblxa to autocorrect to Zorblax, got \(String(describing: fix))")
 
-    // A lowercase personal word must NOT turn a capitalised mid-sentence unknown word into a capitalised common word.
+    // A lowercase personal word must NOT turn a capitalised mid-sentence unknown word into a capitalised common word,
+    // even after a flush/reload cycle followed by a one-off capitalised mid-sentence occurrence.
+    let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-personal-case-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
     for _ in 0..<5 { personal.record(word: "blorpx", previous: "use", sentenceStart: false) }
-    #expect(personal.displayWord(for: "Blorpx") == "blorpx")
-    let blocked = s.autocorrection(for: taps("Blorpxa", en), context: TypingContext(before: "meet "))
+    #expect(personal.flush(to: dir))
+    let reloaded = PersonalLanguageModel(knownThreshold: 3)
+    reloaded.load(from: dir)
+    reloaded.record(word: "Blorpx", previous: "use", sentenceStart: false)
+    #expect(reloaded.displayWord(for: "Blorpx") == "blorpx")
+    let sReloaded = Suggester(lexicons: [lex], layout: en)
+    sReloaded.personal = reloaded
+    let blocked = sReloaded.autocorrection(for: taps("Blorpxa", en), context: TypingContext(before: "meet "))
     #expect(blocked == nil, "lowercase personal word should not autocorrect capitalised mid-sentence input, got \(String(describing: blocked))")
   }
 
