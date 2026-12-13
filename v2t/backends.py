@@ -1020,6 +1020,32 @@ def _bare(token: str) -> str:
     return _BARE.sub("", token).lower()
 
 
+_NUMBER_EDGES = re.compile(r"^[\"'“‘(\[]+|[.,;:!?…\"'”’)\]]+$")
+_PLAIN_NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")
+# The words beside a number that change what it says, and the sign a number written in digits must carry
+# for each to go (#315): "fifty percent" may be "50%", never "50"; "fifty euros" "€50", never "$50".
+UNIT_SIGNS = {"percent": "%", "dollars": "$", "dollar": "$", "pounds": "£", "pound": "£",
+              "euros": "€", "euro": "€"}
+
+
+def _match_key(token: str) -> str:
+    """What the guard compares a token by: its bare word (_bare), but a token with a digit keeps its
+    signs, so "1.5", "-40", "€50", "50%" and "1/2" never match "15", "40", "$50", "50" and "12" (#315); only
+    punctuation around it goes ("15." is "15")."""
+    if not any(ch.isdigit() for ch in token):
+        return _bare(token)
+    return _NUMBER_EDGES.sub("", token).lower()
+
+
+def _plain_number(token: str) -> str | None:
+    """A token that is a number in plain digits ("53", "1.5", "2,500." -> "2500"), or None (signs, units,
+    letters: "-40", "$5", "3pm")."""
+    if not any(ch.isdigit() for ch in token):
+        return None
+    text = _ungrouped(_NUMBER_EDGES.sub("", token))
+    return text if _PLAIN_NUMBER.fullmatch(text) else None
+
+
 # What casual cleanup may also leave out with `disfluencies` (#253): on Voice Arena's dictation
 # clips the edits a reader still made to cleaned drafts were mostly these, and the guard above
 # put every one of them back. A filler phrase, a restart ("can you can you grab", "would you
@@ -1422,6 +1448,8 @@ def _whole_digits(words: list[str]) -> str | None:
     """A whole amount said in `words`, in digits, or "0" for "zero" or "oh"; never "a" alone."""
     if words in (["zero"], ["oh"]):
         return "0"
+    if len(words) == 1 and words[0].isascii() and words[0].isdigit():  # a number the dictation has in digits
+        return words[0]
     value = _amount_of(words) if words != ["a"] else None
     return value if value is not None and "." not in value else None
 
@@ -1460,6 +1488,8 @@ def _piece_amount(words: list[str]) -> str | None:
     million" -> "1500000"); never "a" alone ("buy a ticket" is no "buy 1 ticket")."""
     if words == ["a"]:
         return None
+    if len(words) == 1 and _PLAIN_NUMBER.fullmatch(words[0]):  # a number the dictation has in digits
+        return words[0]
     value = _amount_of(words)
     if value is None and len(words) > 1 and words[-1] in _SCALES:
         inner = _amount_of(words[:-1])
@@ -1970,7 +2000,8 @@ def keep_spoken_words(
     (added, taken out).
 
     The two are aligned on bare lowercase words, so punctuation and casing stay as
-    cleaned. A dropped stretch comes back unless it is a filler or an immediate
+    cleaned; a token with a digit keeps its signs (_match_key), so "1.5" never lines up
+    with "15", nor "€50" with "$50" (#315). A dropped stretch comes back unless it is a filler or an immediate
     repeat ("the the", keeping one of a run the cleanup dropped whole); a changed or
     added stretch is kept only when each of its words holds a digit or `#` (numbers
     written as digits), was said in that stretch or is a dictionary word standing in
@@ -2005,13 +2036,22 @@ def keep_spoken_words(
         b = _bare(token)
         return disfluencies and b in WRITTEN_UNITS and any(UNIT_WRITTEN.get(w) == b for w in spoken)
 
-    def runs_in(i1: int, i2: int, skip: set[str]) -> list[list[int]]:
+    def runs_in(i1: int, i2: int, skip: set[str], skip_keys: set[str] = frozenset()) -> list[list[int]]:
         """The runs of amount words (AMOUNT_WORDS) said in raw words i1:i2, each a list of their
         indices: fillers inside a run are passed over, and punctuation, any other word or one in
-        `skip` ends it ("twenty uh five" is one run, "twenty. Five" two)."""
+        `skip` ends it ("twenty uh five" is one run, "twenty. Five" two). A number the dictation
+        already has in plain digits ("53") is a run of its own unless written as it is (in
+        `skip_keys`), so what is written for it says the same amount (#315)."""
         runs, run = [], []
         for i in range(i1, i2):
             w = raw_bare[i]
+            if raw_numbers[i] is not None:
+                if run:
+                    runs.append(run)
+                    run = []
+                if raw_keys[i] not in skip_keys:
+                    runs.append([i])
+                continue
             if w in AMOUNT_WORDS and w not in skip:
                 run.append(i)
             elif w not in CASUAL_DROPPABLE and run:
@@ -2023,7 +2063,7 @@ def keep_spoken_words(
         return runs + [run] if run else runs
 
     def amount_words(run: list[int]) -> list[str]:
-        return [raw_bare[i] for i in run]
+        return [raw_numbers[i] or raw_bare[i] for i in run]
 
     def cuts(at: int) -> bool:
         """Whether raw position `at` falls inside an amount said ("fifty | three")."""
@@ -2040,10 +2080,11 @@ def keep_spoken_words(
         may be read once ("three three" -> "3"); with `apart` the stretch is one piece of a
         longer change, so it must not cut an amount said across its ends ("fifty | three" -> "50
         3")."""
-        spoken, written_bare = set(raw_bare[i1:i2]), {_bare(t) for t in tokens}
+        spoken, written_bare = set(raw_keys[i1:i2]), {_bare(t) for t in tokens}
+        written_keys = {_match_key(t) for t in tokens}
         written = []
         for t in tokens:
-            if not any(ch.isdigit() for ch in t) or _bare(t) in spoken:
+            if not any(ch.isdigit() for ch in t) or _match_key(t) in spoken:
                 continue
             found = _written_numbers(t, allow_words=_bare(t) in allowed)
             if found is None:
@@ -2051,7 +2092,7 @@ def keep_spoken_words(
             written += found
         if apart and (cuts(i1) or cuts(i2)):
             return False
-        runs, said = [], runs_in(i1, i2, written_bare)
+        runs, said = [], runs_in(i1, i2, written_bare, written_keys)
         for run in said:
             # "second" at the end is "two" before an ordinal suffix ("22nd") or the unit of time before a
             # seconds suffix ("20s"); read as time, the amount before it ends on a number ("first and second"
@@ -2079,7 +2120,7 @@ def keep_spoken_words(
             k = next((k for k in range(run[-1] + 1, len(raw_bare)) if raw_bare[k] not in CASUAL_DROPPABLE), None)
             after = raw_bare[k] if k is not None else ""
             # "cents" left out by the cleanup lies in this stretch and is not written
-            cents = "" if after not in ("cents", "pence") else (
+            cents = "" if after not in ("cents", "cent", "pence") else (
                 "dropped" if k < i2 and after not in written_bare else "kept")
             runs.append((variants, before is not None and raw_bare[before] == "minus" and "minus" not in written_bare,
                          cents, after in ("o'clock", "am", "pm")))
@@ -2093,7 +2134,7 @@ def keep_spoken_words(
             unit = raw_bare[k] if k is not None else ""
             # the second amount is cents: "cents" or "pence" after it that the cleanup drops, or nothing more
             # said in its sentence ("one dollar fifty."), never "one dollar and fifty employees"
-            cents_said = (unit in ("cents", "pence") and k < i2 and unit not in written_bare) or k is None or raw_marks[b[-1]]
+            cents_said = (unit in ("cents", "cent", "pence") and k < i2 and unit not in written_bare) or k is None or raw_marks[b[-1]]
             cents = amount_words(b)[1:] if raw_bare[b[0]] == "and" else amount_words(b)
             whole, part = _piece_amount(amount_words(a)), _amount_of(cents)
             if (len(between) == 1 and raw_bare[between[0]] in MONEY_WORDS and raw_bare[between[0]] not in written_bare
@@ -2112,6 +2153,27 @@ def keep_spoken_words(
         digits = any(number(t) for t in tokens)
         if digits and not amounts_said(tokens, i1, i2, repeats, apart):
             return False
+        signs = "".join(tokens)
+
+        def carried(i: int) -> bool:
+            """Whether number word raw[i], gone, is written with the numbers in `tokens` (#315): a unit
+            or sign that changes the amount must be ("fifty percent" -> "50%", "minus forty" -> "-40",
+            "three pm" -> "3pm"); a word that only says it ("twenty five", "number") need not."""
+            w = raw_bare[i]
+            per = i > 0 and raw_bare[i - 1] == "per"
+            if w == "percent" or (w == "cent" and per):
+                return "%" in signs
+            if w in UNIT_SIGNS:
+                return UNIT_SIGNS[w] in signs
+            if w in ("cents", "cent", "pence"):
+                return any(c in signs for c in "¢$£€")
+            if w == "minus":
+                return any(n.negative for t in tokens for n in _written_numbers(t, allow_words=True) or ())
+            if w in ("am", "pm"):
+                return any(number(t) and _bare(t).endswith(w) for t in tokens)
+            if w == "o'clock":
+                return any(number(t) and ":" in t for t in tokens)
+            return True
         # words said here that nothing written accounts for (number words count as
         # written only when the numbers written there say them; a filler, or a repeat of the
         # word before it or of a kept word after the stretch, may be dropped, so one
@@ -2120,7 +2182,8 @@ def keep_spoken_words(
             w for i, w in enumerate(spoken, i1)
             if not (
                 w in written
-                or (digits and w in _NUMBER_WORDS)
+                or (digits and w in _NUMBER_WORDS and carried(i))
+                or (digits and raw_numbers[i] is not None)  # read as an amount by amounts_said
                 or w in CASUAL_DROPPABLE
                 or (repeats and i > 0 and raw_bare[i - 1] == w)
                 or (repeats and i == i2 - 1 and i + 1 < len(raw_bare) and raw_bare[i + 1] == w)
@@ -2169,9 +2232,11 @@ def keep_spoken_words(
 
     raw_tokens, clean_tokens = raw.split(), clean.split()
     raw_bare = [_bare(t) for t in raw_tokens]
+    raw_keys = [_match_key(t) for t in raw_tokens]
+    raw_numbers = [_plain_number(t) for t in raw_tokens]
     raw_marks = [bool(_TRAILING.search(t)) for t in raw_tokens]
     amount_runs = runs_in(0, len(raw_tokens), set())
-    clean_bare = [_bare(t) for t in clean_tokens]
+    clean_keys = [_match_key(t) for t in clean_tokens]
     plan = DisfluencyPlan(raw_tokens) if disfluencies else None
 
     banned: set[tuple[int, int]] = set()  # restarts whose witness also went (see the loop below)
@@ -2244,7 +2309,7 @@ def keep_spoken_words(
             key = (i, j, changed, dropped, joined)
             if key not in memo:
                 memo[key] = (
-                    (j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, None))
+                    (j < j2 and raw_keys[i] == clean_keys[j] and fits(i + 1, j + 1, changed, False, None))
                     or (not dropped and any(fits(e, j, True, True, joined) for e in drops(i)))
                     or any(fits(e, f, True, False, join) for e, f, join in pieces(i, j, joined))
                 )
@@ -2254,7 +2319,7 @@ def keep_spoken_words(
             return None
         let_go, joins, i, j, changed, dropped, joined = [], [], i1, j1, False, False, None
         while i < i2:  # the way fits found, for the stretches it leaves out
-            if j < j2 and raw_bare[i] == clean_bare[j] and fits(i + 1, j + 1, changed, False, None):
+            if j < j2 and raw_keys[i] == clean_keys[j] and fits(i + 1, j + 1, changed, False, None):
                 i, j, dropped, joined = i + 1, j + 1, False, None
                 continue
             e = next((e for e in drops(i) if fits(e, j, True, True, joined)), None) if not dropped else None
@@ -2316,7 +2381,7 @@ def keep_spoken_words(
             return True
         return False
 
-    opcodes = difflib.SequenceMatcher(a=raw_bare, b=clean_bare, autojunk=False).get_opcodes()
+    opcodes = difflib.SequenceMatcher(a=raw_keys, b=clean_keys, autojunk=False).get_opcodes()
     out: list[str] = []
     counts = {"restored": 0, "reverted": 0, "removed": 0}
 
