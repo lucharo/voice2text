@@ -4415,6 +4415,24 @@ class V2TSmokeTests(unittest.TestCase):
             cleanup_bench._load_cell([{"load_cold_s": 3.4, "load_warm_s": 1.2}]),
             "3.4s / 1.2s",
         )
+        # Explicit null load_cold_s (e.g. unverified Ollama server state) must never fall back to loaded.load_s
+        self.assertEqual(
+            cleanup_bench._load_cell(
+                [{"load_cold_s": None, "load_warm_s": 0.9, "loaded": {"load_s": 0.4, "load_cold_s": None}}]
+            ),
+            "– / 0.9s",
+        )
+        self.assertEqual(
+            cleanup_bench._load_cell(
+                [{"load_cold_s": None, "load_warm_s": None, "loaded": {"load_s": 0.4, "load_cold_s": None}}]
+            ),
+            "–",
+        )
+        # Legacy records without load_cold_s display their init duration separately, not as cold
+        self.assertEqual(
+            cleanup_bench._load_cell([{"loaded": {"load_s": 2.3}}]),
+            "2.3s (init)",
+        )
         # Remote Ollama run with no local runner measurement renders as unavailable, never 0.0 GB.
         self.assertEqual(
             cleanup_bench._memory_cell([{"engine": "ollama", "loaded": {}, "after": {}}]),

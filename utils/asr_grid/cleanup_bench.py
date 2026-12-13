@@ -310,8 +310,13 @@ def _load_cell(runs: list[dict]) -> str:
     if not runs:
         return "–"
     last = runs[-1]
-    cold = last.get("load_cold_s") or last.get("loaded", {}).get("load_cold_s") or last.get("loaded", {}).get("load_s")
-    warm = last.get("load_warm_s") or last.get("loaded", {}).get("load_warm_s")
+    loaded = last.get("loaded") or {}
+    has_cold_key = "load_cold_s" in last or "load_cold_s" in loaded
+    cold = last.get("load_cold_s") if "load_cold_s" in last else loaded.get("load_cold_s")
+    warm = last.get("load_warm_s") if "load_warm_s" in last else loaded.get("load_warm_s")
+    if not has_cold_key and cold is None and warm is None:
+        legacy = loaded.get("load_s")
+        return f"{legacy:.1f}s (init)" if legacy is not None else "–"
     if cold is None and warm is None:
         return "–"
     return f"{'–' if cold is None else f'{cold:.1f}s'} / {'–' if warm is None else f'{warm:.1f}s'}"
