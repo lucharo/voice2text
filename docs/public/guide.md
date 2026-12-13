@@ -1,8 +1,69 @@
-# Guide
+---
+title: Mac app
+description: "Daily Mac use: menu bar, floating pill, per-app cleanup, recent dictations at the cursor, file transcription, dictionary sync and coding agents."
+---
 
-## Transcribe a file
+# Mac app
 
-File transcription requires [ffmpeg](https://ffmpeg.org/download.html). With [Homebrew](https://brew.sh), install it using `brew install ffmpeg`.
+Everything you use day to day on an Apple Silicon Mac: the menu bar, the floating dictation pill, per-app cleanup, recent dictations, file transcription, your synced dictionary and coding-agent skills.
+
+## Menu bar and window
+
+The menu bar opens with a status badge and an on/off switch, followed by four quick buttons for **History**, **Dictionary**, **Log** and the **Voice2Text** window (**More › Open Voice2Text…**, **⌘,**).
+
+- **Input**: always names the active microphone. If a dictation captures almost no speech-level sound (for example a Bluetooth headset whose call link dropped), a **⚠︎** warning card appears under the header until the next good recording. Clicking either opens System Settings → Sound → Input.
+- **Last transcription**: click (or press **⌘C** while the menu is open) to copy the latest dictation.
+- **Transcription, Cleanup and Pill**: show their current setting inline. Changing a model or setting applies in place once any active dictation finishes, without restarting Python.
+- **Updates**: when a new release is out, the menu-bar icon shows an up-arrow badge and offers one-click **Update and restart** with **Release Notes**.
+- **Take over**: if a terminal `v2t` process is running (or left a stale lock after its terminal closed), the menu offers **Take over** so the menu app can stop it and start its own engine cleanly.
+
+The **Voice2Text** window has three tabs: **Models** (choose speech and cleanup models with download sizes and one-click switching), **History** (search, toggle cleaned vs raw text, copy), and **Agents** (install skills and notes for coding agents).
+
+## Floating pill and recent dictations
+
+While you speak, a small pill sits near your text cursor (or at the bottom of the screen, or hidden — pick under **Pill** in the menu) with a live waveform and an elapsed-time counter (`0:00`, `0:14`, `1:05`). It renews across macOS Spaces and full-screen apps, and shows startup states (**Starting…**, **Loading speech model…**, **Restarting…**).
+
+Press **⌃⌥V** in any app — browsers and Electron apps included — or choose **Recent Dictations…** in the menu to open a small list of your last 10 dictations right at your text cursor:
+
+- Click a row, or press **Return** or **1**–**9**, to paste it at the cursor without losing your clipboard.
+- Hold **Option** while clicking, or press **⌘C**, to copy it instead.
+
+## Casual or strict cleanup { #casual-or-strict-cleanup }
+
+| Mode | Intended edit |
+| --- | --- |
+| **Casual** (default) | Punctuation, capitals, repeated words, fillers ("um", "uh", "like", "you know", "I mean", "kind of"), restarted false starts, spoken emails/URLs/file names/code names, joined acronyms ("C L I" → "CLI") and formatted amounts |
+| **Strict** | Also restructure sentences more heavily |
+| **Off** | Skip the cleanup model (dictionary replacements and acronym joining still run) |
+
+Turn cleanup on or off and choose its model under **Models** in the Voice2Text window. New installs start with cleanup off; choose **Casual** or **Strict** under **More › Settings**, or override for one terminal run:
+
+```bash
+v2t --strict
+v2t --no-cleanup
+```
+
+### Per-app cleanup { #per-app-cleanup }
+
+With cleanup turned on, **Choose Mode by App** (`cleanup.per_app = true`, on by default) picks raw vs cleaned text by the app in front when you start speaking:
+
+- **Terminals, code editors and coding agents** (Terminal, iTerm2, Ghostty, Warp, WezTerm, kitty, Alacritty, VS Code, Cursor, Zed, Xcode, Windsurf, Sublime Text, Claude, Codex, fluide) default to **Raw** (`none`), so shell commands and prompts stay verbatim.
+- **Messaging, email, browsers and other apps** default to **Cleanup** (`cleanup`).
+- With global cleanup off, every app gets raw text regardless of its per-app setting.
+
+Switch the frontmost app directly from the **For \<App\>** segmented control under **Cleanup** in the menu, edit `[cleanup.apps]` in [config.toml](reference/config.md), or run:
+
+```bash
+v2t config set cleanup.apps.Ghostty cleanup
+v2t config set cleanup.apps.Slack none
+v2t config set cleanup.apps.Slack default   # reset to built-in default
+```
+
+Cleanup can still make mistakes. Casual mode uses a word guard that preserves spoken numbers (including signs, decimals, currencies and units) and reverts unexpected edits back to what you said; chunks that fail length or token-limit checks fall back to the raw transcript. Review important text. [Benchmarks](benchmarks.md) separates cleanup fidelity from speech recognition.
+
+## Transcribe a file { #transcribe-a-file }
+
+File transcription requires [ffmpeg](https://ffmpeg.org/download.html) (`brew install ffmpeg`).
 
 ```bash
 v2t transcribe memo.opus
@@ -10,28 +71,22 @@ v2t transcribe memo.opus > notes.txt
 v2t transcribe --clean memo.opus
 ```
 
-In a terminal, the first command prints the transcript and copies it to the clipboard. Redirecting the output writes plain text without copying it. Audio and video formats supported by ffmpeg work; pass several paths to transcribe several files.
+In a terminal, the first command prints the transcript and copies it to the clipboard. Redirecting output writes plain text without touching the clipboard. Any audio or video format supported by `ffmpeg` works, and recordings over 60 s are automatically decoded in ~30 s pieces cut at quiet moments so memory stays low.
 
-Files skip LLM cleanup by default. `--clean` enables it; dictionary replacements still apply either way.
+Files skip LLM cleanup by default; `--clean` (or `--casual` / `--strict`) enables it. Dictionary replacements apply either way.
 
-## Casual or strict cleanup
+## Local OpenAI-compatible server { #local-server }
 
-| Mode | Intended edit |
-|---|---|
-| Casual, the default | Punctuation, capitals, repeated words, "um" and "uh" |
-| Strict | Also remove false starts and restructure sentences |
-| Off | Skip the cleanup model |
-
-Turn cleanup on or off and pick its model under **Models** in the Voice2Text window (**Open Voice2Text…** in the menu). New installs start with cleanup off. Choose a mode in the menu's **Settings**, or for one terminal run:
+Other apps on your Mac can share v2t's on-device speech model over OpenAI's transcription API:
 
 ```bash
-v2t --strict
-v2t --no-cleanup
+v2t serve
+curl -s http://127.0.0.1:8178/v1/audio/transcriptions -F file=@memo.m4a
 ```
 
-Cleanup can make mistakes. Casual mode uses a word guard to limit changes; chunks that fail length or token-limit checks fall back to the raw transcript. Review important text. [Benchmarks](benchmarks.md) separates cleanup fidelity from speech recognition.
+Point any OpenAI-compatible client's base URL at `http://127.0.0.1:8178/v1`. Audio stays on your Mac, dictionary replacements apply automatically, and `Host`/`Origin` checks block DNS rebinding from external websites. See [`v2t serve`](reference/cli.md#serve) for options and routes.
 
-## History
+## History { #history }
 
 ```bash
 v2t history
@@ -39,17 +94,17 @@ v2t history --last 3 --raw
 v2t history standup
 ```
 
-History keeps raw and cleaned text with timings and input details. In the menu app, the **History** button opens the window's History page: search, switch between the cleaned and the raw text, and copy any dictation. The last-transcription row in the menu copies the newest dictation, to recover text that landed in the wrong window.
+History stores raw and cleaned text with timings and audio-rate diagnostics in `~/.v2t/history/history.sqlite`. In the menu app, **History** opens the searchable History tab; **⌃⌥V** opens your last 10 dictations at the cursor.
 
-By default, v2t keeps the last 10 recordings under `~/.v2t/run/recordings/` (named `<UTC timestamp>-<history id>.wav`, and shown in `v2t history`), with `~/.v2t/run/last-recording.wav` pointing at the latest one. To transcribe the latest again:
+By default, v2t keeps the last 10 recordings under `~/.v2t/run/recordings/` (named `<UTC timestamp>-<history id>.wav`), with `~/.v2t/run/last-recording.wav` pointing at the newest one. To re-transcribe the latest recording:
 
 ```bash
 v2t transcribe ~/.v2t/run/last-recording.wav
 ```
 
-Adjust `behavior.keep_audio_count`, or turn off `behavior.save_history` or `behavior.keep_last_audio` in the [config](reference/config.md) to stop keeping those records.
+Adjust `behavior.keep_audio_count`, or disable `behavior.save_history` or `behavior.keep_last_audio` in [config.toml](reference/config.md).
 
-## Dictionary
+## Dictionary { #dictionary }
 
 Add preferred spellings for names and jargon:
 
@@ -59,13 +114,15 @@ v2t dictionary add "my sequel => MySQL"
 v2t dictionary apply transcript.txt
 ```
 
-A plain term is a hint to the cleanup model. A `heard => written` entry applies a case-insensitive replacement after cleanup, including when cleanup is off. Replacements apply longest heard side first, so `new york => NYC` runs before `york => Yorkshire`, and a second line for the same heard side is ignored. `apply` lets you check replacements on a text file, or on standard input when no file is given.
+A plain term hints the cleanup model (and is kept only where it sounds like what you said). A `heard => written` entry applies a case-insensitive whole-word replacement after cleanup, including when cleanup is off. Replacements apply longest heard side first (`new york => NYC` before `york => Yorkshire`), and duplicate lines for the same heard side are ignored. `apply` tests replacements on a file or standard input.
 
-The menu app keeps `dictionary.txt` the same as the iPhone and iPad app's dictionary through your private iCloud database (**Dictionary → Sync with iCloud**, on unless you turn it off). An edit to the file, by hand, by an agent or with `v2t dictionary add`, goes up within a few seconds while the app runs, and changes from your other devices arrive within five minutes. Each entry is last writer wins, a deletion reaches the other devices too, and comment lines stay on the Mac. It needs the notarised app from `brew install --cask voice2text` and an iCloud account on the Mac; a menu app built with `v2t menubar install` cannot use iCloud and says so under **Dictionary**.
+### iCloud sync across Mac, iPhone and iPad
 
-## Coding agents
+The signed menu app from `brew install --cask voice2text` syncs `dictionary.txt` with the iPhone and iPad app through your private, encrypted iCloud database (**More › Dictionary → Sync with iCloud**, on by default). Edits — by hand, by an agent, or via `v2t dictionary add` — upload within seconds while the menu app runs, and changes from other devices arrive within minutes. Each entry uses last-writer-wins, deletions sync too, and `#` comment lines stay local to the Mac. A self-compiled `v2t menubar install` build cannot use iCloud and notes this under **Dictionary**.
 
-Give Claude Code, Codex or Pi the `v2t-transcribe` and `v2t-dictionary` skills, and a line telling them you dictate so they offer to add misheard words to your dictionary:
+## Coding agents { #coding-agents }
+
+Give Claude Code, Codex or Pi the `v2t-transcribe` and `v2t-dictionary` skills, plus a short note telling them you dictate so they can check raw transcripts with `v2t history` and offer to add misheard terms to your dictionary:
 
 ```bash
 v2t agents
@@ -74,10 +131,10 @@ v2t agents install line claude
 v2t agents remove line claude
 ```
 
-The harnesses are `claude`, `codex` and `pi`. The **Agents** page in the Voice2Text window does the same with one click. Nothing is written until you ask; the line ends with `<!-- voice2text -->`.
+Supported harnesses are `claude`, `codex` and `pi`. The **Agents** tab in the Voice2Text window does the same in one click. Nothing is written until you ask; the note line ends with `<!-- voice2text -->`.
 
-See the [CLI reference](reference/cli.md) for the full commands and options.
+See [CLI and Local API](reference/cli.md) for the complete command reference.
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-11-11 · commit `641c3a0` · verified against code._
+_Last reviewed: 2026-12-13 · verified against code._
