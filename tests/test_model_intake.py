@@ -170,6 +170,20 @@ class ModelIntakeSnapshotTest(unittest.TestCase):
         )
         self.assertEqual(export_intake._measurement_window([]), ("unknown", "unknown"))
 
+    def test_check_incomplete_cells_rejects_partial_public_runs(self) -> None:
+        # Clean sets and excluded sets/systems pass.
+        export_intake._check_incomplete_cells({
+            "ls-clean": {},
+            "wispr": {"parakeet-v3-coreml": (10, 208)},
+            "ami-ihm": {"wispr-flow": (5, 150)},
+        })
+        # Any partial public cell fails fast rather than publishing a reduced sample.
+        with self.assertRaises(SystemExit) as ctx:
+            export_intake._check_incomplete_cells({
+                "ami-ihm": {"parakeet-v3-coreml": (1, 150)},
+            })
+        self.assertIn("ami-ihm/parakeet-v3-coreml: 1/150", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

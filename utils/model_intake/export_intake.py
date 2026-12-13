@@ -178,6 +178,31 @@ def _measurement_window(
     return "unknown", "unknown"
 
 
+def _check_incomplete_cells(
+    incomplete_by_set: dict[str, dict[str, tuple[int, int]]],
+) -> None:
+    """Reject any incomplete public grid cell before writing a snapshot.
+
+    grid.score_set intersects clip IDs across all cells in a set, so one partial
+    cell would shrink every system's scored clip count while the snapshot labels
+    describe the full benchmark.
+    """
+    problems: list[str] = []
+    for set_name, cells in sorted(incomplete_by_set.items()):
+        if set_name not in PUBLIC_SETS or set_name in EXCLUDED_SETS:
+            continue
+        for sys_name, (done, total) in sorted(cells.items()):
+            base = sys_name.removesuffix(".chunked")
+            if base in EXCLUDED_SYSTEMS:
+                continue
+            problems.append(f"{set_name}/{sys_name}: {done}/{total}")
+    if problems:
+        raise SystemExit(
+            "Refusing to rebuild public snapshot with incomplete cells: "
+            + ", ".join(problems)
+        )
+
+
 def build_snapshot() -> dict:
     """Assemble the public aggregate snapshot from ~/.v2t/eval/grid and models.toml."""
     import polars as pl
@@ -193,6 +218,15 @@ def build_snapshot() -> dict:
 
     meta = json.loads(meta_path.read_text())
     pq_rows = pl.read_parquet(pq_path).to_dicts()
+
+    # Reject incomplete public cells before scoring (score_set intersects clip IDs
+    # across cells, so a partial cell would shrink the whole set's scored sample).
+    incomplete_by_set = {
+        set_name: grid.incomplete_cells(set_name)
+        for set_name in sorted(PUBLIC_SETS)
+        if (grid.RESULTS / set_name).is_dir() and (grid.SETS / f"{set_name}.jsonl").is_file()
+    }
+    _check_incomplete_cells(incomplete_by_set)
 
     # Score every public set whose references are available on disk so fresh runs
     # (including reruns with identical WER/n and updated waits/RTF/memory) always
