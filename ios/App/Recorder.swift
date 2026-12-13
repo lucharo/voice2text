@@ -22,6 +22,8 @@ final class Recorder: AudioSource, @unchecked Sendable {
   var onUnexpectedStop: (@MainActor @Sendable () -> Void)?
   /// Called on the main actor after a route change was recovered so the service can republish the active input.
   var onRouteReconfigured: (@MainActor @Sendable () -> Void)?
+  /// Internal seam so tests can exercise `Recorder`'s real failure rollback without hardware audio routes.
+  var reconfigureHook: ((MicrophoneChoice, Bool) throws -> Void)?
   private var configObserver: NSObjectProtocol?
 
   init() {
@@ -50,10 +52,10 @@ final class Recorder: AudioSource, @unchecked Sendable {
     guard !running else { return }
     reattachTimes = []
     do {
-      try configureAndStart(choice: Settings.shared.microphoneChoice, activate: true)
+      try runConfigure(choice: Settings.shared.microphoneChoice, activate: true)
     } catch {
       // roll back, so a retry does not install a second tap on the same bus (which crashes)
-      release()
+      release(clearSamples: true)
       throw error
     }
     running = true
@@ -68,12 +70,21 @@ final class Recorder: AudioSource, @unchecked Sendable {
     defer { reconfiguring = false }
     detachEngine()
     do {
-      try configureAndStart(choice: choice, activate: false)
+      try runConfigure(choice: choice, activate: false)
     } catch {
-      release()
+      // Keep any samples already recorded so DictationService.audioLost() -> stop() -> end() can transcribe them.
+      release(clearSamples: false)
       running = false
       throw error
     }
+  }
+
+  private func runConfigure(choice: MicrophoneChoice, activate: Bool) throws {
+    if let reconfigureHook {
+      try reconfigureHook(choice, activate)
+      return
+    }
+    try configureAndStart(choice: choice, activate: activate)
   }
 
   private func configureAndStart(choice: MicrophoneChoice, activate: Bool) throws {
@@ -132,7 +143,7 @@ final class Recorder: AudioSource, @unchecked Sendable {
   /// Stops the tap and releases the microphone (the orange dot goes away). A dictation in progress is dropped.
   func coolDown() {
     guard running else { return }
-    release()
+    release(clearSamples: true)
     running = false
   }
 
@@ -146,13 +157,24 @@ final class Recorder: AudioSource, @unchecked Sendable {
     return Microphone(name: input.portName)
   }
 
-  private func release() {
-    lock.lock(); capturing = false; samples = []; lastLevel = 0; resetConverter = false; lock.unlock()
+  private func release(clearSamples: Bool) {
+    lock.lock()
+    capturing = false
+    if clearSamples { samples = [] }
+    lastLevel = 0
+    resetConverter = false
+    lock.unlock()
     engine.inputNode.removeTap(onBus: 0)
     engine.stop()
     engine.reset()
     lock.lock(); converter = nil; lock.unlock()
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+  }
+
+  /// Appends already-converted 16 kHz mono samples while capturing (used by `append(_:)` and unit tests).
+  func appendConverted(_ chunk: [Float]) {
+    let rms = chunk.isEmpty ? 0 : (chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count)).squareRoot()
+    lock.lock(); if capturing { samples += chunk; lastLevel = rms }; lock.unlock()
   }
 
   func begin() {
@@ -194,7 +216,6 @@ final class Recorder: AudioSource, @unchecked Sendable {
     }
     guard error == nil, let ch = out.floatChannelData else { return }
     let chunk = Array(UnsafeBufferPointer(start: ch[0], count: Int(out.frameLength)))
-    let rms = chunk.isEmpty ? 0 : (chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count)).squareRoot()
-    lock.lock(); if capturing { samples += chunk; lastLevel = rms }; lock.unlock()
+    appendConverted(chunk)
   }
 }

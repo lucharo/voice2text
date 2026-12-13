@@ -34,8 +34,14 @@ final class SpyAudio: AudioSource, @unchecked Sendable {
 }
 
 private final class ReadySpeech: SpeechModel, @unchecked Sendable {
+  private let lock = NSLock()
+  private var received: [[Float]] = []
+  var lastSampleCount: Int { lock.withLock { received.last?.count ?? 0 } }
   func prepare(language: String, allowDownload: Bool, progress: @escaping @Sendable (SpeechEngine.State) -> Void) async throws {}
-  func transcribe(_ samples: [Float], language: String) async throws -> String { "switched cleanly" }
+  func transcribe(_ samples: [Float], language: String) async throws -> String {
+    lock.withLock { received.append(samples) }
+    return "switched cleanly"
+  }
   func unload() async {}
 }
 
@@ -111,6 +117,43 @@ private final class ReadySpeech: SpeechModel, @unchecked Sendable {
     let deadline = Date().addingTimeInterval(5)
     while dictation.lastText.isEmpty, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
     #expect(dictation.lastText == "switched cleanly")
+    #expect(dictation.state == .needsApp)
+  }
+
+  /// Real `Recorder`: a failed mid-dictation `switchMicrophone` releases the audio session without discarding
+  /// already-captured samples, so `DictationService.audioLost()` retrieves and transcribes them (roborev #19562).
+  @Test func realRecorderPreservesCapturedSamplesWhenMidDictationSwitchFails() async throws {
+    let recorder = Recorder()
+    let speech = ReadySpeech()
+    var failNext = false
+    recorder.reconfigureHook = { _, _ in
+      if failNext { throw SpyAudio.Refused() }
+    }
+    let model = dir.appending(path: "Models/model")
+    try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+    let store = ModelStore(modelFolder: model, folders: [dir.appending(path: "Models")]) { _ in true }
+    store.markLoaded()
+    let rec = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))
+    let dictation = DictationService(
+      recommendation: rec, history: History(file: dir.appending(path: "h.json")),
+      dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: recorder,
+      store: store, engine: speech, defaults: defaults)
+    dictation.refreshModelStorage()
+    await dictation.prepareModel(allowDownload: false)
+
+    dictation.warmUp()
+    dictation.start()
+    let recorded = [Float](repeating: 0.25, count: 16_000)
+    recorder.appendConverted(recorded)
+    failNext = true
+
+    dictation.chooseMicrophone(.connected)
+
+    let deadline = Date().addingTimeInterval(5)
+    while dictation.lastText.isEmpty, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(dictation.lastText == "switched cleanly")
+    #expect(speech.lastSampleCount == recorded.count)
+    #expect(recorder.running == false)
     #expect(dictation.state == .needsApp)
   }
 
