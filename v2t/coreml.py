@@ -10,8 +10,9 @@ Measured on an M4 Pro (#56): on 450 labelled clips (LibriSpeech clean and other,
 FLEURS Spanish) 2.00 / 4.66 / 5.67% WER against 2.03 / 4.28 / 5.40% for MLX 8-bit,
 the decode 0.64x MLX's (per-clip median ratio, interleaved), shorter on every clip;
 peak memory 0.34 GB against 2.6 GB. The four models load in 0.1 to 0.3 s once
-compiled; `import coremltools` adds 1.3 to 1.6 s, as it also imports scikit-learn,
-which parakeet-mlx's librosa installs (and torch when that is installed).
+compiled; loading only `coremltools.libcoremlpython`'s native `_MLModelProxy` takes
+about 2 ms instead of 1.3 to 1.6 s for `import coremltools`, falling back to the full
+package only when the `.so` cannot be found (and for Bark 3.0 Pro's one-time compile).
 
 The pure parts (`tdt_greedy`, `detokenize`, the window cutting through PieceDecoder)
 need neither coremltools nor the model files, so the tests run without them.
@@ -253,6 +254,101 @@ def model_folder(folder: Path | None = None, repo: str = COREML_REPO) -> Path:
     return load_cache_first(COREML_REPO, fetch)
 
 
+class _ComputeUnit:
+    """ComputeUnit names accepted by `coremltools.libcoremlpython._MLModelProxy`."""
+
+    ALL = "ALL"
+    CPU_AND_GPU = "CPU_AND_GPU"
+    CPU_ONLY = "CPU_ONLY"
+    CPU_AND_NE = "CPU_AND_NE"
+
+
+class _ProxyCompiledModel:
+    """`coremltools.models.CompiledMLModel`'s predict path straight on `_MLModelProxy`.
+
+    `CompiledMLModel` checks `data`, casts any float16 NumPy inputs to float32, and
+    calls `_MLModelProxy(path, compute_units.name, "", {}, None).predict(data, None)`.
+    Calling the native proxy directly skips `import coremltools` (~1.3 s warm, #222).
+    """
+
+    def __init__(self, proxy_cls, path: str, compute_units: str):
+        if not isinstance(path, str):
+            raise TypeError('The "path" parameter must be of type "str".')
+        unit = compute_units.name if hasattr(compute_units, "name") else compute_units
+        self._proxy = proxy_cls(path, unit, "", {}, None)
+
+    def predict(self, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise TypeError(f'"data" parameter must be a dict, but got {type(data)}.')
+        prepared = {
+            key: (
+                value.astype(np.float32)
+                if isinstance(value, np.ndarray) and value.dtype == np.float16
+                else value
+            )
+            for key, value in data.items()
+        }
+        return self._proxy.predict(prepared, None)
+
+
+def _find_libcoremlpython() -> Path | None:
+    """Locate `coremltools`' native `libcoremlpython` `.so` without importing `coremltools`."""
+    import importlib.machinery
+    import importlib.util
+    import sys
+
+    if "coremltools" in sys.modules and sys.modules["coremltools"] is None:
+        return None
+    try:
+        spec = importlib.util.find_spec("coremltools")
+    except (ImportError, ValueError):
+        return None
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    for location in spec.submodule_search_locations:
+        directory = Path(location)
+        for suffix in importlib.machinery.EXTENSION_SUFFIXES:
+            candidate = directory / f"libcoremlpython{suffix}"
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _import_libcoremlpython():
+    """Load `coremltools.libcoremlpython` directly from its `.so`, or return None to fall back.
+
+    Registers the extension under `sys.modules["coremltools.libcoremlpython"]` without
+    importing `coremltools`: a later full `import coremltools` (e.g. Bark 3.0 Pro's
+    `compile_model`) then reuses the same module instead of re-running pybind11's type
+    registration (`type "_MLModelProxy" is already registered`).
+    """
+    import importlib.util
+    import sys
+
+    if "coremltools" in sys.modules and sys.modules["coremltools"] is None:
+        return None
+    if "coremltools.libcoremlpython" in sys.modules:
+        existing = sys.modules["coremltools.libcoremlpython"]
+        return existing if existing is not None and hasattr(existing, "_MLModelProxy") else None
+    so_path = _find_libcoremlpython()
+    if so_path is None:
+        return None
+    spec = importlib.util.spec_from_file_location("coremltools.libcoremlpython", str(so_path))
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["coremltools.libcoremlpython"] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop("coremltools.libcoremlpython", None)
+        return None
+    if not hasattr(module, "_MLModelProxy"):
+        sys.modules.pop("coremltools.libcoremlpython", None)
+        return None
+    return module
+
+
 def _import_coremltools():
     """coremltools without the converters' optional backends.
 
@@ -277,6 +373,36 @@ def _import_coremltools():
             if sys.modules.get(name) is None:
                 del sys.modules[name]
     return coremltools
+
+
+def _import_coreml_runtime():
+    """`(runtime, label)` for running compiled Core ML models.
+
+    Prefers loading only `coremltools.libcoremlpython`'s `_MLModelProxy` (~2 ms);
+    falls back to `_import_coremltools()` when the `.so` cannot be found or loaded.
+    """
+    import types
+
+    native = _import_libcoremlpython()
+    if native is not None:
+        proxy_cls = native._MLModelProxy
+
+        def compiled_model(path: str, compute_units: str = _ComputeUnit.ALL):
+            try:
+                return _ProxyCompiledModel(proxy_cls, path, compute_units)
+            except TypeError:
+                if not isinstance(path, str):
+                    raise
+                ct = _import_coremltools()
+                unit = compute_units.name if hasattr(compute_units, "name") else compute_units
+                return ct.models.CompiledMLModel(path, compute_units=getattr(ct.ComputeUnit, unit))
+
+        runtime = types.SimpleNamespace(
+            ComputeUnit=_ComputeUnit,
+            models=types.SimpleNamespace(CompiledMLModel=compiled_model),
+        )
+        return runtime, "libcoremlpython"
+    return _import_coremltools(), "coremltools"
 
 
 # Inputs of models already dropped (a settings change that swaps the model) that Core ML
@@ -330,7 +456,7 @@ class CoreMLParakeet:
 
         start = time.perf_counter()
         try:
-            ct = _import_coremltools()
+            ct, runtime_name = _import_coreml_runtime()
         except ImportError as e:
             raise SystemExit(
                 "parakeet-coreml needs coremltools and its native library, which has no Python 3.14 "
@@ -341,7 +467,7 @@ class CoreMLParakeet:
         self._pinned: priority.PinnedFiles | None = None
         self._short_encs: tuple[tuple[int, object], ...] = ()
         self._last_used = start
-        logger.info(f"import coremltools {time.perf_counter() - start:.1f}s")
+        logger.info(f"import {runtime_name} {time.perf_counter() - start:.1f}s")
         units = ct.ComputeUnit
         took: dict[str, float] = {}
         prepared: list[str] = []  # Neural Engine models slow enough to have been prepared
@@ -454,7 +580,17 @@ class CoreMLParakeet:
         are C-contiguous and keep their dtype, so coremltools makes no temporary of
         its own, and nothing else in Python refers to them once predict() returns.
         """
-        own = {name: np.array(value, order="C", copy=True) for name, value in inputs.items()}
+        own = {
+            name: np.array(
+                value,
+                dtype=np.float32
+                if isinstance(value, np.ndarray) and value.dtype == np.float16
+                else None,
+                order="C",
+                copy=True,
+            )
+            for name, value in inputs.items()
+        }
         for array in own.values():
             self._held[id(array)] = array
         return model.predict(own)
