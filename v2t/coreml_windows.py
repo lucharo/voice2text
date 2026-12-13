@@ -61,11 +61,16 @@ def _macos_major() -> int:
         return 0
 
 
-def short_encoder_dir() -> Path:
-    """Where v2t caches the compiled short-window multifunction encoder under V2T_HOME."""
+def short_encoder_root() -> Path:
+    """Root folder under V2T_HOME holding immutable fingerprint-keyed short encoders."""
     from .config import home
 
-    return home() / "models" / "parakeet-v3-short-windows" / "Encoder_v2_short.mlmodelc"
+    return home() / "models" / "parakeet-v3-short-windows"
+
+
+def short_encoder_dir(fingerprint: str) -> Path:
+    """Immutable cache path for the compiled short-window encoder matching `fingerprint`."""
+    return short_encoder_root() / fingerprint / "Encoder_v2_short.mlmodelc"
 
 
 def _source_encoder(folder: Path) -> Path:
@@ -551,7 +556,7 @@ def ensure_short_encoder(
     if res is None:
         return None
     fp, weight_sha = res
-    target = target or short_encoder_dir()
+    target = target or short_encoder_dir(fp)
     if short_encoder_ready(target, fp):
         return target
 

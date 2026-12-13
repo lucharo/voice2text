@@ -9102,6 +9102,8 @@ class V2TSmokeTests(unittest.TestCase):
             m15 = ct.models.CompiledMLModel(str(src_enc), compute_units=ct.ComputeUnit.CPU_ONLY)
             m5 = ct.models.CompiledMLModel(str(target), compute_units=ct.ComputeUnit.CPU_ONLY, function_name="w5")
             m8 = ct.models.CompiledMLModel(str(target), compute_units=ct.ComputeUnit.CPU_ONLY, function_name="w8")
+            owner = self._bare_coreml()
+            self.addCleanup(owner._release_held)
 
             for mlen, fn, mf in (
                 (160, m5, 501),
@@ -9114,8 +9116,8 @@ class V2TSmokeTests(unittest.TestCase):
                 mel_full = np.zeros((1, 128, 1501), dtype=np.float32)
                 mel_full[:, :, :mlen] = rng.standard_normal((1, 128, mlen)).astype(np.float32)
                 ml_arr = np.array([mlen], dtype=np.int32)
-                o15 = m15.predict({"mel": mel_full, "mel_length": ml_arr})
-                os_ = fn.predict({"mel": np.ascontiguousarray(mel_full[:, :, :mf]), "mel_length": ml_arr})
+                o15 = owner._predict(m15, {"mel": mel_full, "mel_length": ml_arr})
+                os_ = owner._predict(fn, {"mel": mel_full[:, :, :mf], "mel_length": ml_arr})
                 el15 = int(o15["encoder_length"].item())
                 els = int(os_["encoder_length"].item())
                 self.assertEqual(els, el15)
@@ -9124,7 +9126,7 @@ class V2TSmokeTests(unittest.TestCase):
                 self.assertGreater(float(np.max(np.abs(valid_15))), 0.1)
                 np.testing.assert_allclose(valid_s, valid_15, atol=1e-4, rtol=0.0)
 
-    def test_coreml_short_windows_cache_dedup_and_background_close_safety(self):
+    def test_coreml_short_windows_immutable_cache_and_sync_load(self):
         from v2t import coreml_windows
 
         with tempfile.TemporaryDirectory() as directory:
@@ -9157,8 +9159,23 @@ class V2TSmokeTests(unittest.TestCase):
             )
             self.assertFalse(os.path.samefile(src_enc / "weights" / "weight.bin", diff_copy))
 
-            # ensure_short_encoder compiles once, hardlinks weight.bin, then hits cache.
-            target = root / "cache" / "Encoder_v2_short.mlmodelc"
+            # Default cache paths are immutable and keyed by full content fingerprint, so two
+            # concurrent model folders with identical model.mil and equal-sized different
+            # weight.bin get separate directories that never overwrite each other.
+            folder_b = root / "model_b"
+            src_enc_b = folder_b / "Encoder_v2.mlmodelc"
+            (src_enc_b / "weights").mkdir(parents=True)
+            (src_enc_b / "model.mil").write_text(
+                (src_enc / "model.mil").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            alt_weights = b"weights-data-999"
+            self.assertEqual(len(alt_weights), len(b"weights-data-123"))
+            (src_enc_b / "weights" / "weight.bin").write_bytes(alt_weights)
+            self.assertNotEqual(
+                coreml_windows.source_fingerprint(src_enc),
+                coreml_windows.source_fingerprint(src_enc_b),
+            )
+
             compile_calls: list[tuple[str, str]] = []
             active_weights = [b"weights-data-123"]
 
@@ -9173,63 +9190,46 @@ class V2TSmokeTests(unittest.TestCase):
 
             fake_ct = mock.Mock()
             fake_ct.utils.compile_model.side_effect = fake_compile
+            cache_root = root / "v2t-home" / "models" / "parakeet-v3-short-windows"
             with (
                 mock.patch.object(coreml_windows, "_macos_major", return_value=15),
+                mock.patch.object(coreml_windows, "short_encoder_root", return_value=cache_root),
                 mock.patch.object(coreml_windows, "build_short_package"),
                 mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct),
             ):
-                built = coreml_windows.ensure_short_encoder(folder, target=target)
-                self.assertEqual(built, target)
+                path_a = coreml_windows.ensure_short_encoder(folder)
+                self.assertIsNotNone(path_a)
                 self.assertEqual(len(compile_calls), 1)
-                self.assertTrue(
-                    os.path.samefile(src_enc / "weights" / "weight.bin", target / "weights" / "weight.bin")
-                )
-                # Second call uses cache without calling compile_model again.
-                cached = coreml_windows.ensure_short_encoder(folder, target=target)
-                self.assertEqual(cached, target)
+                # Second call for model A hits cache without recompiling.
+                self.assertEqual(coreml_windows.ensure_short_encoder(folder), path_a)
                 self.assertEqual(len(compile_calls), 1)
-                # Switching to another model folder with identical model.mil and equal-sized
-                # but different weight.bin must invalidate the cache and relink to the new weights.
-                folder_b = root / "model_b"
-                src_enc_b = folder_b / "Encoder_v2.mlmodelc"
-                (src_enc_b / "weights").mkdir(parents=True)
-                (src_enc_b / "model.mil").write_text(
-                    (src_enc / "model.mil").read_text(encoding="utf-8"), encoding="utf-8"
-                )
-                alt_weights = b"weights-data-999"
-                self.assertEqual(len(alt_weights), len(b"weights-data-123"))
-                (src_enc_b / "weights" / "weight.bin").write_bytes(alt_weights)
-                self.assertNotEqual(
-                    coreml_windows.source_fingerprint(src_enc),
-                    coreml_windows.source_fingerprint(src_enc_b),
-                )
+                # Model B builds into its own immutable directory; model A stays intact.
                 active_weights[0] = alt_weights
-                switched = coreml_windows.ensure_short_encoder(folder_b, target=target)
-                self.assertEqual(switched, target)
+                path_b = coreml_windows.ensure_short_encoder(folder_b)
+                self.assertIsNotNone(path_b)
+                self.assertNotEqual(path_a, path_b)
                 self.assertEqual(len(compile_calls), 2)
                 self.assertTrue(
-                    os.path.samefile(src_enc_b / "weights" / "weight.bin", target / "weights" / "weight.bin")
+                    os.path.samefile(src_enc / "weights" / "weight.bin", path_a / "weights" / "weight.bin")
                 )
-                self.assertFalse(
-                    os.path.samefile(src_enc / "weights" / "weight.bin", target / "weights" / "weight.bin")
+                self.assertTrue(
+                    os.path.samefile(src_enc_b / "weights" / "weight.bin", path_b / "weights" / "weight.bin")
                 )
-                # Changing model.mil also invalidates the fingerprint and rebuilds.
+                # Changing model.mil produces a fresh fingerprint and cache path.
                 (src_enc_b / "model.mil").write_text(
                     coreml_windows._HEADER_SIG + "\n// changed\n", encoding="utf-8"
                 )
-                rebuilt = coreml_windows.ensure_short_encoder(folder_b, target=target)
-                self.assertEqual(rebuilt, target)
+                path_b2 = coreml_windows.ensure_short_encoder(folder_b)
+                self.assertNotEqual(path_b2, path_b)
                 self.assertEqual(len(compile_calls), 3)
 
-            # Background thread publishes w5/w8 on success, and never publishes after close().
+            # CoreMLParakeet loads w5/w8 synchronously during __init__ (so STT_PRIMER finishes
+            # preparing them before exiting and _finish_stt_load guards them with lifecycle_lock),
+            # falls back cleanly to 15 s on error, and close() releases the handles.
             loaded_fns: list[str] = []
-            release_bg = threading.Event()
-            entered_bg = threading.Event()
 
             def fake_compiled_model(path: str, compute_units=None, function_name=None):
                 if function_name is not None:
-                    entered_bg.set()
-                    release_bg.wait(timeout=5)
                     loaded_fns.append(function_name)
                 return mock.Mock(path=path, function_name=function_name)
 
@@ -9237,25 +9237,24 @@ class V2TSmokeTests(unittest.TestCase):
             with (
                 mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct),
                 mock.patch.object(coreml_windows, "can_build_short_windows", return_value=True),
-                mock.patch.object(coreml_windows, "ensure_short_encoder", return_value=target),
+                mock.patch.object(coreml_windows, "ensure_short_encoder", return_value=path_a),
             ):
-                release_bg.set()
                 parakeet = coreml.CoreMLParakeet(folder)
-                self.assertTrue(parakeet.wait_short_windows(timeout=5))
                 self.assertEqual([mf for mf, _ in parakeet._short_encs], [501, 801])
                 self.assertEqual(loaded_fns, ["w5", "w8"])
                 parakeet.close()
+                self.assertEqual(parakeet._short_encs, ())
 
-                # Close while background loader is mid-flight -> _short_encs stays empty.
-                loaded_fns.clear()
-                entered_bg.clear()
-                release_bg.clear()
-                closing = coreml.CoreMLParakeet(folder)
-                self.assertTrue(entered_bg.wait(timeout=5))
-                closing.close()
-                release_bg.set()
-                self.assertFalse(closing.wait_short_windows(timeout=5))
-                self.assertEqual(closing._short_encs, ())
+            with (
+                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct),
+                mock.patch.object(coreml_windows, "can_build_short_windows", return_value=True),
+                mock.patch.object(
+                    coreml_windows, "ensure_short_encoder", side_effect=RuntimeError("boom")
+                ),
+            ):
+                fallback = coreml.CoreMLParakeet(folder)
+                self.assertEqual(fallback._short_encs, ())
+                fallback.close()
 
 
 if __name__ == "__main__":
