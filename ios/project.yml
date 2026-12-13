@@ -149,6 +149,7 @@ targets:
       - Keyboard/V2TMark.swift
       - Keyboard/EmojiPanel.swift
       - Keyboard/RecordingPanel.swift
+      - Keyboard/WebAudioCapture.swift
     dependencies:
       - target: V2T
       - package: V2TKeyboardCore

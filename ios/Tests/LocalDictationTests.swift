@@ -47,6 +47,8 @@ actor WordsSpeech: SpeechModel {
 final class KeyboardMic: AudioSource, @unchecked Sendable {
   let recording: [Float]
   private(set) var begins = 0, ends = 0
+  private(set) var switchedTo: [MicrophoneChoice] = []
+  private(set) var choice: MicrophoneChoice = .iPhone
   init(seconds: Double) { recording = [Float](repeating: 0.1, count: Int(seconds * 16_000)) }
   var running: Bool { false }
   func warmUp() throws {}
@@ -54,8 +56,12 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
   func begin() { begins += 1 }
   func end() -> [Float] { ends += 1; return recording }
   func captured(from offset: Int) -> [Float] { [] }
+  func switchMicrophone(to choice: MicrophoneChoice) throws {
+    switchedTo.append(choice)
+    self.choice = choice
+  }
   var level: Float { 0 }
-  var microphone: Microphone? { Microphone(name: "Test mic") }
+  var microphone: Microphone? { Microphone(name: choice == .connected ? "Test headset" : "Test mic") }
 }
 
 /// Dictation inside the keyboard (#243): what it types, what it keeps for History, and that Cancel, a stray tap and a
@@ -75,7 +81,8 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     let words = PersonalDictionary(file: dir.appending(path: "dictionary.txt"))
     try words.save(PersonalDictionary.header + dictionary)
     let d = LocalDictation(source: mic, speech: SpeechLoader(model: speech, language: { "en" }, defaults: defaults), dictionary: words,
-                           cleaner: { nil }, inbox: inbox, audio: dir.appending(path: "audio"), language: { "en" })
+                           cleaner: { nil }, inbox: inbox, audio: dir.appending(path: "audio"), language: { "en" },
+                           microphoneChoice: { .iPhone })
     let box = Box()
     d.onText = { box.texts.append($0) }
     d.onError = { box.errors.append($0) }
@@ -110,6 +117,27 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(kept.map(\.heard) == ["testing on the simulator"])
     #expect(kept.first?.timings?.audio == 2)
     #expect(d.takeReport()?.audio == 2)
+  }
+
+  /// Switching microphones mid-recording on the in-keyboard recorder updates the source without stopping (#248).
+  @Test func switchMicrophoneWhileListeningUpdatesSourceAndKeepsRecording() async throws {
+    let mic = KeyboardMic(seconds: 2)
+    let (d, box) = try dictation(WordsSpeech("after switching mics"), mic: mic)
+
+    d.start()
+    #expect(d.microphone == Microphone(name: "Test mic"))
+    // Reselecting the current microphone does not restart capture (roborev #19565).
+    d.switchMicrophone(to: .iPhone)
+    #expect(mic.switchedTo == [])
+    d.switchMicrophone(to: .connected)
+    #expect(d.state == .listening)
+    #expect(mic.switchedTo == [.connected])
+    #expect(d.microphone == Microphone(name: "Test headset"))
+    d.switchMicrophone(to: .connected)
+    #expect(mic.switchedTo == [.connected])
+    d.stop()
+    try await waitUntilIdle(d)
+    #expect(box.texts == ["after switching mics"])
   }
 
   @Test func aDictationThatEndsWhileTheModelLoadsWaitsForItThenTypes() async throws {

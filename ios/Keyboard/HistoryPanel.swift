@@ -22,12 +22,39 @@ final class HistoryPanel: UIView {
   var onDictate: (() -> Void)?
   /// The ready strip's clock.
   var onOpenList: (() -> Void)?
+  /// Microphone picker callbacks (#248): inline in the drawer header, or toggled from the ready strip's mic button.
+  var onChooseMicrophone: ((MicrophoneChoice) -> Void)?
+  var onPickerToggle: (() -> Void)?
+  /// Whether the microphone picker is shown (Full Access required to write the shared setting).
+  var showsMicrophonePicker = false {
+    didSet {
+      micButton.isHidden = !ready || !showsMicrophonePicker
+      pickerStrip.isHidden = ready ? !(showsMicrophonePicker && pickerOpen) : !showsMicrophonePicker
+      refreshMicrophone()
+      setNeedsLayout()
+    }
+  }
+  /// Active microphone name if warm, else nil (falls back to the chosen preference's label).
+  var activeMicrophone: Microphone? { didSet { refreshMicrophone() } }
+  var microphoneChoice: MicrophoneChoice = .iPhone {
+    didSet {
+      pickerStrip.selected = microphoneChoice
+      refreshMicrophone()
+    }
+  }
+  /// True while the ready strip's inline picker row is expanded (#248).
+  private(set) var pickerOpen = false
+  var preferredReadyHeight: CGFloat {
+    pickerOpen ? RecordingPanel.stripHeight + MicrophonePickerStrip.height : RecordingPanel.stripHeight
+  }
 
   private let scroll = UIScrollView()
   private let header = UILabel()
   private let hint = UILabel()
   private let empty = UILabel()
   private let statusLabel = UILabel()
+  private let micButton = UIButton(type: .system)
+  private let pickerStrip = MicrophonePickerStrip()
   private let close = UIButton(type: .system)
   private let keys = UIButton(type: .system)
   private let mic = UIButton(type: .system)
@@ -71,6 +98,15 @@ final class HistoryPanel: UIView {
     keys.addAction(UIAction { [weak self] _ in self?.onLetters?() }, for: .touchUpInside)
     addSubview(keys)
 
+    pickerStrip.isHidden = true
+    pickerStrip.onChoose = { [weak self] choice in
+      guard let self else { return }
+      self.microphoneChoice = choice
+      if self.ready { self.setPickerOpen(false) }
+      self.onChooseMicrophone?(choice)
+    }
+    addSubview(pickerStrip)
+
     if ready {
       statusLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
       statusLabel.textColor = .secondaryLabel
@@ -78,6 +114,13 @@ final class HistoryPanel: UIView {
       statusLabel.text = Self.readyText
       statusLabel.accessibilityIdentifier = "v2t.history.status"
       addSubview(statusLabel)
+
+      micButton.contentHorizontalAlignment = .leading
+      micButton.titleLabel?.lineBreakMode = .byTruncatingTail
+      micButton.isHidden = true
+      micButton.accessibilityIdentifier = "v2t.history.mic"
+      micButton.addAction(UIAction { [weak self] _ in self?.togglePicker() }, for: .touchUpInside)
+      addSubview(micButton)
 
       list.configuration = RecordingPanel.icon("clock.arrow.circlepath", background: Palette.key, foreground: .label)
       list.accessibilityIdentifier = "v2t.history.open"
@@ -160,21 +203,75 @@ final class HistoryPanel: UIView {
     onCopy?(items[i].text)
   }
 
+  private func togglePicker() {
+    guard ready, showsMicrophonePicker else { return }
+    setPickerOpen(!pickerOpen)
+  }
+
+  private func setPickerOpen(_ open: Bool) {
+    let next = open && ready && showsMicrophonePicker
+    guard next != pickerOpen else { return }
+    pickerOpen = next
+    pickerStrip.isHidden = !next
+    refreshMicrophone()
+    setNeedsLayout()
+    onPickerToggle?()
+  }
+
+  private func refreshMicrophone() {
+    guard ready, showsMicrophonePicker else { return }
+    let displayName = activeMicrophone?.name ?? microphoneChoice.label(isPad: pickerStrip.isPad)
+    let font = UIFont.systemFont(ofSize: 13, weight: .medium)
+    let color: UIColor = pickerOpen ? (tintColor ?? .systemBlue) : .secondaryLabel
+    let text = NSMutableAttributedString()
+    if let image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(font: font))?
+      .withTintColor(color, renderingMode: .alwaysOriginal) {
+      text.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
+      text.append(NSAttributedString(string: " "))
+    }
+    text.append(NSAttributedString(string: displayName, attributes: [.font: font, .foregroundColor: color]))
+    if let chevron = UIImage(systemName: pickerOpen ? "chevron.up" : "chevron.down",
+                             withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))?
+      .withTintColor(color, renderingMode: .alwaysOriginal) {
+      text.append(NSAttributedString(string: " "))
+      text.append(NSAttributedString(attachment: NSTextAttachment(image: chevron)))
+    }
+    micButton.setAttributedTitle(text, for: .normal)
+    micButton.accessibilityLabel = "Microphone: \(displayName)"
+    micButton.accessibilityHint = "Choose microphone"
+    micButton.accessibilityValue = pickerOpen ? "Picker open" : nil
+    setNeedsLayout()
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     let pad: CGFloat = 8, gap: CGFloat = 6, side: CGFloat = 12, button: CGFloat = 44
     if ready {
-      let y = bounds.midY - button / 2
+      let stripMidY = RecordingPanel.stripHeight / 2
+      let y = stripMidY - button / 2
       keys.frame = CGRect(x: side, y: y, width: button, height: button)
       mic.frame = CGRect(x: bounds.width - side - button, y: y, width: button, height: button)
       list.frame = CGRect(x: mic.frame.minX - pad - button, y: y, width: button, height: button)
-      statusLabel.frame = CGRect(x: keys.frame.maxX + 12, y: 0, width: max(0, list.frame.minX - keys.frame.maxX - 20), height: bounds.height)
+      let labelX = keys.frame.maxX + 12
+      let labelW = max(0, list.frame.minX - labelX - 8)
+      if showsMicrophonePicker {
+        statusLabel.sizeToFit()
+        let statusH = statusLabel.frame.height
+        statusLabel.frame = CGRect(x: labelX, y: stripMidY - statusH, width: labelW, height: statusH)
+        micButton.sizeToFit()
+        micButton.frame = CGRect(x: labelX, y: stripMidY, width: min(labelW, max(micButton.frame.width, 60)), height: max(24, micButton.frame.height))
+      } else {
+        statusLabel.frame = CGRect(x: labelX, y: 0, width: labelW, height: RecordingPanel.stripHeight)
+      }
+      pickerStrip.frame = CGRect(x: 0, y: RecordingPanel.stripHeight, width: bounds.width, height: MicrophonePickerStrip.height)
       return
     }
-    let headerH: CGFloat = 44, bottomH: CGFloat = 52
+    let headerH: CGFloat = 44, pickerH: CGFloat = showsMicrophonePicker ? 38 : 0, bottomH: CGFloat = 48
     header.frame = CGRect(x: pad + 4, y: 0, width: bounds.width / 2, height: headerH)
     close.frame = CGRect(x: bounds.width - pad - 32, y: (headerH - 32) / 2, width: 32, height: 32)
-    scroll.frame = CGRect(x: 0, y: headerH, width: bounds.width, height: max(0, bounds.height - headerH - bottomH))
+    pickerStrip.frame = CGRect(x: 0, y: headerH, width: bounds.width, height: pickerH)
+    let scrollTop = headerH + (pickerH > 0 ? pickerH + 4 : 0)
+    scroll.frame = CGRect(x: 0, y: scrollTop, width: bounds.width, height: max(0, bounds.height - scrollTop - bottomH))
     keys.frame = CGRect(x: side, y: bounds.height - bottomH + (bottomH - button) / 2, width: button, height: button)
     hint.frame = CGRect(x: keys.frame.maxX + 8, y: keys.frame.minY, width: max(0, bounds.width - 2 * (keys.frame.maxX + 8)), height: button)
     empty.frame = scroll.frame.insetBy(dx: 24, dy: 0)

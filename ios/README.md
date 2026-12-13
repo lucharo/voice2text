@@ -243,8 +243,10 @@ the keyboard's, and Clear log deletes them too.
   holds the dictated words. The text the host app changes is recorded by length only (up to the 160 characters
   `TypingContext` reads), and the bar's words only once a key has been typed since the keyboard opened or the
   host changed the text: a keyboard reopened after a dictation cannot tell dictated text from typed.
-- **Clear log** also leaves a `cleared` time in the folder, so events the keyboard still holds from before it are
-  dropped rather than written to a fresh file. Export rereads if the keyboard rotates the files mid-read.
+- **Clear log** increments a generation counter shared through the App Group (`cleared` in the folder and
+  `keyboardDebugLogGeneration` in App Group defaults, #171), so events the keyboard still holds from an earlier
+  generation are dropped rather than written to a fresh file, regardless of wall-clock jumps. Export rereads if
+  the keyboard rotates the files mid-read.
 - **Without Full Access** iOS keeps the App Group, and so the switch, from the keyboard: it reads off and nothing
   is recorded. If the keyboard can read the switch but not write to the App Group, it writes to its own
   container, which the app cannot export.
@@ -307,7 +309,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `up` | n, key, liftKey, p, ms, travel, verdict (tap, swipe, accent, trackpad, rolled, cancelled), path (24 points) | it lifts |
 | `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting; a finger becomes a swipe |
 | `key`, `act`, `cursor` | text, p and search (typed into emoji search); action and search; by | a character, another key, the space-bar trackpad |
-| `swipe` | points, trace (48 points), candidates (word, score), applied, decodeMs | a swipe decoded |
+| `swipe` | n (gesture), points, trace (48 points), candidates (word, score), applied, decodeMs | a swipe decoded |
 | `swiped`, `picked` | word, alternatives; word, replaced | the engine typed a swipe; a bar tap replaced a word |
 | `bar`, `pick` | words, kinds, bold; slot, word, emoji | the bar changed; a slot was tapped |
 | `autocorrect`, `revert-offer`, `revert` | from, to, how (bar, address) | a correction; offered back after delete; undone |

@@ -18,6 +18,10 @@ import V2TSpeech
   @Published private(set) var warmUntil: Date?
   /// The input the warm session records from, also sent to the keyboard; nil when the session is off.
   @Published private(set) var microphone: Microphone?
+  /// Which microphone the user chose, kept in sync when the keyboard changes it (#248).
+  @Published private(set) var microphoneChoice: MicrophoneChoice
+  /// The choice currently applied to `recorder` while running, so reselecting it never restarts capture.
+  private var appliedMicrophoneChoice: MicrophoneChoice?
 
   /// The speech model's files are on the device (downloaded only when the user asks, #124).
   @Published private(set) var modelOnDevice = false
@@ -126,16 +130,20 @@ import V2TSpeech
       self.store = s
     }
     self.defaults = defaults
+    self.microphoneChoice = Settings(defaults: defaults).microphoneChoice
     self.now = now
     observers = [
       DictationChannel.observe(DictationChannel.start) { [weak self] in self?.start() },
       DictationChannel.observe(DictationChannel.stop) { [weak self] in self?.stop() },
       DictationChannel.observe(DictationChannel.cancel) { [weak self] in self?.cancelTranscription() },
+      DictationChannel.observe(DictationChannel.microphoneChanged) { [weak self] in self?.applyMicrophoneChoice() },
     ]
     // a headset plugged in or AirPods connected mid-session can change the input
-    (self.recorder as? Recorder)?.onUnexpectedStop = { [weak self] in
+    let rawRecorder = self.recorder as? Recorder
+    rawRecorder?.onUnexpectedStop = { [weak self] in
       self?.handleAudioLoss()
     }
+    rawRecorder?.onRouteReconfigured = { [weak self] in self?.publishMicrophone() }
     notificationObservers = [
       NotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] _ in
         MainActor.assumeIsolated { self?.publishMicrophone() }
@@ -162,6 +170,13 @@ import V2TSpeech
   func refreshRecommendation() {
     let r = Recommendation.current
     if r != recommendation { recommendation = r; publishCanDictate() }
+    refreshMicrophoneChoice()
+  }
+
+  /// Syncs `microphoneChoice` from the App Group defaults (e.g. changed in the keyboard while v2t was suspended).
+  func refreshMicrophoneChoice() {
+    let stored = Settings(defaults: defaults).microphoneChoice
+    if stored != microphoneChoice { microphoneChoice = stored }
   }
 
   /// The model to run: the one dictation last ran on (`saved`, written only once a model is ready) while its files
@@ -329,7 +344,10 @@ import V2TSpeech
   func warmUp() {
     guard !noteUsesModel else { return }
     do {
+      let choice = Settings(defaults: defaults).microphoneChoice
+      if microphoneChoice != choice { microphoneChoice = choice }
       try recorder.warmUp()
+      appliedMicrophoneChoice = choice
       publishMicrophone()
       extendWarmth()
       publish(.idle)
@@ -339,6 +357,7 @@ import V2TSpeech
       }
       beat()
     } catch {
+      appliedMicrophoneChoice = nil
       publish(.needsApp)
     }
   }
@@ -352,6 +371,7 @@ import V2TSpeech
     liveCleanup?.abandon()
     liveCleanup = nil
     recorder.coolDown()
+    appliedMicrophoneChoice = nil
     publishMicrophone()
     stopHeartbeat()
     endFinishBackgroundTask()
@@ -368,6 +388,7 @@ import V2TSpeech
     // the active audio session was what kept v2t running in the background: hold on until the text is typed
     if backgroundTask == .invalid { beginFinishBackgroundTask() }
     recorder.coolDown()
+    appliedMicrophoneChoice = nil
     publishMicrophone()
   }
 
@@ -376,18 +397,41 @@ import V2TSpeech
     else if recorder.running || state != .needsApp { audioLost() }
   }
 
-  /// Whether the picker may change the microphone now: only with no dictation under way (idle or no session),
-  /// since a change applies by restarting the session, so never while listening, transcribing or cleaning up.
-  static func allowsMicrophoneChange(_ state: DictationState) -> Bool { state == .idle || state == .needsApp }
+  /// Whether the picker may change the microphone now: whenever idle, off or actively listening (#248),
+  /// disabled only while transcribing, cleaning up or unavailable.
+  static func allowsMicrophoneChange(_ state: DictationState) -> Bool {
+    state == .idle || state == .needsApp || state == .listening
+  }
 
   var canChangeMicrophone: Bool { !noteUsesModel && Self.allowsMicrophoneChange(state) }
 
-  /// The microphone choice changed (in the app, so in the foreground): a warm, idle session restarts with it.
-  /// The picker is disabled while listening or transcribing; with no session, the next warm-up uses it.
+  /// Saves `choice` and applies it immediately to a warm or listening session (#248).
+  func chooseMicrophone(_ choice: MicrophoneChoice) {
+    let settings = Settings(defaults: defaults)
+    guard choice != microphoneChoice || choice != settings.microphoneChoice else { return }
+    settings.microphoneChoice = choice
+    microphoneChoice = choice
+    applyMicrophoneChoice()
+  }
+
+  /// Applies `Settings.microphoneChoice` to a warm or listening session without deactivating audio, so it works
+  /// both in the app and from the keyboard while v2t runs in the background (#248).
   func applyMicrophoneChoice() {
-    guard canChangeMicrophone, recorder.running, state == .idle else { return }
-    coolDown()  // the whole session (heartbeat, warm-until), so a failed restart leaves nothing running
-    warmUp()
+    let choice = Settings(defaults: defaults).microphoneChoice
+    if microphoneChoice != choice { microphoneChoice = choice }
+    guard canChangeMicrophone, recorder.running, state == .idle || state == .listening, choice != appliedMicrophoneChoice else { return }
+    do {
+      try recorder.switchMicrophone(to: choice)
+      appliedMicrophoneChoice = choice
+      publishMicrophone()
+    } catch {
+      appliedMicrophoneChoice = nil
+      if state == .listening {
+        audioLost()  // keeps and transcribes what was recorded so far (#273)
+      } else {
+        coolDown()   // a failed switch while idle leaves nothing running
+      }
+    }
   }
 
   /// The "keep the mic ready" setting changed: a session already on runs for the new length from now.
@@ -429,6 +473,8 @@ import V2TSpeech
     guard !noteUsesModel, state == .idle || state == .needsApp else { return }
     guard canDictate, !deletingModel else { return }  // nothing to transcribe with: the keyboard opens the app instead
     if !recorder.running { warmUp() }
+    guard recorder.running else { return }
+    applyMicrophoneChoice()  // apply any choice saved while transcribing or before this recording (#248)
     guard recorder.running else { return }
     recording += 1
     requestId = defaults.string(forKey: DictationChannel.requestIdKey) ?? ""
@@ -536,6 +582,7 @@ import V2TSpeech
       beginFinishBackgroundTask()
       if backgroundTask != .invalid {
         recorder.coolDown()
+        appliedMicrophoneChoice = nil
         publishMicrophone()
       }
     }
@@ -565,11 +612,15 @@ import V2TSpeech
     if f.id == recording {
       if warmMinutes < 0, recorder.running {
         recorder.coolDown()
+        appliedMicrophoneChoice = nil
         publishMicrophone()
       }
       if !recorder.running { stopHeartbeat() }
       endFinishBackgroundTask()
-      if state == .transcribing || state == .cleaningUp { publish(recorder.running ? .idle : .needsApp) }
+      if state == .transcribing || state == .cleaningUp {
+        publish(recorder.running ? .idle : .needsApp)
+        if state == .idle { applyMicrophoneChoice() }
+      }
     }
   }
 
@@ -608,10 +659,14 @@ import V2TSpeech
       if id == recording {
         if warmMinutes < 0, recorder.running {
           recorder.coolDown()
+          appliedMicrophoneChoice = nil
           publishMicrophone()
         }
         if !recorder.running { stopHeartbeat() }
-        if state == .transcribing || state == .cleaningUp { publish(recorder.running ? .idle : .needsApp) }
+        if state == .transcribing || state == .cleaningUp {
+          publish(recorder.running ? .idle : .needsApp)
+          if state == .idle { applyMicrophoneChoice() }
+        }
         endFinishBackgroundTask()
       }
     }

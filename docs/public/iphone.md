@@ -224,6 +224,12 @@ when you hold the space bar and slide. Their settings are in the app's **Keyboar
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.
+- **Learn from typing:** on by default in **Settings › Keyboard**. The keyboard counts words and
+  word pairs you type and keep (counts only, never sentences, never in password, one-time-code, card
+  or secure fields) to adapt next-word suggestions, completions and autocorrect to how you write. A
+  new word you type and keep three times stops being corrected and appears in suggestions. Counts
+  stay on this device and never sync to iCloud; turn the switch off to pause learning while keeping
+  existing counts, or tap **Reset learned suggestions** at any time to delete them.
 - **Hide the keyboard** with the chevron at the right end of the suggestion bar (on the iPad, the
   hide key in the bottom row).
 - **Keyboard debug log:** off unless you turn it on, in the app's **Advanced** › **Debugging** section
@@ -253,9 +259,9 @@ iOS limits every third-party keyboard, v2t's included:
 - A keyboard never sees taps outside itself, so it cannot hide when you tap away; the app you type
   in decides that. Use the chevron.
 - The globe and microphone below the keys on Face ID iPhones belong to iOS. v2t asks iOS to
-  disable that microphone, since its own mic key dictates. Whether iOS then hides it or only greys
-  it out has not been checked on a phone. If it still shows, Settings › General › Keyboard ›
-  **Enable Dictation** off removes it, for Apple's keyboard too.
+  disable that microphone (`hasDictationKey`), since its own mic key dictates, but iOS still draws
+  it beside v2t's red mic key. Turning off Settings › General › Keyboard › **Enable Dictation**
+  removes it (for Apple's keyboard too).
 
 ## Troubleshooting
 
