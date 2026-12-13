@@ -228,6 +228,18 @@ SYSTEMS = {
         "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=f16",
         "offline",
     ),
+    # Qwen3-ASR 1.7B Core ML ports (#64): mattt (2.36 GB, 8 s encoder + block-16 GPU decoder,
+    # ctx=1024) and xpchu (2.67 GB, 8 s encoder + 4-part all-ANE decoder, ctx=512).
+    "qwen3-asr-1.7b-coreml": (
+        "qwen-coreml",
+        "mattt/qwen3-asr-1.7b-coreml#enc=CPU_AND_NE&dec=CPU_AND_GPU",
+        "offline",
+    ),
+    "qwen3-asr-1.7b-coreml-ane": (
+        "qwen-coreml",
+        "xpchu/Qwen3-ASR-1.7B-CoreML-ANE#enc=CPU_AND_NE&dec=CPU_AND_NE",
+        "offline",
+    ),
     # Wispr Flow's cloud service through the desktop app's own gRPC route, run by
     # .ignored_scripts/wispr_api.py, local only (not `run`): one request per clip after release
     "wispr-flow-api": ("wispr-cloud", "flow_api.v1.TranscriptionService/Transcribe", "offline"),
@@ -1090,6 +1102,7 @@ RUNTIMES = {
     "parakeet-mlx": ParakeetMLX,
     "mlx-whisper": MLXWhisper,
     "mlx-audio": MLXAudio,
+    "qwen-coreml": lambda repo, mode: __import__("qwen_coreml").QwenCoreMLGridRuntime(repo, mode),
     "parakeet-coreml": ParakeetCoreML,
 }
 
