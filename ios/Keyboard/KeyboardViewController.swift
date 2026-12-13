@@ -13,6 +13,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// Reloads the words autocorrect leaves alone when the app's iCloud sync downloads some while the keyboard is
   /// open, as a background push lets it do; the keyboard also reloads them each time it appears.
   private var syncObserver: DarwinObserver?
+  /// Reloads or clears the on-device personal word/pair counts when the app toggles the switch or taps Reset (#191).
+  private var personalObserver: DarwinObserver?
+  private var personalModel: PersonalLanguageModel?
+  private let personalQueue = DispatchQueue(label: "v2t.personal-model", qos: .utility)
   /// The app the keyboard types into going to the background (#273): its view may not disappear first.
   private var hostObserver: NSObjectProtocol?
   private var powerObservers: [NSObjectProtocol] = []
@@ -94,7 +98,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // leaving the app mid-dictation (home, an app switch) can suspend the keyboard without viewDidDisappear: the
     // recording is kept as at Done before iOS suspends or ends the keyboard (#273)
     hostObserver = NotificationCenter.default.addObserver(forName: .NSExtensionHostDidEnterBackground, object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.dictation.hostLeft() }
+      MainActor.assumeIsolated {
+        self?.dictation.hostLeft()
+        self?.flushPersonalModel(wait: false)
+      }
     }
     // Low Power Mode and heat can each hold the screen at 60 Hz: the log says when either changes mid-session
     powerObservers = ([.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] as [Notification.Name]).map {
@@ -107,7 +114,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       engine.learned = userWords()
       refresh()
     }
+    personalObserver = DictationChannel.observe(PersonalLanguageStore.changedNotification) { [weak self] in
+      guard let self else { return }
+      engine.discardPendingPersonal()
+      applyPersonalLearning(reload: true)
+      refresh()
+    }
     engine.onLearn = { Settings.shared.learn($0) }
+    engine.onPersonalRecord = { [weak self] in
+      guard let self, let model = self.personalModel, model.pendingWrites >= PersonalLanguageStore.flushEveryWords,
+            let dir = PersonalLanguageStore.groupDirectory else { return }
+      self.personalQueue.async { _ = model.flush(to: dir) }
+    }
     // a word you keep that no word list knows ("marimo") becomes a v2t dictionary term, for dictation too
     engine.onNewWord = { [weak self] word in
       guard (try? PersonalDictionary().addTerm(word)) != nil else { return }  // already there, or the App Group is closed
@@ -153,6 +171,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     panel.levelsSource = { [weak self] in self?.dictation.levels() }
     panel.listeningSinceSource = { [weak self] in self?.dictation.listeningSince() }
     panel.microphoneSource = { [weak self] in self?.dictation.microphone() }
+    panel.microphoneChoiceSource = { [weak self] in self?.dictation.microphoneChoice ?? .iPhone }
+    panel.onChooseMicrophone = { [weak self] choice in
+      guard let self else { return }
+      self.dlog("mic-choice", [.init("choice", .s(choice.rawValue)), .init("from", .s("recording"))])
+      self.dictation.chooseMicrophone(choice)
+      self.panel.refreshMicrophone(force: true)
+    }
+    panel.onPickerToggle = { [weak self] in self?.updateHeight() }
     dictation.onNotice = { [weak self] in self?.bar.showNotice($0) }
     panel.onStateChange = { [weak self] state in self?.showDictation(state) }
     panel.isHidden = true
@@ -211,6 +237,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     emojiPanel?.reload()  // the default skin tone may have changed in the app meanwhile
     emojiSearch?.refresh()
     dictation.attach()
+    panel.canChooseMicrophone = hasFullAccess || Settings.shared.previewRecording != nil
     if let p = Settings.shared.previewRecording {
       if p == "ready" {
         showHistory(true, ready: true)  // UI tests: the keyboard as it stays after a dictation (#282)
@@ -250,6 +277,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
+    flushPersonalModel(wait: true)
     showHistory(false)  // it opens with the dictations as they are then
     dictation.detach()
     panel.stopTimer()
@@ -314,12 +342,54 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     loadSystemLexicon()
     let settings = Settings.shared
     engine.learned = userWords()
+    applyPersonalLearning(reload: true)
     let wanted = settings.suggestionLanguages.map(\.rawValue)
     if settings.layoutLanguage != language || engine.suggester.lexicons.map(\.language) != wanted {
       language = settings.layoutLanguage
       let lexicons = settings.suggestionLanguages.compactMap { LexiconStore.load($0) }
       engine.replaceLayout(with: Suggester(lexicons: lexicons, layout: keyboardView.layout))
       relayout(page: .letters)
+    }
+  }
+
+  /// Connects or detaches the on-device personal word/pair store according to Full Access and the app's switch (#191).
+  private func applyPersonalLearning(reload: Bool) {
+    let on = hasFullAccess && Settings.shared.personalLearningEnabled
+    guard on, let dir = PersonalLanguageStore.groupDirectory else {
+      engine.suggester.personal = nil
+      engine.recordPersonal = false
+      engine.discardPendingPersonal()
+      if let model = personalModel, let dir = hasFullAccess ? PersonalLanguageStore.groupDirectory : nil {
+        // Persist any pending counts before releasing; if a write fails, keep the detached model so re-enabling
+        // retries instead of losing unpersisted counts.
+        personalQueue.sync { model.sync(with: dir) }
+        if model.pendingWrites == 0 { personalModel = nil }
+      } else {
+        personalModel = nil
+      }
+      return
+    }
+    let model = personalModel ?? PersonalLanguageModel()
+    if personalModel == nil {
+      personalQueue.sync { model.load(from: dir) }
+      personalModel = model
+    } else if reload {
+      personalQueue.sync { model.sync(with: dir) }
+    }
+    engine.suggester.personal = model
+    engine.recordPersonal = Self.unloggedReason(textDocumentProxy) == nil
+  }
+
+  private func flushPersonalModel(wait: Bool) {
+    engine.flushPersonal()
+    guard let model = personalModel, let dir = PersonalLanguageStore.groupDirectory else { return }
+    if wait {
+      // Drain any in-flight async flush and flush remaining/restored deltas before the extension disappears.
+      personalQueue.sync {
+        if model.pendingWrites > 0 { _ = model.flush(to: dir) }
+      }
+    } else if model.pendingWrites > 0 {
+      personalQueue.async { _ = model.flush(to: dir) }
     }
   }
 
@@ -379,7 +449,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if debugLog == nil {
       let group = hasFullAccess ? KeyboardLogStore.groupDirectory : nil
       let writable = group.map { (try? FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)) != nil } ?? false
-      setDebugLog(KeyboardDebugLog(directory: writable ? group! : KeyboardLogStore.localDirectory))
+      setDebugLog(KeyboardDebugLog(directory: writable ? group! : KeyboardLogStore.localDirectory,
+                                   generation: writable ? KeyboardLogStore.generation : nil))
     }
     debugLog?.start(until: until)
     dlog("appear", [.init("fullAccess", .b(hasFullAccess)), .init("store", .s(debugLog?.directory == KeyboardLogStore.localDirectory ? "keyboard" : "group")),
@@ -449,9 +520,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   /// One debug log line, when the log is on; `fields` is only built then.
-  private func dlog(_ event: String, _ fields: @autoclosure () -> [LogField] = [], at t: TimeInterval? = nil) {
+  private func dlog(_ event: String, _ fields: @autoclosure () -> [LogField] = [], at t: TimeInterval? = nil, generation: Int? = nil) {
     guard let log = debugLog, log.isOn else { return }
-    log.log(event, fields(), at: t)
+    log.log(event, fields(), at: t, generation: generation)
   }
 
   /// The host changed the text or moved the cursor: how much text is before the cursor, as far as the engine
@@ -508,6 +579,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     t.autocorrect = p.autocorrectionType != .no && ![.URL, .emailAddress, .webSearch, .twitter].contains(type)
     if [.URL, .emailAddress].contains(type) { t.capitalization = .none }
     engine.traits = t
+    // Never count words typed in password, one-time-code, payment or secure fields (#191).
+    let allowPersonal = hasFullAccess && Settings.shared.personalLearningEnabled && Self.unloggedReason(p) == nil
+    engine.recordPersonal = allowPersonal
+    if !allowPersonal { engine.discardPendingPersonal() }
     applyDebugSkip()
     if let log = debugLog, log.isOn, let id = documentID, id != loggedField {
       loggedField = id
@@ -682,31 +757,35 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     refresh()
   }
 
-  func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint]) {
+  func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint], gesture: Int) {
+    let gestureField: [LogField] = gesture > 0 ? [.init("n", .i(gesture))] : []
     // search takes taps only; the line tells the report this lifted swipe has no decode coming
-    guard emojiSearch == nil else { dlog("swipe", [.init("ignored", .s("emoji search"))]); return }
+    guard emojiSearch == nil else { dlog("swipe", gestureField + [.init("ignored", .s("emoji search"))]); return }
     var decoder = MultiSwipeDecoder(decoders)
     decoder.languagePrior = engine.suggester.languagePrior  // the language last written in, as the bar's
+    decoder.personal = engine.suggester.personal
+    let swipeDecoder = decoder
     let t0 = CACurrentMediaTime()
     let epoch = inputEpoch, document = documentID
     // the words before the swipe pick the language and promote the words that usually come next; the engine's
     // leave out a word still being typed, which the swipe ends, and keep a swiped one, which has no space yet
     let context = engine.context
-    // decided now: by the time the decode returns, focus may have moved out of a field the log must skip
-    // the finger's lift as UIKit stamped it (set just before this call), so a late delivery counts in lift to frame
+    // decided now: by the time the decode returns, focus may have moved out of a field the log must skip, or Clear
+    // log may have run in the app (capture the generation alongside liftedAt so a pre-clear swipe stays cleared, #171)
     let loggable = debugLog?.isOn == true, liftedAt = v.lastLift ?? ProcessInfo.processInfo.systemUptime
+    let logGeneration = debugLog?.generation.current
     decodeQueue.async {
       defer { latencyLog.log("swipe-decode \(String(format: "%.2f", (CACurrentMediaTime() - t0) * 1000), privacy: .public) ms") }
       let d0 = CACurrentMediaTime()  // after any earlier swipe's decode: decodeMs is the decoder's own time
-      let scored = decoder.decodeScored(trace, context: context, limit: 4)
+      let scored = swipeDecoder.decodeScored(trace, context: context, limit: 4)
       let words = scored.map(\.word), ms = (CACurrentMediaTime() - d0) * 1000
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         let applies = !words.isEmpty && self.inputEpoch == epoch && self.emojiSearch == nil
           && document != nil && self.documentID == document  // nil once the keyboard has closed
-        if loggable { self.dlog("swipe", [.init("points", .i(trace.count)), .init("trace", .list(KeyboardDebugLog.sample(trace, limit: 48).map { .pt($0) })),
+        if loggable { self.dlog("swipe", gestureField + [.init("points", .i(trace.count)), .init("trace", .list(KeyboardDebugLog.sample(trace, limit: 48).map { .pt($0) })),
                             .init("candidates", .list(scored.map { .obj([.init("w", .s($0.word)), .init("s", .d($0.score))]) })),
-                            .init("applied", .b(applies)), .init("decodeMs", .d(ms))], at: liftedAt) }
+                            .init("applied", .b(applies)), .init("decodeMs", .d(ms))], at: liftedAt, generation: logGeneration) }
         guard applies else { return }
         self.edit("swipe-apply", lift: liftedAt) { $0.swipe(Array(words.prefix(4))) }
       }
@@ -756,6 +835,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         showHistory(true)
         listFromReady = .some(status)
       }
+      p.microphoneChoice = dictation.microphoneChoice
+      p.activeMicrophone = dictation.microphone()
+      p.showsMicrophonePicker = hasFullAccess || Settings.shared.previewRecording != nil
+      p.onChooseMicrophone = { [weak self] choice in
+        guard let self else { return }
+        self.dlog("mic-choice", [.init("choice", .s(choice.rawValue)), .init("from", .s(ready ? "ready" : "history"))])
+        self.dictation.chooseMicrophone(choice)
+        self.historyPanel?.activeMicrophone = self.dictation.microphone()
+      }
+      p.onPickerToggle = { [weak self] in self?.updateHeight() }
       p.translatesAutoresizingMaskIntoConstraints = false
       view.insertSubview(p, belowSubview: panel)
       NSLayoutConstraint.activate([
@@ -905,9 +994,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   private func updateHeight() {
-    let readyStrip = historyPanel?.ready ?? false
-    heightConstraint?.constant = (panel.isCompact && !panel.isHidden) || readyStrip
-      ? RecordingPanel.stripHeight : barHeight + keyboardView.layout.height
+    if panel.isCompact, !panel.isHidden {
+      heightConstraint?.constant = panel.preferredCompactHeight
+    } else if let h = historyPanel, h.ready {
+      heightConstraint?.constant = h.preferredReadyHeight
+    } else {
+      heightConstraint?.constant = barHeight + keyboardView.layout.height
+    }
   }
 
   // MARK: dictation
@@ -997,6 +1090,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// Replaces the keys while dictating; the keys come back once the text is in.
   private func showDictation(_ state: DictationState) {
+    historyPanel?.activeMicrophone = dictation.microphone()
+    historyPanel?.microphoneChoice = dictation.microphoneChoice
     if state != loggedDictationState {  // the report times the mic key to the panel from these lines
       loggedDictationState = state
       dlog("dictation-state", [.init("state", .s(state.rawValue))])
@@ -1008,6 +1103,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       setPanel(visible: false)
       enterReadyIfNeeded()
       showDoneIn()
+      return
+    }
+    if panel.preview, !active {
+      panel.refreshMicrophone(force: true)
       return
     }
     if active { readyAfter = false }

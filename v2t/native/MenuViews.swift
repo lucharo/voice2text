@@ -160,6 +160,187 @@ final class MenuTileButton: NSButton {
     }
 }
 
+/// One selectable per-app processing mode (`none` -> "Raw", `cleanup` -> "Cleanup",
+/// extensible for future modes such as a terminal command mode).
+struct ProcessingModeOption {
+    let id: String
+    let title: String
+}
+
+/// Computes the atomic `v2t config set` `[key, value, ...]` pairs for changing or
+/// resetting an app's processing mode (#233).
+///
+/// Clears *all* matching override keys (both bundle ID and display name) whenever
+/// resetting to `defaultMode`, and deduplicates them when saving a non-default
+/// override, so a surviving name override can never shadow a deleted bundle-ID override.
+enum PerAppModeSettings {
+    static func matchingKeys(
+        appName: String,
+        bundleID: String?,
+        overrides: [String: String]
+    ) -> [String] {
+        let bundleLower = bundleID?.trimmingCharacters(in: .whitespaces).lowercased()
+        let nameLower = appName.trimmingCharacters(in: .whitespaces).lowercased()
+        var bundleHits: [String] = []
+        var nameHits: [String] = []
+        for key in overrides.keys.sorted() {
+            let norm = key.trimmingCharacters(in: .whitespaces).lowercased()
+            if let bundleLower, !bundleLower.isEmpty, norm == bundleLower {
+                bundleHits.append(key)
+            } else if !nameLower.isEmpty, norm == nameLower {
+                nameHits.append(key)
+            }
+        }
+        return bundleHits + nameHits
+    }
+
+    static func settingPairs(
+        appName: String,
+        bundleID: String?,
+        chosenMode: String,
+        defaultMode: String,
+        overrides: [String: String]
+    ) -> [String] {
+        let matched = matchingKeys(appName: appName, bundleID: bundleID, overrides: overrides)
+        if chosenMode == defaultMode {
+            if matched.isEmpty {
+                return ["cleanup.apps.\(appName)", "default"]
+            }
+            return matched.flatMap { ["cleanup.apps.\($0)", "default"] }
+        }
+        let primary = matched.first ?? appName
+        var pairs = ["cleanup.apps.\(primary)", chosenMode]
+        for extra in matched.dropFirst() {
+            pairs += ["cleanup.apps.\(extra)", "default"]
+        }
+        return pairs
+    }
+
+    static func resetPairs(
+        appName: String,
+        bundleID: String?,
+        overrides: [String: String]
+    ) -> [String] {
+        let matched = matchingKeys(appName: appName, bundleID: bundleID, overrides: overrides)
+        if matched.isEmpty {
+            return ["cleanup.apps.\(appName)", "default"]
+        }
+        return matched.flatMap { ["cleanup.apps.\($0)", "default"] }
+    }
+}
+
+/// Compact per-app processing mode row drawn in the status menu right below Cleanup (#233):
+/// shows the frontmost app's icon and name, why its mode applies, and a segmented control
+/// picking the processing mode for that app.
+final class MenuAppModeView: NSView {
+    private let modes: [ProcessingModeOption]
+    private let onSelect: (String) -> Void
+    private let segmented: NSSegmentedControl
+
+    init(
+        appName: String,
+        subtitle: String,
+        appIcon: NSImage?,
+        modes: [ProcessingModeOption],
+        selectedModeID: String,
+        enabled: Bool,
+        onSelect: @escaping (String) -> Void
+    ) {
+        self.modes = modes
+        self.onSelect = onSelect
+        self.segmented = NSSegmentedControl(
+            labels: modes.map(\.title),
+            trackingMode: .selectOne,
+            target: nil,
+            action: nil
+        )
+        super.init(frame: NSRect(x: 0, y: 0, width: 280, height: 48))
+        autoresizingMask = [.width]
+
+        let iconView = NSImageView()
+        if let appIcon {
+            iconView.image = appIcon
+        } else {
+            iconView.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: appName)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+            iconView.contentTintColor = .secondaryLabelColor
+        }
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        let nameLabel = NSTextField(labelWithString: "For \(appName)")
+        nameLabel.font = .menuFont(ofSize: 13)
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let detailLabel = NSTextField(labelWithString: subtitle)
+        detailLabel.font = .menuFont(ofSize: 11)
+        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let labels = NSStackView(views: [nameLabel, detailLabel])
+        labels.orientation = .vertical
+        labels.alignment = .leading
+        labels.spacing = 1
+        labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        segmented.controlSize = .small
+        segmented.segmentStyle = .automatic
+        segmented.isEnabled = enabled
+        segmented.target = self
+        segmented.action = #selector(segmentChanged(_:))
+        if let idx = modes.firstIndex(where: { $0.id == selectedModeID }) {
+            segmented.selectedSegment = idx
+        }
+        segmented.setAccessibilityLabel("Processing mode for \(appName)")
+        segmented.setContentHuggingPriority(.required, for: .horizontal)
+        segmented.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+
+        let stack = NSStackView(views: [iconView, labels, spacer, segmented])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 20),
+            iconView.heightAnchor.constraint(equalToConstant: 20),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// The currently selected mode identifier, exposed for automated tests.
+    var selectedModeID: String? {
+        let idx = segmented.selectedSegment
+        guard idx >= 0, idx < modes.count else { return nil }
+        return modes[idx].id
+    }
+
+    /// Programmatically select a segment (for automated tests).
+    func selectMode(_ id: String) {
+        guard let idx = modes.firstIndex(where: { $0.id == id }) else { return }
+        segmented.selectedSegment = idx
+        segmentChanged(segmented)
+    }
+
+    @objc private func segmentChanged(_ sender: NSSegmentedControl) {
+        let idx = sender.selectedSegment
+        guard idx >= 0, idx < modes.count else { return }
+        let chosen = modes[idx].id
+        enclosingMenuItem?.menu?.cancelTracking()
+        DispatchQueue.main.async { [onSelect] in onSelect(chosen) }
+    }
+}
+
 /// The menu-bar icon with a small arrow in its lower right, as Tailscale marks an update.
 func badgedForUpdate(_ base: NSImage) -> NSImage {
     let size = base.size

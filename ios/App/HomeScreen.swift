@@ -2,23 +2,35 @@ import AVFAudio
 import SwiftUI
 import V2TKeyboardCore
 
-/// The home screen (#283, Luis's pick B): four tabs. Try is the field to dictate or type into, with any step left
-/// above it; History and Dictionary are a tap away; Settings holds what most people change, then rows for
+/// Try is the field to dictate or type into, with any step left above it. Notes, History and Dictionary
+/// are a tap away; Settings holds what most people change, then rows for
 /// Permissions, Advanced (everything rarely changed) and About.
 struct HomeTabs: View {
+  @Environment(NoteCapture.self) private var notes
   let keyboardSeen: Date?
   @Binding var tryText: String
   let build: DebuggingVisibility.Build
   /// Opens onboarding again from the keyboard row, for a step left undone.
   let setUp: () -> Void
+  private enum Page { case tryIt, notes, history, dictionary, settings }
+  @State private var selectedTab = Page.tryIt
 
   var body: some View {
-    TabView {
+    TabView(selection: $selectedTab) {
       // Luis: the mic, with the keyboard it dictates into, as one icon
-      Tab("Try", image: "MicKeyboard") { NavigationStack { TryPage(keyboardSeen: keyboardSeen, tryText: $tryText, setUp: setUp) } }
-      Tab("History", systemImage: "clock") { NavigationStack { HistoryView() } }
-      Tab("Dictionary", systemImage: "character.book.closed") { NavigationStack { DictionaryView() } }
-      Tab("Settings", systemImage: "gearshape") { NavigationStack { SettingsPage(keyboardSeen: keyboardSeen, build: build) } }
+      Tab("Try", image: "MicKeyboard", value: Page.tryIt) { NavigationStack { TryPage(keyboardSeen: keyboardSeen, tryText: $tryText, setUp: setUp) } }
+      Tab("Notes", systemImage: "note.text", value: Page.notes) { NavigationStack { NotesView() } }
+      Tab("History", systemImage: "clock", value: Page.history) { NavigationStack { HistoryView() } }
+      Tab("Dictionary", systemImage: "character.book.closed", value: Page.dictionary) { NavigationStack { DictionaryView() } }
+      Tab("Settings", systemImage: "gearshape", value: Page.settings) { NavigationStack { SettingsPage(keyboardSeen: keyboardSeen, build: build) } }
+    }
+    .onChange(of: notes.showNotes, initial: true) { _, show in
+      guard show else { return }
+      selectedTab = .notes
+      notes.showNotes = false
+    }
+    .onOpenURL { url in
+      if url.scheme == "v2t", url.host == "notes" { selectedTab = .notes }
     }
   }
 }
@@ -68,7 +80,10 @@ struct SettingsPage: View {
         CleanupToggle()
         LanguagePicker()
       }
-      Section("Keyboard") { LayoutRows() }
+      Section("Keyboard") {
+        LayoutRows()
+        PersonalLearningRows()
+      }
       Section {
         let permissions = PermissionsPage.summary(keyboardSeen: keyboardSeen, microphone: AVAudioApplication.shared.recordPermission)
         NavigationLink { PermissionsPage(keyboardSeen: keyboardSeen) } label: {
@@ -321,6 +336,60 @@ struct LayoutRows: View {
   }
 }
 
+/// On-device personal next-word and autocorrect learning switch and reset (#191).
+struct PersonalLearningRows: View {
+  @EnvironmentObject var dictation: DictationService
+  @Environment(\.scenePhase) private var scenePhase
+  @AppStorage(Settings.personalLearningKey, store: Settings.shared.defaults) private var enabled = true
+  @State private var stats = PersonalLanguageStore.stats()
+  @State private var confirmReset = false
+  @State private var resetError: String?
+
+  private var statsSummary: String {
+    if stats.isEmpty { return "Nothing learned yet." }
+    let words = stats.uniqueWords == 1 ? "1 word" : "\(stats.uniqueWords) words"
+    let pairs = stats.uniquePairs == 1 ? "1 pair" : "\(stats.uniquePairs) pairs"
+    return "\(words) · \(pairs) kept on this \(dictation.recommendation.deviceName)."
+  }
+
+  var body: some View {
+    Toggle(isOn: $enabled) {
+      Text("Learn from typing")
+      Text("Adapts next-word suggestions and autocorrect on this \(dictation.recommendation.deviceName) using word counts only. Never reads passwords or card fields.")
+    }
+    .onChange(of: enabled) { PersonalLanguageStore.notifyChanged() }
+    .accessibilityIdentifier("v2t.personalLearning")
+
+    VStack(alignment: .leading, spacing: 4) {
+      Button("Reset learned suggestions", role: .destructive) { confirmReset = true }
+        .disabled(stats.isEmpty)
+        .accessibilityIdentifier("v2t.personalLearning.reset")
+        .confirmationDialog("Reset learned suggestions?", isPresented: $confirmReset, titleVisibility: .visible) {
+          Button("Reset", role: .destructive) {
+            if PersonalLanguageStore.clear() {
+              resetError = nil
+              stats = PersonalLanguageStore.stats()
+            } else {
+              resetError = "Couldn't reset learned suggestions. Try again."
+            }
+          }
+        } message: {
+          Text("Deletes all learned word and next-word counts on this \(dictation.recommendation.deviceName). Your dictionary is not affected.")
+        }
+      Text(statsSummary)
+        .font(.footnote).foregroundStyle(.secondary)
+        .accessibilityIdentifier("v2t.personalLearning.stats")
+      if let resetError {
+        Text(resetError)
+          .font(.footnote).foregroundStyle(.red)
+          .accessibilityIdentifier("v2t.personalLearning.error")
+      }
+    }
+    .onAppear { stats = PersonalLanguageStore.stats() }
+    .onChange(of: scenePhase) { _, phase in if phase == .active { stats = PersonalLanguageStore.stats() } }
+  }
+}
+
 /// What iOS lets the keyboard and the app do, asked for during onboarding and kept here afterwards.
 struct PermissionsPage: View {
   @EnvironmentObject var dictation: DictationService
@@ -340,9 +409,13 @@ struct PermissionsPage: View {
         PermissionRow(title: "Microphone", detail: "Asked the first time you dictate",
                       on: AVAudioApplication.shared.recordPermission == .granted)
       } footer: {
-        Text(keyboardSeen == nil
-          ? "iOS tells v2t the keyboard is on only once it opens: switch to it in Try it with the globe key."
-          : "Nothing you type or say leaves this \(dictation.recommendation.deviceName).")
+        VStack(alignment: .leading, spacing: 6) {
+          Text(keyboardSeen == nil
+            ? "iOS tells v2t the keyboard is on only once it opens: switch to it in Try it with the globe key."
+            : "Nothing you type or say leaves this \(dictation.recommendation.deviceName).")
+          Text("To hide Apple's own mic button below the keyboard, turn off Enable Dictation in Settings › General › Keyboard.")
+            .accessibilityIdentifier("v2t.permissions.dictationTip")
+        }
       }
       Section {
         Button("Open Settings") {

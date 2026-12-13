@@ -50,7 +50,25 @@
 .bench-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 .bench-loading { padding: 1rem; border: 1px solid var(--bench-line); color: var(--bench-muted); }
 .md-typeset img[src*="dictation-flow"] { padding: .4rem; background: white; border-radius: 5px; }
+.intake-toolbar { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 .75rem; }
+.md-typeset a.intake-action {
+  display: inline-flex; align-items: center; min-height: 40px; padding: .4rem .8rem;
+  border: 1px solid #dde3ed; border-radius: 5px; font-size: .7rem; font-weight: 600;
+  text-decoration: none; color: var(--md-default-fg-color); background: #fff;
+}
+.md-typeset a.intake-action--primary { color: #fff; background: #2459d3; border-color: #2459d3; }
+.md-typeset a.intake-action:hover { border-color: #2459d3; }
+[data-md-color-scheme="slate"] .md-typeset a.intake-action { background: #1e2533; border-color: #3b465b; color: var(--md-default-fg-color); }
+[data-md-color-scheme="slate"] .md-typeset a.intake-action--primary { color: #fff; background: #2459d3; border-color: #2459d3; }
+[data-md-color-scheme="slate"] .md-typeset a.intake-action:hover { border-color: #82aaff; }
+.intake-frame-wrap {
+  border: 1px solid #dde3ed; border-radius: 8px; overflow: hidden; background: #fff;
+  margin-bottom: 1rem;
+}
+[data-md-color-scheme="slate"] .intake-frame-wrap { border-color: #3b465b; background: #1e2533; }
+.intake-frame { display: block; width: 100%; height: 820px; border: 0; }
 @media (max-width: 700px) {
+  .intake-frame { height: 680px; }
   /* Short pages do not need a floating contents button over their text or charts. */
   .md-sidebar-button__wrapper { display: none; }
   .bench-panel { padding: .8rem; }

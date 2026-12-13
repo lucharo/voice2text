@@ -66,7 +66,7 @@ Start with the default. [Benchmarks](benchmarks.md) shows the measured accuracy 
 
 ## Are there separate iPhone transcription and cleanup results?
 
-Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cleanup fidelity and cleanup-engine timing, with links to the original measurements. The [Marimo notebook](benchmarks.md#marimo-notebook) covers Mac speech models; its working browser embed is still tracked separately.
+Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cleanup fidelity and cleanup-engine timing, with links to the original measurements. The embedded [Mac speech model intake notebook](benchmarks.md#marimo-notebook) compares Mac speech models on a recorded public snapshot, with an option to open it full-page.
 
 ## Where is the iPhone keyboard debug log?
 

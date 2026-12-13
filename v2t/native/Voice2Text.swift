@@ -81,6 +81,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// New ones with each render: a menu can be the submenu of only one item.
     private var transcriptionPicker = NSMenu()
     private var cleanupPicker = NSMenu()
+    /// Per-app processing mode metadata from `v2t config --json` (`modes`, default raw apps/bundles).
+    private var processingConfig: [String: Any] = [:]
+    /// Frontmost non-v2t app captured when the menu opens, for the per-app mode control (#233).
+    private var frontmostApp: (name: String, bundleID: String?, icon: NSImage?)?
     private var configFile: URL?
     private var configDate: Date?
     /// The engine that was running, too old to reload itself, when a setting changed.
@@ -506,6 +510,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         settings = read
         models = value["models"] as? [String: Any] ?? [:]
+        processingConfig = value["processing"] as? [String: Any] ?? [:]
         modelsReadAt = Date()
         configFile = URL(fileURLWithPath: path)
         configDate = modified(configFile)
@@ -1130,6 +1135,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("Cleanup").attributedTitle = withValue("Cleanup", cleanup.isEmpty ? Self.currentLabel(rows) : cleanup == "off" ? "Off" : cleanup)
             menu.items.last?.submenu = cleanupPicker
         }
+        addPerAppModeRow()
         let pillStyles = NSMenu()
         for style in PillStyle.allCases {
             let row = NSMenuItem(title: style.title, action: #selector(choosePill(_:)), keyEquivalent: "")
@@ -1293,6 +1299,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard menu === self.menu else { return }
         loadLastTranscription()
         loadSettings()
+        frontmostApp = Self.captureFrontmostApp()
         refreshAppliedUpdate(force: true)
         rendered = ""
         render()
@@ -1458,6 +1465,173 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: Per-app processing mode (#233)
+
+    private static let fallbackProcessingModes = [
+        ProcessingModeOption(id: "none", title: "Raw"),
+        ProcessingModeOption(id: "cleanup", title: "Cleanup"),
+    ]
+
+    /// Frontmost app being dictated into (ignoring Voice2Text itself when its own window is focused).
+    private static func captureFrontmostApp() -> (name: String, bundleID: String?, icon: NSImage?)? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier { return nil }
+        if let own = Bundle.main.bundleIdentifier, app.bundleIdentifier == own { return nil }
+        guard let name = app.localizedName ?? app.bundleIdentifier, !name.isEmpty else { return nil }
+        return (name: name, bundleID: app.bundleIdentifier, icon: app.icon)
+    }
+
+    private var processingModes: [ProcessingModeOption] {
+        guard let rows = processingConfig["modes"] as? [[String: Any]], !rows.isEmpty else {
+            return Self.fallbackProcessingModes
+        }
+        let parsed = rows.compactMap { row -> ProcessingModeOption? in
+            guard let id = row["id"] as? String, let label = row["label"] as? String else { return nil }
+            return ProcessingModeOption(id: id, title: label)
+        }
+        return parsed.isEmpty ? Self.fallbackProcessingModes : parsed
+    }
+
+    private var perAppEnabled: Bool {
+        settings["cleanup.per_app"] as? Bool ?? true
+    }
+
+    private var appModeOverrides: [String: String] {
+        settings["cleanup.apps"] as? [String: String] ?? [:]
+    }
+
+    private func isDefaultRawApp(name: String, bundleID: String?) -> Bool {
+        let bundles = Set((processingConfig["default_raw_bundles"] as? [String] ?? []).map { $0.lowercased() })
+        if let bundleID, bundles.contains(bundleID.lowercased()) { return true }
+        let names = Set((processingConfig["default_raw_apps"] as? [String] ?? []).map { $0.lowercased() })
+        return names.contains(name.lowercased())
+    }
+
+    private func overrideKey(for name: String, bundleID: String?) -> (key: String, mode: String)? {
+        let overrides = appModeOverrides
+        let byLower = Dictionary(
+            overrides.map { ($0.key.trimmingCharacters(in: .whitespaces).lowercased(), ($0.key, $0.value)) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        if let bundleID, let hit = byLower[bundleID.trimmingCharacters(in: .whitespaces).lowercased()] { return hit }
+        if let hit = byLower[name.trimmingCharacters(in: .whitespaces).lowercased()] { return hit }
+        return nil
+    }
+
+    private func resolvedMode(for name: String, bundleID: String?) -> (mode: String, source: String, defaultMode: String) {
+        let cleanupOn = settings["cleanup.enabled"] as? Bool ?? true
+        let defaultMode = isDefaultRawApp(name: name, bundleID: bundleID) ? "none" : "cleanup"
+        if !cleanupOn { return ("none", "off", defaultMode) }
+        if !perAppEnabled { return ("cleanup", "global", "cleanup") }
+        if let hit = overrideKey(for: name, bundleID: bundleID) {
+            return (hit.mode, "override", defaultMode)
+        }
+        return (defaultMode, defaultMode == "none" ? "default-app" : "global", defaultMode)
+    }
+
+    private func subtitleForModeSource(_ source: String) -> String {
+        switch source {
+        case "off": "Cleanup off globally"
+        case "override": "Custom override"
+        case "default-app": "Raw by default"
+        default: "Default"
+        }
+    }
+
+    /// Adds the interactive per-app segmented control right below Cleanup when per-app mode is active.
+    private func addPerAppModeRow() {
+        guard !settings.isEmpty, perAppEnabled, let target = frontmostApp else { return }
+        let resolved = resolvedMode(for: target.name, bundleID: target.bundleID)
+        let cleanupOn = settings["cleanup.enabled"] as? Bool ?? true
+        let row = NSMenuItem()
+        row.view = MenuAppModeView(
+            appName: target.name,
+            subtitle: subtitleForModeSource(resolved.source),
+            appIcon: target.icon,
+            modes: processingModes,
+            selectedModeID: resolved.mode,
+            enabled: cleanupOn
+        ) { [weak self] chosen in
+            self?.selectAppMode(appName: target.name, bundleID: target.bundleID, mode: chosen)
+        }
+        menu.addItem(row)
+    }
+
+    private func selectAppMode(appName: String, bundleID: String?, mode: String) {
+        let defaultMode = isDefaultRawApp(name: appName, bundleID: bundleID) ? "none" : "cleanup"
+        let pairs = PerAppModeSettings.settingPairs(
+            appName: appName,
+            bundleID: bundleID,
+            chosenMode: mode,
+            defaultMode: defaultMode,
+            overrides: appModeOverrides
+        )
+        let synthetic = NSMenuItem()
+        synthetic.representedObject = pairs
+        chooseSetting(synthetic)
+    }
+
+    private func perAppRulesMenu() -> NSMenu {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        let cleanupOn = settings["cleanup.enabled"] as? Bool ?? false
+        if let target = frontmostApp {
+            let resolved = resolvedMode(for: target.name, bundleID: target.bundleID)
+            let header = NSMenuItem(title: "For \(target.name)", action: nil, keyEquivalent: "")
+            header.attributedTitle = secondary("For \(target.name) (\(subtitleForModeSource(resolved.source)))")
+            header.isEnabled = false
+            submenu.addItem(header)
+            for option in processingModes {
+                let item = NSMenuItem(title: option.title, action: #selector(chooseSetting(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = PerAppModeSettings.settingPairs(
+                    appName: target.name,
+                    bundleID: target.bundleID,
+                    chosenMode: option.id,
+                    defaultMode: resolved.defaultMode,
+                    overrides: appModeOverrides
+                )
+                item.state = option.id == resolved.mode ? .on : .off
+                item.isEnabled = cleanupOn && perAppEnabled
+                submenu.addItem(item)
+            }
+            if resolved.source == "override" {
+                let reset = NSMenuItem(title: "Reset \(target.name) to Default", action: #selector(chooseSetting(_:)), keyEquivalent: "")
+                reset.target = self
+                reset.representedObject = PerAppModeSettings.resetPairs(
+                    appName: target.name,
+                    bundleID: target.bundleID,
+                    overrides: appModeOverrides
+                )
+                reset.isEnabled = cleanupOn && perAppEnabled
+                submenu.addItem(reset)
+            }
+            submenu.addItem(.separator())
+        }
+        let overrides = appModeOverrides.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
+        if !overrides.isEmpty {
+            let heading = NSMenuItem(title: "Custom Overrides (click to reset)", action: nil, keyEquivalent: "")
+            heading.attributedTitle = secondary("Custom overrides (click to reset)")
+            heading.isEnabled = false
+            submenu.addItem(heading)
+            let labels = Dictionary(uniqueKeysWithValues: processingModes.map { ($0.id, $0.title) })
+            for (appKey, modeID) in overrides {
+                let item = NSMenuItem(title: appKey, action: #selector(chooseSetting(_:)), keyEquivalent: "")
+                item.target = self
+                item.attributedTitle = withValue(appKey, labels[modeID] ?? modeID)
+                item.representedObject = ["cleanup.apps.\(appKey)", "default"]
+                item.isEnabled = cleanupOn && perAppEnabled
+                submenu.addItem(item)
+            }
+            submenu.addItem(.separator())
+        }
+        let note = NSMenuItem(title: "Raw by default: terminals, editors, agents", action: nil, keyEquivalent: "")
+        note.attributedTitle = secondary("Raw by default: Terminal, iTerm2, Ghostty, Warp, WezTerm, kitty, Alacritty, editors & agents")
+        note.isEnabled = false
+        submenu.addItem(note)
+        return submenu
+    }
+
     /// Each switch writes one line of config.toml through `v2t config set`, so
     /// the file stays the one place settings live.
     private func settingsMenu() -> NSMenu {
@@ -1472,9 +1646,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.indentationLevel = indent
             submenu.addItem(item)
         }
-        func toggle(_ title: String, _ key: String, enabled: Bool = true) {
+        func toggle(_ title: String, _ key: String, enabled: Bool = true, indent: Int = 0) {
             let on = settings[key] as? Bool ?? false
-            row(title, key, on ? "false" : "true", on: on, enabled: enabled)
+            row(title, key, on ? "false" : "true", on: on, enabled: enabled, indent: indent)
         }
         toggle("Live Words in Bubble (Experimental)", "transcription.live_transcript")
         // The words from Nemotron's stream instead of the backend's own previews; the
@@ -1488,6 +1662,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let mode = settings["cleanup.mode"] as? String
         row("Casual", "cleanup.mode", "casual", on: mode == "casual", enabled: cleanup, indent: 1)
         row("Strict", "cleanup.mode", "strict", on: mode == "strict", enabled: cleanup, indent: 1)
+        toggle("Choose Mode by App", "cleanup.per_app", enabled: cleanup, indent: 1)
+        let perAppRow = NSMenuItem(title: "Per-App Rules", action: nil, keyEquivalent: "")
+        perAppRow.indentationLevel = 1
+        perAppRow.isEnabled = cleanup && perAppEnabled
+        perAppRow.submenu = perAppRulesMenu()
+        submenu.addItem(perAppRow)
         submenu.addItem(.separator())
         let keys = NSMenu()
         let hotkey = settings["hotkey.key"] as? String
