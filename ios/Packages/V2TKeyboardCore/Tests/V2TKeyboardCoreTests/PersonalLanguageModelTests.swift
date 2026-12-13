@@ -366,6 +366,52 @@ struct PersonalLanguageModelTests {
     #expect(PersonalLanguageModel.stats(in: healthyDir).isEmpty)
   }
 
+  @Test func personalCompletionsRankByLivePersonalCountAcrossMoreThanThreeSharedPrefixWords() throws {
+    let lex = try Fixtures.english.get()
+    let personal = PersonalLanguageModel(knownThreshold: 3)
+    // Four out-of-lexicon words sharing prefix "zqx": alphabetically last ("zqxzeta") has highest count.
+    for w in ["zqxalpha", "zqxbeta", "zqxgamma"] {
+      for _ in 0..<3 { personal.record(word: w) }
+    }
+    for _ in 0..<15 { personal.record(word: "zqxzeta") }
+
+    let s = Suggester(lexicons: [lex], layout: en)
+    s.personal = personal
+    let bar = s.suggestions(for: taps("zqx", en), limit: 3).map(\.word)
+    #expect(bar.contains("zqxzeta"), "expected highest-count personal completion zqxzeta in \(bar)")
+  }
+
+  @Test func hashtagSuggestionPickIsExcludedAndEmojiAfterWordStagesWord() throws {
+    let personal = PersonalLanguageModel()
+    let (e, _) = try makeEngine(personal: personal)
+
+    // Typing "#tomor" and picking "tomorrow" from the suggestion bar must not record into personal counts.
+    type("#tomor", into: e, start: 0)
+    e.pick("tomorrow")
+    e.flushPersonal()
+    #expect(personal.unigramCount("tomorrow") == 0)
+
+    // Typing an unspaced word then inserting an emoji from the panel keeps the word once the user moves on.
+    type("pizza", into: e, start: 40)
+    e.emoji("🍕")
+    e.flushPersonal()
+    #expect(personal.unigramCount("pizza") == 1)
+  }
+
+  @Test func nameFirstTypedAtSentenceStartAcquiresCapitalisationMidSentence() throws {
+    let lex = try Fixtures.english.get()
+    let personal = PersonalLanguageModel(knownThreshold: 3)
+    personal.record(word: "Zorblax", previous: nil, sentenceStart: true)
+    personal.record(word: "Zorblax", previous: "meet", sentenceStart: false)
+    personal.record(word: "Zorblax", previous: "with", sentenceStart: false)
+    #expect(personal.displayWord(for: "zorblax") == "Zorblax")
+
+    let s = Suggester(lexicons: [lex], layout: en)
+    s.personal = personal
+    let bar = s.suggestions(for: taps("zorbl", en), context: TypingContext(before: "meet ")).map(\.word)
+    #expect(bar.contains("Zorblax"), "expected capitalised Zorblax in \(bar)")
+  }
+
   @Test func memoryBoundsCapUnigramsAndBigramsUnderOverflow() {
     func alphaWord(_ n: Int) -> String {
       let letters = Array("abcdefghijklmnopqrstuvwxyz")

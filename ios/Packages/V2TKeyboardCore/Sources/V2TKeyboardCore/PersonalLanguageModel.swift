@@ -72,6 +72,10 @@ public final class PersonalLanguageModel: @unchecked Sendable {
   private var prevTotals: [String: UInt32] = [:]
   private var totalBigramEntries = 0
   private var displayForms: [String: String] = [:]
+  /// Normalized keys observed in all-lowercase mid-sentence, so a one-off capitalised use of an ordinary word
+  /// does not overwrite its lowercase form while names first typed at sentence start still acquire their
+  /// preferred capitalisation on mid-sentence use.
+  private var seenLowerMidSentence: Set<String> = []
 
   /// Unflushed increments since the last load/save, so concurrent writers merge cleanly and a reset from the app
   /// drops pending in-memory counts instead of resurrecting pre-reset data.
@@ -183,17 +187,18 @@ public final class PersonalLanguageModel: @unchecked Sendable {
     var displayChanged = false
     if !sentenceStart {
       if hasUpper && !allUpper {
-        if oldCount == 0 || displayForms[key] != nil {
-          if displayForms[key] != straightened {
-            displayForms[key] = straightened
-            deltaDisplay[key] = .some(straightened)
-            displayChanged = true
-          }
+        if !seenLowerMidSentence.contains(key), displayForms[key] != straightened {
+          displayForms[key] = straightened
+          deltaDisplay[key] = .some(straightened)
+          displayChanged = true
         }
-      } else if !hasUpper, displayForms[key] != nil {
-        displayForms.removeValue(forKey: key)
-        deltaDisplay[key] = .some(nil)
-        displayChanged = true
+      } else if !hasUpper {
+        seenLowerMidSentence.insert(key)
+        if displayForms[key] != nil {
+          displayForms.removeValue(forKey: key)
+          deltaDisplay[key] = .some(nil)
+          displayChanged = true
+        }
       }
     }
 
@@ -292,6 +297,23 @@ public final class PersonalLanguageModel: @unchecked Sendable {
       .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
       .prefix(limit)
       .map { (displayForms[$0.key] ?? $0.key, $0.value) }
+  }
+
+  /// Picks up to `limit` entries from `lex` within `range` with the highest live unigram counts, under a single lock.
+  func topLexiconEntries(in lex: Lexicon, range: Range<Int>, limit: Int) -> [(Int, Int)] {
+    guard !range.isEmpty, limit > 0 else { return [] }
+    lock.lock()
+    defer { lock.unlock() }
+    var best: [(entry: Int, count: UInt32)] = []
+    best.reserveCapacity(limit + 1)
+    for j in range {
+      let key = lex.word(j).lowercased().replacingOccurrences(of: "’", with: "'")
+      guard let c = unigrams[key], c > 0, best.count < limit || c > best[best.count - 1].count else { continue }
+      best.append((j, c))
+      best.sort { $0.count != $1.count ? $0.count > $1.count : $0.entry < $1.entry }
+      if best.count > limit { best.removeLast() }
+    }
+    return best.map { ($0.entry, 128) }
   }
 
   /// Cached in-memory `Lexicon` of personal words that reached `knownThreshold` and are NOT already in
@@ -532,6 +554,7 @@ public final class PersonalLanguageModel: @unchecked Sendable {
     prevTotals = [:]
     totalBigramEntries = 0
     displayForms = [:]
+    seenLowerMidSentence = []
     deltaUnigrams = [:]
     deltaBigrams = [:]
     deltaDisplay = [:]
@@ -550,6 +573,7 @@ public final class PersonalLanguageModel: @unchecked Sendable {
     prevTotals = snap.bigrams.mapValues { $0.values.reduce(0, +) }
     totalBigramEntries = snap.bigrams.values.reduce(0) { $0 + $1.count }
     displayForms = snap.display
+    seenLowerMidSentence = []
     deltaUnigrams = [:]
     deltaBigrams = [:]
     deltaDisplay = [:]

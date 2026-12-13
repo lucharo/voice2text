@@ -293,7 +293,16 @@ public final class Suggester: @unchecked Sendable {
       if s.prefix.count >= minCompletionPrefix || !bonus.isEmpty {
         var seen = Set<Int>()
         let followers = bonus.keys.filter { $0 >= i && $0 < s.range.upperBound }.map { ($0, lex.frequency($0)) }
-        let common = s.prefix.count >= minCompletionPrefix ? commonest(lex, s.prefix, i..<s.range.upperBound) : []
+        let common: [(Int, Int)]
+        if s.prefix.count >= minCompletionPrefix {
+          if isPersonal, let model = personal {
+            common = model.topLexiconEntries(in: lex, range: i..<s.range.upperBound, limit: 3)
+          } else {
+            common = commonest(lex, s.prefix, i..<s.range.upperBound)
+          }
+        } else {
+          common = []
+        }
         for (j, f) in common + followers where seen.insert(j).inserted {
           let extra = lex.keyLength(j) - s.prefix.count
           let w = lex.word(j)

@@ -422,6 +422,7 @@ public final class TypingEngine {
     let pickedContext: TypingContext
     let isEmojiPick = emojiSuggestion == word
     let isShortcutExpansion = pendingReplacement == word
+    let wasAddress = inAddress
     if let s = lastSwipe {
       replacing = s.word.count
       // replacing a swiped word with an alternative discards the wrong top-1 and records the chosen word instead
@@ -447,7 +448,7 @@ public final class TypingEngine {
     for _ in 0..<replacing { proxy.deleteBackward() }
     if revertOffer == word || word == literal { learn(word) }
     proxy.insertText(word + " ")
-    if !isEmojiPick, !isShortcutExpansion {
+    if !isEmojiPick, !isShortcutExpansion, !wasAddress {
       stagePersonal(word, previous: pickedContext.previous, sentenceStart: pickedContext.sentenceStart)
     }
     composing = []
@@ -491,6 +492,9 @@ public final class TypingEngine {
   /// left the letters to pick a picture, not to accept a correction), and needs no space before or after it.
   public func emoji(_ s: String) {
     flushPersonal()
+    if let tail = composingPersonal {
+      stagePersonal(tail.word, previous: tail.previous, sentenceStart: tail.sentenceStart)
+    }
     proxy.insertText(s)
     composing = []
     composingPersonal = nil
