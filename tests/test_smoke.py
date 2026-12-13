@@ -8836,6 +8836,265 @@ class V2TSmokeTests(unittest.TestCase):
             pinned = priority.PinnedFiles.pin([Path("/nonexistent")])
             self.assertEqual(pinned.bytes, 0)
 
+    def test_coreml_short_windows_selects_smallest_window_and_slices_mel(self):
+        model = self._bare_coreml()
+        model.vocab = {0: "\u2581ok"}
+        mel_full = np.arange(1 * 128 * 1501, dtype=np.float32).reshape(1, 128, 1501)
+        mel_len_box = [301]
+        seen: list[tuple[str, tuple[int, ...], bool, int]] = []
+
+        def make_enc(tag: str):
+            def predict(inputs):
+                arr = inputs["mel"]
+                seen.append((tag, tuple(arr.shape), bool(arr.flags.c_contiguous), int(inputs["mel_length"].item())))
+                return {
+                    "encoder": np.zeros((1, 4, 1), np.float32),
+                    "encoder_length": np.array([1], np.int32),
+                }
+
+            return types.SimpleNamespace(predict=predict)
+
+        model.pre = types.SimpleNamespace(
+            predict=lambda _in: {"mel": mel_full, "mel_length": np.array([mel_len_box[0]], np.int32)}
+        )
+        model.enc = make_enc("w15")
+        model._short_encs = ((501, make_enc("w5")), (801, make_enc("w8")))
+        model.dec = types.SimpleNamespace(
+            predict=lambda _in: {
+                "decoder": np.zeros((1, 1, 1), np.float32),
+                "h_out": np.zeros(coreml.DECODER_STATE, np.float32),
+                "c_out": np.zeros(coreml.DECODER_STATE, np.float32),
+            }
+        )
+        model.joint = types.SimpleNamespace(
+            predict=lambda _in: {
+                "token_id": np.array([0], np.int32),
+                "duration": np.array([1], np.int32),
+            }
+        )
+
+        for mlen, expected_tag, expected_frames in (
+            (301, "w5", 501),
+            (501, "w5", 501),
+            (502, "w8", 801),
+            (801, "w8", 801),
+            (802, "w15", 1501),
+            (1501, "w15", 1501),
+        ):
+            mel_len_box[0] = mlen
+            self.assertEqual(model.window(np.zeros(1600, np.float32)), "ok")
+            self.assertEqual(seen[-1], (expected_tag, (1, 128, expected_frames), True, mlen))
+
+        # After close(), short encoders are cleared and window() falls back to 15 s.
+        model.close()
+        mel_len_box[0] = 301
+        self.assertEqual(model.window(np.zeros(1600, np.float32)), "ok")
+        self.assertEqual(seen[-1], ("w15", (1, 128, 1501), True, 301))
+
+    def test_coreml_short_windows_mil_builder_resizes_shapes_and_center_slices_rel_pos(self):
+        from coremltools.proto import Model_pb2
+        from v2t import coreml_windows
+
+        def make_synthetic_mil(const_7_val: str = "true") -> str:
+            idx_vals = ", ".join(str(i) for i in range(188))
+            mask_vals = ", ".join([const_7_val] * (188 * 188))
+            return "\n".join(
+                [
+                    "program(1.0)",
+                    "{",
+                    "    func main<ios17>(tensor<fp32, [1, 128, 1501]> mel, tensor<int32, [1]> mel_length) {",
+                    '            tensor<fp16, [1, 256, 751, 64]> s1 = relu(x = mel)[name = tensor<string, []>("s1")];',
+                    '            tensor<fp16, [1, 256, 376, 32]> s2 = relu(x = s1)[name = tensor<string, []>("s2")];',
+                    '            tensor<fp16, [1, 256, 188, 16]> s3 = relu(x = s2)[name = tensor<string, []>("s3")];',
+                    '            tensor<int32, [3]> var_158 = const()[name = tensor<string, []>("op_158"), val = tensor<int32, [3]>([1, 188, -1])];',
+                    f'            tensor<int32, [1, 188]> expand_dims_0 = const()[name = tensor<string, []>("expand_dims_0"), val = tensor<int32, [1, 188]>([[{idx_vals}]])];',
+                    '            tensor<int32, [3]> var_199 = const()[name = tensor<string, []>("op_199"), val = tensor<int32, [3]>([1, 188, 1])];',
+                    f'            tensor<bool, [1, 188, 188]> const_7 = const()[name = tensor<string, []>("const_7"), val = tensor<bool, [1, 188, 188]>([[[{mask_vals}]]])];',
+                    '            tensor<fp16, [1, 8, 128, 375]> op_273_to_fp16_quantized = constexpr_affine_dequantize()[axis = tensor<int32, []>(3), name = tensor<string, []>("op_273_to_fp16_quantized"), quantized_data = tensor<int8, [1, 8, 128, 375]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(64))), scale = tensor<fp16, [375]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(128))), zero_point = tensor<int8, [375]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(192)))];',
+                    '            tensor<fp16, [1, 8, 188, 375]> x_7 = matmul(x = s3, y = op_273_to_fp16_quantized)[name = tensor<string, []>("x_7")];',
+                    '            tensor<int32, [4]> var_281 = const()[name = tensor<string, []>("op_281"), val = tensor<int32, [4]>([1, 8, -1, 188])];',
+                    '            tensor<int32, [4]> var_285_end_0 = const()[name = tensor<string, []>("op_285_end_0"), val = tensor<int32, [4]>([1, 8, 376, 188])];',
+                    '            tensor<int32, [4]> var_286 = const()[name = tensor<string, []>("op_286"), val = tensor<int32, [4]>([1, 8, 188, 375])];',
+                    '            tensor<int32, [4]> matrix_bd_3_end_0 = const()[name = tensor<string, []>("matrix_bd_3_end_0"), val = tensor<int32, [4]>([1, 8, 188, 188])];',
+                    '            tensor<fp16, [1, 1024, 196]> pad_conv = pad(x = x_7)[name = tensor<string, []>("pad_conv")];',
+                    '            tensor<fp32, [1, 1024, 188]> encoder = cast(x = pad_conv)[name = tensor<string, []>("cast_0")];',
+                    '            tensor<int32, [1]> encoder_length = cast(x = mel_length)[name = tensor<string, []>("cast_1")];',
+                    "        } -> (encoder, encoder_length);",
+                    "}",
+                ]
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src_enc = root / "Encoder_v2.mlmodelc"
+            (src_enc / "weights").mkdir(parents=True)
+            (src_enc / "model.mil").write_text(make_synthetic_mil("true"), encoding="utf-8")
+            (src_enc / "weights" / "weight.bin").write_bytes(b"\x01" * 256)
+
+            pkg = root / "out.mlpackage"
+            coreml_windows.build_short_package(src_enc, pkg)
+            self.assertTrue(
+                os.path.samefile(
+                    src_enc / "weights" / "weight.bin",
+                    pkg / "Data" / "com.apple.CoreML" / "weights" / "weight.bin",
+                )
+            )
+            spec = Model_pb2.Model()
+            spec.ParseFromString((pkg / "Data" / "com.apple.CoreML" / "model.mlmodel").read_bytes())
+            self.assertEqual(spec.specificationVersion, 9)
+            self.assertEqual([f.name for f in spec.description.functions], ["w5", "w8"])
+
+            for fname, mframes, exp_t, exp_start, exp_end in (
+                ("w5", 501, 63, 125, 250),
+                ("w8", 801, 101, 87, 288),
+            ):
+                fn = spec.mlProgram.functions[fname]
+                ops = {op.outputs[0].name: op for op in fn.block_specializations["CoreML8"].operations}
+                self.assertEqual(
+                    [d.constant.size for d in fn.inputs[0].type.tensorType.dimensions],
+                    [1, 128, mframes],
+                )
+                self.assertEqual(
+                    [d.constant.size for d in ops["encoder"].outputs[0].type.tensorType.dimensions],
+                    [1, 1024, exp_t],
+                )
+                self.assertEqual(
+                    list(ops["expand_dims_0"].attributes["val"].immediateValue.tensor.ints.values),
+                    list(range(exp_t)),
+                )
+                c7 = list(ops["const_7"].attributes["val"].immediateValue.tensor.bools.values)
+                self.assertEqual(len(c7), exp_t * exp_t)
+                self.assertTrue(all(c7))
+                # Relative-pos table is center-sliced to [1, 8, 128, 2*t - 1]
+                self.assertEqual(
+                    list(ops["op_273_to_fp16_quantized_cslice_begin"].attributes["val"].immediateValue.tensor.ints.values),
+                    [0, 0, 0, exp_start],
+                )
+                self.assertEqual(
+                    list(ops["op_273_to_fp16_quantized_cslice_end"].attributes["val"].immediateValue.tensor.ints.values),
+                    [1, 8, 128, exp_end],
+                )
+                self.assertEqual(
+                    ops["x_7"].inputs["y"].arguments[0].name,
+                    "op_273_to_fp16_quantized_cslice",
+                )
+                self.assertEqual(
+                    [d.constant.size for d in ops["pad_conv"].outputs[0].type.tensorType.dimensions],
+                    [1, 1024, exp_t + 8],
+                )
+
+            # Causal/non-all-true const_7 must be refused rather than silently mis-resized.
+            (src_enc / "model.mil").write_text(make_synthetic_mil("false"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "all-true"):
+                coreml_windows.build_short_package(src_enc, root / "bad.mlpackage")
+
+    def test_coreml_short_windows_cache_dedup_and_background_close_safety(self):
+        from v2t import coreml_windows
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "model"
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir(parents=True)
+            (folder / coreml.FILES[4]).write_text("{}")
+            src_enc = folder / "Encoder_v2.mlmodelc"
+            (src_enc / "weights").mkdir()
+            (src_enc / "model.mil").write_text(coreml_windows._HEADER_SIG + "\n", encoding="utf-8")
+            (src_enc / "weights" / "weight.bin").write_bytes(b"weights-data-123")
+
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=14):
+                self.assertFalse(coreml_windows.can_build_short_windows(folder))
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=15):
+                self.assertTrue(coreml_windows.can_build_short_windows(folder))
+
+            # Weight deduplication hardlinks identical bytes and preserves differing bytes.
+            same_copy = root / "same.bin"
+            same_copy.write_bytes(b"weights-data-123")
+            self.assertTrue(
+                coreml_windows._deduplicate_weights(src_enc / "weights" / "weight.bin", same_copy)
+            )
+            self.assertTrue(os.path.samefile(src_enc / "weights" / "weight.bin", same_copy))
+            diff_copy = root / "diff.bin"
+            diff_copy.write_bytes(b"different-bytes!")
+            self.assertFalse(
+                coreml_windows._deduplicate_weights(src_enc / "weights" / "weight.bin", diff_copy)
+            )
+            self.assertFalse(os.path.samefile(src_enc / "weights" / "weight.bin", diff_copy))
+
+            # ensure_short_encoder compiles once, hardlinks weight.bin, then hits cache.
+            target = root / "cache" / "Encoder_v2_short.mlmodelc"
+            compile_calls: list[tuple[str, str]] = []
+
+            def fake_compile(pkg_path: str, dst_path: str) -> None:
+                self.assertTrue(dst_path.endswith(".mlmodelc"))
+                compile_calls.append((pkg_path, dst_path))
+                out = Path(dst_path)
+                (out / "weights").mkdir(parents=True)
+                (out / "coremldata.bin").write_bytes(b"meta")
+                (out / "model.mil").write_text("compiled", encoding="utf-8")
+                (out / "weights" / "weight.bin").write_bytes(b"weights-data-123")
+
+            fake_ct = mock.Mock()
+            fake_ct.utils.compile_model.side_effect = fake_compile
+            with (
+                mock.patch.object(coreml_windows, "_macos_major", return_value=15),
+                mock.patch.object(coreml_windows, "build_short_package"),
+                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct),
+            ):
+                built = coreml_windows.ensure_short_encoder(folder, target=target)
+                self.assertEqual(built, target)
+                self.assertEqual(len(compile_calls), 1)
+                self.assertTrue(
+                    os.path.samefile(src_enc / "weights" / "weight.bin", target / "weights" / "weight.bin")
+                )
+                # Second call uses cache without calling compile_model again.
+                cached = coreml_windows.ensure_short_encoder(folder, target=target)
+                self.assertEqual(cached, target)
+                self.assertEqual(len(compile_calls), 1)
+                # Changing model.mil invalidates the fingerprint and rebuilds.
+                (src_enc / "model.mil").write_text(
+                    coreml_windows._HEADER_SIG + "\n// changed\n", encoding="utf-8"
+                )
+                rebuilt = coreml_windows.ensure_short_encoder(folder, target=target)
+                self.assertEqual(rebuilt, target)
+                self.assertEqual(len(compile_calls), 2)
+
+            # Background thread publishes w5/w8 on success, and never publishes after close().
+            loaded_fns: list[str] = []
+            release_bg = threading.Event()
+            entered_bg = threading.Event()
+
+            def fake_compiled_model(path: str, compute_units=None, function_name=None):
+                if function_name is not None:
+                    entered_bg.set()
+                    release_bg.wait(timeout=5)
+                    loaded_fns.append(function_name)
+                return mock.Mock(path=path, function_name=function_name)
+
+            fake_ct.models.CompiledMLModel.side_effect = fake_compiled_model
+            with (
+                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct),
+                mock.patch.object(coreml_windows, "can_build_short_windows", return_value=True),
+                mock.patch.object(coreml_windows, "ensure_short_encoder", return_value=target),
+            ):
+                release_bg.set()
+                parakeet = coreml.CoreMLParakeet(folder)
+                self.assertTrue(parakeet.wait_short_windows(timeout=5))
+                self.assertEqual([mf for mf, _ in parakeet._short_encs], [501, 801])
+                self.assertEqual(loaded_fns, ["w5", "w8"])
+                parakeet.close()
+
+                # Close while background loader is mid-flight -> _short_encs stays empty.
+                loaded_fns.clear()
+                entered_bg.clear()
+                release_bg.clear()
+                closing = coreml.CoreMLParakeet(folder)
+                self.assertTrue(entered_bg.wait(timeout=5))
+                closing.close()
+                release_bg.set()
+                self.assertFalse(closing.wait_short_windows(timeout=5))
+                self.assertEqual(closing._short_encs, ())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,13 +23,14 @@ import ctypes
 import json
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 
-from . import priority
+from . import coreml_windows, priority
 from .backends import PieceDecoder
 
 # The compiled models on Hugging Face. v2t downloads only the files in FILES (about
@@ -313,7 +314,12 @@ class CoreMLParakeet:
 
     lead = 0  # samples of silence before each recording
 
-    def __init__(self, folder: Path = COREML_DIR, lead_silence_s: float = 0.0):
+    def __init__(
+        self,
+        folder: Path = COREML_DIR,
+        lead_silence_s: float = 0.0,
+        short_windows: bool = True,
+    ):
         missing = missing_files(folder)
         if missing:
             raise SystemExit(
@@ -334,6 +340,10 @@ class CoreMLParakeet:
         # Every array handed to predict(), by address, kept until Core ML has let go (_predict).
         self._held: dict[int, np.ndarray] = {}
         self._pinned: priority.PinnedFiles | None = None
+        self._short_encs: tuple[tuple[int, object], ...] = ()
+        self._short_lock = threading.Lock()
+        self._short_thread: threading.Thread | None = None
+        self._closed = False
         self._last_used = start
         logger.info(f"import coremltools {time.perf_counter() - start:.1f}s")
         units = ct.ComputeUnit
@@ -374,6 +384,57 @@ class CoreMLParakeet:
                 f"Pinned Core ML weights ({self._pinned.bytes / 2**20:.1f} MB in "
                 f"{len(self._pinned.paths)} files)"
             )
+        if short_windows and coreml_windows.can_build_short_windows(folder):
+            self._short_thread = threading.Thread(
+                target=self._prepare_short_windows,
+                args=(folder, units.CPU_AND_NE, ct.models.CompiledMLModel),
+                name="coreml short windows",
+                daemon=True,
+            )
+            self._short_thread.start()
+
+    def _prepare_short_windows(self, folder: Path, compute_units, loader) -> None:
+        """Build/load 5 s and 8 s weight-shared encoder functions in the background."""
+        from loguru import logger
+
+        try:
+            short_dir = coreml_windows.ensure_short_encoder(folder)
+            if short_dir is None or self._closed:
+                return
+            loaded: list[tuple[int, object]] = []
+            took: list[str] = []
+            for func_name, mel_frames in coreml_windows.SHORT_WINDOWS:
+                if self._closed:
+                    return
+                began = time.perf_counter()
+                model = loader(
+                    str(short_dir),
+                    compute_units=compute_units,
+                    function_name=func_name,
+                )
+                took.append(f"{func_name} {time.perf_counter() - began:.1f}s")
+                loaded.append((mel_frames, model))
+            with self._short_lock:
+                if self._closed:
+                    return
+                self._short_encs = tuple(loaded)
+            logger.info("Core ML short windows ready: " + ", ".join(took))
+        except Exception as e:
+            logger.warning(f"Core ML short windows unavailable ({e}); using 15s window")
+
+    def wait_short_windows(self, timeout: float | None = None) -> bool:
+        """Wait for background short-window loading to finish; True when active."""
+        thread = getattr(self, "_short_thread", None)
+        if thread is not None:
+            thread.join(timeout=timeout)
+        return bool(getattr(self, "_short_encs", ()))
+
+    def _encoder_for(self, mel_len: int) -> tuple[object, int | None]:
+        """Smallest ready encoder window covering `mel_len` frames, else the 15 s default."""
+        for max_frames, model in getattr(self, "_short_encs", ()):
+            if mel_len <= max_frames:
+                return model, max_frames
+        return self.enc, None
 
     def pieces(self) -> PieceDecoder:
         """A PieceDecoder for one recording, every piece within one window, already
@@ -417,7 +478,15 @@ class CoreMLParakeet:
         release_orphaned()
 
     def close(self) -> None:
-        """Release the pinned Core ML BNNS weight mappings."""
+        """Release the pinned Core ML BNNS weight mappings and any short-window handles."""
+        lock = getattr(self, "_short_lock", None)
+        if lock is not None:
+            with lock:
+                self._closed = True
+                self._short_encs = ()
+        else:
+            self._closed = True
+            self._short_encs = ()
         pinned = getattr(self, "_pinned", None)
         if pinned is not None:
             self._pinned = None
@@ -449,9 +518,12 @@ class CoreMLParakeet:
         mel = self._predict(
             self.pre, {"audio_signal": x, "audio_length": np.array([pcm.size], np.int32)}
         )
-        enc = self._predict(
-            self.enc, {"mel": mel["mel"], "mel_length": mel["mel_length"].astype(np.int32)}
-        )
+        mel_len = mel["mel_length"].astype(np.int32)
+        enc_model, max_frames = self._encoder_for(int(mel_len.reshape(-1)[0]))
+        mel_in = mel["mel"]
+        if max_frames is not None and max_frames < mel_in.shape[2]:
+            mel_in = mel_in[:, :, :max_frames]
+        enc = self._predict(enc_model, {"mel": mel_in, "mel_length": mel_len})
         frames = enc["encoder"]
 
         def joint(t: int, out) -> tuple[int, int]:
