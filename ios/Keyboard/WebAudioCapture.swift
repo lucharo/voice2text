@@ -1,6 +1,9 @@
 @preconcurrency import AVFoundation
 import UIKit
 import WebKit
+#if V2T_TESTS
+@testable import V2T
+#endif
 
 /// The keyboard's own microphone (#243). iOS refuses a keyboard extension's AVAudioEngine (`kAUStartIO` fails), but a
 /// web view records with getUserMedia: WebKit captures in its own processes, outside the keyboard's audio limits. So
@@ -37,6 +40,13 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
   /// begin() came before the page had loaded: start once it has.
   @MainActor private var startWhenLoaded = false
   @MainActor private var pageDelegate: PageDelegate?
+  /// The choice requested by the latest begin() or switchMicrophone(to:), used if "ready" arrives after the call.
+  @MainActor private var pendingChoice: MicrophoneChoice = .iPhone
+
+  /// Test seams (nil in production, where the real WKWebView, DispatchQueue and Settings are used).
+  @MainActor var pageExecutor: ((String) -> Void)?
+  @MainActor var timeoutScheduler: ((TimeInterval, @escaping @MainActor () -> Void) -> Void)?
+  @MainActor var microphoneChoiceProvider: (() -> MicrophoneChoice)?
 
   /// Seconds to wait for the first samples before giving up and falling back to the app.
   static let firstAudioTimeout: TimeInterval = 3
@@ -84,7 +94,8 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     let current = attempt
     lock.unlock()
     MainActor.assumeIsolated {
-      startCapture(choice: Settings.shared.microphoneChoice, attempt: current)
+      let choice = microphoneChoiceProvider?() ?? Settings.shared.microphoneChoice
+      startCapture(choice: choice, attempt: current)
     }
   }
 
@@ -102,16 +113,34 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     }
   }
 
+  @MainActor private var hasPage: Bool { pageExecutor != nil || webView != nil }
+
+  @MainActor private func eval(_ js: String) {
+    if let pageExecutor {
+      pageExecutor(js)
+    } else {
+      webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+  }
+
   @MainActor private func startCapture(choice: MicrophoneChoice, attempt current: Int) {
-    guard webView != nil else { fail("no web view", attempt: current); return }
+    guard hasPage else { fail("no web view", attempt: current); return }
+    pendingChoice = choice
     let call = "start(\(choice == .iPhone), \(current))"
-    if pageLoaded { webView?.evaluateJavaScript(call, completionHandler: nil) } else { startWhenLoaded = true }
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstAudioTimeout) { [weak self] in
+    if pageLoaded { eval(call) } else { startWhenLoaded = true }
+    let check: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
       self.lock.lock()
       let silent = self.capturing && !self.heardAudioInCurrentAttempt && self.attempt == current
       self.lock.unlock()
-      if silent { MainActor.assumeIsolated { self.fail("no audio from the microphone after \(Int(Self.firstAudioTimeout)) s", attempt: current) } }
+      if silent { self.fail("no audio from the microphone after \(Int(Self.firstAudioTimeout)) s", attempt: current) }
+    }
+    if let timeoutScheduler {
+      timeoutScheduler(Self.firstAudioTimeout, check)
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstAudioTimeout) {
+        MainActor.assumeIsolated { check() }
+      }
     }
   }
 
@@ -138,16 +167,16 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     return capturing && !label.isEmpty ? Microphone(name: label) : nil
   }
 
-  /// The page's start call for the microphone the user chose: "This iPhone" asks for the built-in one, as the app's
-  /// `Recorder` does, so a wired headset does not take over.
+  /// The page's start call for the microphone requested by begin() or switchMicrophone(to:): "This iPhone" asks for
+  /// the built-in one, as the app's `Recorder` does, so a wired headset does not take over.
   @MainActor private var startCall: String {
     lock.lock(); let current = attempt; lock.unlock()
-    return "start(\(Settings.shared.microphoneChoice == .iPhone), \(current))"
+    return "start(\(pendingChoice == .iPhone), \(current))"
   }
 
   @MainActor private func stopPage() {
     startWhenLoaded = false
-    if pageLoaded { webView?.evaluateJavaScript("stop()", completionHandler: nil) }
+    if pageLoaded { eval("stop()") }
   }
 
   @MainActor private func fail(_ reason: String, attempt current: Int) {
@@ -159,7 +188,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     onFailure?(reason, heard)
   }
 
-  @MainActor fileprivate func received(_ body: Any) {
+  @MainActor func received(_ body: Any) {
     guard let m = body as? [String: Any], let kind = m["t"] as? String else { return }
     if kind != "ready" {
       // a message from an earlier recording's start (one that resolved after Stop) is not this recording's
@@ -169,7 +198,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     switch kind {
     case "ready":
       pageLoaded = true
-      if startWhenLoaded { startWhenLoaded = false; webView?.evaluateJavaScript(startCall, completionHandler: nil) }
+      if startWhenLoaded { startWhenLoaded = false; eval(startCall) }
     case "started":
       lock.lock()
       label = m["label"] as? String ?? ""

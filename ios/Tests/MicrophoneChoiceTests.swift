@@ -262,4 +262,135 @@ private final class ReadySpeech: SpeechModel, @unchecked Sendable {
     #expect(panel.pickerStrip.frame.minY >= panel.mic.frame.maxY - 2)
     #expect(panel.pickerStrip.frame.maxX <= panel.bounds.maxX)
   }
+
+  private static func pcmBase64(samples count: Int, amplitude: Int16 = 4_000) -> String {
+    var ints = [Int16](repeating: amplitude, count: count)
+    return Data(bytes: &ints, count: ints.count * MemoryLayout<Int16>.size).base64EncodedString()
+  }
+
+  /// WebAudioCapture mid-dictation switch sends stop + next-generation start, ignores stale messages/timeouts from
+  /// the prior generation, updates the microphone label and keeps samples captured before and after the switch (#248).
+  @Test func webAudioSwitchPreservesSamplesAndFiltersStaleGenerations() throws {
+    let capture = WebAudioCapture()
+    var js: [String] = []
+    var timeouts: [@MainActor () -> Void] = []
+    var failures: [(String, Bool)] = []
+    capture.pageExecutor = { js.append($0) }
+    capture.timeoutScheduler = { _, action in timeouts.append(action) }
+    capture.microphoneChoiceProvider = { .iPhone }
+    capture.onFailure = { reason, heard in failures.append((reason, heard)) }
+
+    capture.received(["t": "ready"])
+    capture.begin()
+    #expect(js == ["start(true, 1)"])
+    #expect(timeouts.count == 1)
+
+    capture.received(["t": "started", "g": 1, "label": "iPhone Microphone", "rate": 16_000.0])
+    capture.received(["t": "pcm", "g": 1, "d": Self.pcmBase64(samples: 1_600, amplitude: 3_000)])
+    #expect(capture.microphone == Microphone(name: "iPhone Microphone"))
+    let beforeSwitch = capture.captured(from: 0).count
+    #expect(beforeSwitch > 1_000)
+
+    try capture.switchMicrophone(to: .connected)
+    #expect(js == ["start(true, 1)", "stop()", "start(false, 2)"])
+    #expect(timeouts.count == 2)
+
+    // Stale messages and timeout from generation 1 must be ignored after switching to generation 2.
+    capture.received(["t": "error", "g": 1, "name": "AbortError", "message": "old track closed"])
+    capture.received(["t": "ended", "g": 1])
+    timeouts[0]()
+    #expect(failures.isEmpty)
+    #expect(capture.running)
+
+    // Replacement microphone produces audio on generation 2.
+    capture.received(["t": "started", "g": 2, "label": "AirPods Pro", "rate": 16_000.0])
+    capture.received(["t": "pcm", "g": 2, "d": Self.pcmBase64(samples: 1_600, amplitude: 5_000)])
+    #expect(capture.microphone == Microphone(name: "AirPods Pro"))
+    timeouts[1]()
+    #expect(failures.isEmpty)
+
+    let all = capture.end()
+    #expect(all.count > beforeSwitch + 1_000)
+    #expect(js.last == "stop()")
+  }
+
+  /// If a replacement microphone never delivers audio after switching mid-dictation, the new attempt's timeout still
+  /// fires with heardAudio == true (stale generation-1 PCM cannot satisfy it) and LocalDictation transcribes the audio
+  /// captured before the switch (#248, roborev #19571).
+  @Test func webAudioSilentReplacementFailsWithHeardAudioAndPreservesSpeech() async throws {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let capture = WebAudioCapture()
+    var timeouts: [@MainActor () -> Void] = []
+    var failures: [(String, Bool)] = []
+    capture.pageExecutor = { _ in }
+    capture.timeoutScheduler = { _, action in timeouts.append(action) }
+    capture.microphoneChoiceProvider = { .iPhone }
+    capture.received(["t": "ready"])
+
+    let speech = ReadySpeech()
+    let loader = SpeechLoader(model: speech, language: { "en" }, defaults: defaults)
+    let dictation = LocalDictation(
+      source: capture,
+      speech: loader,
+      dictionary: PersonalDictionary(file: dir.appending(path: "dict.json")),
+      cleaner: { nil },
+      inbox: dir.appending(path: "inbox.json"),
+      audio: dir.appending(path: "audio"),
+      language: { "en" },
+      microphoneChoice: { .iPhone }
+    )
+    var typed: [String] = []
+    dictation.onText = { typed.append($0) }
+    capture.onFailure = { reason, heard in
+      failures.append((reason, heard))
+      if heard { dictation.microphoneStopped() }
+    }
+
+    dictation.start()
+    capture.received(["t": "started", "g": 1, "label": "iPhone Microphone", "rate": 16_000.0])
+    capture.received(["t": "pcm", "g": 1, "d": Self.pcmBase64(samples: 4_000, amplitude: 4_000)])
+    capture.received(["t": "pcm", "g": 1, "d": Self.pcmBase64(samples: 4_000, amplitude: 4_000)])
+    let capturedBeforeSwitch = capture.captured(from: 0).count
+    #expect(capturedBeforeSwitch == 8_000)
+    #expect(timeouts.count == 1)
+
+    dictation.switchMicrophone(to: .connected)
+    #expect(timeouts.count == 2)
+
+    // Stale PCM from generation 1 must not reset the generation-2 silence timeout or append samples.
+    capture.received(["t": "pcm", "g": 1, "d": Self.pcmBase64(samples: 1_600, amplitude: 4_000)])
+    timeouts[0]()
+    #expect(failures.isEmpty)
+
+    // Generation 2 remains silent: its timeout fires with heardAudio == true and preserves pre-switch speech.
+    timeouts[1]()
+    #expect(failures.count == 1)
+    #expect(failures[0].1 == true)
+
+    for _ in 0..<60 where dictation.state != .idle {
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+    #expect(dictation.state == .idle)
+    #expect(speech.lastSampleCount == capturedBeforeSwitch)
+    #expect(typed == ["switched cleanly"])
+  }
+
+  /// Switching microphone before the hidden web page reports "ready" sends the latest requested choice once ready.
+  @Test func webAudioSwitchBeforePageReadyStartsLatestChoice() throws {
+    let capture = WebAudioCapture()
+    var js: [String] = []
+    capture.pageExecutor = { js.append($0) }
+    capture.timeoutScheduler = { _, _ in }
+    capture.microphoneChoiceProvider = { .iPhone }
+
+    capture.begin()
+    try capture.switchMicrophone(to: .connected)
+    #expect(js.isEmpty)
+
+    capture.received(["t": "ready"])
+    #expect(js == ["start(false, 2)"])
+    _ = capture.end()
+  }
 }
