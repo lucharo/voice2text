@@ -255,11 +255,19 @@ final class MenuWarningView: NSView {
             stack.topAnchor.constraint(equalTo: card.topAnchor, constant: cardPaddingY),
             stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -cardPaddingY),
         ])
+        setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(detail.isEmpty ? headlineText : "\(headlineText). \(detail)")
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityPerformPress() -> Bool {
+        fireAction()
+        return true
+    }
 
     override func layout() {
         super.layout()

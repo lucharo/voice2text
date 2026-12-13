@@ -95,6 +95,13 @@ func runTests() {
 
     // 3. MenuWarningView carries a non-colour ⚠︎ symbol and text, sizes to fit wrapped lines, and invokes its action.
     do {
+        final class SpyMenu: NSMenu {
+            var cancels = 0
+            override func cancelTracking() {
+                cancels += 1
+                super.cancelTracking()
+            }
+        }
         let target = ClickTarget()
         let view = MenuWarningView(
             message: "Near-silent audio from LABLABLA: speech-level sound in 0% of 62s (peak 1.00)",
@@ -102,6 +109,11 @@ func runTests() {
             target: target,
             action: #selector(ClickTarget.tapped)
         )
+        let menu = SpyMenu()
+        let item = NSMenuItem()
+        item.view = view
+        menu.addItem(item)
+
         check(view.frame.height >= 54, "warning view sizes vertically for wrapped text, got \(view.frame.height)")
         var labels: [String] = []
         func collect(_ v: NSView) {
@@ -113,13 +125,27 @@ func runTests() {
               "warning view includes ⚠︎ symbol and plain words (not colour alone), got \(labels)")
         check(labels.contains(where: { $0.contains("Input: LABLABLA") }),
               "warning view includes input device secondary text, got \(labels)")
-        view.triggerClickForTesting()
-        let deadline = Date(timeIntervalSinceNow: 0.5)
-        while target.clicks == 0 && Date() < deadline {
+        check(view.isAccessibilityElement() && view.accessibilityRole() == .button,
+              "warning view exposes an accessible button element")
+
+        // Accessibility press activates target once and closes the enclosing menu.
+        check(view.accessibilityPerformPress(), "accessibilityPerformPress returns true")
+        let a11yDeadline = Date(timeIntervalSinceNow: 0.5)
+        while target.clicks < 1 && Date() < a11yDeadline {
             CFRunLoopRunInMode(.defaultMode, 0.02, false)
         }
-        check(target.clicks == 1, "clicking MenuWarningView invokes its target action, got \(target.clicks)")
-        print("ok   MenuWarningView renders ⚠︎ + wrapped text + device detail and invokes action on click")
+        check(target.clicks == 1, "accessibilityPerformPress invokes target once, got \(target.clicks)")
+        check(menu.cancels == 1, "accessibilityPerformPress closes enclosing menu, got \(menu.cancels)")
+
+        // Pointer activation also invokes target once and closes the enclosing menu.
+        view.triggerClickForTesting()
+        let deadline = Date(timeIntervalSinceNow: 0.5)
+        while target.clicks < 2 && Date() < deadline {
+            CFRunLoopRunInMode(.defaultMode, 0.02, false)
+        }
+        check(target.clicks == 2, "clicking MenuWarningView invokes its target action, got \(target.clicks)")
+        check(menu.cancels == 2, "clicking MenuWarningView closes enclosing menu, got \(menu.cancels)")
+        print("ok   MenuWarningView renders ⚠︎ + wrapped text + device detail and supports pointer + VoiceOver press")
     }
 }
 
