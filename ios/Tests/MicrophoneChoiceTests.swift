@@ -108,6 +108,37 @@ private final class ReadySpeech: SpeechModel, @unchecked Sendable {
     dictation.coolDown()
   }
 
+  /// A microphone choice saved from the keyboard while the warm app session is transcribing waits until the session
+  /// returns to idle, then applies automatically so the next recording uses the new microphone (#248, roborev #19576).
+  @Test func aChoiceSavedWhileTranscribingAppliesOnReturnToIdle() async throws {
+    let spy = SpyAudio()
+    let dictation = service(spy, loaded: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    dictation.warmUp()
+    dictation.start()
+    dictation.stop()
+    #expect(dictation.state == .transcribing)
+
+    // Keyboard saves .connected and signals while the app is transcribing: must defer until idle.
+    Settings(defaults: defaults).microphoneChoice = .connected
+    dictation.applyMicrophoneChoice()
+    #expect(spy.switchedTo.isEmpty)
+    #expect(dictation.microphoneChoice == .connected)
+
+    // Returning to idle applies the deferred choice once; reapplying afterwards stays a no-op.
+    for _ in 0..<60 where dictation.state != .idle {
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+    #expect(dictation.state == .idle)
+    #expect(spy.switchedTo == [.connected])
+    #expect(dictation.microphone == Microphone(name: "Spy Headset"))
+
+    dictation.applyMicrophoneChoice()
+    #expect(spy.switchedTo == [.connected])
+    dictation.coolDown()
+  }
+
   /// If switching fails mid-dictation, audioLost keeps and transcribes what was already recorded (#248, #273).
   @Test func aFailedSwitchWhileListeningPreservesCapturedSpeech() async throws {
     let spy = SpyAudio()

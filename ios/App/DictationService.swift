@@ -462,6 +462,8 @@ import V2TSpeech
     guard canDictate, !deletingModel else { return }  // nothing to transcribe with: the keyboard opens the app instead
     if !recorder.running { warmUp() }
     guard recorder.running else { return }
+    applyMicrophoneChoice()  // apply any choice saved while transcribing or before this recording (#248)
+    guard recorder.running else { return }
     recording += 1
     requestId = defaults.string(forKey: DictationChannel.requestIdKey) ?? ""
     recorder.begin()
@@ -545,11 +547,15 @@ import V2TSpeech
     if f.id == recording {
       if warmMinutes < 0, recorder.running {
         recorder.coolDown()
+        appliedMicrophoneChoice = nil
         publishMicrophone()
       }
       if !recorder.running { stopHeartbeat() }
       endFinishBackgroundTask()
-      if state == .transcribing || state == .cleaningUp { publish(recorder.running ? .idle : .needsApp) }
+      if state == .transcribing || state == .cleaningUp {
+        publish(recorder.running ? .idle : .needsApp)
+        if state == .idle { applyMicrophoneChoice() }
+      }
     }
   }
 
@@ -588,10 +594,14 @@ import V2TSpeech
       if id == recording {
         if warmMinutes < 0, recorder.running {
           recorder.coolDown()
+          appliedMicrophoneChoice = nil
           publishMicrophone()
         }
         if !recorder.running { stopHeartbeat() }
-        if state == .transcribing || state == .cleaningUp { publish(recorder.running ? .idle : .needsApp) }
+        if state == .transcribing || state == .cleaningUp {
+          publish(recorder.running ? .idle : .needsApp)
+          if state == .idle { applyMicrophoneChoice() }
+        }
         endFinishBackgroundTask()
       }
     }
