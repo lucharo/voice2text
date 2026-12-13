@@ -15,7 +15,7 @@ Luis confirmed on 5 November 2026 that current user and maintainer documentation
 | `docs/public/faq.md` | Resolve common visible problems | evergreen | `v2t/app.py`, `v2t/config.py`, `v2t/native/Voice2Text.swift` |
 | `docs/public/reference/cli.md` | Supported commands and flags | evergreen | `v2t/cli.py` |
 | `docs/public/reference/config.md` | Configuration keys and defaults | evergreen | `v2t/config.py`, `v2t/backends.py` |
-| `docs/public/benchmarks.md` | Interpret published historical measurements | evergreen | `docs/public/assets/benchmarks.json`, `docs/public/javascripts/benchmarks.js`, `utils/model_intake/*` |
+| `docs/public/benchmarks.md` | Interpret published historical measurements | evergreen | `docs/public/assets/benchmarks.json`, `docs/public/assets/intake-snapshot.json`, `docs/public/intake/index.html`, `docs/public/javascripts/benchmarks.js`, `utils/model_intake/*` |
 | `docs/public/maintainers/index.md` | Build, check and release | evergreen | `justfile`, `.github/workflows/*` |
 | `ios/README.md` | Current iOS contributor instructions | evergreen | `ios/App/*`, `ios/Shared/*`, `ios/Packages/V2TSpeech/*`, `ios/project.yml`, `Package.swift` |
 | `docs/DICTIONARY.md` | Load-bearing terminology | evergreen | — |
