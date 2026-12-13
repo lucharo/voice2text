@@ -50,7 +50,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// "Ready" or "Stopped", shown on the pill for a moment after a start or a stop ends.
     private var lifecycleFlash: (text: String, icon: PillView.StatusIcon, until: Date)?
     private var status: [String: Any] = [:]
-    private var externalEngine = false
+    private var externalEngine: ExternalEngineKind = .none
+    private var externalEngineProbe = ExternalEngineProbe.live
+    private var takeover: ExternalEngineTakeover?
     private var lockFD: Int32 = -1
     private var logHandle: FileHandle?
     private var rendered = ""
@@ -175,7 +177,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             showWindow(name.flatMap(WindowSection.init(rawValue:)), activate: false)
         }
         let granted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && AXIsProcessTrusted()
-        if CommandLine.arguments.contains("--start") || granted {
+        if (CommandLine.arguments.contains("--start") || granted) && externalEngine == .none {
             start()
         }
     }
@@ -188,6 +190,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        takeover?.cancel()
+        takeover = nil
         pill.teardown()
         if let liveSource {  // a second launch that lost the lock never bound it
             liveSource.cancel()
@@ -254,7 +258,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let engine else { return .terminateNow }
+        guard let engine else {
+            takeover?.cancel()
+            takeover = nil
+            return .terminateNow
+        }
         terminationPending = true
         phase = "stopping"
         render()
@@ -316,7 +324,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func start() {
-        guard engine == nil && !externalEngine && phase != "permissions" && phase != "starting" else { return }
+        guard engine == nil && externalEngine == .none && takeover == nil && phase != "permissions" && phase != "starting" else { return }
         try? FileManager.default.removeItem(at: home.appendingPathComponent("run/last-error"))
         phase = "permissions"
         render()
@@ -611,9 +619,55 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func stop() {
         restartWhenStopped = false
         restarting = false  // a Stop cancels a restart in progress: it ends on Stopped
+        takeover?.cancel()
+        takeover = nil
         if let engine { terminateEngine(engine) }
-        phase = "stopping"
+        phase = engine == nil ? "off" : "stopping"
         render()
+    }
+
+    /// Stops an external engine (orphaned/ended-session or running in a Terminal window)
+    /// that holds `run/v2t.lock`, waits for the lock to free, and starts this app's own engine.
+    @objc private func takeOverExternalEngine() {
+        guard engine == nil, takeover == nil, let pid = externalEngine.pid else { return }
+        let wasStale = externalEngine.isStale
+        try? FileManager.default.removeItem(at: home.appendingPathComponent("run/last-error"))
+        restarting = true
+        phase = "stopping"
+        rendered = ""
+        render()
+        let lockURL = home.appendingPathComponent("run/v2t.lock")
+        let statusURL = home.appendingPathComponent("run/status.json")
+        let controller = ExternalEngineTakeover(
+            pid: pid,
+            wasStale: wasStale,
+            lockURL: lockURL,
+            statusURL: statusURL,
+            grace: Self.teardownGrace,
+            probe: externalEngineProbe,
+            onLog: { [weak self] in self?.appendLog($0) },
+            onDone: { [weak self] outcome in
+                guard let self else { return }
+                self.takeover = nil
+                switch outcome {
+                case .readyToStart:
+                    self.externalEngine = .none
+                    self.status = [:]
+                    self.restarting = false
+                    self.phase = "off"
+                    self.rendered = ""
+                    self.start()
+                case .failed(let reason):
+                    self.restarting = false
+                    self.appendLog("takeover failed: \(reason)")
+                    self.phase = "error"
+                    self.rendered = ""
+                    self.refresh()
+                }
+            }
+        )
+        takeover = controller
+        controller.begin()
     }
 
     /// Whether the running engine restarts itself on SIGHUP: every engine that
@@ -808,24 +862,48 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refresh() {
+        if takeover != nil {
+            render()
+            return
+        }
         let url = home.appendingPathComponent("run/status.json")
+        let lockURL = home.appendingPathComponent("run/v2t.lock")
+        let previousExternal = externalEngine
+        let lockPID = ExternalEngineProbe.lockHolderPID(lockURL: lockURL)
+        let classifiedExternal: ExternalEngineKind
+        if engine == nil, let lockPID {
+            classifiedExternal = externalEngineProbe.classify(pid: lockPID)
+        } else if engine == nil, case .terminal(let pid) = previousExternal, restarting, kill(pid, 0) == 0 {
+            classifiedExternal = previousExternal
+        } else {
+            classifiedExternal = .none
+        }
+        externalEngine = classifiedExternal
         var live = false
-        if let data = try? Data(contentsOf: url),
-           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let pid = value["pid"] as? Int, engineOwnsLock(pid) {
-                live = true
-                status = value
-                externalEngine = engine == nil
-                if phase != "stopping" {
-                    let before = phase
-                    phase = value["state"] as? String ?? phase
-                    // a model just loaded may have just downloaded: re-read the pickers
-                    if phase == "idle" && before != "idle" { configDate = nil }
-                }
+        if !classifiedExternal.isStale,
+           let data = try? Data(contentsOf: url),
+           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let pid = value["pid"] as? Int,
+           let lockPID, pid_t(pid) == lockPID {
+            live = true
+            status = value
+            if phase != "stopping" {
+                let before = phase
+                phase = value["state"] as? String ?? phase
+                // a model just loaded may have just downloaded: re-read the pickers
+                if phase == "idle" && before != "idle" { configDate = nil }
             }
         }
         if phase == "awaiting-accessibility" && AXIsProcessTrusted() {
             launchEngine()
+            return
+        }
+        if classifiedExternal.isStale {
+            status = [:]
+            if !["permissions", "permission-error", "awaiting-accessibility", "stopping"].contains(phase) {
+                phase = "stale-engine"
+            }
+            render()
             return
         }
         // Our engine is still running but has cleared its status: it is replacing itself to
@@ -834,21 +912,22 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             restarting = true
             phase = "starting"
         }
-        // A terminal engine asked to Restart clears its status and execs under the same PID:
-        // keep saying Restarting while that PID lives, and Off only once it has exited.
-        if !live, engine == nil, externalEngine, restarting, let pid = status["pid"] as? Int, kill(pid_t(pid), 0) == 0 {
+        // A terminal engine starting up or asked to Restart holds no status yet while execing
+        // under the same PID: keep saying Starting/Restarting while that PID lives.
+        if !live, engine == nil, case .terminal(let pid) = externalEngine, kill(pid, 0) == 0 {
             phase = "starting"
             sendPendingReload()
             render()
             return
         }
-        if !live && engine == nil && !["permissions", "permission-error", "awaiting-accessibility", "error", "no-engine"].contains(phase) {
+        if !live && engine == nil && externalEngine == .none && !["permissions", "permission-error", "awaiting-accessibility", "error", "no-engine"].contains(phase) {
             phase = "off"
             status = [:]
-            externalEngine = false
             try? FileManager.default.removeItem(at: url)
         }
-        if engine == nil, let message = try? String(contentsOf: home.appendingPathComponent("run/last-error"), encoding: .utf8), !message.isEmpty {
+        if engine == nil && externalEngine == .none,
+           let message = try? String(contentsOf: home.appendingPathComponent("run/last-error"), encoding: .utf8),
+           !message.isEmpty {
             phase = "error"
         }
         sendPendingReload()
@@ -906,17 +985,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func engineOwnsLock(_ pid: Int) -> Bool {
-        let path = home.appendingPathComponent("run/v2t.lock").path
-        let fd = open(path, O_RDWR)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
-        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-            flock(fd, LOCK_UN)
-            return false
-        }
-        let owner = try? String(contentsOfFile: path, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return owner == String(pid)
+        ExternalEngineProbe.lockHolderPID(lockURL: home.appendingPathComponent("run/v2t.lock")) == pid_t(pid)
     }
 
     /// What the pill says while the engine starts, loads, stops or restarts, so a hotkey
@@ -950,8 +1019,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             restarting = false
         } else if phase == "off" && before == "stopping" {
             // A restart's stop is followed by its start; a quit takes the pill with it.
-            if !restarting && !restartWhenStopped && !terminationPending { flash = ("Stopped", .stopped) }
-        } else if ["error", "permission-error", "no-engine", "off"].contains(phase) {
+            if !restarting && !restartWhenStopped && !terminationPending && takeover == nil { flash = ("Stopped", .stopped) }
+        } else if ["error", "permission-error", "no-engine", "off", "stale-engine"].contains(phase) {
             restarting = false
         }
         guard let (text, icon) = flash else { return }
@@ -1007,6 +1076,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "awaiting-accessibility": ("hand.raised", "Turn on Voice2Text under Accessibility", .systemOrange)
         case "error": ("exclamationmark.triangle", "Could not start — open Log", .systemOrange)
         case "no-engine": ("exclamationmark.triangle", "v2t is not installed", .systemOrange)
+        case "stale-engine": ("exclamationmark.triangle", "Stale engine holding lock", .systemOrange)
         default: ("waveform.slash", "Off", nil)
         }
         let icon = NSImage(systemSymbolName: presentation.0, accessibilityDescription: presentation.1)
@@ -1026,10 +1096,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The header: what v2t is doing, and a switch that starts and stops it, as Tailscale's does.
         let header = NSMenuItem()
         header.view = MenuHeaderView(
-            title: "Voice2Text", subtitle: externalEngine ? "\(presentation.1) · running from terminal" : presentation.1,
+            title: "Voice2Text", subtitle: presentation.1,
             glyph: presentation.0, tint: presentation.2,
-            on: engine != nil || externalEngine,
-            switchEnabled: !busy && !externalEngine,  // a terminal's engine stops in its terminal
+            on: engine != nil || externalEngine.isLiveTerminal,
+            switchEnabled: !busy,
+            showSwitch: !externalEngine.isLiveTerminal,
             target: self, action: #selector(toggleEngine(_:)))
         menu.addItem(header)
         addAttentionRows(other: other, microphone: microphone, accessibility: accessibility)
@@ -1095,7 +1166,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MainActor.assumeIsolated { dictionary.submenu = dictionaryMenu() }
         moreRow("Config Folder", nil).submenu = configMenu()
         _ = moreRow("Open Voice2Text…", #selector(openWindow), key: ",")
-        if !busy && (engine != nil || (externalEngine && engineRestartsOnSignal)) {
+        if !busy && (engine != nil || (externalEngine.isLiveTerminal && engineRestartsOnSignal)) {
             _ = moreRow("Restart v2t", #selector(restartEngine), key: "r")
         }
         _ = moreRow("Send Feedback…", #selector(openFeedback))
@@ -1105,6 +1176,18 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Rows that only show when something needs a click: another copy, an undo, missing grants.
     private func addAttentionRows(other: URL?, microphone: Bool, accessibility: Bool) {
+        switch externalEngine {
+        case .stale(let pid, let reason):
+            let row = add("Take Over", action: #selector(takeOverExternalEngine))
+            row.attributedTitle = twoLine("⚠︎ Stale engine holding the lock", "Click to Take over and start Voice2Text")
+            row.toolTip = reason.explanation(pid: pid)
+        case .terminal(let pid):
+            let row = add("Running in a Terminal window", action: #selector(takeOverExternalEngine))
+            row.attributedTitle = twoLine("Running in a Terminal window", "Stop it there, or Take over")
+            row.toolTip = "v2t (pid \(pid)) is running in a Terminal window. Stop it there, or click to Take over and let this app run v2t."
+        case .none:
+            break
+        }
         if phase == "no-engine" {
             // A prebuilt shell (brew cask) with no engine to run: name the one command.
             let hint = "Run: uv tool install --python 3.13 --compile-bytecode voice2text"
@@ -1182,7 +1265,15 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleEngine(_ sender: NSSwitch) {
         let on = sender.state == .on
         menu.cancelTracking()
-        DispatchQueue.main.async { [weak self] in if on { self?.start() } else { self?.stop() } }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if on {
+                if self.externalEngine.isStale { self.takeOverExternalEngine() }
+                else { self.start() }
+            } else {
+                self.stop()
+            }
+        }
     }
 
     @objc private func relaunchApplied() {
@@ -1597,7 +1688,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let running = status["config"] as? String
             let note = status["reload"] as? Bool == false ? "This v2t's launch flags override these settings"
                 : running.map { "This v2t reads \(($0 as NSString).abbreviatingWithTildeInPath)" }
-                ?? (externalEngine ? "Restart v2t in its terminal to apply" : "Stop and start v2t to apply")
+                ?? (externalEngine.isLiveTerminal ? "Restart v2t in its terminal to apply" : "Stop and start v2t to apply")
             submenu.addItem(.separator())
             let item = NSMenuItem(title: note, action: nil, keyEquivalent: "")
             item.attributedTitle = secondary(note)
@@ -1687,7 +1778,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 defaults.set(true, forKey: "cleanupOffPending")
             }
         }
-        appState.start = { [weak self] in self?.start() }
+        appState.start = { [weak self] in
+            guard let self else { return }
+            if self.externalEngine.isStale { self.takeOverExternalEngine() }
+            else { self.start() }
+        }
         appState.requestMicrophone = { [weak self] in self?.openMicrophone() }
         appState.requestAccessibility = { [weak self] in self?.openAccessibility() }
         appState.openKeyboardSettings = { [weak self] in self?.openKeyboardSettings() }

@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Builds and runs the Swift tests that need no app bundle, iCloud account or Simulator, each as a plain executable:
 #   DictionarySyncTests.swift    the Mac app's iCloud dictionary sync, against an in-memory iCloud
+#   ExternalEngineTests.swift    orphaned/ended-session lock detection and takeover
 #   SpelledAcronymsTests.swift   the iPhone's port of the Mac engine's spelled-acronym joining
 #   PillAccessibilityTests.swift the Mac pill's Electron/browser accessibility switch lifecycle
 #   PillSpaceTests.swift         the Mac pill's Space recovery, panel renewal and hide/show lifecycle
@@ -21,6 +22,9 @@ xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/DictionarySync.swift" "${dictionary[@]}" "$repo/tests/native/DictionarySyncTests.swift" \
   -framework AppKit -framework CloudKit -framework Security -o "$out/dictionary-sync-tests"
 xcrun swiftc -parse-as-library -target "$target" \
+  "$repo/v2t/native/ExternalEngine.swift" "$repo/tests/native/ExternalEngineTests.swift" \
+  -o "$out/external-engine-tests"
+xcrun swiftc -parse-as-library -target "$target" \
   "${dictionary[@]}" "$repo/tests/native/SpelledAcronymsTests.swift" \
   -framework CloudKit -o "$out/spelled-acronyms-tests"
 xcrun swiftc -parse-as-library -target "$target" \
@@ -33,6 +37,7 @@ xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/MenuViews.swift" "$repo/tests/native/MenuAppModeTests.swift" \
   -framework AppKit -o "$out/menu-app-mode-tests"
 "$out/dictionary-sync-tests"
+"$out/external-engine-tests"
 "$out/spelled-acronyms-tests"
 "$out/pill-accessibility-tests"
 "$out/pill-space-tests" -pillPlacement bottom

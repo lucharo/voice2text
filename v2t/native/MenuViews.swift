@@ -10,7 +10,7 @@ final class MenuHeaderView: NSView {
     private let tint: NSColor
 
     init(title: String, subtitle: String, glyph: String, tint: NSColor?, on: Bool, switchEnabled: Bool,
-         target: AnyObject, action: Selector) {
+         showSwitch: Bool = true, target: AnyObject, action: Selector) {
         self.tint = tint ?? .controlAccentColor
         super.init(frame: NSRect(x: 0, y: 0, width: 280, height: 52))
         autoresizingMask = [.width]
@@ -40,7 +40,7 @@ final class MenuHeaderView: NSView {
         badge.translatesAutoresizingMaskIntoConstraints = false
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let stack = NSStackView(views: [badge, labels, spacer, toggle])
+        let stack = NSStackView(views: showSwitch ? [badge, labels, spacer, toggle] : [badge, labels, spacer])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 10
