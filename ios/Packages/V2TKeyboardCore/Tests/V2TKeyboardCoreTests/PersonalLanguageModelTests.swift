@@ -201,7 +201,9 @@ struct PersonalLanguageModelTests {
     #expect(check.bigramCount(previous: "grab", next: "coffee") == 1)
     #expect(check.bigramCount(previous: "grab", next: "lunch") == 1)
 
-    // Store on disk holds counts only (no sentence/order fields).
+    // Store on disk holds counts only (no sentence/order fields) and stays excluded from iCloud/device backups.
+    let excluded = try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    #expect(excluded == true)
     let raw = try Data(contentsOf: dir.appending(path: PersonalLanguageModel.countsFileName))
     let json = try #require(JSONSerialization.jsonObject(with: raw) as? [String: Any])
     #expect(Set(json.keys) == ["version", "totalWords", "unigrams", "bigrams", "display"])

@@ -408,6 +408,9 @@ public final class PersonalLanguageModel: @unchecked Sendable {
 
   /// Loads counts from `directory`, resetting in-memory state if the file is absent or unreadable.
   public func load(from directory: URL) {
+    if FileManager.default.fileExists(atPath: directory.path) {
+      Self.excludeFromBackups(directory)
+    }
     var snap = Snapshot()
     var stamp: Double = 0
     KeyboardDebugLog.coordinate(directory, writing: false) {
@@ -444,7 +447,7 @@ public final class PersonalLanguageModel: @unchecked Sendable {
     var wrote = false
     var resetObserved: Double?
     var mergedSnapshot: Snapshot?
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try? Self.prepareDirectory(directory)
     KeyboardDebugLog.coordinate(directory, writing: true) {
       let diskReset = Self.readResetStamp(in: directory)
       if diskReset > baseReset {
@@ -547,7 +550,7 @@ public final class PersonalLanguageModel: @unchecked Sendable {
   @discardableResult
   public static func clear(in directory: URL, now: Date = Date()) -> Bool {
     do {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try prepareDirectory(directory)
     } catch {
       return false
     }
@@ -583,6 +586,20 @@ public final class PersonalLanguageModel: @unchecked Sendable {
   }
 
   // MARK: internals
+
+  /// Creates `directory` if needed and marks it excluded from iCloud/device backups so learned typing counts
+  /// stay strictly on this device.
+  private static func prepareDirectory(_ directory: URL) throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    excludeFromBackups(directory)
+  }
+
+  private static func excludeFromBackups(_ directory: URL) {
+    var url = directory
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? url.setResourceValues(values)
+  }
 
   private static func readResetStamp(in directory: URL) -> Double {
     (try? String(contentsOf: directory.appending(path: resetFileName), encoding: .utf8)).flatMap(Double.init) ?? 0
