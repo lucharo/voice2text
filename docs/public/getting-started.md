@@ -99,7 +99,7 @@ See [CLI and Local API](reference/cli.md) for every command, flag and coding-age
 uv tool upgrade --compile-bytecode voice2text
 ```
 
-If you installed the menu app, also run `brew upgrade --cask voice2text`, or click the menu's update banner (**Version X available · Click to update and restart**) when the menu-bar icon shows an up-arrow badge.
+If you installed the menu app, also run `brew upgrade --cask voice2text`, then relaunch **Voice2Text** (or choose **More › Restart v2t** after an engine-only upgrade). If you run `v2t` in a terminal, stop and rerun it. Alternatively, click the menu's update banner (**Version X available · Click to update and restart**) when the menu-bar icon shows an up-arrow badge — that updates and restarts automatically.
 
 For another hotkey, model or per-app rule, see [Configuration](reference/config.md). Keep the defaults for a first dictation.
 
