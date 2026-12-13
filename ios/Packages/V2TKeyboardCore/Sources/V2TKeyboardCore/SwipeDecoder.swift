@@ -387,6 +387,11 @@ public struct MultiSwipeDecoder: Sendable {
   /// Alternatives scoring more than this many nats below the best word are not offered. On QualityEval, 3
   /// keeps junk alternatives at ~31% without hurting bar top-4 recall.
   public var alternativeMargin: Double = 3
+  /// Optional personal word-pair counts (#191) to promote the user's likely next words during swipes.
+  public var personal: PersonalLanguageModel?
+  public var personalBigramPrior: Double = 5.0
+  public var personalContextWeight: Double = 1.0
+  public var personalContextCap: Double = 3.0
   public init(_ decoders: [SwipeDecoder]) { self.decoders = decoders }
 
   /// Ranked words for a trace, best first, one spelling per word. `context` is the text before the cursor.
@@ -408,8 +413,19 @@ public struct MultiSwipeDecoder: Sendable {
   /// English word paid `LanguagePrior.cap`, and the Spanish "kirchhoff" won.
   public func decodeScored(_ trace: [CGPoint], context ctx: TypingContext, limit: Int = 4) -> [SwipeDecoder.Candidate] {
     let priors = languagePrior.priors(decoders.map(\.lexicon), primary: decoders.first?.layout.language.rawValue, context: ctx)
+    let pf = personal?.followers(of: ctx.previous, sentenceStart: ctx.sentenceStart)
     let merged = zip(decoders, priors).flatMap { d, p in
-      let bonus = ctx.followerBonus(in: d.lexicon, weight: bigramWeight)
+      var bonus = ctx.followerBonus(in: d.lexicon, weight: bigramWeight)
+      if let pf, pf.total > 0, personalContextWeight > 0, personalContextCap > 0 {
+        for (key, pairCount) in pf.counts where pairCount > 0 {
+          guard let entry = d.lexicon.entry(of: key) else { continue }
+          let pCond = Double(pairCount) / (Double(pf.total) + max(0.01, personalBigramPrior))
+          let wordPrior = d.frequencyWeight * (Double(d.lexicon.frequency(entry)) / 255 - 1)
+          let target = log(max(pCond, 1e-6) / 0.15)
+          let pBonus = min(personalContextCap, personalContextWeight * max(0, target - wordPrior))
+          if pBonus > (bonus[entry] ?? 0) { bonus[entry] = pBonus }
+        }
+      }
       return d.decode(trace, limit: limit, bonus: bonus).map { SwipeDecoder.Candidate(word: $0.word, score: $0.score + p) }
     }.sorted { $0.score > $1.score }
     // alternatives far behind the best are noise ("gift", "fount", "glint" under "going"): leave them out

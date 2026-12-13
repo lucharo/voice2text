@@ -39,7 +39,7 @@ An iOS pull request that changes what a person using the app or keyboard sees ad
 [CHANGELOG.md](CHANGELOG.md), and the next version's "What's New" (the tag's message) is written from that section.
 
 To upload from a Mac with the Apple Distribution certificate but no account in Xcode, sign manually instead. Install the
-"v2t App Store" and "v2t keyboard App Store" profiles (App Store Connect API `GET /v1/profiles`, `profileContent`,
+"v2t App Store", "v2t keyboard App Store" and "v2t Notes App Store" profiles (App Store Connect API `GET /v1/profiles`, `profileContent`,
 into `~/Library/Developer/Xcode/UserData/Provisioning Profiles/`), raise `CURRENT_PROJECT_VERSION` in `project.yml` above the last upload and rerun `./setup.sh`, then:
 
 ```sh
@@ -58,7 +58,8 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 | Speech engine | `Packages/V2TSpeech` (`V2TSpeech`) | The model each device gets, its files on the device, downloading and loading it, and 16 kHz mono samples to text (FluidAudio on the Neural Engine, pinned in its `Package.swift`). No UIKit; other apps use it too (below). |
 | Cleanup guard | `Packages/V2TKeyboardCore` (`V2TCleanup`) | The Mac app's cleanup prompt and `keep_spoken_words` guard, ported to Swift and checked against the Python output (`tools/cleanup_golden.py`). |
 | Keyboard | `Keyboard/` | The keyboard extension: keys drawn with Core Animation, touch handling, previews, long-press accents, swipe trail, held delete, space-bar cursor, the suggestion bar and the mic. |
-| App | `App/` | Onboarding (opens by itself on the first launch: welcome, the keyboard, the speech download), the home screen (#283: four tabs, Try, History, Dictionary and Settings; Settings holds the everyday settings, then Permissions, Advanced and About as rows), the one-tap switch to a better speech model, the model download (only when you tap Download), the microphone session, transcription (through `V2TSpeech`), cleanup, dictionary and its iCloud sync, history. |
+| App | `App/` | Onboarding, the Try, Notes, History, Dictionary and Settings tabs, the speech model and microphone session, transcription (through `V2TSpeech`), cleanup, and the dictionary's iCloud sync. |
+| Notes activity | `NoteActivity/` | The Lock Screen and Dynamic Island for recording a note. The widget's Save button runs in the app process; the recording and note text never enter the widget or keyboard container. |
 | Shared | `Shared/` | Settings and the dictionary in the App Group, the keyboard-to-app dictation channel, and the dictation code the app and the keyboard both run (pieces while recording, cleanup, the keyboard's own dictation and its History inbox). |
 
 ### Dictation from the keyboard
@@ -242,8 +243,10 @@ the keyboard's, and Clear log deletes them too.
   holds the dictated words. The text the host app changes is recorded by length only (up to the 160 characters
   `TypingContext` reads), and the bar's words only once a key has been typed since the keyboard opened or the
   host changed the text: a keyboard reopened after a dictation cannot tell dictated text from typed.
-- **Clear log** also leaves a `cleared` time in the folder, so events the keyboard still holds from before it are
-  dropped rather than written to a fresh file. Export rereads if the keyboard rotates the files mid-read.
+- **Clear log** increments a generation counter shared through the App Group (`cleared` in the folder and
+  `keyboardDebugLogGeneration` in App Group defaults, #171), so events the keyboard still holds from an earlier
+  generation are dropped rather than written to a fresh file, regardless of wall-clock jumps. Export rereads if
+  the keyboard rotates the files mid-read.
 - **Without Full Access** iOS keeps the App Group, and so the switch, from the keyboard: it reads off and nothing
   is recorded. If the keyboard can read the switch but not write to the App Group, it writes to its own
   container, which the app cannot export.
@@ -306,7 +309,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `up` | n, key, liftKey, p, ms, travel, verdict (tap, swipe, accent, trackpad, rolled, cancelled), path (24 points) | it lifts |
 | `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting; a finger becomes a swipe |
 | `key`, `act`, `cursor` | text, p and search (typed into emoji search); action and search; by | a character, another key, the space-bar trackpad |
-| `swipe` | points, trace (48 points), candidates (word, score), applied, decodeMs | a swipe decoded |
+| `swipe` | n (gesture), points, trace (48 points), candidates (word, score), applied, decodeMs | a swipe decoded |
 | `swiped`, `picked` | word, alternatives; word, replaced | the engine typed a swipe; a bar tap replaced a word |
 | `bar`, `pick` | words, kinds, bold; slot, word, emoji | the bar changed; a slot was tapped |
 | `autocorrect`, `revert-offer`, `revert` | from, to, how (bar, address) | a correction; offered back after delete; undone |

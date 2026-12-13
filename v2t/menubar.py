@@ -95,7 +95,7 @@ def signing_flags(identity: str) -> list[str]:
 # (AppWindow.swift), and the dictionary's iCloud sync (DictionarySync.swift, over the
 # merge and CloudKit records in dictionary/, which the iPhone app compiles too).
 SWIFT_FRAMEWORKS = [
-    flag for name in ("AppKit", "AVFoundation", "ApplicationServices", "Carbon", "CloudKit", "Security", "SwiftUI")
+    flag for name in ("AppKit", "AVFoundation", "ApplicationServices", "Carbon", "CloudKit", "CoreAudio", "Security", "SwiftUI")
     for flag in ("-framework", name)
 ]
 MINIMUM_MACOS = "13.0"  # LSMinimumSystemVersion; the target makes swiftc refuse newer APIs

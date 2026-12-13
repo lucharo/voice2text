@@ -76,17 +76,43 @@ def _ollama_runner_mb() -> float | None:
 
 
 def _machine() -> dict:
-    free = subprocess.run(["memory_pressure"], capture_output=True, text=True).stdout.strip().splitlines()
-    disk = subprocess.run(["df", "-g", "/"], capture_output=True, text=True).stdout.split("\n")[1].split()
-    return {"t": round(time.time()), "load": [round(x, 1) for x in os.getloadavg()],
-            "mem_free": free[-1].rsplit(" ", 1)[-1] if free else None, "disk_free_gb": int(disk[3])}
+    if str(grid.REPO) not in sys.path:
+        sys.path.insert(0, str(grid.REPO))
+    from v2t import bench
+
+    info = bench.machine_info()
+    state = bench.machine_state(info)
+    try:
+        load = [round(x, 1) for x in os.getloadavg()]
+    except OSError:
+        load = None
+    mem_free_pct = state.get("mem_free_pct")
+    disk_free_gb = state.get("disk_free_gb")
+    return {
+        **info,
+        "t": round(time.time()),
+        "load": load,
+        "mem_free": f"{mem_free_pct}%" if mem_free_pct is not None else None,
+        "disk_free_gb": round(disk_free_gb) if disk_free_gb is not None else None,
+    }
 
 
-def _memory(engine: str) -> dict:
+def _memory(engine: str, url: str | None = None, model_id: str | None = None) -> dict:
+    if str(grid.REPO) not in sys.path:
+        sys.path.insert(0, str(grid.REPO))
+    from v2t import bench
+
     pid = os.getpid()
-    out = {"footprint_mb": _footprint_mb(pid), "rss_mb": _rss_mb(pid)}
+    peak = bench.peak_memory_gb(
+        uses_mlx=(engine == "mlx"), engine=engine, url=url, model_id=model_id
+    )
+    out = {
+        "footprint_mb": _footprint_mb(pid),
+        "rss_mb": _rss_mb(pid),
+        "peak_mem_gb": peak,
+    }
     if engine == "ollama":
-        out["ollama_runner_mb"] = _ollama_runner_mb()
+        out["ollama_runner_mb"] = round(peak * 1024, 1) if peak is not None else None
     return out
 
 
@@ -108,27 +134,41 @@ def _record_model_text(cleaner) -> list[str]:
 def run(args) -> None:
     sys.path.insert(0, str(grid.REPO))
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    from v2t import backends, config
+    from v2t import backends, bench, config
 
     cfg = config.load()
     vocabulary, replacements = config.read_dictionary()
     engine, model, mode = cfg.cleanup_engine, cfg.cleanup_model, args.mode or cfg.mode
     if args.cleanup:
         engine, _, model = args.cleanup.partition(":")
-    before = {**_machine(), **_memory(engine)}
+    machine = bench.machine_info()
+    initial_model = model or backends.CLEANUP[engine].default_model
+    before = {**_machine(), **_memory(engine, cfg.ollama_url, model_id=initial_model)}
+    cold_verified = True
     t0 = time.perf_counter()
     cleaner = backends.make_cleanup(engine, model, cfg.ollama_url)
+    if isinstance(cleaner, backends.OllamaCleanup):
+        cold_verified = bench._ensure_ollama_cold(cleaner.model_id, cfg.ollama_url)
+        t0 = time.perf_counter()
+    bench._init_cleanup_model(cleaner, cfg.ollama_url)
+    load_init_s = time.perf_counter() - t0
     cleaner.vocabulary = tuple(vocabulary)
     root = WISPR_MODELS if args.sets == [WISPR] else MODELS
     out = root / (backends.short_model(cleaner.model_id) + (f"@{args.tag}" if args.tag else "")) if args.cleanup else OUT
     if WISPR in args.sets and (not args.cleanup or args.sets != [WISPR]):
         raise SystemExit("--sets wispr goes on its own, with --cleanup")
-    print(f"cleanup: {cleaner.model_id}, {mode}, {len(vocabulary)} terms, {len(replacements)} replacements -> {out}")
+    print(f"cleanup: {cleaner.model_id}, {mode}, {len(vocabulary)} terms, {len(replacements)} replacements ({bench.format_machine(machine)}) -> {out}")
     _check_signature(out, _signature(cleaner.model_id, mode, vocabulary, replacements))
     model_text = _record_model_text(cleaner) if args.cleanup else []
     # the first call builds the prompt's prefix cache (MLX) or loads the model (Ollama)
     cleaner.cleanup("so um I think we should meet on Tuesday", mode)
-    loaded = {**_memory(engine), "load_s": round(time.perf_counter() - t0, 2)}
+    load_cold_s = (time.perf_counter() - t0) if cold_verified else None
+    loaded = {
+        **_memory(engine, cfg.ollama_url, model_id=cleaner.model_id),
+        "load_s": round(load_cold_s, 2) if load_cold_s is not None else round(load_init_s, 2),
+        "load_init_s": round(load_init_s, 2),
+        "load_cold_s": round(load_cold_s, 2) if load_cold_s is not None else None,
+    }
     done_rows = 0
     for set_name in args.sets:
         clips = {c["id"]: c for c in grid.read_jsonl(grid.SETS / f"{set_name}.jsonl")}
@@ -156,11 +196,30 @@ def run(args) -> None:
                         row["load1"] = round(os.getloadavg()[0], 1)
                     f.write(json.dumps(row) + "\n")
                     done_rows += 1
-    if args.cleanup:
-        with (grid.private_dir(out) / "run.jsonl").open("a") as f:
-            f.write(json.dumps({"engine": engine, "model": cleaner.model_id, "sets": args.sets,
-                                "systems": args.systems, "rows": done_rows, "before": before,
-                                "loaded": loaded, "after": {**_machine(), **_memory(engine)}}) + "\n")
+    after = {**_machine(), **_memory(engine, cfg.ollama_url, model_id=cleaner.model_id)}
+    model_id = cleaner.model_id
+    del cleaner
+    bench._release_memory()
+    load_warm_s = bench.measure_warm_load_cleanup(f"{engine}:{model_id}", cfg.ollama_url)
+    loaded["load_warm_s"] = round(load_warm_s, 2) if load_warm_s is not None else None
+    run_record = {
+        "engine": engine,
+        "model": model_id,
+        "sets": args.sets,
+        "systems": args.systems,
+        "rows": done_rows,
+        "machine": machine,
+        "load_cold_s": loaded["load_cold_s"],
+        "load_warm_s": loaded["load_warm_s"],
+        "peak_mem_gb": after.get("peak_mem_gb") or loaded.get("peak_mem_gb"),
+        "before": before,
+        "loaded": loaded,
+        "after": after,
+    }
+    run_log = grid.private_dir(out) / "run.jsonl"
+    with run_log.open("a") as f:
+        f.write(json.dumps(run_record) + "\n")
+    os.chmod(run_log, 0o600)
 
 
 CODE = ("v2t", "pyproject.toml", "uv.lock")
@@ -214,6 +273,12 @@ def _norm(t: str) -> list[str]:
 
 def report() -> None:
     fmt = _TOKEN.findall
+    runs = grid.read_jsonl(OUT / "run.jsonl")
+    if runs:
+        print(
+            f"Machine: {_machine_cell(runs)} | load (cold / warm): {_load_cell(runs)} | "
+            f"memory: {_memory_cell(runs)}"
+        )
     print(f"{'set':11} {'system':22} {'WER raw':>8} {'cleaned':>8}" + f"  {'formatted raw':>14} {'cleaned':>8}")
     for set_name in SETS:
         clips = {c["id"]: c for c in grid.read_jsonl(grid.SETS / f"{set_name}.jsonl")}
@@ -236,13 +301,55 @@ def answers(rows) -> int:
 
 def _memory_cell(runs: list[dict]) -> str:
     """Largest footprint once loaded and warm, then after cleaning (MLX keeps a buffer cache);
-    for Ollama the runner process, which holds the model instead of v2t's worker."""
+    for Ollama the runner process, which holds the model instead of v2t's worker.
+    Returns `–` when measurements are unavailable (e.g. a remote Ollama server)."""
     if not runs:
         return "–"
     key = "ollama_runner_mb" if runs[0]["engine"] == "ollama" else "footprint_mb"
-    loaded = max(r["loaded"].get(key) or 0 for r in runs) / 1024
-    after = max(r["after"].get(key) or 0 for r in runs) / 1024
-    return f"{loaded:.1f} / {after:.1f} GB" + (" (Ollama runner)" if key == "ollama_runner_mb" else "")
+    loaded_vals = [r["loaded"][key] for r in runs if r.get("loaded", {}).get(key) is not None]
+    after_vals = [r["after"][key] for r in runs if r.get("after", {}).get(key) is not None]
+    if not loaded_vals and not after_vals:
+        return "–"
+    loaded_str = "–" if not loaded_vals else f"{max(loaded_vals) / 1024:.1f}"
+    after_str = "–" if not after_vals else f"{max(after_vals) / 1024:.1f}"
+    return f"{loaded_str} / {after_str} GB" + (" (Ollama runner)" if key == "ollama_runner_mb" else "")
+
+
+def _load_cell(runs: list[dict]) -> str:
+    if not runs:
+        return "–"
+    last = runs[-1]
+    loaded = last.get("loaded") or {}
+    has_cold_key = "load_cold_s" in last or "load_cold_s" in loaded
+    cold = last.get("load_cold_s") if "load_cold_s" in last else loaded.get("load_cold_s")
+    warm = last.get("load_warm_s") if "load_warm_s" in last else loaded.get("load_warm_s")
+    if not has_cold_key and cold is None and warm is None:
+        legacy = loaded.get("load_s")
+        return f"{legacy:.1f}s (init)" if legacy is not None else "–"
+    if cold is None and warm is None:
+        return "–"
+    return f"{'–' if cold is None else f'{cold:.1f}s'} / {'–' if warm is None else f'{warm:.1f}s'}"
+
+
+def _machine_cell(runs: list[dict]) -> str:
+    if not runs:
+        return "–"
+    if str(grid.REPO) not in sys.path:
+        sys.path.insert(0, str(grid.REPO))
+    from v2t import bench
+
+    seen: list[str] = []
+    for r in runs:
+        info = r.get("machine") or (
+            {k: r["before"][k] for k in ("chip", "cores", "memory_gb") if k in r.get("before", {})}
+            if r.get("before", {}).get("chip")
+            else None
+        )
+        if info:
+            label = bench.format_machine(info)
+            if label not in seen:
+                seen.append(label)
+    return ", ".join(seen) if seen else "–"
 
 
 def models(args) -> None:
@@ -260,15 +367,15 @@ def models(args) -> None:
     head = ["model"] + [f"{s} WER (model / guarded)" for s in sets]
     if "earnings22" in sets:
         head.append("e22 formatted, guarded")
-    head += [f">{ANSWER}x", "guard reverts", "p50 / p90 s per clip", "memory loaded / after run"]
+    head += [f">{ANSWER}x", "guard reverts", "p50 / p90 s per clip", "load (cold / warm)", "memory loaded / after run", "machine"]
     first = data[names[0]]
     raw_line = ["raw transcript"] + [f"{100 * _wer([(refs[s][i], first[s][i]['raw']) for i in sorted(shared[s])], _norm):.2f}" for s in sets]
     if "earnings22" in sets:
         e = sorted(shared["earnings22"])
         raw_line.append(f"{100 * _wer([(refs['earnings22'][i], first['earnings22'][i]['raw']) for i in e], _TOKEN.findall):.2f}")
     print("| " + " | ".join(head) + " |")
-    print("|" + "---|" + "--:|" * (len(head) - 1))
-    print("| " + " | ".join(raw_line + ["–"] * 4) + " |")
+    print("|" + "---|" + "--:|" * (len(head) - 2) + "---|")
+    print("| " + " | ".join(raw_line + ["–"] * 6) + " |")
     for n in names:
         rows = [data[n][s][i] for s in sets for i in sorted(shared[s])]
         cells = [n]
@@ -285,7 +392,8 @@ def models(args) -> None:
         chunks = sum(r["stats"].get("chunks", 0) for r in rows)
         runs = grid.read_jsonl(MODELS / n / "run.jsonl")
         cells += [str(answers(rows)), f"{reverts} of {chunks}",
-                  f"{statistics.median(secs):.2f} / {secs[math.ceil(0.9 * len(secs)) - 1]:.2f}", _memory_cell(runs)]
+                  f"{statistics.median(secs):.2f} / {secs[math.ceil(0.9 * len(secs)) - 1]:.2f}",
+                  _load_cell(runs), _memory_cell(runs), _machine_cell(runs)]
         print("| " + " | ".join(cells) + " |")
     print(f"\n{system}, clips per set: " + ", ".join(f"{s} {len(shared[s])}" for s in sets))
 
@@ -304,20 +412,22 @@ def wispr(args) -> None:
     if not ids:
         raise SystemExit("no dictation has both a Wispr formatted text and a row from every model")
     fmt = _TOKEN.findall
-    print("| model | WER vs Wispr (model / guarded) | formatted WER vs Wispr, guarded | >1.3x | guard reverts | p50 / p90 s per dictation |")
-    print("|---|--:|--:|--:|--:|--:|")
+    print("| model | WER vs Wispr (model / guarded) | formatted WER vs Wispr, guarded | >1.3x | guard reverts | p50 / p90 s per dictation | load (cold / warm) | memory | machine |")
+    print("|---|--:|--:|--:|--:|--:|--:|--:|---|")
     first = data[names[0]]
     print(f"| raw transcript | {100 * _wer([(refs[i], first[i]['raw']) for i in ids], _norm):.2f} | "
-          f"{100 * _wer([(refs[i], first[i]['raw']) for i in ids], fmt):.2f} | – | – | – |")
+          f"{100 * _wer([(refs[i], first[i]['raw']) for i in ids], fmt):.2f} | – | – | – | – | – | – |")
     for n in names:
         rows = [data[n][i] for i in ids]
         secs = sorted(r["seconds"] for r in rows)
         reverts = sum(r["stats"].get("guarded", 0) + r["stats"].get("limited", 0) for r in rows)
+        runs = grid.read_jsonl(WISPR_MODELS / n / "run.jsonl")
         print(f"| {n} | {100 * _wer([(refs[i], data[n][i]['model']) for i in ids], _norm):.2f} / "
               f"{100 * _wer([(refs[i], data[n][i]['clean']) for i in ids], _norm):.2f} | "
               f"{100 * _wer([(refs[i], data[n][i]['clean']) for i in ids], fmt):.2f} | {answers(rows)} | "
               f"{reverts} of {sum(r['stats'].get('chunks', 0) for r in rows)} | "
-              f"{statistics.median(secs):.2f} / {secs[math.ceil(0.9 * len(secs)) - 1]:.2f} |")
+              f"{statistics.median(secs):.2f} / {secs[math.ceil(0.9 * len(secs)) - 1]:.2f} | "
+              f"{_load_cell(runs)} | {_memory_cell(runs)} | {_machine_cell(runs)} |")
     print(f"\n{system}, {len(ids)} dictations (Wispr formatted, not cut short)")
 
 

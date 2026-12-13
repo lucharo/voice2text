@@ -32,6 +32,11 @@ enum LogReplayEval {
 
   struct Word: Equatable {
     var typed: String, previous: String?, logged: String?, now: String?, bar: [String]
+    /// Next-word predictions shown in the bar before the first letter of this word was typed.
+    var barBefore: [String] = []
+    /// Suggestions shown in the bar after typing 1 letter and 2 letters of this word.
+    var barAfter1: [String] = []
+    var barAfter2: [String] = []
     /// The log says a correction was made here but not to what (a field a dictation went into): not compared.
     var loggedUnknown = false
     /// Milliseconds of uptime of the key that ended the word, and whether delete was pressed since the word
@@ -68,7 +73,8 @@ enum LogReplayEval {
   }
 
   /// Runs every keyboard session of the log (one per `appear` line) through a fresh engine.
-  static func replay(_ lines: [String], lexicons: [String: Lexicon], configure: (Suggester) -> Void = { _ in }) -> Outcome {
+  /// When `personal` is provided, it is shared across sessions of the log just as on the phone (#191).
+  static func replay(_ lines: [String], lexicons: [String: Lexicon], personal: PersonalLanguageModel? = nil, configure: (Suggester) -> Void = { _ in }) -> Outcome {
     var out = Outcome()
     var engine: TypingEngine?, proxy = FakeProxy()
     // the word a boundary key ended, waiting for the log's own autocorrect line (which follows the key)
@@ -84,13 +90,20 @@ enum LogReplayEval {
     var lineT: Double = 0
     var deletedSince = false
     var boot: Double?
+    // bar snapshots captured as the current word is composed (0, 1 and 2 letters in)
+    var curBarBefore: [String] = [], curBar1: [String] = [], curBar2: [String] = []
     func boundary(_ e: TypingEngine, _ body: () -> Void) {
       let typed = e.literal
-      guard !typed.isEmpty else { body(); return }
+      guard !typed.isEmpty else {
+        body()
+        curBarBefore = e.suggestions().map(\.word); curBar1 = []; curBar2 = []
+        return
+      }
       if unknownStart {
         unknownStart = false
         out.notReplayed += 1
         body()
+        curBarBefore = e.suggestions().map(\.word); curBar1 = []; curBar2 = []
         return
       }
       let previous = e.context.previous, bar = e.suggestions().map(\.word)
@@ -100,12 +113,15 @@ enum LogReplayEval {
       body()
       e.onEvent = nil
       out.words.append(Word(typed: typed, previous: previous, logged: early?.from == typed ? early?.to : nil, now: applied, bar: bar,
+                            barBefore: curBarBefore, barAfter1: curBar1, barAfter2: curBar2,
                             t: lineT, deleted: deletedSince, boot: boot))
       deletedSince = false
       early = nil
       open = out.words.count - 1
       out.boundaries += 1
-      if e.suggestions().isEmpty { out.emptyBars += 1 }
+      let nextBar = e.suggestions().map(\.word)
+      if nextBar.isEmpty { out.emptyBars += 1 }
+      curBarBefore = nextBar; curBar1 = []; curBar2 = []
     }
     /// Text the log does not hold is before the cursor now: `blocks` characters of it.
     func unknown(_ e: TypingEngine, blocks: Int) {
@@ -113,12 +129,14 @@ enum LogReplayEval {
       e.resync()
       unknownStart = blocks > 0
       open = nil
+      curBarBefore = []; curBar1 = []; curBar2 = []
     }
     for line in lines {
       guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let name = o["e"] as? String else { continue }
       let now = (o["t"] as? Double ?? 0) / 1000
       lineT = o["t"] as? Double ?? 0
       if name == "appear" {
+        engine?.flushPersonal()
         boot = bootAnchor(o)
         deletedSince = false  // a new keyboard session: a delete before it touched nothing typed in it
         guard (o["form"] as? String ?? "phone") == "phone" else {
@@ -130,6 +148,7 @@ enum LogReplayEval {
         let layout = KeyboardLayout(width: CGFloat(o["width"] as? Double ?? 402), language: KeyboardLanguage(rawValue: o["layout"] as? String ?? "en") ?? .english)
         proxy = FakeProxy()
         let s = Suggester(lexicons: languages, layout: layout)
+        s.personal = personal
         configure(s)
         let e = TypingEngine(proxy: proxy, suggester: s)
         e.learned = learned
@@ -138,6 +157,7 @@ enum LogReplayEval {
         open = nil
         unknownStart = false
         early = nil
+        curBarBefore = e.suggestions().map(\.word); curBar1 = []; curBar2 = []
         continue
       }
       guard let e = engine else { continue }
@@ -152,16 +172,20 @@ enum LogReplayEval {
         }
         e.traits = traits
         e.resync()
+        curBarBefore = e.suggestions().map(\.word); curBar1 = []; curBar2 = []
       case "key":
         guard let text = o["text"] as? String, o["search"] as? Bool != true else { continue }
         let p = (o["p"] as? [Double]).map { CGPoint(x: $0[0], y: $0[1]) }
         let ends = !(text.first.map { $0.isLetter || $0.isNumber || TypingEngine.isApostrophe($0) && !e.composing.isEmpty } ?? false)
         if ends { boundary(e) { e.character(text, at: p, now: now) } } else {
+          if e.composing.isEmpty { curBarBefore = e.suggestions().map(\.word); curBar1 = []; curBar2 = [] }
           e.character(text, at: p, now: now)
           open = nil
           early = nil
           out.composingKeys += 1
-          if let pending = e.pendingAutocorrection, !e.suggestions().contains(where: { $0.word == pending }) { out.hiddenPending += 1 }
+          let currentBar = e.suggestions().map(\.word)
+          if e.composing.count == 1 { curBar1 = currentBar } else if e.composing.count == 2 { curBar2 = currentBar }
+          if let pending = e.pendingAutocorrection, !currentBar.contains(pending) { out.hiddenPending += 1 }
         }
       case "act":
         // keys pressed while emoji search is open go to its field, not the document
@@ -187,7 +211,7 @@ enum LogReplayEval {
         if let w = o["word"] as? String { boundary(e) { e.swipe([w] + (o["alternatives"] as? [String] ?? [])) } } else { unknown(e, blocks: 1) }
         open = nil
       case "pick":
-        if let w = o["word"] as? String { e.pick(w); open = nil } else { unknown(e, blocks: 1) }
+        if let w = o["word"] as? String { e.pick(w); open = nil; curBarBefore = e.suggestions().map(\.word); curBar1 = []; curBar2 = [] } else { unknown(e, blocks: 1) }
       case "cursor":
         // left: the characters passed are after the cursor now; right: the ones passed are not in the log
         let by = o["by"] as? Int ?? 0
@@ -205,6 +229,7 @@ enum LogReplayEval {
       default: break
       }
     }
+    engine?.flushPersonal()
     return out
   }
 
@@ -219,6 +244,11 @@ enum LogReplayEval {
     var score: Score, target: String, word: Word?
     /// The sentence's word was in one of the bar's three slots when the word ended.
     var inBar: Bool { word.map { w in w.bar.contains { fold($0) == fold(target) } } ?? false }
+    /// The sentence's word was already predicted in the bar before its first letter was typed.
+    var nextWordInBar: Bool { word.map { w in w.barBefore.contains { fold($0) == fold(target) } } ?? false }
+    /// The sentence's word was in the bar after 1 or 2 letters were typed.
+    var after1InBar: Bool { word.map { w in w.barAfter1.contains { fold($0) == fold(target) } } ?? false }
+    var after2InBar: Bool { word.map { w in w.barAfter2.contains { fold($0) == fold(target) } } ?? false }
   }
 
   static func fold(_ s: String) -> String { s.lowercased().replacingOccurrences(of: "’", with: "'") }
@@ -393,9 +423,71 @@ enum LogReplayEval {
         print("replay-exercise \(s.score.rawValue): target=\(s.target) typed=\(s.word?.typed ?? "-") now=\(s.word?.now ?? "-") bar=\(s.word?.bar ?? [])")
       }
       let counts = Score.allCases.map { c in "\(c.rawValue) \(scored.filter { $0.score == c }.count)" }.joined(separator: ", ")
-      let inBar = scored.filter { $0.score != .notScored && $0.inBar }.count
-      print("replay-exercise-summary words \(scored.count): \(counts); target in the bar \(inBar)")
+      let valid = scored.filter { $0.score != .notScored }
+      let inBar = valid.filter(\.inBar).count
+      let nextInBar = valid.filter(\.nextWordInBar).count
+      let after1 = valid.filter(\.after1InBar).count
+      let after2 = valid.filter(\.after2InBar).count
+      print("replay-exercise-summary words \(scored.count): \(counts); target in the bar \(inBar)/\(valid.count), next-word \(nextInBar)/\(valid.count), after-1 \(after1)/\(valid.count), after-2 \(after2)/\(valid.count)")
     }
     #expect(!out.words.isEmpty)
+  }
+
+  /// Replays the same log with and without on-device personal counts (#191) and compares how often the meant word
+  /// is in the bar (before typing, after 1 letter, after 2 letters, and at word end).
+  @Test(.enabled(if: path != nil)) static func comparesPersonalCountsOnTheLog() throws {
+    let lines = try String(contentsOfFile: path!, encoding: .utf8).split(separator: "\n").map(String.init)
+    let lexicons = ["en": try Fixtures.english.get(), "es": try Fixtures.spanish.get()]
+    let configure: (Suggester) -> Void = RealTypoTuning.spec.flatMap { RealTypoTuning.settings($0).first?.apply } ?? { _ in }
+    let base = replay(lines, lexicons: lexicons, personal: nil, configure: configure)
+    let model = PersonalLanguageModel()
+    let pers = replay(lines, lexicons: lexicons, personal: model, configure: configure)
+
+    let exercises = lines.compactMap { line -> (start: Double, end: Double, target: String)? in
+      guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+            o["e"] as? String == "exercise",
+            let start = o["t"] as? Double, let end = o["end"] as? Double, let target = o["target"] as? String else { return nil }
+      return (start, end, target)
+    }
+    func inExercise(_ w: Word) -> Bool { exercises.contains { w.t >= $0.start && w.t <= $0.end } }
+    // Keep only the first time each unique exercise target appeared so repeated exercise runs don't inflate personal hit rate.
+    var seenTargets = Set<String>()
+    let firstExerciseLines: [String] = lines.filter { line in
+      guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+            o["e"] as? String == "exercise", let target = o["target"] as? String else { return true }
+      return seenTargets.insert(target).inserted
+    }
+
+    func pct(_ hit: Int, _ total: Int) -> String {
+      total == 0 ? "0.0%" : String(format: "%.1f%% (%d/%d)", Double(hit) * 100 / Double(total), hit, total)
+    }
+    func reportWords(_ tag: String, _ words: [Word]) {
+      let meant: (Word) -> String = { fold($0.logged ?? $0.typed) }
+      let next0 = words.filter { w in w.barBefore.contains { fold($0) == meant(w) } }.count
+      let next1 = words.filter { w in w.barAfter1.contains { fold($0) == meant(w) } }.count
+      let next2 = words.filter { w in w.barAfter2.contains { fold($0) == meant(w) } }.count
+      let endBar = words.filter { w in w.bar.contains { fold($0) == meant(w) } }.count
+      print("replay-personal \(tag): next-word \(pct(next0, words.count)), after-1 \(pct(next1, words.count)), after-2 \(pct(next2, words.count)), word-end \(pct(endBar, words.count))")
+    }
+    func reportScored(_ tag: String, _ scored: [Scored]) {
+      guard !scored.isEmpty else { return }
+      let ex0 = scored.filter(\.nextWordInBar).count
+      let ex1 = scored.filter(\.after1InBar).count
+      let ex2 = scored.filter(\.after2InBar).count
+      let exEnd = scored.filter(\.inBar).count
+      let exFixed = scored.filter { $0.score == .fixed }.count
+      let exWrong = scored.filter { $0.score == .wrongWord }.count
+      print("replay-personal \(tag): next-word \(pct(ex0, scored.count)), after-1 \(pct(ex1, scored.count)), after-2 \(pct(ex2, scored.count)), word-end \(pct(exEnd, scored.count)), fixed \(exFixed), wrong \(exWrong)")
+    }
+    for (label, out) in [("baseline", base), ("personal", pers)] {
+      let kept = out.words.filter { !$0.deleted && !$0.loggedUnknown }
+      reportWords("\(label) all-words", kept)
+      reportWords("\(label) non-exercise", kept.filter { !inExercise($0) })
+      reportScored("\(label) exercise-unique", scoreExercises(firstExerciseLines, out).filter { $0.score != .notScored })
+      reportScored("\(label) exercise-all", scoreExercises(lines, out).filter { $0.score != .notScored })
+    }
+    let st = model.stats
+    print("replay-personal store: uniqueWords=\(st.uniqueWords) uniquePairs=\(st.uniquePairs) totalWords=\(st.totalWords) knownWords=\(st.knownWords)")
+    #expect(!base.words.isEmpty && !pers.words.isEmpty)
   }
 }
