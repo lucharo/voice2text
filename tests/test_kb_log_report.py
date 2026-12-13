@@ -164,6 +164,125 @@ class ReportTests(unittest.TestCase):
               {"t": 900, "e": "up", "verdict": "swipe", "ms": 700}, {"t": 1000, "e": "swipe", "candidates": [{"w": "b", "s": 0}], "applied": False}]
         self.assertEqual([s.ms for s in rep.analyse(ev).swipes], [700])
 
+    def test_swipe_decode_outliving_a_skip_keeps_its_own_timing_by_gesture_id(self):
+        # swipe 1 lifted before skip; its decode returns >1 s later stamped at its original liftedAt (300) (#171)
+        ev = [
+            {"t": 100, "e": "up", "n": 1, "verdict": "tap", "ms": 40},
+            {"t": 300, "e": "up", "n": 2, "verdict": "swipe", "ms": 90},
+            {"t": 310, "e": "skip", "reason": "card"},
+            {"t": 1500, "e": "resume"},
+            {"t": 1900, "e": "up", "n": 3, "verdict": "swipe", "ms": 700},
+            {"t": 300, "e": "swipe", "n": 2, "candidates": [{"w": "a", "s": 0}], "applied": False},
+            {"t": 1900, "e": "swipe", "n": 3, "candidates": [{"w": "b", "s": 0}], "applied": True},
+        ]
+        swipes = rep.analyse(ev).swipes
+        self.assertEqual([(s.word, s.ms, s.after_tap_ms) for s in swipes], [("a", 90, 110), ("b", 700, 1100)])
+
+    def test_backdated_swipe_decode_over_one_second_late_preserves_document_and_corrections(self):
+        # a backdated swipe arriving >1 s after its lift must not trigger the restart reset (roborev #19563)
+        ev = [
+            {"t": 0, "e": "host", "chars": 0},
+            {"t": 300, "e": "up", "n": 2, "verdict": "swipe", "ms": 90},
+            {"t": 1800, "e": "ins", "text": "The"},
+            {"t": 1800, "e": "autocorrect", "from": "teh", "to": "The"},
+            {"t": 1801, "e": "ins", "text": " "},
+            {"t": 1900, "e": "up", "n": 3, "verdict": "swipe", "ms": 700},
+            {"t": 300, "e": "swipe", "n": 2, "candidates": [{"w": "a", "s": 0}], "applied": False},
+            {"t": 1900, "e": "swipe", "n": 3, "candidates": [{"w": "b", "s": 0}], "applied": False},
+            {"t": 2000, "e": "del"}, {"t": 2001, "e": "del"}, {"t": 2002, "e": "del"}, {"t": 2003, "e": "del"},
+            {"t": 2100, "e": "ins", "text": "teh "},
+        ]
+        r = rep.analyse(ev)
+        self.assertEqual([(s.word, s.ms) for s in r.swipes], [("a", 90), ("b", 700)])
+        self.assertEqual((dict(r.corrections_reverted), r.misses), ({"retyped": 1}, []))
+        self.assertAlmostEqual(r.span_s, 2.1, places=3)
+
+    def test_swipe_with_unknown_gesture_id_does_not_steal_next_swipes_timing(self):
+        # a late decode whose lift was never recorded must not take the timing of a later swipe (#171)
+        ev = [
+            {"t": 900, "e": "up", "n": 5, "verdict": "swipe", "ms": 700},
+            {"t": 950, "e": "swipe", "n": 4, "candidates": [{"w": "stale", "s": 0}], "applied": False},
+            {"t": 1000, "e": "swipe", "n": 5, "candidates": [{"w": "fresh", "s": 0}], "applied": True},
+        ]
+        swipes = rep.analyse(ev).swipes
+        self.assertEqual([(s.word, s.ms) for s in swipes], [("stale", None), ("fresh", 700)])
+
+    def test_manual_change_in_one_field_does_not_match_a_correction_in_another_field(self):
+        # manual The->Teh in field 1 and a later kept teh->The correction in field 2 (#171)
+        ev = [
+            {"t": 0, "e": "host", "chars": 0},
+            {"t": 10, "e": "ins", "text": "The "},
+            {"t": 20, "e": "del"}, {"t": 21, "e": "del"}, {"t": 22, "e": "del"}, {"t": 23, "e": "del"},
+            {"t": 30, "e": "ins", "text": "Teh "},
+            {"t": 1000, "e": "host", "chars": 0},
+            {"t": 1010, "e": "ins", "text": "The"},
+            {"t": 1010, "e": "autocorrect", "from": "teh", "to": "The"},
+            {"t": 1011, "e": "ins", "text": " "},
+        ]
+        r = rep.analyse(ev)
+        self.assertEqual((r.corrections, dict(r.corrections_reverted), r.misses), (1, {}, [("The", "Teh")]))
+
+    def test_manual_change_at_another_position_in_the_same_field_is_a_miss(self):
+        # kept teh->The at position 0, then a manual The->Teh later in the same field (#171)
+        ev = [
+            {"t": 0, "e": "host", "chars": 0},
+            {"t": 10, "e": "ins", "text": "The"},
+            {"t": 10, "e": "autocorrect", "from": "teh", "to": "The"},
+            {"t": 11, "e": "ins", "text": " "},
+            {"t": 100, "e": "ins", "text": "cat The "},
+            {"t": 200, "e": "del"}, {"t": 201, "e": "del"}, {"t": 202, "e": "del"}, {"t": 203, "e": "del"},
+            {"t": 300, "e": "ins", "text": "Teh "},
+        ]
+        r = rep.analyse(ev)
+        self.assertEqual((r.corrections, dict(r.corrections_reverted), r.misses), (1, {}, [("The", "Teh")]))
+
+    def test_retype_at_same_position_after_time_window_is_a_miss(self):
+        # teh->The at position 0, then edited at the same position past CORRECTION_RETYPE_MS (#171)
+        ev = [
+            {"t": 0, "e": "host", "chars": 0},
+            {"t": 1000, "e": "ins", "text": "The"},
+            {"t": 1000, "e": "autocorrect", "from": "teh", "to": "The"},
+            {"t": 1001, "e": "ins", "text": " "},
+            {"t": 1000 + rep.CORRECTION_RETYPE_MS + 1000, "e": "del"},
+            {"t": 1000 + rep.CORRECTION_RETYPE_MS + 1001, "e": "del"},
+            {"t": 1000 + rep.CORRECTION_RETYPE_MS + 1002, "e": "del"},
+            {"t": 1000 + rep.CORRECTION_RETYPE_MS + 1003, "e": "del"},
+            {"t": 1000 + rep.CORRECTION_RETYPE_MS + 1100, "e": "ins", "text": "Teh "},
+        ]
+        r = rep.analyse(ev)
+        self.assertEqual((r.corrections, dict(r.corrections_reverted), r.misses), (1, {}, [("The", "Teh")]))
+
+    def test_retype_at_same_position_via_trackpad_within_window_counts_as_retyped(self):
+        # teh->The at position 0, another word typed, cursor moved back to position 0 within window (#171)
+        ev = [
+            {"t": 0, "e": "host", "chars": 0},
+            {"t": 1000, "e": "ins", "text": "The"},
+            {"t": 1000, "e": "autocorrect", "from": "teh", "to": "The"},
+            {"t": 1001, "e": "ins", "text": " word "},
+            {"t": 3000, "e": "cursor", "by": -6},
+            {"t": 3100, "e": "del"}, {"t": 3101, "e": "del"}, {"t": 3102, "e": "del"},
+            {"t": 3500, "e": "ins", "text": "Teh "},
+        ]
+        r = rep.analyse(ev)
+        self.assertEqual((r.corrections, dict(r.corrections_reverted), r.misses), (1, {"retyped": 1}, []))
+
+    def test_real_order_autocorrect_after_earlier_delete_at_same_position_keeps_correction(self):
+        # "The " deleted, then "teh" autocorrected to "The " in real keyboard order, then deleted and retyped "teh "
+        ev = [
+            {"t": 0, "e": "host", "chars": 0},
+            {"t": 10, "e": "ins", "text": "The "},
+            {"t": 20, "e": "del"}, {"t": 21, "e": "del"}, {"t": 22, "e": "del"}, {"t": 23, "e": "del"},
+            {"t": 100, "e": "ins", "text": "teh"},
+            {"t": 110, "e": "del"}, {"t": 111, "e": "del"}, {"t": 112, "e": "del"},
+            {"t": 113, "e": "ins", "text": "The"},
+            {"t": 113, "e": "autocorrect", "from": "teh", "to": "The"},
+            {"t": 114, "e": "ins", "text": " "},
+            {"t": 200, "e": "del"}, {"t": 201, "e": "del"}, {"t": 202, "e": "del"}, {"t": 203, "e": "del"},
+            {"t": 300, "e": "ins", "text": "teh "},
+        ]
+        r = rep.analyse(ev)
+        self.assertEqual((r.corrections, dict(r.corrections_reverted), r.misses), (1, {"retyped": 1}, []))
+
     def test_an_empty_swipe_leaves_the_last_swipe_open(self):
         ev = [{"t": 0, "e": "host", "chars": 0}, {"t": 1, "e": "swipe", "candidates": [{"w": "hello", "s": 0}], "applied": True},
               {"t": 2, "e": "ins", "text": "hello"}, {"t": 2, "e": "swiped", "word": "hello", "alternatives": []},

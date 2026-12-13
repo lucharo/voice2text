@@ -12,4 +12,10 @@ protocol AudioSource: AnyObject, Sendable {
   var level: Float { get }
   /// The input the session records from, nil when it is off.
   var microphone: Microphone? { get }
+  /// Switches to `choice` while keeping an active session (and any audio already captured) alive (#248).
+  func switchMicrophone(to choice: MicrophoneChoice) throws
+}
+
+extension AudioSource {
+  func switchMicrophone(to choice: MicrophoneChoice) throws {}
 }

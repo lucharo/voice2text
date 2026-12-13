@@ -556,8 +556,15 @@ def cmd_config(argv: list[str]) -> int:
         pairs = list(zip(a.set[1::2], a.set[2::2]))
         cfg = config.set_values(pairs)
         if not a.json:
+            eff = config.settings(cfg)
             for setting, _ in pairs:
-                print(f"{setting} = {config.settings(cfg)[setting]!r}  ({config.config_path()})")
+                if setting.startswith("cleanup.apps."):
+                    app_key = setting[len("cleanup.apps.") :].strip()
+                    hit = config.app_mode_override(cfg.app_modes, app_name=app_key, bundle_id=app_key)
+                    shown = repr(hit[1]) if hit is not None else "default"
+                    print(f"{setting} = {shown}  ({config.config_path()})")
+                else:
+                    print(f"{setting} = {eff[setting]!r}  ({config.config_path()})")
             return 0
     if a.json:
         from . import models
@@ -568,6 +575,7 @@ def cmd_config(argv: list[str]) -> int:
             "config": str(config.config_path()),
             "settings": config.settings(cfg),
             "models": models.pickers(cfg),
+            "processing": config.processing_metadata(),
         }))
         return 0
     if a.init:

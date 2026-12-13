@@ -778,6 +778,27 @@ def check_and_request_permissions() -> bool:
     return newly_granted
 
 
+def _frontmost_app() -> tuple[str | None, str | None]:
+    """`(localizedName, bundleIdentifier)` of the frontmost macOS app, or `(None, None)`.
+
+    Read at dictation start so per-app processing mode (#233) knows whether the user
+    is dictating into a terminal, editor, agent, browser or chat window.
+    """
+    if sys.platform != "darwin":
+        return None, None
+    try:
+        import AppKit
+
+        front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+        if front is None:
+            return None, None
+        name = front.localizedName()
+        bundle = front.bundleIdentifier()
+        return (str(name) if name else None, str(bundle) if bundle else None)
+    except Exception:
+        return None, None
+
+
 class LiveTranscription:
     """A recording being transcribed while it is still going (issue #12).
 
@@ -787,8 +808,13 @@ class LiveTranscription:
     until the hotkey thread calls `finish` or `cancel`.
     """
 
-    def __init__(self, frames: list[np.ndarray]):
+    def __init__(
+        self,
+        frames: list[np.ndarray],
+        target_app: tuple[str | None, str | None] | None = None,
+    ):
         self.frames = frames
+        self.target_app = target_app
         self.fed = 0  # frames already handed to the feeder
         self.done = threading.Event()
         self.cancelled = False
@@ -953,7 +979,29 @@ class VoiceToText:
         self.vocabulary: list[str] = []  # from dictionary.txt; refreshed per dictation
         self.replacements: list[tuple[str, str]] = []
         self.dictionary_mtime = -1.0
+        self.target_app: tuple[str | None, str | None] | None = None
+        self._job_target_apps: dict[int, tuple[str | None, str | None] | None] = {}
         self.status_details = self._details(cfg)
+
+    def _processing_mode_for(
+        self, target_app: tuple[str | None, str | None] | None
+    ) -> tuple[str, str]:
+        """Resolve `(processing_mode, source)` for `target_app` under current config."""
+        if self.cleaner is None and not self.cleanup_failed:
+            return "none", "off"
+        app_name, bundle_id = target_app if target_app else (None, None)
+        effective = (
+            self.cfg
+            if self.cfg.cleanup_enabled
+            else Config(
+                cleanup_enabled=True,
+                cleanup_per_app=self.cfg.cleanup_per_app,
+                app_modes=self.cfg.app_modes,
+            )
+        )
+        return config.processing_mode_for_app(
+            effective, app_name=app_name, bundle_id=bundle_id
+        )
 
     @staticmethod
     def _details(cfg: Config) -> dict:
@@ -1463,6 +1511,7 @@ class VoiceToText:
             self.cancel_requested = False
             self.current_audio = None
             self.delivered = False
+            self.target_app = _frontmost_app()
             self.recording_input_id = self.default_seen_id = self.devices_input_id
             if show:
                 self._show_recording()
@@ -1492,9 +1541,11 @@ class VoiceToText:
             logger.info("Recording...")
             # the models' memory comes back while the user speaks, not after (#168)
             getattr(self.stt, "prefetch", lambda: None)()
-            getattr(self.cleaner, "prefetch", lambda: None)()
+            processing_mode, _ = self._processing_mode_for(self.target_app)
+            if processing_mode == "cleanup":
+                getattr(self.cleaner, "prefetch", lambda: None)()
             if self.can_stream():
-                self.live = LiveTranscription(self.frames)
+                self.live = LiveTranscription(self.frames, target_app=self.target_app)
                 self.jobs.put(self.live)
             else:
                 self.warm_stt_requested.set()
@@ -1575,6 +1626,7 @@ class VoiceToText:
                 elif self.frames:
                     frames, self.frames = self.frames, []
                     self.processing = True
+                    self._job_target_apps[id(frames)] = self.target_app
                     self.jobs.put((frames, duration))
                     self._await_cleanup_shown()
                 else:
@@ -1592,8 +1644,17 @@ class VoiceToText:
         elif self.cleanup_pending:
             self._set_state("loading-cleanup")
 
-    def process_audio(self, frames: list[np.ndarray], audio_s: float):
+    def process_audio(
+        self,
+        frames: list[np.ndarray],
+        audio_s: float,
+        target_app: tuple[str | None, str | None] | None = None,
+    ):
         next_state, error_message, levels = "idle", "", None
+        if target_app is None:
+            target_app = self._job_target_apps.pop(id(frames), None)
+        else:
+            self._job_target_apps.pop(id(frames), None)
         self.rate_info = {}
         self.kept_audio = None
         self.kept_audio_ts = None
@@ -1621,7 +1682,14 @@ class VoiceToText:
                     self._no_speech(audio_s, levels, stt_s)
                     return
 
-                self._deliver(raw_text, audio_s, stt_s, streamed=False, levels=levels)
+                self._deliver(
+                    raw_text,
+                    audio_s,
+                    stt_s,
+                    streamed=False,
+                    levels=levels,
+                    target_app=target_app,
+                )
             except Exception as error:
                 next_state, error_message = "error", f"{type(error).__name__}: {error}"
                 logger.exception(f"Transcription failed: {error}")
@@ -1854,8 +1922,13 @@ class VoiceToText:
                 stream.start()
                 tail_previews = False
             logged = 0  # samples heard when the log last said so (Nemotron)
-            # off for the recording once a segment fails: then it is all cleaned after Stop
-            early = EarlyCleanup() if self.cleaner is not None else None
+            # off for the recording once a segment fails, or when this app uses mode `none`
+            live_mode, _ = self._processing_mode_for(live.target_app)
+            early = (
+                EarlyCleanup()
+                if self.cleaner is not None and live_mode == "cleanup"
+                else None
+            )
             if not live.done.is_set():
                 self._warm_stt_if_idle()
             while True:
@@ -1963,6 +2036,7 @@ class VoiceToText:
                 streamed=streamed,
                 levels=levels,
                 early=early,
+                target_app=live.target_app,
             )
         except Exception as error:
             with self.lifecycle_lock:
@@ -1998,6 +2072,7 @@ class VoiceToText:
                             stt_s,
                             streamed=False,
                             levels=levels,
+                            target_app=live.target_app,
                         )
                     else:
                         self._no_speech(live.duration, levels, stt_s)
@@ -2034,6 +2109,98 @@ class VoiceToText:
         )
         self._set_state("recording", partial=text)
 
+    def _apply_processing_mode(
+        self,
+        processing_mode: str,
+        raw_text: str,
+        early: EarlyCleanup | None,
+        target_app: tuple[str | None, str | None] | None,
+    ) -> tuple[str, float, dict, dict, bool]:
+        """Run the resolved per-app processing mode (`none` | `cleanup`; extensible for
+        future modes such as a terminal command mode).
+
+        Returns `(processed_text, elapsed_s, stats, extra, used_cleanup)`.
+        """
+        if processing_mode == "none" or self.cleaner is None:
+            if processing_mode == "none" and self.cleaner is not None and target_app:
+                app_label = target_app[0] or target_app[1]
+                if app_label:
+                    logger.info(f"Skipping cleanup for {app_label} (mode: none)")
+            return raw_text, 0.0, {}, {}, False
+        if processing_mode == "cleanup":
+            return self._run_cleanup_mode(raw_text, early)
+        logger.warning(f"Unknown processing mode {processing_mode!r}; keeping raw text")
+        return raw_text, 0.0, {}, {}, False
+
+    def _run_cleanup_mode(
+        self, raw_text: str, early: EarlyCleanup | None
+    ) -> tuple[str, float, dict, dict, bool]:
+        """The `cleanup` processing mode: LLM punctuation/filler pass with early segments."""
+        self._set_state("cleaning")
+        cleaned_text, cleanup_s, stats, extra = raw_text, 0.0, {}, {}
+        rest = early.stream.rest(raw_text) if early and early.parts else None
+        if early and early.parts and rest is None:
+            logger.warning(
+                "The transcript changed under the sentences cleaned while recording; "
+                "cleaning all of it"
+            )
+        to_clean = raw_text if rest is None else rest
+        logger.info("Cleaning up...")
+        stall_s = cleanup_stall_s(to_clean)
+        # Once past the stall mark, Python writes every thread's stack to stderr,
+        # which the menu app keeps in v2t.log; the watchdog is cancelled on time.
+        faulthandler.dump_traceback_later(stall_s)
+        try:
+            try:
+                if to_clean:
+                    cleaned_text, _ttft, cleanup_s = self.cleaner.cleanup(
+                        to_clean, self.cfg.mode
+                    )
+                    stats = getattr(self.cleaner, "last_stats", None)
+                else:  # Stop fell right after a cleaned sentence
+                    cleaned_text, cleanup_s, stats = "", 0.0, {}
+            finally:
+                faulthandler.cancel_dump_traceback_later()
+            if not isinstance(stats, dict):  # engines without chunk stats
+                stats = {}
+            if to_clean and not cleaned_text:
+                raise RuntimeError("empty response")
+            if rest is not None and early is not None:
+                cleaned_text = " ".join([*early.parts, cleaned_text]).strip()
+                stats = {
+                    key: stats.get(key, 0) + early.stats.get(key, 0)
+                    for key in {*stats, *early.stats}
+                }
+                extra = {
+                    "cleaned_while_recording": len(early.stream.taken),
+                    "early_cleanup_s": round(early.seconds, 3),
+                }
+            if cleanup_s > stall_s:
+                logger.warning(
+                    f"Cleanup took {cleanup_s:.1f}s, past its {stall_s:.1f}s stall mark: "
+                    "the thread stacks above show where each thread was"
+                )
+            logger.info(
+                f"Cleaned {len(cleaned_text)} characters ({cleanup_s:.2f}s"
+                + (
+                    f" after release; {len(early.stream.taken)} words cleaned while "
+                    f"recording in {early.seconds:.2f}s)"
+                    if extra and early is not None
+                    else ")"
+                )
+            )
+            if stats.get("guarded") or stats.get("limited"):
+                logger.warning(
+                    f"Cleanup kept raw text for {stats.get('guarded', 0)} chunk(s) "
+                    f"that changed length too much and {stats.get('limited', 0)} "
+                    f"that hit the token limit (of {stats.get('chunks', 0)})"
+                )
+        except Exception as e:
+            logger.error(f"LLM cleanup failed: {e}")
+            logger.warning("Falling back to raw transcription")
+            cleaned_text = raw_text
+        return cleaned_text, cleanup_s, stats, extra, True
+
     def _deliver(
         self,
         raw_text: str,
@@ -2042,8 +2209,9 @@ class VoiceToText:
         streamed: bool,
         levels: dict | None = None,
         early: EarlyCleanup | None = None,
+        target_app: tuple[str | None, str | None] | None = None,
     ) -> None:
-        """Clean up, paste and record one transcription. Raises on failure.
+        """Process, paste and record one transcription. Raises on failure.
 
         With `early`, the segments it cleaned while recording are kept and only the
         rest of `raw_text` is cleaned now, unless the text no longer begins with them.
@@ -2051,76 +2219,24 @@ class VoiceToText:
         if self.cancel_requested:
             return
         levels = levels or {}
-        if self.cleanup_failed:  # kept for `v2t history`, never pasted uncleaned (#212)
+        processing_mode, _mode_source = self._processing_mode_for(target_app)
+        app_label = (target_app[0] or target_app[1]) if target_app else None
+        if self.cleanup_failed and processing_mode == "cleanup":  # kept for `v2t history`, never pasted uncleaned (#212)
             logger.warning("Not pasted: the cleanup model did not load; the raw text is in history")
-            self._record(audio_s, levels, streamed=streamed, stt_s=round(stt_s, 3), raw=raw_text,
-                         outcome=f"error: {self.cleanup_failed}")
+            self._record(
+                audio_s,
+                levels,
+                streamed=streamed,
+                stt_s=round(stt_s, 3),
+                raw=raw_text,
+                app=app_label,
+                processing_mode=processing_mode,
+                outcome=f"error: {self.cleanup_failed}",
+            )
             return
-        cleaned_text, cleanup_s, stats = raw_text, 0.0, {}
-        extra: dict = {}
-        if self.cleaner is not None:
-            self._set_state("cleaning")
-            rest = early.stream.rest(raw_text) if early and early.parts else None
-            if early and early.parts and rest is None:
-                logger.warning(
-                    "The transcript changed under the sentences cleaned while recording; "
-                    "cleaning all of it"
-                )
-            to_clean = raw_text if rest is None else rest
-            logger.info("Cleaning up...")
-            stall_s = cleanup_stall_s(to_clean)
-            # Once past the stall mark, Python writes every thread's stack to stderr,
-            # which the menu app keeps in v2t.log; the watchdog is cancelled on time.
-            faulthandler.dump_traceback_later(stall_s)
-            try:
-                try:
-                    if to_clean:
-                        cleaned_text, _ttft, cleanup_s = self.cleaner.cleanup(
-                            to_clean, self.cfg.mode
-                        )
-                        stats = getattr(self.cleaner, "last_stats", None)
-                    else:  # Stop fell right after a cleaned sentence
-                        cleaned_text, cleanup_s, stats = "", 0.0, {}
-                finally:
-                    faulthandler.cancel_dump_traceback_later()
-                if not isinstance(stats, dict):  # engines without chunk stats
-                    stats = {}
-                if to_clean and not cleaned_text:
-                    raise RuntimeError("empty response")
-                if rest is not None and early is not None:
-                    cleaned_text = " ".join([*early.parts, cleaned_text]).strip()
-                    stats = {
-                        key: stats.get(key, 0) + early.stats.get(key, 0)
-                        for key in {*stats, *early.stats}
-                    }
-                    extra = {
-                        "cleaned_while_recording": len(early.stream.taken),
-                        "early_cleanup_s": round(early.seconds, 3),
-                    }
-                if cleanup_s > stall_s:
-                    logger.warning(
-                        f"Cleanup took {cleanup_s:.1f}s, past its {stall_s:.1f}s stall mark: "
-                        "the thread stacks above show where each thread was"
-                    )
-                logger.info(
-                    f"Cleaned {len(cleaned_text)} characters ({cleanup_s:.2f}s"
-                    + (
-                        f" after release; {len(early.stream.taken)} words cleaned while "
-                        f"recording in {early.seconds:.2f}s)"
-                        if extra and early is not None
-                        else ")"
-                    )
-                )
-                if stats.get("guarded") or stats.get("limited"):
-                    logger.warning(
-                        f"Cleanup kept raw text for {stats.get('guarded', 0)} chunk(s) "
-                        f"that changed length too much and {stats.get('limited', 0)} "
-                        f"that hit the token limit (of {stats.get('chunks', 0)})"
-                    )
-            except Exception as e:
-                logger.error(f"LLM cleanup failed: {e}")
-                logger.warning("Falling back to raw transcription")
-                cleaned_text = raw_text
+        cleaned_text, cleanup_s, stats, extra, used_cleanup = self._apply_processing_mode(
+            processing_mode, raw_text, early, target_app
+        )
         cleaned_text = config.join_spelled_acronyms(cleaned_text)
         fired = config.replacements_fired(cleaned_text, self.replacements)
         cleaned_text = config.apply_replacements(cleaned_text, self.replacements)
@@ -2156,9 +2272,11 @@ class VoiceToText:
             level_warning=warning or None,
             streamed=streamed,
             stt_s=round(stt_s, 3),
-            cleanup_engine=self.cfg.cleanup_engine if self.cleaner else None,
-            cleanup_model=self.cleaner.model_id if self.cleaner else None,
+            cleanup_engine=self.cfg.cleanup_engine if used_cleanup else None,
+            cleanup_model=self.cleaner.model_id if used_cleanup and self.cleaner else None,
             mode=self.cfg.mode,
+            app=app_label,
+            processing_mode=processing_mode,
             cleanup_chunks=stats.get("chunks"),
             cleanup_guarded=stats.get("guarded"),
             cleanup_limited=stats.get("limited"),
@@ -2748,6 +2866,7 @@ class VoiceToText:
             if not isinstance(job, tuple):  # the shutdown sentinel; no streamed jobs without a model
                 continue
             frames, duration = job
+            self._job_target_apps.pop(id(frames), None)
             self.kept_audio = None
             self.kept_audio_ts = None
             audio = self._measured_audio(frames)
