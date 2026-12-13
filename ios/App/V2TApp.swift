@@ -242,25 +242,24 @@ struct ModelRow: View {
 /// Which microphone dictation uses: this iPhone's by default, or a connected headset's or AirPods'.
 struct MicrophoneRow: View {
   @EnvironmentObject var dictation: DictationService
-  @State private var choice = Settings.shared.microphoneChoice
   var body: some View {
+    let choice = Binding(
+      get: { dictation.microphoneChoice },
+      set: { dictation.chooseMicrophone($0) }
+    )
     VStack(alignment: .leading, spacing: 2) {
-      Picker("Microphone", selection: $choice) {
+      Picker("Microphone", selection: choice) {
         Text("This \(dictation.recommendation.deviceName)").tag(MicrophoneChoice.iPhone)
         Text("Connected headset").tag(MicrophoneChoice.connected)
       }
       .accessibilityIdentifier("v2t.microphoneChoice")
-      // a choice made mid-dictation could only apply by restarting the session, which may be in the background
       .disabled(!DictationService.allowsMicrophoneChange(dictation.state))
-      Text(choice == .iPhone
+      Text(dictation.microphoneChoice == .iPhone
         ? "Speak towards your \(dictation.recommendation.deviceName). AirPods and other headphones keep playing music in full quality."
         : "Uses AirPods or a wired headset when one is connected. With AirPods, music drops to call quality while the mic is ready.")
         .font(.footnote).foregroundStyle(.secondary)
     }
-    .onChange(of: choice) {
-      Settings.shared.microphoneChoice = choice
-      dictation.applyMicrophoneChoice()
-    }
+    .onAppear { dictation.refreshMicrophoneChoice() }
   }
 }
 

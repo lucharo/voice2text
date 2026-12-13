@@ -153,6 +153,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     panel.levelsSource = { [weak self] in self?.dictation.levels() }
     panel.listeningSinceSource = { [weak self] in self?.dictation.listeningSince() }
     panel.microphoneSource = { [weak self] in self?.dictation.microphone() }
+    panel.microphoneChoiceSource = { [weak self] in self?.dictation.microphoneChoice ?? .iPhone }
+    panel.onChooseMicrophone = { [weak self] choice in
+      guard let self else { return }
+      self.dlog("mic-choice", [.init("choice", .s(choice.rawValue)), .init("from", .s("recording"))])
+      self.dictation.chooseMicrophone(choice)
+      self.panel.refreshMicrophone(force: true)
+    }
+    panel.onPickerToggle = { [weak self] in self?.updateHeight() }
     dictation.onNotice = { [weak self] in self?.bar.showNotice($0) }
     panel.onStateChange = { [weak self] state in self?.showDictation(state) }
     panel.isHidden = true
@@ -211,6 +219,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     emojiPanel?.reload()  // the default skin tone may have changed in the app meanwhile
     emojiSearch?.refresh()
     dictation.attach()
+    panel.canChooseMicrophone = hasFullAccess || Settings.shared.previewRecording != nil
     if let p = Settings.shared.previewRecording {
       if p == "ready" {
         showHistory(true, ready: true)  // UI tests: the keyboard as it stays after a dictation (#282)
@@ -759,6 +768,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         showHistory(true)
         listFromReady = .some(status)
       }
+      p.microphoneChoice = dictation.microphoneChoice
+      p.activeMicrophone = dictation.microphone()
+      p.showsMicrophonePicker = hasFullAccess || Settings.shared.previewRecording != nil
+      p.onChooseMicrophone = { [weak self] choice in
+        guard let self else { return }
+        self.dlog("mic-choice", [.init("choice", .s(choice.rawValue)), .init("from", .s(ready ? "ready" : "history"))])
+        self.dictation.chooseMicrophone(choice)
+        self.historyPanel?.activeMicrophone = self.dictation.microphone()
+      }
+      p.onPickerToggle = { [weak self] in self?.updateHeight() }
       p.translatesAutoresizingMaskIntoConstraints = false
       view.insertSubview(p, belowSubview: panel)
       NSLayoutConstraint.activate([
@@ -908,9 +927,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   private func updateHeight() {
-    let readyStrip = historyPanel?.ready ?? false
-    heightConstraint?.constant = (panel.isCompact && !panel.isHidden) || readyStrip
-      ? RecordingPanel.stripHeight : barHeight + keyboardView.layout.height
+    if panel.isCompact, !panel.isHidden {
+      heightConstraint?.constant = panel.preferredCompactHeight
+    } else if let h = historyPanel, h.ready {
+      heightConstraint?.constant = h.preferredReadyHeight
+    } else {
+      heightConstraint?.constant = barHeight + keyboardView.layout.height
+    }
   }
 
   // MARK: dictation
@@ -1000,6 +1023,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// Replaces the keys while dictating; the keys come back once the text is in.
   private func showDictation(_ state: DictationState) {
+    historyPanel?.activeMicrophone = dictation.microphone()
+    historyPanel?.microphoneChoice = dictation.microphoneChoice
     if state != loggedDictationState {  // the report times the mic key to the panel from these lines
       loggedDictationState = state
       dlog("dictation-state", [.init("state", .s(state.rawValue))])
@@ -1011,6 +1036,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       setPanel(visible: false)
       enterReadyIfNeeded()
       showDoneIn()
+      return
+    }
+    if panel.preview, !active {
+      panel.refreshMicrophone(force: true)
       return
     }
     if active { readyAfter = false }
