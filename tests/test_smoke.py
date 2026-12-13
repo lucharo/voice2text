@@ -5652,6 +5652,51 @@ class V2TSmokeTests(unittest.TestCase):
                 text, _counts = backends.keep_spoken_words(raw, clean, ["Claude", "Claude Code"])
                 self.assertEqual(text, expected)
 
+    def test_keep_spoken_words_keeps_a_numbers_sign_point_currency_and_unit(self):
+        # (#315) a number the dictation has in digits keeps its sign, point, currency and unit, and a
+        # unit or sign word goes only when the written number carries it, in both modes
+        cases = [
+            ("take 1.5 milligrams", "Take 15 milligrams.", "Take 1.5 milligrams."),
+            ("it is -40 degrees", "It is 40 degrees.", "It is -40 degrees."),
+            ("it costs €50", "It costs $50.", "It costs €50."),
+            ("half is 1/2", "Half is 12.", "Half is 1/2."),
+            ("it costs 53 cents", "It costs $53.", "It costs 53 cents."),
+            ("it is minus 40 degrees", "It is 40 degrees.", "It is minus 40 degrees."),
+            ("about 50 percent", "About 50.", "About 50 percent."),
+            ("meet at 3 pm", "Meet at 3.", "Meet at 3 pm."),
+            ("it costs 50 euros", "It costs $50.", "It costs 50 euros."),
+            ("about fifty percent", "About 50.", "About fifty percent."),
+            ("meet at three pm", "Meet at 3.", "Meet at three pm."),
+            ("it costs fifty euros", "It costs $50.", "It costs fifty euros."),
+            ("one cent", "$1.", "one cent."),
+            ("fifty pence", "$0.50.", "fifty pence."),
+            ("fifty three cents", "£0.53.", "fifty three cents."),
+            # ... and every way of writing the same amount stays
+            ("take 1.5 milligrams", "Take 1.5 milligrams.", "Take 1.5 milligrams."),
+            ("it costs 53 cents", "It costs $0.53.", "It costs $0.53."),
+            ("it costs 53 cents", "It costs 53¢.", "It costs 53¢."),
+            ("it is minus 40", "It is -40.", "It is -40."),
+            ("it costs 40 dollars", "It costs $40.", "It costs $40."),
+            ("we sold 2,500", "We sold 2500.", "We sold 2500."),
+            ("about fifty percent", "About 50%.", "About 50%."),
+            ("about fifty per cent", "About 50%.", "About 50%."),
+            ("meet at three pm", "Meet at 3pm.", "Meet at 3pm."),
+            ("meet at three pm", "Meet at 3 p.m.", "Meet at 3 p.m."),
+            ("it costs fifty euros", "It costs €50.", "It costs €50."),
+            ("one cent", "1¢.", "1¢."),
+            ("fifty pence", "£0.50.", "£0.50."),
+        ]
+        for disfluencies in (False, True):
+            for raw, clean, expected in cases:
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+            # a hyphen after a letter is no minus: a dictionary term only re-punctuated stays
+            for raw, clean in (("ask GPT4", "Ask GPT-4."), ("the COVID19 data", "The COVID-19 data.")):
+                with self.subTest(raw=raw, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, ["GPT-4", "COVID-19"], disfluencies=disfluencies)
+                    self.assertEqual(text, clean)
+
     def test_keep_spoken_words_keeps_a_number_in_digits_only_with_the_value_said(self):
         # (#258) the number words come back when the digits say another amount
         cases = [
