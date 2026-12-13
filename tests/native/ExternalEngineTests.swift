@@ -240,7 +240,51 @@ func runTests() {
         check(signals.count == 1, "reused PID never receives SIGKILL")
         if case .failed = outcome { } else { check(false, "reused PID returns failed, got \(String(describing: outcome))") }
         t4.cancel()
-        print("ok   ExternalEngineTakeover handles SIGTERM, SIGKILL grace, live work preservation, and PID reuse")
+
+        // 2e. Live terminal holder whose terminal closes mid-takeover becomes stale and escalates to SIGKILL.
+        try! "{}".write(to: statusURL, atomically: true, encoding: .utf8)
+        holder = 704
+        var terminalAlive = true
+        signals = []
+        fakeNow = Date(timeIntervalSince1970: 5000)
+        outcome = nil
+        let t5 = ExternalEngineTakeover(
+            pid: 704, wasStale: false, lockURL: lockURL, statusURL: statusURL,
+            grace: 5, killWait: 2, pollInterval: 100,
+            probe: ExternalEngineProbe(
+                inspectProcess: { _ in
+                    terminalAlive
+                        ? ProcessSnapshot(pid: 704, ppid: 400, uid: 501, controllingTTY: 0x10000001, hasActiveCTTY: true, startTime: 4990)
+                        : ProcessSnapshot(pid: 704, ppid: 1, uid: 501, controllingTTY: -1, hasActiveCTTY: false, startTime: 4990)
+                },
+                isAlive: { _ in holder != nil },
+                consoleLoginTime: { nil }
+            ),
+            lockHolder: { _ in holder },
+            sendSignal: { pid, sig in signals.append((pid, sig)); return 0 },
+            now: { fakeNow },
+            onDone: { outcome = $0 }
+        )
+        t5.begin()
+        fakeNow = Date(timeIntervalSince1970: 5020)
+        t5.step()
+        check(signals.count == 1, "live terminal holder with status.json stays protected before terminal closes")
+        // Terminal closes at t=5020 -> holder becomes stale; grace runs from t=5020..5025.
+        terminalAlive = false
+        t5.step()
+        check(signals.count == 1, "no immediate SIGKILL on the first stale poll")
+        fakeNow = Date(timeIntervalSince1970: 5024.9)
+        t5.step()
+        check(signals.count == 1, "still inside stale grace period")
+        fakeNow = Date(timeIntervalSince1970: 5025.0)
+        t5.step()
+        check(signals.count == 2 && signals[1] == (704, SIGKILL),
+              "terminal-to-stale transition during takeover escalates to SIGKILL after grace even with status.json present")
+        holder = nil
+        t5.step()
+        check(outcome == .readyToStart, "lock release after SIGKILL completes with readyToStart")
+        t5.cancel()
+        print("ok   ExternalEngineTakeover handles SIGTERM, SIGKILL grace, live work preservation, terminal-to-stale, and PID reuse")
     }
 
     // 3. Real OS test: orphaned no-tty holder reparented to launchd (ppid == 1)

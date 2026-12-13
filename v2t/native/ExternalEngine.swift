@@ -173,6 +173,7 @@ final class ExternalEngineTakeover {
 
     private var initialStartTime: TimeInterval?
     private var startedAt = Date()
+    private var becameStaleAt: Date?
     private var statusClearedAt: Date?
     private var killSentAt: Date?
     private var timer: Timer?
@@ -222,6 +223,7 @@ final class ExternalEngineTakeover {
         }
         initialStartTime = probe.inspectProcess(pid)?.startTime
         startedAt = now()
+        becameStaleAt = wasStale ? startedAt : nil
         onLog("taking over from \(wasStale ? "stale" : "terminal") engine (pid \(pid))")
         if sendSignal(pid, SIGTERM) != 0 {
             let err = errno
@@ -277,11 +279,15 @@ final class ExternalEngineTakeover {
             }
             return
         }
+        if becameStaleAt == nil, probe.classify(pid: pid).isStale {
+            becameStaleAt = current
+        }
         let shouldKill: Bool
-        if wasStale {
-            // An orphaned or dead-session engine may be wedged on a dead Mach port and
-            // ignore SIGTERM without ever clearing status.json.
-            shouldKill = current.timeIntervalSince(startedAt) >= grace
+        if let staleSince = becameStaleAt {
+            // An orphaned or dead-session engine (from the start, or whose terminal closed
+            // mid-takeover) may be wedged on a dead Mach port and ignore SIGTERM without
+            // clearing status.json.
+            shouldKill = current.timeIntervalSince(staleSince) >= grace
         } else if !FileManager.default.fileExists(atPath: statusURL.path) {
             // Live terminal engine: preserve active work until it clears status.json,
             // then escalate only if teardown hangs past `grace` (same rule as terminateEngine).
