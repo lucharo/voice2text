@@ -6,6 +6,8 @@ import Foundation
 /// with macOS `say`.
 final class FixtureAudio: AudioSource, @unchecked Sendable {
   private let samples: [Float]
+  private let lock = NSLock()
+  private var choice: MicrophoneChoice = Settings.shared.microphoneChoice
   private(set) var running = false
   init?(path: String) {
     guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
@@ -18,12 +20,24 @@ final class FixtureAudio: AudioSource, @unchecked Sendable {
   private let fails = ProcessInfo.processInfo.environment["V2T_FIXTURE_MIC_FAILS"] != nil
   func warmUp() throws {
     if fails { throw NSError(domain: "FixtureAudio", code: 1, userInfo: [NSLocalizedDescriptionKey: "microphone unavailable (test)"]) }
+    lock.lock(); choice = Settings.shared.microphoneChoice; lock.unlock()
     running = true
   }
-  /// A fixed name, so a UI test can check the keyboard shows the input without depending on the Mac's.
-  var microphone: Microphone? { running ? Microphone(name: "Test clip") : nil }
+  func switchMicrophone(to newChoice: MicrophoneChoice) throws {
+    if fails { throw NSError(domain: "FixtureAudio", code: 1, userInfo: [NSLocalizedDescriptionKey: "microphone unavailable (test)"]) }
+    lock.lock(); choice = newChoice; lock.unlock()
+  }
+  /// Fixed names per choice, so UI tests check both initial mic display and live mid-dictation switching (#248).
+  var microphone: Microphone? {
+    guard running || began != nil else { return nil }
+    lock.lock(); let c = choice; lock.unlock()
+    return Microphone(name: c == .connected ? "Test headset" : "Test clip")
+  }
   func coolDown() { running = false }
-  func begin() { began = Date() }
+  func begin() {
+    lock.lock(); choice = Settings.shared.microphoneChoice; lock.unlock()
+    began = Date()
+  }
   func end() -> [Float] { began = nil; return samples }
   /// The part of the clip a microphone would have delivered by now.
   func captured(from offset: Int) -> [Float] {
