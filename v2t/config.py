@@ -13,6 +13,7 @@ Zero config works: the defaults below are the shipped behaviour
 from __future__ import annotations
 
 import contextlib
+import copy
 import fcntl
 import json
 import os
@@ -649,16 +650,17 @@ def set_values(pairs: list[tuple[str, str]]) -> Config:
     with open(_private_dir(run_dir()) / "config.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         path = config_path().resolve()  # a symlinked config (dotfiles) keeps its link
-        text = path.read_text() if path.exists() else DEFAULT_TOML
+        original_text = path.read_text() if path.exists() else DEFAULT_TOML
+        text = original_text
+        try:
+            before_doc = tomllib.loads(original_text)
+        except tomllib.TOMLDecodeError as error:
+            raise SystemExit(f"cannot read {path}: {error}") from None
         overrides: dict = {}
         touched_apps = any(section == "cleanup.apps" for section, *_ in parsed)
         app_modes: dict = {}
         if touched_apps and path.exists():
-            try:
-                raw_doc = tomllib.loads(text)
-            except tomllib.TOMLDecodeError as error:
-                raise SystemExit(f"cannot read {path}: {error}") from None
-            raw_apps = raw_doc.get("cleanup", {}).get("apps", {})
+            raw_apps = before_doc.get("cleanup", {}).get("apps", {})
             if isinstance(raw_apps, dict):
                 app_modes = dict(raw_apps)
         for section, key, attr, value, _literal in parsed:
@@ -687,6 +689,8 @@ def set_values(pairs: list[tuple[str, str]]) -> Config:
         except tomllib.TOMLDecodeError as error:
             names = ", ".join(setting for setting, _ in pairs)
             raise SystemExit(f"could not write {names} to {path}: {error}") from None
+        # Verify every requested change landed AND no unrelated table/key/multiline value changed.
+        expected_doc = copy.deepcopy(before_doc)
         for (setting, _), (section, key, _, value, _) in zip(pairs, parsed):
             if section == "cleanup.apps":
                 written_apps = loaded.get("cleanup", {}).get("apps", {})
@@ -698,10 +702,30 @@ def set_values(pairs: list[tuple[str, str]]) -> Config:
                         raise SystemExit(f"could not remove {setting} from {path}")
                 elif matched != [value]:
                     raise SystemExit(f"could not write {setting} to {path}")
+                expected_cleanup = expected_doc.setdefault("cleanup", {})
+                if not isinstance(expected_cleanup, dict):
+                    raise SystemExit(f"could not write {setting} to {path}")
+                expected_apps = expected_cleanup.get("apps")
+                if not isinstance(expected_apps, dict):
+                    expected_apps = {}
+                    expected_cleanup["apps"] = expected_apps
+                for existing in [k for k in expected_apps if k.strip().lower() == key.lower()]:
+                    del expected_apps[existing]
+                if value is not None:
+                    expected_apps[key] = value
+                elif not expected_apps and "apps" not in loaded.get("cleanup", {}):
+                    expected_cleanup.pop("apps", None)
             else:
                 written = loaded.get(section, {}).get(key)
                 if written != value:
                     raise SystemExit(f"could not write {setting} to {path}")
+                expected_section = expected_doc.setdefault(section, {})
+                if not isinstance(expected_section, dict):
+                    raise SystemExit(f"could not write {setting} to {path}")
+                expected_section[key] = value
+        if loaded != expected_doc:
+            names = ", ".join(setting for setting, _ in pairs)
+            raise SystemExit(f"could not write {names} to {path} without changing other settings")
         _config_parent(path)
         fd, temp = tempfile.mkstemp(dir=path.parent)
         with os.fdopen(fd, "w") as handle:
@@ -770,21 +794,69 @@ def _keys_match(found: str, target: str, ignore_case: bool) -> bool:
     return found.strip().lower() == target.strip().lower() if ignore_case else found == target
 
 
+def _advance_multiline(line: str, delim: str | None) -> str | None:
+    """Track TOML multiline string delimiters (`\"\"\"` / `'''`) across lines so text
+    inside multiline strings is never parsed as a table header or assignment."""
+    i, n = 0, len(line)
+    in_single: str | None = None
+    while i < n:
+        if delim is not None:
+            if delim == '"""' and line[i] == "\\":
+                i += 2
+                continue
+            if line.startswith(delim, i):
+                delim = None
+                i += 3
+                continue
+            i += 1
+            continue
+        if in_single is not None:
+            if in_single == '"' and line[i] == "\\":
+                i += 2
+                continue
+            if line[i] == in_single:
+                in_single = None
+            i += 1
+            continue
+        ch = line[i]
+        if ch == "#":
+            break
+        if line.startswith('"""', i):
+            delim = '"""'
+            i += 3
+            continue
+        if line.startswith("'''", i):
+            delim = "'''"
+            i += 3
+            continue
+        if ch in ('"', "'"):
+            in_single = ch
+        i += 1
+    return delim
+
+
 def _delete_line(text: str, section: str, key: str, *, ignore_case: bool = False) -> str:
     """Remove `key` from `[section]`, keeping comments and other entries intact."""
     target_section = tuple(section.split("."))
     lines = text.splitlines()
     out: list[str] = []
     current: tuple[str, ...] | None = None
+    multiline: str | None = None
     for line in lines:
+        if multiline is not None:
+            out.append(line)
+            multiline = _advance_multiline(line, multiline)
+            continue
         if (header := _parse_section_header(line)) is not None:
             current = header
             out.append(line)
             continue
-        if current == target_section and (match := _ASSIGNMENT_LINE.match(line)):
+        next_multiline = _advance_multiline(line, None)
+        if next_multiline is None and current == target_section and (match := _ASSIGNMENT_LINE.match(line)):
             if _keys_match(_assignment_key(match), key, ignore_case):
                 continue
         out.append(line)
+        multiline = next_multiline
     return "\n".join(out) + "\n"
 
 
@@ -798,26 +870,42 @@ def _set_line(
     formatted_key = _toml_key(key)
     current: tuple[str, ...] | None = None
     last_in_section: int | None = None
+    multiline: str | None = None
     replaced = False
     out: list[str] = []
     for line in lines:
+        if multiline is not None:
+            out.append(line)
+            multiline = _advance_multiline(line, multiline)
+            if current == target_section:
+                last_in_section = len(out) - 1
+            continue
         if (header := _parse_section_header(line)) is not None:
             current = header
             out.append(line)
             if current == target_section:
                 last_in_section = len(out) - 1
             continue
-        if current == target_section and (match := _ASSIGNMENT_LINE.match(line)):
-            if _keys_match(_assignment_key(match), key, ignore_case):
-                if not replaced:
-                    if ignore_case:
-                        indent = line[: len(line) - len(line.lstrip())]
-                        out.append(f"{indent}{formatted_key} = {literal}{match.group(6)}")
-                    else:
-                        out.append(f"{match.group(1)}{literal}{match.group(6)}")
-                    replaced = True
+        next_multiline = _advance_multiline(line, None)
+        if (
+            next_multiline is None
+            and current == target_section
+            and (match := _ASSIGNMENT_LINE.match(line))
+            and _keys_match(_assignment_key(match), key, ignore_case)
+        ):
+            if not replaced:
+                if ignore_case:
+                    indent = line[: len(line) - len(line.lstrip())]
+                    out.append(f"{indent}{formatted_key} = {literal}{match.group(6)}")
+                else:
+                    out.append(f"{match.group(1)}{literal}{match.group(6)}")
+                replaced = True
+                continue
+            if ignore_case:
+                # Deduplicate differently-cased keys inside `[cleanup.apps]`.
                 continue
         out.append(line)
+        multiline = next_multiline
         if current == target_section and line.strip():
             last_in_section = len(out) - 1
     if replaced:

@@ -4392,14 +4392,16 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertIn("invalid processing mode", str(refused.exception))
         self.assertEqual(config.config_path().read_text(), before)
 
-        # Quoted dotted table headers and [[array]] headers end [cleanup] cleanly
-        # so unrelated tables' keys are never overwritten or deleted.
+        # Quoted dotted table headers, [[array]] headers, and multiline string literals
+        # containing key-like text are preserved untouched when editing [cleanup].
         config.write_config(
-            '[cleanup]\nmode = "casual"\n\n["profile.name"]\nmode = "strict"\n\n[[extra]]\nmode = "keep"\n'
+            '[cleanup]\nmode = "casual"\nnotes = \'\'\'\nmode = "strict"\n\'\'\'\n\n'
+            '["profile.name"]\nmode = "strict"\n\n[[extra]]\nmode = "keep"\n'
         )
         config.set_value("cleanup.mode", "strict")
         doc = tomllib.loads(config.config_path().read_text())
         self.assertEqual(doc["cleanup"]["mode"], "strict")
+        self.assertEqual(doc["cleanup"]["notes"], 'mode = "strict"\n')
         self.assertEqual(doc["profile.name"]["mode"], "strict")
         self.assertEqual(doc["extra"][0]["mode"], "keep")
 
@@ -4482,46 +4484,36 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(run_whole_file(voice, ("Slack", "com.tinyspeck.slackmacgap")), ["um run CLI checks"])
         voice.cleaner.cleanup.assert_not_called()
 
-        # 4) Streaming path: EarlyCleanup is skipped when target app resolves to `none`.
-        class FakePieces:
-            def __init__(self):
-                self.pieces = 0
-                self.texts: list[str] = []
-                self.text = ""
-                self.decoded_samples = 0
-                self.pending_samples = 0
+        # 4) Streaming path with live recording open: EarlyCleanup fires during
+        # recording for cleanup-mode apps (Slack) and is suppressed for raw-mode apps (Ghostty).
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        segment = "word " * 85 + "stop."
+        rest = "after " + "more " * 10 + "done. last bit."
 
-            def add(self, frame):
-                self.pending_samples += len(frame)
+        # 4a) Cleanup-mode app (Slack): EarlyCleanup runs while recording (second tuple item True)
+        slack_voice = app.VoiceToText(config.Config(cleanup_enabled=True, cleanup_per_app=True))
+        self._texts_stt(slack_voice, list(self._EARLY_PIECES))
+        slack_calls: list = []
+        self._recording_cleaner(slack_voice, slack_calls)
+        with mock.patch.object(app, "_frontmost_app", return_value=("Slack", "com.tinyspeck.slackmacgap")):
+            _statuses, _paste, _lines = self._hold_long(
+                slack_voice, [None, lambda _p, _l: len(slack_calls) >= 1, lambda p, _l: bool(p and "done." in p)]
+            )
+        self.assertEqual(slack_calls, [(segment, True), (rest, False)])
 
-            def step(self):
-                if self.pieces == 0 and self.pending_samples > 0:
-                    self.pieces = 1
-                    self.texts.append("first sentence here.")
-                    self.text = "first sentence here."
-                    self.decoded_samples = self.pending_samples
-                    self.pending_samples = 0
-                    return True
-                return False
-
-            def finish(self):
-                return "first sentence here. second sentence."
-
-        stream_voice = app.VoiceToText(config.Config(cleanup_enabled=True, cleanup_per_app=True))
-        stream_voice.stt = mock.Mock(
-            streaming=True, sample_rate=16000, previews=False, pieces=mock.Mock(side_effect=FakePieces)
-        )
-        stream_voice.cleaner = mock.Mock(
-            model_id="qwen-test",
-            cleanup=mock.Mock(return_value=("Cleaned.", 0.01, 0.05)),
-        )
-        live = app.LiveTranscription([speech], target_app=("Ghostty", "com.mitchellh.ghostty"))
-        live.finish(1.0)
-        pasted_stream: list[str] = []
-        with mock.patch.object(stream_voice, "paste_to_cursor", side_effect=pasted_stream.append):
-            stream_voice.process_live(live)
-        self.assertEqual(pasted_stream, ["first sentence here. second sentence."])
-        stream_voice.cleaner.cleanup.assert_not_called()
+        # 4b) Raw-mode app (Ghostty): EarlyCleanup never runs while recording OR at release
+        ghostty_voice = app.VoiceToText(config.Config(cleanup_enabled=True, cleanup_per_app=True))
+        self._texts_stt(ghostty_voice, list(self._EARLY_PIECES))
+        ghostty_calls: list = []
+        self._recording_cleaner(ghostty_voice, ghostty_calls)
+        with mock.patch.object(app, "_frontmost_app", return_value=("Ghostty", "com.mitchellh.ghostty")):
+            _statuses, ghostty_paste, _lines = self._hold_long(
+                ghostty_voice,
+                [None, lambda p, _l: bool(p and "stop." in p), lambda p, _l: bool(p and "done." in p)],
+            )
+        self.assertEqual(ghostty_calls, [])
+        ghostty_paste.assert_called_once_with(f"{segment} {rest}")
 
     def test_config_set_needs_a_key_and_a_value(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
