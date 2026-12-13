@@ -97,6 +97,55 @@ import XCTest
     flip(cleanup)
   }
 
+  /// On-device personal learning switch and Reset control in Settings (#191).
+  func testPersonalLearningSwitchAndResetInSettings() {
+    continueAfterFailure = false
+    app.launchEnvironment["V2T_SEED_PERSONAL"] = "1"
+    app.launch()
+    openSettings(app)
+
+    let toggle = app.switches["v2t.personalLearning"].firstMatch
+    reveal(toggle, in: app)
+    XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(toggle.value as? String, "1", "Learn from typing should default to on")
+
+    let reset = app.buttons["v2t.personalLearning.reset"].firstMatch
+    reveal(reset, in: app)
+    XCTAssertTrue(reset.exists && reset.isEnabled, app.debugDescription)
+    let stats = app.staticTexts["v2t.personalLearning.stats"].firstMatch
+    XCTAssertTrue(stats.exists && stats.label.contains("3 words"), stats.label)
+    shot("27-personal-learning-settings")
+
+    // Toggling off persists across relaunch, then flip back on.
+    flip(toggle)
+    XCTAssertEqual(toggle.value as? String, "0")
+    app.terminate()
+    app.launchEnvironment.removeValue(forKey: "V2T_SEED_PERSONAL")
+    app.launch()
+    openSettings(app)
+    let toggleAfter = app.switches["v2t.personalLearning"].firstMatch
+    reveal(toggleAfter, in: app)
+    XCTAssertEqual(toggleAfter.value as? String, "0", "switch did not persist off across relaunch")
+    flip(toggleAfter)
+    XCTAssertEqual(toggleAfter.value as? String, "1")
+
+    // Reset clears learned counts after confirmation and disables the button.
+    let resetAfter = app.buttons["v2t.personalLearning.reset"].firstMatch
+    reveal(resetAfter, in: app)
+    resetAfter.tap()
+    let confirm = app.buttons["Reset"].firstMatch
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+    confirm.tap()
+    let cleared = app.staticTexts["v2t.personalLearning.stats"].firstMatch
+    XCTAssertTrue(cleared.waitForExistence(timeout: 5))
+    let deadline = Date().addingTimeInterval(5)
+    while !cleared.label.contains("Nothing learned yet"), Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    XCTAssertTrue(cleared.label.contains("Nothing learned yet"), cleared.label)
+    XCTAssertFalse(resetAfter.isEnabled)
+  }
+
   /// Scrolls back up to `toggle`, clear of the navigation bar, and flips it.
   func flip(_ toggle: XCUIElement) {
     revealAbove(toggle, in: app)

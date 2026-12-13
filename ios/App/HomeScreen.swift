@@ -68,7 +68,10 @@ struct SettingsPage: View {
         CleanupToggle()
         LanguagePicker()
       }
-      Section("Keyboard") { LayoutRows() }
+      Section("Keyboard") {
+        LayoutRows()
+        PersonalLearningRows()
+      }
       Section {
         let permissions = PermissionsPage.summary(keyboardSeen: keyboardSeen, microphone: AVAudioApplication.shared.recordPermission)
         NavigationLink { PermissionsPage(keyboardSeen: keyboardSeen) } label: {
@@ -318,6 +321,60 @@ struct LayoutRows: View {
   }
   private func save() {
     Settings.shared.suggestionLanguages = bilingual ? [layout, layout == .english ? .spanish : .english] : [layout]
+  }
+}
+
+/// On-device personal next-word and autocorrect learning switch and reset (#191).
+struct PersonalLearningRows: View {
+  @EnvironmentObject var dictation: DictationService
+  @Environment(\.scenePhase) private var scenePhase
+  @AppStorage(Settings.personalLearningKey, store: Settings.shared.defaults) private var enabled = true
+  @State private var stats = PersonalLanguageStore.stats()
+  @State private var confirmReset = false
+  @State private var resetError: String?
+
+  private var statsSummary: String {
+    if stats.isEmpty { return "Nothing learned yet." }
+    let words = stats.uniqueWords == 1 ? "1 word" : "\(stats.uniqueWords) words"
+    let pairs = stats.uniquePairs == 1 ? "1 pair" : "\(stats.uniquePairs) pairs"
+    return "\(words) · \(pairs) kept on this \(dictation.recommendation.deviceName)."
+  }
+
+  var body: some View {
+    Toggle(isOn: $enabled) {
+      Text("Learn from typing")
+      Text("Adapts next-word suggestions and autocorrect on this \(dictation.recommendation.deviceName) using word counts only. Never reads passwords or card fields.")
+    }
+    .onChange(of: enabled) { PersonalLanguageStore.notifyChanged() }
+    .accessibilityIdentifier("v2t.personalLearning")
+
+    VStack(alignment: .leading, spacing: 4) {
+      Button("Reset learned suggestions", role: .destructive) { confirmReset = true }
+        .disabled(stats.isEmpty)
+        .accessibilityIdentifier("v2t.personalLearning.reset")
+        .confirmationDialog("Reset learned suggestions?", isPresented: $confirmReset, titleVisibility: .visible) {
+          Button("Reset", role: .destructive) {
+            if PersonalLanguageStore.clear() {
+              resetError = nil
+              stats = PersonalLanguageStore.stats()
+            } else {
+              resetError = "Couldn't reset learned suggestions. Try again."
+            }
+          }
+        } message: {
+          Text("Deletes all learned word and next-word counts on this \(dictation.recommendation.deviceName). Your dictionary is not affected.")
+        }
+      Text(statsSummary)
+        .font(.footnote).foregroundStyle(.secondary)
+        .accessibilityIdentifier("v2t.personalLearning.stats")
+      if let resetError {
+        Text(resetError)
+          .font(.footnote).foregroundStyle(.red)
+          .accessibilityIdentifier("v2t.personalLearning.error")
+      }
+    }
+    .onAppear { stats = PersonalLanguageStore.stats() }
+    .onChange(of: scenePhase) { _, phase in if phase == .active { stats = PersonalLanguageStore.stats() } }
   }
 }
 

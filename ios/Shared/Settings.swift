@@ -173,4 +173,11 @@ final class Settings: @unchecked Sendable {
     get { defaults.object(forKey: "cleanupEnabled") as? Bool ?? true }
     set { defaults.set(newValue, forKey: "cleanupEnabled") }
   }
+
+  /// Learn personal word and next-word counts on this device from what the user types (#191).
+  static let personalLearningKey = "personalLearning"
+  var personalLearningEnabled: Bool {
+    get { defaults.object(forKey: Self.personalLearningKey) as? Bool ?? true }
+    set { defaults.set(newValue, forKey: Self.personalLearningKey) }
+  }
 }
