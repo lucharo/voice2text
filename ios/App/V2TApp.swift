@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     if env["V2T_RESET_KEYBOARD_LOG"] == "1" {
       Settings.shared.keyboardDebugLogUntil = nil
       Settings.shared.keyboardDebugLogKeptOn = false
-      if let dir = KeyboardLogStore.groupDirectory { KeyboardDebugLog.clear(in: dir) }
+      if let dir = KeyboardLogStore.groupDirectory { KeyboardLogStore.clear(in: dir) }
     }
     // UI tests show History with dictations of their own (V2T_HISTORY: a JSON array as History stores it), kept
     // in a file of their own, so the Simulator's History is left as it was
@@ -565,7 +565,7 @@ struct KeyboardLogSection: View {
       .disabled(size == 0)
       .accessibilityIdentifier("settings.debugLogExport")
       Button("Clear log", role: .destructive) {
-        if let dir { KeyboardDebugLog.clear(in: dir) }
+        if let dir { KeyboardLogStore.clear(in: dir) }
         KeyboardLogStore.removeFetchCopy()
         size = 0
       }

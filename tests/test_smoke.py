@@ -1883,9 +1883,11 @@ class V2TSmokeTests(unittest.TestCase):
         model._release_held()
         self.assertEqual(model._held, {})
 
-    def _coreml_load_logs(self, clock: list[float]) -> list[str]:
+    def _coreml_load_logs(
+        self, clock: list[float], runtime_name: str = "libcoremlpython"
+    ) -> list[str]:
         """The lines CoreMLParakeet logs while loading, with `clock` as perf_counter's
-        readings: before and after `import coremltools`, then before and after each model."""
+        readings: before and after loading the Core ML runtime, then before and after each model."""
         logged: list[str] = []
         sink = app.logger.add(lambda m: logged.append(str(m).strip()), format="{message}")
         self.addCleanup(app.logger.remove, sink)
@@ -1895,14 +1897,21 @@ class V2TSmokeTests(unittest.TestCase):
                 (folder / name).mkdir()
             (folder / coreml.FILES[4]).write_text("{}")
             with (
-                mock.patch.object(coreml, "_import_coremltools", return_value=mock.Mock()),
+                mock.patch.object(
+                    coreml,
+                    "_import_coreml_runtime",
+                    return_value=(mock.Mock(), runtime_name),
+                ),
                 mock.patch.object(coreml.time, "perf_counter", side_effect=clock),
             ):
                 coreml.CoreMLParakeet(folder)
         return logged
 
     def test_coreml_load_logs_the_import_and_each_model_and_names_one_prepared(self):
-        logged = self._coreml_load_logs([0.0, 25.4, 30.0, 30.1, 31.0, 43.6, 44.0, 44.1, 45.0, 45.2])
+        logged = self._coreml_load_logs(
+            [0.0, 25.4, 30.0, 30.1, 31.0, 43.6, 44.0, 44.1, 45.0, 45.2],
+            runtime_name="coremltools",
+        )
 
         self.assertEqual(logged, [
             "import coremltools 25.4s",
@@ -1912,20 +1921,139 @@ class V2TSmokeTests(unittest.TestCase):
         ])
 
     def test_coreml_slow_cpu_only_preprocessor_is_not_called_neural_engine_preparation(self):
-        logged = self._coreml_load_logs([0.0, 1.7, 2.0, 6.0, 7.0, 7.1, 8.0, 8.1, 9.0, 9.2])
+        logged = self._coreml_load_logs([0.0, 0.01, 2.0, 6.0, 7.0, 7.1, 8.0, 8.1, 9.0, 9.2])
 
         self.assertEqual(logged, [
-            "import coremltools 1.7s",
+            "import libcoremlpython 0.0s",
             "Core ML models: Preprocessor 4.0s, Encoder_v2 0.1s, Decoder 0.1s, JointDecisionv3 0.2s",
         ])
 
     def test_coreml_load_with_its_cache_warm_says_nothing_was_prepared_again(self):
-        logged = self._coreml_load_logs([0.0, 1.7, 2.0, 2.1, 3.0, 3.09, 4.0, 4.1, 5.0, 5.2])
+        logged = self._coreml_load_logs([0.0, 0.01, 2.0, 2.1, 3.0, 3.09, 4.0, 4.1, 5.0, 5.2])
 
         self.assertEqual(logged, [
-            "import coremltools 1.7s",
+            "import libcoremlpython 0.0s",
             "Core ML models: Preprocessor 0.1s, Encoder_v2 0.1s, Decoder 0.1s, JointDecisionv3 0.2s",
         ])
+
+    def test_coreml_direct_proxy_loads_models_and_converts_float16_inputs(self):
+        init_calls: list[tuple] = []
+        predict_calls: list[tuple[dict, object]] = []
+
+        class FakeProxy:
+            def __init__(self, path, compute_units, function_name, hints, asset):
+                init_calls.append((path, compute_units, function_name, hints, asset))
+
+            def predict(self, data, state):
+                predict_calls.append((data, state))
+                return {"out": np.zeros(1, np.float32)}
+
+        fake_native = types.SimpleNamespace(_MLModelProxy=FakeProxy)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir()
+            (folder / coreml.FILES[4]).write_text("{}")
+
+            with (
+                mock.patch.object(coreml, "_import_libcoremlpython", return_value=fake_native),
+                mock.patch.object(
+                    coreml, "_import_coremltools", side_effect=AssertionError("should not import coremltools")
+                ),
+            ):
+                model = coreml.CoreMLParakeet(folder)
+
+        self.assertEqual(
+            init_calls,
+            [
+                (str(folder / coreml.FILES[0]), "CPU_ONLY", "", {}, None),
+                (str(folder / coreml.FILES[1]), "CPU_AND_NE", "", {}, None),
+                (str(folder / coreml.FILES[2]), "CPU_AND_NE", "", {}, None),
+                (str(folder / coreml.FILES[3]), "CPU_AND_NE", "", {}, None),
+            ],
+        )
+
+        # Through _predict: float16 becomes a private C-contiguous float32 array kept in _held.
+        f16 = np.array([1.5, -2.0], dtype=np.float16)
+        i32 = np.array([7], dtype=np.int32)
+        model._predict(model.pre, {"a": f16, "b": i32})
+        sent, state = predict_calls[-1]
+        self.assertIsNone(state)
+        self.assertEqual(sent["a"].dtype, np.float32)
+        self.assertEqual(sent["b"].dtype, np.int32)
+        self.assertEqual(sent["a"].tolist(), [1.5, -2.0])
+        self.assertIs(model._held[id(sent["a"])], sent["a"])
+
+        # Directly on _ProxyCompiledModel.predict: float16 is also cast without mutating caller's dict.
+        raw = {"x": np.array([0.5], dtype=np.float16)}
+        model.pre.predict(raw)
+        sent_direct, state_direct = predict_calls[-1]
+        self.assertIsNone(state_direct)
+        self.assertEqual(sent_direct["x"].dtype, np.float32)
+        self.assertEqual(raw["x"].dtype, np.float16)
+
+        with self.assertRaises(TypeError):
+            model.pre.predict(["not-a-dict"])
+
+    def test_coreml_falls_back_to_full_coremltools_when_so_is_missing_or_incompatible(self):
+        fake_ct = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir()
+            (folder / coreml.FILES[4]).write_text("{}")
+
+            # 1. Missing .so -> falls back to _import_coremltools()
+            with (
+                mock.patch.dict(sys.modules),
+                mock.patch.object(coreml, "_find_libcoremlpython", return_value=None),
+                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct) as full_import,
+            ):
+                sys.modules.pop("coremltools.libcoremlpython", None)
+                runtime, label = coreml._import_coreml_runtime()
+            self.assertIs(runtime, fake_ct)
+            self.assertEqual(label, "coremltools")
+            full_import.assert_called_once_with()
+
+            # 2. Incompatible _MLModelProxy constructor -> falls back to ct.models.CompiledMLModel
+            def bad_proxy(*_args):
+                raise TypeError("signature changed")
+
+            fake_native = types.SimpleNamespace(_MLModelProxy=bad_proxy)
+            with (
+                mock.patch.object(coreml, "_import_libcoremlpython", return_value=fake_native),
+                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct) as full_import2,
+            ):
+                runtime2, label2 = coreml._import_coreml_runtime()
+                self.assertEqual(label2, "libcoremlpython")
+                with self.assertRaises(TypeError):
+                    runtime2.models.CompiledMLModel(123, compute_units="CPU_ONLY")
+                full_import2.assert_not_called()
+                runtime2.models.CompiledMLModel("/m.mlmodelc", compute_units="CPU_AND_NE")
+                full_import2.assert_called_once_with()
+                fake_ct.models.CompiledMLModel.assert_called_once_with(
+                    "/m.mlmodelc", compute_units=fake_ct.ComputeUnit.CPU_AND_NE
+                )
+
+    def test_coreml_direct_load_skips_coremltools_and_allows_later_full_import(self):
+        # Fresh subprocess: real libcoremlpython loads without importing coremltools,
+        # and a subsequent full import (e.g. Bark 3.0 Pro compile) reuses the same module.
+        if coreml._find_libcoremlpython() is None:
+            self.skipTest("coremltools native library not installed in this environment")
+        probe = (
+            "import sys; from v2t import coreml; "
+            "rt, label = coreml._import_coreml_runtime(); "
+            "assert label == 'libcoremlpython', label; "
+            "assert 'coremltools' not in sys.modules; "
+            "assert 'coremltools.libcoremlpython' in sys.modules; "
+            "first = sys.modules['coremltools.libcoremlpython']._MLModelProxy; "
+            "ct = coreml._import_coremltools(); "
+            "assert ct.models.model._MLModelProxy is first; "
+            "print('OK')"
+        )
+        run = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip().splitlines()[-1], "OK")
 
     def test_coreml_without_its_model_files_names_the_missing_ones(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -8735,7 +8863,9 @@ class V2TSmokeTests(unittest.TestCase):
             ok_lib = mock.Mock(mlock=mock.Mock(return_value=0), munlock=mock.Mock(return_value=0))
             with (
                 mock.patch.object(priority, "_libc", return_value=ok_lib),
-                mock.patch.object(coreml, "_import_coremltools", return_value=mock.Mock()),
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(mock.Mock(), "libcoremlpython")
+                ),
                 mock.patch.object(
                     priority,
                     "mapped_coreml_files",
