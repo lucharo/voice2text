@@ -9687,6 +9687,447 @@ class V2TSmokeTests(unittest.TestCase):
             pinned = priority.PinnedFiles.pin([Path("/nonexistent")])
             self.assertEqual(pinned.bytes, 0)
 
+    def test_coreml_short_windows_selects_smallest_window_and_slices_mel(self):
+        model = self._bare_coreml()
+        model.vocab = {0: "\u2581ok"}
+        mel_full = np.arange(1 * 128 * 1501, dtype=np.float32).reshape(1, 128, 1501)
+        mel_len_box = [301]
+        seen: list[tuple[str, tuple[int, ...], bool, int]] = []
+
+        def make_enc(tag: str):
+            def predict(inputs):
+                arr = inputs["mel"]
+                seen.append((tag, tuple(arr.shape), bool(arr.flags.c_contiguous), int(inputs["mel_length"].item())))
+                return {
+                    "encoder": np.zeros((1, 4, 1), np.float32),
+                    "encoder_length": np.array([1], np.int32),
+                }
+
+            return types.SimpleNamespace(predict=predict)
+
+        model.pre = types.SimpleNamespace(
+            predict=lambda _in: {"mel": mel_full, "mel_length": np.array([mel_len_box[0]], np.int32)}
+        )
+        model.enc = make_enc("w15")
+        model._short_encs = ((501, make_enc("w5")), (801, make_enc("w8")))
+        model.dec = types.SimpleNamespace(
+            predict=lambda _in: {
+                "decoder": np.zeros((1, 1, 1), np.float32),
+                "h_out": np.zeros(coreml.DECODER_STATE, np.float32),
+                "c_out": np.zeros(coreml.DECODER_STATE, np.float32),
+            }
+        )
+        model.joint = types.SimpleNamespace(
+            predict=lambda _in: {
+                "token_id": np.array([0], np.int32),
+                "duration": np.array([1], np.int32),
+            }
+        )
+
+        for mlen, expected_tag, expected_frames in (
+            (301, "w5", 501),
+            (501, "w5", 501),
+            (502, "w8", 801),
+            (801, "w8", 801),
+            (802, "w15", 1501),
+            (1501, "w15", 1501),
+        ):
+            mel_len_box[0] = mlen
+            self.assertEqual(model.window(np.zeros(1600, np.float32)), "ok")
+            self.assertEqual(seen[-1], (expected_tag, (1, 128, expected_frames), True, mlen))
+
+        # After close(), short encoders are cleared and window() falls back to 15 s.
+        model.close()
+        mel_len_box[0] = 301
+        self.assertEqual(model.window(np.zeros(1600, np.float32)), "ok")
+        self.assertEqual(seen[-1], ("w15", (1, 128, 1501), True, 301))
+
+    def test_coreml_short_windows_mil_builder_resizes_shapes_and_center_slices_rel_pos(self):
+        from coremltools.proto import Model_pb2
+        from v2t import coreml_windows
+
+        def make_valid_mil(const_7_val: str = "true") -> str:
+            idx_vals = ", ".join(str(i) for i in range(188))
+            mask_vals = ", ".join([const_7_val] * (188 * 188))
+            return "\n".join(
+                [
+                    "program(1.0)",
+                    "{",
+                    "    func main<ios17>(tensor<fp32, [1, 128, 1501]> mel, tensor<int32, [1]> mel_length) {",
+                    '            tensor<string, []> dt_fp16 = const()[name = tensor<string, []>("dt_fp16"), val = tensor<string, []>("fp16")];',
+                    '            tensor<string, []> dt_fp32 = const()[name = tensor<string, []>("dt_fp32"), val = tensor<string, []>("fp32")];',
+                    '            tensor<fp16, [1, 128, 1501]> mel16 = cast(dtype = dt_fp16, x = mel)[name = tensor<string, []>("mel16")];',
+                    '            tensor<int32, [3]> p021 = const()[name = tensor<string, []>("p021"), val = tensor<int32, [3]>([0, 2, 1])];',
+                    '            tensor<fp16, [1, 1501, 128]> mel_t = transpose(perm = p021, x = mel16)[name = tensor<string, []>("mel_t")];',
+                    '            tensor<int32, [1]> ax1 = const()[name = tensor<string, []>("ax1"), val = tensor<int32, [1]>([1])];',
+                    '            tensor<fp16, [1, 1, 1501, 128]> mel_4d = expand_dims(axes = ax1, x = mel_t)[name = tensor<string, []>("mel_4d")];',
+                    '            tensor<fp16, [256, 1, 3, 3]> conv_w = const()[name = tensor<string, []>("conv_w"), val = tensor<fp16, [256, 1, 3, 3]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(64)))];',
+                    '            tensor<fp16, [1, 256, 751, 64]> s1 = conv(weight = conv_w, x = mel_4d)[name = tensor<string, []>("s1")];',
+                    '            tensor<fp16, [1, 256, 376, 32]> s2 = avg_pool(x = s1)[name = tensor<string, []>("s2")];',
+                    '            tensor<fp16, [1, 256, 188, 16]> s3 = avg_pool(x = s2)[name = tensor<string, []>("s3")];',
+                    '            tensor<int32, [3]> var_158 = const()[name = tensor<string, []>("op_158"), val = tensor<int32, [3]>([1, 188, -1])];',
+                    '            tensor<fp16, [1, 188, 4096]> flat = reshape(shape = var_158, x = s3)[name = tensor<string, []>("flat")];',
+                    '            tensor<int32, [4]> q_shape = const()[name = tensor<string, []>("q_shape"), val = tensor<int32, [4]>([1, 8, 188, 128])];',
+                    '            tensor<fp16, [1, 8, 188, 128]> q = reshape(shape = q_shape, x = flat)[name = tensor<string, []>("q")];',
+                    f'            tensor<int32, [1, 188]> expand_dims_0 = const()[name = tensor<string, []>("expand_dims_0"), val = tensor<int32, [1, 188]>([[{idx_vals}]])];',
+                    '            tensor<int32, [3]> var_199 = const()[name = tensor<string, []>("op_199"), val = tensor<int32, [3]>([1, 188, 1])];',
+                    f'            tensor<bool, [1, 188, 188]> const_7 = const()[name = tensor<string, []>("const_7"), val = tensor<bool, [1, 188, 188]>([[[{mask_vals}]]])];',
+                    '            tensor<fp16, [1, 8, 128, 375]> op_273_to_fp16_quantized = constexpr_affine_dequantize()[axis = tensor<int32, []>(3), name = tensor<string, []>("op_273_to_fp16_quantized"), quantized_data = tensor<int8, [1, 8, 128, 375]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(128))), scale = tensor<fp16, [375]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(192))), zero_point = tensor<int8, [375]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(256)))];',
+                    '            tensor<fp16, [1, 8, 188, 375]> x_7 = matmul(x = q, y = op_273_to_fp16_quantized)[name = tensor<string, []>("x_7")];',
+                    '            tensor<int32, [4]> var_281 = const()[name = tensor<string, []>("op_281"), val = tensor<int32, [4]>([1, 8, -1, 188])];',
+                    '            tensor<int32, [4]> var_285_end_0 = const()[name = tensor<string, []>("op_285_end_0"), val = tensor<int32, [4]>([1, 8, 376, 188])];',
+                    '            tensor<int32, [4]> var_286 = const()[name = tensor<string, []>("op_286"), val = tensor<int32, [4]>([1, 8, 188, 375])];',
+                    '            tensor<int32, [4]> matrix_bd_3_end_0 = const()[name = tensor<string, []>("matrix_bd_3_end_0"), val = tensor<int32, [4]>([1, 8, 188, 188])];',
+                    '            tensor<int32, [3]> h_shape = const()[name = tensor<string, []>("h_shape"), val = tensor<int32, [3]>([1, 1024, 188])];',
+                    '            tensor<fp16, [1, 1024, 188]> h = reshape(shape = h_shape, x = q)[name = tensor<string, []>("h")];',
+                    '            tensor<fp16, [1, 1024, 196]> pad_conv = pad(x = h)[name = tensor<string, []>("pad_conv")];',
+                    '            tensor<fp16, [1, 1024, 188]> h_out = avg_pool(x = pad_conv)[name = tensor<string, []>("h_out")];',
+                    '            tensor<fp32, [1, 1024, 188]> encoder = cast(dtype = dt_fp32, x = h_out)[name = tensor<string, []>("cast_0")];',
+                    '            tensor<int32, [1]> encoder_length = identity(x = mel_length)[name = tensor<string, []>("encoder_length")];',
+                    "        } -> (encoder, encoder_length);",
+                    "}",
+                ]
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src_enc = root / "Encoder_v2.mlmodelc"
+            (src_enc / "weights").mkdir(parents=True)
+            (src_enc / "model.mil").write_text(make_valid_mil("true"), encoding="utf-8")
+            (src_enc / "weights" / "weight.bin").write_bytes(b"\x01" * 256)
+
+            pkg = root / "out.mlpackage"
+            coreml_windows.build_short_package(src_enc, pkg)
+            self.assertTrue(
+                os.path.samefile(
+                    src_enc / "weights" / "weight.bin",
+                    pkg / "Data" / "com.apple.CoreML" / "weights" / "weight.bin",
+                )
+            )
+            spec = Model_pb2.Model()
+            spec.ParseFromString((pkg / "Data" / "com.apple.CoreML" / "model.mlmodel").read_bytes())
+            self.assertEqual(spec.specificationVersion, 9)
+            self.assertEqual([f.name for f in spec.description.functions], ["w5", "w8"])
+
+            for fname, mframes, exp_t, exp_start, exp_end in (
+                ("w5", 501, 63, 125, 250),
+                ("w8", 801, 101, 87, 288),
+            ):
+                fn = spec.mlProgram.functions[fname]
+                ops = {op.outputs[0].name: op for op in fn.block_specializations["CoreML8"].operations}
+                self.assertEqual(
+                    [d.constant.size for d in fn.inputs[0].type.tensorType.dimensions],
+                    [1, 128, mframes],
+                )
+                self.assertEqual(
+                    [d.constant.size for d in ops["encoder"].outputs[0].type.tensorType.dimensions],
+                    [1, 1024, exp_t],
+                )
+                self.assertEqual(
+                    list(ops["expand_dims_0"].attributes["val"].immediateValue.tensor.ints.values),
+                    list(range(exp_t)),
+                )
+                c7 = list(ops["const_7"].attributes["val"].immediateValue.tensor.bools.values)
+                self.assertEqual(len(c7), exp_t * exp_t)
+                self.assertTrue(all(c7))
+                # Relative-pos table is center-sliced to [1, 8, 128, 2*t - 1]
+                self.assertEqual(
+                    list(ops["op_273_to_fp16_quantized_cslice_begin"].attributes["val"].immediateValue.tensor.ints.values),
+                    [0, 0, 0, exp_start],
+                )
+                self.assertEqual(
+                    list(ops["op_273_to_fp16_quantized_cslice_end"].attributes["val"].immediateValue.tensor.ints.values),
+                    [1, 8, 128, exp_end],
+                )
+                self.assertEqual(
+                    ops["x_7"].inputs["y"].arguments[0].name,
+                    "op_273_to_fp16_quantized_cslice",
+                )
+                self.assertEqual(
+                    [d.constant.size for d in ops["pad_conv"].outputs[0].type.tensorType.dimensions],
+                    [1, 1024, exp_t + 8],
+                )
+
+            # Causal/non-all-true const_7 must be refused rather than silently mis-resized.
+            (src_enc / "model.mil").write_text(make_valid_mil("false"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "all-true"):
+                coreml_windows.build_short_package(src_enc, root / "bad.mlpackage")
+
+    def test_coreml_short_windows_compiled_numerical_parity(self):
+        from v2t import coreml_windows
+
+        if coreml_windows._macos_major() < 15:
+            self.skipTest("multifunction Core ML compilation and execution require macOS 15+")
+
+        import coremltools as ct
+        from coremltools.converters.mil import Builder as mb
+        from coremltools.converters.mil.mil import types
+
+        rng = np.random.default_rng(7)
+        conv_w = (rng.standard_normal((256, 1, 3, 3)) * 0.05).astype(np.float16)
+        rel_q = rng.integers(-60, 60, size=(1, 8, 128, 375), dtype=np.int8)
+        rel_s = np.full((375,), 0.02, dtype=np.float16)
+        rel_zp = np.zeros((375,), dtype=np.int8)
+
+        @mb.program(
+            input_specs=[
+                mb.TensorSpec(shape=(1, 128, 1501), dtype=types.fp32),
+                mb.TensorSpec(shape=(1,), dtype=types.int32),
+            ],
+            opset_version=ct.target.iOS17,
+        )
+        def prog(mel, mel_length):
+            x = mb.cast(x=mel, dtype="fp16")
+            x = mb.transpose(x=x, perm=[0, 2, 1])
+            x = mb.expand_dims(x=x, axes=[1], name="mel_4d")
+            x = mb.conv(x=x, weight=conv_w, strides=[2, 2], pad_type="custom", pad=[1, 1, 1, 1])
+            x = mb.avg_pool(x=x, kernel_sizes=[3, 3], strides=[2, 2], pad_type="custom", pad=[1, 1, 1, 1])
+            x = mb.avg_pool(x=x, kernel_sizes=[3, 3], strides=[2, 2], pad_type="custom", pad=[1, 1, 1, 1])
+            x = mb.transpose(x=x, perm=[0, 2, 1, 3])
+            x = mb.reshape(x=x, shape=np.array([1, 188, -1], dtype=np.int32))
+            x = mb.slice_by_index(x=x, begin=[0, 0, 0], end=[1, 0, 1024], end_mask=[False, True, False])
+            x = mb.reshape(x=x, shape=np.array([1, -1, 8, 128], dtype=np.int32))
+            q = mb.transpose(x=x, perm=[0, 2, 1, 3])
+            el = mel_length
+            for _ in range(3):
+                el = mb.add(x=mb.floor_div(x=mb.sub(x=el, y=np.int32(1)), y=np.int32(2)), y=np.int32(1))
+            idx = mb.const(val=np.arange(188, dtype=np.int32).reshape(1, 188), name="expand_dims_0")
+            valid = mb.less(x=idx, y=el)
+            valid_q = mb.cast(x=mb.expand_dims(x=valid, axes=[1, 3], name="vq"), dtype="fp16")
+            q = mb.mul(x=q, y=valid_q)
+            rel = mb.constexpr_affine_dequantize(
+                quantized_data=rel_q, zero_point=rel_zp, scale=rel_s, axis=3, name="rel_pos_quantized"
+            )
+            bd = mb.matmul(x=q, y=rel)
+            bd_pad = mb.pad(x=bd, pad=np.array([0, 0, 0, 0, 0, 0, 1, 0], dtype=np.int32))
+            bd_r1 = mb.reshape(x=bd_pad, shape=np.array([1, 8, -1, 188], dtype=np.int32))
+            bd_s1 = mb.slice_by_index(
+                x=bd_r1,
+                begin=np.array([0, 0, 1, 0], dtype=np.int32),
+                end=np.array([1, 8, 376, 188], dtype=np.int32),
+                end_mask=[True, True, True, True],
+            )
+            bd_r2 = mb.reshape(x=bd_s1, shape=np.array([1, 8, 188, 375], dtype=np.int32))
+            bd_s2 = mb.slice_by_index(
+                x=bd_r2,
+                begin=np.array([0, 0, 0, 0], dtype=np.int32),
+                end=np.array([1, 8, 188, 188], dtype=np.int32),
+                end_mask=[True, True, True, False],
+            )
+            c7 = mb.const(val=np.ones((1, 188, 188), dtype=bool), name="const_7")
+            valid_k = mb.expand_dims(x=valid, axes=[1], name="vk")
+            attn_mask = mb.logical_and(x=c7, y=valid_k)
+            attn_mask_f = mb.cast(x=mb.expand_dims(x=attn_mask, axes=[1], name="am"), dtype="fp16")
+            bd_masked = mb.mul(x=bd_s2, y=attn_mask_f)
+            h = mb.reduce_sum(x=bd_masked, axes=[3], keep_dims=False)
+            h = mb.tile(x=h, reps=[1, 128, 1])
+            valid_h = mb.cast(x=mb.expand_dims(x=valid, axes=[1], name="vh"), dtype="fp16")
+            h = mb.mul(x=h, y=valid_h)
+            h_pad = mb.pad(x=h, pad=np.array([0, 0, 0, 0, 4, 4], dtype=np.int32))
+            h_conv = mb.avg_pool(x=h_pad, kernel_sizes=[9], strides=[1], pad_type="valid")
+            h_conv = mb.mul(x=h_conv, y=valid_h)
+            encoder = mb.cast(x=h_conv, dtype="fp32", name="encoder")
+            encoder_length = mb.identity(x=el, name="encoder_length")
+            return encoder, encoder_length
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mlmodel = ct.convert(
+                prog,
+                convert_to="mlprogram",
+                minimum_deployment_target=ct.target.iOS17,
+                skip_model_load=True,
+            )
+            src_pkg = root / "src.mlpackage"
+            mlmodel.save(str(src_pkg))
+            src_enc = root / "Encoder_v2.mlmodelc"
+            ct.utils.compile_model(str(src_pkg), str(src_enc))
+
+            target = root / "cache" / "Encoder_v2_short.mlmodelc"
+            short_enc = coreml_windows.ensure_short_encoder(root, target=target)
+            self.assertEqual(short_enc, target)
+            self.assertTrue(
+                os.path.samefile(src_enc / "weights" / "weight.bin", target / "weights" / "weight.bin")
+            )
+
+            m15 = ct.models.CompiledMLModel(str(src_enc), compute_units=ct.ComputeUnit.CPU_ONLY)
+            m5 = ct.models.CompiledMLModel(str(target), compute_units=ct.ComputeUnit.CPU_ONLY, function_name="w5")
+            m8 = ct.models.CompiledMLModel(str(target), compute_units=ct.ComputeUnit.CPU_ONLY, function_name="w8")
+            owner = self._bare_coreml()
+            self.addCleanup(owner._release_held)
+
+            for mlen, fn, mf in (
+                (160, m5, 501),
+                (500, m5, 501),
+                (501, m5, 501),
+                (502, m8, 801),
+                (800, m8, 801),
+                (801, m8, 801),
+            ):
+                mel_full = np.zeros((1, 128, 1501), dtype=np.float32)
+                mel_full[:, :, :mlen] = rng.standard_normal((1, 128, mlen)).astype(np.float32)
+                ml_arr = np.array([mlen], dtype=np.int32)
+                o15 = owner._predict(m15, {"mel": mel_full, "mel_length": ml_arr})
+                os_ = owner._predict(fn, {"mel": mel_full[:, :, :mf], "mel_length": ml_arr})
+                el15 = int(o15["encoder_length"].item())
+                els = int(os_["encoder_length"].item())
+                self.assertEqual(els, el15)
+                valid_15 = o15["encoder"][:, :, :el15]
+                valid_s = os_["encoder"][:, :, :els]
+                self.assertGreater(float(np.max(np.abs(valid_15))), 0.1)
+                np.testing.assert_allclose(valid_s, valid_15, atol=1e-4, rtol=0.0)
+
+    def test_coreml_short_windows_immutable_cache_and_sync_load(self):
+        from v2t import coreml_windows
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "model"
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir(parents=True)
+            (folder / coreml.FILES[4]).write_text("{}")
+            src_enc = folder / "Encoder_v2.mlmodelc"
+            (src_enc / "weights").mkdir()
+            (src_enc / "model.mil").write_text(coreml_windows._HEADER_SIG + "\n", encoding="utf-8")
+            (src_enc / "weights" / "weight.bin").write_bytes(b"weights-data-123")
+
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=14):
+                self.assertFalse(coreml_windows.can_build_short_windows(folder))
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=15):
+                self.assertTrue(coreml_windows.can_build_short_windows(folder))
+
+            # Weight deduplication hardlinks identical bytes and preserves differing bytes.
+            same_copy = root / "same.bin"
+            same_copy.write_bytes(b"weights-data-123")
+            self.assertTrue(
+                coreml_windows._deduplicate_weights(src_enc / "weights" / "weight.bin", same_copy)
+            )
+            self.assertTrue(os.path.samefile(src_enc / "weights" / "weight.bin", same_copy))
+            diff_copy = root / "diff.bin"
+            diff_copy.write_bytes(b"different-bytes!")
+            self.assertFalse(
+                coreml_windows._deduplicate_weights(src_enc / "weights" / "weight.bin", diff_copy)
+            )
+            self.assertFalse(os.path.samefile(src_enc / "weights" / "weight.bin", diff_copy))
+
+            # Default cache paths are immutable and keyed by full content fingerprint, so two
+            # concurrent model folders with identical model.mil and equal-sized different
+            # weight.bin get separate directories that never overwrite each other.
+            folder_b = root / "model_b"
+            src_enc_b = folder_b / "Encoder_v2.mlmodelc"
+            (src_enc_b / "weights").mkdir(parents=True)
+            (src_enc_b / "model.mil").write_text(
+                (src_enc / "model.mil").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            alt_weights = b"weights-data-999"
+            self.assertEqual(len(alt_weights), len(b"weights-data-123"))
+            (src_enc_b / "weights" / "weight.bin").write_bytes(alt_weights)
+            self.assertNotEqual(
+                coreml_windows.source_fingerprint(src_enc),
+                coreml_windows.source_fingerprint(src_enc_b),
+            )
+
+            compile_calls: list[tuple[str, str]] = []
+            active_weights = [b"weights-data-123"]
+
+            def fake_compile(pkg_path: str, dst_path: str) -> None:
+                self.assertTrue(dst_path.endswith(".mlmodelc"))
+                compile_calls.append((pkg_path, dst_path))
+                out = Path(dst_path)
+                (out / "weights").mkdir(parents=True)
+                (out / "coremldata.bin").write_bytes(b"meta")
+                (out / "model.mil").write_text("compiled", encoding="utf-8")
+                (out / "weights" / "weight.bin").write_bytes(active_weights[0])
+
+            fake_ct = mock.Mock()
+            fake_ct.utils.compile_model.side_effect = fake_compile
+            cache_root = root / "v2t-home" / "models" / "parakeet-v3-short-windows"
+            with (
+                mock.patch.object(coreml_windows, "_macos_major", return_value=15),
+                mock.patch.object(coreml_windows, "short_encoder_root", return_value=cache_root),
+                mock.patch.object(coreml_windows, "build_short_package"),
+                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct),
+            ):
+                path_a = coreml_windows.ensure_short_encoder(folder)
+                self.assertIsNotNone(path_a)
+                self.assertEqual(len(compile_calls), 1)
+                # Second call for model A hits cache without recompiling.
+                self.assertEqual(coreml_windows.ensure_short_encoder(folder), path_a)
+                self.assertEqual(len(compile_calls), 1)
+                # Model B builds into its own immutable directory; model A stays intact.
+                active_weights[0] = alt_weights
+                path_b = coreml_windows.ensure_short_encoder(folder_b)
+                self.assertIsNotNone(path_b)
+                self.assertNotEqual(path_a, path_b)
+                self.assertEqual(len(compile_calls), 2)
+                self.assertTrue(
+                    os.path.samefile(src_enc / "weights" / "weight.bin", path_a / "weights" / "weight.bin")
+                )
+                self.assertTrue(
+                    os.path.samefile(src_enc_b / "weights" / "weight.bin", path_b / "weights" / "weight.bin")
+                )
+                # Changing model.mil produces a fresh fingerprint and cache path.
+                (src_enc_b / "model.mil").write_text(
+                    coreml_windows._HEADER_SIG + "\n// changed\n", encoding="utf-8"
+                )
+                path_b2 = coreml_windows.ensure_short_encoder(folder_b)
+                self.assertNotEqual(path_b2, path_b)
+                self.assertEqual(len(compile_calls), 3)
+
+            # Direct _MLModelProxy runtime forwards function_name without importing coremltools.
+            proxy_calls: list[tuple] = []
+
+            class FakeProxy:
+                def __init__(self, path, unit, fn_name, hints, asset):
+                    proxy_calls.append((path, unit, fn_name, hints, asset))
+
+            with mock.patch.object(
+                coreml, "_import_libcoremlpython", return_value=mock.Mock(_MLModelProxy=FakeProxy)
+            ):
+                rt, label = coreml._import_coreml_runtime()
+                self.assertEqual(label, "libcoremlpython")
+                rt.models.CompiledMLModel(
+                    str(path_a), compute_units=rt.ComputeUnit.CPU_AND_NE, function_name="w5"
+                )
+            self.assertEqual(proxy_calls, [(str(path_a), "CPU_AND_NE", "w5", {}, None)])
+
+            # CoreMLParakeet loads w5/w8 synchronously during __init__ (so STT_PRIMER finishes
+            # preparing them before exiting and _finish_stt_load guards them with lifecycle_lock),
+            # falls back cleanly to 15 s on error, and close() releases the handles.
+            loaded_fns: list[str] = []
+
+            def fake_compiled_model(path: str, compute_units=None, function_name=None):
+                if function_name is not None:
+                    loaded_fns.append(function_name)
+                return mock.Mock(path=path, function_name=function_name)
+
+            fake_ct.models.CompiledMLModel.side_effect = fake_compiled_model
+            with (
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(fake_ct, "libcoremlpython")
+                ),
+                mock.patch.object(coreml_windows, "can_build_short_windows", return_value=True),
+                mock.patch.object(coreml_windows, "ensure_short_encoder", return_value=path_a),
+            ):
+                parakeet = coreml.CoreMLParakeet(folder)
+                self.assertEqual([mf for mf, _ in parakeet._short_encs], [501, 801])
+                self.assertEqual(loaded_fns, ["w5", "w8"])
+                parakeet.close()
+                self.assertEqual(parakeet._short_encs, ())
+
+            with (
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(fake_ct, "libcoremlpython")
+                ),
+                mock.patch.object(coreml_windows, "can_build_short_windows", return_value=True),
+                mock.patch.object(
+                    coreml_windows, "ensure_short_encoder", side_effect=RuntimeError("boom")
+                ),
+            ):
+                fallback = coreml.CoreMLParakeet(folder)
+                self.assertEqual(fallback._short_encs, ())
+                fallback.close()
+
 
 if __name__ == "__main__":
     unittest.main()
