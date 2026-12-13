@@ -331,6 +331,7 @@ struct PersonalLearningRows: View {
   @AppStorage(Settings.personalLearningKey, store: Settings.shared.defaults) private var enabled = true
   @State private var stats = PersonalLanguageStore.stats()
   @State private var confirmReset = false
+  @State private var resetError: String?
 
   private var statsSummary: String {
     if stats.isEmpty { return "Nothing learned yet." }
@@ -353,8 +354,12 @@ struct PersonalLearningRows: View {
         .accessibilityIdentifier("v2t.personalLearning.reset")
         .confirmationDialog("Reset learned suggestions?", isPresented: $confirmReset, titleVisibility: .visible) {
           Button("Reset", role: .destructive) {
-            PersonalLanguageStore.clear()
-            stats = PersonalLanguageStore.stats()
+            if PersonalLanguageStore.clear() {
+              resetError = nil
+              stats = PersonalLanguageStore.stats()
+            } else {
+              resetError = "Couldn't reset learned suggestions. Try again."
+            }
           }
         } message: {
           Text("Deletes all learned word and next-word counts on this \(dictation.recommendation.deviceName). Your dictionary is not affected.")
@@ -362,6 +367,11 @@ struct PersonalLearningRows: View {
       Text(statsSummary)
         .font(.footnote).foregroundStyle(.secondary)
         .accessibilityIdentifier("v2t.personalLearning.stats")
+      if let resetError {
+        Text(resetError)
+          .font(.footnote).foregroundStyle(.red)
+          .accessibilityIdentifier("v2t.personalLearning.error")
+      }
     }
     .onAppear { stats = PersonalLanguageStore.stats() }
     .onChange(of: scenePhase) { _, phase in if phase == .active { stats = PersonalLanguageStore.stats() } }

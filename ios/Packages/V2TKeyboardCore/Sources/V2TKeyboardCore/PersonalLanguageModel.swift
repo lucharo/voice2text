@@ -249,8 +249,9 @@ public final class PersonalLanguageModel: @unchecked Sendable {
 
   /// Preferred display spelling for `key` (returns `key` itself when lowercase).
   public func displayWord(for key: String) -> String {
+    let norm = Self.normalize(key) ?? key.lowercased()
     lock.lock(); defer { lock.unlock() }
-    return displayForms[key] ?? key
+    return displayForms[norm] ?? norm
   }
 
   /// Count of `(previous, next)` pair (`previous == nil` reads sentence-start counts when `sentenceStart` is true).
@@ -541,13 +542,30 @@ public final class PersonalLanguageModel: @unchecked Sendable {
   }
 
   /// Deletes the persisted count file and records a reset timestamp so any open keyboard drops pre-reset counts.
-  public static func clear(in directory: URL, now: Date = Date()) {
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  /// Returns true only if the reset marker was written before removing `counts.json` (and removal succeeded).
+  @discardableResult
+  public static func clear(in directory: URL, now: Date = Date()) -> Bool {
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    } catch {
+      return false
+    }
+    var cleared = false
     KeyboardDebugLog.coordinate(directory, writing: true) {
       let stamp = max(now.timeIntervalSince1970, readResetStamp(in: directory) + 0.001)
-      try? String(stamp).write(to: directory.appending(path: resetFileName), atomically: true, encoding: .utf8)
-      try? FileManager.default.removeItem(at: directory.appending(path: countsFileName))
+      let resetURL = directory.appending(path: resetFileName)
+      let countsURL = directory.appending(path: countsFileName)
+      do {
+        try String(stamp).write(to: resetURL, atomically: true, encoding: .utf8)
+        if FileManager.default.fileExists(atPath: countsURL.path) {
+          try FileManager.default.removeItem(at: countsURL)
+        }
+        cleared = true
+      } catch {
+        cleared = false
+      }
     }
+    return cleared
   }
 
   /// Reads the stats of the persisted store without keeping it in memory (for the app's Settings screen).

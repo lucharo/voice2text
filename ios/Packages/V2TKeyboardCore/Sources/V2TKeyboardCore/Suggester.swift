@@ -483,7 +483,10 @@ public final class Suggester: @unchecked Sendable {
     guard EntryCase(word) == .name else { return false }
     let key = Lexicon.fold(word)
     if lexicons.contains(where: { lex in lex.exactRange(key).contains { lex.word($0) == word } }) { return true }
-    if let model = personal, model.isKnown(word), EntryCase(model.displayWord(for: word)) == .name { return true }
+    if let model = personal, let norm = PersonalLanguageModel.normalize(word),
+       model.isKnown(norm), EntryCase(model.displayWord(for: norm)) == .name {
+      return true
+    }
     return false
   }
 

@@ -18,9 +18,12 @@ enum PersonalLanguageStore {
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Settings.group)?.appending(path: "PersonalModel")
   }
 
-  static func clear(in directory: URL? = groupDirectory, now: Date = Date()) {
-    if let dir = directory { PersonalLanguageModel.clear(in: dir, now: now) }
-    DictationChannel.post(changedNotification)
+  @discardableResult
+  static func clear(in directory: URL? = groupDirectory, now: Date = Date()) -> Bool {
+    guard let dir = directory else { return false }
+    let ok = PersonalLanguageModel.clear(in: dir, now: now)
+    if ok { DictationChannel.post(changedNotification) }
+    return ok
   }
 
   static func notifyChanged() {

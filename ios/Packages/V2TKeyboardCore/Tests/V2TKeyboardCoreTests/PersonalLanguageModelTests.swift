@@ -413,6 +413,28 @@ struct PersonalLanguageModelTests {
     // A capitalised mid-sentence typo of a learned personal name autocorrects to that name.
     let fix = s.autocorrection(for: taps("Zorblxa", en), context: TypingContext(before: "meet "))
     #expect(fix == "Zorblax", "expected mid-sentence typo Zorblxa to autocorrect to Zorblax, got \(String(describing: fix))")
+
+    // A lowercase personal word must NOT turn a capitalised mid-sentence unknown word into a capitalised common word.
+    for _ in 0..<5 { personal.record(word: "blorpx", previous: "use", sentenceStart: false) }
+    #expect(personal.displayWord(for: "Blorpx") == "blorpx")
+    let blocked = s.autocorrection(for: taps("Blorpxa", en), context: TypingContext(before: "meet "))
+    #expect(blocked == nil, "lowercase personal word should not autocorrect capitalised mid-sentence input, got \(String(describing: blocked))")
+  }
+
+  @Test func clearRefusesToDeleteCountsWhenResetMarkerWriteFails() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-personal-clearfail-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let model = PersonalLanguageModel()
+    model.load(from: dir)
+    model.record(word: "espresso", previous: "grab")
+    #expect(model.flush(to: dir))
+
+    // Block writing the reset marker by placing a directory at the reset file path.
+    try FileManager.default.createDirectory(at: dir.appending(path: PersonalLanguageModel.resetFileName), withIntermediateDirectories: true)
+    #expect(!PersonalLanguageModel.clear(in: dir))
+    // counts.json must remain intact rather than half-deleted without a reset marker.
+    #expect(PersonalLanguageModel.stats(in: dir).uniqueWords == 1)
   }
 
   @Test func personallyFrequentBuiltInWordOutsideStaticTopThreeEntersCompletionsInUnseenContext() throws {
