@@ -241,9 +241,9 @@ iOS limits every third-party keyboard, v2t's included:
 - A keyboard never sees taps outside itself, so it cannot hide when you tap away; the app you type
   in decides that. Use the chevron.
 - The globe and microphone below the keys on Face ID iPhones belong to iOS. v2t asks iOS to
-  disable that microphone, since its own mic key dictates. Whether iOS then hides it or only greys
-  it out has not been checked on a phone. If it still shows, Settings › General › Keyboard ›
-  **Enable Dictation** off removes it, for Apple's keyboard too.
+  disable that microphone (`hasDictationKey`), since its own mic key dictates, but iOS still draws
+  it beside v2t's red mic key. Turning off Settings › General › Keyboard › **Enable Dictation**
+  removes it (for Apple's keyboard too).
 
 ## Troubleshooting
 
