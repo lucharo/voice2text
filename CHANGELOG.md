@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - **Recent dictations, right where you type.** Press **⌃⌥V** in any app, browsers included, or pick **Recent Dictations…** in the menu bar, and a small menu of your last 10 dictations opens at the text cursor (#225). Click one, press **Return** or **1** to **9** to paste it at the cursor without losing your clipboard, or hold **Option** (or press **⌘C**) to copy it instead.
 - **A v2t left running from a closed terminal no longer greys out the menu switch and kills `fn-fn`.** A `python -m v2t` started in a terminal that outlived its terminal or login session still held `~/.v2t/run/v2t.lock`, so Voice2Text disabled its on/off switch with "running from terminal" and never started its own engine (#304). The app now treats a lock holder with no terminal, one adopted by `launchd`, or one started before the current login as stale: the menu shows a **Take over** row and a working switch, which stop the old engine and start the app's own. While a terminal engine is really running, the menu says **Running in a Terminal window · Stop it there, or Take over**.
