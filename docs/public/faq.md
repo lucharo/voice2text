@@ -64,6 +64,12 @@ Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which coul
 
 Start with the default. [Benchmarks](benchmarks.md) shows the measured accuracy and speed trade-offs, with separate Mac, iPhone and cleanup results. [Configuration](reference/config.md) lists the available backends.
 
+<!-- FAQ dates: Created 2026-12-13; Updated 2026-12-13; Verified 2026-12-13 against utils/asr_grid/README.md (PR #289). -->
+
+## How well does it work on the Tube or in the street?
+
+Well down to moderate noise, and worse on a loud Underground platform. [Benchmarks](benchmarks.md#in-noise) shows word errors at seven noise levels with real London Underground recordings, and why a denoiser does not help.
+
 ## Are there separate iPhone transcription and cleanup results?
 
 Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cleanup fidelity and cleanup-engine timing, with links to the original measurements. The embedded [Mac speech model intake notebook](benchmarks.md#marimo-notebook) compares Mac speech models on a recorded public snapshot, with an option to open it full-page.
