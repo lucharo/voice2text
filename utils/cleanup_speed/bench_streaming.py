@@ -30,6 +30,7 @@ import os
 import sqlite3
 import statistics
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -38,7 +39,7 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from v2t import backends, config, coreml  # noqa: E402
+from v2t import backends, bench, config, coreml  # noqa: E402
 
 HISTORY = Path.home() / ".v2t/history/history.sqlite"
 OUT = Path.home() / ".v2t/eval/cleanup-stream"
@@ -122,7 +123,15 @@ def streaming(engine, raw: str, pieces: list[tuple[float, str]], audio_s: float,
     }
 
 
-def report(results: list[dict], model: str) -> None:
+def report(
+    results: list[dict],
+    model: str,
+    *,
+    machine: dict | None = None,
+    load_cold_s: float | None = None,
+    load_warm_s: float | None = None,
+    peak_mem_gb: float | None = None,
+) -> None:
     b_after = [r["batch_s"] for r in results]
     s_after = [r["stream_after_s"] for r in results]
     s_total = [r["stream_total_s"] for r in results]
@@ -130,13 +139,24 @@ def report(results: list[dict], model: str) -> None:
     same = sum(r["identical"] for r in results)
     sims = [r["similarity"] for r in results]
     loads = [r["load"] for r in results]
+    machine = machine or (results[0].get("machine") if results else None) or bench.machine_info()
+    hw_parts = [f"Machine: **{bench.format_machine(machine)}**."]
+    if load_cold_s is not None or load_warm_s is not None:
+        hw_parts.append(
+            f"Load (cold / warm): {'–' if load_cold_s is None else f'{load_cold_s:.2f}s'} / "
+            f"{'–' if load_warm_s is None else f'{load_warm_s:.2f}s'}."
+        )
+    if peak_mem_gb is not None:
+        hw_parts.append(f"Peak memory: {peak_mem_gb:.2f} GB.")
     lines = [
         f"# Batch vs streaming cleanup, {date.today().isoformat()}",
+        "",
+        " ".join(hw_parts),
         "",
         f"{len(results)} dictations from history, {min(r['audio_s'] for r in results):.0f} to "
         f"{max(r['audio_s'] for r in results):.0f} s of audio, {model}, pieces rebuilt with each "
         f"dictation's backend cuts at its speaking rate. "
-        f"1-minute load average {min(loads):.0f} to {max(loads):.0f} on {os.cpu_count()} cores.",
+        f"1-minute load average {min(loads):.0f} to {max(loads):.0f}.",
         "",
         "| seconds | p50 | p90 | max | mean |",
         "|---|--:|--:|--:|--:|",
@@ -187,9 +207,13 @@ def main(argv: list[str]) -> int:
     if not rows:
         raise SystemExit("No dictations to benchmark.")
     terms, _ = config.read_dictionary()
+    machine = bench.machine_info()
+    t0 = time.perf_counter()
     engine = backends.MLXCleanup(a.model)
+    load_init_s = time.perf_counter() - t0
     engine.vocabulary = tuple(terms)
     engine.cleanup(rows[0][2][:600], rows[0][3])  # warm-up: compile kernels, build prefix
+    load_cold_s = time.perf_counter() - t0
 
     results = []
     for n, (row_id, audio_s, raw, mode, backend, sample_rate) in enumerate(rows, 1):
@@ -204,15 +228,33 @@ def main(argv: list[str]) -> int:
             "identical": s["text"] == b_text,
             "similarity": difflib.SequenceMatcher(None, b_text.split(), s["text"].split()).ratio(),
             "load": os.getloadavg()[0],
+            "machine": machine,
+            "load_init_s": round(load_init_s, 3),
+            "load_cold_s": round(load_cold_s, 3),
+            "load_warm_s": None,
             "batch_text": b_text, "stream_text": s["text"],
         })
         print(f"  {n}/{len(rows)} id {row_id}: batch {b_s:.2f}s, streaming wait "
               f"{s['after_s']:.2f}s", flush=True)
 
+    peak_mem_gb = bench.peak_memory_gb(uses_mlx=True)
+    del engine
+    bench._release_memory()
+    load_warm_s = bench.measure_warm_load_cleanup(f"mlx:{a.model}")
+    for r in results:
+        r["peak_mem_gb"] = peak_mem_gb
+        r["load_warm_s"] = round(load_warm_s, 3) if load_warm_s is not None else None
     path = OUT / "results.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in results))
     path.chmod(0o600)
-    report(results, a.model)
+    report(
+        results,
+        a.model,
+        machine=machine,
+        load_cold_s=load_cold_s,
+        load_warm_s=load_warm_s,
+        peak_mem_gb=peak_mem_gb,
+    )
     return 0
 
 

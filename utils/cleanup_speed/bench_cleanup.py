@@ -39,7 +39,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 
-from v2t import backends, config  # noqa: E402
+from v2t import backends, bench, config  # noqa: E402
 
 SOURCE = Path.home() / ".v2t/eval/wisprflow/results-2b-casual.jsonl"
 OUT = Path.home() / ".v2t/eval/cleanup-speed"
@@ -102,9 +102,22 @@ def report(results: list[dict]) -> None:
     if any(r["config"] != metadata for r in results):
         raise SystemExit("Results mix benchmark configurations; rerun the benchmark.")
     variants = ["baseline", "prefix", "lookup"]
+    machine = metadata.get("machine")
+    extras = []
+    if machine:
+        extras.append(f"Machine: **{bench.format_machine(machine)}**.")
+    if metadata.get("load_cold_s") is not None or metadata.get("load_warm_s") is not None:
+        lc = metadata.get("load_cold_s")
+        lw = metadata.get("load_warm_s")
+        extras.append(
+            f"Load (cold / warm): {'–' if lc is None else f'{lc:.2f}s'} / {'–' if lw is None else f'{lw:.2f}s'}."
+        )
+    if metadata.get("peak_mem_gb") is not None:
+        extras.append(f"Peak memory: {metadata['peak_mem_gb']:.2f} GB.")
     lines = [
         f"# Cleanup speed, {date.today().isoformat()}",
         "",
+        *([" ".join(extras), ""] if extras else []),
         f"{len(results)} clips, {metadata['model']}, {metadata['mode']} mode, "
         f"{metadata['n_terms']} dictionary terms. "
         "Seconds of cleanup per dictation (all chunks).",
@@ -161,21 +174,40 @@ def main(argv: list[str]) -> int:
         raise SystemExit("No dictations to benchmark.")
     terms, _ = config.read_dictionary()
 
+    machine = bench.machine_info()
+    # Load and warm the shipped `lookup` engine first, before competing variants load or
+    # warm shared MLX kernels, so `load_cold_s` includes true first-call compilation.
+    t_load = time.perf_counter()
+    lookup_engine = backends.MLXCleanup(a.model)
+    load_init_s = time.perf_counter() - t_load
+    lookup_engine.vocabulary = tuple(terms)
+    timed_chunks(lookup_engine, clips[0]["v2t_raw"])
+    load_cold_s = time.perf_counter() - t_load
     engines = {
         "baseline": StreamCleanup(a.model),
         "prefix": PrefixOnlyCleanup(a.model),
-        "lookup": backends.MLXCleanup(a.model),
+        "lookup": lookup_engine,
     }
-    for engine in engines.values():
+    for name, engine in engines.items():
+        if name == "lookup":
+            continue
         engine.vocabulary = tuple(terms)
         timed_chunks(
             engine, clips[0]["v2t_raw"]
         )  # warm-up: compile kernels, build prefix
 
+    run_config = {
+        "model": a.model,
+        "mode": MODE,
+        "n_terms": len(terms),
+        "machine": machine,
+        "load_init_s": round(load_init_s, 3),
+        "load_cold_s": round(load_cold_s, 3),
+        "load_warm_s": None,
+    }
     results = []
     for n, clip in enumerate(clips, 1):
-        row = {"id": clip["id"], "duration_s": clip["duration_s"],
-               "config": {"model": a.model, "mode": MODE, "n_terms": len(terms)}}
+        row = {"id": clip["id"], "duration_s": clip["duration_s"], "config": run_config}
         for name, engine in engines.items():
             text, times = timed_chunks(engine, clip["v2t_raw"])
             row[f"{name}_s"] = sum(times)
@@ -187,6 +219,13 @@ def main(argv: list[str]) -> int:
         results.append(row)
         if n % 10 == 0 or n == len(clips):
             print(f"  {n}/{len(clips)}", flush=True)
+    run_config["peak_mem_gb"] = bench.peak_memory_gb(uses_mlx=True)
+    engines.clear()
+    engine = None  # release loop variable reference before GC + warm probe
+    del engine, lookup_engine
+    bench._release_memory()
+    warm = bench.measure_warm_load_cleanup(f"mlx:{a.model}")
+    run_config["load_warm_s"] = round(warm, 3) if warm is not None else None
 
     path = OUT / "results.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in results))

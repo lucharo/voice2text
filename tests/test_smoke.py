@@ -4231,8 +4231,456 @@ class V2TSmokeTests(unittest.TestCase):
         table = bench.md_stt_table(results, samples)
 
         self.assertIsNone(results["whisper:model"])
-        self.assertIn("| load | n/a |", table)
+        self.assertIn("| load (cold) | n/a |", table)
+        self.assertIn("| load (warm) | n/a |", table)
+        self.assertIn("| peak memory | n/a |", table)
         self.assertIn("| short (1.0s) | n/a |", table)
+
+    def test_bench_records_machine_hardware_cold_warm_load_and_peak_memory(self):
+        info = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "os": "macOS 26.0", "arch": "arm64"}
+        start_state = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "load5": 2.4, "mem_free_pct": 68, "disk_free_gb": 42.5}
+        end_state = {**start_state, "load5": 3.1}
+
+        live = bench.machine_info()
+        self.assertTrue(live["chip"])
+        self.assertGreater(live["cores"], 0)
+        if sys.platform == "darwin":
+            self.assertGreater(live["memory_gb"], 0)
+            self.assertEqual(bench.host_label(info), "Apple-M1-Pro-16GB")
+        self.assertEqual(bench.format_machine(info), "Apple M1 Pro · 8 cores · 16 GB")
+
+        samples = [("short", Path("short.wav"), 2.0)]
+        fake_stt = mock.Mock(transcribe=mock.Mock(return_value="hi"))
+        fake_clean = mock.Mock(cleanup=mock.Mock(return_value=("Hi.", 0.05, 0.12)))
+        with (
+            mock.patch.object(backends, "make_stt", return_value=fake_stt),
+            mock.patch.object(backends, "make_cleanup", return_value=fake_clean),
+            mock.patch.object(bench, "peak_memory_gb", return_value=1.23),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            stt_res = bench.bench_stt(["parakeet-coreml:m"], samples, repeat=1)
+            clean_res = bench.bench_cleanup(["mlx:m"], ["raw"], 1, "")
+
+        self.assertEqual(stt_res["parakeet-coreml:m"]["peak_mem_gb"], 1.23)
+        self.assertIsNone(stt_res["parakeet-coreml:m"]["load_cold"])
+        self.assertIsNotNone(stt_res["parakeet-coreml:m"]["load_warm"])
+        self.assertEqual(clean_res["mlx:m"]["peak_mem_gb"], 1.23)
+        self.assertIsNotNone(clean_res["mlx:m"]["load_cold"])
+        self.assertIsNotNone(clean_res["mlx:m"]["load_warm"])
+
+        stt_md = bench.md_stt_table(stt_res, samples)
+        clean_md = bench.md_cleanup_table(clean_res, ["raw"])
+        self.assertIn("| load (cold) | n/a |", stt_md)
+        self.assertIn("| peak memory | 1.23 GB |", stt_md)
+        self.assertIn("| peak memory | 1.23 GB |", clean_md)
+
+        out_path = Path(self.tempdir.name) / "bench.md"
+        bench.write_results(stt_md + "\n\n" + clean_md, out_path, machine=info, start_state=start_state, end_state=end_state)
+        written = out_path.read_text()
+        self.assertIn("# v2t benchmark — Apple M1 Pro · 8 cores · 16 GB —", written)
+        self.assertIn("- **Machine:** Apple M1 Pro · 8 cores · 16 GB · macOS 26.0 · arm64", written)
+        self.assertIn("- **Start state:** load5 2.4 · memory free 68% · disk free 42.5 GB", written)
+        self.assertIn("- **End state:** load5 3.1 · memory free 68% · disk free 42.5 GB", written)
+
+    def test_cold_coreml_probe_isolates_cache_and_failed_probe_does_not_substitute_warm(self):
+        from v2t import coreml
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            external = root / "outside.bin"
+            external.write_bytes(b"weights")
+            os.utime(external, (1_000_000, 1_000_000))
+            model_dir = root / "model"
+            model_dir.mkdir()
+            (model_dir / "rel.bin").symlink_to("../outside.bin")
+            captured: dict = {}
+
+            def fake_run(cmd, *, env=None, **_kwargs):
+                captured["env"] = env
+                captured["src"] = cmd[-2]
+                Path(cmd[-1]).write_text(json.dumps({"load_cold": 13.7}))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                mock.patch.object(bench.platform, "system", return_value="Darwin"),
+                mock.patch.object(coreml, "missing_files", return_value=[]),
+                mock.patch.object(bench.subprocess, "run", side_effect=fake_run),
+            ):
+                cold = bench.cold_coreml_load_s(str(model_dir))
+
+            self.assertEqual(cold, 13.7)
+            self.assertEqual(captured["src"], str(model_dir))
+            self.assertNotEqual(captured["env"]["HOME"], os.environ.get("HOME"))
+            self.assertEqual(captured["env"]["CFFIXED_USER_HOME"], captured["env"]["HOME"])
+            self.assertTrue(captured["env"]["TMPDIR"])
+            self.assertEqual(int(external.stat().st_mtime), 1_000_000)
+
+        samples = [("short", Path("short.wav"), 2.0)]
+        fake_stt = mock.Mock(transcribe=mock.Mock(return_value="hi"))
+        with (
+            mock.patch.object(bench, "cold_coreml_load_s", return_value=None),
+            mock.patch.object(backends, "make_stt", return_value=fake_stt),
+            mock.patch.object(bench, "peak_memory_gb", return_value=0.14),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            res = bench.bench_stt(["parakeet-coreml:m"], samples, repeat=1, cold_coreml=True)
+        self.assertIsNone(res["parakeet-coreml:m"]["load_cold"])
+        self.assertIn("| load (cold) | n/a |", bench.md_stt_table(res, samples))
+
+    def test_warm_load_initializers_load_whisper_weights_and_ollama_server(self):
+        fake_whisper = backends.WhisperSTT.__new__(backends.WhisperSTT)
+        fake_whisper.model_path = "/tmp/fake-whisper"
+        get_model = mock.Mock()
+        fake_mlx_core = types.SimpleNamespace(float16="f16")
+        fake_mlx = types.SimpleNamespace(core=fake_mlx_core)
+        fake_transcribe = types.SimpleNamespace(ModelHolder=types.SimpleNamespace(get_model=get_model))
+        with mock.patch.dict(
+            sys.modules,
+            {"mlx": fake_mlx, "mlx.core": fake_mlx_core, "mlx_whisper.transcribe": fake_transcribe},
+        ):
+            bench._init_stt_model(fake_whisper)
+        get_model.assert_called_once_with("/tmp/fake-whisper", "f16")
+
+        fake_ollama = backends.OllamaCleanup("qwen3:4b", url="http://127.0.0.1:11434")
+        seen_req = {}
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self):
+                return b'{"done": true}'
+
+        def fake_urlopen(req, timeout=0):
+            seen_req["url"] = req.full_url
+            seen_req["body"] = json.loads(req.data.decode())
+            return FakeResp()
+
+        with mock.patch.object(bench.urllib.request, "urlopen", side_effect=fake_urlopen):
+            bench._init_cleanup_model(fake_ollama, "http://127.0.0.1:11434")
+        self.assertEqual(seen_req["url"], "http://127.0.0.1:11434/api/generate")
+        self.assertEqual(
+            seen_req["body"],
+            {
+                "model": "qwen3:4b",
+                "prompt": "",
+                "stream": False,
+                "options": {"num_ctx": backends.OLLAMA_NUM_CTX},
+            },
+        )
+
+        # Ollama memory is scoped to the exact requested model on that server (/api/ps),
+        # so another concurrently resident Ollama model never contaminates the reading,
+        # and missing/unattributed models return None (never Python client memory).
+        ps_models = [
+            {"name": "qwen3:8b", "size": 5_000_000_000},
+            {"name": "qwen3:latest", "size": 2_400_000_000},
+            {"name": "qwen3:1.7b", "size": 1_850_000_000},
+        ]
+        with (
+            mock.patch.object(bench, "_ollama_ps_models", return_value=ps_models),
+            mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.09)),
+        ):
+            self.assertEqual(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id="qwen3:1.7b",
+                ),
+                1.85,
+            )
+            # Untagged model resolves to :latest, never matching qwen3:8b listed earlier
+            self.assertEqual(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id="qwen3",
+                ),
+                2.4,
+            )
+            self.assertIsNone(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id="other",
+                )
+            )
+            self.assertIsNone(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id=None,
+                )
+            )
+        with (
+            mock.patch.object(bench, "_ollama_ps_models", return_value=None),
+            mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.09)),
+        ):
+            self.assertIsNone(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://127.0.0.1:11434",
+                    model_id="qwen3:1.7b",
+                )
+            )
+
+        # MLXWhisper.close() delegates to WhisperSTT.close() so weights are freed before warm probes.
+        from utils.asr_grid import grid
+
+        wrapper = object.__new__(grid.MLXWhisper)
+        wrapper.stt = mock.Mock()
+        wrapper.close()
+        wrapper.stt.close.assert_called_once_with()
+
+        # _release_memory() empties PyTorch's MPS cache when torch is loaded and MPS is available.
+        fake_torch = mock.Mock()
+        fake_torch.backends.mps.is_available.return_value = True
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}):
+            bench._release_memory()
+        fake_torch.mps.synchronize.assert_called_once_with()
+        fake_torch.mps.empty_cache.assert_called_once_with()
+
+        # Subprocess probe env includes repo root on PYTHONPATH for out-of-checkout launches.
+        env = bench._probe_env()
+        self.assertEqual(env["PYTHONPATH"].split(os.pathsep)[0], bench._REPO_ROOT)
+
+    def test_grid_run_records_machine_load_and_peak_memory_in_sidecar_and_report(self):
+        from utils.asr_grid import grid
+
+        class FakeCoreML:
+            uses_mlx = False
+
+            def __init__(self, repo, mode):
+                pass
+
+            def run(self, clip):
+                return {"offline": "hello world", "offline_s": 0.2}
+
+        fake_info = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "os": "macOS 26.0", "arch": "arm64"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sets").mkdir()
+            (root / "results").mkdir()
+            clip = {"id": "c1", "text": "hello world", "lang": "en", "duration_s": 5.0, "path": "x.wav"}
+            (root / "sets" / "fixture.jsonl").write_text(json.dumps(clip) + "\n")
+            words = lambda text, lang: (text or "").lower().split()  # noqa: E731
+            errors = lambda ref, hyp, lang="en": 0 if ref == hyp else 1  # noqa: E731
+            with (
+                mock.patch.object(grid, "GRID", root),
+                mock.patch.object(grid, "SETS", root / "sets"),
+                mock.patch.object(grid, "RESULTS", root / "results"),
+                mock.patch.object(grid, "normalise", words),
+                mock.patch.object(grid, "edits", errors),
+                mock.patch.dict(grid.RUNTIMES, {"parakeet-coreml": FakeCoreML}),
+                mock.patch.object(grid, "_coreml_model_folder", return_value=root / "model"),
+                mock.patch.object(bench, "machine_info", return_value=fake_info),
+                mock.patch.object(bench, "process_memory_gb", return_value=(0.12, 0.34)),
+                mock.patch.object(bench, "cold_coreml_load_s", return_value=14.2),
+                mock.patch.object(grid, "_measure_warm_load", return_value=None),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                grid.run("parakeet-v3-coreml", "fixture", limit=None, cold_load=True)
+                # Sidecar .runs.jsonl must not confuse incomplete_cells or score_set
+                self.assertEqual(grid.incomplete_cells("fixture"), {})
+                scored = grid.score_set("fixture")
+                grid.report()
+
+            runs = grid.read_jsonl(root / "results" / "fixture" / "parakeet-v3-coreml.runs.jsonl")
+            self.assertEqual(len(runs), 1)
+            self.assertEqual(runs[0]["machine"], fake_info)
+            self.assertEqual(runs[0]["start"]["chip"], "Apple M1 Pro")
+            self.assertEqual(runs[0]["start"]["cores"], 8)
+            self.assertEqual(runs[0]["start"]["memory_gb"], 16)
+            self.assertEqual(runs[0]["load_cold_s"], 14.2)
+            # Initial constructor duration is never mislabelled as load_warm_s
+            self.assertIsNone(runs[0]["load_warm_s"])
+            self.assertEqual(runs[0]["peak_mem_gb"], 0.34)
+            self.assertEqual(runs[0]["process_peak_mem_gb"], 0.34)
+
+            # Per-clip row records scoped current footprint (0.12), not lifetime high-water mark (0.34)
+            clip_rows = grid.read_jsonl(root / "results" / "fixture" / "parakeet-v3-coreml.jsonl")
+            self.assertEqual(clip_rows[0]["peak_mem_gb"], 0.12)
+
+            self.assertEqual(len(scored), 1)
+            # Summary peak keeps the recorded physical-footprint run peak (0.34), never discarding it to 0.12
+            self.assertEqual(scored[0]["peak_gb"], 0.34)
+            self.assertEqual(scored[0]["load_cold_s"], 14.2)
+            self.assertIsNone(scored[0]["load_warm_s"])
+            self.assertEqual(scored[0]["machine"], "Apple M1 Pro · 8 cores · 16 GB")
+
+            report_text = next(root.glob("*-report.md")).read_text()
+            self.assertIn("Apple M1 Pro · 8 cores · 16 GB", report_text)
+            self.assertIn("14.2s / –", report_text)
+            self.assertIn("0.34 GB", report_text)
+
+        # Grid warm-load probe is valid Python, and Bark Core ML resolves to grid-models.
+        compile(grid._GRID_WARM_LOAD_PROBE, "<grid-warm-probe>", "exec")
+        bark_repo = "ConwayResearch/Underdog-Bark-3.0-Pro"
+        expected_bark_dir = grid.EVAL / "grid-models" / "underdog-bark-3.0-pro-coreml"
+        self.assertEqual(grid._coreml_model_folder(bark_repo), expected_bark_dir)
+        with mock.patch.object(bench, "_measure_fresh_warm_load_stt", return_value=0.77) as warm_stt:
+            self.assertEqual(grid._measure_warm_load("parakeet-coreml", bark_repo, "offline"), 0.77)
+        warm_stt.assert_called_once_with(f"parakeet-coreml:{expected_bark_dir}")
+
+        # FluidAudio (external child process): chunked retains helper peak_mem_gb,
+        # and measured_engine never substitutes the Python parent footprint when absent.
+        class FakeExternal:
+            uses_mlx = False
+            external_memory = True
+
+            def __init__(self, peaks):
+                self._peaks = iter(peaks)
+                self.last_peak_mem_gb = None
+
+            def decode(self, _audio):
+                self.last_peak_mem_gb = next(self._peaks)
+                return "piece"
+
+        audio = np.zeros(grid.SAMPLE_RATE * (grid.CHUNK_S + grid.CHUNK_SEARCH_S + 2), dtype=np.float32)
+        with mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.08)):
+            ext_with = FakeExternal([1.15, 1.42])
+            with_peaks = grid.measured_engine(ext_with, lambda: grid.chunked(ext_with, audio))
+            self.assertEqual(with_peaks["pieces"], 2)
+            self.assertEqual(with_peaks["peak_mem_gb"], 1.42)
+            ext_none = FakeExternal([None, None])
+            no_peaks = grid.measured_engine(ext_none, lambda: grid.chunked(ext_none, audio))
+            self.assertEqual(no_peaks["pieces"], 2)
+            self.assertNotIn("peak_mem_gb", no_peaks)
+
+    def test_bench_ollama_cold_load_verifies_unloaded_server_state_or_reports_none(self):
+        from v2t import backends, bench
+
+        fake_ollama = backends.OllamaCleanup(model="qwen3:1.7b", url="http://localhost:11434")
+
+        # 1) Resident model successfully unloaded (`keep_alive: 0` + `/api/ps` confirms absent) -> numeric load_cold
+        with (
+            mock.patch.object(backends, "make_cleanup", return_value=fake_ollama),
+            mock.patch.object(bench, "_ollama_model_resident", side_effect=[True, False]),
+            mock.patch.object(bench.urllib.request, "urlopen") as mock_open,
+            mock.patch.object(bench, "_init_cleanup_model"),
+            mock.patch.object(fake_ollama, "cleanup", return_value=("clean", 0.05, 0.1)),
+            mock.patch.object(bench, "peak_memory_gb", return_value=2.1),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            mock_open.return_value.__enter__.return_value.read.return_value = b"{}"
+            row = bench._bench_one_cleanup("ollama:qwen3:1.7b", ["hi there"], 1, "http://localhost:11434")
+        self.assertIsNotNone(row)
+        self.assertIsNotNone(row["load_cold"])
+        self.assertGreaterEqual(row["load_cold"], 0.0)
+        sent_req = mock_open.call_args.args[0]
+        self.assertEqual(json.loads(sent_req.data.decode())["keep_alive"], 0)
+
+        # 2) Resident model cannot be verified cold -> load_cold is None (never mislabels warm hit as cold)
+        with (
+            mock.patch.object(backends, "make_cleanup", return_value=fake_ollama),
+            mock.patch.object(bench, "_ensure_ollama_cold", return_value=False),
+            mock.patch.object(bench, "_init_cleanup_model"),
+            mock.patch.object(fake_ollama, "cleanup", return_value=("clean", 0.05, 0.1)),
+            mock.patch.object(bench, "peak_memory_gb", return_value=2.1),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            row_warm = bench._bench_one_cleanup("ollama:qwen3:1.7b", ["hi there"], 1, "http://localhost:11434")
+        self.assertIsNotNone(row_warm)
+        self.assertIsNone(row_warm["load_cold"])
+
+    def test_cleanup_eval_writers_include_machine_load_and_peak_memory(self):
+        from utils.asr_grid import cleanup_bench
+        from utils.cleanup_speed import bench_cleanup, bench_streaming
+
+        fake_info = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "os": "macOS 26.0", "arch": "arm64"}
+        with mock.patch.object(bench, "machine_info", return_value=fake_info):
+            m = cleanup_bench._machine()
+        self.assertEqual((m["chip"], m["cores"], m["memory_gb"]), ("Apple M1 Pro", 8, 16))
+        self.assertEqual(
+            cleanup_bench._machine_cell([{"machine": fake_info}]),
+            "Apple M1 Pro · 8 cores · 16 GB",
+        )
+        self.assertEqual(
+            cleanup_bench._load_cell([{"load_cold_s": 3.4, "load_warm_s": 1.2}]),
+            "3.4s / 1.2s",
+        )
+        # Explicit null load_cold_s (e.g. unverified Ollama server state) must never fall back to loaded.load_s
+        self.assertEqual(
+            cleanup_bench._load_cell(
+                [{"load_cold_s": None, "load_warm_s": 0.9, "loaded": {"load_s": 0.4, "load_cold_s": None}}]
+            ),
+            "– / 0.9s",
+        )
+        self.assertEqual(
+            cleanup_bench._load_cell(
+                [{"load_cold_s": None, "load_warm_s": None, "loaded": {"load_s": 0.4, "load_cold_s": None}}]
+            ),
+            "–",
+        )
+        # Legacy records without load_cold_s display their init duration separately, not as cold
+        self.assertEqual(
+            cleanup_bench._load_cell([{"loaded": {"load_s": 2.3}}]),
+            "2.3s (init)",
+        )
+        # Remote Ollama run with no local runner measurement renders as unavailable, never 0.0 GB.
+        self.assertEqual(
+            cleanup_bench._memory_cell([{"engine": "ollama", "loaded": {}, "after": {}}]),
+            "–",
+        )
+        self.assertEqual(
+            cleanup_bench._memory_cell([
+                {"engine": "ollama", "loaded": {"ollama_runner_mb": 2048}, "after": {"ollama_runner_mb": 2560}}
+            ]),
+            "2.0 / 2.5 GB (Ollama runner)",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            row = {
+                "config": {
+                    "model": "qwen",
+                    "mode": "casual",
+                    "n_terms": 5,
+                    "machine": fake_info,
+                    "load_cold_s": 2.5,
+                    "load_warm_s": 1.1,
+                    "peak_mem_gb": 1.85,
+                },
+                "baseline_chunks": 1,
+                "prefix_same": True,
+                "lookup_same": True,
+                "baseline_s": 1.0,
+                "baseline_last_chunk_s": 1.0,
+                "prefix_s": 0.5,
+                "prefix_last_chunk_s": 0.5,
+                "lookup_s": 0.3,
+                "lookup_last_chunk_s": 0.3,
+            }
+            with mock.patch.object(bench_cleanup, "OUT", root), contextlib.redirect_stdout(io.StringIO()):
+                bench_cleanup.report([row])
+            text = next(root.glob("*-report.md")).read_text()
+            self.assertIn("Apple M1 Pro · 8 cores · 16 GB", text)
+            self.assertIn("2.50s / 1.10s", text)
+            self.assertIn("1.85 GB", text)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            srow = {
+                "id": 1, "audio_s": 40.0, "words": 100, "pieces": 3,
+                "batch_s": 1.2, "batch_chunks": 2,
+                "stream_during_s": 0.8, "stream_after_s": 0.4, "stream_total_s": 1.2,
+                "stream_chunks": 2, "early_words": 70, "identical": True,
+                "similarity": 1.0, "load": 3.0, "machine": fake_info,
+            }
+            with mock.patch.object(bench_streaming, "OUT", root), contextlib.redirect_stdout(io.StringIO()):
+                bench_streaming.report([srow], "qwen", machine=fake_info, load_cold_s=3.1, load_warm_s=1.4, peak_mem_gb=2.1)
+            stext = next(root.glob("*-report.md")).read_text()
+            self.assertIn("Apple M1 Pro · 8 cores · 16 GB", stext)
+            self.assertIn("3.10s / 1.40s", stext)
+            self.assertIn("2.10 GB", stext)
 
     def test_setup_recommends_the_real_parakeet_install(self):
         output = io.StringIO()
