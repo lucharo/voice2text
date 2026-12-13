@@ -390,7 +390,7 @@ public struct MultiSwipeDecoder: Sendable {
   /// Optional personal word-pair counts (#191) to promote the user's likely next words during swipes.
   public var personal: PersonalLanguageModel?
   public var personalBigramPrior: Double = 5.0
-  public var personalContextWeight: Double = 0.5
+  public var personalContextWeight: Double = 1.0
   public var personalContextCap: Double = 3.0
   public init(_ decoders: [SwipeDecoder]) { self.decoders = decoders }
 
@@ -416,13 +416,13 @@ public struct MultiSwipeDecoder: Sendable {
     let pf = personal?.followers(of: ctx.previous, sentenceStart: ctx.sentenceStart)
     let merged = zip(decoders, priors).flatMap { d, p in
       var bonus = ctx.followerBonus(in: d.lexicon, weight: bigramWeight)
-      if let model = personal, let pf, pf.total > 0, personalContextWeight > 0, personalContextCap > 0 {
-        let total = model.totalWords
+      if let pf, pf.total > 0, personalContextWeight > 0, personalContextCap > 0 {
         for (key, pairCount) in pf.counts where pairCount > 0 {
           guard let entry = d.lexicon.entry(of: key) else { continue }
           let pCond = Double(pairCount) / (Double(pf.total) + max(0.01, personalBigramPrior))
-          let pMarg = max(Double(model.unigramCount(key)) / Double(total + 50), 1e-4)
-          let pBonus = min(personalContextCap, personalContextWeight * max(0, log(pCond / pMarg)))
+          let wordPrior = d.frequencyWeight * (Double(d.lexicon.frequency(entry)) / 255 - 1)
+          let target = log(max(pCond, 1e-6) / 0.15)
+          let pBonus = min(personalContextCap, personalContextWeight * max(0, target - wordPrior))
           if pBonus > (bonus[entry] ?? 0) { bonus[entry] = pBonus }
         }
       }

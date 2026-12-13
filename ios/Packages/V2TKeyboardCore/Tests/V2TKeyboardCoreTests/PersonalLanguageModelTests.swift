@@ -427,6 +427,61 @@ struct PersonalLanguageModelTests {
     #expect(persBar.contains("espresso"), "expected personally frequent built-in 'espresso' in \(persBar)")
   }
 
+  @Test func whitespaceSeparatedWordBeforeMentionIsRecordedWhileMentionAndEmailStayExcluded() throws {
+    let personal = PersonalLanguageModel()
+    let (e, _) = try makeEngine(personal: personal)
+
+    type("hello @alice ", into: e, start: 0)
+    type("jhon@example.com ", into: e, start: 40)
+    e.flushPersonal()
+
+    #expect(personal.unigramCount("hello") == 1)
+    #expect(personal.unigramCount("alice") == 0)
+    #expect(personal.unigramCount("jhon") == 0)
+    #expect(personal.unigramCount("example") == 0)
+    #expect(personal.unigramCount("com") == 0)
+  }
+
+  @Test func multiSwipeDecoderUsesPersonalFollowersWhileEmptyModelMatchesBaseline() throws {
+    let lex = try Fixtures.english.get()
+    let base = MultiSwipeDecoder([SwipeDecoder(lexicon: lex, layout: en)])
+    var withEmpty = base
+    withEmpty.personal = PersonalLanguageModel()
+
+    // Trace from the midpoint between 'i' and 'o' to 'n' so both "in" and "on" are close geometric candidates.
+    let iPt = try #require(en.keys.first { $0.label == "i" }?.center)
+    let oPt = try #require(en.keys.first { $0.label == "o" }?.center)
+    let nPt = try #require(en.keys.first { $0.label == "n" }?.center)
+    let start = CGPoint(x: (iPt.x + oPt.x) / 2, y: (iPt.y + oPt.y) / 2)
+    let path: [CGPoint] = (0...10).map { step in
+      let t = CGFloat(step) / 10
+      return CGPoint(x: start.x + (nPt.x - start.x) * t, y: start.y + (nPt.y - start.y) * t)
+    }
+    let ctx = TypingContext(before: "jump ")
+    let baseScored = base.decodeScored(path, context: ctx, limit: 4)
+    let emptyScored = withEmpty.decodeScored(path, context: ctx, limit: 4)
+    #expect(baseScored.map(\.word) == emptyScored.map(\.word))
+    #expect(baseScored.map(\.score) == emptyScored.map(\.score))
+
+    // Seed personal counts for the runner-up candidate so personal follower lift promotes it to top-1.
+    guard let runnerUp = baseScored.dropFirst().first else {
+      Issue.record("expected at least two swipe candidates for midpoint(i,o)->n, got \(baseScored)")
+      return
+    }
+    let personal = PersonalLanguageModel()
+    for _ in 0..<25 {
+      personal.record(word: "jump", sentenceStart: true)
+      personal.record(word: runnerUp.word, previous: "jump")
+    }
+    var withPersonal = base
+    withPersonal.personal = personal
+    let persScored = withPersonal.decodeScored(path, context: ctx, limit: 4)
+    let beforeScore = try #require(baseScored.first { $0.word == runnerUp.word }?.score)
+    let afterScore = try #require(persScored.first { $0.word == runnerUp.word }?.score)
+    #expect(afterScore > beforeScore)
+    #expect(persScored.first?.word == runnerUp.word)
+  }
+
   @Test func memoryBoundsCapUnigramsAndBigramsUnderOverflow() {
     func alphaWord(_ n: Int) -> String {
       let letters = Array("abcdefghijklmnopqrstuvwxyz")

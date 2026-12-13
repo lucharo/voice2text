@@ -201,8 +201,12 @@ public final class TypingEngine {
       pendingPersonal = nil
       pendingAfterAddressMark = false
     }
-    // before "@" or "_" the word is an email address or a handle ("jhon@", "jhon_doe"): left as typed
-    let corrected = ["@", "_"].contains(s) ? { composing = []; pendingPersonal = nil; pendingAfterAddressMark = false; composingPersonal = nil; return false }() : commitWord()
+    // before "@" or "_" the word is an email address or a handle ("jhon@", "jhon_doe"): left as typed.
+    // A preceding whitespace-separated word ("hello @alice") is already finished and gets flushed.
+    let corrected = ["@", "_"].contains(s) ? {
+      if composing.isEmpty && !pendingAfterAddressMark { flushPersonal() } else { pendingPersonal = nil }
+      composing = []; pendingAfterAddressMark = false; composingPersonal = nil; return false
+    }() : commitWord()
     if attaches, autoSpace, before.hasSuffix(" ") {
       proxy.deleteBackward()
       proxy.insertText(s + " ")
