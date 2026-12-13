@@ -431,6 +431,7 @@ func runTests() {
 
         // Clicking another window owned by Voice2Text (e.g. History window's Search field) dismisses the panel.
         let ownWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
+        ownWindow.isReleasedWhenClosed = false
         _ = controller.present(entries: entries, focus: nil, mouse: NSPoint(x: 400, y: 400), installLiveMonitors: false)
         check(controller.handleLocalMouseDown(eventWindow: ownWindow), "local click in another own window dismisses panel")
         check(!controller.isOpen, "panel closed after local click in another own window")
