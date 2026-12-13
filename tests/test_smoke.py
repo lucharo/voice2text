@@ -2813,6 +2813,40 @@ class V2TSmokeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):  # twice in a row: the app turns the preview off
             stream._encode(np.zeros(1), np.zeros(1))
 
+    def test_nemotron_loads_the_int8_encoder_on_cpu_and_ne_and_decoder_joint_on_cpu(self):
+        loaded: list[tuple[str, str]] = []
+
+        class _FakeCompiled:
+            def __init__(self, path, compute_units=None):
+                loaded.append((Path(path).name, compute_units))
+
+        fake_ct = types.SimpleNamespace(
+            ComputeUnit=types.SimpleNamespace(ALL="ALL", CPU_AND_NE="CPU_AND_NE", CPU_ONLY="CPU_ONLY"),
+            models=types.SimpleNamespace(CompiledMLModel=_FakeCompiled),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            for name in nemotron.FILES:
+                p = folder / name
+                if name.endswith(".mlmodelc"):
+                    p.mkdir()
+                else:
+                    p.write_text("{}")
+            with mock.patch("v2t.coreml._import_coreml_runtime", return_value=(fake_ct, False)):
+                stream = nemotron.NemotronStream(folder=folder, language="auto")
+                stream._load_encoder()
+
+        self.assertEqual(nemotron.ENCODER, "nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc")
+        self.assertEqual(
+            loaded,
+            [
+                ("nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc", "CPU_AND_NE"),
+                ("nemotron_unified_decoder.mlmodelc", "CPU_ONLY"),
+                ("nemotron_unified_joint_decision_single_step.mlmodelc", "CPU_ONLY"),
+                ("nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc", "CPU_AND_NE"),
+            ],
+        )
+
     def test_a_nemotron_step_stops_running_windows_once_the_recording_ends(self):
         stream = object.__new__(nemotron.NemotronStream)  # no model files
         stream.windower, stream._samples = nemotron.Windower(), 60 * 16000  # a backlog
