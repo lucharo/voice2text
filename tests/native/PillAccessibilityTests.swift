@@ -1400,6 +1400,128 @@ func runTests() {
         check(!fm.fileExists(atPath: storeURL.path), "store file removed after both targets restored")
         print("ok   configureStore preserves previous-launch recovery entries across early recordings")
     }
+
+    // 28. PID reused during Electron 60 s idle hold does not skip classification/negotiation (#48).
+    do {
+        var currentStart: UInt64 = 701_000
+        var writes: [WriteCall] = []
+        var kindCalls = 0
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return .ok },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { _ in currentStart }
+        )
+
+        tracker.request(pid: 701, kind: { kindCalls += 1; return .electron }())
+        tracker.release()  // enters 60 s idle hold
+        check(kindCalls == 1 && writes == [WriteCall(pid: 701, attribute: "AXManualAccessibility", value: true)],
+              "original Electron PID enabled and held")
+
+        // Original Electron exits and PID 701 is reused by a browser before the 60 s hold expires.
+        currentStart = 888_000
+        tracker.request(pid: 701, kind: { kindCalls += 1; return .browser }())
+        check(kindCalls == 2 && writes == [
+            WriteCall(pid: 701, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 701, attribute: "AXEnhancedUserInterface", value: true),
+        ], "reused PID during idle hold is re-classified and negotiated freshly, got \(writes)")
+        print("ok   PID reuse during Electron idle hold prunes stale hold and negotiates replacement app")
+    }
+
+    // 29. Early recording in a previously owned Electron app flushes false before true before restorePersisted runs (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-early-el-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("run/pill-ax-owned.json")
+        let store = PillAccessibility.fileStore(at: storeURL)
+        store.save([
+            PillAccessibility.PersistedSwitch(pid: 702, attribute: "AXManualAccessibility", startTimeMicros: 702_000),
+        ])
+
+        var writes: [WriteCall] = []
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },  // Electron 44 getter returns false while scoped mode active
+            writeBool: { pid, attr, val in writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return .ok },
+            isRunning: { $0 == 702 },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { _ in 702_000 }
+        )
+        tracker.configureStore(url: storeURL)
+
+        // Recording starts in PID 702 BEFORE restorePersisted() runs on releaseQueue.
+        let s = tracker.beginSession()
+        tracker.request(pid: 702, kind: .electron, session: s)
+        check(writes == [
+            WriteCall(pid: 702, attribute: "AXManualAccessibility", value: false),
+            WriteCall(pid: 702, attribute: "AXManualAccessibility", value: true),
+        ], "staged previous-launch Electron ownership triggers false-before-true flush, got \(writes)")
+        print("ok   early recording in previously owned Electron app flushes false before true")
+    }
+
+    // 30. Timed-out off-write (.cannotComplete) during a new session prevents noteReadable from promoting uncertain ownership (#48).
+    do {
+        let releaseQueue = DispatchQueue(label: "v2t.test.release.30")
+        let writeLock = NSLock()
+        var writes: [WriteCall] = []
+        let offEntered = DispatchSemaphore(value: 0)
+        let unblockOff = DispatchSemaphore(value: 0)
+        let offDone = DispatchSemaphore(value: 0)
+        var browserOn = false
+
+        let tracker = PillAccessibility(
+            readBool: { _, _ in
+                writeLock.lock(); defer { writeLock.unlock() }
+                return .value(browserOn)
+            },
+            writeBool: { pid, attr, val in
+                if pid == 703 && !val {
+                    offEntered.signal()
+                    _ = unblockOff.wait(timeout: .now() + 5)
+                    writeLock.lock()
+                    browserOn = false  // applied in browser even though IPC reply timed out!
+                    writes.append(WriteCall(pid: pid, attribute: attr, value: val))
+                    writeLock.unlock()
+                    offDone.signal()
+                    return .cannotComplete
+                }
+                writeLock.lock()
+                browserOn = val
+                writes.append(WriteCall(pid: pid, attribute: attr, value: val))
+                writeLock.unlock()
+                return .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { delay, work in releaseQueue.asyncAfter(deadline: .now() + delay, execute: work) },
+            runRelease: { work in releaseQueue.async(execute: work) }
+        )
+
+        tracker.request(pid: 703, kind: .browser)
+        tracker.release()
+        check(offEntered.wait(timeout: .now() + 2) == .success, "PID 703 off-write entered releaseQueue")
+
+        let s = tracker.beginSession()
+        unblockOff.signal()
+        check(offDone.wait(timeout: .now() + 2) == .success, "PID 703 timed-out off-write finished")
+        releaseQueue.sync {}
+
+        // Pre-disable caret arrives at noteReadable: must NOT promote uncertain unreleased target into asked.
+        tracker.noteReadable(pid: 703, session: s)
+        // Next poll sees caret gone and requests accessibility -> reads browserOn == false and re-enables!
+        tracker.request(pid: 703, kind: .browser, session: s)
+        writeLock.lock(); let snapshot = writes; writeLock.unlock()
+        check(snapshot == [
+            WriteCall(pid: 703, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 703, attribute: "AXEnhancedUserInterface", value: false),
+            WriteCall(pid: 703, attribute: "AXEnhancedUserInterface", value: true),
+        ], "timed-out off-write does not let noteReadable lock out re-enable, got \(snapshot)")
+        print("ok   timed-out off-write prevents stale noteReadable promotion and allows re-enable")
+    }
 }
 
 @main
@@ -1410,6 +1532,6 @@ struct PillAccessibilityTestRunner {
             print("\(failures) failed")
             exit(1)
         }
-        print("all 27 pill accessibility cases passed")
+        print("all 30 pill accessibility cases passed")
     }
 }
