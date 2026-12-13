@@ -1373,6 +1373,22 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual((text, seen), ("raw words", [48000]))
 
+    def test_audio_past_full_scale_saturates_in_wavs_instead_of_wrapping(self):
+        # resample_poly overshoots ±1.0 on loud transients; int16 must clip, not wrap (#312)
+        loud = np.array([[0.5], [1.15], [-1.15], [2.0], [-0.25]], dtype=np.float32)
+        expected = [16383, 32767, -32767, 32767, -8191]
+        voice = app.VoiceToText(config.Config(save_history=False, sample_rate=48000))
+        seen = []
+        voice.stt = types.SimpleNamespace(
+            sample_rate=16000,
+            transcribe=lambda path: seen.append(wavfile.read(path)[1].tolist()) or "raw",
+        )
+        voice._transcribe_whole(loud)
+        self.assertEqual(seen, [expected])
+
+        voice._keep_audio(loud)
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].tolist(), expected)
+
     def test_parakeet_loads_its_model_quantized(self):
         loaded = mock.Mock(name="bf16")
         fake = types.SimpleNamespace(from_pretrained=mock.Mock(return_value=loaded))
@@ -8596,13 +8612,17 @@ class V2TSmokeTests(unittest.TestCase):
         voice.on_release("HOTKEY")
         nominal[0] = 48000.0  # a call app set the microphone to 48 kHz between the taps
         clock.return_value = 100.3
-        voice.on_press("HOTKEY")
+        with mock.patch.object(voice, "_refresh_audio_devices", wraps=voice._refresh_audio_devices) as refresh:
+            voice.on_press("HOTKEY")
         clock.return_value = 100.4
         voice.on_release("HOTKEY")
 
         self.assertIs(voice.stream, second)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
+        # PortAudio's device list predates the new rate: re-read it before opening (#313)
+        refresh.assert_called_once()
+        self.assertEqual(voice.input_rate, 48000.0)
 
     def test_history_command_flags_a_dictation_resampled_from_another_rate(self):
         config.append_history(

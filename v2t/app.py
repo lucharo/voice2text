@@ -660,6 +660,13 @@ def _snap_rate(measured: float, expected: int) -> int:
     return min((expected, *STANDARD_RATES), key=lambda rate: abs(math.log(measured / rate)))
 
 
+def pcm16(audio: np.ndarray) -> np.ndarray:
+    """16-bit PCM of float audio (full scale 1). Clipped first: resampling overshoots
+    ±1.0 on loud transients, and a bare int16 cast wraps those samples into
+    full-scale clicks of the opposite sign (#312)."""
+    return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
+
+
 def resample_runs(audio: np.ndarray, runs: list[tuple[int, int, int]], rate: int) -> np.ndarray:
     """`audio` (frames along the first axis) brought to `rate`, each run from its own."""
     from scipy.signal import resample_poly
@@ -1340,8 +1347,11 @@ class VoiceToText:
         """Whether a kept stream must not be reused: the default input changed, another
         app changed its nominal rate, or the last recording came at the wrong rate. A
         stream opened at one rate can go on delivering another, unlabelled (#241)."""
-        if self._input_changed() or self.rate_mismatch_seen:
-            return True
+        return self._input_changed() or self.rate_mismatch_seen or self._nominal_rate_changed()
+
+    def _nominal_rate_changed(self) -> bool:
+        """Whether another app changed the input's nominal rate since v2t last opened it
+        (an unreadable rate is not known to have changed)."""
         rate = _input_nominal_rate(self.devices_input_id)
         return rate is not None and self.input_rate is not None and rate != self.input_rate
 
@@ -1403,7 +1413,14 @@ class VoiceToText:
                         self.recording = True
                 else:
                     opened_at = time.perf_counter()
-                    refresh = not self._devices_current() or self.rate_mismatch_seen
+                    # PortAudio's device list is a snapshot: a new default input, a
+                    # mismatch seen, or a nominal rate another app changed (#313) all
+                    # leave it describing the device as it was, so re-read it first
+                    refresh = (
+                        not self._devices_current()
+                        or self.rate_mismatch_seen
+                        or self._nominal_rate_changed()
+                    )
                     try:
                         self.open_phases = self._open_stream(refresh)
                     except Exception as error:
@@ -1756,9 +1773,7 @@ class VoiceToText:
             stamp = config.recording_stamp(now_iso)
             target = config.next_recording_path(stamp)
             temp_path = target.with_suffix(".wav.tmp")
-            wavfile.write(
-                temp_path, self.cfg.sample_rate, (audio * 32767).astype(np.int16)
-            )
+            wavfile.write(temp_path, self.cfg.sample_rate, pcm16(audio))
             temp_path.chmod(0o600)
             os.replace(temp_path, target)
             temp_path = None
@@ -1792,9 +1807,7 @@ class VoiceToText:
         if isinstance(rate, int) and rate == self.cfg.sample_rate:
             return self.stt.decode(audio)
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-            wavfile.write(
-                f.name, self.cfg.sample_rate, (audio * 32767).astype(np.int16)
-            )
+            wavfile.write(f.name, self.cfg.sample_rate, pcm16(audio))
             temp_path = f.name
         try:
             return self.stt.transcribe(temp_path)
