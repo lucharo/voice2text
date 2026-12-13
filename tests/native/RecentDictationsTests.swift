@@ -234,12 +234,22 @@ func runTests() {
         check(cmdVCount == countBeforeFallback && pb.stringValue == "fallback copy",
               "without Accessibility, paste falls back to copy")
 
-        // 4b: Engine clipboard-restore coordination: picking a recent dictation within 2 s of an
-        // engine dictation waits for the engine to restore the original clipboard before snapshotting.
+        // 4b: Bidirectional clipboard.lock coordination via real flock(2):
+        // (i) Engine holds clipboard.lock -> native paste waits until engine restores original
+        // clipboard and releases the lock, then snapshots the true original clipboard.
+        // (ii) While native paste holds clipboard.lock, another opener sees EWOULDBLOCK until
+        // native's restore timer (or copy()) releases it.
+        let lockDir = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-clip-lock-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: lockDir) }
+        let lockURL = lockDir.appendingPathComponent("clipboard.lock")
+
+        let engineFD = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        check(engineFD >= 0 && flock(engineFD, LOCK_EX | LOCK_NB) == 0, "simulated engine acquired clipboard.lock")
+
         let pb2 = FakePasteboard()
         pb2.setString("engine temporary dictation")
         var clock: TimeInterval = 100.0
-        var engineDeadline: TimeInterval = 102.0
         var frontPID: pid_t = 4242
         var cmdV2 = 0
         var timers2: [(delay: TimeInterval, cancelled: Bool, work: () -> Void)] = []
@@ -253,51 +263,61 @@ func runTests() {
                 return { timers2[idx].cancelled = true }
             },
             now: { clock },
-            engineRestoreDeadline: { engineDeadline },
+            clipboardLockURL: { lockURL },
             currentFrontmostPID: { frontPID }
         )
         coordinatedPaster.paste("recent pick", expectedPID: 4242)
         check(cmdV2 == 0 && pb2.stringValue == "engine temporary dictation",
-              "deferred while engine clipboard restore is pending")
-        check(timers2.count == 1 && !timers2[0].cancelled, "settle poll scheduled")
+              "native paste deferred while engine holds clipboard.lock")
+        check(timers2.count == 1 && !timers2[0].cancelled, "lock poll scheduled")
 
-        // Engine restores the user's real original clipboard before the deadline.
+        // Engine restores the user's real original clipboard and releases clipboard.lock.
         clock = 100.5
         pb2.setString("user real clipboard")
+        close(engineFD)
         timers2[0].work()
         check(cmdV2 == 1 && pb2.stringValue == "recent pick",
-              "once engine restores original clipboard, recent pick pastes immediately")
+              "once engine releases clipboard.lock, recent pick pastes immediately")
         check(timers2.count == 2 && timers2[1].delay == RecentDictationsPaster.clipboardRestoreDelay,
               "recent pick schedules its own 2 s restore")
+
+        // Verify native holds clipboard.lock during its 2 s delivery window (blocks engine!).
+        let probeFD = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        check(probeFD >= 0 && flock(probeFD, LOCK_EX | LOCK_NB) != 0 && (errno == EWOULDBLOCK || errno == EAGAIN),
+              "native holds exclusive clipboard.lock across its delivery window")
+
+        // Restore finishes -> user's original clipboard returns AND clipboard.lock is released.
         timers2[1].work()
         check(pb2.stringValue == "user real clipboard",
               "final restore brings back user's real original clipboard, not engine's temporary text, got \(pb2.stringValue ?? "nil")")
+        check(flock(probeFD, LOCK_EX | LOCK_NB) == 0, "clipboard.lock released right after native restore")
 
-        // If user switches to a different app while waiting for engine restore, deferred paste cancels safely.
+        // While probeFD holds clipboard.lock, switching apps during wait cancels native paste cleanly.
         clock = 100.0
-        engineDeadline = 102.0
         frontPID = 4242
         pb2.setString("engine temporary 3")
         coordinatedPaster.paste("should not paste into wrong app", expectedPID: 4242)
         let cmdVBeforeSwitch = cmdV2
-        frontPID = 9999  // user switched apps during settle wait
-        clock = 102.1
+        frontPID = 9999  // user switched apps during lock wait
+        close(probeFD)
         timers2[2].work()
         check(cmdV2 == cmdVBeforeSwitch && pb2.stringValue == "engine temporary 3",
               "deferred paste cancels without touching clipboard or posting Cmd+V when destination app changes")
 
-        // Copy during an active engine-settle wait cancels the deferred paste cleanly.
+        // Copy during an active lock wait cancels the deferred paste cleanly; copy during a held lease releases it.
+        let engineFD2 = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        check(engineFD2 >= 0 && flock(engineFD2, LOCK_EX | LOCK_NB) == 0, "re-acquired simulated engine lock")
         clock = 100.0
-        engineDeadline = 102.0
         frontPID = 4242
         pb2.setString("engine temporary 2")
         coordinatedPaster.paste("will be cancelled", expectedPID: 4242)
         let countBeforeCancel = cmdV2
         coordinatedPaster.copy("explicit copy")
+        close(engineFD2)
         timers2[3].work()  // firing cancelled poll does nothing
         check(cmdV2 == countBeforeCancel && pb2.stringValue == "explicit copy",
-              "copy cancels deferred engine-settle paste")
-        print("ok   RecentDictationsPaster preserves clipboard, coordinates with engine restore, guards destination app, and handles copy/no-AX")
+              "copy cancels deferred lock wait")
+        print("ok   RecentDictationsPaster preserves clipboard, coordinates bidirectionally via clipboard.lock, guards destination app, and handles copy/no-AX")
     }
 
     // 5. View + Controller keyboard/mouse/Option-copy/VoiceOver/non-blocking open lifecycle.

@@ -210,19 +210,22 @@ final class LivePasteboardClient: RecentPasteboardClient {
 
 /// Pastes a chosen dictation at the cursor while preserving the user's clipboard
 /// (matching `v2t/app.py`'s `CLIPBOARD_RESTORE_S = 2.0`), or copies it directly (#225).
+/// Coordinates bidirectionally with the Python engine via an exclusive `flock(2)` lease
+/// on `V2T_HOME/run/clipboard.lock` held from snapshot through clipboard restore.
 final class RecentDictationsPaster {
     static let clipboardRestoreDelay: TimeInterval = 2.0
-    static let engineSettlePollInterval: TimeInterval = 0.05
+    static let lockPollInterval: TimeInterval = 0.05
+    static let lockWaitTimeout: TimeInterval = 3.0
 
     private let pasteboard: RecentPasteboardClient
     private let canPostPaste: () -> Bool
     private let postCommandV: () -> Void
     private let scheduleTimer: (TimeInterval, @escaping () -> Void) -> (() -> Void)
     private let now: () -> TimeInterval
-    private let engineRestoreDeadline: () -> TimeInterval
+    private let clipboardLockURL: () -> URL?
     private let currentFrontmostPID: () -> pid_t?
     private let lock = NSLock()
-    private var pending: (id: UInt64, cancel: () -> Void, restore: () -> Void)?
+    private var pending: (id: UInt64, cancel: () -> Void, releaseLock: () -> Void, restore: () -> Void)?
     private var pendingDeferredPaste: (id: UInt64, cancel: () -> Void)?
     private var nextID: UInt64 = 0
 
@@ -232,7 +235,7 @@ final class RecentDictationsPaster {
         postCommandV: @escaping () -> Void = RecentDictationsPaster.livePostCommandV,
         scheduleRestore: @escaping (TimeInterval, @escaping () -> Void) -> (() -> Void) = RecentDictationsPaster.liveScheduleRestore,
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        engineRestoreDeadline: @escaping () -> TimeInterval = { -.infinity },
+        clipboardLockURL: @escaping () -> URL? = { nil },
         currentFrontmostPID: @escaping () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     ) {
         self.pasteboard = pasteboard
@@ -240,8 +243,20 @@ final class RecentDictationsPaster {
         self.postCommandV = postCommandV
         self.scheduleTimer = scheduleRestore
         self.now = now
-        self.engineRestoreDeadline = engineRestoreDeadline
+        self.clipboardLockURL = clipboardLockURL
         self.currentFrontmostPID = currentFrontmostPID
+    }
+
+    deinit {
+        lock.lock()
+        let oldPending = pending
+        pending = nil
+        let oldDeferred = pendingDeferredPaste
+        pendingDeferredPaste = nil
+        lock.unlock()
+        oldDeferred?.cancel()
+        oldPending?.cancel()
+        oldPending?.releaseLock()
     }
 
     static func livePostCommandV() {
@@ -260,8 +275,8 @@ final class RecentDictationsPaster {
         return { item.cancel() }
     }
 
-    /// Copies `text` to the clipboard (cancelling any prior paste's restore or deferred
-    /// engine-settle wait so the newly copied dictation stays on the clipboard).
+    /// Copies `text` to the clipboard (cancelling any prior paste's restore, releasing
+    /// any held `clipboard.lock` lease, and cancelling any deferred lock wait).
     func copy(_ text: String) {
         lock.lock()
         let old = pending
@@ -269,17 +284,18 @@ final class RecentDictationsPaster {
         let oldDeferred = pendingDeferredPaste
         pendingDeferredPaste = nil
         lock.unlock()
-        old?.cancel()
         oldDeferred?.cancel()
+        old?.cancel()
+        old?.releaseLock()
         pasteboard.clearContents()
         _ = pasteboard.setString(text)
     }
 
     /// Pastes `text` via Cmd+V and restores the pre-paste clipboard after 2 s unless
-    /// something else wrote the clipboard in the meantime. If the Python engine just
-    /// pasted within `CLIPBOARD_RESTORE_S`, waits asynchronously until the engine's
-    /// restore updates the clipboard (or the window expires) before snapshotting so
-    /// the user's original clipboard is never replaced by the engine's temporary text.
+    /// something else wrote the clipboard in the meantime. Acquires an exclusive
+    /// `flock(2)` on `run/clipboard.lock` (shared with `v2t/app.py`) before snapshotting
+    /// and holds it through restore so engine and recent-dictation pastes serialize
+    /// cleanly in both directions without clobbering the user's original clipboard.
     /// When `expectedPID` is supplied, cancels without modifying the clipboard or
     /// posting Cmd+V if focus moved to another application before delivery.
     /// If Accessibility is not granted, falls back to copying `text`.
@@ -291,15 +307,35 @@ final class RecentDictationsPaster {
         cancelDeferredPaste()
         guard destinationMatches(expectedPID) else { return }
 
-        let deadline = engineRestoreDeadline()
-        let current = now()
-        if deadline > current {
-            let initialChange = pasteboard.changeCount
-            scheduleEngineSettlePoll(
-                text: text, initialChange: initialChange, deadline: deadline, expectedPID: expectedPID)
-            return
+        // Restore any earlier native paste first (releasing its clipboard.lock lease) so
+        // back-to-back native pastes never block on our own lock and keep the original clipboard.
+        flushPendingRestore()
+
+        if let lockFD = tryAcquireClipboardLock() {
+            pasteNow(text, expectedPID: expectedPID, lockFD: lockFD)
+        } else {
+            scheduleLockPoll(text: text, deadline: now() + Self.lockWaitTimeout, expectedPID: expectedPID)
         }
-        pasteNow(text, expectedPID: expectedPID)
+    }
+
+    /// Attempts a non-blocking exclusive `flock(2)` on `clipboardLockURL`.
+    /// Returns: `fd >= 0` when acquired, `-1` when no lock file is configured or open fails,
+    /// or `nil` when another process (e.g. the Python engine) currently holds the lease.
+    private func tryAcquireClipboardLock() -> Int32? {
+        guard let url = clipboardLockURL() else { return -1 }
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return -1 }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            return fd
+        }
+        let err = errno
+        close(fd)
+        if err == EWOULDBLOCK || err == EAGAIN {
+            return nil
+        }
+        return -1
     }
 
     private func destinationMatches(_ expectedPID: pid_t?) -> Bool {
@@ -308,14 +344,15 @@ final class RecentDictationsPaster {
         return frontmost == expectedPID
     }
 
-    private func scheduleEngineSettlePoll(text: String, initialChange: Int, deadline: TimeInterval, expectedPID: pid_t?) {
+    private func scheduleLockPoll(text: String, deadline: TimeInterval, expectedPID: pid_t?) {
         guard destinationMatches(expectedPID) else { return }
-        let remaining = deadline - now()
-        guard remaining > 0, pasteboard.changeCount == initialChange else {
-            pasteNow(text, expectedPID: expectedPID)
+        if let lockFD = tryAcquireClipboardLock() {
+            pasteNow(text, expectedPID: expectedPID, lockFD: lockFD)
             return
         }
-        let delay = min(Self.engineSettlePollInterval, remaining)
+        let remaining = deadline - now()
+        guard remaining > 0 else { return }
+        let delay = min(Self.lockPollInterval, remaining)
         lock.lock()
         nextID += 1
         let deferredID = nextID
@@ -328,8 +365,7 @@ final class RecentDictationsPaster {
             }
             self.pendingDeferredPaste = nil
             self.lock.unlock()
-            self.scheduleEngineSettlePoll(
-                text: text, initialChange: initialChange, deadline: deadline, expectedPID: expectedPID)
+            self.scheduleLockPoll(text: text, deadline: deadline, expectedPID: expectedPID)
         }
         pendingDeferredPaste = (id: deferredID, cancel: cancel)
         lock.unlock()
@@ -343,11 +379,21 @@ final class RecentDictationsPaster {
         old?.cancel()
     }
 
-    private func pasteNow(_ text: String, expectedPID: pid_t?) {
-        guard destinationMatches(expectedPID) else { return }
-        // Restore any earlier paste's clipboard first so back-to-back picks keep the
-        // user's original clipboard rather than the first dictation.
-        flushPendingRestore()
+    private func pasteNow(_ text: String, expectedPID: pid_t?, lockFD: Int32) {
+        var openFD = lockFD
+        let fdLock = NSLock()
+        let releaseLock: () -> Void = {
+            fdLock.lock()
+            let fd = openFD
+            openFD = -1
+            fdLock.unlock()
+            if fd >= 0 { close(fd) }
+        }
+
+        guard destinationMatches(expectedPID) else {
+            releaseLock()
+            return
+        }
 
         var saved: [[(NSPasteboard.PasteboardType, Data)]]?
         for _ in 0..<2 {
@@ -358,17 +404,22 @@ final class RecentDictationsPaster {
                 break
             }
         }
-        guard let saved else { return }
+        guard let saved else {
+            releaseLock()
+            return
+        }
 
         pasteboard.clearContents()
         guard pasteboard.setString(text) else {
             pasteboard.restoreItems(saved)
+            releaseLock()
             return
         }
         let pastedChange = pasteboard.changeCount
         postCommandV()
 
         let restoreClosure: () -> Void = { [weak self] in
+            defer { releaseLock() }
             guard let self else { return }
             guard self.pasteboard.changeCount == pastedChange else { return }
             self.pasteboard.restoreItems(saved)
@@ -380,7 +431,7 @@ final class RecentDictationsPaster {
         let cancel = scheduleTimer(Self.clipboardRestoreDelay) { [weak self] in
             self?.runPendingRestore(onlyID: pendingID)
         }
-        pending = (id: pendingID, cancel: cancel, restore: restoreClosure)
+        pending = (id: pendingID, cancel: cancel, releaseLock: releaseLock, restore: restoreClosure)
         lock.unlock()
     }
 

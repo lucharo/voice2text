@@ -40,16 +40,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var timer: Timer?
     private var phase = "off" {
         didSet {
-            if phase == "delivering" || (["delivering", "transcribing", "cleaning"].contains(oldValue) && ["idle", "ready"].contains(phase)) {
-                lastEngineDeliveryAt = ProcessInfo.processInfo.systemUptime
-            }
             noteLifecycle(from: oldValue)
             updateActivity()
         }
     }
-    /// Monotonic uptime of the Python engine's latest dictation paste so the Recent
-    /// dictations menu waits for the engine's 2 s clipboard restore before snapshotting.
-    private var lastEngineDeliveryAt: TimeInterval = -.infinity
     /// A restart in progress (Restart, an update, a setting applied by the engine), so the
     /// pill says "Restarting…" for the stop and keeps going through the loads.
     private var restarting = false
@@ -69,9 +63,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 .appendingPathComponent("history/history.sqlite")
         },
         paster: RecentDictationsPaster(
-            engineRestoreDeadline: { [weak self] in
-                guard let self, self.lastEngineDeliveryAt.isFinite else { return -.infinity }
-                return self.lastEngineDeliveryAt + RecentDictationsPaster.clipboardRestoreDelay + 0.15
+            clipboardLockURL: { [weak self] in
+                (self?.home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".v2t"))
+                    .appendingPathComponent("run/clipboard.lock")
             }
         )
     )

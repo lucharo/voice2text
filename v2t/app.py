@@ -2242,7 +2242,43 @@ class VoiceToText:
             self.restore_clipboard()  # an earlier paste's clipboard first, so it is the one saved
             self._paste_locked(pasteboard, text, press, NSPasteboardTypeString)
 
+    def _acquire_clipboard_lock(self) -> int | None:
+        """Exclusive flock(2) on run/clipboard.lock shared with the Mac menu app's Recent
+        dictations menu (#225), held across a paste until its clipboard restore finishes."""
+        import fcntl
+
+        lock_path = config.run_dir() / "clipboard.lock"
+        try:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        except OSError:
+            return None
+        deadline = time.monotonic() + CLIPBOARD_RESTORE_S + 1.0
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                if time.monotonic() >= deadline or self.stopping:
+                    os.close(fd)
+                    return None
+                time.sleep(0.025)
+            except OSError:
+                os.close(fd)
+                return None
+
     def _paste_locked(self, pasteboard, text: str, press, text_type) -> None:
+        lock_fd = self._acquire_clipboard_lock()
+
+        def release_lock() -> None:
+            nonlocal lock_fd
+            if lock_fd is not None:
+                fd, lock_fd = lock_fd, None
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
         saved = None
         for _ in range(2):
             snapshot_change = pasteboard.changeCount()
@@ -2258,15 +2294,19 @@ class VoiceToText:
                 saved = snapshot
                 break
         if saved is None:
+            release_lock()
             raise RuntimeError("clipboard changed while preparing paste")
         dictated_change = None
 
         def restore():
-            if dictated_change is not None and pasteboard.changeCount() != dictated_change:
-                return  # the user (or an app) wrote the clipboard since: keep theirs
-            pasteboard.clearContents()
-            if saved:
-                pasteboard.writeObjects_(_pasteboard_items(saved))
+            try:
+                if dictated_change is not None and pasteboard.changeCount() != dictated_change:
+                    return  # the user (or an app) wrote the clipboard since: keep theirs
+                pasteboard.clearContents()
+                if saved:
+                    pasteboard.writeObjects_(_pasteboard_items(saved))
+            finally:
+                release_lock()
 
         try:
             pasteboard.clearContents()

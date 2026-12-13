@@ -3761,6 +3761,34 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual(board.text(), "copied after")
 
+    def test_engine_paste_waits_for_shared_clipboard_lock_from_recent_menu(self):
+        # #225: if the Mac menu app holds run/clipboard.lock while pasting a recent
+        # dictation, the engine waits until it restores the original clipboard and
+        # releases the lock before snapshotting, so neither paste loses the clipboard.
+        import fcntl
+
+        voice, board = self._clipboard("recent temporary paste")
+        lock_path = config.run_dir() / "clipboard.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        holder = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def finish_native_restore():
+            time.sleep(0.08)
+            board.copy("user original clipboard")
+            os.close(holder)
+
+        t = threading.Thread(target=finish_native_restore)
+        t.start()
+        try:
+            voice._paste(board, "engine dictation", lambda: None)
+        finally:
+            t.join(5)
+
+        self.assertEqual(board.text(), "engine dictation")
+        voice.restore_clipboard()
+        self.assertEqual(board.text(), "user original clipboard")
+
     def test_paste_aborts_before_clear_if_clipboard_snapshot_keeps_changing(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
         pasteboard = mock.Mock()
