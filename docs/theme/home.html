@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <style>
+    .md-sidebar--primary, .md-sidebar--secondary { display: none !important; }
+    .md-main__inner { margin-top: 0 !important; max-width: none !important; }
+    .md-content { max-width: none !important; margin: 0 !important; }
+    .md-content__inner { margin: 0 !important; padding: 0 !important; }
+    .md-content__inner::before { display: none !important; }
+  </style>
+{% endblock %}
+
+{% block content %}
+  <div class="v2t-landing">
+    {{ page.content }}
+  </div>
+{% endblock %}
