@@ -48,11 +48,13 @@ final class FakePasteboard: RecentPasteboardClient {
     }
 }
 
-func spinMainLoop(_ seconds: TimeInterval) {
-    let deadline = Date(timeIntervalSinceNow: seconds)
+func waitUntil(_ timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let deadline = Date(timeIntervalSinceNow: timeout)
     while Date() < deadline {
+        if condition() { return true }
         CFRunLoopRunInMode(.defaultMode, 0.01, false)
     }
+    return condition()
 }
 
 func runTests() {
@@ -106,22 +108,23 @@ func runTests() {
         print("ok   RecentDictationsStore reads newest 10 read-only with clean/raw fallback")
     }
 
-    // 2. Relative date formatting matches iOS HistoryPanel.when (#278).
+    // 2. Relative date formatting matches iOS HistoryPanel.when (#278) and is strictly relative to `now` (not real system date).
     do {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0)!
-        let now = ISO8601DateFormatter().date(from: "2026-12-13T15:30:00Z")!
-        check(RecentDictationsStore.formatWhen(now.addingTimeInterval(-15), now: now, calendar: cal) == "now", "< 60s -> now")
-        check(RecentDictationsStore.formatWhen(now.addingTimeInterval(-240), now: now, calendar: cal) == "4 min", "4 min")
-        check(RecentDictationsStore.formatWhen(now.addingTimeInterval(-25 * 3600), now: now, calendar: cal) == "Yesterday", "Yesterday")
-        let sameDay = RecentDictationsStore.formatWhen(now.addingTimeInterval(-2 * 3600), now: now, calendar: cal)
+        let pastNow = ISO8601DateFormatter().date(from: "2025-06-15T15:30:00Z")!
+        check(RecentDictationsStore.formatWhen(pastNow.addingTimeInterval(-15), now: pastNow, calendar: cal) == "now", "< 60s -> now")
+        check(RecentDictationsStore.formatWhen(pastNow.addingTimeInterval(-240), now: pastNow, calendar: cal) == "4 min", "4 min")
+        check(RecentDictationsStore.formatWhen(pastNow.addingTimeInterval(-25 * 3600), now: pastNow, calendar: cal) == "Yesterday",
+              "Yesterday computed relative to supplied now (2025-06-15), not real today")
+        let sameDay = RecentDictationsStore.formatWhen(pastNow.addingTimeInterval(-2 * 3600), now: pastNow, calendar: cal)
         check(!sameDay.isEmpty && sameDay != "now" && sameDay != "Yesterday", "same-day short time, got \(sameDay)")
-        let fourDaysAgo = RecentDictationsStore.formatWhen(now.addingTimeInterval(-4 * 86400), now: now, calendar: cal)
+        let fourDaysAgo = RecentDictationsStore.formatWhen(pastNow.addingTimeInterval(-4 * 86400), now: pastNow, calendar: cal)
         check(!fourDaysAgo.isEmpty && fourDaysAgo != "Yesterday", "weekday within 6 days, got \(fourDaysAgo)")
-        let older = RecentDictationsStore.formatWhen(now.addingTimeInterval(-20 * 86400), now: now, calendar: cal)
-        check(older.contains("23") || older.contains("Nov"), "older date includes day/month, got \(older)")
+        let older = RecentDictationsStore.formatWhen(pastNow.addingTimeInterval(-20 * 86400), now: pastNow, calendar: cal)
+        check(older.contains("26") || older.contains("May"), "older date includes day/month, got \(older)")
         check(RecentDictationsStore.preview("hello\n   world\tthere") == "hello world there", "preview collapses whitespace")
-        print("ok   RecentDictationsStore date formatting and preview match iPhone wording")
+        print("ok   RecentDictationsStore date formatting and preview match iPhone wording and are date-independent")
     }
 
     // 3. Caret-anchored placement reuses Pill.Focus rules, flips above near bottom, and respects multi-monitor.
@@ -230,7 +233,55 @@ func runTests() {
         paster.paste("fallback copy")
         check(cmdVCount == countBeforeFallback && pb.stringValue == "fallback copy",
               "without Accessibility, paste falls back to copy")
-        print("ok   RecentDictationsPaster preserves clipboard, handles back-to-back/copy/no-AX cleanly")
+
+        // 4b: Engine clipboard-restore coordination: picking a recent dictation within 2 s of an
+        // engine dictation waits for the engine to restore the original clipboard before snapshotting.
+        let pb2 = FakePasteboard()
+        pb2.setString("engine temporary dictation")
+        var clock: TimeInterval = 100.0
+        var engineDeadline: TimeInterval = 102.0
+        var cmdV2 = 0
+        var timers2: [(delay: TimeInterval, cancelled: Bool, work: () -> Void)] = []
+        let coordinatedPaster = RecentDictationsPaster(
+            pasteboard: pb2,
+            canPostPaste: { true },
+            postCommandV: { cmdV2 += 1 },
+            scheduleRestore: { delay, work in
+                let idx = timers2.count
+                timers2.append((delay, false, work))
+                return { timers2[idx].cancelled = true }
+            },
+            now: { clock },
+            engineRestoreDeadline: { engineDeadline }
+        )
+        coordinatedPaster.paste("recent pick")
+        check(cmdV2 == 0 && pb2.stringValue == "engine temporary dictation",
+              "deferred while engine clipboard restore is pending")
+        check(timers2.count == 1 && !timers2[0].cancelled, "settle poll scheduled")
+
+        // Engine restores the user's real original clipboard before the deadline.
+        clock = 100.5
+        pb2.setString("user real clipboard")
+        timers2[0].work()
+        check(cmdV2 == 1 && pb2.stringValue == "recent pick",
+              "once engine restores original clipboard, recent pick pastes immediately")
+        check(timers2.count == 2 && timers2[1].delay == RecentDictationsPaster.clipboardRestoreDelay,
+              "recent pick schedules its own 2 s restore")
+        timers2[1].work()
+        check(pb2.stringValue == "user real clipboard",
+              "final restore brings back user's real original clipboard, not engine's temporary text, got \(pb2.stringValue ?? "nil")")
+
+        // Copy during an active engine-settle wait cancels the deferred paste cleanly.
+        clock = 100.0
+        engineDeadline = 102.0
+        pb2.setString("engine temporary 2")
+        coordinatedPaster.paste("will be cancelled")
+        let countBeforeCancel = cmdV2
+        coordinatedPaster.copy("explicit copy")
+        timers2[2].work()  // firing cancelled poll does nothing
+        check(cmdV2 == countBeforeCancel && pb2.stringValue == "explicit copy",
+              "copy cancels deferred engine-settle paste")
+        print("ok   RecentDictationsPaster preserves clipboard, coordinates with engine restore, and handles copy/no-AX")
     }
 
     // 5. View + Controller keyboard/mouse/Option-copy/VoiceOver/non-blocking open lifecycle.
@@ -273,6 +324,9 @@ func runTests() {
         )
         controller.opacity = 0
         controller.anchorTimeout = 0.04
+        controller.installLiveMonitors = false
+        var reactivatedCount = 0
+        controller.activateApp = { _ in reactivatedCount += 1 }
         defer { controller.teardown() }
 
         // Present 3 entries (no live monitors so tests never steal focus or touch global taps).
@@ -311,7 +365,7 @@ func runTests() {
         // Present again and test Return pastes row 0 via Cmd+V.
         _ = controller.present(entries: entries, focus: nil, mouse: NSPoint(x: 400, y: 400), installLiveMonitors: false)
         check(controller.handleKey(keyCode: UInt16(kVK_Return), modifiers: []), "Return handled")
-        spinMainLoop(0.06)
+        check(waitUntil(0.5) { cmdVCount == 1 }, "Return dispatched Cmd+V")
         check(!controller.isOpen && cmdVCount == 1 && pb.stringValue == "Ship the Mac app release today",
               "Return pastes selected row via Cmd+V, cmdV=\(cmdVCount) clip=\(pb.stringValue ?? "nil")")
 
@@ -320,25 +374,33 @@ func runTests() {
         check(v2.rowViews[1].isAccessibilityElement() && v2.rowViews[1].accessibilityRole() == .button,
               "row exposes accessible button")
         check(v2.rowViews[1].accessibilityPerformPress(), "accessibilityPerformPress succeeds")
-        spinMainLoop(0.06)
+        check(waitUntil(0.5) { cmdVCount == 2 }, "VoiceOver press dispatched Cmd+V")
         check(cmdVCount == 2 && pb.stringValue == "Check the Bluetooth headset audio levels",
               "VoiceOver press pastes row 1")
 
-        // Present again and test Escape closes without modifying clipboard.
+        // Explicit Escape in activated-fallback mode reactivates previousApp once.
         let clipBeforeEsc = pb.stringValue
-        _ = controller.present(entries: entries, focus: nil, mouse: NSPoint(x: 400, y: 400), installLiveMonitors: false)
+        reactivatedCount = 0
+        _ = controller.present(entries: entries, focus: nil, mouse: NSPoint(x: 400, y: 400), installLiveMonitors: false, simulateActivatedFallback: true)
         check(controller.handleKey(keyCode: UInt16(kVK_Escape), modifiers: []), "Escape handled")
         check(!controller.isOpen && pb.stringValue == clipBeforeEsc, "Escape closes cleanly")
+        check(reactivatedCount == 1, "explicit Escape restores previousApp in fallback mode, got \(reactivatedCount)")
+
+        // Focus loss (user switched to another app) closes WITHOUT stealing focus back to previousApp.
+        reactivatedCount = 0
+        _ = controller.present(entries: entries, focus: nil, mouse: NSPoint(x: 400, y: 400), installLiveMonitors: false, simulateActivatedFallback: true)
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        check(!controller.isOpen, "windowDidResignKey closes panel")
+        check(reactivatedCount == 0, "focus-loss dismissal never steals focus back to previousApp, got \(reactivatedCount)")
 
         // Non-blocking open() behind a hung readCaretAnchor still opens after anchorTimeout.
         let t0 = ProcessInfo.processInfo.systemUptime
         controller.open()
         check(ProcessInfo.processInfo.systemUptime - t0 < 0.02, "open() returns immediately without blocking")
-        spinMainLoop(0.08)
-        check(controller.isOpen, "hung readCaretAnchor falls back cleanly after anchorTimeout")
+        check(waitUntil(1.0) { controller.isOpen }, "hung readCaretAnchor falls back cleanly after anchorTimeout")
         controller.teardown()
         check(!controller.isOpen, "teardown closes panel cleanly")
-        print("ok   RecentDictationsView and controller handle keyboard, Option-copy, VoiceOver, and non-blocking open")
+        print("ok   RecentDictationsView and controller handle keyboard, Option-copy, VoiceOver, focus-loss, and non-blocking open")
     }
 }
 

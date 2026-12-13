@@ -80,7 +80,10 @@ enum RecentDictationsStore {
         if calendar.isDate(date, inSameDayAs: now) {
             return date.formatted(date: .omitted, time: .shortened)
         }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday"
+        }
         if elapsed < 6 * 86400 {
             return date.formatted(.dateTime.weekday(.abbreviated))
         }
@@ -209,25 +212,33 @@ final class LivePasteboardClient: RecentPasteboardClient {
 /// (matching `v2t/app.py`'s `CLIPBOARD_RESTORE_S = 2.0`), or copies it directly (#225).
 final class RecentDictationsPaster {
     static let clipboardRestoreDelay: TimeInterval = 2.0
+    static let engineSettlePollInterval: TimeInterval = 0.05
 
     private let pasteboard: RecentPasteboardClient
     private let canPostPaste: () -> Bool
     private let postCommandV: () -> Void
-    private let scheduleRestore: (TimeInterval, @escaping () -> Void) -> (() -> Void)
+    private let scheduleTimer: (TimeInterval, @escaping () -> Void) -> (() -> Void)
+    private let now: () -> TimeInterval
+    private let engineRestoreDeadline: () -> TimeInterval
     private let lock = NSLock()
     private var pending: (id: UInt64, cancel: () -> Void, restore: () -> Void)?
-    private var nextPendingID: UInt64 = 0
+    private var pendingDeferredPaste: (id: UInt64, cancel: () -> Void)?
+    private var nextID: UInt64 = 0
 
     init(
         pasteboard: RecentPasteboardClient = LivePasteboardClient(),
         canPostPaste: @escaping () -> Bool = { AXIsProcessTrusted() },
         postCommandV: @escaping () -> Void = RecentDictationsPaster.livePostCommandV,
-        scheduleRestore: @escaping (TimeInterval, @escaping () -> Void) -> (() -> Void) = RecentDictationsPaster.liveScheduleRestore
+        scheduleRestore: @escaping (TimeInterval, @escaping () -> Void) -> (() -> Void) = RecentDictationsPaster.liveScheduleRestore,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        engineRestoreDeadline: @escaping () -> TimeInterval = { -.infinity }
     ) {
         self.pasteboard = pasteboard
         self.canPostPaste = canPostPaste
         self.postCommandV = postCommandV
-        self.scheduleRestore = scheduleRestore
+        self.scheduleTimer = scheduleRestore
+        self.now = now
+        self.engineRestoreDeadline = engineRestoreDeadline
     }
 
     static func livePostCommandV() {
@@ -246,27 +257,78 @@ final class RecentDictationsPaster {
         return { item.cancel() }
     }
 
-    /// Copies `text` to the clipboard (cancelling any prior paste's restore so the
-    /// newly copied dictation stays on the clipboard).
+    /// Copies `text` to the clipboard (cancelling any prior paste's restore or deferred
+    /// engine-settle wait so the newly copied dictation stays on the clipboard).
     func copy(_ text: String) {
         lock.lock()
         let old = pending
         pending = nil
+        let oldDeferred = pendingDeferredPaste
+        pendingDeferredPaste = nil
         lock.unlock()
         old?.cancel()
+        oldDeferred?.cancel()
         pasteboard.clearContents()
         _ = pasteboard.setString(text)
     }
 
     /// Pastes `text` via Cmd+V and restores the pre-paste clipboard after 2 s unless
-    /// something else wrote the clipboard in the meantime. If Accessibility is not
-    /// granted (`canPostPaste() == false`), falls back to copying `text` to the
-    /// clipboard rather than posting a no-op Cmd+V and wiping it.
+    /// something else wrote the clipboard in the meantime. If the Python engine just
+    /// pasted within `CLIPBOARD_RESTORE_S`, waits asynchronously until the engine's
+    /// restore updates the clipboard (or the window expires) before snapshotting so
+    /// the user's original clipboard is never replaced by the engine's temporary text.
+    /// If Accessibility is not granted, falls back to copying `text`.
     func paste(_ text: String) {
         guard canPostPaste() else {
             copy(text)
             return
         }
+        cancelDeferredPaste()
+
+        let deadline = engineRestoreDeadline()
+        let current = now()
+        if deadline > current {
+            let initialChange = pasteboard.changeCount
+            scheduleEngineSettlePoll(text: text, initialChange: initialChange, deadline: deadline)
+            return
+        }
+        pasteNow(text)
+    }
+
+    private func scheduleEngineSettlePoll(text: String, initialChange: Int, deadline: TimeInterval) {
+        let remaining = deadline - now()
+        guard remaining > 0, pasteboard.changeCount == initialChange else {
+            pasteNow(text)
+            return
+        }
+        let delay = min(Self.engineSettlePollInterval, remaining)
+        lock.lock()
+        nextID += 1
+        let deferredID = nextID
+        let cancel = scheduleTimer(delay) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            guard self.pendingDeferredPaste?.id == deferredID else {
+                self.lock.unlock()
+                return
+            }
+            self.pendingDeferredPaste = nil
+            self.lock.unlock()
+            self.scheduleEngineSettlePoll(text: text, initialChange: initialChange, deadline: deadline)
+        }
+        pendingDeferredPaste = (id: deferredID, cancel: cancel)
+        lock.unlock()
+    }
+
+    private func cancelDeferredPaste() {
+        lock.lock()
+        let old = pendingDeferredPaste
+        pendingDeferredPaste = nil
+        lock.unlock()
+        old?.cancel()
+    }
+
+    private func pasteNow(_ text: String) {
         // Restore any earlier paste's clipboard first so back-to-back picks keep the
         // user's original clipboard rather than the first dictation.
         flushPendingRestore()
@@ -297,9 +359,9 @@ final class RecentDictationsPaster {
         }
 
         lock.lock()
-        nextPendingID += 1
-        let pendingID = nextPendingID
-        let cancel = scheduleRestore(Self.clipboardRestoreDelay) { [weak self] in
+        nextID += 1
+        let pendingID = nextID
+        let cancel = scheduleTimer(Self.clipboardRestoreDelay) { [weak self] in
             self?.runPendingRestore(onlyID: pendingID)
         }
         pending = (id: pendingID, cancel: cancel, restore: restoreClosure)
@@ -309,6 +371,7 @@ final class RecentDictationsPaster {
     /// Immediately executes and clears any pending clipboard restore (used on app quit
     /// or before a second paste).
     func flushPendingRestore() {
+        cancelDeferredPaste()
         runPendingRestore(onlyID: nil)
     }
 
@@ -873,6 +936,10 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
     /// Injectable focus lookup timeout (80 ms) so a hung browser never delays opening.
     var anchorTimeout: TimeInterval = 0.08
     var opacity: CGFloat = 1
+    /// Disabled in unit tests so `open()` never activates `NSApp` or installs global taps.
+    var installLiveMonitors = true
+    /// Injectable previous-app activation hook for unit tests verifying focus-loss dismissal.
+    var activateApp: (NSRunningApplication) -> Void = { $0.activate(options: []) }
     var isOpen: Bool { panel?.isVisible == true }
 
     init(
@@ -899,12 +966,12 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
     }
 
     func toggle() {
-        if isOpen { close() }
+        if isOpen { close(restoreFocus: true) }
         else { open() }
     }
 
     func open() {
-        close()
+        close(restoreFocus: false)
         openGeneration += 1
         let generation = openGeneration
         previousApp = NSWorkspace.shared.frontmostApplication
@@ -917,7 +984,7 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
             presented = true
             self.anchorTimeoutTimer?.invalidate()
             self.anchorTimeoutTimer = nil
-            self.present(entries: entries, focus: focus, mouse: mouse)
+            self.present(entries: entries, focus: focus, mouse: mouse, installLiveMonitors: self.installLiveMonitors)
         }
 
         let timer = Timer(timeInterval: anchorTimeout, repeats: false) { _ in
@@ -933,7 +1000,7 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
 
     /// Presents the panel synchronously with explicit `entries` and `focus` (also used by tests).
     @discardableResult
-    func present(entries: [RecentDictation], focus: Pill.Focus?, mouse: NSPoint, installLiveMonitors: Bool = true) -> RecentDictationsView {
+    func present(entries: [RecentDictation], focus: Pill.Focus?, mouse: NSPoint, installLiveMonitors: Bool = true, simulateActivatedFallback: Bool = false) -> RecentDictationsView {
         closePanelOnly()
         let view = RecentDictationsView(entries: entries, shortcutDisplay: shortcut.display)
         view.setOptionHeld(NSEvent.modifierFlags.contains(.option))
@@ -941,7 +1008,7 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
             self?.choose(entry: entry, copyOnly: copyOnly)
         }
         view.onClose = { [weak self] in
-            self?.close()
+            self?.close(restoreFocus: true)
         }
 
         let screens = NSScreen.screens.map(\.visibleFrame)
@@ -992,6 +1059,10 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
                 panel.makeKeyAndOrderFront(nil)
             }
         } else {
+            activatedSelf = simulateActivatedFallback
+            if simulateActivatedFallback && previousApp == nil {
+                previousApp = NSWorkspace.shared.frontmostApplication ?? NSRunningApplication.current
+            }
             panel.orderFrontRegardless()
         }
         return view
@@ -1007,7 +1078,7 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
         let extraModifiers = modifiers.intersection([.command, .control, .shift])
         switch Int(keyCode) {
         case kVK_Escape where extraModifiers.isEmpty:
-            close()
+            close(restoreFocus: true)
             return true
         case kVK_DownArrow where extraModifiers.isEmpty:
             view.moveSelection(delta: 1)
@@ -1050,14 +1121,14 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
     private func choose(entry: RecentDictation, copyOnly: Bool) {
         let shouldRestoreApp = activatedSelf
         let targetApp = previousApp
-        close()
+        close(restoreFocus: false)
         if copyOnly {
             paster.copy(entry.text)
-            if shouldRestoreApp { targetApp?.activate(options: []) }
+            if shouldRestoreApp, let targetApp { activateApp(targetApp) }
             return
         }
-        if shouldRestoreApp {
-            targetApp?.activate(options: [])
+        if shouldRestoreApp, let targetApp {
+            activateApp(targetApp)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [paster] in
                 paster.paste(entry.text)
             }
@@ -1068,28 +1139,31 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
         }
     }
 
-    func close() {
+    /// Dismisses the floating menu. Pass `restoreFocus: true` only for explicit user
+    /// dismissals (Escape, ✕, shortcut toggle) — never on focus loss or clicking outside,
+    /// where reactivating `previousApp` would steal focus from the app the user switched to.
+    func close(restoreFocus: Bool = false) {
         openGeneration += 1
         anchorTimeoutTimer?.invalidate()
         anchorTimeoutTimer = nil
-        let shouldRestoreApp = activatedSelf
+        let shouldRestoreApp = restoreFocus && activatedSelf
         let targetApp = previousApp
         closePanelOnly()
         previousApp = nil
-        if shouldRestoreApp {
-            targetApp?.activate(options: [])
+        if shouldRestoreApp, let targetApp {
+            activateApp(targetApp)
         }
     }
 
     func teardown() {
-        close()
+        close(restoreFocus: false)
         hotKey?.unregister()
         hotKey = nil
         paster.flushPendingRestore()
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if activatedSelf { close() }
+        if activatedSelf { close(restoreFocus: false) }
     }
 
     private func closePanelOnly() {
@@ -1119,7 +1193,7 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.close()
+            self?.close(restoreFocus: false)
         }
     }
 
@@ -1127,7 +1201,7 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, let panel = self.panel else { return }
             if !panel.frame.contains(NSEvent.mouseLocation) {
-                self.close()
+                self.close(restoreFocus: false)
             }
         }
     }
