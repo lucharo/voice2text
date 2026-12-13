@@ -144,15 +144,28 @@ public final class Suggester: @unchecked Sendable {
   /// to fall back to the legacy top-24 `bigramWeight` lift.
   public var contextWeight: Double = 0.5
   public var contextCap: Double = 6
+  /// Optional on-device personal counts (#191). Nil leaves every score identical to the built-in word lists.
+  public var personal: PersonalLanguageModel?
+  /// Maximum Bayesian weight on personal unigram counts (ramps up over `personalUnigramWarmup` recorded words).
+  public var personalUnigramWeight: Double = 0.35
+  public var personalUnigramWarmup: Double = 50
+  public var personalUnigramCap: Double = 3.5
+  /// Dirichlet pseudo-count on the built-in next-word distribution when blending personal bigram counts.
+  /// Built-in top followers sit around P ≈ 0.05–0.12; at 25, a single one-off pair (count 1) will not displace
+  /// strong built-in predictions (25 * 0.08 = 2.0), whereas a repeated personal phrase (2–3+ times) rises to the top.
+  public var personalBigramPrior: Double = 25.0
+  /// Weight and cap (in nats) on personal bigram conditional-probability lift for completions and autocorrect context.
+  public var personalContextWeight: Double = 1.0
+  public var personalContextCap: Double = 3.0
 
   private let centers: [CGPoint?]
   private let memoLock = NSLock()
   /// The beams of the last word searched, `beams[n]` before its nth letter: the next key carries the search on
   /// from where the last one stopped, and a delete steps back, rather than each key searching the word from
   /// its first letter (the bar took 17 to 23 ms a key ten letters into a word on an iPhone 17 Pro).
-  private var searchMemo: (keys: [TypedKey], beams: [[State]], tuning: [Double], lexicons: [ObjectIdentifier])?
+  private var searchMemo: (keys: [TypedKey], beams: [[State]], tuning: [Double], lexicons: [ObjectIdentifier], personalID: ObjectIdentifier?, personalKnownVersion: UInt64)?
   /// The last word ranked: the bar, the bold slot and the emoji lookup all ask about the same letters after a key.
-  private var rankMemo: (keys: [TypedKey], context: TypingContext, tuning: [Double], lexicons: [ObjectIdentifier], ranking: Ranking)?
+  private var rankMemo: (keys: [TypedKey], context: TypingContext, tuning: [Double], lexicons: [ObjectIdentifier], personalID: ObjectIdentifier?, personalVersion: UInt64, ranking: Ranking)?
 
   public init(lexicons: [Lexicon], layout: KeyboardLayout) {
     self.lexicons = lexicons
@@ -203,32 +216,37 @@ public final class Suggester: @unchecked Sendable {
   private var rankTuning: [Double] {
     searchTuning + [frequencyWeight, completionPenalty, Double(minCompletionPrefix), properNounPenalty, acronymPenalty, bigramWeight,
                     lastLetterPenalty, languagePrior.otherLanguage, languagePrior.cap, languagePrior.shortWordCap, followerLanguageGap,
-                    contextWeight, contextCap]
+                    contextWeight, contextCap, personalUnigramWeight, personalUnigramWarmup, personalUnigramCap,
+                    personalBigramPrior, personalContextWeight, personalContextCap]
       + (languagePrior.recentLanguage.map { $0.unicodeScalars.map { Double($0.value) } } ?? [])
   }
 
   func ranking(for typed: [TypedKey], context: TypingContext) -> Ranking {
     let tuning = rankTuning, ids = lexicons.map { ObjectIdentifier($0) }
+    let pid = personal.map { ObjectIdentifier($0) }, pver = personal?.version ?? 0
     memoLock.lock()
     let memo = rankMemo
     memoLock.unlock()
-    if let m = memo, m.keys == typed, m.context == context, m.tuning == tuning, m.lexicons == ids { return m.ranking }
+    if let m = memo, m.keys == typed, m.context == context, m.tuning == tuning, m.lexicons == ids, m.personalID == pid, m.personalVersion == pver { return m.ranking }
     let r = rank(typed, context: context)
     memoLock.lock()
-    rankMemo = (typed, context, tuning, ids, r)
+    rankMemo = (typed, context, tuning, ids, pid, pver, r)
     memoLock.unlock()
     return r
   }
 
   private func rank(_ typed: [TypedKey], context: TypingContext) -> Ranking {
     let literal = String(typed.map(\.character))
-    let states = search(typed)
+    let personalLex = personal?.knownLexicon(excluding: lexicons)
+    let allLexicons = lexicons + (personalLex.map { [$0] } ?? [])
+    let states = search(typed, personalLex: personalLex)
     var scored: [String: Suggestion] = [:], lastLetter: [String: Suggestion] = [:], corrections: [String: Suggestion] = [:]
     let typedLower = literal == literal.lowercased()
     let priors = languagePrior.priors(lexicons, primary: layout.language.rawValue, context: context)
     let followed = followerLanguages(context)
     let bonuses = lexicons.indices.map { bigramWeight > 0 && followed[$0] ? context.followerBonus(in: lexicons[$0], weight: bigramWeight) : [:] }
     let slices = contextSlices(for: context, followed: followed)
+    let personalFollowers = personal?.followers(of: context.previous, sentenceStart: context.sentenceStart)
     func offer(_ word: String, _ kind: Suggestion.Kind, _ raw: Double, lastLetter missed: Bool = false) {
       var score = raw
       if typedLower {
@@ -251,8 +269,10 @@ public final class Suggester: @unchecked Sendable {
       scored[w.lowercased()] = Suggestion(word: w, kind: kind, score: score)
     }
     for s in states {
-      let lex = lexicons[s.lex]
-      let lang = priors[s.lex], bonus = bonuses[s.lex]
+      let isPersonal = s.lex >= lexicons.count
+      let lex = allLexicons[s.lex]
+      let lang = isPersonal ? 0.0 : priors[s.lex]
+      let bonus = isPersonal ? [:] : bonuses[s.lex]
       // finished words: keys equal to the prefix
       var i = s.range.lowerBound
       while i < s.range.upperBound, lex.keyLength(i) == s.prefix.count {
@@ -261,7 +281,10 @@ public final class Suggester: @unchecked Sendable {
           let w = lex.word(i)
           // the word as typed only when the bar would write it exactly so ("i'm" is not "I'm")
           let kind: Suggestion.Kind = Self.applyCase(of: literal, to: w) == literal ? .typed : .correction
-          offer(w, kind, -s.cost + prior(f) + lang + contextScore(s.lex, i, slices: slices, bonuses: bonuses))
+          let wordPrior = isPersonal ? personalOnlyPrior(w) : blendedPrior(f, word: w)
+          let baseCtx = isPersonal ? 0.0 : contextScore(s.lex, i, slices: slices, bonuses: bonuses)
+          let ctx = blendedContext(base: baseCtx, word: w, wordPrior: wordPrior, followers: personalFollowers)
+          offer(w, kind, -s.cost + wordPrior + lang + ctx)
         }
         i += 1
       }
@@ -272,7 +295,11 @@ public final class Suggester: @unchecked Sendable {
         let common = s.prefix.count >= minCompletionPrefix ? commonest(lex, s.prefix, i..<s.range.upperBound) : []
         for (j, f) in common + followers where seen.insert(j).inserted {
           let extra = lex.keyLength(j) - s.prefix.count
-          offer(lex.word(j), .completion, -s.cost + prior(f) - completionPenalty * Double(extra) - 0.5 + lang + contextScore(s.lex, j, slices: slices, bonuses: bonuses))
+          let w = lex.word(j)
+          let wordPrior = isPersonal ? personalOnlyPrior(w) : blendedPrior(f, word: w)
+          let baseCtx = isPersonal ? 0.0 : contextScore(s.lex, j, slices: slices, bonuses: bonuses)
+          let ctx = blendedContext(base: baseCtx, word: w, wordPrior: wordPrior, followers: personalFollowers)
+          offer(w, .completion, -s.cost + wordPrior - completionPenalty * Double(extra) - 0.5 + lang + ctx)
         }
       }
       // a last letter left off: the words one letter longer, at the cost of a letter missed inside a word
@@ -282,10 +309,29 @@ public final class Suggester: @unchecked Sendable {
           var j = r.lowerBound
           while j < r.upperBound, lex.keyLength(j) == s.prefix.count + 1 {
             let f = lex.frequency(j)
-            if f > 0 { offer(lex.word(j), .correction, -s.cost - cost + prior(f) + lang + contextScore(s.lex, j, slices: slices, bonuses: bonuses), lastLetter: true) }
+            if f > 0 {
+              let w = lex.word(j)
+              let wordPrior = isPersonal ? personalOnlyPrior(w) : blendedPrior(f, word: w)
+              let baseCtx = isPersonal ? 0.0 : contextScore(s.lex, j, slices: slices, bonuses: bonuses)
+              let ctx = blendedContext(base: baseCtx, word: w, wordPrior: wordPrior, followers: personalFollowers)
+              offer(w, .correction, -s.cost - cost + wordPrior + lang + ctx, lastLetter: true)
+            }
             j += 1
           }
         }
+      }
+    }
+    // 1+ letter completions from personal followers of the previous word (so "see you s" offers "soon" and
+    // "open f" offers "fluide" even when the built-in lexicon lacks that pair).
+    let typedFolded = Lexicon.fold(literal)
+    if let model = personal, let pf = personalFollowers, !pf.counts.isEmpty, !typedFolded.isEmpty {
+      for (key, _) in pf.counts {
+        let folded = Lexicon.fold(key)
+        guard folded.count > typedFolded.count, folded.starts(with: typedFolded) else { continue }
+        guard let cand = personalCompletionWord(key, display: pf.display[key], priors: priors, slices: slices, bonuses: bonuses, model: model) else { continue }
+        let extra = folded.count - typedFolded.count
+        let ctx = blendedContext(base: cand.baseCtx, word: cand.word, wordPrior: cand.prior, followers: pf)
+        offer(cand.word, .completion, cand.prior - completionPenalty * Double(extra) - 0.5 + cand.lang + ctx)
       }
     }
     // ties by word: a dictionary's order changes from one launch to the next
@@ -318,6 +364,8 @@ public final class Suggester: @unchecked Sendable {
     if isWord(literal) {
       return !context.sentenceStart && Self.isTitleCase(literal) ? nil : markedVariant(of: literal) ?? ambiguousTap(typed, context: context)
     }
+    // a word outside the built-in lists that the user typed and kept several times stops being corrected (#191)
+    if personal?.isKnown(literal) == true { return nil }
     // a possessive of a real word ("parents'", "Tom's") keeps its apostrophe
     for suffix in ["'", "'s"] where Self.straightApostrophes(lower).hasSuffix(suffix) {
       if isWord(String(literal.dropLast(suffix.count))) { return nil }
@@ -466,6 +514,7 @@ public final class Suggester: @unchecked Sendable {
     let followed = followerLanguages(context)
     let bonuses = lexicons.indices.map { bigramWeight > 0 && followed[$0] ? context.followerBonus(in: lexicons[$0], weight: bigramWeight) : [:] }
     let slices = contextSlices(for: context, followed: followed)
+    let personalFollowers = personal?.followers(of: context.previous, sentenceStart: context.sentenceStart)
     let typedLower = literal == lower
     /// The best entry spelled by `key` (only `exactly` when given), scored as the bar scores a finished word.
     func best(_ key: [UInt8], exactly: String? = nil) -> (word: String, score: Double)? {
@@ -474,7 +523,9 @@ public final class Suggester: @unchecked Sendable {
         for i in lex.exactRange(key) where lex.frequency(i) > 0 {
           let w = lex.word(i)
           if let e = exactly, w.lowercased() != e { continue }
-          var s = prior(lex.frequency(i)) + priors[n] + contextScore(n, i, slices: slices, bonuses: bonuses)
+          let baseCtx = contextScore(n, i, slices: slices, bonuses: bonuses)
+          let wp = blendedPrior(lex.frequency(i), word: w)
+          var s = wp + priors[n] + blendedContext(base: baseCtx, word: w, wordPrior: wp, followers: personalFollowers)
           if typedLower, EntryCase(w) != .lower { s -= properNounPenalty + (EntryCase(w) == .acronym ? acronymPenalty : 0) }
           if out == nil || s > out!.score { out = (w, s) }
         }
@@ -517,25 +568,80 @@ public final class Suggester: @unchecked Sendable {
 
   /// The likeliest next words before anything of the next word is typed, best first: the words that most
   /// often follow the previous one (or start a sentence), in the language the context is written in.
+  /// When a personal model is present, blends its follower counts with the built-in distribution via Dirichlet
+  /// interpolation: `P(w | prev) = (K * P_base(w | prev) + c(prev, w)) / (K + C(prev))`.
   public func predictions(context: TypingContext, limit: Int = 3) -> [Suggestion] {
     let priors = languagePrior.priors(lexicons, primary: layout.language.rawValue, context: context)
     let followed = followerLanguages(context)
+    let pf = personal?.followers(of: context.previous, sentenceStart: context.sentenceStart)
+    let pCounts = pf?.counts ?? [:]
+    let pTotal = Double(pf?.total ?? 0)
+    let kPrior = max(0.01, personalBigramPrior)
+    // Track per-word (best display word, best built-in P_base * exp(langPrior), best langPrior).
     var best: [String: Suggestion] = [:]
-    for (n, lex) in lexicons.enumerated() where followed[n] {
-      for f in context.followers(in: lex) {
-        let w = lex.word(f.entry), score = f.logProbability + priors[n]
-        if let old = best[w.lowercased()], old.score >= score { continue }
-        best[w.lowercased()] = Suggestion(word: w, kind: .prediction, score: score)
+    if pTotal > 0, let model = personal {
+      var baseProb: [String: (word: String, pBase: Double, lang: Double)] = [:]
+      for (n, lex) in lexicons.enumerated() where followed[n] {
+        for f in context.followers(in: lex) {
+          let w = lex.word(f.entry), key = Self.straightApostrophes(w.lowercased())
+          let p = exp(f.logProbability)
+          let weighted = f.logProbability + priors[n]
+          if let old = baseProb[key], log(max(old.pBase, 1e-12)) + old.lang >= weighted { continue }
+          baseProb[key] = (w, p, priors[n])
+        }
+      }
+      var allKeys = Set(baseProb.keys)
+      for (k, _) in pCounts {
+        if baseProb[k] != nil || model.isKnown(k) || builtInDisplayAndLang(k, priors: priors) != nil {
+          allKeys.insert(k)
+        }
+      }
+      for key in allKeys {
+        let count = Double(pCounts[key] ?? 0)
+        let word: String, pBase: Double, lang: Double
+        if let b = baseProb[key] {
+          word = b.word; pBase = b.pBase; lang = b.lang
+        } else if let info = builtInDisplayAndLang(key, priors: priors) {
+          word = info.word; pBase = 0; lang = info.lang
+        } else {
+          word = pf?.display[key] ?? key; pBase = 0; lang = 0
+        }
+        let blended = (kPrior * pBase + count) / (kPrior + pTotal)
+        guard blended > 0 else { continue }
+        best[key] = Suggestion(word: word, kind: .prediction, score: log(blended) + lang)
+      }
+    } else {
+      for (n, lex) in lexicons.enumerated() where followed[n] {
+        for f in context.followers(in: lex) {
+          let w = lex.word(f.entry), score = f.logProbability + priors[n]
+          if let old = best[w.lowercased()], old.score >= score { continue }
+          best[w.lowercased()] = Suggestion(word: w, kind: .prediction, score: score)
+        }
       }
     }
     // no word is known to follow the last one ("benchmark", a name): the commonest words of the language being
-    // written, rather than an empty bar
+    // written (blended with personal unigrams), rather than an empty bar
     if best.isEmpty {
       for (n, lex) in lexicons.enumerated() {
         for (i, f) in lex.commonestWords() {
-          let w = lex.word(i), score = prior(f) + priors[n]
+          let w = lex.word(i), score = blendedPrior(f, word: w) + priors[n]
           if let old = best[w.lowercased()], old.score >= score { continue }
           best[w.lowercased()] = Suggestion(word: w, kind: .prediction, score: score)
+        }
+      }
+      if let model = personal {
+        for (w, _) in model.topWords(limit: limit) {
+          let key = Self.straightApostrophes(w.lowercased())
+          let score: Double
+          if let info = builtInDisplayAndLang(key, priors: priors) {
+            score = blendedPrior(info.freq, word: info.word) + info.lang
+            if let old = best[key], old.score >= score { continue }
+            best[key] = Suggestion(word: info.word, kind: .prediction, score: score)
+          } else {
+            score = personalOnlyPrior(w)
+            if let old = best[key], old.score >= score { continue }
+            best[key] = Suggestion(word: w, kind: .prediction, score: score)
+          }
         }
       }
     }
@@ -594,16 +700,84 @@ public final class Suggester: @unchecked Sendable {
 
   func prior(_ f: Int) -> Double { frequencyWeight * (Double(f) / 255 - 1) }
 
-  func search(_ typed: [TypedKey]) -> [State] {
+  /// Non-negative Bayesian log-odds lift from personal unigram counts, keeping unseen words at their exact
+  /// built-in `prior(f)` so calibrated floors (`correctionFloor`, `compoundFloor`) never drift.
+  func blendedPrior(_ f: Int, word: String) -> Double {
+    let base = prior(f)
+    guard let model = personal, personalUnigramWeight > 0, personalUnigramCap > 0 else { return base }
+    let total = model.totalWords
+    guard total > 0 else { return base }
+    let count = model.unigramCount(word)
+    guard count > 0 else { return base }
+    let pPersonal = Double(count) / Double(total + 50)
+    let pBase = 0.15 * exp(base)
+    let lambda = min(0.95, personalUnigramWeight * Double(total) / (Double(total) + personalUnigramWarmup))
+    let lift = min(personalUnigramCap, log(1 + (lambda / (1 - lambda)) * (pPersonal / max(pBase, 1e-6))))
+    return min(0.5, base + lift)
+  }
+
+  /// Prior for a personal-only known word (not in any built-in lexicon), on the same `[-8, 0]` nat scale as `prior(f)`.
+  func personalOnlyPrior(_ word: String) -> Double {
+    guard let model = personal else { return -6.5 }
+    let total = model.totalWords, count = model.unigramCount(word)
+    let p = Double(max(1, count)) / Double(total + 50)
+    return max(-6.5, min(-0.5, log(p / 0.15)))
+  }
+
+  /// Combines built-in context score with personal bigram conditional-probability lift (non-negative, capped at
+  /// `personalContextCap`). Using `P_personal(word | prev)` directly rather than PMI divided by the user's own
+  /// unigram share ensures repeating a phrase strengthens its suggestion instead of shrinking the lift.
+  func blendedContext(base: Double, word: String, wordPrior: Double,
+                      followers: (counts: [String: UInt32], total: UInt32, display: [String: String])?) -> Double {
+    guard let pf = followers, pf.total > 0, personalContextWeight > 0, personalContextCap > 0,
+          let key = PersonalLanguageModel.normalize(word), let pairCount = pf.counts[key], pairCount > 0 else {
+      return base
+    }
+    let pCond = Double(pairCount) / (Double(pf.total) + 5.0)
+    let target = log(max(pCond, 1e-6) / 0.15)
+    let lift = max(0, target - wordPrior)
+    let pBonus = min(personalContextCap, personalContextWeight * lift)
+    return max(base, pBonus)
+  }
+
+  /// Best matching built-in lexicon entry for `key` (returns nil if no built-in lexicon has it with frequency > 0).
+  private func builtInDisplayAndLang(_ key: String, priors: [Double]) -> (word: String, freq: Int, lang: Double, lexIndex: Int, entry: Int)? {
+    var best: (word: String, freq: Int, lang: Double, lexIndex: Int, entry: Int)?
+    for (n, lex) in lexicons.enumerated() {
+      guard let e = lex.entry(of: key), lex.frequency(e) > 0 else { continue }
+      let f = lex.frequency(e)
+      let score = prior(f) + priors[n]
+      if let old = best, prior(old.freq) + old.lang >= score { continue }
+      best = (lex.word(e), f, priors[n], n, e)
+    }
+    return best
+  }
+
+  /// Resolves a personal follower `key` as a completion candidate (either via built-in lexicon or as a known personal word).
+  private func personalCompletionWord(_ key: String, display: String?, priors: [Double], slices: [Lexicon.ContextSlice?],
+                                      bonuses: [[Int: Double]], model: PersonalLanguageModel) -> (word: String, prior: Double, lang: Double, baseCtx: Double)? {
+    if let info = builtInDisplayAndLang(key, priors: priors) {
+      let baseCtx = contextScore(info.lexIndex, info.entry, slices: slices, bonuses: bonuses)
+      return (info.word, blendedPrior(info.freq, word: info.word), info.lang, baseCtx)
+    }
+    guard model.isKnown(key) else { return nil }
+    let w = display ?? model.displayWord(for: key)
+    return (w, personalOnlyPrior(w), 0.0, 0.0)
+  }
+
+  func search(_ typed: [TypedKey], personalLex: Lexicon? = nil) -> [State] {
     let u = Double(layout.unitWidth)
     let letters = typed.compactMap { t in Lexicon.fold(String(t.character)).first.map { (t, $0) } }  // apostrophes and hyphens are not in the keys
     let keys = letters.map(\.0), tuning = searchTuning, ids = lexicons.map { ObjectIdentifier($0) }
+    let pid = personal.map { ObjectIdentifier($0) }, pkver = personal?.knownVersion ?? 0
+    let pLex = personalLex ?? personal?.knownLexicon(excluding: lexicons)
+    let allLexicons = lexicons + (pLex.map { [$0] } ?? [])
     memoLock.lock()
     let memo = searchMemo
     memoLock.unlock()
     // beams[n]: the beam before letter n. Carried on from the last search as far as the keys are the same
-    var beams: [[State]] = [lexicons.indices.map { State(lex: $0, range: 0..<lexicons[$0].count, prefix: [], cost: 0, edits: 0) }]
-    if let m = memo, m.tuning == tuning, m.lexicons == ids {
+    var beams: [[State]] = [allLexicons.indices.map { State(lex: $0, range: 0..<allLexicons[$0].count, prefix: [], cost: 0, edits: 0) }]
+    if let m = memo, m.tuning == tuning, m.lexicons == ids, m.personalID == pid, m.personalKnownVersion == pkver {
       var same = 0
       while same < min(m.keys.count, keys.count), m.keys[same] == keys[same] { same += 1 }
       beams = Array(m.beams.prefix(same + 1))
@@ -618,13 +792,13 @@ public final class Suggester: @unchecked Sendable {
         let h1 = letters[n - 1].1
         for s in beams[n - 1] where s.edits < maxEdits && h != h1 {
           let p = s.prefix + [h, h1]
-          let r = lexicons[s.lex].prefixRange(p, in: s.range)
+          let r = allLexicons[s.lex].prefixRange(p, in: s.range)
           if !r.isEmpty { next.append(State(lex: s.lex, range: r, prefix: p, cost: s.cost + editPenalty * 0.8, edits: s.edits + 1)) }
         }
       }
       next.reserveCapacity(next.count + beam.count * (options.count + 2))
       for s in beam {
-        let lex = lexicons[s.lex]
+        let lex = allLexicons[s.lex]
         for (c, cost) in options {
           let p = s.prefix + [c]
           let r = lex.prefixRange(p, in: s.range)
@@ -655,14 +829,14 @@ public final class Suggester: @unchecked Sendable {
       // one state per (lexicon, prefix), the cheapest, and `beamWidth` of them per lexicon: one beam for all
       // halved each language's share with a second one on (RealTypoEval's English misspellings typed with
       // Spanish on: 88.5% fixed at 24 a lexicon, 89.3% at 48)
-      var seen = Set<[UInt8]>(), kept: [State] = [], perLexicon = [Int](repeating: 0, count: lexicons.count)
+      var seen = Set<[UInt8]>(), kept: [State] = [], perLexicon = [Int](repeating: 0, count: allLexicons.count)
       for s in next where perLexicon[s.lex] < beamWidth {
         if seen.insert([UInt8(s.lex)] + s.prefix).inserted { kept.append(s); perLexicon[s.lex] += 1 }
       }
       beams.append(kept)
     }
     memoLock.lock()
-    searchMemo = (keys, beams, tuning, ids)
+    searchMemo = (keys, beams, tuning, ids, pid, pkver)
     memoLock.unlock()
     return beams[letters.count]
   }

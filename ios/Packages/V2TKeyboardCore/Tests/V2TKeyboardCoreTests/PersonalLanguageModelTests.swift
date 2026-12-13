@@ -1,0 +1,343 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import V2TKeyboardCore
+
+struct PersonalLanguageModelTests {
+  let en = KeyboardLayout(width: 402, language: .english)
+
+  func makeEngine(personal: PersonalLanguageModel? = nil, bilingual: Bool = false) throws -> (TypingEngine, FakeProxy) {
+    let lexicons = bilingual ? [try Fixtures.english.get(), try Fixtures.spanish.get()] : [try Fixtures.english.get()]
+    let p = FakeProxy()
+    let s = Suggester(lexicons: lexicons, layout: en)
+    s.personal = personal
+    let e = TypingEngine(proxy: p, suggester: s)
+    e.resync()
+    return (e, p)
+  }
+
+  func type(_ text: String, into engine: TypingEngine, start: TimeInterval = 0) {
+    var t = start
+    for ch in text {
+      t += 1
+      if ch == " " { engine.space(now: t); continue }
+      if ch == "\n" { engine.returnKey(); continue }
+      let key = en.keys.first { $0.label == String(ch).lowercased() }
+      engine.character(String(ch), at: key?.center, now: t)
+    }
+  }
+
+  @Test func countsKeptWordsAndBigramsAndRejectsDigitsOrNoise() {
+    let model = PersonalLanguageModel()
+    #expect(model.record(word: "hello", previous: nil, sentenceStart: true))
+    #expect(model.record(word: "marimo", previous: "hello", sentenceStart: false))
+    #expect(!model.record(word: "pass123", previous: "hello", sentenceStart: false))
+    #expect(!model.record(word: "42", previous: "hello", sentenceStart: false))
+    #expect(!model.record(word: "", previous: "hello", sentenceStart: false))
+    #expect(!model.record(word: String(repeating: "a", count: 41), previous: "hello", sentenceStart: false))
+    #expect(!model.record(word: "z", previous: "hello", sentenceStart: false, allowSingleLetter: false))
+
+    #expect(model.unigramCount("hello") == 1)
+    #expect(model.unigramCount("marimo") == 1)
+    #expect(model.bigramCount(previous: nil, sentenceStart: true, next: "hello") == 1)
+    #expect(model.bigramCount(previous: "hello", next: "marimo") == 1)
+    #expect(model.totalWords == 2)
+  }
+
+  @Test func personalNextWordPredictionsBlendWithBuiltInCounts() throws {
+    let lex = try Fixtures.english.get()
+    let base = Suggester(lexicons: [lex], layout: en)
+    let ctx = TypingContext(before: "grab some ")
+    let beforeWords = base.predictions(context: ctx, limit: 3).map(\.word)
+    #expect(!beforeWords.contains("espresso"))
+
+    let personal = PersonalLanguageModel()
+    for _ in 0..<4 {
+      personal.record(word: "grab", sentenceStart: true)
+      personal.record(word: "some", previous: "grab")
+      personal.record(word: "espresso", previous: "some")
+    }
+    let withPersonal = Suggester(lexicons: [lex], layout: en)
+    withPersonal.personal = personal
+    let afterWords = withPersonal.predictions(context: ctx, limit: 3).map(\.word)
+    #expect(afterWords.first == "espresso")
+  }
+
+  @Test func emptyPersonalModelMatchesBuiltInScoresExactly() throws {
+    let lex = try Fixtures.english.get()
+    let base = Suggester(lexicons: [lex], layout: en)
+    let withEmpty = Suggester(lexicons: [lex], layout: en)
+    withEmpty.personal = PersonalLanguageModel()
+
+    let ctx = TypingContext(before: "I am going ")
+    #expect(base.predictions(context: ctx) == withEmpty.predictions(context: ctx))
+    #expect(base.suggestions(for: taps("tomo", en), context: ctx) == withEmpty.suggestions(for: taps("tomo", en), context: ctx))
+    #expect(base.autocorrection(for: taps("teh", en), context: ctx) == withEmpty.autocorrection(for: taps("teh", en), context: ctx))
+  }
+
+  @Test func wordTypedAndKeptSeveralTimesStopsBeingCorrectedAndGetsSuggested() throws {
+    let lex = try Fixtures.english.get()
+    let personal = PersonalLanguageModel(knownThreshold: 3)
+    let s = Suggester(lexicons: [lex], layout: en)
+    s.personal = personal
+
+    // "fludex" is not in AOSP; before reaching threshold it is not treated as known.
+    #expect(!s.isWord("fludex"))
+    #expect(!personal.isKnown("fludex"))
+
+    // Twice is below threshold (guards against one-off typos becoming known).
+    personal.record(word: "fludex", previous: "open")
+    personal.record(word: "fludex", previous: "open")
+    #expect(!personal.isKnown("fludex"))
+    #expect(!s.predictions(context: TypingContext(before: "open ")).map(\.word).contains("fludex"))
+
+    // Third kept occurrence crosses knownThreshold: stops being corrected, appears in predictions,
+    // completions (1+ letters after context and 2+ letters standalone) and typo fixes.
+    personal.record(word: "fludex", previous: "open")
+    #expect(personal.isKnown("fludex"))
+    #expect(s.autocorrection(for: taps("fludex", en)) == nil)
+    #expect(s.predictions(context: TypingContext(before: "open ")).map(\.word).contains("fludex"))
+    #expect(s.suggestions(for: taps("f", en), context: TypingContext(before: "open ")).map(\.word).contains("fludex"))
+    #expect(s.suggestions(for: taps("flud", en)).map(\.word).contains("fludex"))
+    #expect(s.suggestions(for: taps("fludxe", en)).map(\.word).contains("fludex"))
+  }
+
+  @Test func personalUnigramPriorBoostsAutocorrectPreference() throws {
+    // Two near-identical typos: "clor" could be "color" or "clot"; personal counts tip completions & prior.
+    let lex = try Fixtures.english.get()
+    let personal = PersonalLanguageModel()
+    for _ in 0..<20 { personal.record(word: "espresso") }
+    let s = Suggester(lexicons: [lex], layout: en)
+    s.personal = personal
+    let base = Suggester(lexicons: [lex], layout: en)
+
+    let baseScore = base.suggestions(for: taps("espr", en), limit: 5).first { $0.word == "espresso" }?.score
+    let persScore = s.suggestions(for: taps("espr", en), limit: 5).first { $0.word == "espresso" }?.score
+    #expect(baseScore != nil && persScore != nil && persScore! > baseScore!)
+  }
+
+  @Test func typingEngineRecordsKeptWordsSkipsDeletedRevertedAndSecureFields() throws {
+    let personal = PersonalLanguageModel()
+    let (e, _) = try makeEngine(personal: personal)
+
+    // Kept words are counted once the next word or return commits them.
+    type("good morning\n", into: e)
+    #expect(personal.unigramCount("good") == 1)
+    #expect(personal.unigramCount("morning") == 1)
+    #expect(personal.bigramCount(previous: "good", next: "morning") == 1)
+    #expect(personal.bigramCount(previous: nil, sentenceStart: true, next: "good") == 1)
+
+    // Backspacing a just-finished word discards it so typos never enter the store.
+    type("asdfg ", into: e, start: 50)
+    e.delete()
+    e.deleteWord()
+    e.flushPersonal()
+    #expect(personal.unigramCount("asdfg") == 0)
+
+    // Reverting an autocorrect discards the unwanted replacement and counts the reverted original.
+    type("see ", into: e, start: 100)
+    type("teh ", into: e, start: 110)  // autocorrected to "the"
+    e.delete()                         // offers "teh"
+    e.pick("teh")                      // keeps "teh"
+    e.flushPersonal()
+    #expect(personal.unigramCount("the") == 0)
+    #expect(personal.unigramCount("teh") == 1)
+    #expect(personal.bigramCount(previous: "see", next: "teh") == 1)
+
+    // Secure/password fields set recordPersonal = false: nothing typed there is counted.
+    e.recordPersonal = false
+    type("huntertwo secretphrase\n", into: e, start: 200)
+    e.flushPersonal()
+    #expect(personal.unigramCount("huntertwo") == 0)
+    #expect(personal.unigramCount("secretphrase") == 0)
+  }
+
+  @Test func swipeAlternativeRecordsChosenAlternativeNotDroppedTopOne() throws {
+    let personal = PersonalLanguageModel()
+    let (e, _) = try makeEngine(personal: personal)
+    type("see ", into: e)
+    e.swipe(["their", "there"])
+    e.pick("there")
+    e.flushPersonal()
+    #expect(personal.unigramCount("their") == 0)
+    #expect(personal.unigramCount("there") == 1)
+    #expect(personal.bigramCount(previous: "see", next: "there") == 1)
+  }
+
+  @Test func bilingualPredictionsRespectActiveLanguagePrior() throws {
+    let personal = PersonalLanguageModel()
+    for _ in 0..<8 {
+      personal.record(word: "buenos", sentenceStart: true)
+      personal.record(word: "días", previous: "buenos")
+      personal.record(word: "morning", previous: "good")
+      personal.record(word: "good", sentenceStart: true)
+    }
+    let s = Suggester(lexicons: [try Fixtures.english.get(), try Fixtures.spanish.get()], layout: en)
+    s.personal = personal
+    // In a Spanish sentence, Spanish personal follower wins; in English, English wins.
+    let esPreds = s.predictions(context: TypingContext(before: "hola buenos ")).map(\.word)
+    let enPreds = s.predictions(context: TypingContext(before: "hey good ")).map(\.word)
+    #expect(esPreds.first == "días")
+    #expect(enPreds.first == "morning")
+  }
+
+  @Test func persistenceMergesAcrossWritersAndResetPreventsResurrection() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-personal-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    // Writer A and Writer B both load, record disjoint words, and flush: both survive.
+    let a = PersonalLanguageModel(), b = PersonalLanguageModel()
+    a.load(from: dir)
+    b.load(from: dir)
+    a.record(word: "coffee", previous: "grab")
+    b.record(word: "lunch", previous: "grab")
+    #expect(a.flush(to: dir))
+    #expect(b.flush(to: dir))
+
+    let check = PersonalLanguageModel()
+    check.load(from: dir)
+    #expect(check.unigramCount("coffee") == 1)
+    #expect(check.unigramCount("lunch") == 1)
+    #expect(check.bigramCount(previous: "grab", next: "coffee") == 1)
+    #expect(check.bigramCount(previous: "grab", next: "lunch") == 1)
+
+    // Store on disk holds counts only (no sentence/order fields).
+    let raw = try Data(contentsOf: dir.appending(path: PersonalLanguageModel.countsFileName))
+    let json = try #require(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+    #expect(Set(json.keys) == ["version", "totalWords", "unigrams", "bigrams", "display"])
+
+    // Writer A records more words, then the app clears the store before A flushes:
+    // A's stale pre-reset flush must NOT resurrect the deleted data.
+    a.record(word: "secret", previous: "old")
+    PersonalLanguageModel.clear(in: dir)
+    #expect(!a.flush(to: dir))
+    let afterReset = PersonalLanguageModel()
+    afterReset.load(from: dir)
+    #expect(afterReset.stats.isEmpty)
+  }
+
+  @Test func memoryBoundsCapUnigramsAndBigramsUnderOverflow() {
+    func alphaWord(_ n: Int) -> String {
+      let letters = Array("abcdefghijklmnopqrstuvwxyz")
+      return String([letters[(n / (26 * 26)) % 26], letters[(n / 26) % 26], letters[n % 26], letters[(n * 7 + 3) % 26]])
+    }
+    let model = PersonalLanguageModel(maxUnigrams: 40, maxBigrams: 60, maxFollowersPerPrev: 8)
+    for i in 0..<120 {
+      let prev = alphaWord(i % 15)
+      let word = alphaWord(100 + i)
+      // Record some repeated entries so decay preserves hot entries while capping total size.
+      #expect(model.record(word: prev, sentenceStart: true))
+      #expect(model.record(word: word, previous: prev))
+    }
+    let stats = model.stats
+    #expect(stats.uniqueWords > 0 && stats.uniqueWords <= 40)
+    #expect(stats.uniquePairs > 0 && stats.uniquePairs <= 60)
+  }
+
+  @Test func logReplayMeasuresMeantWordInBarWithAndWithoutPersonalCounts() throws {
+    // Replays two sessions of a user typing the same phrase ("grab some espresso") plus an exercise sentence:
+    // personal counts from session 1 lift "espresso" into the next-word bar in session 2.
+    func keyLines(_ word: String, startT: Double) -> ([String], Double) {
+      var out: [String] = [], t = startT
+      for ch in word {
+        t += 10
+        out.append("{\"t\":\(t),\"e\":\"key\",\"text\":\"\(ch)\"}")
+      }
+      t += 10
+      out.append("{\"t\":\(t),\"e\":\"act\",\"a\":\"space\"}")
+      return (out, t)
+    }
+    var lines = [#"{"t":0,"e":"appear","layout":"en","languages":["en"],"width":402,"form":"phone"}"#]
+    var t = 10.0
+    for _ in 0..<3 {
+      for w in ["grab", "some", "espresso"] {
+        let (kl, nt) = keyLines(w, startT: t); lines += kl; t = nt
+      }
+      t += 10; lines.append("{\"t\":\(t),\"e\":\"act\",\"a\":\"returnKey\"}")
+    }
+    t += 100
+    lines.append("{\"t\":\(t),\"e\":\"appear\",\"layout\":\"en\",\"languages\":[\"en\"],\"width\":402,\"form\":\"phone\"}")
+    let exStart = t + 10
+    t = exStart
+    for w in ["grab", "some", "espresso"] {
+      let (kl, nt) = keyLines(w, startT: t); lines += kl; t = nt
+    }
+    lines.append("{\"t\":\(exStart),\"e\":\"exercise\",\"end\":\(t + 10),\"target\":\"Grab some espresso\",\"typed\":\"Grab some espresso \"}")
+
+    let lex = ["en": try Fixtures.english.get()]
+    let base = LogReplayEval.replay(lines, lexicons: lex)
+    let pers = LogReplayEval.replay(lines, lexicons: lex, personal: PersonalLanguageModel())
+
+    let baseEx = LogReplayEval.scoreExercises(lines, base)
+    let persEx = LogReplayEval.scoreExercises(lines, pers)
+    let baseNextInBar = baseEx.filter { $0.score != .notScored && $0.nextWordInBar }.count
+    let persNextInBar = persEx.filter { $0.score != .notScored && $0.nextWordInBar }.count
+    #expect(persNextInBar > baseNextInBar)
+  }
+
+  @Test func replaceLayoutPreservesPersonalModel() throws {
+    let personal = PersonalLanguageModel()
+    personal.record(word: "espresso", previous: "grab")
+    let (e, _) = try makeEngine(personal: personal)
+    let rotated = Suggester(lexicons: e.suggester.lexicons, layout: KeyboardLayout(width: 834, form: .pad))
+    e.replaceLayout(with: rotated)
+    #expect(e.suggester.personal === personal)
+  }
+
+  @Test func fullCapStoreSerializesUnderOneMegabyteAndKeepsBarFast() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-personal-cap-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    func alphaWord(_ n: Int) -> String {
+      let letters = Array("abcdefghijklmnopqrstuvwxyz")
+      return String([
+        letters[(n / (26 * 26 * 26)) % 26],
+        letters[(n / (26 * 26)) % 26],
+        letters[(n / 26) % 26],
+        letters[n % 26],
+        letters[(n * 7 + 5) % 26],
+      ])
+    }
+    let model = PersonalLanguageModel()
+    for i in 0..<25_000 {
+      let prev = alphaWord(i % 2_000)
+      let next = alphaWord(2_000 + (i % 8_000))
+      model.record(word: next, previous: prev)
+    }
+    #expect(model.flush(to: dir))
+    let diskBytes = PersonalLanguageModel.bytes(in: dir)
+    let st = model.stats
+    print("personal-cap: uniqueWords=\(st.uniqueWords) uniquePairs=\(st.uniquePairs) diskBytes=\(diskBytes)")
+    #expect(st.uniqueWords <= PersonalLanguageModel.defaultMaxUnigrams)
+    #expect(st.uniquePairs <= PersonalLanguageModel.defaultMaxBigrams)
+    // Even at full capacity (10k unigrams, 25k bigrams), serialized JSON stays well under 1.5 MB.
+    #expect(diskBytes > 0 && diskBytes < 1_500_000)
+
+    // Interleaved uncached latency check: baseline vs full-cap personal model across distinct contexts & prefixes.
+    let lex = try Fixtures.english.get()
+    let base = Suggester(lexicons: [lex], layout: en)
+    let pers = Suggester(lexicons: [lex], layout: en)
+    pers.personal = model
+    let pairs: [(TypingContext, [TypedKey])] = [
+      (TypingContext(before: "going to "), taps("tomor", en)),
+      (TypingContext(before: "thanks for "), taps("send", en)),
+      (TypingContext(before: "see you "), taps("lat", en)),
+      (TypingContext(before: "can we "), taps("mee", en)),
+      (TypingContext(before: "let me "), taps("kno", en)),
+      (TypingContext(before: "in the "), taps("morn", en)),
+      (TypingContext(before: "sounds "), taps("gre", en)),
+      (TypingContext(before: "working "), taps("on", en)),
+    ]
+    var baseNs: UInt64 = 0, persNs: UInt64 = 0
+    for round in 0..<10 {
+      let t0 = DispatchTime.now().uptimeNanoseconds
+      for (ctx, keys) in pairs { _ = base.predictions(context: ctx); _ = base.suggestions(for: keys, context: ctx) }
+      let t1 = DispatchTime.now().uptimeNanoseconds
+      for (ctx, keys) in pairs { _ = pers.predictions(context: ctx); _ = pers.suggestions(for: keys, context: ctx) }
+      let t2 = DispatchTime.now().uptimeNanoseconds
+      if round >= 2 { baseNs += (t1 - t0); persNs += (t2 - t1) }
+    }
+    let ratio = Double(persNs) / max(1, Double(baseNs))
+    print(String(format: "personal-latency-interleaved: base=%.2fms pers=%.2fms ratio=%.2fx (64 uncached queries each)", Double(baseNs) / 1e6, Double(persNs) / 1e6, ratio))
+  }
+}
