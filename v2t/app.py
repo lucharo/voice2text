@@ -1323,8 +1323,11 @@ class VoiceToText:
         """Whether a kept stream must not be reused: the default input changed, another
         app changed its nominal rate, or the last recording came at the wrong rate. A
         stream opened at one rate can go on delivering another, unlabelled (#241)."""
-        if self._input_changed() or self.rate_mismatch_seen:
-            return True
+        return self._input_changed() or self.rate_mismatch_seen or self._nominal_rate_changed()
+
+    def _nominal_rate_changed(self) -> bool:
+        """Whether another app changed the input's nominal rate since v2t last opened it
+        (an unreadable rate is not known to have changed)."""
         rate = _input_nominal_rate(self.devices_input_id)
         return rate is not None and self.input_rate is not None and rate != self.input_rate
 
@@ -1386,7 +1389,14 @@ class VoiceToText:
                         self.recording = True
                 else:
                     opened_at = time.perf_counter()
-                    refresh = not self._devices_current() or self.rate_mismatch_seen
+                    # PortAudio's device list is a snapshot: a new default input, a
+                    # mismatch seen, or a nominal rate another app changed (#313) all
+                    # leave it describing the device as it was, so re-read it first
+                    refresh = (
+                        not self._devices_current()
+                        or self.rate_mismatch_seen
+                        or self._nominal_rate_changed()
+                    )
                     try:
                         self.open_phases = self._open_stream(refresh)
                     except Exception as error:
