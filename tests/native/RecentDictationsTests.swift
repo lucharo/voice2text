@@ -240,6 +240,7 @@ func runTests() {
         pb2.setString("engine temporary dictation")
         var clock: TimeInterval = 100.0
         var engineDeadline: TimeInterval = 102.0
+        var frontPID: pid_t = 4242
         var cmdV2 = 0
         var timers2: [(delay: TimeInterval, cancelled: Bool, work: () -> Void)] = []
         let coordinatedPaster = RecentDictationsPaster(
@@ -252,9 +253,10 @@ func runTests() {
                 return { timers2[idx].cancelled = true }
             },
             now: { clock },
-            engineRestoreDeadline: { engineDeadline }
+            engineRestoreDeadline: { engineDeadline },
+            currentFrontmostPID: { frontPID }
         )
-        coordinatedPaster.paste("recent pick")
+        coordinatedPaster.paste("recent pick", expectedPID: 4242)
         check(cmdV2 == 0 && pb2.stringValue == "engine temporary dictation",
               "deferred while engine clipboard restore is pending")
         check(timers2.count == 1 && !timers2[0].cancelled, "settle poll scheduled")
@@ -271,17 +273,31 @@ func runTests() {
         check(pb2.stringValue == "user real clipboard",
               "final restore brings back user's real original clipboard, not engine's temporary text, got \(pb2.stringValue ?? "nil")")
 
+        // If user switches to a different app while waiting for engine restore, deferred paste cancels safely.
+        clock = 100.0
+        engineDeadline = 102.0
+        frontPID = 4242
+        pb2.setString("engine temporary 3")
+        coordinatedPaster.paste("should not paste into wrong app", expectedPID: 4242)
+        let cmdVBeforeSwitch = cmdV2
+        frontPID = 9999  // user switched apps during settle wait
+        clock = 102.1
+        timers2[2].work()
+        check(cmdV2 == cmdVBeforeSwitch && pb2.stringValue == "engine temporary 3",
+              "deferred paste cancels without touching clipboard or posting Cmd+V when destination app changes")
+
         // Copy during an active engine-settle wait cancels the deferred paste cleanly.
         clock = 100.0
         engineDeadline = 102.0
+        frontPID = 4242
         pb2.setString("engine temporary 2")
-        coordinatedPaster.paste("will be cancelled")
+        coordinatedPaster.paste("will be cancelled", expectedPID: 4242)
         let countBeforeCancel = cmdV2
         coordinatedPaster.copy("explicit copy")
-        timers2[2].work()  // firing cancelled poll does nothing
+        timers2[3].work()  // firing cancelled poll does nothing
         check(cmdV2 == countBeforeCancel && pb2.stringValue == "explicit copy",
               "copy cancels deferred engine-settle paste")
-        print("ok   RecentDictationsPaster preserves clipboard, coordinates with engine restore, and handles copy/no-AX")
+        print("ok   RecentDictationsPaster preserves clipboard, coordinates with engine restore, guards destination app, and handles copy/no-AX")
     }
 
     // 5. View + Controller keyboard/mouse/Option-copy/VoiceOver/non-blocking open lifecycle.
@@ -392,6 +408,13 @@ func runTests() {
         controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
         check(!controller.isOpen, "windowDidResignKey closes panel")
         check(reactivatedCount == 0, "focus-loss dismissal never steals focus back to previousApp, got \(reactivatedCount)")
+
+        // Clicking another window owned by Voice2Text (e.g. History window's Search field) dismisses the panel.
+        let ownWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
+        _ = controller.present(entries: entries, focus: nil, mouse: NSPoint(x: 400, y: 400), installLiveMonitors: false)
+        check(controller.handleLocalMouseDown(eventWindow: ownWindow), "local click in another own window dismisses panel")
+        check(!controller.isOpen, "panel closed after local click in another own window")
+        ownWindow.close()
 
         // Non-blocking open() behind a hung readCaretAnchor still opens after anchorTimeout.
         let t0 = ProcessInfo.processInfo.systemUptime

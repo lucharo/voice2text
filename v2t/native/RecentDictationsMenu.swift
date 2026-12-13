@@ -220,6 +220,7 @@ final class RecentDictationsPaster {
     private let scheduleTimer: (TimeInterval, @escaping () -> Void) -> (() -> Void)
     private let now: () -> TimeInterval
     private let engineRestoreDeadline: () -> TimeInterval
+    private let currentFrontmostPID: () -> pid_t?
     private let lock = NSLock()
     private var pending: (id: UInt64, cancel: () -> Void, restore: () -> Void)?
     private var pendingDeferredPaste: (id: UInt64, cancel: () -> Void)?
@@ -231,7 +232,8 @@ final class RecentDictationsPaster {
         postCommandV: @escaping () -> Void = RecentDictationsPaster.livePostCommandV,
         scheduleRestore: @escaping (TimeInterval, @escaping () -> Void) -> (() -> Void) = RecentDictationsPaster.liveScheduleRestore,
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        engineRestoreDeadline: @escaping () -> TimeInterval = { -.infinity }
+        engineRestoreDeadline: @escaping () -> TimeInterval = { -.infinity },
+        currentFrontmostPID: @escaping () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     ) {
         self.pasteboard = pasteboard
         self.canPostPaste = canPostPaste
@@ -239,6 +241,7 @@ final class RecentDictationsPaster {
         self.scheduleTimer = scheduleRestore
         self.now = now
         self.engineRestoreDeadline = engineRestoreDeadline
+        self.currentFrontmostPID = currentFrontmostPID
     }
 
     static func livePostCommandV() {
@@ -277,28 +280,39 @@ final class RecentDictationsPaster {
     /// pasted within `CLIPBOARD_RESTORE_S`, waits asynchronously until the engine's
     /// restore updates the clipboard (or the window expires) before snapshotting so
     /// the user's original clipboard is never replaced by the engine's temporary text.
+    /// When `expectedPID` is supplied, cancels without modifying the clipboard or
+    /// posting Cmd+V if focus moved to another application before delivery.
     /// If Accessibility is not granted, falls back to copying `text`.
-    func paste(_ text: String) {
+    func paste(_ text: String, expectedPID: pid_t? = nil) {
         guard canPostPaste() else {
             copy(text)
             return
         }
         cancelDeferredPaste()
+        guard destinationMatches(expectedPID) else { return }
 
         let deadline = engineRestoreDeadline()
         let current = now()
         if deadline > current {
             let initialChange = pasteboard.changeCount
-            scheduleEngineSettlePoll(text: text, initialChange: initialChange, deadline: deadline)
+            scheduleEngineSettlePoll(
+                text: text, initialChange: initialChange, deadline: deadline, expectedPID: expectedPID)
             return
         }
-        pasteNow(text)
+        pasteNow(text, expectedPID: expectedPID)
     }
 
-    private func scheduleEngineSettlePoll(text: String, initialChange: Int, deadline: TimeInterval) {
+    private func destinationMatches(_ expectedPID: pid_t?) -> Bool {
+        guard let expectedPID else { return true }
+        guard let frontmost = currentFrontmostPID() else { return false }
+        return frontmost == expectedPID
+    }
+
+    private func scheduleEngineSettlePoll(text: String, initialChange: Int, deadline: TimeInterval, expectedPID: pid_t?) {
+        guard destinationMatches(expectedPID) else { return }
         let remaining = deadline - now()
         guard remaining > 0, pasteboard.changeCount == initialChange else {
-            pasteNow(text)
+            pasteNow(text, expectedPID: expectedPID)
             return
         }
         let delay = min(Self.engineSettlePollInterval, remaining)
@@ -314,7 +328,8 @@ final class RecentDictationsPaster {
             }
             self.pendingDeferredPaste = nil
             self.lock.unlock()
-            self.scheduleEngineSettlePoll(text: text, initialChange: initialChange, deadline: deadline)
+            self.scheduleEngineSettlePoll(
+                text: text, initialChange: initialChange, deadline: deadline, expectedPID: expectedPID)
         }
         pendingDeferredPaste = (id: deferredID, cancel: cancel)
         lock.unlock()
@@ -328,7 +343,8 @@ final class RecentDictationsPaster {
         old?.cancel()
     }
 
-    private func pasteNow(_ text: String) {
+    private func pasteNow(_ text: String, expectedPID: pid_t?) {
+        guard destinationMatches(expectedPID) else { return }
         // Restore any earlier paste's clipboard first so back-to-back picks keep the
         // user's original clipboard rather than the first dictation.
         flushPendingRestore()
@@ -929,6 +945,7 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
     private var eventTap: CFMachPort?
     private var eventTapSource: CFRunLoopSource?
     private var globalClickMonitor: Any?
+    private var localClickMonitor: Any?
     private var appSwitchObserver: NSObjectProtocol?
     private var anchorTimeoutTimer: Timer?
     private var openGeneration = 0
@@ -1121,6 +1138,7 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
     private func choose(entry: RecentDictation, copyOnly: Bool) {
         let shouldRestoreApp = activatedSelf
         let targetApp = previousApp
+        let targetPID = targetApp?.processIdentifier
         close(restoreFocus: false)
         if copyOnly {
             paster.copy(entry.text)
@@ -1130,11 +1148,11 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
         if shouldRestoreApp, let targetApp {
             activateApp(targetApp)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [paster] in
-                paster.paste(entry.text)
+                paster.paste(entry.text, expectedPID: targetPID)
             }
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [paster] in
-                paster.paste(entry.text)
+                paster.paste(entry.text, expectedPID: targetPID)
             }
         }
     }
@@ -1172,6 +1190,10 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
             NSEvent.removeMonitor(monitor)
             globalClickMonitor = nil
         }
+        if let monitor = localClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            localClickMonitor = nil
+        }
         if let observer = appSwitchObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             appSwitchObserver = nil
@@ -1197,12 +1219,26 @@ final class RecentDictationsController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Handles clicks outside the floating panel in both other apps (global monitor)
+    /// and this process's own windows such as Voice2Text's History window (local monitor),
+    /// preserving event delivery to the clicked target.
+    @discardableResult
+    func handleLocalMouseDown(eventWindow: NSWindow?) -> Bool {
+        guard let panel, eventWindow !== panel else { return false }
+        close(restoreFocus: false)
+        return true
+    }
+
     private func installClickOutsideMonitor() {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, let panel = self.panel else { return }
             if !panel.frame.contains(NSEvent.mouseLocation) {
                 self.close(restoreFocus: false)
             }
+        }
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            self?.handleLocalMouseDown(eventWindow: event.window)
+            return event
         }
     }
 
