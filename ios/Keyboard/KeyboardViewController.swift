@@ -450,9 +450,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   /// One debug log line, when the log is on; `fields` is only built then.
-  private func dlog(_ event: String, _ fields: @autoclosure () -> [LogField] = [], at t: TimeInterval? = nil) {
+  private func dlog(_ event: String, _ fields: @autoclosure () -> [LogField] = [], at t: TimeInterval? = nil, generation: Int? = nil) {
     guard let log = debugLog, log.isOn else { return }
-    log.log(event, fields(), at: t)
+    log.log(event, fields(), at: t, generation: generation)
   }
 
   /// The host changed the text or moved the cursor: how much text is before the cursor, as far as the engine
@@ -694,9 +694,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // the words before the swipe pick the language and promote the words that usually come next; the engine's
     // leave out a word still being typed, which the swipe ends, and keep a swiped one, which has no space yet
     let context = engine.context
-    // decided now: by the time the decode returns, focus may have moved out of a field the log must skip
-    // the finger's lift as UIKit stamped it (set just before this call), so a late delivery counts in lift to frame
+    // decided now: by the time the decode returns, focus may have moved out of a field the log must skip, or Clear
+    // log may have run in the app (capture the generation alongside liftedAt so a pre-clear swipe stays cleared, #171)
     let loggable = debugLog?.isOn == true, liftedAt = v.lastLift ?? ProcessInfo.processInfo.systemUptime
+    let logGeneration = debugLog?.generation.current
     decodeQueue.async {
       defer { latencyLog.log("swipe-decode \(String(format: "%.2f", (CACurrentMediaTime() - t0) * 1000), privacy: .public) ms") }
       let d0 = CACurrentMediaTime()  // after any earlier swipe's decode: decodeMs is the decoder's own time
@@ -708,7 +709,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
           && document != nil && self.documentID == document  // nil once the keyboard has closed
         if loggable { self.dlog("swipe", gestureField + [.init("points", .i(trace.count)), .init("trace", .list(KeyboardDebugLog.sample(trace, limit: 48).map { .pt($0) })),
                             .init("candidates", .list(scored.map { .obj([.init("w", .s($0.word)), .init("s", .d($0.score))]) })),
-                            .init("applied", .b(applies)), .init("decodeMs", .d(ms))], at: liftedAt) }
+                            .init("applied", .b(applies)), .init("decodeMs", .d(ms))], at: liftedAt, generation: logGeneration) }
         guard applies else { return }
         self.edit("swipe-apply", lift: liftedAt) { $0.swipe(Array(words.prefix(4))) }
       }

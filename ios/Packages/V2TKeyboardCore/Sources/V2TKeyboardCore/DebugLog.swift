@@ -194,9 +194,11 @@ public final class KeyboardDebugLog: @unchecked Sendable {
     lock.unlock()
   }
 
-  /// Records one event, at `t` (seconds of uptime, a touch's own timestamp) or now. Does nothing while off.
-  public func log(_ event: String, _ fields: [LogField] = [], at t: TimeInterval? = nil) {
-    let gen = generation.current
+  /// Records one event, at `t` (seconds of uptime, a touch's own timestamp) or now. Pass `generation` when an
+  /// asynchronous completion (such as a swipe decode) logs an event that began earlier, so Clear log running
+  /// meanwhile drops it instead of stamping the newer generation (#171). Does nothing while off.
+  public func log(_ event: String, _ fields: [LogField] = [], at t: TimeInterval? = nil, generation explicitGeneration: Int? = nil) {
+    let gen = explicitGeneration ?? self.generation.current
     lock.lock()
     guard started, !suspended else { lock.unlock(); return }
     let now = clock()

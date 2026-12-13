@@ -215,6 +215,21 @@ struct DebugLogTests {
     #expect(keyboardGen.current == 1)
   }
 
+  /// An async completion (such as a swipe decode) that captured its generation before Clear log is dropped even
+  /// when logged after Clear log bumped the shared counter (roborev #19534).
+  @Test func deferredEventCapturedBeforeClearIsDroppedEvenWhenLoggedAfterClear() {
+    let dir = tempDir(), shared = InMemoryClearGeneration()
+    let log = KeyboardDebugLog(directory: dir, generation: shared)
+    log.start(until: Date().addingTimeInterval(3600))
+    let capturedBeforeClear = log.generation.current
+    KeyboardDebugLog.clear(in: dir, generation: shared)
+    // Decode finishes after Clear log: logs with the captured pre-clear generation, plus a fresh event after.
+    log.log("swipe", [LogField("n", .i(7))], generation: capturedBeforeClear)
+    log.log("key", [LogField("text", .s("fresh"))])
+    log.flush(wait: true)
+    #expect(lines(dir).map { $0["e"] as? String } == ["key"])
+  }
+
   @Test func flushesOnItsOwnAfterTheDelay() {
     final class Scheduled: @unchecked Sendable {
       let lock = NSLock()
