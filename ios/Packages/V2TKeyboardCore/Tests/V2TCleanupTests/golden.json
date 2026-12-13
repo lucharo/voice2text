@@ -4149,6 +4149,662 @@
    }
   },
   {
+   "raw": "take 1.5 milligrams",
+   "clean": "Take 15 milligrams.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Take 1.5 milligrams.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "take 1.5 milligrams",
+   "clean": "Take 15 milligrams.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Take 1.5 milligrams.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it is -40 degrees",
+   "clean": "It is 40 degrees.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It is -40 degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it is -40 degrees",
+   "clean": "It is 40 degrees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It is -40 degrees.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs \u20ac50",
+   "clean": "It costs $50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It costs \u20ac50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs \u20ac50",
+   "clean": "It costs $50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs \u20ac50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "half is 1/2",
+   "clean": "Half is 12.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Half is 1/2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "half is 1/2",
+   "clean": "Half is 12.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Half is 1/2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 53 cents",
+   "clean": "It costs $53.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It costs 53 cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 53 cents",
+   "clean": "It costs $53.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs 53 cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 53 cents",
+   "clean": "It costs $0.53.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It costs $0.53.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 53 cents",
+   "clean": "It costs $0.53.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs $0.53.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 53 cents",
+   "clean": "It costs 53\u00a2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It costs 53\u00a2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 53 cents",
+   "clean": "It costs 53\u00a2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs 53\u00a2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it is minus 40 degrees",
+   "clean": "It is 40 degrees.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It is minus 40 degrees.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it is minus 40 degrees",
+   "clean": "It is 40 degrees.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It is minus 40 degrees.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it is minus 40",
+   "clean": "It is -40.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It is -40.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it is minus 40",
+   "clean": "It is -40.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It is -40.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "about 50 percent",
+   "clean": "About 50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "About 50 percent.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "about 50 percent",
+   "clean": "About 50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "About 50 percent.",
+   "counts": {
+    "restored": 1,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "about fifty percent",
+   "clean": "About 50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "About fifty percent.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "about fifty percent",
+   "clean": "About 50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "About fifty percent.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "about fifty per cent",
+   "clean": "About 50%.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "About 50%.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "about fifty per cent",
+   "clean": "About 50%.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "About 50%.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "meet at three pm",
+   "clean": "Meet at 3.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Meet at three pm.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "meet at three pm",
+   "clean": "Meet at 3.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Meet at three pm.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "meet at three pm",
+   "clean": "Meet at 3pm.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Meet at 3pm.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "meet at three pm",
+   "clean": "Meet at 3pm.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Meet at 3pm.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "meet at three pm",
+   "clean": "Meet at 3 p.m.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Meet at 3 p.m.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "meet at three pm",
+   "clean": "Meet at 3 p.m.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Meet at 3 p.m.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs fifty euros",
+   "clean": "It costs $50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It costs fifty euros.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs fifty euros",
+   "clean": "It costs $50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs fifty euros.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs fifty euros",
+   "clean": "It costs \u20ac50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It costs \u20ac50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs fifty euros",
+   "clean": "It costs \u20ac50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs \u20ac50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 40 dollars",
+   "clean": "It costs $40.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "It costs $40.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "it costs 40 dollars",
+   "clean": "It costs $40.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "It costs $40.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we sold 2,500",
+   "clean": "We sold 2500.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "We sold 2500.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "we sold 2,500",
+   "clean": "We sold 2500.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "We sold 2500.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one cent",
+   "clean": "$1.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "one cent.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one cent",
+   "clean": "$1.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "one cent.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one cent",
+   "clean": "1\u00a2.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "1\u00a2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "one cent",
+   "clean": "1\u00a2.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "1\u00a2.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "version 1,5 ships",
+   "clean": "Version 15 ships.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "Version 1,5 ships.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "version 1,5 ships",
+   "clean": "Version 15 ships.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "Version 1,5 ships.",
+   "counts": {
+    "restored": 0,
+    "reverted": 1,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty pence",
+   "clean": "$0.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty pence.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty pence",
+   "clean": "$0.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty pence.",
+   "counts": {
+    "restored": 0,
+    "reverted": 2,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty pence",
+   "clean": "\u00a30.50.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "\u00a30.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty pence",
+   "clean": "\u00a30.50.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "\u00a30.50.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "\u00a30.53.",
+   "vocabulary": [],
+   "disfluencies": false,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "fifty three cents",
+   "clean": "\u00a30.53.",
+   "vocabulary": [],
+   "disfluencies": true,
+   "text": "fifty three cents.",
+   "counts": {
+    "restored": 0,
+    "reverted": 3,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask GPT4",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": false,
+   "text": "Ask GPT-4.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "ask GPT4",
+   "clean": "Ask GPT-4.",
+   "vocabulary": [
+    "GPT-4"
+   ],
+   "disfluencies": true,
+   "text": "Ask GPT-4.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the COVID19 data",
+   "clean": "The COVID-19 data.",
+   "vocabulary": [
+    "COVID-19"
+   ],
+   "disfluencies": false,
+   "text": "The COVID-19 data.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "raw": "the COVID19 data",
+   "clean": "The COVID-19 data.",
+   "vocabulary": [
+    "COVID-19"
+   ],
+   "disfluencies": true,
+   "text": "The COVID-19 data.",
+   "counts": {
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
    "raw": "set a twenty second timeout",
    "clean": "Set a 20s timeout.",
    "vocabulary": [],
@@ -8609,10 +9265,10 @@
    "clean": "third oh #10",
    "vocabulary": [],
    "disfluencies": false,
-   "text": "third oh #10",
+   "text": "third oh ten o'clock",
    "counts": {
     "restored": 0,
-    "reverted": 0,
+    "reverted": 2,
     "removed": 0
    }
   },
@@ -8621,10 +9277,10 @@
    "clean": "third oh #10",
    "vocabulary": [],
    "disfluencies": true,
-   "text": "third oh #10",
+   "text": "third oh ten o'clock",
    "counts": {
     "restored": 0,
-    "reverted": 0,
+    "reverted": 2,
     "removed": 0
    }
   },

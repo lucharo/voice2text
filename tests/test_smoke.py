@@ -1373,6 +1373,22 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual((text, seen), ("raw words", [48000]))
 
+    def test_audio_past_full_scale_saturates_in_wavs_instead_of_wrapping(self):
+        # resample_poly overshoots ±1.0 on loud transients; int16 must clip, not wrap (#312)
+        loud = np.array([[0.5], [1.15], [-1.15], [2.0], [-0.25]], dtype=np.float32)
+        expected = [16383, 32767, -32767, 32767, -8191]
+        voice = app.VoiceToText(config.Config(save_history=False, sample_rate=48000))
+        seen = []
+        voice.stt = types.SimpleNamespace(
+            sample_rate=16000,
+            transcribe=lambda path: seen.append(wavfile.read(path)[1].tolist()) or "raw",
+        )
+        voice._transcribe_whole(loud)
+        self.assertEqual(seen, [expected])
+
+        voice._keep_audio(loud)
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].tolist(), expected)
+
     def test_parakeet_loads_its_model_quantized(self):
         loaded = mock.Mock(name="bf16")
         fake = types.SimpleNamespace(from_pretrained=mock.Mock(return_value=loaded))
@@ -5636,6 +5652,51 @@ class V2TSmokeTests(unittest.TestCase):
                 text, _counts = backends.keep_spoken_words(raw, clean, ["Claude", "Claude Code"])
                 self.assertEqual(text, expected)
 
+    def test_keep_spoken_words_keeps_a_numbers_sign_point_currency_and_unit(self):
+        # (#315) a number the dictation has in digits keeps its sign, point, currency and unit, and a
+        # unit or sign word goes only when the written number carries it, in both modes
+        cases = [
+            ("take 1.5 milligrams", "Take 15 milligrams.", "Take 1.5 milligrams."),
+            ("it is -40 degrees", "It is 40 degrees.", "It is -40 degrees."),
+            ("it costs €50", "It costs $50.", "It costs €50."),
+            ("half is 1/2", "Half is 12.", "Half is 1/2."),
+            ("it costs 53 cents", "It costs $53.", "It costs 53 cents."),
+            ("it is minus 40 degrees", "It is 40 degrees.", "It is minus 40 degrees."),
+            ("about 50 percent", "About 50.", "About 50 percent."),
+            ("meet at 3 pm", "Meet at 3.", "Meet at 3 pm."),
+            ("it costs 50 euros", "It costs $50.", "It costs 50 euros."),
+            ("about fifty percent", "About 50.", "About fifty percent."),
+            ("meet at three pm", "Meet at 3.", "Meet at three pm."),
+            ("it costs fifty euros", "It costs $50.", "It costs fifty euros."),
+            ("one cent", "$1.", "one cent."),
+            ("fifty pence", "$0.50.", "fifty pence."),
+            ("fifty three cents", "£0.53.", "fifty three cents."),
+            # ... and every way of writing the same amount stays
+            ("take 1.5 milligrams", "Take 1.5 milligrams.", "Take 1.5 milligrams."),
+            ("it costs 53 cents", "It costs $0.53.", "It costs $0.53."),
+            ("it costs 53 cents", "It costs 53¢.", "It costs 53¢."),
+            ("it is minus 40", "It is -40.", "It is -40."),
+            ("it costs 40 dollars", "It costs $40.", "It costs $40."),
+            ("we sold 2,500", "We sold 2500.", "We sold 2500."),
+            ("about fifty percent", "About 50%.", "About 50%."),
+            ("about fifty per cent", "About 50%.", "About 50%."),
+            ("meet at three pm", "Meet at 3pm.", "Meet at 3pm."),
+            ("meet at three pm", "Meet at 3 p.m.", "Meet at 3 p.m."),
+            ("it costs fifty euros", "It costs €50.", "It costs €50."),
+            ("one cent", "1¢.", "1¢."),
+            ("fifty pence", "£0.50.", "£0.50."),
+        ]
+        for disfluencies in (False, True):
+            for raw, clean, expected in cases:
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+            # a hyphen after a letter is no minus: a dictionary term only re-punctuated stays
+            for raw, clean in (("ask GPT4", "Ask GPT-4."), ("the COVID19 data", "The COVID-19 data.")):
+                with self.subTest(raw=raw, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, ["GPT-4", "COVID-19"], disfluencies=disfluencies)
+                    self.assertEqual(text, clean)
+
     def test_keep_spoken_words_keeps_a_number_in_digits_only_with_the_value_said(self):
         # (#258) the number words come back when the digits say another amount
         cases = [
@@ -8331,6 +8392,29 @@ class V2TSmokeTests(unittest.TestCase):
         narrow = self._meter((2, 16000), (1.0, 0), (2, 8000))
         self.assertEqual(narrow.segments(16000), [(0, 32000, 16000), (32000, 48000, 8000)])
 
+    def test_the_rate_meter_places_a_switch_from_large_blocks_to_sub_millisecond_ones(self):
+        # A Bluetooth headset at 16 kHz in 64 ms blocks, then (no pause) the built-in
+        # microphone at 48 kHz in 0.9375 ms blocks: the small blocks soon outnumber the
+        # large ones, which must still not read as stall waits (#314). Both orders.
+        def blocks(meter, now, seconds, rate, block_s):
+            frames = round(rate * block_s)
+            for _ in range(round(seconds / block_s)):
+                now += block_s
+                meter.add(now, frames)
+            return now
+
+        for first, second in (((20, 16000, 0.064), (2, 48000, 45 / 48000)),
+                              ((2, 48000, 45 / 48000), (20, 16000, 0.064))):
+            with self.subTest(first=first):
+                meter = app.RateMeter()
+                now = blocks(meter, 100.0, *first)
+                switch = meter.frames
+                blocks(meter, now, *second)
+                runs = meter.segments(16000)
+                self.assertEqual([rate for *_x, rate in runs], [first[1], second[1]], runs)
+                self.assertEqual((runs[0][0], runs[-1][1]), (0, meter.frames))
+                self.assertLessEqual(abs(runs[0][1] - switch), round(first[1] * 0.13), runs)
+
     def test_the_rate_meter_handles_micro_bursts_and_degenerate_inputs(self):
         # Hardware delivering 3 rapid callbacks per 3 ms cycle at 16 kHz and 48 kHz
         for rate in (16000, 48000):
@@ -8573,13 +8657,17 @@ class V2TSmokeTests(unittest.TestCase):
         voice.on_release("HOTKEY")
         nominal[0] = 48000.0  # a call app set the microphone to 48 kHz between the taps
         clock.return_value = 100.3
-        voice.on_press("HOTKEY")
+        with mock.patch.object(voice, "_refresh_audio_devices", wraps=voice._refresh_audio_devices) as refresh:
+            voice.on_press("HOTKEY")
         clock.return_value = 100.4
         voice.on_release("HOTKEY")
 
         self.assertIs(voice.stream, second)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
+        # PortAudio's device list predates the new rate: re-read it before opening (#313)
+        refresh.assert_called_once()
+        self.assertEqual(voice.input_rate, 48000.0)
 
     def test_history_command_flags_a_dictation_resampled_from_another_rate(self):
         config.append_history(

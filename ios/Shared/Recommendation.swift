@@ -151,10 +151,14 @@ struct Recommendation: Equatable {
 extension Recommendation.Device {
   @MainActor static var current: Recommendation.Device {
     let ai = AppleIntelligenceStatus.current
+    return .init(appleIntelligence: ai.available, appleIntelligenceCompatible: ai.compatible, model: hardwareModel,
+                 deviceName: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+  }
+
+  /// The hardware identifier (utsname machine), e.g. "iPhone17,1".
+  static var hardwareModel: String {
     var info = utsname()
     uname(&info)
-    let model = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-    return .init(appleIntelligence: ai.available, appleIntelligenceCompatible: ai.compatible, model: model,
-                 deviceName: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+    return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
   }
 }
