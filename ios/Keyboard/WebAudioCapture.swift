@@ -22,6 +22,8 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
   private var capturing = false
   private var lastLevel: Float = 0
   private var heardAudio = false
+  /// Reset on each start/switch attempt so a mid-recording switch still times out if the new mic never produces audio.
+  private var heardAudioInCurrentAttempt = false
   private var label = ""
   private var began: Date?
   private var converter: AVAudioConverter?
@@ -77,18 +79,39 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
 
   func begin() {
     lock.lock()
-    samples = []; lastLevel = 0; heardAudio = false; capturing = true; began = Date(); firstAudioAfter = nil
+    samples = []; lastLevel = 0; heardAudio = false; heardAudioInCurrentAttempt = false; capturing = true; began = Date(); firstAudioAfter = nil
     attempt += 1
     let current = attempt
     lock.unlock()
     MainActor.assumeIsolated {
-      guard webView != nil else { fail("no web view", attempt: current); return }
-      if pageLoaded { webView?.evaluateJavaScript(startCall, completionHandler: nil) } else { startWhenLoaded = true }
-      DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstAudioTimeout) { [weak self] in
-        guard let self else { return }
-        self.lock.lock(); let silent = self.capturing && !self.heardAudio && self.attempt == current; self.lock.unlock()
-        if silent { MainActor.assumeIsolated { self.fail("no audio from the microphone after \(Int(Self.firstAudioTimeout)) s", attempt: current) } }
-      }
+      startCapture(choice: Settings.shared.microphoneChoice, attempt: current)
+    }
+  }
+
+  /// Switches the active microphone mid-dictation while keeping already-captured samples (#248).
+  func switchMicrophone(to choice: MicrophoneChoice) throws {
+    lock.lock()
+    guard capturing else { lock.unlock(); return }
+    heardAudioInCurrentAttempt = false
+    attempt += 1
+    let current = attempt
+    lock.unlock()
+    MainActor.assumeIsolated {
+      stopPage()
+      startCapture(choice: choice, attempt: current)
+    }
+  }
+
+  @MainActor private func startCapture(choice: MicrophoneChoice, attempt current: Int) {
+    guard webView != nil else { fail("no web view", attempt: current); return }
+    let call = "start(\(choice == .iPhone), \(current))"
+    if pageLoaded { webView?.evaluateJavaScript(call, completionHandler: nil) } else { startWhenLoaded = true }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstAudioTimeout) { [weak self] in
+      guard let self else { return }
+      self.lock.lock()
+      let silent = self.capturing && !self.heardAudioInCurrentAttempt && self.attempt == current
+      self.lock.unlock()
+      if silent { MainActor.assumeIsolated { self.fail("no audio from the microphone after \(Int(Self.firstAudioTimeout)) s", attempt: current) } }
     }
   }
 
@@ -201,6 +224,7 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
     if capturing {
       samples += chunk
       lastLevel = rms
+      heardAudioInCurrentAttempt = true
       if !heardAudio, let began { heardAudio = true; firstAudioAfter = Date().timeIntervalSince(began) }
     }
     lock.unlock()
@@ -239,6 +263,15 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
         st = await navigator.mediaDevices.getUserMedia({ audio: Object.assign({ deviceId: { exact: mic.deviceId } }, raw) });
         if (gone()) { drop(st); return; }
         if (!builtIn(st.getAudioTracks()[0].label)) throw { name: 'WrongInput', message: 'the built-in microphone was not given' };
+      } else if (!wantBuiltIn && first && builtIn(first.label)) {
+        // user asked for a connected headset: switch to an external audio input if one is available (#248)
+        const ext = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === 'audioinput' && d.label && !builtIn(d.label));
+        if (gone()) { drop(st); return; }
+        if (ext) {
+          drop(st); st = null;
+          st = await navigator.mediaDevices.getUserMedia({ audio: Object.assign({ deviceId: { exact: ext.deviceId } }, raw) });
+          if (gone()) { drop(st); return; }
+        }
       }
       c = new AudioContext();
       if (c.state !== 'running') await c.resume();

@@ -13,16 +13,23 @@ final class Recorder: AudioSource, @unchecked Sendable {
   private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
   private(set) var running = false
   private var lastLevel: Float = 0
-  /// Called on the main actor if iOS stops the audio engine unexpectedly (e.g. a route/format change).
+  /// True while `switchMicrophone` or our own configuration-change recovery is restarting the engine, so our
+  /// observer ignores the notification we triggered.
+  private var reconfiguring = false
+  /// Timestamps of recent automatic configuration-change reattaches, capped to avoid spinning on an oscillating route.
+  private var reattachTimes: [Date] = []
+  /// Called on the main actor if iOS stops the audio engine unexpectedly and reattaching fails.
   var onUnexpectedStop: (@MainActor @Sendable () -> Void)?
+  /// Called on the main actor after a route change was recovered so the service can republish the active input.
+  var onRouteReconfigured: (@MainActor @Sendable () -> Void)?
   private var configObserver: NSObjectProtocol?
 
   init() {
     configObserver = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
     ) { [weak self] _ in
-      guard let self, self.running, !self.engine.isRunning else { return }
-      MainActor.assumeIsolated { self.onUnexpectedStop?() }
+      guard let self, self.running, !self.reconfiguring, !self.engine.isRunning else { return }
+      MainActor.assumeIsolated { self.handleConfigurationChange() }
     }
   }
 
@@ -41,34 +48,85 @@ final class Recorder: AudioSource, @unchecked Sendable {
   /// connected microphone allows HFP, which turns them into a mono call headset while the session is on.
   func warmUp() throws {
     guard !running else { return }
-    let session = AVAudioSession.sharedInstance()
-    let choice = Settings.shared.microphoneChoice
-    try session.setCategory(.playAndRecord, mode: .default, options: Self.options(for: choice))
-    // iOS mutes haptics and system sounds while an app records, and the input runs for the whole warm session:
-    // without this the keyboard's key haptics and clicks go quiet for as long as the mic is ready
-    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
-    try session.setActive(true)
-    // a wired headset would otherwise take over the input even with the iPhone's microphone chosen
-    let builtIn = session.availableInputs?.first { $0.portType == .builtInMic }
-    try? session.setPreferredInput(choice == .iPhone ? builtIn : nil)
-    let input = engine.inputNode
-    let format = input.outputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0 else {
-      release()
-      throw NSError(domain: "Recorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "Microphone input format is unavailable."])
-    }
-    let conv = AVAudioConverter(from: format, to: target)
-    lock.lock(); converter = conv; resetConverter = false; lock.unlock()
-    input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in self?.append(buffer) }
-    engine.prepare()
+    reattachTimes = []
     do {
-      try engine.start()
+      try configureAndStart(choice: Settings.shared.microphoneChoice, activate: true)
     } catch {
       // roll back, so a retry does not install a second tap on the same bus (which crashes)
       release()
       throw error
     }
     running = true
+  }
+
+  /// Switches the active microphone without deactivating the audio session or dropping captured samples, so a live
+  /// dictation or background warm session switches input in place (#248).
+  func switchMicrophone(to choice: MicrophoneChoice) throws {
+    guard running else { return }
+    reconfiguring = true
+    reattachTimes = []
+    defer { reconfiguring = false }
+    detachEngine()
+    do {
+      try configureAndStart(choice: choice, activate: false)
+    } catch {
+      release()
+      running = false
+      throw error
+    }
+  }
+
+  private func configureAndStart(choice: MicrophoneChoice, activate: Bool) throws {
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.playAndRecord, mode: .default, options: Self.options(for: choice))
+    // iOS mutes haptics and system sounds while an app records, and the input runs for the whole warm session:
+    // without this the keyboard's key haptics and clicks go quiet for as long as the mic is ready
+    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+    if activate { try session.setActive(true) }
+    // a wired headset would otherwise take over the input even with the iPhone's microphone chosen
+    let builtIn = session.availableInputs?.first { $0.portType == .builtInMic }
+    try? session.setPreferredInput(choice == .iPhone ? builtIn : nil)
+    try attachAndStartEngine()
+  }
+
+  private func attachAndStartEngine() throws {
+    let input = engine.inputNode
+    let format = input.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else {
+      throw NSError(domain: "Recorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "Microphone input format is unavailable."])
+    }
+    let conv = AVAudioConverter(from: format, to: target)
+    lock.lock(); converter = conv; resetConverter = true; lock.unlock()
+    input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in self?.append(buffer) }
+    engine.prepare()
+    try engine.start()
+  }
+
+  private func detachEngine() {
+    engine.inputNode.removeTap(onBus: 0)
+    engine.stop()
+    engine.reset()
+    lock.lock(); converter = nil; lock.unlock()
+  }
+
+  /// A route/format change (Bluetooth HFP settling after a switch, or a headset plugged in mid-dictation) stops
+  /// `AVAudioEngine`. Reattach the tap at the new input format while keeping already-captured samples; only report
+  /// audio lost when restarting fails or the route oscillates.
+  @MainActor private func handleConfigurationChange() {
+    let now = Date()
+    reattachTimes.removeAll { now.timeIntervalSince($0) >= 5 }
+    guard reattachTimes.count < 3 else { onUnexpectedStop?(); return }
+    reattachTimes.append(now)
+    reconfiguring = true
+    detachEngine()
+    do {
+      try attachAndStartEngine()
+      reconfiguring = false
+      onRouteReconfigured?()
+    } catch {
+      reconfiguring = false
+      onUnexpectedStop?()
+    }
   }
 
   /// Stops the tap and releases the microphone (the orange dot goes away). A dictation in progress is dropped.

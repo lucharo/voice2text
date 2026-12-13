@@ -78,6 +78,20 @@ import UIKit
     return DictationChannel.readMicrophone(from: defaults)
   }
 
+  /// The stored microphone choice shared with the app (#248).
+  var microphoneChoice: MicrophoneChoice { Settings(defaults: defaults).microphoneChoice }
+
+  /// Saves `choice` and switches the active recording or warm session in place (#248).
+  func chooseMicrophone(_ choice: MicrophoneChoice) {
+    guard controller?.hasFullAccess == true else { return }
+    Settings(defaults: defaults).microphoneChoice = choice
+    if let local, local.isActive {
+      local.switchMicrophone(to: choice)
+    } else {
+      DictationChannel.post(DictationChannel.microphoneChanged)
+    }
+  }
+
   func toggle() {
     if let local, local.isActive {
       if local.state == .listening {

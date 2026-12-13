@@ -207,6 +207,12 @@ import V2TSpeech
   /// The microphone recording now, for the recording panel.
   var microphone: Microphone? { state == .listening ? source.microphone : nil }
 
+  /// Switches the active microphone mid-dictation while keeping the audio already recorded (#248).
+  func switchMicrophone(to choice: MicrophoneChoice) {
+    guard state == .listening, sourceOpen else { return }
+    try? source.switchMicrophone(to: choice)
+  }
+
   func start() {
     guard state == .idle, canRecord else { return }
     generation += 1

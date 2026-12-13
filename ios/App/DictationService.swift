@@ -16,6 +16,8 @@ import V2TSpeech
   @Published private(set) var warmUntil: Date?
   /// The input the warm session records from, also sent to the keyboard; nil when the session is off.
   @Published private(set) var microphone: Microphone?
+  /// Which microphone the user chose, kept in sync when the keyboard changes it (#248).
+  @Published private(set) var microphoneChoice: MicrophoneChoice
 
   /// The speech model's files are on the device (downloaded only when the user asks, #124).
   @Published private(set) var modelOnDevice = false
@@ -122,17 +124,21 @@ import V2TSpeech
       self.store = s
     }
     self.defaults = defaults
+    self.microphoneChoice = Settings(defaults: defaults).microphoneChoice
     self.now = now
     observers = [
       DictationChannel.observe(DictationChannel.start) { [weak self] in self?.start() },
       DictationChannel.observe(DictationChannel.stop) { [weak self] in self?.stop() },
       DictationChannel.observe(DictationChannel.cancel) { [weak self] in self?.cancelTranscription() },
+      DictationChannel.observe(DictationChannel.microphoneChanged) { [weak self] in self?.applyMicrophoneChoice() },
     ]
     // a headset plugged in or AirPods connected mid-session can change the input
-    (self.recorder as? Recorder)?.onUnexpectedStop = { [weak self] in
+    let rawRecorder = self.recorder as? Recorder
+    rawRecorder?.onUnexpectedStop = { [weak self] in
       guard let self, self.recorder.running || self.state != .needsApp else { return }
       self.audioLost()
     }
+    rawRecorder?.onRouteReconfigured = { [weak self] in self?.publishMicrophone() }
     notificationObservers = [
       NotificationObserver(AVAudioSession.routeChangeNotification) { [weak self] _ in
         MainActor.assumeIsolated { self?.publishMicrophone() }
@@ -159,6 +165,13 @@ import V2TSpeech
   func refreshRecommendation() {
     let r = Recommendation.current
     if r != recommendation { recommendation = r; publishCanDictate() }
+    refreshMicrophoneChoice()
+  }
+
+  /// Syncs `microphoneChoice` from the App Group defaults (e.g. changed in the keyboard while v2t was suspended).
+  func refreshMicrophoneChoice() {
+    let stored = Settings(defaults: defaults).microphoneChoice
+    if stored != microphoneChoice { microphoneChoice = stored }
   }
 
   /// The model to run: the one dictation last ran on (`saved`, written only once a model is ready) while its files
@@ -366,16 +379,35 @@ import V2TSpeech
     publishMicrophone()
   }
 
-  /// Whether the picker may change the microphone now: only with no dictation under way (idle or no session),
-  /// since a change applies by restarting the session, so never while listening, transcribing or cleaning up.
-  static func allowsMicrophoneChange(_ state: DictationState) -> Bool { state == .idle || state == .needsApp }
+  /// Whether the picker may change the microphone now: whenever idle, off or actively listening (#248),
+  /// disabled only while transcribing, cleaning up or unavailable.
+  static func allowsMicrophoneChange(_ state: DictationState) -> Bool {
+    state == .idle || state == .needsApp || state == .listening
+  }
 
-  /// The microphone choice changed (in the app, so in the foreground): a warm, idle session restarts with it.
-  /// The picker is disabled while listening or transcribing; with no session, the next warm-up uses it.
+  /// Saves `choice` and applies it immediately to a warm or listening session (#248).
+  func chooseMicrophone(_ choice: MicrophoneChoice) {
+    Settings(defaults: defaults).microphoneChoice = choice
+    microphoneChoice = choice
+    applyMicrophoneChoice()
+  }
+
+  /// Applies `Settings.microphoneChoice` to a warm or listening session without deactivating audio, so it works
+  /// both in the app and from the keyboard while v2t runs in the background (#248).
   func applyMicrophoneChoice() {
-    guard recorder.running, state == .idle else { return }
-    coolDown()  // the whole session (heartbeat, warm-until), so a failed restart leaves nothing running
-    warmUp()
+    let choice = Settings(defaults: defaults).microphoneChoice
+    if microphoneChoice != choice { microphoneChoice = choice }
+    guard recorder.running, state == .idle || state == .listening else { return }
+    do {
+      try recorder.switchMicrophone(to: choice)
+      publishMicrophone()
+    } catch {
+      if state == .listening {
+        audioLost()  // keeps and transcribes what was recorded so far (#273)
+      } else {
+        coolDown()   // a failed switch while idle leaves nothing running
+      }
+    }
   }
 
   /// The "keep the mic ready" setting changed: a session already on runs for the new length from now.
