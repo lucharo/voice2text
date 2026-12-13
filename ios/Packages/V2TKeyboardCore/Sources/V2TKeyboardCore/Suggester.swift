@@ -344,6 +344,18 @@ public final class Suggester: @unchecked Sendable {
         offer(cand.word, .completion, cand.prior - completionPenalty * Double(extra) - 0.5 + cand.lang + ctx)
       }
     }
+    // Personally frequent completions (including built-in words outside a prefix's static top-3 shortlist)
+    // in contexts without matching followers, once `minCompletionPrefix` letters are typed.
+    if let model = personal, typedFolded.count >= minCompletionPrefix {
+      for item in model.topWords(matchingFoldedPrefix: typedFolded, limit: 3) {
+        let folded = Lexicon.fold(item.key)
+        guard folded.count > typedFolded.count else { continue }
+        guard let cand = personalCompletionWord(item.key, display: item.display, priors: priors, slices: slices, bonuses: bonuses, model: model) else { continue }
+        let extra = folded.count - typedFolded.count
+        let ctx = blendedContext(base: cand.baseCtx, word: cand.word, wordPrior: cand.prior, followers: personalFollowers)
+        offer(cand.word, .completion, cand.prior - completionPenalty * Double(extra) - 0.5 + cand.lang + ctx)
+      }
+    }
     // ties by word: a dictionary's order changes from one launch to the next
     func sorted(_ d: [String: Suggestion]) -> [Suggestion] { d.values.sorted { $0.score != $1.score ? $0.score > $1.score : $0.word < $1.word } }
     return Ranking(bar: sorted(scored), lastLetter: sorted(lastLetter), corrections: sorted(corrections))

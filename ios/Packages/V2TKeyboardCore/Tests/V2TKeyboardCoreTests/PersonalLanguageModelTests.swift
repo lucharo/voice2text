@@ -412,6 +412,21 @@ struct PersonalLanguageModelTests {
     #expect(bar.contains("Zorblax"), "expected capitalised Zorblax in \(bar)")
   }
 
+  @Test func personallyFrequentBuiltInWordOutsideStaticTopThreeEntersCompletionsInUnseenContext() throws {
+    let lex = try Fixtures.english.get()
+    let base = Suggester(lexicons: [lex], layout: en)
+    // Confirm "espresso" is a built-in word NOT in the static top-3 completions for "es" in an empty context.
+    let baseBar = base.suggestions(for: taps("es", en), context: .empty, limit: 3).map(\.word)
+    #expect(!baseBar.contains("espresso"))
+
+    let personal = PersonalLanguageModel()
+    for _ in 0..<40 { personal.record(word: "espresso") }
+    let withPersonal = Suggester(lexicons: [lex], layout: en)
+    withPersonal.personal = personal
+    let persBar = withPersonal.suggestions(for: taps("es", en), context: .empty, limit: 3).map(\.word)
+    #expect(persBar.contains("espresso"), "expected personally frequent built-in 'espresso' in \(persBar)")
+  }
+
   @Test func memoryBoundsCapUnigramsAndBigramsUnderOverflow() {
     func alphaWord(_ n: Int) -> String {
       let letters = Array("abcdefghijklmnopqrstuvwxyz")

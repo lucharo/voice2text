@@ -299,6 +299,28 @@ public final class PersonalLanguageModel: @unchecked Sendable {
       .map { (displayForms[$0.key] ?? $0.key, $0.value) }
   }
 
+  /// Top `limit` words in the store whose folded form strictly extends `prefix`, ranked by personal unigram count.
+  /// Allows personally frequent built-in words outside a prefix's static top-3 shortlist to enter completions.
+  func topWords(matchingFoldedPrefix prefix: [UInt8], limit: Int) -> [(key: String, display: String, count: UInt32)] {
+    guard !prefix.isEmpty, limit > 0 else { return [] }
+    lock.lock()
+    defer { lock.unlock() }
+    var best: [(key: String, count: UInt32)] = []
+    best.reserveCapacity(limit + 1)
+    for (k, c) in unigrams where c > 0 {
+      if best.count >= limit {
+        let last = best[best.count - 1]
+        if c < last.count || (c == last.count && k >= last.key) { continue }
+      }
+      let folded = Lexicon.fold(k)
+      guard folded.count > prefix.count, folded.starts(with: prefix) else { continue }
+      best.append((k, c))
+      best.sort { $0.count != $1.count ? $0.count > $1.count : $0.key < $1.key }
+      if best.count > limit { best.removeLast() }
+    }
+    return best.map { ($0.key, displayForms[$0.key] ?? $0.key, $0.count) }
+  }
+
   /// Picks up to `limit` entries from `lex` within `range` with the highest live unigram counts, under a single lock.
   func topLexiconEntries(in lex: Lexicon, range: Range<Int>, limit: Int) -> [(Int, Int)] {
     guard !range.isEmpty, limit > 0 else { return [] }

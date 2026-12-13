@@ -347,10 +347,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private func applyPersonalLearning(reload: Bool) {
     let on = hasFullAccess && Settings.shared.personalLearningEnabled
     guard on, let dir = PersonalLanguageStore.groupDirectory else {
-      personalModel = nil
       engine.suggester.personal = nil
       engine.recordPersonal = false
       engine.discardPendingPersonal()
+      if let model = personalModel, let dir = hasFullAccess ? PersonalLanguageStore.groupDirectory : nil {
+        // Persist any pending counts before releasing; if a write fails, keep the detached model so re-enabling
+        // retries instead of losing unpersisted counts.
+        personalQueue.sync { model.sync(with: dir) }
+        if model.pendingWrites == 0 { personalModel = nil }
+      } else {
+        personalModel = nil
+      }
       return
     }
     let model = personalModel ?? PersonalLanguageModel()
@@ -366,10 +373,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   private func flushPersonalModel(wait: Bool) {
     engine.flushPersonal()
-    guard let model = personalModel, model.pendingWrites > 0, let dir = PersonalLanguageStore.groupDirectory else { return }
+    guard let model = personalModel, let dir = PersonalLanguageStore.groupDirectory else { return }
     if wait {
-      personalQueue.sync { _ = model.flush(to: dir) }
-    } else {
+      // Drain any in-flight async flush and flush remaining/restored deltas before the extension disappears.
+      personalQueue.sync {
+        if model.pendingWrites > 0 { _ = model.flush(to: dir) }
+      }
+    } else if model.pendingWrites > 0 {
       personalQueue.async { _ = model.flush(to: dir) }
     }
   }
