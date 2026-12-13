@@ -165,18 +165,37 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([s.ms for s in rep.analyse(ev).swipes], [700])
 
     def test_swipe_decode_outliving_a_skip_keeps_its_own_timing_by_gesture_id(self):
-        # swipe 1 lifted before skip; its decode returns after resume and after swipe 2 lifted (#171)
+        # swipe 1 lifted before skip; its decode returns >1 s later stamped at its original liftedAt (300) (#171)
         ev = [
             {"t": 100, "e": "up", "n": 1, "verdict": "tap", "ms": 40},
             {"t": 300, "e": "up", "n": 2, "verdict": "swipe", "ms": 90},
             {"t": 310, "e": "skip", "reason": "card"},
-            {"t": 500, "e": "resume"},
-            {"t": 900, "e": "up", "n": 3, "verdict": "swipe", "ms": 700},
-            {"t": 950, "e": "swipe", "n": 2, "candidates": [{"w": "a", "s": 0}], "applied": False},
-            {"t": 1000, "e": "swipe", "n": 3, "candidates": [{"w": "b", "s": 0}], "applied": True},
+            {"t": 1500, "e": "resume"},
+            {"t": 1900, "e": "up", "n": 3, "verdict": "swipe", "ms": 700},
+            {"t": 300, "e": "swipe", "n": 2, "candidates": [{"w": "a", "s": 0}], "applied": False},
+            {"t": 1900, "e": "swipe", "n": 3, "candidates": [{"w": "b", "s": 0}], "applied": True},
         ]
         swipes = rep.analyse(ev).swipes
-        self.assertEqual([(s.word, s.ms, s.after_tap_ms) for s in swipes], [("a", 90, 110), ("b", 700, 100)])
+        self.assertEqual([(s.word, s.ms, s.after_tap_ms) for s in swipes], [("a", 90, 110), ("b", 700, 1100)])
+
+    def test_backdated_swipe_decode_over_one_second_late_preserves_document_and_corrections(self):
+        # a backdated swipe arriving >1 s after its lift must not trigger the restart reset (roborev #19563)
+        ev = [
+            {"t": 0, "e": "host", "chars": 0},
+            {"t": 300, "e": "up", "n": 2, "verdict": "swipe", "ms": 90},
+            {"t": 1800, "e": "ins", "text": "The"},
+            {"t": 1800, "e": "autocorrect", "from": "teh", "to": "The"},
+            {"t": 1801, "e": "ins", "text": " "},
+            {"t": 1900, "e": "up", "n": 3, "verdict": "swipe", "ms": 700},
+            {"t": 300, "e": "swipe", "n": 2, "candidates": [{"w": "a", "s": 0}], "applied": False},
+            {"t": 1900, "e": "swipe", "n": 3, "candidates": [{"w": "b", "s": 0}], "applied": False},
+            {"t": 2000, "e": "del"}, {"t": 2001, "e": "del"}, {"t": 2002, "e": "del"}, {"t": 2003, "e": "del"},
+            {"t": 2100, "e": "ins", "text": "teh "},
+        ]
+        r = rep.analyse(ev)
+        self.assertEqual([(s.word, s.ms) for s in r.swipes], [("a", 90), ("b", 700)])
+        self.assertEqual((dict(r.corrections_reverted), r.misses), ({"retyped": 1}, []))
+        self.assertAlmostEqual(r.span_s, 2.1, places=3)
 
     def test_swipe_with_unknown_gesture_id_does_not_steal_next_swipes_timing(self):
         # a late decode whose lift was never recorded must not take the timing of a later swipe (#171)

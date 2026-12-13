@@ -554,7 +554,10 @@ def analyse(events: list[dict]) -> Report:
 
     for ev in events:
         e, t = ev.get("e"), ev.get("t", 0)
-        if last_t is not None and t < last_t - 1000:
+        # Swipe decodes are logged at their original lift timestamp (`liftedAt`), so a slow decode or one returning
+        # after a skipped field can sit >1 s behind `last_t` without indicating a reboot (#171, roborev #19563).
+        backdated_swipe = e == "swipe" and last_t is not None and t < last_t
+        if not backdated_swipe and last_t is not None and t < last_t - 1000:
             # uptime went back: the phone restarted. Times before and after cannot be compared
             r.span_s += (last_t - segment_start) / 1000
             segment_start = t
@@ -564,7 +567,8 @@ def analyse(events: list[dict]) -> Report:
             swipe_lifts_by_n.clear()
             doc.reset("")
             pending_offer = None
-        last_t = t
+        if not backdated_swipe:
+            last_t = t
         if e == "appear" or (e == "power" and "lowPower" in ev):
             phone_state = phone_state_name(ev) if "lowPower" in ev else None
         if e == "appear":
