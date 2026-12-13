@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import wave
 from datetime import date
@@ -279,16 +280,44 @@ def ollama_runner_gb() -> float | None:
     return round(sum(sizes), 3) if any(sizes) else None
 
 
-def peak_memory_gb(uses_mlx: bool = True, engine: str = "") -> float | None:
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+
+
+def _probe_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Subprocess environment ensuring this checkout's `v2t` (including `v2t.bench`,
+    excluded from installed wheels) is importable regardless of cwd."""
+    env = dict(os.environ)
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{_REPO_ROOT}{os.pathsep}{existing}" if existing else _REPO_ROOT
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _is_local_url(url: str | None) -> bool:
+    if not url:
+        return True
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in {"localhost", "127.0.0.1", "::1"}
+
+
+def peak_memory_gb(
+    uses_mlx: bool = True, engine: str = "", url: str | None = None
+) -> float | None:
     """Peak memory for the current benchmark step, in decimal GB.
 
     Combines MLX's peak Metal allocation (which RSS misses on Apple Silicon) with the
-    kernel's peak physical footprint; for Ollama reports the runner process memory.
+    kernel's peak physical footprint; for Ollama reports only a local server's runner
+    process memory (returning None for remote URLs or when no local runner is visible,
+    never substituting the Python client's own footprint).
     """
     if engine == "ollama":
-        runner = ollama_runner_gb()
-        if runner is not None:
-            return runner
+        if not _is_local_url(url):
+            return None
+        return ollama_runner_gb()
     candidates: list[float] = []
     _current, peak = process_memory_gb()
     if peak is not None:
@@ -377,10 +406,13 @@ def cold_coreml_load_s(model: str = "") -> float | None:
         fake_tmp = tmp_path / "tmp"
         fake_tmp.mkdir()
         out_file = tmp_path / "cold.json"
-        env = dict(os.environ)
-        env["HOME"] = str(fake_home)
-        env["CFFIXED_USER_HOME"] = str(fake_home)
-        env["TMPDIR"] = str(fake_tmp)
+        env = _probe_env(
+            {
+                "HOME": str(fake_home),
+                "CFFIXED_USER_HOME": str(fake_home),
+                "TMPDIR": str(fake_tmp),
+            }
+        )
         probe = (
             "import json, sys, time; from pathlib import Path; "
             "from v2t.coreml import CoreMLParakeet; "
@@ -502,6 +534,7 @@ def _run_isolated(worker_args: list[str]) -> dict | None:
         out_path = Path(tmp) / "result.json"
         proc = subprocess.run(
             [sys.executable, "-m", "v2t.bench", *worker_args, "--_worker-out", str(out_path)],
+            env=_probe_env(),
             check=False,
         )
         if proc.returncode != 0 or not out_path.exists():
@@ -530,6 +563,7 @@ def _measure_fresh_warm_load_stt(spec: str) -> float | None:
         )
         proc = subprocess.run(
             [sys.executable, "-c", probe, backend, model, str(out_path)],
+            env=_probe_env(),
             capture_output=True,
             text=True,
             check=False,
@@ -553,6 +587,7 @@ def measure_warm_load_cleanup(spec: str, url: str = "http://localhost:11434") ->
         )
         proc = subprocess.run(
             [sys.executable, "-c", probe, engine, model, url, str(out_path)],
+            env=_probe_env(),
             capture_output=True,
             text=True,
             check=False,
@@ -639,7 +674,7 @@ def _bench_one_cleanup(spec: str, samples: list[str], repeat: int, url: str) -> 
             totals.append(total)
         row[i] = (_median(ttfts), _median(totals))
         print(f"    sample {i}: ttft {row[i][0]:.2f}s  total {row[i][1]:.2f}s")
-    row["peak_mem_gb"] = peak_memory_gb(uses_mlx=(engine == "mlx"), engine=engine)
+    row["peak_mem_gb"] = peak_memory_gb(uses_mlx=(engine == "mlx"), engine=engine, url=url)
     peak_str = f"{row['peak_mem_gb']:.2f} GB" if row["peak_mem_gb"] is not None else "n/a"
     print(f"    load cold/init: {_fmt_sec(row['load_cold'])} / {_fmt_sec(load_init)}  peak: {peak_str}")
     del cleaner

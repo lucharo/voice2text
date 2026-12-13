@@ -4236,6 +4236,31 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(seen_req["url"], "http://127.0.0.1:11434/api/generate")
         self.assertEqual(seen_req["body"], {"model": "qwen3:4b", "prompt": "", "stream": False})
 
+        # Remote Ollama URL or missing local runner must report None, never client memory.
+        with (
+            mock.patch.object(bench, "ollama_runner_gb", return_value=3.2) as runner_mock,
+            mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.09)),
+        ):
+            self.assertIsNone(
+                bench.peak_memory_gb(uses_mlx=False, engine="ollama", url="http://gpu-box.lan:11434")
+            )
+            runner_mock.assert_not_called()
+            self.assertEqual(
+                bench.peak_memory_gb(uses_mlx=False, engine="ollama", url="http://localhost:11434"),
+                3.2,
+            )
+        with (
+            mock.patch.object(bench, "ollama_runner_gb", return_value=None),
+            mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.09)),
+        ):
+            self.assertIsNone(
+                bench.peak_memory_gb(uses_mlx=False, engine="ollama", url="http://127.0.0.1:11434")
+            )
+
+        # Subprocess probe env includes repo root on PYTHONPATH for out-of-checkout launches.
+        env = bench._probe_env()
+        self.assertEqual(env["PYTHONPATH"].split(os.pathsep)[0], bench._REPO_ROOT)
+
     def test_grid_run_records_machine_load_and_peak_memory_in_sidecar_and_report(self):
         from utils.asr_grid import grid
 
@@ -4297,6 +4322,15 @@ class V2TSmokeTests(unittest.TestCase):
             self.assertIn("Apple M1 Pro · 8 cores · 16 GB", report_text)
             self.assertIn("14.2s / –", report_text)
             self.assertIn("0.34 GB", report_text)
+
+        # Grid warm-load probe is valid Python, and Bark Core ML resolves to grid-models.
+        compile(grid._GRID_WARM_LOAD_PROBE, "<grid-warm-probe>", "exec")
+        bark_repo = "ConwayResearch/Underdog-Bark-3.0-Pro"
+        expected_bark_dir = grid.EVAL / "grid-models" / "underdog-bark-3.0-pro-coreml"
+        self.assertEqual(grid._coreml_model_folder(bark_repo), expected_bark_dir)
+        with mock.patch.object(bench, "_measure_fresh_warm_load_stt", return_value=0.77) as warm_stt:
+            self.assertEqual(grid._measure_warm_load("parakeet-coreml", bark_repo, "offline"), 0.77)
+        warm_stt.assert_called_once_with(f"parakeet-coreml:{expected_bark_dir}")
 
         # FluidAudio (external child process): chunked retains helper peak_mem_gb,
         # and measured_engine never substitutes the Python parent footprint when absent.

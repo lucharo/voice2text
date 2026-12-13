@@ -638,6 +638,16 @@ class MLXWhisper:
         )["text"].strip()
 
 
+def _coreml_model_folder(repo: str) -> Path:
+    """Resolve the Core ML model directory used by `ParakeetCoreML` for `repo`."""
+    sys.path.insert(0, str(REPO))
+    from v2t.coreml import COREML_REPO, model_folder
+
+    if repo == COREML_REPO:
+        return model_folder()
+    return EVAL / "grid-models" / f"{repo.split('/')[-1].lower()}-coreml"
+
+
 class ParakeetCoreML:
     """v2t's Core ML decode (backends.ParakeetCoreMLSTT.decode), reading the files
     where v2t does (coreml.model_folder).
@@ -650,14 +660,14 @@ class ParakeetCoreML:
 
     def __init__(self, repo: str, mode: str):
         sys.path.insert(0, str(REPO))
-        from v2t.coreml import COREML_REPO, LEAD_SILENCE_S, CoreMLParakeet, model_folder
+        from v2t.coreml import COREML_REPO, LEAD_SILENCE_S, CoreMLParakeet
 
         self.uses_mlx = False
+        folder = _coreml_model_folder(repo)
         if repo == COREML_REPO:
             # where v2t itself finds them: FluidAudio's folder, else the Hugging Face cache
-            self.model = CoreMLParakeet(model_folder())
+            self.model = CoreMLParakeet(folder)
             return
-        folder = EVAL / "grid-models" / f"{repo.split('/')[-1].lower()}-coreml"
         self.model = CoreMLParakeet(folder, LEAD_SILENCE_S.get(repo, 0.25))
 
     def run(self, clip: dict) -> dict:
@@ -1147,6 +1157,29 @@ def cell_runs(set_name: str, system: str) -> list[dict]:
     return read_jsonl(RESULTS / set_name / f"{base}{suffix}")
 
 
+_GRID_WARM_LOAD_PROBE = """\
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from utils.asr_grid import grid
+
+runtime, repo, mode, out_file = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+t0 = time.perf_counter()
+eng = grid.RUNTIMES[runtime](repo, mode)
+if runtime == "mlx-whisper":
+    import mlx.core as mx
+    from mlx_whisper.transcribe import ModelHolder
+
+    ModelHolder.get_model(eng.stt.model_path, mx.float16)
+elapsed = time.perf_counter() - t0
+getattr(eng, "close", lambda: None)()
+Path(out_file).write_text(json.dumps({"load_warm_s": elapsed}))
+"""
+
+
 def _measure_warm_load(runtime: str, repo: str, mode: str) -> float | None:
     """Measure a warm load in a fresh process after the model has been warmed.
 
@@ -1157,27 +1190,24 @@ def _measure_warm_load(runtime: str, repo: str, mode: str) -> float | None:
     if runtime == "fluidaudio":
         return None
     if runtime == "parakeet-coreml":
-        return _bench_mod()._measure_fresh_warm_load_stt(f"parakeet-coreml:{repo}")
+        folder = _coreml_model_folder(repo)
+        return _bench_mod()._measure_fresh_warm_load_stt(f"parakeet-coreml:{folder}")
     import subprocess
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="v2t-grid-warm-") as tmp:
         out_path = Path(tmp) / "warm.json"
-        probe = (
-            "import json, sys, time; from pathlib import Path; "
-            "sys.path.insert(0, sys.argv[1]); "
-            "from utils.asr_grid import grid; "
-            "t0 = time.perf_counter(); "
-            "eng = grid.RUNTIMES[sys.argv[2]](sys.argv[3], sys.argv[4]); "
-            "if sys.argv[2] == 'mlx-whisper': "
-            "  import mlx.core as mx; from mlx_whisper.transcribe import ModelHolder; "
-            "  ModelHolder.get_model(eng.stt.model_path, mx.float16); "
-            "s = time.perf_counter() - t0; "
-            "getattr(eng, 'close', lambda: None)(); "
-            "Path(sys.argv[5]).write_text(json.dumps({'load_warm_s': s}))"
-        )
         proc = subprocess.run(
-            [sys.executable, "-c", probe, str(REPO), runtime, repo, mode, str(out_path)],
+            [
+                sys.executable,
+                "-c",
+                _GRID_WARM_LOAD_PROBE,
+                str(REPO),
+                runtime,
+                repo,
+                mode,
+                str(out_path),
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -1217,7 +1247,7 @@ def run(
     start = machine_state()
     load_cold_s: float | None = None
     if cold_load and runtime == "parakeet-coreml":
-        load_cold_s = bench_mod.cold_coreml_load_s(repo)
+        load_cold_s = bench_mod.cold_coreml_load_s(str(_coreml_model_folder(repo)))
         if load_cold_s is not None:
             print(f"cold Core ML load in {load_cold_s:.1f}s")
     t0 = time.perf_counter()

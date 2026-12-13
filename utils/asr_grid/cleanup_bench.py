@@ -92,7 +92,7 @@ def _machine() -> dict:
     }
 
 
-def _memory(engine: str) -> dict:
+def _memory(engine: str, url: str | None = None) -> dict:
     if str(grid.REPO) not in sys.path:
         sys.path.insert(0, str(grid.REPO))
     from v2t import bench
@@ -101,9 +101,9 @@ def _memory(engine: str) -> dict:
     out = {
         "footprint_mb": _footprint_mb(pid),
         "rss_mb": _rss_mb(pid),
-        "peak_mem_gb": bench.peak_memory_gb(uses_mlx=(engine == "mlx"), engine=engine),
+        "peak_mem_gb": bench.peak_memory_gb(uses_mlx=(engine == "mlx"), engine=engine, url=url),
     }
-    if engine == "ollama":
+    if engine == "ollama" and bench._is_local_url(url):
         out["ollama_runner_mb"] = _ollama_runner_mb()
     return out
 
@@ -134,7 +134,7 @@ def run(args) -> None:
     if args.cleanup:
         engine, _, model = args.cleanup.partition(":")
     machine = bench.machine_info()
-    before = {**_machine(), **_memory(engine)}
+    before = {**_machine(), **_memory(engine, cfg.ollama_url)}
     t0 = time.perf_counter()
     cleaner = backends.make_cleanup(engine, model, cfg.ollama_url)
     bench._init_cleanup_model(cleaner, cfg.ollama_url)
@@ -151,7 +151,7 @@ def run(args) -> None:
     cleaner.cleanup("so um I think we should meet on Tuesday", mode)
     load_cold_s = time.perf_counter() - t0
     loaded = {
-        **_memory(engine),
+        **_memory(engine, cfg.ollama_url),
         "load_s": round(load_cold_s, 2),
         "load_init_s": round(load_init_s, 2),
         "load_cold_s": round(load_cold_s, 2),
@@ -183,7 +183,7 @@ def run(args) -> None:
                         row["load1"] = round(os.getloadavg()[0], 1)
                     f.write(json.dumps(row) + "\n")
                     done_rows += 1
-    after = {**_machine(), **_memory(engine)}
+    after = {**_machine(), **_memory(engine, cfg.ollama_url)}
     model_id = cleaner.model_id
     del cleaner
     bench._release_memory()
