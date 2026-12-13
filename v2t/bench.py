@@ -401,6 +401,18 @@ def _release_memory() -> None:
             backends.release_cache()
         except Exception:
             pass
+    torch = sys.modules.get("torch")
+    if torch is not None:
+        try:
+            mps = getattr(torch, "mps", None)
+            backends_mps = getattr(getattr(torch, "backends", None), "mps", None)
+            if mps is not None and backends_mps is not None and backends_mps.is_available():
+                sync = getattr(mps, "synchronize", None)
+                if callable(sync):
+                    sync()
+                mps.empty_cache()
+        except Exception:
+            pass
 
 
 def _init_stt_model(stt) -> None:
@@ -460,10 +472,17 @@ def _ensure_ollama_cold(model_id: str, url: str) -> bool:
 
 
 def _warm_ollama_model(model_id: str, url: str) -> None:
-    """Trigger an actual Ollama server model load (empty prompt to `/api/generate`)."""
+    """Trigger an actual Ollama server model load matching OllamaCleanup's runner options."""
     req = urllib.request.Request(
         f"{url.rstrip('/')}/api/generate",
-        data=json.dumps({"model": model_id, "prompt": "", "stream": False}).encode(),
+        data=json.dumps(
+            {
+                "model": model_id,
+                "prompt": "",
+                "stream": False,
+                "options": {"num_ctx": backends.OLLAMA_NUM_CTX},
+            }
+        ).encode(),
         headers={"Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=60) as response:

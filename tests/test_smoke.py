@@ -4234,7 +4234,15 @@ class V2TSmokeTests(unittest.TestCase):
         with mock.patch.object(bench.urllib.request, "urlopen", side_effect=fake_urlopen):
             bench._init_cleanup_model(fake_ollama, "http://127.0.0.1:11434")
         self.assertEqual(seen_req["url"], "http://127.0.0.1:11434/api/generate")
-        self.assertEqual(seen_req["body"], {"model": "qwen3:4b", "prompt": "", "stream": False})
+        self.assertEqual(
+            seen_req["body"],
+            {
+                "model": "qwen3:4b",
+                "prompt": "",
+                "stream": False,
+                "options": {"num_ctx": backends.OLLAMA_NUM_CTX},
+            },
+        )
 
         # Ollama memory is scoped to the exact requested model on that server (/api/ps),
         # so another concurrently resident Ollama model never contaminates the reading,
@@ -4304,6 +4312,14 @@ class V2TSmokeTests(unittest.TestCase):
         wrapper.close()
         wrapper.stt.close.assert_called_once_with()
 
+        # _release_memory() empties PyTorch's MPS cache when torch is loaded and MPS is available.
+        fake_torch = mock.Mock()
+        fake_torch.backends.mps.is_available.return_value = True
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}):
+            bench._release_memory()
+        fake_torch.mps.synchronize.assert_called_once_with()
+        fake_torch.mps.empty_cache.assert_called_once_with()
+
         # Subprocess probe env includes repo root on PYTHONPATH for out-of-checkout launches.
         env = bench._probe_env()
         self.assertEqual(env["PYTHONPATH"].split(os.pathsep)[0], bench._REPO_ROOT)
@@ -4336,6 +4352,7 @@ class V2TSmokeTests(unittest.TestCase):
                 mock.patch.object(grid, "normalise", words),
                 mock.patch.object(grid, "edits", errors),
                 mock.patch.dict(grid.RUNTIMES, {"parakeet-coreml": FakeCoreML}),
+                mock.patch.object(grid, "_coreml_model_folder", return_value=root / "model"),
                 mock.patch.object(bench, "machine_info", return_value=fake_info),
                 mock.patch.object(bench, "process_memory_gb", return_value=(0.12, 0.34)),
                 mock.patch.object(bench, "cold_coreml_load_s", return_value=14.2),

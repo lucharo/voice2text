@@ -1128,6 +1128,10 @@ class CohereTransformers:
             out, skip_special_tokens=True, audio_chunk_index=inputs["audio_chunk_index"]
         )[0].strip()
 
+    def close(self) -> None:
+        self.model = None
+        self.processor = None
+
 
 RUNTIMES = {
     "bark": Bark,

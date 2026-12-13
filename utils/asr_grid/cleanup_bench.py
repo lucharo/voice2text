@@ -81,14 +81,19 @@ def _machine() -> dict:
     from v2t import bench
 
     info = bench.machine_info()
-    free = subprocess.run(["memory_pressure"], capture_output=True, text=True).stdout.strip().splitlines()
-    disk = subprocess.run(["df", "-g", "/"], capture_output=True, text=True).stdout.split("\n")[1].split()
+    state = bench.machine_state(info)
+    try:
+        load = [round(x, 1) for x in os.getloadavg()]
+    except OSError:
+        load = None
+    mem_free_pct = state.get("mem_free_pct")
+    disk_free_gb = state.get("disk_free_gb")
     return {
         **info,
         "t": round(time.time()),
-        "load": [round(x, 1) for x in os.getloadavg()],
-        "mem_free": free[-1].rsplit(" ", 1)[-1] if free else None,
-        "disk_free_gb": int(disk[3]),
+        "load": load,
+        "mem_free": f"{mem_free_pct}%" if mem_free_pct is not None else None,
+        "disk_free_gb": round(disk_free_gb) if disk_free_gb is not None else None,
     }
 
 
