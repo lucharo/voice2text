@@ -1268,6 +1268,138 @@ func runTests() {
               "accepted Electron entries stay persisted, got \(store.load())")
         print("ok   manual AX ownership is persisted provisionally before writeBool and rolled back on rejection")
     }
+
+    // 25. Off-write completing right before noteReadable does not lock out re-enabling (#48).
+    do {
+        let releaseQueue = DispatchQueue(label: "v2t.test.release.25")
+        let writeLock = NSLock()
+        var writes: [WriteCall] = []
+        let offEntered = DispatchSemaphore(value: 0)
+        let unblockOff = DispatchSemaphore(value: 0)
+        let offDone = DispatchSemaphore(value: 0)
+
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in
+                if pid == 501 && !val {
+                    offEntered.signal()
+                    _ = unblockOff.wait(timeout: .now() + 5)
+                    writeLock.lock(); writes.append(WriteCall(pid: pid, attribute: attr, value: val)); writeLock.unlock()
+                    offDone.signal()
+                    return .ok
+                }
+                writeLock.lock(); writes.append(WriteCall(pid: pid, attribute: attr, value: val)); writeLock.unlock()
+                return .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { delay, work in releaseQueue.asyncAfter(deadline: .now() + delay, execute: work) },
+            runRelease: { work in releaseQueue.async(execute: work) }
+        )
+
+        tracker.request(pid: 501, kind: .browser)
+        tracker.release()
+        check(offEntered.wait(timeout: .now() + 2) == .success, "PID 501 off-write entered releaseQueue")
+
+        // New dictation begins while off-write is running; off-write completes BEFORE noteReadable runs.
+        let s = tracker.beginSession()
+        unblockOff.signal()
+        check(offDone.wait(timeout: .now() + 2) == .success, "PID 501 off-write completed")
+        releaseQueue.sync {}
+
+        // Pre-disable caret measurement arrives at noteReadable -> must not lock asked[501] = [].
+        tracker.noteReadable(pid: 501, session: s)
+        tracker.request(pid: 501, kind: .browser, session: s)
+        writeLock.lock(); let snapshot = writes; writeLock.unlock()
+        check(snapshot == [
+            WriteCall(pid: 501, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 501, attribute: "AXEnhancedUserInterface", value: false),
+            WriteCall(pid: 501, attribute: "AXEnhancedUserInterface", value: true),
+        ], "noteReadable after in-session off-write leaves PID 501 re-requestable, got \(snapshot)")
+        print("ok   in-session off-write completion before noteReadable does not lock out re-enable")
+    }
+
+    // 26. Retained capped target whose PID is reused in-process is pruned without writing to the replacement app (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-reuse-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("run/pill-ax-owned.json")
+        let store = PillAccessibility.fileStore(at: storeURL)
+
+        var currentStart: UInt64 = 502_000
+        let ax = FakeAX()
+        ax.running = [502]
+        ax.readHandler = { _, _ in .value(false) }
+        ax.writeHandler = { _, _, val in val ? .ok : .cannotComplete }
+        let tracker = PillAccessibility(
+            readBool: { pid, attr in ax.reads.append(ReadCall(pid: pid, attribute: attr)); return ax.readHandler(pid, attr) },
+            writeBool: { pid, attr, val in ax.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return ax.writeHandler(pid, attr, val) },
+            isRunning: { ax.running.contains($0) },
+            isVoiceOverEnabled: { false },
+            now: { ax.time },
+            scheduleRetry: { delay, work in ax.scheduled.append((fireAt: ax.time + delay, delay: delay, work: work)) },
+            processStartTime: { _ in currentStart },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+
+        tracker.request(pid: 502, kind: .browser)
+        tracker.release()
+        ax.advance(to: 120)
+        check(store.load().count == 1, "retained entry still persisted at retry cap")
+
+        // PID 502 exits and is reused by a different process before Quit.
+        currentStart = 999_999
+        let writesBeforeQuit = ax.writes.count
+        tracker.release(immediate: true, synchronous: true)
+        check(ax.writes.count == writesBeforeQuit,
+              "in-process Quit cleanup never writes false to a reused PID")
+        check(!fm.fileExists(atPath: storeURL.path),
+              "reused PID entry is pruned from disk on Quit")
+        print("ok   in-process cleanup checks processStartTime and prunes reused PIDs without AX writes")
+    }
+
+    // 27. configureStore merges previous-launch recovery entries so an early recording cannot overwrite them (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-merge-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("run/pill-ax-owned.json")
+        let store = PillAccessibility.fileStore(at: storeURL)
+        store.save([
+            PillAccessibility.PersistedSwitch(pid: 601, attribute: "AXEnhancedUserInterface", startTimeMicros: 601_000),
+        ])
+
+        var writes: [WriteCall] = []
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return .ok },
+            isRunning: { $0 == 601 || $0 == 602 },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { UInt64($0) * 1_000 }
+        )
+        tracker.configureStore(url: storeURL)
+
+        // New recording starts BEFORE restorePersisted() runs on releaseQueue.
+        let s = tracker.beginSession()
+        tracker.request(pid: 602, kind: .browser, session: s)
+        let savedMidDictation = store.load()
+        check(savedMidDictation.map(\.pid) == [601, 602],
+              "early recording merges with previous-launch recovery entries instead of overwriting, got \(savedMidDictation)")
+
+        // restorePersisted() runs while dictation is active (stages 601), then dictation ends -> both 601 and 602 release!
+        tracker.restorePersisted()
+        tracker.release()
+        check(writes.contains(WriteCall(pid: 601, attribute: "AXEnhancedUserInterface", value: false))
+              && writes.contains(WriteCall(pid: 602, attribute: "AXEnhancedUserInterface", value: false)),
+              "both previous-launch PID 601 and new PID 602 are restored cleanly, got \(writes)")
+        check(!fm.fileExists(atPath: storeURL.path), "store file removed after both targets restored")
+        print("ok   configureStore preserves previous-launch recovery entries across early recordings")
+    }
 }
 
 @main
@@ -1278,6 +1410,6 @@ struct PillAccessibilityTestRunner {
             print("\(failures) failed")
             exit(1)
         }
-        print("all 24 pill accessibility cases passed")
+        print("all 27 pill accessibility cases passed")
     }
 }

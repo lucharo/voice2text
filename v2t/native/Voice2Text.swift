@@ -1749,6 +1749,10 @@ final class PillAccessibility {
     private var loadPersisted: () -> [PersistedSwitch]
     private var savePersisted: ([PersistedSwitch]) -> Void
     private var lastSavedPersisted: [PersistedSwitch] = []
+    /// Previous-launch entries loaded synchronously by `configureStore(url:)` so an
+    /// early recording's `flushPersisted()` merges with them rather than overwriting
+    /// them before `restorePersisted()` runs asynchronously on `releaseQueue`.
+    private var pendingRestore: [PersistedSwitch]?
 
     private struct PendingRelease {
         var remaining: Int
@@ -1775,6 +1779,13 @@ final class PillAccessibility {
     /// Bumped whenever a PID starts a new dictation so an in-flight off-write from an
     /// earlier dictation cannot clobber the new dictation's tracking state.
     private var pidGeneration: [pid_t: Int] = [:]
+    /// Bumped whenever an off-write completes for a PID so stale AX reads cannot
+    /// commit an already-readable marker (`asked[pid] = []`) after the switch turned off.
+    private var releaseVersion: [pid_t: Int] = [:]
+    /// PIDs whose off-write finished during the current active dictation; the first
+    /// `noteReadable` after it skips locking out `asked[pid] = []` so a caret measured
+    /// before the off-write landed cannot block re-enabling on the next poll.
+    private var activeSessionReleases: Set<pid_t> = []
     /// Browsers whose AXEnhancedUserInterface on-write timed out: confirmed on the next poll.
     private var unconfirmedEnhanced: Set<pid_t> = []
     private var active = false
@@ -1881,14 +1892,19 @@ final class PillAccessibility {
     }
 
     /// Attaches the persistent store at `url` (e.g. `V2T_HOME/run/pill-ax-owned.json`)
-    /// once the app knows its home directory.
+    /// once the app knows its home directory, loading any previous-launch recovery
+    /// entries synchronously so early live saves merge with them instead of overwriting.
     func configureStore(url: URL) {
         let store = Self.fileStore(at: url)
+        let existing = store.load()
+        persistLock.lock()
         lock.lock()
         loadPersisted = store.load
         savePersisted = store.save
-        lastSavedPersisted = []
+        pendingRestore = existing
+        lastSavedPersisted = existing
         lock.unlock()
+        persistLock.unlock()
     }
 
     /// Starts a new dictation session and returns its generation token so any
@@ -1900,6 +1916,7 @@ final class PillAccessibility {
         sessionGeneration += 1
         active = true
         timerGeneration += 1
+        activeSessionReleases = []
         let gen = sessionGeneration
         lock.unlock()
         return gen
@@ -1909,21 +1926,24 @@ final class PillAccessibility {
     /// any PID that exited or was reused (mismatched process start time), and queues
     /// the remaining switches for release on `releaseQueue`.
     func restorePersisted() {
-        let loader: () -> [PersistedSwitch] = {
+        let saved: [PersistedSwitch] = {
             lock.lock()
-            defer { lock.unlock() }
-            return loadPersisted
+            let preloaded = pendingRestore
+            let loader = loadPersisted
+            lock.unlock()
+            return preloaded ?? loader()
         }()
-        let saved = loader()
-        guard !saved.isEmpty else { return }
+        guard !saved.isEmpty else {
+            lock.lock()
+            pendingRestore = nil
+            lock.unlock()
+            return
+        }
         if isVoiceOverEnabled() {
-            let saver: ([PersistedSwitch]) -> Void = {
-                lock.lock()
-                defer { lock.unlock() }
-                lastSavedPersisted = []
-                return savePersisted
-            }()
-            saver([])
+            lock.lock()
+            pendingRestore = nil
+            lock.unlock()
+            flushPersisted(force: true)
             return
         }
         var liveEntries: [PersistedSwitch] = []
@@ -1937,16 +1957,21 @@ final class PillAccessibility {
         let currentTime = now()
         var shouldDrain = false
         lock.lock()
+        pendingRestore = nil
         for entry in liveEntries {
             let target = Target(pid: entry.pid, attribute: entry.attribute)
-            if unreleased[target] == nil && !(asked[entry.pid]?.contains(entry.attribute) ?? false) {
+            if unreleased[target] == nil
+                && !(asked[entry.pid]?.contains(entry.attribute) ?? false)
+                && !inFlightEnable.contains(target)
+                && !inFlightRelease.contains(target)
+            {
                 unreleased[target] = PendingRelease(remaining: Self.maxReleaseRetries + 1, retryAt: currentTime)
             }
             if entry.startTimeMicros != 0 {
                 startTimes[entry.pid] = entry.startTimeMicros
             }
         }
-        shouldDrain = !unreleased.isEmpty && !active
+        shouldDrain = !active && unreleased.values.contains { $0.remaining > 0 }
         lock.unlock()
         // Force a disk sync so dead/reused entries are pruned immediately even if none remain.
         flushPersisted(force: true)
@@ -1955,11 +1980,49 @@ final class PillAccessibility {
         }
     }
 
+    private func isSameProcess(_ pid: pid_t, expectedStart: UInt64?) -> Bool {
+        guard isRunning(pid) else { return false }
+        if let expectedStart, expectedStart != 0 {
+            return processStartTime(pid) == expectedStart
+        }
+        return true
+    }
+
+    private func pruneReplacedPIDLocked(_ pid: pid_t) {
+        heldManual.removeValue(forKey: pid)
+        for target in unreleased.keys where target.pid == pid {
+            unreleased.removeValue(forKey: target)
+        }
+        pruneStartTimeLocked(pid: pid)
+    }
+
     /// Keeps an active dictation from triggering idle releases and promotes any
     /// switch v2t already owns for `pid`, without enabling new switches or marking
     /// an unowned pid as already readable.
     func noteActive(pid: pid_t, session: Int? = nil) {
+        updateActiveState(pid: pid, session: session, markReadableIfUnowned: false)
+    }
+
+    /// Called when `readFocus` already measured a caret without needing to flip an
+    /// accessibility switch. Keeps any owned switch alive, clears any unconfirmed
+    /// browser write, and records an unowned pid as already readable (`asked[pid] = []`)
+    /// so a later non-caret poll (empty rich field or blur) in the same dictation
+    /// cannot write `AXManualAccessibility` and take ownership from another
+    /// assistive tool that already enabled the app's tree.
+    func noteReadable(pid: pid_t, session: Int? = nil) {
+        updateActiveState(pid: pid, session: session, markReadableIfUnowned: true)
+    }
+
+    private func updateActiveState(pid: pid_t, session: Int?, markReadableIfUnowned: Bool) {
         let voiceOver = isVoiceOverEnabled()
+        let expectedStart: UInt64? = {
+            lock.lock()
+            defer { lock.unlock() }
+            let hasHeldOrUnreleased = heldManual[pid] != nil || unreleased.keys.contains(where: { $0.pid == pid })
+            return hasHeldOrUnreleased ? startTimes[pid] : nil
+        }()
+        let sameProcess = expectedStart.map { isSameProcess(pid, expectedStart: $0) } ?? true
+
         lock.lock()
         if let session, session != sessionGeneration || !active {
             lock.unlock()
@@ -1977,42 +2040,33 @@ final class PillAccessibility {
             flushPersisted()
             return
         }
-        if heldManual.removeValue(forKey: pid) != nil {
-            asked[pid, default: []].insert(Self.manualAttribute)
+        if !sameProcess {
+            pruneReplacedPIDLocked(pid)
+        } else {
+            if heldManual.removeValue(forKey: pid) != nil {
+                asked[pid, default: []].insert(Self.manualAttribute)
+            }
+            let manualTarget = Target(pid: pid, attribute: Self.manualAttribute)
+            if !inFlightRelease.contains(manualTarget), unreleased.removeValue(forKey: manualTarget) != nil {
+                asked[pid, default: []].insert(Self.manualAttribute)
+            }
+            let enhancedTarget = Target(pid: pid, attribute: Self.enhancedAttribute)
+            if !inFlightRelease.contains(enhancedTarget), unreleased.removeValue(forKey: enhancedTarget) != nil {
+                asked[pid, default: []].insert(Self.enhancedAttribute)
+            }
         }
-        let manualTarget = Target(pid: pid, attribute: Self.manualAttribute)
-        if !inFlightRelease.contains(manualTarget), unreleased.removeValue(forKey: manualTarget) != nil {
-            asked[pid, default: []].insert(Self.manualAttribute)
-        }
-        let enhancedTarget = Target(pid: pid, attribute: Self.enhancedAttribute)
-        if !inFlightRelease.contains(enhancedTarget), unreleased.removeValue(forKey: enhancedTarget) != nil {
-            asked[pid, default: []].insert(Self.enhancedAttribute)
+        if markReadableIfUnowned {
+            unconfirmedEnhanced.remove(pid)
+            // Atomically guard against an off-write that is either still in flight or
+            // completed during this session (potentially after the caret was measured):
+            // skipping `asked[pid] = []` lets the next poll re-enable if the switch turned off.
+            let hadRecentRelease = activeSessionReleases.remove(pid) != nil
+            if asked[pid] == nil && !hadRecentRelease && !inFlightRelease.contains(where: { $0.pid == pid }) {
+                asked[pid] = []
+            }
         }
         lock.unlock()
         flushPersisted()
-    }
-
-    /// Called when `readFocus` already measured a caret without needing to flip an
-    /// accessibility switch. Keeps any owned switch alive, clears any unconfirmed
-    /// browser write, and records an unowned pid as already readable (`asked[pid] = []`)
-    /// so a later non-caret poll (empty rich field or blur) in the same dictation
-    /// cannot write `AXManualAccessibility` and take ownership from another
-    /// assistive tool that already enabled the app's tree.
-    func noteReadable(pid: pid_t, session: Int? = nil) {
-        noteActive(pid: pid, session: session)
-        guard !isVoiceOverEnabled() else { return }
-        lock.lock()
-        if let session, session != sessionGeneration || !active {
-            lock.unlock()
-            return
-        }
-        unconfirmedEnhanced.remove(pid)
-        // Do not lock out future requests while an off-write for this PID is still in flight:
-        // once that off-write disables the switch, the next poll must be allowed to re-enable it.
-        if asked[pid] == nil && !inFlightRelease.contains(where: { $0.pid == pid }) {
-            asked[pid] = []
-        }
-        lock.unlock()
     }
 
     /// Routes one `readFocus` outcome for `pid`:
@@ -2082,27 +2136,34 @@ final class PillAccessibility {
 
     private func requestManual(_ pid: pid_t, isElectron: Bool, requestGen: Int) {
         let target = Target(pid: pid, attribute: Self.manualAttribute)
-        let hadUnreleased: Bool = {
+        let (hadUnreleased, expectedStart, startReleaseVersion): (Bool, UInt64?, Int) = {
             lock.lock()
             defer { lock.unlock() }
-            return unreleased[target] != nil
+            return (unreleased[target] != nil, startTimes[pid], releaseVersion[pid] ?? 0)
         }()
         if hadUnreleased {
-            // Prior release timed out (and may not have applied); Electron 44's
-            // AXManualAccessibility getter returns false even while its scoped
-            // mode is active (0x60f != 0xf in electron_application.mm), so flush
-            // false first to avoid stacking a second true onto an active mode or
-            // pending 2 s timer (where a short <2 s dictation's single false would
-            // only cancel the timer and leave the active scoped mode stuck on).
-            if writeBool(pid, Self.manualAttribute, false) == .cannotComplete {
-                return
+            if !isSameProcess(pid, expectedStart: expectedStart) {
+                lock.lock()
+                pruneReplacedPIDLocked(pid)
+                lock.unlock()
+                flushPersisted()
+            } else {
+                // Prior release timed out (and may not have applied); Electron 44's
+                // AXManualAccessibility getter returns false even while its scoped
+                // mode is active (0x60f != 0xf in electron_application.mm), so flush
+                // false first to avoid stacking a second true onto an active mode or
+                // pending 2 s timer (where a short <2 s dictation's single false would
+                // only cancel the timer and leave the active scoped mode stuck on).
+                if writeBool(pid, Self.manualAttribute, false) == .cannotComplete {
+                    return
+                }
+                lock.lock()
+                unreleased.removeValue(forKey: target)
+                let stillActive = sessionGeneration == requestGen && active
+                lock.unlock()
+                flushPersisted()
+                guard stillActive else { return }
             }
-            lock.lock()
-            unreleased.removeValue(forKey: target)
-            let stillActive = sessionGeneration == requestGen && active
-            lock.unlock()
-            flushPersisted()
-            guard stillActive else { return }
         }
         let readResult = readBool(pid, Self.manualAttribute)
         switch readResult {
@@ -2112,35 +2173,48 @@ final class PillAccessibility {
             return
         case .value(true):
             // Already enabled (e.g. Electron's app.setAccessibilitySupportEnabled(true)):
-            // leave it alone.
+            // leave it alone, unless a release completed concurrently during the read.
             lock.lock()
-            if sessionGeneration == requestGen && active { asked[pid] = [] }
+            if sessionGeneration == requestGen && active
+                && (releaseVersion[pid] ?? 0) == startReleaseVersion
+                && !inFlightRelease.contains(where: { $0.pid == pid })
+            {
+                asked[pid] = []
+            }
             lock.unlock()
         case .value(false):
             // Not repeated even when the reply times out: a busy Electron app (Slack just
             // launched) may have applied it, and a repeat restarts its 2 s countdown.
-            writeManualTrue(pid, requestGen: requestGen)
+            writeManualTrue(pid, requestGen: requestGen, startReleaseVersion: startReleaseVersion)
         case .unsupported:
             // Native apps reject AXManualAccessibility; Electron apps without a readable
             // getter still accept the write.
             guard isElectron else {
                 lock.lock()
-                if sessionGeneration == requestGen && active { asked[pid] = [] }
+                if sessionGeneration == requestGen && active
+                    && (releaseVersion[pid] ?? 0) == startReleaseVersion
+                    && !inFlightRelease.contains(where: { $0.pid == pid })
+                {
+                    asked[pid] = []
+                }
                 lock.unlock()
                 return
             }
-            writeManualTrue(pid, requestGen: requestGen)
+            writeManualTrue(pid, requestGen: requestGen, startReleaseVersion: startReleaseVersion)
         }
     }
 
     /// Persists provisional ownership BEFORE writing `AXManualAccessibility = true` so a
     /// crash or force-quit mid-write still leaves a recovery record, drops it on definitive
     /// rejection, and schedules cleanup if `release()` raced while the write was in flight.
-    private func writeManualTrue(_ pid: pid_t, requestGen: Int) {
+    private func writeManualTrue(_ pid: pid_t, requestGen: Int, startReleaseVersion: Int) {
         let target = Target(pid: pid, attribute: Self.manualAttribute)
         let start = processStartTime(pid)
         lock.lock()
-        guard sessionGeneration == requestGen && active else {
+        guard sessionGeneration == requestGen && active,
+              (releaseVersion[pid] ?? 0) == startReleaseVersion,
+              !inFlightRelease.contains(where: { $0.pid == pid })
+        else {
             lock.unlock()
             return
         }
@@ -2178,18 +2252,29 @@ final class PillAccessibility {
 
     private func requestEnhanced(_ pid: pid_t, requestGen: Int) {
         let target = Target(pid: pid, attribute: Self.enhancedAttribute)
-        let ownedFromPrior: Bool = {
+        let (rawOwnedFromPrior, expectedStart, startReleaseVersion): (Bool, UInt64?, Int) = {
             lock.lock()
             defer { lock.unlock() }
-            return unreleased[target] != nil
+            return (unreleased[target] != nil, startTimes[pid], releaseVersion[pid] ?? 0)
         }()
+        var ownedFromPrior = rawOwnedFromPrior
+        if ownedFromPrior && !isSameProcess(pid, expectedStart: expectedStart) {
+            ownedFromPrior = false
+            lock.lock()
+            pruneReplacedPIDLocked(pid)
+            lock.unlock()
+            flushPersisted()
+        }
         // Only a switch read as off (or already owned by v2t) is v2t's to turn on and later
         // off: an unreadable one may belong to another assistive app, so it is read again next time.
         guard case .value(let on) = readBool(pid, Self.enhancedAttribute) else { return }
         if on {
             let start = ownedFromPrior ? processStartTime(pid) : nil
             lock.lock()
-            guard sessionGeneration == requestGen && active else {
+            guard sessionGeneration == requestGen && active,
+                  (releaseVersion[pid] ?? 0) == startReleaseVersion,
+                  !inFlightRelease.contains(where: { $0.pid == pid })
+            else {
                 lock.unlock()
                 return
             }
@@ -2206,7 +2291,10 @@ final class PillAccessibility {
         }
         let start = processStartTime(pid)
         lock.lock()
-        guard sessionGeneration == requestGen && active else {
+        guard sessionGeneration == requestGen && active,
+              (releaseVersion[pid] ?? 0) == startReleaseVersion,
+              !inFlightRelease.contains(where: { $0.pid == pid })
+        else {
             lock.unlock()
             return
         }
@@ -2298,6 +2386,7 @@ final class PillAccessibility {
         active = false
         sessionGeneration += 1
         timerGeneration += 1
+        activeSessionReleases = []
         for (pid, attributes) in asked {
             for attribute in attributes {
                 if !immediate && attribute == Self.manualAttribute {
@@ -2368,7 +2457,7 @@ final class PillAccessibility {
         var attemptedInPass: Set<Target> = []
         while true {
             let currentTime = now()
-            var picked: (target: Target, pending: PendingRelease, gen: Int)?
+            var picked: (target: Target, pending: PendingRelease, gen: Int, expectedStart: UInt64?)?
             lock.lock()
             if !immediate && active {
                 lock.unlock()
@@ -2382,11 +2471,11 @@ final class PillAccessibility {
                       immediate || (pending.remaining > 0 && pending.retryAt <= currentTime)
                 else { continue }
                 inFlightRelease.insert(target)
-                picked = (target, pending, pidGeneration[target.pid] ?? 0)
+                picked = (target, pending, pidGeneration[target.pid] ?? 0, startTimes[target.pid])
                 break
             }
             lock.unlock()
-            guard let (target, pending, gen) = picked else { break }
+            guard let (target, pending, gen, expectedStart) = picked else { break }
             attemptedInPass.insert(target)
 
             if isVoiceOverEnabled() {
@@ -2400,15 +2489,23 @@ final class PillAccessibility {
                 return
             }
 
-            let running = isRunning(target.pid)
-            let result: WriteResult = running ? writeBool(target.pid, target.attribute, false) : .ok
+            // Validate both liveness and captured process start time so a retained target
+            // whose PID was reused in-process is pruned without writing to the replacement app.
+            let sameProcess = isSameProcess(target.pid, expectedStart: expectedStart)
+            let result: WriteResult = sameProcess ? writeBool(target.pid, target.attribute, false) : .ok
             let retryTime = now()
 
             lock.lock()
             inFlightRelease.remove(target)
             let sameGeneration = (pidGeneration[target.pid] ?? 0) == gen
+            if !sameProcess || result != .cannotComplete {
+                releaseVersion[target.pid, default: 0] += 1
+                if active {
+                    activeSessionReleases.insert(target.pid)
+                }
+            }
             if sameGeneration {
-                if !running || result != .cannotComplete {
+                if !sameProcess || result != .cannotComplete {
                     unreleased.removeValue(forKey: target)
                     pruneStartTimeLocked(pid: target.pid)
                 } else if !scheduleNext {
@@ -2423,7 +2520,7 @@ final class PillAccessibility {
                     // but retain durable ownership and process identity for Quit / next launch.
                     unreleased[target] = PendingRelease(remaining: 0, retryAt: .infinity)
                 }
-            } else if !running || result != .cannotComplete {
+            } else if !sameProcess || result != .cannotComplete {
                 // New dictation started for this PID while our off-write was in flight and
                 // disabled the switch (or the app exited): clear both unreleased and any
                 // stale asked entry so the next follow poll can re-enable accessibility.
@@ -2454,25 +2551,34 @@ final class PillAccessibility {
     }
 
     private func currentPersistedSnapshotLocked() -> [PersistedSwitch] {
-        var targets: Set<Target> = []
+        var entriesByTarget: [Target: UInt64] = [:]
+        if let pendingRestore {
+            for entry in pendingRestore {
+                entriesByTarget[Target(pid: entry.pid, attribute: entry.attribute)] = entry.startTimeMicros
+            }
+        }
+        var liveTargets: Set<Target> = []
         for (pid, attrs) in asked {
-            for attr in attrs { targets.insert(Target(pid: pid, attribute: attr)) }
+            for attr in attrs { liveTargets.insert(Target(pid: pid, attribute: attr)) }
         }
         for pid in heldManual.keys {
-            targets.insert(Target(pid: pid, attribute: Self.manualAttribute))
+            liveTargets.insert(Target(pid: pid, attribute: Self.manualAttribute))
         }
         for target in unreleased.keys {
-            targets.insert(target)
+            liveTargets.insert(target)
         }
         for target in inFlightRelease {
-            targets.insert(target)
+            liveTargets.insert(target)
         }
         for target in inFlightEnable {
-            targets.insert(target)
+            liveTargets.insert(target)
         }
-        return targets
-            .sorted { ($0.pid, $0.attribute) < ($1.pid, $1.attribute) }
-            .map { PersistedSwitch(pid: $0.pid, attribute: $0.attribute, startTimeMicros: startTimes[$0.pid] ?? 0) }
+        for target in liveTargets {
+            entriesByTarget[target] = startTimes[target.pid] ?? entriesByTarget[target] ?? 0
+        }
+        return entriesByTarget
+            .sorted { ($0.key.pid, $0.key.attribute) < ($1.key.pid, $1.key.attribute) }
+            .map { PersistedSwitch(pid: $0.key.pid, attribute: $0.key.attribute, startTimeMicros: $0.value) }
     }
 
     /// Serialises disk writes under `persistLock` (always acquired before `lock`) so
@@ -2601,10 +2707,14 @@ final class Pill: NSObject {
                 UserDefaults.standard.set(newValue.rawValue, forKey: "pillPlacement")
             }
             hide()
-            if previous == .cursorBubble && newValue != .cursorBubble {
+            if newValue == .off {
                 dictating = false
                 axSession = nil
-                accessibilityTracker.release(immediate: newValue == .off)
+                accessibilityTracker.release(immediate: true)
+            } else if previous == .cursorBubble && newValue != .cursorBubble {
+                dictating = false
+                axSession = nil
+                accessibilityTracker.release(immediate: false)
             }
         }
     }

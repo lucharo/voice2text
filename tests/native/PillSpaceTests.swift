@@ -344,6 +344,16 @@ func runTests() {
         check(waitUntil(0.5) { !pill.isPanelVisible }, "switching Pill Off hides panel")
         check(writes.contains(where: { $0.0 == 777 && $0.1 == "AXEnhancedUserInterface" && !$0.2 }),
               "switching Pill Off released owned browser AX switch, writes=\(writes)")
+
+        // Switching Cursor Bubble -> Compact Bottom keeps Electron idle hold, then Bottom -> Off flushes it immediately.
+        pill.style = .cursorBubble
+        tracker.request(pid: 778, kind: .electron)
+        step { pill.style = .compactBottom }
+        check(!writes.contains(where: { $0.0 == 778 && !$0.2 }),
+              "switching Cursor Bubble -> Bottom preserves Electron idle hold, writes=\(writes)")
+        step { pill.style = .off }
+        check(writes.contains(where: { $0.0 == 778 && $0.1 == "AXManualAccessibility" && !$0.2 }),
+              "switching Bottom -> Off immediately releases held Electron AX switch, writes=\(writes)")
     }
 }
 
