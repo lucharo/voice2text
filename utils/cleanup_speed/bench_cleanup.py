@@ -177,7 +177,7 @@ def main(argv: list[str]) -> int:
     machine = bench.machine_info()
     t_load = time.perf_counter()
     lookup_engine = backends.MLXCleanup(a.model)
-    load_warm_s = time.perf_counter() - t_load
+    load_init_s = time.perf_counter() - t_load
     engines = {
         "baseline": StreamCleanup(a.model),
         "prefix": PrefixOnlyCleanup(a.model),
@@ -190,15 +190,16 @@ def main(argv: list[str]) -> int:
             engine, clips[0]["v2t_raw"]
         )  # warm-up: compile kernels, build prefix
         if name == "lookup":
-            load_cold_s = load_warm_s + (time.perf_counter() - t_warm)
+            load_cold_s = load_init_s + (time.perf_counter() - t_warm)
 
     run_config = {
         "model": a.model,
         "mode": MODE,
         "n_terms": len(terms),
         "machine": machine,
-        "load_warm_s": round(load_warm_s, 3),
+        "load_init_s": round(load_init_s, 3),
         "load_cold_s": round(load_cold_s, 3),
+        "load_warm_s": None,
     }
     results = []
     for n, clip in enumerate(clips, 1):
@@ -215,6 +216,11 @@ def main(argv: list[str]) -> int:
         if n % 10 == 0 or n == len(clips):
             print(f"  {n}/{len(clips)}", flush=True)
     run_config["peak_mem_gb"] = bench.peak_memory_gb(uses_mlx=True)
+    engines.clear()
+    del lookup_engine
+    bench._release_memory()
+    warm = bench.measure_warm_load_cleanup(f"mlx:{a.model}")
+    run_config["load_warm_s"] = round(warm, 3) if warm is not None else None
 
     path = OUT / "results.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in results))

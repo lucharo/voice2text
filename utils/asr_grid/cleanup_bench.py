@@ -137,7 +137,8 @@ def run(args) -> None:
     before = {**_machine(), **_memory(engine)}
     t0 = time.perf_counter()
     cleaner = backends.make_cleanup(engine, model, cfg.ollama_url)
-    load_warm_s = time.perf_counter() - t0
+    bench._init_cleanup_model(cleaner, cfg.ollama_url)
+    load_init_s = time.perf_counter() - t0
     cleaner.vocabulary = tuple(vocabulary)
     root = WISPR_MODELS if args.sets == [WISPR] else MODELS
     out = root / (backends.short_model(cleaner.model_id) + (f"@{args.tag}" if args.tag else "")) if args.cleanup else OUT
@@ -152,8 +153,8 @@ def run(args) -> None:
     loaded = {
         **_memory(engine),
         "load_s": round(load_cold_s, 2),
+        "load_init_s": round(load_init_s, 2),
         "load_cold_s": round(load_cold_s, 2),
-        "load_warm_s": round(load_warm_s, 2),
     }
     done_rows = 0
     for set_name in args.sets:
@@ -183,9 +184,14 @@ def run(args) -> None:
                     f.write(json.dumps(row) + "\n")
                     done_rows += 1
     after = {**_machine(), **_memory(engine)}
+    model_id = cleaner.model_id
+    del cleaner
+    bench._release_memory()
+    load_warm_s = bench.measure_warm_load_cleanup(f"{engine}:{model_id}", cfg.ollama_url)
+    loaded["load_warm_s"] = round(load_warm_s, 2) if load_warm_s is not None else None
     run_record = {
         "engine": engine,
-        "model": cleaner.model_id,
+        "model": model_id,
         "sets": args.sets,
         "systems": args.systems,
         "rows": done_rows,

@@ -36,7 +36,7 @@ just bench --cleanup-models \
 Cleanup models are `engine:model` specs (`mlx:…` or `ollama:…`); a model that isn't
 installed is marked `n/a` rather than aborting the run. Each model runs in its own fresh
 subprocess so peak memory is uncontaminated (`--no-isolate` disables isolation;
-`--no-cold-coreml` skips the APFS-clone Neural Engine compile probe). Each run writes
+`--no-cold-coreml` skips the isolated-cache Neural Engine compile probe). Each run writes
 `~/.v2t/benchmarks/results/<date>-<chip>-<memory>GB.md`; copy results into this directory
 when contributing to the grid.
 
@@ -66,7 +66,7 @@ when contributing to the grid.
 
 - Each model runs in its own fresh subprocess, warmed once, then each sample transcribed/cleaned `--repeat` times; the median is reported.
 - **Hardware & state:** every result file records chip, core count, installed memory, OS/arch, and start/end 5-minute load, free memory and free disk.
-- **Cold and warm load:** for Core ML (`parakeet-coreml`), cold load clones the `.mlmodelc` files with APFS copy-on-write and fresh timestamps so Core ML prepares the Neural Engine from scratch (removing only the cache entries the probe added), and warm load is a fresh-process load from the warm cache. For MLX/Whisper/Ollama, cold load is fresh-process load plus the first-call compile/prefix-cache prefill, and warm load is a fresh-process load with caches warm.
+- **Cold and warm load:** for Core ML (`parakeet-coreml`), cold load runs a fresh subprocess with an isolated empty `HOME`/`TMPDIR` cache directory so Core ML prepares the Neural Engine from scratch without touching the model folder or the user's shared cache, and warm load is a fresh-process load from the warm cache. For MLX/Whisper/Ollama, cold load is fresh-process load plus the first-call compile/prefix-cache prefill, and warm load is a fresh-process load with caches warm (including Whisper's `ModelHolder` weight load and Ollama's server load call).
 - **Peak memory:** max of MLX's peak Metal allocation (`mx.get_peak_memory()`) and the kernel's peak physical footprint (`ledger_phys_footprint_peak`), or Ollama's runner process memory for `ollama:`.
 - STT inputs: short / medium / long clips synthesized with `say` and converted to 16 kHz mono with `afconvert` — no audio files to ship, fully reproducible.
 - Cleanup inputs: three filler-laden raw transcriptions (see `v2t/bench.py`).

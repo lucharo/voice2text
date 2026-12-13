@@ -210,7 +210,7 @@ def main(argv: list[str]) -> int:
     machine = bench.machine_info()
     t0 = time.perf_counter()
     engine = backends.MLXCleanup(a.model)
-    load_warm_s = time.perf_counter() - t0
+    load_init_s = time.perf_counter() - t0
     engine.vocabulary = tuple(terms)
     engine.cleanup(rows[0][2][:600], rows[0][3])  # warm-up: compile kernels, build prefix
     load_cold_s = time.perf_counter() - t0
@@ -229,16 +229,21 @@ def main(argv: list[str]) -> int:
             "similarity": difflib.SequenceMatcher(None, b_text.split(), s["text"].split()).ratio(),
             "load": os.getloadavg()[0],
             "machine": machine,
+            "load_init_s": round(load_init_s, 3),
             "load_cold_s": round(load_cold_s, 3),
-            "load_warm_s": round(load_warm_s, 3),
+            "load_warm_s": None,
             "batch_text": b_text, "stream_text": s["text"],
         })
         print(f"  {n}/{len(rows)} id {row_id}: batch {b_s:.2f}s, streaming wait "
               f"{s['after_s']:.2f}s", flush=True)
 
     peak_mem_gb = bench.peak_memory_gb(uses_mlx=True)
+    del engine
+    bench._release_memory()
+    load_warm_s = bench.measure_warm_load_cleanup(f"mlx:{a.model}")
     for r in results:
         r["peak_mem_gb"] = peak_mem_gb
+        r["load_warm_s"] = round(load_warm_s, 3) if load_warm_s is not None else None
     path = OUT / "results.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in results))
     path.chmod(0o600)

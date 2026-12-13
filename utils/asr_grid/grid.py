@@ -508,11 +508,16 @@ def measured(work) -> dict:
 
 
 def measured_engine(engine, work) -> dict:
-    """`work()`'s result with `peak_mem_gb` recorded for both MLX and non-MLX engines."""
+    """`work()`'s result with `peak_mem_gb` recorded for both MLX and non-MLX engines.
+
+    Runtimes whose model lives in a child process (`external_memory = True`, e.g.
+    `FluidAudio`) report their own peak; when they return none, leave memory
+    unavailable rather than substituting the Python parent's footprint.
+    """
     if getattr(engine, "uses_mlx", True):
         return measured(work)
     result = work()
-    if "peak_mem_gb" not in result:
+    if "peak_mem_gb" not in result and not getattr(engine, "external_memory", False):
         _current, peak_gb = _bench_mod().process_memory_gb()
         if peak_gb is not None:
             result = {"peak_mem_gb": peak_gb, **result}
@@ -877,7 +882,9 @@ class FluidAudio:
             "parakeet-v3" if "parakeet" in repo else "cohere-nano" if "cohere" in repo else "nemotron"
         )
         self.mode = mode
-        self.uses_mlx = False  # the helper reports its own peak; `chunk` rows go without
+        self.uses_mlx = False
+        self.external_memory = True  # model and buffers live in fa-helper, not Python
+        self.last_peak_mem_gb: float | None = None
         self.retries = 0
         self._start()
 
@@ -941,7 +948,11 @@ class FluidAudio:
 
         tmp = private_dir(GRID / "tmp") / f"fa-{os.getpid()}.wav"
         sf.write(tmp, audio, SAMPLE_RATE)
-        return self._ask(str(tmp), "en")["text"]  # `chunk` sets are English
+        self.last_peak_mem_gb = None
+        reply = self._ask(str(tmp), "en")  # `chunk` sets are English
+        if reply.get("peak_mem_gb") is not None:
+            self.last_peak_mem_gb = round(float(reply["peak_mem_gb"]), 3)
+        return reply["text"]
 
 
 class Bark:
@@ -1136,6 +1147,46 @@ def cell_runs(set_name: str, system: str) -> list[dict]:
     return read_jsonl(RESULTS / set_name / f"{base}{suffix}")
 
 
+def _measure_warm_load(runtime: str, repo: str, mode: str) -> float | None:
+    """Measure a warm load in a fresh process after the model has been warmed.
+
+    Returns None when the runtime loads lazily in an external helper (`fluidaudio`)
+    or cannot be probed cleanly in a subprocess. Never substitutes the initial
+    constructor duration for a warm load.
+    """
+    if runtime == "fluidaudio":
+        return None
+    if runtime == "parakeet-coreml":
+        return _bench_mod()._measure_fresh_warm_load_stt(f"parakeet-coreml:{repo}")
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="v2t-grid-warm-") as tmp:
+        out_path = Path(tmp) / "warm.json"
+        probe = (
+            "import json, sys, time; from pathlib import Path; "
+            "sys.path.insert(0, sys.argv[1]); "
+            "from utils.asr_grid import grid; "
+            "t0 = time.perf_counter(); "
+            "eng = grid.RUNTIMES[sys.argv[2]](sys.argv[3], sys.argv[4]); "
+            "if sys.argv[2] == 'mlx-whisper': "
+            "  import mlx.core as mx; from mlx_whisper.transcribe import ModelHolder; "
+            "  ModelHolder.get_model(eng.stt.model_path, mx.float16); "
+            "s = time.perf_counter() - t0; "
+            "getattr(eng, 'close', lambda: None)(); "
+            "Path(sys.argv[5]).write_text(json.dumps({'load_warm_s': s}))"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe, str(REPO), runtime, repo, mode, str(out_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not out_path.exists():
+            return None
+        return float(json.loads(out_path.read_text())["load_warm_s"])
+
+
 def run(
     system: str,
     set_name: str,
@@ -1177,17 +1228,19 @@ def run(
     t_warm = time.perf_counter()
     engine.run(warm)  # warm-up on the shortest clip: the first decode compiles kernels
     warm_s = time.perf_counter() - t_warm
-    if load_cold_s is None:
+    if runtime != "parakeet-coreml":
         load_cold_s = load_s + warm_s
     release_cache()
     peaks: list[float] = []
+    uses_mlx = getattr(engine, "uses_mlx", True)
+    external_memory = getattr(engine, "external_memory", False)
     with out_path.open("a") as out:
         os.chmod(out_path, 0o600)
         for n, clip in enumerate(todo, 1):
             result = {
                 "id": clip["id"],
                 "duration_s": clip["duration_s"],
-                **measured_engine(engine, lambda c=clip: engine.run(c)),
+                **measured_engine(engine, lambda e=engine, c=clip: e.run(c)),
             }
             if result.get("peak_mem_gb") is not None:
                 peaks.append(result["peak_mem_gb"])
@@ -1197,6 +1250,15 @@ def run(
             if n % 10 == 0 or n == len(todo):
                 print(f"  {n}/{len(todo)}", flush=True)
     end = machine_state()
+    peak_mem_gb = (
+        max(peaks)
+        if peaks
+        else (None if external_memory else bench_mod.peak_memory_gb(uses_mlx=uses_mlx))
+    )
+    getattr(engine, "close", lambda: None)()
+    engine = None
+    bench_mod._release_memory()
+    load_warm_s = _measure_warm_load(runtime, repo, mode)
     _record_run(
         out_path,
         {
@@ -1208,12 +1270,10 @@ def run(
             "start": start,
             "end": end,
             "load_s": round(load_s, 3),
-            "load_warm_s": round(load_s, 3),
-            "load_cold_s": round(load_cold_s, 3),
+            "load_warm_s": round(load_warm_s, 3) if load_warm_s is not None else None,
+            "load_cold_s": round(load_cold_s, 3) if load_cold_s is not None else None,
             "warm_s": round(warm_s, 3),
-            "peak_mem_gb": max(peaks) if peaks else bench_mod.peak_memory_gb(
-                uses_mlx=getattr(engine, "uses_mlx", True)
-            ),
+            "peak_mem_gb": peak_mem_gb,
             "clips": len(todo),
         },
     )
@@ -1340,19 +1400,27 @@ def chunked(engine, audio: np.ndarray) -> dict:
     cuts = chunk_cuts(audio)
     bounds = [0, *(cut for cut, _ in cuts), len(audio)]
     known = [known for _, known in cuts] + [len(audio)]  # the last piece: at release
-    texts, finished, busy = [], 0.0, 0.0
+    texts, finished, busy, peaks = [], 0.0, 0.0, []
     for lo, hi, ready in zip(bounds, bounds[1:], known):
+        if hasattr(engine, "last_peak_mem_gb"):
+            engine.last_peak_mem_gb = None
         t0 = time.perf_counter()
         texts.append(engine.decode(audio[lo:hi]))
         took = time.perf_counter() - t0
         busy += took
         finished = max(ready / SAMPLE_RATE, finished) + took
-    return {
+        piece_peak = getattr(engine, "last_peak_mem_gb", None)
+        if piece_peak is not None:
+            peaks.append(piece_peak)
+    out = {
         "chunked": " ".join(t for t in texts if t),
         "chunked_wait_s": finished - len(audio) / SAMPLE_RATE,
         "chunked_busy_s": busy,
         "pieces": len(bounds) - 1,
     }
+    if peaks:
+        out["peak_mem_gb"] = max(peaks)
+    return out
 
 
 def run_chunked(system: str, set_name: str, limit: int | None) -> None:
@@ -1382,12 +1450,14 @@ def run_chunked(system: str, set_name: str, limit: int | None) -> None:
     warm_s = time.perf_counter() - t_warm
     release_cache()
     peaks: list[float] = []
+    uses_mlx = getattr(engine, "uses_mlx", True)
+    external_memory = getattr(engine, "external_memory", False)
     with out_path.open("a") as out:
         os.chmod(out_path, 0o600)
         for n, clip in enumerate(todo, 1):
             result = {"id": clip["id"], "duration_s": clip["duration_s"]}
             audio = load_audio(clip["path"])
-            result.update(measured_engine(engine, lambda a=audio: chunked(engine, a)))
+            result.update(measured_engine(engine, lambda e=engine, a=audio: chunked(e, a)))
             if result.get("peak_mem_gb") is not None:
                 peaks.append(result["peak_mem_gb"])
             out.write(json.dumps(result) + "\n")
@@ -1396,6 +1466,16 @@ def run_chunked(system: str, set_name: str, limit: int | None) -> None:
             if n % 10 == 0 or n == len(todo):
                 print(f"  {n}/{len(todo)}", flush=True)
     end = machine_state()
+    peak_mem_gb = (
+        max(peaks)
+        if peaks
+        else (None if external_memory else bench_mod.peak_memory_gb(uses_mlx=uses_mlx))
+    )
+    getattr(engine, "close", lambda: None)()
+    engine = None
+    bench_mod._release_memory()
+    load_warm_s = _measure_warm_load(runtime, repo, mode)
+    load_cold_s = None if runtime == "parakeet-coreml" else round(load_s + warm_s, 3)
     _record_run(
         out_path,
         {
@@ -1406,12 +1486,10 @@ def run_chunked(system: str, set_name: str, limit: int | None) -> None:
             "start": start,
             "end": end,
             "load_s": round(load_s, 3),
-            "load_warm_s": round(load_s, 3),
-            "load_cold_s": round(load_s + warm_s, 3),
+            "load_warm_s": round(load_warm_s, 3) if load_warm_s is not None else None,
+            "load_cold_s": load_cold_s,
             "warm_s": round(warm_s, 3),
-            "peak_mem_gb": max(peaks) if peaks else bench_mod.peak_memory_gb(
-                uses_mlx=getattr(engine, "uses_mlx", True)
-            ),
+            "peak_mem_gb": peak_mem_gb,
             "clips": len(todo),
         },
     )
@@ -1624,6 +1702,7 @@ def score_set(set_name: str) -> list[dict]:
                 "rtf": busy / audio if audio else float("nan"),
                 # recorded since 2026-10-14; older cells have none
                 "peak_gb": peak_gb,
+                "load_s": last_run.get("load_s") if last_run else None,
                 "load_cold_s": last_run.get("load_cold_s") if last_run else None,
                 "load_warm_s": last_run.get("load_warm_s") if last_run else None,
                 "machine": ", ".join(machines) if machines else None,
@@ -1709,7 +1788,7 @@ def report() -> None:
         "consensus of the other systems (agreement, not truth). Wait: "
         "seconds from release to final text. RTF: compute / audio. Peak: max of MLX peak "
         "and process physical footprint on the worst clip, weights included (cells from 2026-10-14 on). "
-        "Load: cold / warm load seconds from the cell's `.runs.jsonl`.",
+        "Load: cold / warm load seconds from the cell's `.runs.jsonl` (or initial load in parentheses when neither was measured separately).",
     ]
     for set_path in sorted(SETS.glob("*.jsonl")):
         rows = score_set(set_path.stem)
@@ -1726,10 +1805,13 @@ def report() -> None:
             peak = "–" if r["peak_gb"] is None else f"{r['peak_gb']:.2f} GB"
             lo, hi = r.get("wer_95", (float("nan"),) * 2)
             band = "–" if lo != lo else f"{lo:.1%}–{hi:.1%}"
-            lc, lw = r.get("load_cold_s"), r.get("load_warm_s")
-            load_cell = "–" if (lc is None and lw is None) else (
-                f"{'–' if lc is None else f'{lc:.1f}s'} / {'–' if lw is None else f'{lw:.1f}s'}"
-            )
+            lc, lw, ls = r.get("load_cold_s"), r.get("load_warm_s"), r.get("load_s")
+            if lc is not None or lw is not None:
+                load_cell = f"{'–' if lc is None else f'{lc:.1f}s'} / {'–' if lw is None else f'{lw:.1f}s'}"
+            elif ls is not None:
+                load_cell = f"{ls:.1f}s (init)"
+            else:
+                load_cell = "–"
             mach_cell = r.get("machine") or "–"
             lines.append(
                 f"| {r['system']} | {r['mode']} | {r['wer']:.1%} | {band} | {r['wait_p50']:.2f}s "
@@ -1755,7 +1837,7 @@ def main(argv: list[str]) -> int:
     r.add_argument(
         "--cold-load",
         action="store_true",
-        help="for Core ML, also time a cold Neural Engine compile from an APFS clone",
+        help="for Core ML, also time a cold Neural Engine compile in an isolated cache directory",
     )
     c = sub.add_parser("chunk", help="a whole-file system, piece by piece, on clips from 60 s")
     c.add_argument("--system", choices=sorted(SYSTEMS), required=True)

@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 import wave
 from datetime import date
 from pathlib import Path
@@ -318,45 +319,46 @@ def _release_memory() -> None:
             pass
 
 
-def _e5_cache_dir() -> Path:
-    return Path.home() / "Library/Caches/python/com.apple.e5rt.e5bundlecache"
+def _init_stt_model(stt) -> None:
+    """Finish any lazy model initialization so load timers include actual weight loading.
+
+    `WhisperSTT.__init__` only resolves `model_path`; `mlx-whisper` defers loading weights
+    until `ModelHolder.get_model(...)` on the first transcription.
+    """
+    if isinstance(stt, backends.WhisperSTT):
+        import mlx.core as mx
+        from mlx_whisper.transcribe import ModelHolder
+
+        ModelHolder.get_model(stt.model_path, mx.float16)
 
 
-def _e5_cache_entries() -> set[Path]:
-    """Current per-model bundle entries under `e5bundlecache/<os-build>/<hash>`."""
-    cache = _e5_cache_dir()
-    if not cache.is_dir():
-        return set()
-    entries: set[Path] = set()
-    try:
-        for child in cache.iterdir():
-            if child.is_dir() and not child.is_symlink():
-                for item in child.iterdir():
-                    entries.add(item)
-            else:
-                entries.add(child)
-    except OSError:
-        pass
-    return entries
+def _warm_ollama_model(model_id: str, url: str) -> None:
+    """Trigger an actual Ollama server model load (empty prompt to `/api/generate`)."""
+    req = urllib.request.Request(
+        f"{url.rstrip('/')}/api/generate",
+        data=json.dumps({"model": model_id, "prompt": "", "stream": False}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=60) as response:
+        payload = json.loads(response.read().decode("utf-8", "replace") or "{}")
+        if payload.get("error"):
+            raise RuntimeError(payload["error"])
 
 
-def _prune_e5_cache_added(before: set[Path]) -> None:
-    """Remove only Core ML E5 bundle cache entries added since `before`, leaving
-    the `<os-build>` folder and every pre-existing warm cache entry intact."""
-    for entry in _e5_cache_entries() - before:
-        try:
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry, ignore_errors=True)
-            else:
-                entry.unlink(missing_ok=True)
-        except OSError:
-            pass
+def _init_cleanup_model(cleaner, url: str) -> None:
+    """Finish any lazy cleanup load (`OllamaCleanup.__init__` makes no HTTP call)."""
+    if isinstance(cleaner, backends.OllamaCleanup):
+        _warm_ollama_model(cleaner.model_id, url)
 
 
 def cold_coreml_load_s(model: str = "") -> float | None:
-    """Time a cold Core ML load by cloning the `.mlmodelc` folder via APFS CoW (`cp -cR`)
-    with fresh mtimes so Core ML prepares the Neural Engine from scratch, then deleting
-    both the clone and only the new E5 cache entries it added."""
+    """Time a cold Core ML Neural Engine load in an isolated temporary `HOME`/`TMPDIR`.
+
+    Pointing `HOME` and `CFFIXED_USER_HOME` at an empty temp directory gives the probe its
+    own private `com.apple.e5rt.e5bundlecache`, so Core ML prepares the Neural Engine from
+    scratch while leaving the model directory (including symlinks and mtimes) and the user's
+    or any concurrent process's shared Core ML cache completely untouched.
+    """
     if platform.system() != "Darwin":
         return None
     from . import coreml
@@ -368,26 +370,17 @@ def cold_coreml_load_s(model: str = "") -> float | None:
         source = coreml.model_folder(repo=repo)
     if coreml.missing_files(source):
         return None
-    cache_before = _e5_cache_entries()
     with tempfile.TemporaryDirectory(prefix="v2t-cold-coreml-") as tmp:
-        clone = Path(tmp) / "model"
-        # APFS copy-on-write clone takes milliseconds and uses almost no extra disk.
-        cp = subprocess.run(["cp", "-cR", str(source), str(clone)], capture_output=True, text=True, check=False)
-        if cp.returncode != 0:
-            shutil.copytree(source, clone)
-        now = time.time()
-        for root, dirs, files in os.walk(clone):
-            for name in files:
-                try:
-                    os.utime(Path(root) / name, (now, now))
-                except OSError:
-                    pass
-            for name in dirs:
-                try:
-                    os.utime(Path(root) / name, (now, now))
-                except OSError:
-                    pass
-        out_file = Path(tmp) / "cold.json"
+        tmp_path = Path(tmp)
+        fake_home = tmp_path / "home"
+        (fake_home / "Library" / "Caches").mkdir(parents=True)
+        fake_tmp = tmp_path / "tmp"
+        fake_tmp.mkdir()
+        out_file = tmp_path / "cold.json"
+        env = dict(os.environ)
+        env["HOME"] = str(fake_home)
+        env["CFFIXED_USER_HOME"] = str(fake_home)
+        env["TMPDIR"] = str(fake_tmp)
         probe = (
             "import json, sys, time; from pathlib import Path; "
             "from v2t.coreml import CoreMLParakeet; "
@@ -396,18 +389,16 @@ def cold_coreml_load_s(model: str = "") -> float | None:
             "s = time.perf_counter() - t0; m.close(); "
             "Path(sys.argv[2]).write_text(json.dumps({'load_cold': s}))"
         )
-        try:
-            proc = subprocess.run(
-                [sys.executable, "-c", probe, str(clone), str(out_file)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if proc.returncode != 0 or not out_file.exists():
-                return None
-            return float(json.loads(out_file.read_text())["load_cold"])
-        finally:
-            _prune_e5_cache_added(cache_before)
+        proc = subprocess.run(
+            [sys.executable, "-c", probe, str(source), str(out_file)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not out_file.exists():
+            return None
+        return float(json.loads(out_file.read_text())["load_cold"])
 
 
 def wav_duration(path: Path) -> float:
@@ -462,16 +453,19 @@ def _bench_one_stt(
             return None
         if load_cold is not None:
             print(f"    load (cold): {load_cold:.2f}s")
+        else:
+            print("    load (cold): n/a (cold probe did not complete)")
     print(f"  STT {spec} ... loading")
     _reset_mlx_peak()
     t0 = time.perf_counter()
     try:
         stt = backends.make_stt(backend, model)
+        _init_stt_model(stt)
     except (Exception, SystemExit) as error:
         print(f"    skipped ({error})")
         return None
-    load_warm = time.perf_counter() - t0
-    row: dict = {"load": load_warm, "load_warm": load_warm}
+    load_init = time.perf_counter() - t0
+    row: dict = {"load": load_init, "load_warm": None}
     first_warm_done = False
     for name, wav, dur in samples:
         stt.transcribe(
@@ -479,8 +473,8 @@ def _bench_one_stt(
         )  # warm up: MLX compiles per input shape; the app warms up too
         if not first_warm_done:
             first_warm_done = True
-            if load_cold is None:
-                # For MLX/Whisper (or Core ML with --no-cold-coreml): load + first-call compile.
+            if backend != "parakeet-coreml":
+                # For MLX/Whisper: fresh-process weight load plus first-call kernel compile.
                 load_cold = time.perf_counter() - t0
         times = []
         for _ in range(repeat):
@@ -490,11 +484,12 @@ def _bench_one_stt(
         proc = _median(times)
         row[name] = (proc, dur / proc if proc else 0.0)
         print(f"    {name} ({dur:.1f}s): {proc:.2f}s  RTF {dur / proc:.0f}x")
-    row["load_cold"] = load_cold if load_cold is not None else load_warm
+    # For Core ML, never substitute an ordinary load+transcribe for a skipped or failed cold probe.
+    row["load_cold"] = load_cold
     row["peak_mem_gb"] = peak_memory_gb(uses_mlx=uses_mlx)
     peak_str = f"{row['peak_mem_gb']:.2f} GB" if row["peak_mem_gb"] is not None else "n/a"
     print(
-        f"    load cold/warm: {row['load_cold']:.2f}s / {row['load_warm']:.2f}s  peak: {peak_str}"
+        f"    load cold/init: {_fmt_sec(row['load_cold'])} / {_fmt_sec(load_init)}  peak: {peak_str}"
     )
     getattr(stt, "close", lambda: None)()
     del stt
@@ -526,9 +521,11 @@ def _measure_fresh_warm_load_stt(spec: str) -> float | None:
     with tempfile.TemporaryDirectory(prefix="v2t-bench-warm-") as tmp:
         out_path = Path(tmp) / "warm.json"
         probe = (
-            "import json, sys, time; from pathlib import Path; from v2t import backends; "
+            "import json, sys, time; from pathlib import Path; "
+            "from v2t import backends, bench; "
             "t0 = time.perf_counter(); m = backends.make_stt(sys.argv[1], sys.argv[2]); "
-            "s = time.perf_counter() - t0; getattr(m, 'close', lambda: None)(); "
+            "bench._init_stt_model(m); s = time.perf_counter() - t0; "
+            "getattr(m, 'close', lambda: None)(); "
             "Path(sys.argv[3]).write_text(json.dumps({'load_warm': s}))"
         )
         proc = subprocess.run(
@@ -542,14 +539,16 @@ def _measure_fresh_warm_load_stt(spec: str) -> float | None:
         return float(json.loads(out_path.read_text())["load_warm"])
 
 
-def _measure_fresh_warm_load_cleanup(spec: str, url: str) -> float | None:
+def measure_warm_load_cleanup(spec: str, url: str = "http://localhost:11434") -> float | None:
+    """Measure a warm cleanup load in a fresh process after the model has been warmed."""
     engine, _, model = spec.partition(":")
     with tempfile.TemporaryDirectory(prefix="v2t-bench-warm-") as tmp:
         out_path = Path(tmp) / "warm.json"
         probe = (
-            "import json, sys, time; from pathlib import Path; from v2t import backends; "
-            "t0 = time.perf_counter(); backends.make_cleanup(sys.argv[1], sys.argv[2], sys.argv[3]); "
-            "s = time.perf_counter() - t0; "
+            "import json, sys, time; from pathlib import Path; "
+            "from v2t import backends, bench; "
+            "t0 = time.perf_counter(); c = backends.make_cleanup(sys.argv[1], sys.argv[2], sys.argv[3]); "
+            "bench._init_cleanup_model(c, sys.argv[3]); s = time.perf_counter() - t0; "
             "Path(sys.argv[4]).write_text(json.dumps({'load_warm': s}))"
         )
         proc = subprocess.run(
@@ -563,6 +562,9 @@ def _measure_fresh_warm_load_cleanup(spec: str, url: str) -> float | None:
         return float(json.loads(out_path.read_text())["load_warm"])
 
 
+_measure_fresh_warm_load_cleanup = measure_warm_load_cleanup
+
+
 def bench_stt(
     model_specs: list[str],
     samples,
@@ -571,7 +573,7 @@ def bench_stt(
     isolate: bool = False,
     cold_coreml: bool = False,
 ) -> dict:
-    """{spec: {"load": s, "load_cold": s, "load_warm": s, "peak_mem_gb": gb, sample_name: (proc_s, rtf)} | None}."""
+    """{spec: {"load": s, "load_cold": s | None, "load_warm": s | None, "peak_mem_gb": gb, sample_name: (proc_s, rtf)} | None}."""
     results = {}
     for spec in model_specs:
         if isolate:
@@ -589,12 +591,25 @@ def bench_stt(
             row = _run_isolated(args)
             if row is not None:
                 warm = _measure_fresh_warm_load_stt(spec)
+                row["load_warm"] = warm
                 if warm is not None:
-                    row["load_warm"] = warm
                     row["load"] = warm
             results[spec] = row
         else:
-            results[spec] = _bench_one_stt(spec, samples, repeat, cold_coreml=cold_coreml)
+            row = _bench_one_stt(spec, samples, repeat, cold_coreml=cold_coreml)
+            if row is not None:
+                backend, _, model = spec.partition(":")
+                t0 = time.perf_counter()
+                try:
+                    stt = backends.make_stt(backend, model)
+                    _init_stt_model(stt)
+                    row["load_warm"] = time.perf_counter() - t0
+                    getattr(stt, "close", lambda: None)()
+                    del stt
+                    _release_memory()
+                except (Exception, SystemExit):
+                    row["load_warm"] = None
+            results[spec] = row
     return results
 
 
@@ -605,7 +620,8 @@ def _bench_one_cleanup(spec: str, samples: list[str], repeat: int, url: str) -> 
     t0 = time.perf_counter()
     try:
         cleaner = backends.make_cleanup(engine, model, url)
-        load_warm = time.perf_counter() - t0
+        _init_cleanup_model(cleaner, url)
+        load_init = time.perf_counter() - t0
         cleaner.cleanup("hi")  # warm / pull / build prefix cache & compile kernels
         load_cold = time.perf_counter() - t0
     except (
@@ -614,7 +630,7 @@ def _bench_one_cleanup(spec: str, samples: list[str], repeat: int, url: str) -> 
     ) as e:  # one missing engine shouldn't abort the run
         print(f"    skipped ({e})")
         return None
-    row: dict = {"load": load_warm, "load_cold": load_cold, "load_warm": load_warm}
+    row: dict = {"load": load_init, "load_cold": load_cold, "load_warm": None}
     for i, sample in enumerate(samples):
         ttfts, totals = [], []
         for _ in range(repeat):
@@ -625,7 +641,7 @@ def _bench_one_cleanup(spec: str, samples: list[str], repeat: int, url: str) -> 
         print(f"    sample {i}: ttft {row[i][0]:.2f}s  total {row[i][1]:.2f}s")
     row["peak_mem_gb"] = peak_memory_gb(uses_mlx=(engine == "mlx"), engine=engine)
     peak_str = f"{row['peak_mem_gb']:.2f} GB" if row["peak_mem_gb"] is not None else "n/a"
-    print(f"    load cold/warm: {row['load_cold']:.2f}s / {row['load_warm']:.2f}s  peak: {peak_str}")
+    print(f"    load cold/init: {_fmt_sec(row['load_cold'])} / {_fmt_sec(load_init)}  peak: {peak_str}")
     del cleaner
     _release_memory()
     return row
@@ -639,7 +655,7 @@ def bench_cleanup(
     *,
     isolate: bool = False,
 ) -> dict:
-    """{spec: {"load": s, "load_cold": s, "load_warm": s, "peak_mem_gb": gb, sample_idx: (ttft_s, total_s)} | None}."""
+    """{spec: {"load": s, "load_cold": s | None, "load_warm": s | None, "peak_mem_gb": gb, sample_idx: (ttft_s, total_s)} | None}."""
     results = {}
     for spec in specs:
         if isolate:
@@ -658,13 +674,25 @@ def bench_cleanup(
                 for key in list(row):
                     if isinstance(key, str) and key.isdigit():
                         row[int(key)] = row.pop(key)
-                warm = _measure_fresh_warm_load_cleanup(spec, url)
+                warm = measure_warm_load_cleanup(spec, url)
+                row["load_warm"] = warm
                 if warm is not None:
-                    row["load_warm"] = warm
                     row["load"] = warm
             results[spec] = row
         else:
-            results[spec] = _bench_one_cleanup(spec, samples, repeat, url)
+            row = _bench_one_cleanup(spec, samples, repeat, url)
+            if row is not None:
+                engine, _, model = spec.partition(":")
+                t0 = time.perf_counter()
+                try:
+                    cleaner = backends.make_cleanup(engine, model, url)
+                    _init_cleanup_model(cleaner, url)
+                    row["load_warm"] = time.perf_counter() - t0
+                    del cleaner
+                    _release_memory()
+                except (Exception, SystemExit):
+                    row["load_warm"] = None
+            results[spec] = row
     return results
 
 
@@ -690,7 +718,11 @@ def md_stt_table(results: dict, samples) -> str:
         + " | ".join(
             "n/a"
             if results[s] is None
-            else _fmt_sec(results[s].get("load_cold", results[s].get("load")))
+            else _fmt_sec(
+                results[s]["load_cold"]
+                if "load_cold" in results[s]
+                else results[s].get("load")
+            )
             for s in specs
         )
         + " |",
@@ -698,7 +730,11 @@ def md_stt_table(results: dict, samples) -> str:
         + " | ".join(
             "n/a"
             if results[s] is None
-            else _fmt_sec(results[s].get("load_warm", results[s].get("load")))
+            else _fmt_sec(
+                results[s]["load_warm"]
+                if "load_warm" in results[s]
+                else results[s].get("load")
+            )
             for s in specs
         )
         + " |",
@@ -719,7 +755,7 @@ def md_stt_table(results: dict, samples) -> str:
         rows.append(f"| {name} ({dur:.1f}s) | {cells} |")
     note = (
         "\n_Cells: transcription time (real-time factor). Higher RTF = faster. "
-        "Cold load: for Core ML, an APFS clone with fresh timestamps forcing Neural Engine preparation; "
+        "Cold load: for Core ML, a fresh subprocess with an isolated empty cache directory forcing Neural Engine preparation; "
         "for MLX/Whisper, fresh-process load plus first-call compile. "
         "Warm load: fresh-process load with caches warm. Peak memory: max of MLX peak and process physical footprint "
         "(Core ML's Neural Engine buffers in `aned` sit outside the engine process)._"
@@ -749,7 +785,11 @@ def md_cleanup_table(results: dict, samples: list[str]) -> str:
         + " | ".join(
             "n/a"
             if results[s] is None
-            else _fmt_sec(results[s].get("load_cold", results[s].get("load")))
+            else _fmt_sec(
+                results[s]["load_cold"]
+                if "load_cold" in results[s]
+                else results[s].get("load")
+            )
             for s in specs
         )
         + " |",
@@ -757,7 +797,11 @@ def md_cleanup_table(results: dict, samples: list[str]) -> str:
         + " | ".join(
             "n/a"
             if results[s] is None
-            else _fmt_sec(results[s].get("load_warm", results[s].get("load")))
+            else _fmt_sec(
+                results[s]["load_warm"]
+                if "load_warm" in results[s]
+                else results[s].get("load")
+            )
             for s in specs
         )
         + " |",
@@ -876,7 +920,7 @@ def main(argv: list[str]) -> int:
     p.add_argument(
         "--no-cold-coreml",
         action="store_true",
-        help="skip the APFS-clone Core ML cold Neural Engine compile probe",
+        help="skip the isolated-cache Core ML cold Neural Engine compile probe",
     )
     # Internal single-model worker flags for isolated peak-memory and load timing.
     p.add_argument("--_worker-stt", help=argparse.SUPPRESS)

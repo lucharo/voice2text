@@ -4134,14 +4134,15 @@ class V2TSmokeTests(unittest.TestCase):
             clean_res = bench.bench_cleanup(["mlx:m"], ["raw"], 1, "")
 
         self.assertEqual(stt_res["parakeet-coreml:m"]["peak_mem_gb"], 1.23)
-        self.assertIn("load_cold", stt_res["parakeet-coreml:m"])
-        self.assertIn("load_warm", stt_res["parakeet-coreml:m"])
+        self.assertIsNone(stt_res["parakeet-coreml:m"]["load_cold"])
+        self.assertIsNotNone(stt_res["parakeet-coreml:m"]["load_warm"])
         self.assertEqual(clean_res["mlx:m"]["peak_mem_gb"], 1.23)
-        self.assertIn("load_cold", clean_res["mlx:m"])
-        self.assertIn("load_warm", clean_res["mlx:m"])
+        self.assertIsNotNone(clean_res["mlx:m"]["load_cold"])
+        self.assertIsNotNone(clean_res["mlx:m"]["load_warm"])
 
         stt_md = bench.md_stt_table(stt_res, samples)
         clean_md = bench.md_cleanup_table(clean_res, ["raw"])
+        self.assertIn("| load (cold) | n/a |", stt_md)
         self.assertIn("| peak memory | 1.23 GB |", stt_md)
         self.assertIn("| peak memory | 1.23 GB |", clean_md)
 
@@ -4153,22 +4154,87 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertIn("- **Start state:** load5 2.4 · memory free 68% · disk free 42.5 GB", written)
         self.assertIn("- **End state:** load5 3.1 · memory free 68% · disk free 42.5 GB", written)
 
-    def test_e5_cache_prune_deletes_only_newly_added_bundle_entries(self):
+    def test_cold_coreml_probe_isolates_cache_and_failed_probe_does_not_substitute_warm(self):
+        from v2t import coreml
+
         with tempfile.TemporaryDirectory() as directory:
-            cache = Path(directory)
-            build_dir = cache / "25G342"
-            existing = build_dir / "EXISTING_WARM_HASH"
-            existing.mkdir(parents=True)
-            (existing / "bundle.bin").write_bytes(b"warm")
-            with mock.patch.object(bench, "_e5_cache_dir", return_value=cache):
-                before = bench._e5_cache_entries()
-                added = build_dir / "ADDED_COLD_PROBE"
-                added.mkdir()
-                (added / "bundle.bin").write_bytes(b"cold")
-                bench._prune_e5_cache_added(before)
-            self.assertTrue(build_dir.is_dir())
-            self.assertTrue(existing.is_dir())
-            self.assertFalse(added.exists())
+            root = Path(directory)
+            external = root / "outside.bin"
+            external.write_bytes(b"weights")
+            os.utime(external, (1_000_000, 1_000_000))
+            model_dir = root / "model"
+            model_dir.mkdir()
+            (model_dir / "rel.bin").symlink_to("../outside.bin")
+            captured: dict = {}
+
+            def fake_run(cmd, *, env=None, **_kwargs):
+                captured["env"] = env
+                captured["src"] = cmd[-2]
+                Path(cmd[-1]).write_text(json.dumps({"load_cold": 13.7}))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                mock.patch.object(bench.platform, "system", return_value="Darwin"),
+                mock.patch.object(coreml, "missing_files", return_value=[]),
+                mock.patch.object(bench.subprocess, "run", side_effect=fake_run),
+            ):
+                cold = bench.cold_coreml_load_s(str(model_dir))
+
+            self.assertEqual(cold, 13.7)
+            self.assertEqual(captured["src"], str(model_dir))
+            self.assertNotEqual(captured["env"]["HOME"], os.environ.get("HOME"))
+            self.assertEqual(captured["env"]["CFFIXED_USER_HOME"], captured["env"]["HOME"])
+            self.assertTrue(captured["env"]["TMPDIR"])
+            self.assertEqual(int(external.stat().st_mtime), 1_000_000)
+
+        samples = [("short", Path("short.wav"), 2.0)]
+        fake_stt = mock.Mock(transcribe=mock.Mock(return_value="hi"))
+        with (
+            mock.patch.object(bench, "cold_coreml_load_s", return_value=None),
+            mock.patch.object(backends, "make_stt", return_value=fake_stt),
+            mock.patch.object(bench, "peak_memory_gb", return_value=0.14),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            res = bench.bench_stt(["parakeet-coreml:m"], samples, repeat=1, cold_coreml=True)
+        self.assertIsNone(res["parakeet-coreml:m"]["load_cold"])
+        self.assertIn("| load (cold) | n/a |", bench.md_stt_table(res, samples))
+
+    def test_warm_load_initializers_load_whisper_weights_and_ollama_server(self):
+        fake_whisper = backends.WhisperSTT.__new__(backends.WhisperSTT)
+        fake_whisper.model_path = "/tmp/fake-whisper"
+        get_model = mock.Mock()
+        fake_mlx_core = types.SimpleNamespace(float16="f16")
+        fake_mlx = types.SimpleNamespace(core=fake_mlx_core)
+        fake_transcribe = types.SimpleNamespace(ModelHolder=types.SimpleNamespace(get_model=get_model))
+        with mock.patch.dict(
+            sys.modules,
+            {"mlx": fake_mlx, "mlx.core": fake_mlx_core, "mlx_whisper.transcribe": fake_transcribe},
+        ):
+            bench._init_stt_model(fake_whisper)
+        get_model.assert_called_once_with("/tmp/fake-whisper", "f16")
+
+        fake_ollama = backends.OllamaCleanup("qwen3:4b", url="http://127.0.0.1:11434")
+        seen_req = {}
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self):
+                return b'{"done": true}'
+
+        def fake_urlopen(req, timeout=0):
+            seen_req["url"] = req.full_url
+            seen_req["body"] = json.loads(req.data.decode())
+            return FakeResp()
+
+        with mock.patch.object(bench.urllib.request, "urlopen", side_effect=fake_urlopen):
+            bench._init_cleanup_model(fake_ollama, "http://127.0.0.1:11434")
+        self.assertEqual(seen_req["url"], "http://127.0.0.1:11434/api/generate")
+        self.assertEqual(seen_req["body"], {"model": "qwen3:4b", "prompt": "", "stream": False})
 
     def test_grid_run_records_machine_load_and_peak_memory_in_sidecar_and_report(self):
         from utils.asr_grid import grid
@@ -4201,6 +4267,7 @@ class V2TSmokeTests(unittest.TestCase):
                 mock.patch.object(bench, "machine_info", return_value=fake_info),
                 mock.patch.object(bench, "process_memory_gb", return_value=(0.12, 0.34)),
                 mock.patch.object(bench, "cold_coreml_load_s", return_value=14.2),
+                mock.patch.object(grid, "_measure_warm_load", return_value=None),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 grid.run("parakeet-v3-coreml", "fixture", limit=None, cold_load=True)
@@ -4216,17 +4283,45 @@ class V2TSmokeTests(unittest.TestCase):
             self.assertEqual(runs[0]["start"]["cores"], 8)
             self.assertEqual(runs[0]["start"]["memory_gb"], 16)
             self.assertEqual(runs[0]["load_cold_s"], 14.2)
+            # Initial constructor duration is never mislabelled as load_warm_s
+            self.assertIsNone(runs[0]["load_warm_s"])
             self.assertEqual(runs[0]["peak_mem_gb"], 0.34)
 
             self.assertEqual(len(scored), 1)
             self.assertEqual(scored[0]["peak_gb"], 0.34)
             self.assertEqual(scored[0]["load_cold_s"], 14.2)
+            self.assertIsNone(scored[0]["load_warm_s"])
             self.assertEqual(scored[0]["machine"], "Apple M1 Pro · 8 cores · 16 GB")
 
             report_text = next(root.glob("*-report.md")).read_text()
             self.assertIn("Apple M1 Pro · 8 cores · 16 GB", report_text)
-            self.assertIn("14.2s /", report_text)
+            self.assertIn("14.2s / –", report_text)
             self.assertIn("0.34 GB", report_text)
+
+        # FluidAudio (external child process): chunked retains helper peak_mem_gb,
+        # and measured_engine never substitutes the Python parent footprint when absent.
+        class FakeExternal:
+            uses_mlx = False
+            external_memory = True
+
+            def __init__(self, peaks):
+                self._peaks = iter(peaks)
+                self.last_peak_mem_gb = None
+
+            def decode(self, _audio):
+                self.last_peak_mem_gb = next(self._peaks)
+                return "piece"
+
+        audio = np.zeros(grid.SAMPLE_RATE * (grid.CHUNK_S + grid.CHUNK_SEARCH_S + 2), dtype=np.float32)
+        with mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.08)):
+            ext_with = FakeExternal([1.15, 1.42])
+            with_peaks = grid.measured_engine(ext_with, lambda: grid.chunked(ext_with, audio))
+            self.assertEqual(with_peaks["pieces"], 2)
+            self.assertEqual(with_peaks["peak_mem_gb"], 1.42)
+            ext_none = FakeExternal([None, None])
+            no_peaks = grid.measured_engine(ext_none, lambda: grid.chunked(ext_none, audio))
+            self.assertEqual(no_peaks["pieces"], 2)
+            self.assertNotIn("peak_mem_gb", no_peaks)
 
     def test_cleanup_eval_writers_include_machine_load_and_peak_memory(self):
         from utils.asr_grid import cleanup_bench
