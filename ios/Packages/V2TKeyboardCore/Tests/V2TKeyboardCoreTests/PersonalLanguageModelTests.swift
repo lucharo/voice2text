@@ -286,6 +286,84 @@ struct PersonalLanguageModelTests {
     p.text = ""
     e.resync()
     #expect(personal.unigramCount("preexisting") == 0)
+
+    // Unknown/unfinished words cleared repeatedly (e.g. host Clear button) must NOT become known.
+    for i in 0..<4 {
+      type("zxqvw", into: e, start: Double(100 + i * 20))
+      p.text = ""
+      e.resync()
+    }
+    #expect(personal.unigramCount("zxqvw") == 0)
+    #expect(!personal.isKnown("zxqvw"))
+
+    // Search/URL fields (autocorrect off) must NOT record an unspaced word on host Clear either.
+    e.traits = FieldTraits(autocorrect: false)
+    type("coffee", into: e, start: 220)
+    p.text = ""
+    e.resync()
+    #expect(personal.unigramCount("coffee") == 0)
+  }
+
+  @Test func uncorrectedAddressPrefixIsExcludedWhileNormalSentencePunctuationIsKept() throws {
+    let personal = PersonalLanguageModel()
+    let (e, _) = try makeEngine(personal: personal)
+
+    // Uncorrected address prefix ("example.com") with autocorrect on and off must not count "example" or "com".
+    type("example.com ", into: e, start: 0)
+    e.flushPersonal()
+    #expect(personal.unigramCount("example") == 0)
+    #expect(personal.unigramCount("com") == 0)
+
+    e.traits = FieldTraits(autocorrect: false)
+    type("myhost.org ", into: e, start: 50)
+    e.flushPersonal()
+    #expect(personal.unigramCount("myhost") == 0)
+    #expect(personal.unigramCount("org") == 0)
+
+    // Ordinary sentence punctuation followed by space (and "?!" clusters, or picked word + ".") keeps the word.
+    e.traits = FieldTraits(autocorrect: true)
+    type("done. Next ", into: e, start: 100)
+    type("really?! ", into: e, start: 140)
+    e.pick("espresso")
+    e.character(".", now: 170)
+    type("good ", into: e, start: 180)
+    e.flushPersonal()
+    #expect(personal.unigramCount("done") == 1)
+    #expect(personal.unigramCount("next") == 1)
+    #expect(personal.unigramCount("really") == 1)
+    #expect(personal.unigramCount("espresso") == 1)
+    #expect(personal.unigramCount("good") == 1)
+  }
+
+  @Test func syncPreservesPendingDeltasOnFailedWriteAndDropsPreResetDeltasOnReset() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: "v2t-personal-sync-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+
+    let blockedDir = base.appending(path: "blocked")
+    try FileManager.default.createDirectory(at: blockedDir.appending(path: PersonalLanguageModel.countsFileName), withIntermediateDirectories: true)
+
+    let model = PersonalLanguageModel()
+    model.record(word: "espresso", previous: "grab")
+    // sync against a failing directory must NOT overwrite memory with an empty reload.
+    model.sync(with: blockedDir)
+    #expect(model.pendingWrites == 1)
+    #expect(model.unigramCount("espresso") == 1)
+
+    // Once the directory is healthy, sync persists the retained delta cleanly.
+    let healthyDir = base.appending(path: "healthy")
+    model.sync(with: healthyDir)
+    #expect(model.pendingWrites == 0)
+    let verify = PersonalLanguageModel()
+    verify.load(from: healthyDir)
+    #expect(verify.unigramCount("espresso") == 1)
+
+    // After a reset in the app, sync drops pre-reset in-memory deltas without resurrecting them.
+    model.record(word: "secret", previous: "old")
+    PersonalLanguageModel.clear(in: healthyDir)
+    model.sync(with: healthyDir)
+    #expect(model.stats.isEmpty)
+    #expect(PersonalLanguageModel.stats(in: healthyDir).isEmpty)
   }
 
   @Test func memoryBoundsCapUnigramsAndBigramsUnderOverflow() {

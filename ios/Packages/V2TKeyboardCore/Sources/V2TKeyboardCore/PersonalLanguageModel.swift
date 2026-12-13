@@ -295,16 +295,16 @@ public final class PersonalLanguageModel: @unchecked Sendable {
   }
 
   /// Cached in-memory `Lexicon` of personal words that reached `knownThreshold` and are NOT already in
-  /// `builtIn`. Rebuilt only when `_knownVersion` changes, so `Suggester.search` gets spatial typo correction,
-  /// completions and last-letter fixes for personal vocabulary with zero extra search logic.
-  public func knownLexicon(excluding builtIn: [Lexicon]) -> Lexicon? {
+  /// `builtIn`, together with the exact `_knownVersion` sampled under the same lock so `Suggester` never
+  /// pairs an immutable lexicon list with a mismatched version or beam cache.
+  public func knownLexiconSnapshot(excluding builtIn: [Lexicon]) -> (lexicon: Lexicon?, version: UInt64) {
     let ids = builtIn.map { ObjectIdentifier($0) }
     lock.lock()
     let ver = _knownVersion
     if cachedLexiconVersion == ver && cachedBuiltInIDs == ids {
       let lex = cachedLexicon
       lock.unlock()
-      return lex
+      return (lex, ver)
     }
     let candidates: [(String, UInt32)] = unigrams.compactMap { k, c in
       guard k.count >= 2, Int(c) >= knownThreshold else { return nil }
@@ -332,7 +332,12 @@ public final class PersonalLanguageModel: @unchecked Sendable {
       cachedLexicon = built
     }
     lock.unlock()
-    return built
+    return (built, ver)
+  }
+
+  /// Convenience wrapper returning only the `Lexicon?` from `knownLexiconSnapshot(excluding:)`.
+  public func knownLexicon(excluding builtIn: [Lexicon]) -> Lexicon? {
+    knownLexiconSnapshot(excluding: builtIn).lexicon
   }
 
   /// Clears all in-memory counts.
@@ -434,19 +439,10 @@ public final class PersonalLanguageModel: @unchecked Sendable {
     }
 
     if let r = resetObserved {
+      // The app reset the store after `baseReset`: discard every delta from that pre-reset generation so
+      // counts recorded before the user tapped Reset can never be resurrected on a later flush.
       lock.lock()
-      // Only wipe if no newer post-reset counts came in, else keep the new counts against the new reset stamp.
-      let newUni = deltaUnigrams, newBi = deltaBigrams, newDisp = deltaDisplay
       applySnapshotLocked(Snapshot(), resetStamp: r)
-      for (k, c) in newUni { unigrams[k] = c; totalWordsCount &+= UInt64(c); deltaUnigrams[k] = c; dirtyCount += 1 }
-      for (p, map) in newBi {
-        bigrams[p] = map
-        prevTotals[p] = map.values.reduce(0, +)
-        totalBigramEntries += map.count
-        deltaBigrams[p] = map
-      }
-      for (k, v) in newDisp { if let s = v { displayForms[k] = s }; deltaDisplay[k] = v }
-      if !newUni.isEmpty { _version &+= 1; _knownVersion &+= 1 }
       lock.unlock()
       return false
     }
@@ -486,6 +482,18 @@ public final class PersonalLanguageModel: @unchecked Sendable {
       lock.unlock()
     }
     return wrote
+  }
+
+  /// Synchronises memory with `directory` without clobbering unpersisted deltas after an I/O failure:
+  /// - When there are no pending writes, reloads the latest disk snapshot (picking up resets or other writers).
+  /// - When there are pending writes, flushes (which merges with disk on success, wipes cleanly on reset, or
+  ///   preserves the restored deltas in memory for retry if the write fails).
+  public func sync(with directory: URL) {
+    if pendingWrites == 0 {
+      load(from: directory)
+    } else {
+      _ = flush(to: directory)
+    }
   }
 
   /// Deletes the persisted count file and records a reset timestamp so any open keyboard drops pre-reset counts.

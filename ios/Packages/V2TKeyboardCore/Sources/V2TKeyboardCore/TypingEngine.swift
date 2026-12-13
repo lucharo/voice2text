@@ -63,6 +63,7 @@ public final class TypingEngine {
     didSet {
       if !recordPersonal {
         pendingPersonal = nil
+        pendingAfterAddressMark = false
         composingPersonal = nil
       }
     }
@@ -126,6 +127,10 @@ public final class TypingEngine {
   /// Most recently finished word, waiting to be confirmed as kept: committed once the user moves on (next word,
   /// return, send, disappear), discarded if they backspace into it, revert an autocorrect or undo an address.
   private var pendingPersonal: (word: String, previous: String?, sentenceStart: Bool)?
+  /// True when `pendingPersonal` was immediately followed by an address mark (".", ":", "+", "/") with no space
+  /// yet: if the next key continues without a space ("example.com", "https://"), the staged word is part of an
+  /// address and discarded; if a space or return follows ("done. "), it is ordinary punctuation and kept.
+  private var pendingAfterAddressMark = false
   /// Currently composing eligible word (not resynced, not in an address, typed while `recordPersonal` is true),
   /// recorded if the host clears the field without a trailing space (e.g. tapping Send in Messages).
   private var composingPersonal: (word: String, previous: String?, sentenceStart: Bool)?
@@ -158,6 +163,12 @@ public final class TypingEngine {
     if ch.isLetter || ch.isNumber || Self.isApostrophe(ch) && !composing.isEmpty {
       // "exmaple." then "c": an address, not a sentence end; put the word back as typed
       undoCorrectionBeforeMark()
+      // Uncorrected address prefix ("example.com"): a letter/digit right after an address mark with no space
+      // confirms the staged prefix belongs to an address, so drop it rather than flushing it.
+      if pendingAfterAddressMark {
+        pendingPersonal = nil
+        pendingAfterAddressMark = false
+      }
       if composing.isEmpty { flushPersonal() }  // starting the next word confirms the previous word was kept
       if lastSwipe != nil { spaceIfNeeded() }  // a letter after a swiped word starts the next word
       lastSwipe = nil
@@ -184,15 +195,25 @@ public final class TypingEngine {
     // a full stop after a corrected word's plus sign ("teh+.tag") is inside an email tag too; after full
     // stops only ("teh..."), it is an ellipsis still waiting for what follows
     if "@_+/:#\\=".contains(s) || s == "." && correctionThenMark?.contains(where: { $0 != "." }) == true { undoCorrectionBeforeMark() }
+    // A second address separator without a space ("https://", "foo+bar", "a/b") confirms an address prefix,
+    // while ordinary sentence punctuation clusters ("what?! ", "done... ") stay eligible until space or letters.
+    if pendingAfterAddressMark && "@_+/:#\\=".contains(s) {
+      pendingPersonal = nil
+      pendingAfterAddressMark = false
+    }
     // before "@" or "_" the word is an email address or a handle ("jhon@", "jhon_doe"): left as typed
-    let corrected = ["@", "_"].contains(s) ? { composing = []; pendingPersonal = nil; composingPersonal = nil; return false }() : commitWord()
+    let corrected = ["@", "_"].contains(s) ? { composing = []; pendingPersonal = nil; pendingAfterAddressMark = false; composingPersonal = nil; return false }() : commitWord()
     if attaches, autoSpace, before.hasSuffix(" ") {
       proxy.deleteBackward()
       proxy.insertText(s + " ")
       autoSpace = true
+      pendingAfterAddressMark = false
     } else {
       proxy.insertText(s)
       autoSpace = false
+      if pendingPersonal != nil, (Self.addressMarks.contains(s) || s == "/" || s == "\\") {
+        pendingAfterAddressMark = true
+      }
     }
     lastSwipe = nil
     lastSwipeContext = nil
@@ -207,6 +228,7 @@ public final class TypingEngine {
 
   public func space(now: TimeInterval = 0) {
     defer { lastSpaceAt = now }
+    pendingAfterAddressMark = false
     revertOffer = nil
     if composing.isEmpty, now - lastSpaceAt < Self.doubleTap, before.hasSuffix(" "),
        let prev = before.dropLast().last, prev.isLetter || prev.isNumber {
@@ -228,6 +250,7 @@ public final class TypingEngine {
   }
 
   public func returnKey() {
+    pendingAfterAddressMark = false
     revertOffer = nil
     commitWord()
     flushPersonal()
@@ -243,6 +266,7 @@ public final class TypingEngine {
   public func delete() {
     revertOffer = nil
     pendingPersonal = nil  // backspacing into a finished word means it was not kept
+    pendingAfterAddressMark = false
     if let c = lastCorrection, before.hasSuffix(c.replacement + " ") {
       proxy.deleteBackward()
       revertOffer = c.original
@@ -278,6 +302,7 @@ public final class TypingEngine {
   /// Delete held long enough to go a word at a time: the word before the cursor and the spaces after it.
   public func deleteWord() {
     pendingPersonal = nil
+    pendingAfterAddressMark = false
     composingPersonal = nil
     lastCorrection = nil
     lastCorrectionContext = nil
@@ -510,10 +535,17 @@ public final class TypingEngine {
   public func resync() {
     let tail = composingPersonal
     composingPersonal = nil
+    pendingAfterAddressMark = false
     // When the host cleared the field (e.g. Send tapped) or moved past our finished word, confirm the pending word.
     if before.isEmpty {
       flushPersonal()
-      if let tail { recordPending(tail) }
+      // iOS does not tell a keyboard whether an empty context came from Send or a Clear (⊗) button.
+      // Record an unspaced final word only when autocorrect is active (ruling out search/URL bars) AND the word
+      // is already a known lexicon word, so repeated Clear actions on unfinished or typo text can never pollute
+      // personal vocabulary or promote typos to known words.
+      if let tail, traits.autocorrect, suggester.isWord(tail.word) {
+        recordPending(tail)
+      }
     } else if let p = pendingPersonal, before.hasSuffix(p.word) || before.hasSuffix(p.word + " ") {
       flushPersonal()
     } else {
@@ -534,6 +566,7 @@ public final class TypingEngine {
   /// Discards any pending uncommitted word without recording it (e.g. entering a secure field or after Reset).
   public func discardPendingPersonal() {
     pendingPersonal = nil
+    pendingAfterAddressMark = false
     composingPersonal = nil
   }
 
@@ -541,6 +574,7 @@ public final class TypingEngine {
   public func flushPersonal() {
     guard let pending = pendingPersonal else { return }
     pendingPersonal = nil
+    pendingAfterAddressMark = false
     recordPending(pending)
   }
 

@@ -163,7 +163,7 @@ public final class Suggester: @unchecked Sendable {
   /// The beams of the last word searched, `beams[n]` before its nth letter: the next key carries the search on
   /// from where the last one stopped, and a delete steps back, rather than each key searching the word from
   /// its first letter (the bar took 17 to 23 ms a key ten letters into a word on an iPhone 17 Pro).
-  private var searchMemo: (keys: [TypedKey], beams: [[State]], tuning: [Double], lexicons: [ObjectIdentifier], personalID: ObjectIdentifier?, personalKnownVersion: UInt64)?
+  private var searchMemo: (keys: [TypedKey], beams: [[State]], tuning: [Double], lexicons: [ObjectIdentifier], personalLexID: ObjectIdentifier?, personalKnownVersion: UInt64)?
   /// The last word ranked: the bar, the bold slot and the emoji lookup all ask about the same letters after a key.
   private var rankMemo: (keys: [TypedKey], context: TypingContext, tuning: [Double], lexicons: [ObjectIdentifier], personalID: ObjectIdentifier?, personalVersion: UInt64, ranking: Ranking)?
 
@@ -237,9 +237,10 @@ public final class Suggester: @unchecked Sendable {
 
   private func rank(_ typed: [TypedKey], context: TypingContext) -> Ranking {
     let literal = String(typed.map(\.character))
-    let personalLex = personal?.knownLexicon(excluding: lexicons)
+    let personalSnap = personal?.knownLexiconSnapshot(excluding: lexicons)
+    let personalLex = personalSnap?.lexicon
     let allLexicons = lexicons + (personalLex.map { [$0] } ?? [])
-    let states = search(typed, personalLex: personalLex)
+    let states = search(typed, allLexicons: allLexicons, personalLex: personalLex, personalKnownVersion: personalSnap?.version ?? 0)
     var scored: [String: Suggestion] = [:], lastLetter: [String: Suggestion] = [:], corrections: [String: Suggestion] = [:]
     let typedLower = literal == literal.lowercased()
     let priors = languagePrior.priors(lexicons, primary: layout.language.rawValue, context: context)
@@ -765,19 +766,23 @@ public final class Suggester: @unchecked Sendable {
     return (w, personalOnlyPrior(w), 0.0, 0.0)
   }
 
-  func search(_ typed: [TypedKey], personalLex: Lexicon? = nil) -> [State] {
+  func search(_ typed: [TypedKey]) -> [State] {
+    let snap = personal?.knownLexiconSnapshot(excluding: lexicons)
+    let plex = snap?.lexicon
+    return search(typed, allLexicons: lexicons + (plex.map { [$0] } ?? []), personalLex: plex, personalKnownVersion: snap?.version ?? 0)
+  }
+
+  func search(_ typed: [TypedKey], allLexicons: [Lexicon], personalLex: Lexicon?, personalKnownVersion: UInt64) -> [State] {
     let u = Double(layout.unitWidth)
     let letters = typed.compactMap { t in Lexicon.fold(String(t.character)).first.map { (t, $0) } }  // apostrophes and hyphens are not in the keys
     let keys = letters.map(\.0), tuning = searchTuning, ids = lexicons.map { ObjectIdentifier($0) }
-    let pid = personal.map { ObjectIdentifier($0) }, pkver = personal?.knownVersion ?? 0
-    let pLex = personalLex ?? personal?.knownLexicon(excluding: lexicons)
-    let allLexicons = lexicons + (pLex.map { [$0] } ?? [])
+    let plexID = personalLex.map { ObjectIdentifier($0) }
     memoLock.lock()
     let memo = searchMemo
     memoLock.unlock()
     // beams[n]: the beam before letter n. Carried on from the last search as far as the keys are the same
     var beams: [[State]] = [allLexicons.indices.map { State(lex: $0, range: 0..<allLexicons[$0].count, prefix: [], cost: 0, edits: 0) }]
-    if let m = memo, m.tuning == tuning, m.lexicons == ids, m.personalID == pid, m.personalKnownVersion == pkver {
+    if let m = memo, m.tuning == tuning, m.lexicons == ids, m.personalLexID == plexID, m.personalKnownVersion == personalKnownVersion {
       var same = 0
       while same < min(m.keys.count, keys.count), m.keys[same] == keys[same] { same += 1 }
       beams = Array(m.beams.prefix(same + 1))
@@ -836,7 +841,7 @@ public final class Suggester: @unchecked Sendable {
       beams.append(kept)
     }
     memoLock.lock()
-    searchMemo = (keys, beams, tuning, ids, pid, pkver)
+    searchMemo = (keys, beams, tuning, ids, plexID, personalKnownVersion)
     memoLock.unlock()
     return beams[letters.count]
   }

@@ -354,12 +354,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       return
     }
     let model = personalModel ?? PersonalLanguageModel()
-    if personalModel == nil || reload {
-      personalQueue.sync {
-        _ = model.flush(to: dir)
-        model.load(from: dir)
-      }
+    if personalModel == nil {
+      personalQueue.sync { model.load(from: dir) }
       personalModel = model
+    } else if reload {
+      personalQueue.sync { model.sync(with: dir) }
     }
     engine.suggester.personal = model
     engine.recordPersonal = Self.unloggedReason(textDocumentProxy) == nil
