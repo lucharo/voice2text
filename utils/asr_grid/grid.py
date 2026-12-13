@@ -33,7 +33,6 @@ import argparse
 import json
 import os
 import random
-import re
 import sys
 import time
 from datetime import date
@@ -486,15 +485,38 @@ def release_cache() -> None:
     mx.clear_cache()
 
 
+def _bench_mod():
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from v2t import bench
+
+    return bench
+
+
 def measured(work) -> dict:
-    """`work()`'s result plus MLX's peak memory while it ran (weights included,
-    since they stay resident), in GB."""
+    """`work()`'s result plus peak memory while it ran (max of MLX Metal peak and
+    process physical footprint, weights included), in GB."""
     import mlx.core as mx
 
     mx.reset_peak_memory()
     result = work()
+    peak_gb = _bench_mod().peak_memory_gb(uses_mlx=True)
+    if peak_gb is None:
+        peak_gb = round(mx.get_peak_memory() / 1e9, 3)
     # a runtime outside this process (fluidaudio) reports its own peak
-    return {"peak_mem_gb": round(mx.get_peak_memory() / 1e9, 3), **result}
+    return {"peak_mem_gb": peak_gb, **result}
+
+
+def measured_engine(engine, work) -> dict:
+    """`work()`'s result with `peak_mem_gb` recorded for both MLX and non-MLX engines."""
+    if getattr(engine, "uses_mlx", True):
+        return measured(work)
+    result = work()
+    if "peak_mem_gb" not in result:
+        _current, peak_gb = _bench_mod().process_memory_gb()
+        if peak_gb is not None:
+            result = {"peak_mem_gb": peak_gb, **result}
+    return result
 
 
 # --- runtimes -----------------------------------------------------------------
@@ -1094,7 +1116,34 @@ RUNTIMES = {
 }
 
 
-def run(system: str, set_name: str, limit: int | None, tag: str | None = None) -> None:
+def _runs_path(out_path: Path) -> Path:
+    """Sidecar run-metadata log (`<system>.runs.jsonl`) beside `<system>.jsonl`, so
+    clip-row readers never see metadata lines."""
+    return out_path.with_name(f"{out_path.name.replace('.jsonl', '.runs.jsonl', 1)}")
+
+
+def _record_run(out_path: Path, meta: dict) -> None:
+    path = _runs_path(out_path)
+    with path.open("a") as f:
+        f.write(json.dumps(meta) + "\n")
+    os.chmod(path, 0o600)
+
+
+def cell_runs(set_name: str, system: str) -> list[dict]:
+    """Recorded hardware/load/memory metadata runs for `(set_name, system)`."""
+    base = system.removesuffix(CHUNKED)
+    suffix = ".chunked.runs.jsonl" if system.endswith(CHUNKED) else ".runs.jsonl"
+    return read_jsonl(RESULTS / set_name / f"{base}{suffix}")
+
+
+def run(
+    system: str,
+    set_name: str,
+    limit: int | None,
+    tag: str | None = None,
+    *,
+    cold_load: bool = False,
+) -> None:
     runtime, repo, mode = SYSTEMS[system]
     if runtime not in RUNTIMES:
         raise SystemExit(f"{system} runs through a local script kept out of the repo: uv run --script .ignored_scripts/wispr_api.py run --set {set_name}")
@@ -1112,43 +1161,67 @@ def run(system: str, set_name: str, limit: int | None, tag: str | None = None) -
     )
     if not todo:
         return
+    bench_mod = _bench_mod()
+    machine = bench_mod.machine_info()
+    start = machine_state()
+    load_cold_s: float | None = None
+    if cold_load and runtime == "parakeet-coreml":
+        load_cold_s = bench_mod.cold_coreml_load_s(repo)
+        if load_cold_s is not None:
+            print(f"cold Core ML load in {load_cold_s:.1f}s")
     t0 = time.perf_counter()
     engine = RUNTIMES[runtime](repo, mode)
-    print(f"loaded in {time.perf_counter() - t0:.1f}s")
+    load_s = time.perf_counter() - t0
+    print(f"loaded in {load_s:.1f}s ({bench_mod.format_machine(machine)})")
     warm = min(clips, key=lambda c: c["duration_s"])
+    t_warm = time.perf_counter()
     engine.run(warm)  # warm-up on the shortest clip: the first decode compiles kernels
+    warm_s = time.perf_counter() - t_warm
+    if load_cold_s is None:
+        load_cold_s = load_s + warm_s
     release_cache()
+    peaks: list[float] = []
     with out_path.open("a") as out:
         os.chmod(out_path, 0o600)
         for n, clip in enumerate(todo, 1):
             result = {
                 "id": clip["id"],
                 "duration_s": clip["duration_s"],
-                # MLX's peak means nothing for a Core ML engine: leave it out
-                **(measured(lambda: engine.run(clip)) if getattr(engine, "uses_mlx", True)
-                   else engine.run(clip)),
+                **measured_engine(engine, lambda c=clip: engine.run(c)),
             }
+            if result.get("peak_mem_gb") is not None:
+                peaks.append(result["peak_mem_gb"])
             out.write(json.dumps(result) + "\n")
             out.flush()
             release_cache()
             if n % 10 == 0 or n == len(todo):
                 print(f"  {n}/{len(todo)}", flush=True)
+    end = machine_state()
+    _record_run(
+        out_path,
+        {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "system": system,
+            "set": set_name,
+            "tag": tag,
+            "machine": machine,
+            "start": start,
+            "end": end,
+            "load_s": round(load_s, 3),
+            "load_warm_s": round(load_s, 3),
+            "load_cold_s": round(load_cold_s, 3),
+            "warm_s": round(warm_s, 3),
+            "peak_mem_gb": max(peaks) if peaks else bench_mod.peak_memory_gb(
+                uses_mlx=getattr(engine, "uses_mlx", True)
+            ),
+            "clips": len(todo),
+        },
+    )
 
 
 def machine_state() -> dict:
-    """Load, free memory and free disk, recorded beside every race."""
-    import shutil
-    import subprocess
-
-    pressure = subprocess.run(
-        ["memory_pressure"], capture_output=True, text=True, check=False
-    ).stdout
-    free = re.search(r"free percentage: (\d+)%", pressure)
-    return {
-        "load5": round(os.getloadavg()[1], 1),
-        "mem_free_pct": int(free.group(1)) if free else None,
-        "disk_free_gb": round(shutil.disk_usage("/").free / 1e9, 1),
-    }
+    """Machine hardware (chip, cores, memory_gb) plus live load, free memory and free disk."""
+    return _bench_mod().machine_state()
 
 
 def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None:
@@ -1162,14 +1235,17 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
     english_only = [s for s in systems if s in ENGLISH_ONLY]
     if english_only and any(c["lang"] != "en" for c in clips):
         raise SystemExit(f"{', '.join(english_only)}: English only, and {set_name} is not")
+    machine = _bench_mod().machine_info()
     start = machine_state()
     print(f"race on {set_name}, {len(clips)} clips, {start}")
     engines = {}
+    load_s: dict[str, float] = {}
     for system in systems:
         runtime, repo, mode = SYSTEMS[system]
         t0 = time.perf_counter()
         engines[system] = RUNTIMES[runtime](repo, mode)
-        print(f"  {system} loaded in {time.perf_counter() - t0:.1f}s")
+        load_s[system] = round(time.perf_counter() - t0, 3)
+        print(f"  {system} loaded in {load_s[system]:.1f}s")
     warm = min(clips, key=lambda c: c["duration_s"])
     for engine in engines.values():
         engine.run(warm)
@@ -1179,10 +1255,11 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
     for k, clip in enumerate(clips):
         order = systems[k % len(systems):] + systems[: k % len(systems)]
         for system in order:
-            work = lambda e=engines[system], c=clip: e.run(c)
-            # MLX's peak means nothing for an engine without MLX (Core ML, transformers)
-            row = {"id": clip["id"], "duration_s": clip["duration_s"],
-                   **(measured(work) if getattr(engines[system], "uses_mlx", True) else work())}
+            row = {
+                "id": clip["id"],
+                "duration_s": clip["duration_s"],
+                **measured_engine(engines[system], lambda e=engines[system], c=clip: e.run(c)),
+            }
             release_cache()
             waits[system].append(wait_s(system, row))
             outs[system].write(json.dumps(row) + "\n")
@@ -1202,8 +1279,8 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
             f"{np.mean(ratio < 1):.0%} of clips"
         )
     log = private_dir(GRID / "races") / f"{tag}-{set_name}.json"
-    log.write_text(json.dumps({"systems": systems, "set": set_name, "start": start,
-                               "end": end, "waits": waits}))
+    log.write_text(json.dumps({"systems": systems, "set": set_name, "machine": machine,
+                               "load_s": load_s, "start": start, "end": end, "waits": waits}))
     log.chmod(0o600)
 
 
@@ -1293,22 +1370,51 @@ def run_chunked(system: str, set_name: str, limit: int | None) -> None:
     print(f"{system} chunked on {set_name}: {len(done)} done, {len(todo)} to go")
     if not todo:
         return
+    bench_mod = _bench_mod()
+    machine = bench_mod.machine_info()
+    start = machine_state()
+    t0 = time.perf_counter()
     engine = RUNTIMES[runtime](repo, mode)
+    load_s = time.perf_counter() - t0
     warm = load_audio(min(clips, key=lambda c: c["duration_s"])["path"])
+    t_warm = time.perf_counter()
     engine.decode(warm[: CHUNK_S * SAMPLE_RATE])  # warm-up, one piece long
+    warm_s = time.perf_counter() - t_warm
     release_cache()
+    peaks: list[float] = []
     with out_path.open("a") as out:
         os.chmod(out_path, 0o600)
         for n, clip in enumerate(todo, 1):
             result = {"id": clip["id"], "duration_s": clip["duration_s"]}
             audio = load_audio(clip["path"])
-            work = lambda: chunked(engine, audio)
-            result.update(measured(work) if getattr(engine, "uses_mlx", True) else work())
+            result.update(measured_engine(engine, lambda a=audio: chunked(engine, a)))
+            if result.get("peak_mem_gb") is not None:
+                peaks.append(result["peak_mem_gb"])
             out.write(json.dumps(result) + "\n")
             out.flush()
             release_cache()
             if n % 10 == 0 or n == len(todo):
                 print(f"  {n}/{len(todo)}", flush=True)
+    end = machine_state()
+    _record_run(
+        out_path,
+        {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "system": f"{system}{CHUNKED}",
+            "set": set_name,
+            "machine": machine,
+            "start": start,
+            "end": end,
+            "load_s": round(load_s, 3),
+            "load_warm_s": round(load_s, 3),
+            "load_cold_s": round(load_s + warm_s, 3),
+            "warm_s": round(warm_s, 3),
+            "peak_mem_gb": max(peaks) if peaks else bench_mod.peak_memory_gb(
+                uses_mlx=getattr(engine, "uses_mlx", True)
+            ),
+            "clips": len(todo),
+        },
+    )
 
 
 # --- report -------------------------------------------------------------------
@@ -1484,6 +1590,20 @@ def score_set(set_name: str) -> list[dict]:
         )
         audio = sum(clips[cid]["duration_s"] for cid in common)
         peaks = [rows_by_id[cid].get("peak_mem_gb") for cid in common]
+        runs = cell_runs(set_name, system)
+        last_run = runs[-1] if runs else None
+        run_peaks = [r["peak_mem_gb"] for r in runs if r.get("peak_mem_gb") is not None]
+        peak_gb = (
+            max(peaks)
+            if None not in peaks
+            else (max(run_peaks) if run_peaks else None)
+        )
+        machines = []
+        for r in runs:
+            if m := r.get("machine"):
+                label = _bench_mod().format_machine(m)
+                if label not in machines:
+                    machines.append(label)
         rows.append(
             {
                 "system": system,
@@ -1503,7 +1623,10 @@ def score_set(set_name: str) -> list[dict]:
                 "audio_s": audio,
                 "rtf": busy / audio if audio else float("nan"),
                 # recorded since 2026-10-14; older cells have none
-                "peak_gb": max(peaks) if None not in peaks else None,
+                "peak_gb": peak_gb,
+                "load_cold_s": last_run.get("load_cold_s") if last_run else None,
+                "load_warm_s": last_run.get("load_warm_s") if last_run else None,
+                "machine": ", ".join(machines) if machines else None,
             }
         )
     return sorted(rows, key=lambda r: r["wer"])
@@ -1574,15 +1697,20 @@ def score_wispr_flow() -> list[dict]:
 
 
 def report() -> None:
-    lines = [f"# ASR grid, {date.today().isoformat()}", ""]
-    lines.append(
+    machine = _bench_mod().format_machine()
+    lines = [
+        f"# ASR grid, {date.today().isoformat()}",
+        "",
+        f"Report built on: **{machine}**.",
+        "",
         "WER: labelled sets against their references, counted the Open ASR Leaderboard's way "
         "(utils/asr_grid/oasr), with the 95% interval from resampling clips (calls for "
         "earnings22-aa); `wispr` against the leave-one-out "
         "consensus of the other systems (agreement, not truth). Wait: "
-        "seconds from release to final text. RTF: compute / audio. Peak: MLX's peak "
-        "memory on the worst clip, weights included (cells from 2026-10-14 on)."
-    )
+        "seconds from release to final text. RTF: compute / audio. Peak: max of MLX peak "
+        "and process physical footprint on the worst clip, weights included (cells from 2026-10-14 on). "
+        "Load: cold / warm load seconds from the cell's `.runs.jsonl`.",
+    ]
     for set_path in sorted(SETS.glob("*.jsonl")):
         rows = score_set(set_path.stem)
         if not rows:
@@ -1591,16 +1719,22 @@ def report() -> None:
             "",
             f"## {set_path.stem} ({rows[0]['n']} clips)",
             "",
-            "| system | mode | WER | 95% | wait p50 | p90 | max | RTF | peak |",
-            "|---|---|--:|--:|--:|--:|--:|--:|--:|",
+            "| system | mode | WER | 95% | wait p50 | p90 | max | RTF | peak | load (cold / warm) | machine |",
+            "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|---|",
         ]
         for r in rows:
             peak = "–" if r["peak_gb"] is None else f"{r['peak_gb']:.2f} GB"
             lo, hi = r.get("wer_95", (float("nan"),) * 2)
             band = "–" if lo != lo else f"{lo:.1%}–{hi:.1%}"
+            lc, lw = r.get("load_cold_s"), r.get("load_warm_s")
+            load_cell = "–" if (lc is None and lw is None) else (
+                f"{'–' if lc is None else f'{lc:.1f}s'} / {'–' if lw is None else f'{lw:.1f}s'}"
+            )
+            mach_cell = r.get("machine") or "–"
             lines.append(
                 f"| {r['system']} | {r['mode']} | {r['wer']:.1%} | {band} | {r['wait_p50']:.2f}s "
-                f"| {r['wait_p90']:.2f}s | {r['wait_max']:.2f}s | {r['rtf']:.3f} | {peak} |"
+                f"| {r['wait_p90']:.2f}s | {r['wait_max']:.2f}s | {r['rtf']:.3f} | {peak} "
+                f"| {load_cell} | {mach_cell} |"
             )
     path = GRID / f"{date.today().isoformat()}-report.md"
     path.write_text("\n".join(lines) + "\n")
@@ -1618,6 +1752,11 @@ def main(argv: list[str]) -> int:
     r.add_argument("--set", dest="set_name", required=True)
     r.add_argument("--limit", type=int)
     r.add_argument("--tag", help="write <system>.jsonl.<tag>, which the report ignores")
+    r.add_argument(
+        "--cold-load",
+        action="store_true",
+        help="for Core ML, also time a cold Neural Engine compile from an APFS clone",
+    )
     c = sub.add_parser("chunk", help="a whole-file system, piece by piece, on clips from 60 s")
     c.add_argument("--system", choices=sorted(SYSTEMS), required=True)
     c.add_argument("--set", dest="set_name", required=True)
@@ -1636,7 +1775,7 @@ def main(argv: list[str]) -> int:
     if a.command == "prepare":
         prepare()
     elif a.command == "run":
-        run(a.system, a.set_name, a.limit, a.tag)
+        run(a.system, a.set_name, a.limit, a.tag, cold_load=a.cold_load)
     elif a.command == "chunk":
         run_chunked(a.system, a.set_name, a.limit)
     elif a.command == "race":

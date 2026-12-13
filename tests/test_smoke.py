@@ -4103,8 +4103,192 @@ class V2TSmokeTests(unittest.TestCase):
         table = bench.md_stt_table(results, samples)
 
         self.assertIsNone(results["whisper:model"])
-        self.assertIn("| load | n/a |", table)
+        self.assertIn("| load (cold) | n/a |", table)
+        self.assertIn("| load (warm) | n/a |", table)
+        self.assertIn("| peak memory | n/a |", table)
         self.assertIn("| short (1.0s) | n/a |", table)
+
+    def test_bench_records_machine_hardware_cold_warm_load_and_peak_memory(self):
+        info = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "os": "macOS 26.0", "arch": "arm64"}
+        start_state = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "load5": 2.4, "mem_free_pct": 68, "disk_free_gb": 42.5}
+        end_state = {**start_state, "load5": 3.1}
+
+        live = bench.machine_info()
+        self.assertTrue(live["chip"])
+        self.assertGreater(live["cores"], 0)
+        if sys.platform == "darwin":
+            self.assertGreater(live["memory_gb"], 0)
+            self.assertEqual(bench.host_label(info), "Apple-M1-Pro-16GB")
+        self.assertEqual(bench.format_machine(info), "Apple M1 Pro · 8 cores · 16 GB")
+
+        samples = [("short", Path("short.wav"), 2.0)]
+        fake_stt = mock.Mock(transcribe=mock.Mock(return_value="hi"))
+        fake_clean = mock.Mock(cleanup=mock.Mock(return_value=("Hi.", 0.05, 0.12)))
+        with (
+            mock.patch.object(backends, "make_stt", return_value=fake_stt),
+            mock.patch.object(backends, "make_cleanup", return_value=fake_clean),
+            mock.patch.object(bench, "peak_memory_gb", return_value=1.23),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            stt_res = bench.bench_stt(["parakeet-coreml:m"], samples, repeat=1)
+            clean_res = bench.bench_cleanup(["mlx:m"], ["raw"], 1, "")
+
+        self.assertEqual(stt_res["parakeet-coreml:m"]["peak_mem_gb"], 1.23)
+        self.assertIn("load_cold", stt_res["parakeet-coreml:m"])
+        self.assertIn("load_warm", stt_res["parakeet-coreml:m"])
+        self.assertEqual(clean_res["mlx:m"]["peak_mem_gb"], 1.23)
+        self.assertIn("load_cold", clean_res["mlx:m"])
+        self.assertIn("load_warm", clean_res["mlx:m"])
+
+        stt_md = bench.md_stt_table(stt_res, samples)
+        clean_md = bench.md_cleanup_table(clean_res, ["raw"])
+        self.assertIn("| peak memory | 1.23 GB |", stt_md)
+        self.assertIn("| peak memory | 1.23 GB |", clean_md)
+
+        out_path = Path(self.tempdir.name) / "bench.md"
+        bench.write_results(stt_md + "\n\n" + clean_md, out_path, machine=info, start_state=start_state, end_state=end_state)
+        written = out_path.read_text()
+        self.assertIn("# v2t benchmark — Apple M1 Pro · 8 cores · 16 GB —", written)
+        self.assertIn("- **Machine:** Apple M1 Pro · 8 cores · 16 GB · macOS 26.0 · arm64", written)
+        self.assertIn("- **Start state:** load5 2.4 · memory free 68% · disk free 42.5 GB", written)
+        self.assertIn("- **End state:** load5 3.1 · memory free 68% · disk free 42.5 GB", written)
+
+    def test_e5_cache_prune_deletes_only_newly_added_bundle_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            build_dir = cache / "25G342"
+            existing = build_dir / "EXISTING_WARM_HASH"
+            existing.mkdir(parents=True)
+            (existing / "bundle.bin").write_bytes(b"warm")
+            with mock.patch.object(bench, "_e5_cache_dir", return_value=cache):
+                before = bench._e5_cache_entries()
+                added = build_dir / "ADDED_COLD_PROBE"
+                added.mkdir()
+                (added / "bundle.bin").write_bytes(b"cold")
+                bench._prune_e5_cache_added(before)
+            self.assertTrue(build_dir.is_dir())
+            self.assertTrue(existing.is_dir())
+            self.assertFalse(added.exists())
+
+    def test_grid_run_records_machine_load_and_peak_memory_in_sidecar_and_report(self):
+        from utils.asr_grid import grid
+
+        class FakeCoreML:
+            uses_mlx = False
+
+            def __init__(self, repo, mode):
+                pass
+
+            def run(self, clip):
+                return {"offline": "hello world", "offline_s": 0.2}
+
+        fake_info = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "os": "macOS 26.0", "arch": "arm64"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sets").mkdir()
+            (root / "results").mkdir()
+            clip = {"id": "c1", "text": "hello world", "lang": "en", "duration_s": 5.0, "path": "x.wav"}
+            (root / "sets" / "fixture.jsonl").write_text(json.dumps(clip) + "\n")
+            words = lambda text, lang: (text or "").lower().split()  # noqa: E731
+            errors = lambda ref, hyp, lang="en": 0 if ref == hyp else 1  # noqa: E731
+            with (
+                mock.patch.object(grid, "GRID", root),
+                mock.patch.object(grid, "SETS", root / "sets"),
+                mock.patch.object(grid, "RESULTS", root / "results"),
+                mock.patch.object(grid, "normalise", words),
+                mock.patch.object(grid, "edits", errors),
+                mock.patch.dict(grid.RUNTIMES, {"parakeet-coreml": FakeCoreML}),
+                mock.patch.object(bench, "machine_info", return_value=fake_info),
+                mock.patch.object(bench, "process_memory_gb", return_value=(0.12, 0.34)),
+                mock.patch.object(bench, "cold_coreml_load_s", return_value=14.2),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                grid.run("parakeet-v3-coreml", "fixture", limit=None, cold_load=True)
+                # Sidecar .runs.jsonl must not confuse incomplete_cells or score_set
+                self.assertEqual(grid.incomplete_cells("fixture"), {})
+                scored = grid.score_set("fixture")
+                grid.report()
+
+            runs = grid.read_jsonl(root / "results" / "fixture" / "parakeet-v3-coreml.runs.jsonl")
+            self.assertEqual(len(runs), 1)
+            self.assertEqual(runs[0]["machine"], fake_info)
+            self.assertEqual(runs[0]["start"]["chip"], "Apple M1 Pro")
+            self.assertEqual(runs[0]["start"]["cores"], 8)
+            self.assertEqual(runs[0]["start"]["memory_gb"], 16)
+            self.assertEqual(runs[0]["load_cold_s"], 14.2)
+            self.assertEqual(runs[0]["peak_mem_gb"], 0.34)
+
+            self.assertEqual(len(scored), 1)
+            self.assertEqual(scored[0]["peak_gb"], 0.34)
+            self.assertEqual(scored[0]["load_cold_s"], 14.2)
+            self.assertEqual(scored[0]["machine"], "Apple M1 Pro · 8 cores · 16 GB")
+
+            report_text = next(root.glob("*-report.md")).read_text()
+            self.assertIn("Apple M1 Pro · 8 cores · 16 GB", report_text)
+            self.assertIn("14.2s /", report_text)
+            self.assertIn("0.34 GB", report_text)
+
+    def test_cleanup_eval_writers_include_machine_load_and_peak_memory(self):
+        from utils.asr_grid import cleanup_bench
+        from utils.cleanup_speed import bench_cleanup, bench_streaming
+
+        fake_info = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "os": "macOS 26.0", "arch": "arm64"}
+        with mock.patch.object(bench, "machine_info", return_value=fake_info):
+            m = cleanup_bench._machine()
+        self.assertEqual((m["chip"], m["cores"], m["memory_gb"]), ("Apple M1 Pro", 8, 16))
+        self.assertEqual(
+            cleanup_bench._machine_cell([{"machine": fake_info}]),
+            "Apple M1 Pro · 8 cores · 16 GB",
+        )
+        self.assertEqual(
+            cleanup_bench._load_cell([{"load_cold_s": 3.4, "load_warm_s": 1.2}]),
+            "3.4s / 1.2s",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            row = {
+                "config": {
+                    "model": "qwen",
+                    "mode": "casual",
+                    "n_terms": 5,
+                    "machine": fake_info,
+                    "load_cold_s": 2.5,
+                    "load_warm_s": 1.1,
+                    "peak_mem_gb": 1.85,
+                },
+                "baseline_chunks": 1,
+                "prefix_same": True,
+                "lookup_same": True,
+                "baseline_s": 1.0,
+                "baseline_last_chunk_s": 1.0,
+                "prefix_s": 0.5,
+                "prefix_last_chunk_s": 0.5,
+                "lookup_s": 0.3,
+                "lookup_last_chunk_s": 0.3,
+            }
+            with mock.patch.object(bench_cleanup, "OUT", root), contextlib.redirect_stdout(io.StringIO()):
+                bench_cleanup.report([row])
+            text = next(root.glob("*-report.md")).read_text()
+            self.assertIn("Apple M1 Pro · 8 cores · 16 GB", text)
+            self.assertIn("2.50s / 1.10s", text)
+            self.assertIn("1.85 GB", text)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            srow = {
+                "id": 1, "audio_s": 40.0, "words": 100, "pieces": 3,
+                "batch_s": 1.2, "batch_chunks": 2,
+                "stream_during_s": 0.8, "stream_after_s": 0.4, "stream_total_s": 1.2,
+                "stream_chunks": 2, "early_words": 70, "identical": True,
+                "similarity": 1.0, "load": 3.0, "machine": fake_info,
+            }
+            with mock.patch.object(bench_streaming, "OUT", root), contextlib.redirect_stdout(io.StringIO()):
+                bench_streaming.report([srow], "qwen", machine=fake_info, load_cold_s=3.1, load_warm_s=1.4, peak_mem_gb=2.1)
+            stext = next(root.glob("*-report.md")).read_text()
+            self.assertIn("Apple M1 Pro · 8 cores · 16 GB", stext)
+            self.assertIn("3.10s / 1.40s", stext)
+            self.assertIn("2.10 GB", stext)
 
     def test_setup_recommends_the_real_parakeet_install(self):
         output = io.StringIO()

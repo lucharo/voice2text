@@ -1,9 +1,10 @@
-"""Benchmark STT and cleanup models -> a markdown grid.
+"""Benchmark STT and cleanup models -> a hardware-aware markdown grid.
 
-Each table is models-as-columns. STT and the default mlx cleanup need Apple Silicon;
-the ollama cleanup engine needs Ollama. Results are written under
-~/.v2t/benchmarks/results/ so you can collect a grid across machines. Absolute
-times reflect THAT machine — compare models within a run, not across machines.
+Each table is models-as-columns with machine hardware (chip, cores, memory), cold
+and warm load times, peak memory, and per-sample speed. STT and the default mlx
+cleanup need Apple Silicon; the ollama cleanup engine needs Ollama. Results are
+written under ~/.v2t/benchmarks/results/ so you can collect a grid across machines.
+Absolute times reflect THAT machine — compare models within a run, not across machines.
 
     just bench                     # both tables, default models, samples via `say`
     just bench --cleanup           # cleanup table only
@@ -13,10 +14,18 @@ times reflect THAT machine — compare models within a run, not across machines.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import gc
+import json
+import os
 import platform
+import re
+import resource
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import wave
 from datetime import date
@@ -25,6 +34,7 @@ from pathlib import Path
 from . import backends, config
 
 STT_MODELS = [
+    "parakeet-coreml:FluidInference/parakeet-tdt-0.6b-v3-coreml",
     "parakeet:mlx-community/parakeet-tdt-0.6b-v3",
     "parakeet:mlx-community/parakeet-tdt-0.6b-v2",
     "whisper:mlx-community/whisper-large-v3-turbo",
@@ -65,17 +75,339 @@ CLEANUP_SAMPLES = [
 ]
 
 
-def host_label() -> str:
+def _sysctl(key: str) -> str:
+    try:
+        return subprocess.run(
+            ["sysctl", "-n", key], capture_output=True, text=True, check=False
+        ).stdout.strip()
+    except OSError:
+        return ""
+
+
+def machine_info() -> dict:
+    """Hardware identity recorded beside every evaluation result: chip, cores, memory_gb."""
+    system = platform.system()
+    arch = platform.machine()
+    cores = os.cpu_count() or 0
+    memory_gb: int | None = None
+    if system == "Darwin":
+        chip = _sysctl("machdep.cpu.brand_string") or _sysctl("hw.model") or "Mac"
+        raw_cores = _sysctl("hw.ncpu")
+        if raw_cores.isdigit():
+            cores = int(raw_cores)
+        raw_mem = _sysctl("hw.memsize")
+        if raw_mem.isdigit():
+            memory_gb = round(int(raw_mem) / (1024**3))
+        ver = platform.mac_ver()[0]
+        os_label = f"macOS {ver}" if ver else "macOS"
+    else:
+        chip = ""
+        try:
+            for line in Path("/proc/cpuinfo").read_text().splitlines():
+                if line.lower().startswith("model name") and ":" in line:
+                    chip = line.split(":", 1)[1].strip()
+                    break
+        except OSError:
+            pass
+        chip = chip or platform.processor() or arch or system
+        try:
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            if pages > 0 and page_size > 0:
+                memory_gb = round(pages * page_size / (1024**3))
+        except (OSError, ValueError, AttributeError):
+            pass
+        os_label = f"{system} {platform.release()}".strip()
+    return {
+        "chip": chip,
+        "cores": cores,
+        "memory_gb": memory_gb,
+        "os": os_label,
+        "arch": arch,
+    }
+
+
+def format_machine(info: dict | None = None) -> str:
+    """One-line human summary, e.g. 'Apple M4 Pro · 14 cores · 48 GB'."""
+    info = info or machine_info()
+    parts = [info.get("chip") or "unknown"]
+    if info.get("cores"):
+        parts.append(f"{info['cores']} cores")
+    if info.get("memory_gb"):
+        parts.append(f"{info['memory_gb']} GB")
+    return " · ".join(parts)
+
+
+def machine_state(info: dict | None = None) -> dict:
+    """Machine identity plus live load, free memory and free disk."""
+    info = info or machine_info()
+    free_pct: int | None = None
     if platform.system() == "Darwin":
+        try:
+            pressure = subprocess.run(
+                ["memory_pressure"], capture_output=True, text=True, check=False
+            ).stdout
+            match = re.search(r"free percentage: (\d+)%", pressure)
+            if match:
+                free_pct = int(match.group(1))
+        except OSError:
+            pass
+    try:
+        load5 = round(os.getloadavg()[1], 1)
+    except OSError:
+        load5 = None
+    return {
+        "chip": info["chip"],
+        "cores": info["cores"],
+        "memory_gb": info["memory_gb"],
+        "load5": load5,
+        "mem_free_pct": free_pct,
+        "disk_free_gb": round(shutil.disk_usage("/").free / 1e9, 1),
+    }
 
-        def sysctl(key):
-            return subprocess.run(
-                ["sysctl", "-n", key], capture_output=True, text=True
-            ).stdout.strip()
 
-        chip = sysctl("machdep.cpu.brand_string") or sysctl("hw.model") or "mac"
-        return chip.replace(" ", "-")
-    return platform.machine() + "-" + platform.system().lower()
+def host_label(info: dict | None = None) -> str:
+    info = info or machine_info()
+    if platform.system() == "Darwin":
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", info["chip"].strip()).strip("-") or "mac"
+        if info.get("memory_gb"):
+            return f"{slug}-{info['memory_gb']}GB"
+        return slug
+    base = f"{info.get('arch') or platform.machine()}-{platform.system().lower()}"
+    return f"{base}-{info['memory_gb']}GB" if info.get("memory_gb") else base
+
+
+class _TaskVMInfoRev3(ctypes.Structure):
+    """macOS `struct task_vm_info` through rev3 (84 natural_t = 336 bytes):
+    carries `phys_footprint` (offset 144) and `ledger_phys_footprint_peak` (offset 168)."""
+
+    _fields_ = [
+        ("virtual_size", ctypes.c_uint64),
+        ("region_count", ctypes.c_int32),
+        ("page_size", ctypes.c_int32),
+        ("resident_size", ctypes.c_uint64),
+        ("resident_size_peak", ctypes.c_uint64),
+        ("device", ctypes.c_uint64),
+        ("device_peak", ctypes.c_uint64),
+        ("internal", ctypes.c_uint64),
+        ("internal_peak", ctypes.c_uint64),
+        ("external", ctypes.c_uint64),
+        ("external_peak", ctypes.c_uint64),
+        ("reusable", ctypes.c_uint64),
+        ("reusable_peak", ctypes.c_uint64),
+        ("purgeable_volatile_pmap", ctypes.c_uint64),
+        ("purgeable_volatile_resident", ctypes.c_uint64),
+        ("purgeable_volatile_virtual", ctypes.c_uint64),
+        ("compressed", ctypes.c_uint64),
+        ("compressed_peak", ctypes.c_uint64),
+        ("compressed_lifetime", ctypes.c_uint64),
+        ("phys_footprint", ctypes.c_uint64),
+        ("min_address", ctypes.c_uint64),
+        ("max_address", ctypes.c_uint64),
+        ("ledger_phys_footprint_peak", ctypes.c_int64),
+        ("_rev3_rest", ctypes.c_int64 * 20),
+    ]
+
+
+def process_memory_gb() -> tuple[float | None, float | None]:
+    """`(current_footprint_gb, peak_footprint_gb)` for this process, in decimal GB.
+
+    On macOS reads `task_info(TASK_VM_INFO)` (`phys_footprint` and
+    `ledger_phys_footprint_peak`), which includes unified-memory GPU buffers; falls
+    back to `ru_maxrss` on other platforms.
+    """
+    if platform.system() == "Darwin":
+        try:
+            libc = ctypes.CDLL(None, use_errno=True)
+            libc.mach_task_self.restype = ctypes.c_uint32
+            vm = _TaskVMInfoRev3()
+            count = ctypes.c_uint32(ctypes.sizeof(_TaskVMInfoRev3) // 4)
+            if libc.task_info(libc.mach_task_self(), 22, ctypes.byref(vm), ctypes.byref(count)) == 0:
+                current = vm.phys_footprint / 1e9
+                peak = max(vm.phys_footprint, max(0, vm.ledger_phys_footprint_peak)) / 1e9
+                return round(current, 3), round(peak, 3)
+        except OSError:
+            pass
+    try:
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # macOS reports bytes; Linux reports kilobytes.
+        peak_gb = (rss / 1e9) if platform.system() == "Darwin" else (rss * 1024 / 1e9)
+        return None, round(peak_gb, 3)
+    except OSError:
+        return None, None
+
+
+def _pid_footprint_gb(pid: int) -> float | None:
+    if platform.system() != "Darwin" or not Path("/usr/bin/footprint").exists():
+        return None
+    try:
+        out = subprocess.run(
+            ["/usr/bin/footprint", "-p", str(pid)], capture_output=True, text=True, check=False
+        ).stdout
+    except OSError:
+        return None
+    match = re.search(r"Footprint: ([\d.]+) (KB|MB|GB)", out)
+    if not match:
+        return None
+    scale = {"KB": 1e3, "MB": 1e6, "GB": 1e9}[match.group(2)]
+    return float(match.group(1)) * scale / 1e9
+
+
+def _pid_rss_gb(pid: int) -> float | None:
+    try:
+        out = subprocess.run(
+            ["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, check=False
+        ).stdout.strip()
+    except OSError:
+        return None
+    return (int(out) * 1024 / 1e9) if out.isdigit() else None
+
+
+def ollama_runner_gb() -> float | None:
+    """Memory held by Ollama's runner process(es), in decimal GB."""
+    try:
+        pids = subprocess.run(
+            ["pgrep", "-f", "ollama runner|lib/ollama/llama-server"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.split()
+    except OSError:
+        return None
+    sizes = [max(_pid_footprint_gb(int(p)) or 0.0, _pid_rss_gb(int(p)) or 0.0) for p in pids if p.isdigit()]
+    return round(sum(sizes), 3) if any(sizes) else None
+
+
+def peak_memory_gb(uses_mlx: bool = True, engine: str = "") -> float | None:
+    """Peak memory for the current benchmark step, in decimal GB.
+
+    Combines MLX's peak Metal allocation (which RSS misses on Apple Silicon) with the
+    kernel's peak physical footprint; for Ollama reports the runner process memory.
+    """
+    if engine == "ollama":
+        runner = ollama_runner_gb()
+        if runner is not None:
+            return runner
+    candidates: list[float] = []
+    _current, peak = process_memory_gb()
+    if peak is not None:
+        candidates.append(peak)
+    if uses_mlx and "mlx.core" in sys.modules:
+        try:
+            mx = sys.modules["mlx.core"]
+            candidates.append(mx.get_peak_memory() / 1e9)
+        except Exception:
+            pass
+    return round(max(candidates), 3) if candidates else None
+
+
+def _reset_mlx_peak() -> None:
+    if "mlx.core" in sys.modules:
+        try:
+            sys.modules["mlx.core"].reset_peak_memory()
+        except Exception:
+            pass
+
+
+def _release_memory() -> None:
+    gc.collect()
+    if "mlx.core" in sys.modules:
+        try:
+            backends.release_cache()
+        except Exception:
+            pass
+
+
+def _e5_cache_dir() -> Path:
+    return Path.home() / "Library/Caches/python/com.apple.e5rt.e5bundlecache"
+
+
+def _e5_cache_entries() -> set[Path]:
+    """Current per-model bundle entries under `e5bundlecache/<os-build>/<hash>`."""
+    cache = _e5_cache_dir()
+    if not cache.is_dir():
+        return set()
+    entries: set[Path] = set()
+    try:
+        for child in cache.iterdir():
+            if child.is_dir() and not child.is_symlink():
+                for item in child.iterdir():
+                    entries.add(item)
+            else:
+                entries.add(child)
+    except OSError:
+        pass
+    return entries
+
+
+def _prune_e5_cache_added(before: set[Path]) -> None:
+    """Remove only Core ML E5 bundle cache entries added since `before`, leaving
+    the `<os-build>` folder and every pre-existing warm cache entry intact."""
+    for entry in _e5_cache_entries() - before:
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def cold_coreml_load_s(model: str = "") -> float | None:
+    """Time a cold Core ML load by cloning the `.mlmodelc` folder via APFS CoW (`cp -cR`)
+    with fresh mtimes so Core ML prepares the Neural Engine from scratch, then deleting
+    both the clone and only the new E5 cache entries it added."""
+    if platform.system() != "Darwin":
+        return None
+    from . import coreml
+
+    repo = model or coreml.COREML_REPO
+    if repo not in (coreml.COREML_REPO, coreml.BARK_PRO_REPO):
+        source = Path(repo).expanduser()
+    else:
+        source = coreml.model_folder(repo=repo)
+    if coreml.missing_files(source):
+        return None
+    cache_before = _e5_cache_entries()
+    with tempfile.TemporaryDirectory(prefix="v2t-cold-coreml-") as tmp:
+        clone = Path(tmp) / "model"
+        # APFS copy-on-write clone takes milliseconds and uses almost no extra disk.
+        cp = subprocess.run(["cp", "-cR", str(source), str(clone)], capture_output=True, text=True, check=False)
+        if cp.returncode != 0:
+            shutil.copytree(source, clone)
+        now = time.time()
+        for root, dirs, files in os.walk(clone):
+            for name in files:
+                try:
+                    os.utime(Path(root) / name, (now, now))
+                except OSError:
+                    pass
+            for name in dirs:
+                try:
+                    os.utime(Path(root) / name, (now, now))
+                except OSError:
+                    pass
+        out_file = Path(tmp) / "cold.json"
+        probe = (
+            "import json, sys, time; from pathlib import Path; "
+            "from v2t.coreml import CoreMLParakeet; "
+            "t0 = time.perf_counter(); "
+            "m = CoreMLParakeet(Path(sys.argv[1])); "
+            "s = time.perf_counter() - t0; m.close(); "
+            "Path(sys.argv[2]).write_text(json.dumps({'load_cold': s}))"
+        )
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", probe, str(clone), str(out_file)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0 or not out_file.exists():
+                return None
+            return float(json.loads(out_file.read_text())["load_cold"])
+        finally:
+            _prune_e5_cache_added(cache_before)
 
 
 def wav_duration(path: Path) -> float:
@@ -115,63 +447,233 @@ def _median(xs: list[float]) -> float:
     return statistics.median(xs)
 
 
-def bench_stt(model_specs: list[str], samples, repeat: int) -> dict:
-    """{spec: {"load": s, sample_name: (proc_s, rtf)} | None}."""
-    results = {}
-    for spec in model_specs:
-        backend, _, model = spec.partition(":")
-        print(f"  STT {spec} ... loading")
-        t0 = time.perf_counter()
+def _bench_one_stt(
+    spec: str, samples: list[tuple[str, Path, float]], repeat: int, *, cold_coreml: bool = False
+) -> dict | None:
+    backend, _, model = spec.partition(":")
+    uses_mlx = backend != "parakeet-coreml"
+    load_cold: float | None = None
+    if backend == "parakeet-coreml" and cold_coreml:
+        print(f"  STT {spec} ... cold load (Neural Engine compile)")
         try:
-            stt = backends.make_stt(backend, model)
+            load_cold = cold_coreml_load_s(model)
         except (Exception, SystemExit) as error:
             print(f"    skipped ({error})")
-            results[spec] = None
-            continue
-        results[spec] = {"load": time.perf_counter() - t0}
-        for name, wav, dur in samples:
-            stt.transcribe(
-                str(wav)
-            )  # warm up: MLX compiles per input shape; the app warms up too
-            times = []
-            for _ in range(repeat):
-                t = time.perf_counter()
-                stt.transcribe(str(wav))
-                times.append(time.perf_counter() - t)
-            proc = _median(times)
-            results[spec][name] = (proc, dur / proc if proc else 0.0)
-            print(f"    {name} ({dur:.1f}s): {proc:.2f}s  RTF {dur / proc:.0f}x")
+            return None
+        if load_cold is not None:
+            print(f"    load (cold): {load_cold:.2f}s")
+    print(f"  STT {spec} ... loading")
+    _reset_mlx_peak()
+    t0 = time.perf_counter()
+    try:
+        stt = backends.make_stt(backend, model)
+    except (Exception, SystemExit) as error:
+        print(f"    skipped ({error})")
+        return None
+    load_warm = time.perf_counter() - t0
+    row: dict = {"load": load_warm, "load_warm": load_warm}
+    first_warm_done = False
+    for name, wav, dur in samples:
+        stt.transcribe(
+            str(wav)
+        )  # warm up: MLX compiles per input shape; the app warms up too
+        if not first_warm_done:
+            first_warm_done = True
+            if load_cold is None:
+                # For MLX/Whisper (or Core ML with --no-cold-coreml): load + first-call compile.
+                load_cold = time.perf_counter() - t0
+        times = []
+        for _ in range(repeat):
+            t = time.perf_counter()
+            stt.transcribe(str(wav))
+            times.append(time.perf_counter() - t)
+        proc = _median(times)
+        row[name] = (proc, dur / proc if proc else 0.0)
+        print(f"    {name} ({dur:.1f}s): {proc:.2f}s  RTF {dur / proc:.0f}x")
+    row["load_cold"] = load_cold if load_cold is not None else load_warm
+    row["peak_mem_gb"] = peak_memory_gb(uses_mlx=uses_mlx)
+    peak_str = f"{row['peak_mem_gb']:.2f} GB" if row["peak_mem_gb"] is not None else "n/a"
+    print(
+        f"    load cold/warm: {row['load_cold']:.2f}s / {row['load_warm']:.2f}s  peak: {peak_str}"
+    )
+    getattr(stt, "close", lambda: None)()
+    del stt
+    _release_memory()
+    return row
+
+
+def _run_isolated(worker_args: list[str]) -> dict | None:
+    with tempfile.TemporaryDirectory(prefix="v2t-bench-worker-") as tmp:
+        out_path = Path(tmp) / "result.json"
+        proc = subprocess.run(
+            [sys.executable, "-m", "v2t.bench", *worker_args, "--_worker-out", str(out_path)],
+            check=False,
+        )
+        if proc.returncode != 0 or not out_path.exists():
+            return None
+        data = json.loads(out_path.read_text())
+        if data is None:
+            return None
+        # JSON turns 2-element tuples into lists; convert sample cells back to tuples.
+        for key, value in list(data.items()):
+            if isinstance(value, list) and len(value) == 2:
+                data[key] = (float(value[0]), float(value[1]))
+        return data
+
+
+def _measure_fresh_warm_load_stt(spec: str) -> float | None:
+    backend, _, model = spec.partition(":")
+    with tempfile.TemporaryDirectory(prefix="v2t-bench-warm-") as tmp:
+        out_path = Path(tmp) / "warm.json"
+        probe = (
+            "import json, sys, time; from pathlib import Path; from v2t import backends; "
+            "t0 = time.perf_counter(); m = backends.make_stt(sys.argv[1], sys.argv[2]); "
+            "s = time.perf_counter() - t0; getattr(m, 'close', lambda: None)(); "
+            "Path(sys.argv[3]).write_text(json.dumps({'load_warm': s}))"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe, backend, model, str(out_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not out_path.exists():
+            return None
+        return float(json.loads(out_path.read_text())["load_warm"])
+
+
+def _measure_fresh_warm_load_cleanup(spec: str, url: str) -> float | None:
+    engine, _, model = spec.partition(":")
+    with tempfile.TemporaryDirectory(prefix="v2t-bench-warm-") as tmp:
+        out_path = Path(tmp) / "warm.json"
+        probe = (
+            "import json, sys, time; from pathlib import Path; from v2t import backends; "
+            "t0 = time.perf_counter(); backends.make_cleanup(sys.argv[1], sys.argv[2], sys.argv[3]); "
+            "s = time.perf_counter() - t0; "
+            "Path(sys.argv[4]).write_text(json.dumps({'load_warm': s}))"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe, engine, model, url, str(out_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not out_path.exists():
+            return None
+        return float(json.loads(out_path.read_text())["load_warm"])
+
+
+def bench_stt(
+    model_specs: list[str],
+    samples,
+    repeat: int,
+    *,
+    isolate: bool = False,
+    cold_coreml: bool = False,
+) -> dict:
+    """{spec: {"load": s, "load_cold": s, "load_warm": s, "peak_mem_gb": gb, sample_name: (proc_s, rtf)} | None}."""
+    results = {}
+    for spec in model_specs:
+        if isolate:
+            audio_dir = samples[0][1].parent if samples else config.home() / "bench-audio"
+            args = [
+                "--_worker-stt",
+                spec,
+                "--repeat",
+                str(repeat),
+                "--audio",
+                str(audio_dir),
+            ]
+            if not cold_coreml:
+                args.append("--no-cold-coreml")
+            row = _run_isolated(args)
+            if row is not None:
+                warm = _measure_fresh_warm_load_stt(spec)
+                if warm is not None:
+                    row["load_warm"] = warm
+                    row["load"] = warm
+            results[spec] = row
+        else:
+            results[spec] = _bench_one_stt(spec, samples, repeat, cold_coreml=cold_coreml)
     return results
 
 
-def bench_cleanup(specs: list[str], samples: list[str], repeat: int, url: str) -> dict:
-    """{spec: {sample_idx: (ttft_s, total_s)} | None}. spec is 'engine:model'."""
+def _bench_one_cleanup(spec: str, samples: list[str], repeat: int, url: str) -> dict | None:
+    engine, _, model = spec.partition(":")
+    print(f"  cleanup {spec} ...")
+    _reset_mlx_peak()
+    t0 = time.perf_counter()
+    try:
+        cleaner = backends.make_cleanup(engine, model, url)
+        load_warm = time.perf_counter() - t0
+        cleaner.cleanup("hi")  # warm / pull / build prefix cache & compile kernels
+        load_cold = time.perf_counter() - t0
+    except (
+        Exception,
+        SystemExit,
+    ) as e:  # one missing engine shouldn't abort the run
+        print(f"    skipped ({e})")
+        return None
+    row: dict = {"load": load_warm, "load_cold": load_cold, "load_warm": load_warm}
+    for i, sample in enumerate(samples):
+        ttfts, totals = [], []
+        for _ in range(repeat):
+            _text, ttft, total = cleaner.cleanup(sample)
+            ttfts.append(ttft if ttft is not None else total)
+            totals.append(total)
+        row[i] = (_median(ttfts), _median(totals))
+        print(f"    sample {i}: ttft {row[i][0]:.2f}s  total {row[i][1]:.2f}s")
+    row["peak_mem_gb"] = peak_memory_gb(uses_mlx=(engine == "mlx"), engine=engine)
+    peak_str = f"{row['peak_mem_gb']:.2f} GB" if row["peak_mem_gb"] is not None else "n/a"
+    print(f"    load cold/warm: {row['load_cold']:.2f}s / {row['load_warm']:.2f}s  peak: {peak_str}")
+    del cleaner
+    _release_memory()
+    return row
+
+
+def bench_cleanup(
+    specs: list[str],
+    samples: list[str],
+    repeat: int,
+    url: str,
+    *,
+    isolate: bool = False,
+) -> dict:
+    """{spec: {"load": s, "load_cold": s, "load_warm": s, "peak_mem_gb": gb, sample_idx: (ttft_s, total_s)} | None}."""
     results = {}
     for spec in specs:
-        engine, _, model = spec.partition(":")
-        print(f"  cleanup {spec} ...")
-        try:
-            cleaner = backends.make_cleanup(engine, model, url)
-            cleaner.cleanup("hi")  # warm / pull
-        except (
-            Exception,
-            SystemExit,
-        ) as e:  # one missing engine shouldn't abort the run
-            print(f"    skipped ({e})")
-            results[spec] = None
-            continue
-        results[spec] = {}
-        for i, sample in enumerate(samples):
-            ttfts, totals = [], []
-            for _ in range(repeat):
-                _text, ttft, total = cleaner.cleanup(sample)
-                ttfts.append(ttft if ttft is not None else total)
-                totals.append(total)
-            results[spec][i] = (_median(ttfts), _median(totals))
-            print(
-                f"    sample {i}: ttft {results[spec][i][0]:.2f}s  total {results[spec][i][1]:.2f}s"
+        if isolate:
+            row = _run_isolated(
+                [
+                    "--_worker-cleanup",
+                    spec,
+                    "--repeat",
+                    str(repeat),
+                    "--url",
+                    url,
+                ]
             )
+            if row is not None:
+                # JSON turns integer sample keys ("0", "1", "2") into strings; restore ints.
+                for key in list(row):
+                    if isinstance(key, str) and key.isdigit():
+                        row[int(key)] = row.pop(key)
+                warm = _measure_fresh_warm_load_cleanup(spec, url)
+                if warm is not None:
+                    row["load_warm"] = warm
+                    row["load"] = warm
+            results[spec] = row
+        else:
+            results[spec] = _bench_one_cleanup(spec, samples, repeat, url)
     return results
+
+
+def _fmt_sec(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.2f}s" if value < 1.0 else f"{value:.1f}s"
+
+
+def _fmt_mem(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.2f} GB"
 
 
 def md_stt_table(results: dict, samples) -> str:
@@ -184,11 +686,28 @@ def md_stt_table(results: dict, samples) -> str:
     head = "| sample | " + " | ".join(label(s) for s in specs) + " |"
     sep = "|---|" + "|".join("--:" for _ in specs) + "|"
     rows = [
-        "| load | "
+        "| load (cold) | "
         + " | ".join(
-            "n/a" if results[s] is None else f"{results[s]['load']:.1f}s" for s in specs
+            "n/a"
+            if results[s] is None
+            else _fmt_sec(results[s].get("load_cold", results[s].get("load")))
+            for s in specs
         )
-        + " |"
+        + " |",
+        "| load (warm) | "
+        + " | ".join(
+            "n/a"
+            if results[s] is None
+            else _fmt_sec(results[s].get("load_warm", results[s].get("load")))
+            for s in specs
+        )
+        + " |",
+        "| peak memory | "
+        + " | ".join(
+            "n/a" if results[s] is None else _fmt_mem(results[s].get("peak_mem_gb"))
+            for s in specs
+        )
+        + " |",
     ]
     for name, _wav, dur in samples:
         cells = " | ".join(
@@ -198,9 +717,15 @@ def md_stt_table(results: dict, samples) -> str:
             for s in specs
         )
         rows.append(f"| {name} ({dur:.1f}s) | {cells} |")
-    note = "\n_Cells: transcription time (real-time factor). Higher RTF = faster._"
+    note = (
+        "\n_Cells: transcription time (real-time factor). Higher RTF = faster. "
+        "Cold load: for Core ML, an APFS clone with fresh timestamps forcing Neural Engine preparation; "
+        "for MLX/Whisper, fresh-process load plus first-call compile. "
+        "Warm load: fresh-process load with caches warm. Peak memory: max of MLX peak and process physical footprint "
+        "(Core ML's Neural Engine buffers in `aned` sit outside the engine process)._"
+    )
     return (
-        "\n".join(["**Speech-to-text** — time & RTF", "", head, sep, *rows])
+        "\n".join(["**Speech-to-text** — load, peak memory, time & RTF", "", head, sep, *rows])
         + "\n"
         + note
     )
@@ -220,6 +745,30 @@ def md_cleanup_table(results: dict, samples: list[str]) -> str:
     head = "| sample | " + " | ".join(label(s) for s in specs) + " |"
     sep = "|---|" + "|".join("--:" for _ in specs) + "|"
     rows = [
+        "| load (cold) | "
+        + " | ".join(
+            "n/a"
+            if results[s] is None
+            else _fmt_sec(results[s].get("load_cold", results[s].get("load")))
+            for s in specs
+        )
+        + " |",
+        "| load (warm) | "
+        + " | ".join(
+            "n/a"
+            if results[s] is None
+            else _fmt_sec(results[s].get("load_warm", results[s].get("load")))
+            for s in specs
+        )
+        + " |",
+        "| peak memory | "
+        + " | ".join(
+            "n/a" if results[s] is None else _fmt_mem(results[s].get("peak_mem_gb"))
+            for s in specs
+        )
+        + " |",
+    ]
+    rows += [
         f"| {i} | " + " | ".join(cell(s, i) for s in specs) + " |"
         for i in range(len(samples))
     ]
@@ -233,20 +782,57 @@ def md_cleanup_table(results: dict, samples: list[str]) -> str:
             f"{_median([r[i][1] for i in range(len(samples))]):.2f}s"
         )
     rows.append("| **median** | " + " | ".join(med) + " |")
-    note = "\n_Cells: time-to-first-token / total. Lower is better._"
+    note = (
+        "\n_Cells: time-to-first-token / total. Lower is better. "
+        "Cold load: fresh-process load plus first-call prefix cache & kernel compile. "
+        "Warm load: fresh-process load with caches warm. "
+        "Peak memory: max of MLX peak and process physical footprint (Ollama: runner process)._"
+    )
     return (
-        "\n".join(["**Text cleanup** — TTFT & total", "", head, sep, *rows])
+        "\n".join(["**Text cleanup** — load, peak memory, TTFT & total", "", head, sep, *rows])
         + "\n"
         + note
     )
 
 
-def write_results(body: str, out: Path | None) -> Path:
+def _format_state(label: str, state: dict | None) -> str | None:
+    if not state:
+        return None
+    parts = []
+    if state.get("load5") is not None:
+        parts.append(f"load5 {state['load5']}")
+    if state.get("mem_free_pct") is not None:
+        parts.append(f"memory free {state['mem_free_pct']}%")
+    if state.get("disk_free_gb") is not None:
+        parts.append(f"disk free {state['disk_free_gb']} GB")
+    return f"- **{label}:** " + " · ".join(parts) if parts else None
+
+
+def write_results(
+    body: str,
+    out: Path | None,
+    *,
+    machine: dict | None = None,
+    start_state: dict | None = None,
+    end_state: dict | None = None,
+) -> Path:
+    info = machine or machine_info()
     out = out or (
-        config.home() / "benchmarks/results" / f"{date.today()}-{host_label()}.md"
+        config.home() / "benchmarks/results" / f"{date.today()}-{host_label(info)}.md"
     )
     out.parent.mkdir(parents=True, exist_ok=True)
-    header = f"# v2t benchmark — {host_label()} — {date.today()}\n\n_Compare models within this file; absolute times are machine-specific._\n\n"
+    meta_lines = [
+        f"- **Machine:** {format_machine(info)} · {info.get('os', '')} · {info.get('arch', '')}".rstrip(" ·"),
+    ]
+    if start_line := _format_state("Start state", start_state):
+        meta_lines.append(start_line)
+    if end_line := _format_state("End state", end_state):
+        meta_lines.append(end_line)
+    header = (
+        f"# v2t benchmark — {format_machine(info)} — {date.today()}\n\n"
+        + "\n".join(meta_lines)
+        + "\n\n_Compare models within this file; absolute times are machine-specific._\n\n"
+    )
     out.write_text(header + body + "\n")
     return out
 
@@ -282,7 +868,41 @@ def main(argv: list[str]) -> int:
     )
     p.add_argument("--url", default="http://localhost:11434", help="ollama base url")
     p.add_argument("--out", type=Path, help="results markdown path")
+    p.add_argument(
+        "--no-isolate",
+        action="store_true",
+        help="run all models in one process instead of one fresh subprocess per model",
+    )
+    p.add_argument(
+        "--no-cold-coreml",
+        action="store_true",
+        help="skip the APFS-clone Core ML cold Neural Engine compile probe",
+    )
+    # Internal single-model worker flags for isolated peak-memory and load timing.
+    p.add_argument("--_worker-stt", help=argparse.SUPPRESS)
+    p.add_argument("--_worker-cleanup", help=argparse.SUPPRESS)
+    p.add_argument("--_worker-out", type=Path, help=argparse.SUPPRESS)
     a = p.parse_args(argv)
+
+    if a._worker_stt:
+        samples = ensure_samples(a.audio)
+        row = _bench_one_stt(
+            a._worker_stt, samples, a.repeat, cold_coreml=not a.no_cold_coreml
+        )
+        if a._worker_out is not None:
+            a._worker_out.write_text(json.dumps(row))
+        return 0
+    if a._worker_cleanup:
+        row = _bench_one_cleanup(a._worker_cleanup, CLEANUP_SAMPLES, a.repeat, a.url)
+        if a._worker_out is not None:
+            a._worker_out.write_text(json.dumps(row))
+        return 0
+
+    info = machine_info()
+    start_state = machine_state(info)
+    isolate = not a.no_isolate
+    cold_coreml = not a.no_cold_coreml
+    print(f"Machine: {format_machine(info)} ({info['os']}, {info['arch']})")
 
     do_stt = a.stt or not a.cleanup
     do_cleanup = a.cleanup or not a.stt
@@ -292,18 +912,40 @@ def main(argv: list[str]) -> int:
         print("Speech-to-text:")
         samples = ensure_samples(a.audio)
         sections.append(
-            md_stt_table(bench_stt(a.stt_models, samples, a.repeat), samples)
+            md_stt_table(
+                bench_stt(
+                    a.stt_models,
+                    samples,
+                    a.repeat,
+                    isolate=isolate,
+                    cold_coreml=cold_coreml,
+                ),
+                samples,
+            )
         )
     if do_cleanup:
         print("Text cleanup:")
         sections.append(
             md_cleanup_table(
-                bench_cleanup(a.cleanup_models, CLEANUP_SAMPLES, a.repeat, a.url),
+                bench_cleanup(
+                    a.cleanup_models,
+                    CLEANUP_SAMPLES,
+                    a.repeat,
+                    a.url,
+                    isolate=isolate,
+                ),
                 CLEANUP_SAMPLES,
             )
         )
 
-    out = write_results("\n\n".join(sections), a.out)
+    end_state = machine_state(info)
+    out = write_results(
+        "\n\n".join(sections),
+        a.out,
+        machine=info,
+        start_state=start_state,
+        end_state=end_state,
+    )
     print(f"\nwrote {out}")
     print("\n" + "\n\n".join(sections))
     return 0
