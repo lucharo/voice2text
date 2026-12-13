@@ -4240,7 +4240,8 @@ class V2TSmokeTests(unittest.TestCase):
         # so another concurrently resident Ollama model never contaminates the reading,
         # and missing/unattributed models return None (never Python client memory).
         ps_models = [
-            {"name": "llama3:8b", "size": 5_000_000_000},
+            {"name": "qwen3:8b", "size": 5_000_000_000},
+            {"name": "qwen3:latest", "size": 2_400_000_000},
             {"name": "qwen3:1.7b", "size": 1_850_000_000},
         ]
         with (
@@ -4256,12 +4257,22 @@ class V2TSmokeTests(unittest.TestCase):
                 ),
                 1.85,
             )
+            # Untagged model resolves to :latest, never matching qwen3:8b listed earlier
+            self.assertEqual(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id="qwen3",
+                ),
+                2.4,
+            )
             self.assertIsNone(
                 bench.peak_memory_gb(
                     uses_mlx=False,
                     engine="ollama",
                     url="http://localhost:11434",
-                    model_id="other:latest",
+                    model_id="other",
                 )
             )
             self.assertIsNone(

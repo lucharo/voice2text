@@ -277,19 +277,23 @@ def _ollama_ps_models(url: str) -> list[dict] | None:
     return models if isinstance(models, list) else None
 
 
+def _normalize_ollama_name(name: str) -> str:
+    norm = name.strip().lower()
+    if not norm:
+        return ""
+    return norm if ":" in norm.rsplit("/", 1)[-1] else f"{norm}:latest"
+
+
 def _match_ollama_ps_entry(models: list[dict], model_id: str) -> dict | None:
-    target = model_id.strip().lower()
+    target = _normalize_ollama_name(model_id)
     if not target:
         return None
-    target_base = target.partition(":")[0]
     for entry in models:
         if not isinstance(entry, dict):
             continue
         for attr in ("name", "model"):
-            seen = str(entry.get(attr) or "").strip().lower()
-            if not seen:
-                continue
-            if seen == target or (":" not in target and seen.partition(":")[0] == target_base):
+            seen = _normalize_ollama_name(str(entry.get(attr) or ""))
+            if seen and seen == target:
                 return entry
     return None
 
