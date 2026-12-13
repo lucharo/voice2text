@@ -6,6 +6,7 @@
 #   PillAccessibilityTests.swift the Mac pill's Electron/browser accessibility switch lifecycle
 #   PillSpaceTests.swift         the Mac pill's Space recovery, panel renewal and hide/show lifecycle
 #   MenuAppModeTests.swift       the Mac menu's per-app processing mode row (#233)
+#   PillTimerTests.swift         the Mac pill's recording elapsed-time counter
 set -euo pipefail
 repo="${0:A:h:h:h}"
 out="$(mktemp -d)"
@@ -36,9 +37,13 @@ xcrun swiftc -parse-as-library -target "$target" \
 xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/MenuViews.swift" "$repo/tests/native/MenuAppModeTests.swift" \
   -framework AppKit -o "$out/menu-app-mode-tests"
+xcrun swiftc -parse-as-library -target "$target" \
+  "$out/PillSlice.swift" "$repo/tests/native/PillTimerTests.swift" \
+  -framework AppKit -framework ApplicationServices -o "$out/pill-timer-tests"
 "$out/dictionary-sync-tests"
 "$out/external-engine-tests"
 "$out/spelled-acronyms-tests"
 "$out/pill-accessibility-tests"
 "$out/pill-space-tests" -pillPlacement bottom
 "$out/menu-app-mode-tests"
+"$out/pill-timer-tests"
