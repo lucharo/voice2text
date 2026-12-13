@@ -82,13 +82,52 @@ struct MenuAppModeTests {
         check(thirdPicked == "cleanup", "expected 3-mode callback to report cleanup")
         print("ok   extensible to additional processing modes")
 
+        // 4) Dual overrides (both bundle ID and display name) are cleared or deduplicated atomically
+        let dualOverrides = [
+            "Ghostty": "cleanup",
+            "com.mitchellh.ghostty": "cleanup",
+            "Slack": "none",
+        ]
+        let clearBoth = PerAppModeSettings.settingPairs(
+            appName: "Ghostty",
+            bundleID: "com.mitchellh.ghostty",
+            chosenMode: "none",
+            defaultMode: "none",
+            overrides: dualOverrides
+        )
+        check(
+            clearBoth == ["cleanup.apps.com.mitchellh.ghostty", "default", "cleanup.apps.Ghostty", "default"],
+            "expected selecting default mode to clear both overrides, got \(clearBoth)"
+        )
+        let resetBoth = PerAppModeSettings.resetPairs(
+            appName: "Ghostty",
+            bundleID: "com.mitchellh.ghostty",
+            overrides: dualOverrides
+        )
+        check(
+            resetBoth == ["cleanup.apps.com.mitchellh.ghostty", "default", "cleanup.apps.Ghostty", "default"],
+            "expected reset to clear both overrides, got \(resetBoth)"
+        )
+        let setAndDedupe = PerAppModeSettings.settingPairs(
+            appName: "Ghostty",
+            bundleID: "com.mitchellh.ghostty",
+            chosenMode: "cleanup",
+            defaultMode: "none",
+            overrides: dualOverrides
+        )
+        check(
+            setAndDedupe == ["cleanup.apps.com.mitchellh.ghostty", "cleanup", "cleanup.apps.Ghostty", "default"],
+            "expected non-default selection to keep bundle key and clear duplicate name key, got \(setAndDedupe)"
+        )
+        print("ok   dual bundle-ID + name overrides clear and deduplicate atomically")
+
         // Optional: --render <output.png> writes a 2x Retina offscreen render of the real menu rows.
         if let idx = CommandLine.arguments.firstIndex(of: "--render"),
            idx + 1 < CommandLine.arguments.count {
             renderPreview(to: CommandLine.arguments[idx + 1], modes: twoModes)
         }
 
-        print("all 3 menu app mode cases passed")
+        print("all 4 menu app mode cases passed")
     }
 
     static func findSegmented(in view: NSView) -> NSSegmentedControl? {

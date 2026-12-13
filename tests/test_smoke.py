@@ -4392,6 +4392,33 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertIn("invalid processing mode", str(refused.exception))
         self.assertEqual(config.config_path().read_text(), before)
 
+        # Quoted dotted table headers and [[array]] headers end [cleanup] cleanly
+        # so unrelated tables' keys are never overwritten or deleted.
+        config.write_config(
+            '[cleanup]\nmode = "casual"\n\n["profile.name"]\nmode = "strict"\n\n[[extra]]\nmode = "keep"\n'
+        )
+        config.set_value("cleanup.mode", "strict")
+        doc = tomllib.loads(config.config_path().read_text())
+        self.assertEqual(doc["cleanup"]["mode"], "strict")
+        self.assertEqual(doc["profile.name"]["mode"], "strict")
+        self.assertEqual(doc["extra"][0]["mode"], "keep")
+
+        # Repairing an already-invalid config value via `v2t config set` succeeds
+        # (both standard keys and `[cleanup.apps]` entries), while unrelated writes still reject it.
+        config.write_config('[cleanup]\nmode = "stricts"\n')
+        config.set_value("cleanup.mode", "strict")
+        self.assertEqual(config.load().mode, "strict")
+
+        config.write_config('[cleanup]\nenabled = true\n\n[cleanup.apps]\nSlack = "bogus"\n')
+        with self.assertRaises(SystemExit):
+            config.set_value("hotkey.key", "cmd_r")
+        config.set_value("cleanup.apps.Slack", "none")
+        self.assertEqual(config.load().app_modes, {"Slack": "none"})
+
+        config.write_config('[cleanup]\nenabled = true\n\n[cleanup.apps]\nSlack = "bogus"\n')
+        config.set_value("cleanup.apps.Slack", "default")
+        self.assertEqual(config.load().app_modes, {})
+
     def test_dictation_applies_frontmost_app_processing_mode_and_skips_early_cleanup_in_terminals(self):
         config.ensure_dirs()
         speech = np.full((16000, 1), 0.1, dtype=np.float32)

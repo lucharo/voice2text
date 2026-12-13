@@ -648,25 +648,31 @@ def set_values(pairs: list[tuple[str, str]]) -> Config:
     # back the other's old value.
     with open(_private_dir(run_dir()) / "config.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        current_cfg = load()
+        path = config_path().resolve()  # a symlinked config (dotfiles) keeps its link
+        text = path.read_text() if path.exists() else DEFAULT_TOML
         overrides: dict = {}
-        app_modes = dict(current_cfg.app_modes)
-        touched_apps = False
-        for section, key, field, value, _literal in parsed:
+        touched_apps = any(section == "cleanup.apps" for section, *_ in parsed)
+        app_modes: dict = {}
+        if touched_apps and path.exists():
+            try:
+                raw_doc = tomllib.loads(text)
+            except tomllib.TOMLDecodeError as error:
+                raise SystemExit(f"cannot read {path}: {error}") from None
+            raw_apps = raw_doc.get("cleanup", {}).get("apps", {})
+            if isinstance(raw_apps, dict):
+                app_modes = dict(raw_apps)
+        for section, key, attr, value, _literal in parsed:
             if section == "cleanup.apps":
-                touched_apps = True
                 # Case-insensitive replacement so "ghostty" and "Ghostty" never coexist.
                 for existing in [k for k in app_modes if k.strip().lower() == key.lower()]:
                     del app_modes[existing]
                 if value is not None:
                     app_modes[key] = str(value)
             else:
-                overrides[field] = value
+                overrides[attr] = value
         if touched_apps:
             overrides["app_modes"] = app_modes
         cfg = load(overrides)
-        path = config_path().resolve()  # a symlinked config (dotfiles) keeps its link
-        text = path.read_text() if path.exists() else DEFAULT_TOML
         for section, key, _, _, literal in parsed:
             if section == "cleanup.apps":
                 if literal is None:
@@ -705,25 +711,51 @@ def set_values(pairs: list[tuple[str, str]]) -> Config:
     return cfg
 
 
-# `[cleanup]`, `[cleanup.apps]`, `["cleanup"]` or `['cleanup']`; not `[[arrays]]`.
-_HEADER_LINE = re.compile(r"^\s*\[(?!\[)(.+?)\]\s*(?:#.*)?$")
-_HEADER_PART = re.compile(r"""^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*$""")
+# Any TOML table or array-of-tables header (`[cleanup]`, `[cleanup.apps]`,
+# `["profile.name"]`, `[[items]]`), plus quote-aware key path segments.
+_ANY_HEADER_LINE = re.compile(r"^\s*\[(.+)\]\s*(?:#.*)?$")
+_HEADER_SEGMENT = re.compile(
+    r"""\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*"""
+)
 _ASSIGNMENT_LINE = re.compile(
     r"""^(\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s#]+)(.*)$"""
 )
 
 
-def _parse_section_header(line: str) -> str | None:
-    match = _HEADER_LINE.match(line)
-    if not match:
+def _parse_section_header(line: str) -> tuple[str, ...] | None:
+    """Return the tuple of key segments for a `[table]` header, `()` for any other
+    table header (`[[array]]` or unrecognised header) so active sections always end
+    at every table boundary, or `None` when `line` is not a table header."""
+    stripped = line.lstrip()
+    if not stripped.startswith("["):
         return None
+    if stripped.startswith("[["):
+        return ()
+    match = _ANY_HEADER_LINE.match(line)
+    if not match:
+        return ()
+    body = match.group(1)
     parts: list[str] = []
-    for raw_part in match.group(1).split("."):
-        part = _HEADER_PART.match(raw_part)
-        if not part:
-            return None
-        parts.append(next(g for g in part.groups() if g is not None))
-    return ".".join(parts)
+    pos = 0
+    while True:
+        seg = _HEADER_SEGMENT.match(body, pos)
+        if not seg:
+            return ()
+        if seg.group(1) is not None:
+            try:
+                parts.append(json.loads(f'"{seg.group(1)}"'))
+            except json.JSONDecodeError:
+                return ()
+        elif seg.group(2) is not None:
+            parts.append(seg.group(2))
+        else:
+            parts.append(seg.group(3))
+        pos = seg.end()
+        if pos == len(body):
+            return tuple(parts)
+        if body[pos] != ".":
+            return ()
+        pos += 1
 
 
 def _assignment_key(match: re.Match) -> str:
@@ -740,15 +772,16 @@ def _keys_match(found: str, target: str, ignore_case: bool) -> bool:
 
 def _delete_line(text: str, section: str, key: str, *, ignore_case: bool = False) -> str:
     """Remove `key` from `[section]`, keeping comments and other entries intact."""
+    target_section = tuple(section.split("."))
     lines = text.splitlines()
     out: list[str] = []
-    current = None
+    current: tuple[str, ...] | None = None
     for line in lines:
         if (header := _parse_section_header(line)) is not None:
             current = header
             out.append(line)
             continue
-        if current == section and (match := _ASSIGNMENT_LINE.match(line)):
+        if current == target_section and (match := _ASSIGNMENT_LINE.match(line)):
             if _keys_match(_assignment_key(match), key, ignore_case):
                 continue
         out.append(line)
@@ -760,19 +793,21 @@ def _set_line(
 ) -> str:
     """Replace `key`'s value in `[section]`, keeping its trailing comment; add the
     key at the end of the section, or the section at the end of the file."""
+    target_section = tuple(section.split("."))
     lines = text.splitlines()
     formatted_key = _toml_key(key)
-    current, last_in_section = None, None
+    current: tuple[str, ...] | None = None
+    last_in_section: int | None = None
     replaced = False
     out: list[str] = []
     for line in lines:
         if (header := _parse_section_header(line)) is not None:
             current = header
             out.append(line)
-            if current == section:
+            if current == target_section:
                 last_in_section = len(out) - 1
             continue
-        if current == section and (match := _ASSIGNMENT_LINE.match(line)):
+        if current == target_section and (match := _ASSIGNMENT_LINE.match(line)):
             if _keys_match(_assignment_key(match), key, ignore_case):
                 if not replaced:
                     if ignore_case:
@@ -783,7 +818,7 @@ def _set_line(
                     replaced = True
                 continue
         out.append(line)
-        if current == section and line.strip():
+        if current == target_section and line.strip():
             last_in_section = len(out) - 1
     if replaced:
         return "\n".join(out) + "\n"

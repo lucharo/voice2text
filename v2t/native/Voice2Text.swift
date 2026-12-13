@@ -1467,13 +1467,16 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func selectAppMode(appName: String, bundleID: String?, mode: String) {
-        let existing = overrideKey(for: appName, bundleID: bundleID)
         let defaultMode = isDefaultRawApp(name: appName, bundleID: bundleID) ? "none" : "cleanup"
-        let key = existing?.key ?? appName
-        // Clicking back to the app's built-in default clears the override instead of keeping a redundant line.
-        let value = mode == defaultMode ? "default" : mode
+        let pairs = PerAppModeSettings.settingPairs(
+            appName: appName,
+            bundleID: bundleID,
+            chosenMode: mode,
+            defaultMode: defaultMode,
+            overrides: appModeOverrides
+        )
         let synthetic = NSMenuItem()
-        synthetic.representedObject = ["cleanup.apps.\(key)", value]
+        synthetic.representedObject = pairs
         chooseSetting(synthetic)
     }
 
@@ -1487,12 +1490,16 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             header.attributedTitle = secondary("For \(target.name) (\(subtitleForModeSource(resolved.source)))")
             header.isEnabled = false
             submenu.addItem(header)
-            let targetKey = overrideKey(for: target.name, bundleID: target.bundleID)?.key ?? target.name
             for option in processingModes {
                 let item = NSMenuItem(title: option.title, action: #selector(chooseSetting(_:)), keyEquivalent: "")
                 item.target = self
-                let value = option.id == resolved.defaultMode ? "default" : option.id
-                item.representedObject = ["cleanup.apps.\(targetKey)", value]
+                item.representedObject = PerAppModeSettings.settingPairs(
+                    appName: target.name,
+                    bundleID: target.bundleID,
+                    chosenMode: option.id,
+                    defaultMode: resolved.defaultMode,
+                    overrides: appModeOverrides
+                )
                 item.state = option.id == resolved.mode ? .on : .off
                 item.isEnabled = cleanupOn && perAppEnabled
                 submenu.addItem(item)
@@ -1500,7 +1507,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if resolved.source == "override" {
                 let reset = NSMenuItem(title: "Reset \(target.name) to Default", action: #selector(chooseSetting(_:)), keyEquivalent: "")
                 reset.target = self
-                reset.representedObject = ["cleanup.apps.\(targetKey)", "default"]
+                reset.representedObject = PerAppModeSettings.resetPairs(
+                    appName: target.name,
+                    bundleID: target.bundleID,
+                    overrides: appModeOverrides
+                )
                 reset.isEnabled = cleanupOn && perAppEnabled
                 submenu.addItem(reset)
             }
