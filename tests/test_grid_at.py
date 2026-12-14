@@ -54,6 +54,15 @@ class AtRefTest(unittest.TestCase):
         self.assertEqual(spans[0], [(array.ctypes.data, 32)])
         self.assertEqual(spans[1], spans[0])
 
+    def test_a_ref_with_a_slash_is_pinned_to_its_commit_for_file_names(self):
+        sha = "a" * 40
+        with mock.patch.object(grid, "commit_of", return_value=sha) as commit_of:
+            pinned = grid.pinned_system("parakeet-v3-coreml@origin/main")
+
+        commit_of.assert_called_once_with("origin/main")
+        self.assertEqual(pinned, f"parakeet-v3-coreml@{sha}")
+        self.assertEqual(grid.pinned_system("parakeet-v3-coreml"), "parakeet-v3-coreml")
+
     def test_a_ref_keeps_its_systems_mode(self):
         self.assertEqual(grid.mode_of("parakeet-v3-coreml@668fb2f"), "offline")
         self.assertEqual(grid.split_system("bark-3.0-pro-coreml@abc"), ("bark-3.0-pro-coreml", "abc"))

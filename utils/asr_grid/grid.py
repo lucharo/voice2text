@@ -265,15 +265,27 @@ def split_system(system: str) -> tuple[str, str]:
     return base, ref
 
 
+def commit_of(ref: str) -> str:
+    """The full commit sha git `ref` names in this repository."""
+    return subprocess.run(
+        ["git", "-C", str(REPO), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+def pinned_system(system: str) -> str:
+    """`<system>@<full sha>` for `<system>@<ref>`, so a ref such as origin/main names a
+    file (rows go to `<system>.jsonl.<tag>`) and the rows say which commit ran."""
+    base, ref = split_system(system)
+    return f"{base}{AT}{commit_of(ref)}" if ref else system
+
+
 def v2t_at(ref: str) -> str:
     """Import name of v2t's package as it was at git `ref`, unpacked under $V2T_HOME."""
     home = os.environ.get("V2T_HOME")
     if not home:
         raise SystemExit(f"<system>{AT}{ref} needs V2T_HOME set to a throwaway folder")
-    sha = subprocess.run(
-        ["git", "-C", str(REPO), "rev-parse", "--verify", f"{ref}^{{commit}}"],
-        check=True, capture_output=True, text=True,
-    ).stdout.strip()
+    sha = commit_of(ref)
     name = f"v2t_{sha[:12]}"
     root = Path(home).expanduser() / "v2t-at"
     if not (root / name / "__init__.py").exists():
@@ -1420,6 +1432,7 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
     system's per-clip wait ratio to the first system and the share of clips it is
     faster on, overall and per third of the run (a ratio that holds in every third
     is the finding; the seconds move with the load)."""
+    systems = [pinned_system(s) for s in systems]
     clips = read_jsonl(SETS / f"{set_name}.jsonl")[:limit]
     english_only = [s for s in systems if split_system(s)[0] in ENGLISH_ONLY]
     if english_only and any(c["lang"] != "en" for c in clips):
