@@ -8,7 +8,7 @@ The menu says **Ready**, or `v2t status` starts with `idle`. `loading-stt` and `
 
 Check Microphone and Accessibility access for your terminal or **Voice2Text**, whichever you launch. Set System Settings → Keyboard → **Press 🌐 key to** to **Do Nothing**. Hold Fn while speaking; a quick tap does not start dictation.
 
-If Fn opens the emoji picker, the menu's **Globe Key** row opens that setting. To keep Fn for emoji, choose Right Command under **Settings → Hotkey** instead.
+If Fn opens the emoji picker, the menu's **Globe Key** row opens that setting. To keep Fn for emoji, choose Right Command under **More › Settings › Hotkey** instead.
 
 ## The install used Python 3.14
 
@@ -30,7 +30,7 @@ Copy the displayed cleaned text and paste it into the intended field.
 
 ## The microphone is silent or the text is nonsense
 
-Speak while watching System Settings → Sound → Input. If the input meter stays flat, choose another microphone. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
+Speak while watching System Settings → Sound → Input. The menu bar's **Input** row always names the active microphone, and if a recording hears almost no speech-level sound (for example a Bluetooth headset whose call link dropped), a **⚠︎** warning card appears under the menu header until the next good recording; clicking either opens Sound → Input. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
 
 To retry the last recording (or any of the last 10 in `~/.v2t/run/recordings/`, named with their UTC timestamp and history id):
 
@@ -39,6 +39,14 @@ v2t transcribe ~/.v2t/run/last-recording.wav
 ```
 
 `behavior.keep_last_audio` must be enabled, as it is by default (`behavior.keep_audio_count`, default `10`, controls how many are kept).
+
+## The menu switch says another engine is running
+
+If a terminal `v2t` process is running alongside the menu app, or left `~/.v2t/run/v2t.lock` behind after its terminal closed, click **Take over** in the menu bar. Voice2Text stops the old engine and starts its own.
+
+## Cleanup did not run in my terminal or editor
+
+With cleanup turned on, **Choose Mode by App** (`cleanup.per_app = true`) defaults terminals, code editors and coding-agent desktop apps to raw text so commands and prompts stay verbatim. Switch it for the app in front using the **For \<App\>** control in the menu, or override it with `v2t config set cleanup.apps.<app> cleanup`. See [Per-app cleanup](guide.md#per-app-cleanup).
 
 ## Cleanup changed what I said
 
@@ -50,7 +58,7 @@ Check for two copies of **Voice2Text**, often in `/Applications` and `~/Applicat
 
 ## The bubble is misplaced or missing
 
-Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Native Mac apps expose the cursor on their own. Chromium browsers and Electron apps such as Slack and VS Code keep their accessibility tree off for speed until an assistive tool asks, so `v2t` asks when you dictate; on the first dictation into a cold Electron app the bubble can start at the fallback position and move to the cursor once the app builds its tree (~2 s). Live words are off by default; enable **Settings → Live Words in Bubble (Experimental)** to try the preview.
+Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Native Mac apps expose the cursor on their own. Chromium browsers and Electron apps such as Slack and VS Code keep their accessibility tree off for speed until an assistive tool asks, so `v2t` asks when you dictate; on the first dictation into a cold Electron app the bubble can start at the fallback position and move to the cursor once the app builds its tree (~2 s). Live words are off by default; enable **More › Settings → Live Words in Bubble (Experimental)** to try the preview.
 
 ## Does the bubble change anything in the apps I dictate into?
 
@@ -69,6 +77,10 @@ Start with the default. [Benchmarks](benchmarks.md) shows the measured accuracy 
 ## How well does it work on the Tube or in the street?
 
 Well down to moderate noise, and worse on a loud Underground platform. [Benchmarks](benchmarks.md#in-noise) shows word errors at six noise levels with real London Underground recordings, and why a denoiser does not help.
+
+## What models does v2t use on an iPhone? { #what-would-v2t-on-an-iphone-use }
+
+iPhones that can run Apple Intelligence use **NVIDIA Nemotron Unified ASR 0.6B** on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3** (transcription and dictionary replacements only). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
 
 ## Are there separate iPhone transcription and cleanup results?
 
@@ -108,4 +120,4 @@ macOS empties Core ML's cache by itself, and when it has, loading the speech mod
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-11-11 · commit `641c3a0` · verified against code._
+_Last reviewed: 2026-12-13 · verified against code._

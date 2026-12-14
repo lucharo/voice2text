@@ -32,7 +32,7 @@ s = nemotron.NemotronStream(language=clips[0]["lang"])
 same_final = same_partials = 0
 for clip in clips:
     s.prompt[0] = nemotron.LANGUAGES[clip["lang"]]
-    fa = ask({"arm": "nemotron", "mode": "stream", "context": "70,7,7", "precision": "fp16", "lang": clip["lang"], "path": clip["path"]})
+    fa = ask({"arm": "nemotron", "mode": "stream", "context": "70,7,7", "precision": "int8", "lang": clip["lang"], "path": clip["path"]})
     audio = read_audio(clip["path"], 16000)
     s.start()
     chunk, first = 7 * 1280, 14 * 1280

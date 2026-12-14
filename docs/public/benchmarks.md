@@ -36,7 +36,7 @@ notebook falls back to the committed `utils/model_intake/snapshot.json`.
 
 ## Devices tested { #on-the-iphone }
 
-All phone benchmarks ran on an iPhone 16 Pro, in a separate benchmark app. The iOS app was also tried on an iPhone 17 Pro. See [iPhone and iPad](iphone.md) for setup and device limits. These measurements do not establish performance on other devices or newer app builds.
+All phone speech and cleanup benchmarks ran on an iPhone 16 Pro (benchmark app, plus 330 real dictations up to 17.8 min logged in [#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816), where speech wait stayed flat at **0.16–0.20 s** and Apple Intelligence cleanup took **1.65–2.82 s** median, ~90% of the Done-to-text wait). The iOS app was also tried on an iPhone 17 Pro. See [iPhone and iPad](iphone.md) for setup and device limits. These measurements do not establish performance on other devices or newer app builds.
 
 ## In noise: the Tube and the street { #in-noise }
 
@@ -60,8 +60,12 @@ on a train. The full tables, the method and the commands are in
 ## Keyboard correctness
 
 Unit and Simulator tests cover typing rules, the dictionary and Swift/Python cleanup-guard parity.
-Synthetic swipe traces test decoder quality. Real-finger accuracy, iPad device behaviour and phone
-keystroke latency have not been benchmarked.
+Synthetic swipe traces test decoder quality in CI. On real typing logs from one iPhone 16 Pro
+(12 December 2026, 300 keyboard sessions, 42,976 events,
+[#75](https://github.com/lucharo/voice2text/issues/75#issuecomment-7680761222)), **70% of real-finger
+swipes were kept** (44 of 63 decoded), **0.03% of taps were read as swipes** (2 of 6,426),
+autocorrect kept **89%** (90 applied, 10 taken back), and median key-to-suggestions-bar latency was
+**5.0 ms** (11.3 ms p95 across 4,598 keys). iPad hardware behaviour has not been benchmarked yet.
 
 ??? note "Methods and sources"
 
