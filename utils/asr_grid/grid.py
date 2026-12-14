@@ -30,10 +30,15 @@ offline from the Hugging Face cache (HF_HUB_OFFLINE=1); nothing is downloaded he
 from __future__ import annotations
 
 import argparse
+import importlib
+import io
 import json
 import os
 import random
+import shutil
+import subprocess
 import sys
+import tarfile
 import time
 from datetime import date
 from pathlib import Path
@@ -246,6 +251,71 @@ SYSTEMS = {
 ENGLISH_ONLY = {"parakeet-unified-en", "phonon-2", "phonon-2-packed"} | {
     s for s in SYSTEMS if s.startswith("bark-")
 }  # no fleurs-es
+
+# `race` also takes `<system>@<git ref>` for a parakeet-coreml system: the same system
+# through v2t's code as it was at that commit, to time a change before and after in one
+# process. The old package is unpacked under $V2T_HOME (required, so nothing lands in
+# ~/.v2t) as `v2t_<sha>`, and models it compiles go to its own home beside it.
+AT = "@"
+
+
+def split_system(system: str) -> tuple[str, str]:
+    """(grid system, git ref or "") for `<system>` or `<system>@<ref>`."""
+    base, _, ref = system.partition(AT)
+    return base, ref
+
+
+def v2t_at(ref: str) -> str:
+    """Import name of v2t's package as it was at git `ref`, unpacked under $V2T_HOME."""
+    home = os.environ.get("V2T_HOME")
+    if not home:
+        raise SystemExit(f"<system>{AT}{ref} needs V2T_HOME set to a throwaway folder")
+    sha = subprocess.run(
+        ["git", "-C", str(REPO), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    name = f"v2t_{sha[:12]}"
+    root = Path(home).expanduser() / "v2t-at"
+    if not (root / name / "__init__.py").exists():
+        partial = root / f"{name}.partial"
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir(parents=True)
+        archive = subprocess.run(
+            ["git", "-C", str(REPO), "archive", sha, "v2t"], check=True, capture_output=True
+        ).stdout
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(partial, filter="data")
+        (partial / "v2t").rename(root / name)
+        partial.rmdir()
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    importlib.import_module(name)
+    _own_buffer_calls(name)
+    return name
+
+
+def _own_buffer_calls(package: str) -> None:
+    """Give an older v2t's `backends` its own PyObject_GetBuffer and PyBuffer_Release.
+
+    Each v2t sets argtypes on ctypes.pythonapi's function objects, which every module
+    shares, naming its own Py_buffer structure; with two versions loaded the second one's
+    argtypes make the first one's calls fail with a ctypes.ArgumentError."""
+    import ctypes
+
+    old = importlib.import_module(f"{package}.backends")
+    if not hasattr(old, "_PyBuffer"):
+        return
+    api = ctypes.PyDLL(None)
+    old._get_buffer = api.PyObject_GetBuffer
+    old._get_buffer.argtypes = [ctypes.py_object, ctypes.POINTER(old._PyBuffer), ctypes.c_int]
+    old._release_buffer = api.PyBuffer_Release
+    old._release_buffer.argtypes = [ctypes.POINTER(old._PyBuffer)]
+    current = sys.modules.get("v2t.backends")
+    if current is not None and hasattr(current, "_PyBuffer"):
+        ctypes.pythonapi.PyObject_GetBuffer.argtypes = [
+            ctypes.py_object, ctypes.POINTER(current._PyBuffer), ctypes.c_int
+        ]
+        ctypes.pythonapi.PyBuffer_Release.argtypes = [ctypes.POINTER(current._PyBuffer)]
 
 
 # --- text -------------------------------------------------------------------
@@ -654,13 +724,15 @@ class MLXWhisper:
         self.stt.close()
 
 
-def _coreml_model_folder(repo: str) -> Path:
-    """Resolve the Core ML model directory used by `ParakeetCoreML` for `repo`."""
+def _coreml_model_folder(repo: str, package: str = "v2t") -> Path:
+    """Resolve the Core ML model directory used by `ParakeetCoreML` for `repo`: where
+    `package`'s v2t reads it (its own compiled copy, for Bark 3.0 Pro), else
+    ~/.v2t/eval/grid-models/<name>-coreml."""
     sys.path.insert(0, str(REPO))
-    from v2t.coreml import COREML_REPO, model_folder
+    coreml = importlib.import_module(f"{package}.coreml")
 
-    if repo == COREML_REPO:
-        return model_folder()
+    if repo == coreml.COREML_REPO or repo == getattr(coreml, "BARK_PRO_REPO", None):
+        return coreml.model_folder(repo=repo)
     return EVAL / "grid-models" / f"{repo.split('/')[-1].lower()}-coreml"
 
 
@@ -674,17 +746,23 @@ class ParakeetCoreML:
     get v2t's lead silence for that repository (coreml.LEAD_SILENCE_S, 0.25 s).
     """
 
-    def __init__(self, repo: str, mode: str):
+    def __init__(self, repo: str, mode: str, package: str = "v2t"):
         sys.path.insert(0, str(REPO))
-        from v2t.coreml import COREML_REPO, LEAD_SILENCE_S, CoreMLParakeet
-
         self.uses_mlx = False
-        folder = _coreml_model_folder(repo)
-        if repo == COREML_REPO:
-            # where v2t itself finds them: FluidAudio's folder, else the Hugging Face cache
-            self.model = CoreMLParakeet(folder)
-            return
-        self.model = CoreMLParakeet(folder, LEAD_SILENCE_S.get(repo, 0.25))
+        home = os.environ.get("V2T_HOME")
+        if package != "v2t":  # an older v2t (`race` <system>@<ref>) compiles into its own home
+            os.environ["V2T_HOME"] = str(Path(home).expanduser() / f"home-{package}")
+        try:
+            coreml = importlib.import_module(f"{package}.coreml")
+            folder = _coreml_model_folder(repo, package)
+            if repo == coreml.COREML_REPO:
+                # where v2t itself finds them: FluidAudio's folder, else the Hugging Face cache
+                self.model = coreml.CoreMLParakeet(folder)
+            else:
+                self.model = coreml.CoreMLParakeet(folder, coreml.LEAD_SILENCE_S.get(repo, 0.25))
+        finally:
+            if package != "v2t":
+                os.environ["V2T_HOME"] = home
 
     def run(self, clip: dict) -> dict:
         audio = load_audio(clip["path"])
@@ -1344,7 +1422,7 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
     faster on, overall and per third of the run (a ratio that holds in every third
     is the finding; the seconds move with the load)."""
     clips = read_jsonl(SETS / f"{set_name}.jsonl")[:limit]
-    english_only = [s for s in systems if s in ENGLISH_ONLY]
+    english_only = [s for s in systems if split_system(s)[0] in ENGLISH_ONLY]
     if english_only and any(c["lang"] != "en" for c in clips):
         raise SystemExit(f"{', '.join(english_only)}: English only, and {set_name} is not")
     machine = _bench_mod().machine_info()
@@ -1353,9 +1431,14 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
     engines = {}
     load_s: dict[str, float] = {}
     for system in systems:
-        runtime, repo, mode = SYSTEMS[system]
+        base, ref = split_system(system)
+        runtime, repo, mode = SYSTEMS[base]
         t0 = time.perf_counter()
-        engines[system] = RUNTIMES[runtime](repo, mode)
+        if ref and runtime != "parakeet-coreml":
+            raise SystemExit(f"{system}: only parakeet-coreml systems take {AT}<ref>")
+        engines[system] = (
+            ParakeetCoreML(repo, mode, v2t_at(ref)) if ref else RUNTIMES[runtime](repo, mode)
+        )
         load_s[system] = round(time.perf_counter() - t0, 3)
         print(f"  {system} loaded in {load_s[system]:.1f}s")
     warm = min(clips, key=lambda c: c["duration_s"])
@@ -1555,7 +1638,7 @@ CHUNKED = "+chunked"  # a whole-file system scored with its `chunk` pass from 60
 
 
 def mode_of(system: str) -> str:
-    return "chunked" if system.endswith(CHUNKED) else SYSTEMS[system][2]
+    return "chunked" if system.endswith(CHUNKED) else SYSTEMS[split_system(system)[0]][2]
 
 
 def final_text(system: str, row: dict) -> str:
