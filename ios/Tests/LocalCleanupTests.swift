@@ -140,10 +140,12 @@ struct Cleaning {
     for _ in 0..<2 {
       s.pick()
       await s.work?.value
-      #expect(s.phase == .failed(LocalCleanupService.loadFailed))
+      #expect(s.phase == .failed(LocalCleanupService.loadFailedMessage))
       #expect(!s.picked)
       #expect(!Settings(defaults: defaults).localCleanupPicked)
       #expect(s.cleanup(for: appleOn) == .appleIntelligence)
+      // nor does it run by itself where there is no Apple Intelligence: no cleanup, rather than a model that fails
+      #expect(s.cleanup(for: appleOff) == .dictionaryOnly)
     }
   }
 

@@ -44,6 +44,18 @@ struct EngineTests {
     #expect(!r.text.isEmpty)
   }
 
+  /// Unloading while a load is under way (Apple's model picked, the model deleted) leaves nothing loaded.
+  @Test(.enabled(if: folder != nil))
+  func anUnloadDuringALoadKeepsNothingLoaded() async throws {
+    let engine = LocalCleanupEngine(folder: try #require(Self.folder))
+    let load = Task { try await engine.load() }
+    try await Task.sleep(for: .milliseconds(20))  // reading the 7 MB tokenizer alone takes longer
+    engine.unload()
+    await #expect(throws: CancellationError.self) { try await load.value }
+    #expect(!(await engine.isLoaded()))
+    #expect(try await engine.load())  // a later load still works
+  }
+
   @Test(.enabled(if: folder != nil && env["V2T_LOCAL_CLEANUP_REFERENCE"] != nil))
   func cleansAsThePhoneBenchDid() async throws {
     let rows = try String(contentsOfFile: Self.env["V2T_LOCAL_CLEANUP_REFERENCE"]!, encoding: .utf8)

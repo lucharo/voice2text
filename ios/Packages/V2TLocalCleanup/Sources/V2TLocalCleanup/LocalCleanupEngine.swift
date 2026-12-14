@@ -42,6 +42,8 @@ public final class LocalCleanupEngine: @unchecked Sendable {
   private let queue = DispatchQueue(label: "es.luischav.v2t.local-cleanup", qos: .userInitiated)
   /// Only touched on `queue`.
   private var loaded: Loaded?
+  /// Bumped by `unload()`: a load that started before it ends without keeping the model.
+  private let generation = OSAllocatedUnfairLock(initialState: 0)
   private static let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup")
 
   public init(model: LocalCleanupModel = .qwen25, folder: URL) {
@@ -51,19 +53,24 @@ public final class LocalCleanupEngine: @unchecked Sendable {
 
   /// Loads the tokenizer and models and fills the cache with the casual prompt, unless already loaded. The first
   /// load after a download compiles the model for the Neural Engine (26 s on an iPhone 16 Pro); later ones reuse
-  /// that copy (1 to 2.6 s). Returns whether it loaded now.
+  /// that copy (1 to 2.6 s). Returns whether it loaded now; throws `CancellationError` when `unload()` came while it
+  /// loaded.
   @discardableResult
   public func load() async throws -> Bool {
+    let started = generation.withLock { $0 }
     if try await onQueue({ self.loaded != nil }) { return false }
     let tokenizer = try await AutoTokenizer.from(modelFolder: folder)
     return try await onQueue {
       guard self.loaded == nil else { return false }
+      guard self.generation.withLock({ $0 }) == started else { throw CancellationError() }
       let t0 = ContinuousClock.now
       let l = try Loaded(model: self.model, folder: self.folder, tokenizer: tokenizer)
       // twice: the first fills the prompt's cache, the second runs a chunk the way every later one will
       let never = CancelFlag()
       _ = try l.clean(Self.warmText, mode: .casual, deadline: .now + .seconds(120), cancelled: never)
       _ = try l.clean(Self.warmText + " today", mode: .casual, deadline: .now + .seconds(120), cancelled: never)
+      // unloaded while it loaded: the caller no longer wants it
+      guard self.generation.withLock({ $0 }) == started else { throw CancellationError() }
       self.loaded = l
       Self.log.info("loaded in \((ContinuousClock.now - t0).seconds, privacy: .public) s: ctx \(l.ctx), batch \(l.batch)")
       return true
@@ -72,8 +79,11 @@ public final class LocalCleanupEngine: @unchecked Sendable {
 
   static let warmText = "um so I think we should uh ship it"
 
-  /// Frees the models' memory; the next `clean` loads them again.
-  public func unload() { queue.async { self.loaded = nil } }
+  /// Frees the models' memory, and stops a load under way from keeping them; the next `clean` loads them again.
+  public func unload() {
+    generation.withLock { $0 += 1 }
+    queue.async { self.loaded = nil }
+  }
 
   public func isLoaded() async -> Bool { (try? await onQueue { self.loaded != nil }) ?? false }
 

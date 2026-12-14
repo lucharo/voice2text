@@ -31,6 +31,9 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
   @Published private(set) var bytes: Int64 = 0
   /// The user picked it over Apple's model (`Settings.localCleanupPicked`).
   @Published private(set) var picked: Bool
+  /// Its last load failed: it is not used, picked or not, until a load succeeds (the user's Try again). Kept for
+  /// this launch only.
+  @Published private(set) var loadFailed = false
 
   let store: LocalCleanupStore
   private let settings: Settings
@@ -60,7 +63,8 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
 
   /// The cleanup the app runs on a device whose own is `recommendation.cleanup`.
   func cleanup(for recommendation: Recommendation) -> Recommendation.Cleanup {
-    switch CleanupEngine.effective(localPicked: picked, appleIntelligence: recommendation.cleanup == .appleIntelligence, localReady: isReady) {
+    switch CleanupEngine.effective(localPicked: picked, appleIntelligence: recommendation.cleanup == .appleIntelligence,
+                                   localReady: isReady && !loadFailed) {
     case .localModel: .localModel
     case .appleIntelligence: .appleIntelligence
     case .none: .dictionaryOnly
@@ -92,7 +96,12 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
   /// cleanup does not wait for the load. Not while cleanup is off: then nothing would use its ~800 MB.
   func prewarm(for recommendation: Recommendation) {
     guard isReady, settings.cleanupEnabled, cleanup(for: recommendation) == .localModel, let engine else { return }
-    Task.detached(priority: .utility) { try? await engine.load() }
+    Task {
+      do { try await engine.load() } catch is CancellationError {} catch {
+        log.error("prewarm failed: \(String(describing: error), privacy: .public)")
+        loadFailed = true  // dictations stop trying it until a Try again loads it
+      }
+    }
   }
 
   /// Loads the model on the device, showing it as getting ready; a model that cannot load shows why and gives the
@@ -105,11 +114,13 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
       do {
         let t0 = ContinuousClock.now
         if try await installEngine().load() { log.info("loaded in \((ContinuousClock.now - t0).seconds, privacy: .public) s") }
+        loadFailed = false
         phase = .idle
+      } catch is CancellationError {
+        phase = .idle  // Apple's model was picked, or the model deleted, while it loaded
       } catch {
         log.error("load failed: \(String(describing: error), privacy: .public)")
-        phase = .failed(Self.loadFailed)
-        setPicked(false)
+        failLoad()
       }
     }
   }
@@ -140,17 +151,21 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
         phase = .installing
         try await Task.detached(priority: .userInitiated) { try store.install(from: store.archive) }.value
         refresh()
+        // Apple's model picked while it unpacked: keep the files for later, but do not load ~800 MB now
+        try Task.checkCancellation()
         phase = .preparing
         let t0 = ContinuousClock.now
         do {
           try await installEngine().load()
+        } catch is CancellationError {
+          throw CancellationError()
         } catch {
           // the model stays on the device: Try again loads it again (prepare)
           log.error("first load failed: \(String(describing: error), privacy: .public)")
-          phase = .failed(Self.loadFailed)
-          setPicked(false)
+          failLoad()
           return
         }
+        loadFailed = false
         log.info("first load took \((ContinuousClock.now - t0).seconds, privacy: .public) s")
         phase = .idle
       } catch is CancellationError {
@@ -164,6 +179,13 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     }
   }
 
+  /// The model would not load: say so, unpick it and stop using it, so Apple's model (or none) cleans instead.
+  private func failLoad() {
+    loadFailed = true
+    phase = .failed(Self.loadFailedMessage)
+    setPicked(false)
+  }
+
   func cancelDownload() {
     task?.cancel()
   }
@@ -175,6 +197,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     engine?.unload()
     engine = nil
     setPicked(false)
+    loadFailed = false
     do {
       try store.delete()
       phase = .idle
@@ -205,7 +228,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
 
   enum Failure: Error { case space(String) }
 
-  static var loadFailed: String {
+  static var loadFailedMessage: String {
     "It couldn't load on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"). Try again, or delete it and download it again."
   }
 
