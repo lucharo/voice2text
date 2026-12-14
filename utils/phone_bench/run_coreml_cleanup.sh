@@ -18,8 +18,10 @@ SCORE_PY=${SCORE_PY:-uv run python}  # the scorer imports v2t
 mkdir -p "$OUT"
 say() { echo "== $(date +%H:%M:%S) $*"; }
 
-xcrun devicectl list devices 2> /dev/null | grep "$UDID" | grep -q available \
-  || { echo "iPhone $UDID is not connected and available (xcrun devicectl list devices)" >&2; exit 1; }
+# phone_common.reach takes the hardware UDID or the CoreDevice identifier and opens a tunnel over whichever link works
+how=$($PY -c 'import sys; sys.path.insert(0, "."); import phone_common as pc; print(pc.reach(sys.argv[1]) or "")' "$UDID")
+[ -n "$how" ] || { echo "iPhone $UDID does not answer (plugged in and unlocked? xcrun devicectl list devices)" >&2; exit 1; }
+say "iPhone $UDID answers over $how"
 
 # A fresh copy of v2t's own container first. Nothing here installs over v2t (the bench is a separate app),
 # but a copy costs a minute and is the only way back if something does go wrong.
