@@ -32,17 +32,31 @@ for (n, line) in ((try? String(contentsOfFile: args[1], encoding: .utf8)) ?? "")
 }
 guard !items.isEmpty else { die("\(args[1]): no items") }
 
-var done = Set<String>()
-if let old = try? String(contentsOf: outURL, encoding: .utf8) {
-  for line in old.split(separator: "\n") {
-    if let d = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let id = d["id"] as? String { done.insert(id) }
-  }
-} else {
-  FileManager.default.createFile(atPath: outURL.path, contents: nil)
-}
-
 let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
 guard case .available = model.availability else { die("Apple's Foundation Model is unavailable on this Mac: \(model.availability)") }
+
+var done = Set<String>()
+var needsLeadingNewline = false
+if FileManager.default.fileExists(atPath: outURL.path) {
+  let bytes: Data
+  do { bytes = try Data(contentsOf: outURL) } catch { die("\(outURL.path): \(error)") }
+  needsLeadingNewline = !bytes.isEmpty && bytes.last != UInt8(ascii: "\n")
+  // split raw bytes on '\n' so a truncated UTF-8 sequence in an interrupted tail row cannot discard earlier rows
+  for lineBytes in bytes.split(separator: UInt8(ascii: "\n")) {
+    if let d = try? JSONSerialization.jsonObject(with: Data(lineBytes)) as? [String: Any], let id = d["id"] as? String {
+      done.insert(id)
+    }
+  }
+} else {
+  do {
+    try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+  } catch {
+    die("\(outURL.deletingLastPathComponent().path): \(error)")
+  }
+  guard FileManager.default.createFile(atPath: outURL.path, contents: nil) else {
+    die("\(outURL.path): could not create output file")
+  }
+}
 
 func frame(_ c: String) -> String { prompt.frame.replacingOccurrences(of: "{text}", with: c) }
 
@@ -67,6 +81,7 @@ func respond(_ chunk: String) async -> (String, String?) {
 
 let out = try FileHandle(forWritingTo: outURL)
 out.seekToEndOfFile()
+if needsLeadingNewline { out.write(Data("\n".utf8)) }
 // one warm call first, as the app's session is warm by the time a dictation ends
 _ = await respond("this is a warm up")
 let todo = items.filter { !done.contains($0.id) }
@@ -85,8 +100,9 @@ for (k, item) in todo.enumerated() {
   let row: [String: Any] = ["event": "clean", "arm": "afm-mac", "id": item.id, "clean": outs.joined(separator: " "),
                             "chunk_in": item.chunks, "chunk_out": outs, "chunk_s": secs, "errors": errs,
                             "thermal": ProcessInfo.processInfo.thermalState.rawValue]
-  out.write(try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]))
-  out.write(Data("\n".utf8))
+  var lineData = try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
+  lineData.append(UInt8(ascii: "\n"))
+  out.write(lineData)
   if (k + 1) % 25 == 0 { print("mac-afm: \(k + 1) of \(todo.count)") }
 }
 try out.close()

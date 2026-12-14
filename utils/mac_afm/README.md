@@ -5,8 +5,9 @@ iPhone bench's scorers read. It needs a Mac with Apple Intelligence on (macOS 26
 and says why.
 
 ```sh
-cd utils/mac_afm
-swift run -c release mac-afm <inputs.jsonl> <prompt.json> ~/.v2t/eval/phone-jobs/mac-afm/mac-afm.afm.jsonl
+mkdir -p ~/.v2t/eval/phone-jobs/mac-afm
+swift run --package-path utils/mac_afm -c release mac-afm \
+  <inputs.jsonl> <prompt.json> ~/.v2t/eval/phone-jobs/mac-afm/mac-afm.afm.jsonl
 ```
 
 - inputs: the iPhone bench's cleanup inputs (one `{"id": "<set>/<clip>", "chunks": [...]}` per line), e.g. the 600
