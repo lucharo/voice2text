@@ -148,6 +148,9 @@ struct TimingsToolbar: ToolbarContent {
 struct CompareCleanupView: View {
   @EnvironmentObject var history: History
   @EnvironmentObject var dictation: DictationService
+  /// Observed so the page follows the downloaded model's state (Run turns on once it is ready on a device without
+  /// Apple Intelligence).
+  @EnvironmentObject var localCleanup: LocalCleanupService
   @EnvironmentObject var dictionary: PersonalDictionary
   @State private var runs: [[CleanupRun]] = []
   @State private var running = false
@@ -156,14 +159,15 @@ struct CompareCleanupView: View {
 
   var body: some View {
     let items = Array(history.finished.prefix(Self.count))
+    let cleanup = localCleanup.cleanup(for: dictation.recommendation)
     List {
       Section {
-        Text("Cleans your last \(min(Self.count, items.count)) dictations two ways with \(dictation.cleanup == .localModel ? Recommendation.localCleanupName : "Apple Intelligence"), one after the other, and times each. Nothing leaves this \(dictation.recommendation.deviceName); History is not changed.")
+        Text("Cleans your last \(min(Self.count, items.count)) dictations two ways with \(cleanup == .localModel ? Recommendation.localCleanupName : "Apple Intelligence"), one after the other, and times each. Nothing leaves this \(dictation.recommendation.deviceName); History is not changed.")
           .font(.footnote).foregroundStyle(.secondary)
         Button(running ? "Cleaning…" : "Run") { task = Task { await run(items) } }
-          .disabled(running || items.isEmpty || dictation.cleanup == .dictionaryOnly)
+          .disabled(running || items.isEmpty || cleanup == .dictionaryOnly)
           .accessibilityIdentifier("v2t.compare.run")
-        if dictation.cleanup == .dictionaryOnly {
+        if cleanup == .dictionaryOnly {
           Text("Apple Intelligence is off or not available here, so there is nothing to compare.").font(.footnote)
         }
       }
