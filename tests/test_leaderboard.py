@@ -94,6 +94,19 @@ class Board(unittest.TestCase):
 
         self.assertEqual([(a["run"], a["ZER"]) for a in arms], [(None, 0.5)])
 
+    def test_a_cleanup_export_of_older_speech_drafts_is_left_out(self):
+        old = [row(1, "a", "b"), row(2, "a", "b")]
+        write(self.root / "data-asr-parakeet-v3-coreml+casual@0.8b.csv", old)
+        self.scored("scored-asr-parakeet-v3-coreml+casual@0.8b.csv", old, [("0", "0"), ("1", "0")])
+        rerun = [row(1, "a", ""), row(2, "rerun", "")]
+        write(self.root / "data-asr-parakeet-v3-coreml.csv", rerun)
+        self.scored("scored-asr-parakeet-v3-coreml.csv", rerun, [("0", "0"), ("0", "0")])
+
+        with unittest.mock.patch("sys.stderr"):
+            arms = lb.arms(proxy=False)
+
+        self.assertEqual([(a["run"], a["ZER"]) for a in arms], [(None, 1.0)])
+
     def test_a_speech_model_rerun_after_judging_is_left_out(self):
         self.scored("scored-asr-whisper-turbo.csv", [row(1, "a", "a")], [("0", "0")])
         write(self.root / "data-asr-whisper-turbo.csv", [row(1, "changed", "changed")])

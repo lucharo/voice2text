@@ -304,6 +304,50 @@ class RunFiles(unittest.TestCase):
         self.assertEqual((row["v2t_raw"], row["v2t_clean"], row["cleanup_s"]), ("nano draft", "Nano draft.", "0.2"))
         self.assertFalse((va / "data-casual@0.8b.csv").exists())
 
+    def nano_csv(self, raw: str) -> Path:
+        """A Voice Arena folder holding data-asr-nano.csv with one draft, `raw`."""
+        va = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, va)
+        fields = ["id", "domain", "intended_text", "v2t_raw", "v2t_clean", "cleanup_model", "cleanup_s"]
+        with open(va / "data-asr-nano.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=fields)
+            w.writeheader()
+            w.writerow({"id": "c1", "domain": "d", "intended_text": "it", "v2t_raw": raw, "v2t_clean": raw,
+                        "cleanup_model": "", "cleanup_s": 0})
+        return va
+
+    def test_an_export_refuses_a_cleanup_of_an_older_draft(self):
+        va = self.nano_csv("new nano draft")
+        (self.root / "runs" / "va@nano").mkdir(parents=True)
+        (self.root / "runs" / "va@nano" / "casual@0.8b.jsonl").write_text(
+            json.dumps({"id": "c1", "draft": "old nano draft", "clean": "Old nano draft.", "seconds": 0.2}) + "\n")
+
+        with unittest.mock.patch.object(hc, "VA", va), self.assertRaisesRegex(SystemExit, "older drafts"):
+            hc.cmd_va_csv(SimpleNamespace(run="casual@0.8b", set="va@nano", model_text=False, length_guard_only=False))
+
+        self.assertFalse((va / "data-asr-nano+casual@0.8b.csv").exists())
+
+    def test_a_cleanup_of_another_asr_does_not_resume_over_its_changed_drafts(self):
+        va = self.nano_csv("new nano draft")
+        run = self.root / "runs" / "va@nano" / "raw@2b.jsonl"
+        run.parent.mkdir(parents=True)
+        run.write_text(json.dumps({"id": "c1", "draft": "old nano draft", "clean": "old nano draft"}) + "\n")
+        run.with_suffix(".harness").write_text("raw\n")
+        args = SimpleNamespace(variant="raw", model="2b", set="va@nano", limit=None, sampling=None)
+
+        with unittest.mock.patch.object(hc, "VA", va), self.assertRaisesRegex(SystemExit, "since changed"):
+            hc.cmd_run(args)
+
+    def test_a_cleanup_of_another_asr_keeps_the_draft_it_cleaned(self):
+        va = self.nano_csv("nano draft")
+        args = SimpleNamespace(variant="raw", model="2b", set="va@nano", limit=None, sampling=None)
+
+        with unittest.mock.patch.object(hc, "VA", va):
+            hc.cmd_run(args)
+
+        rec = json.loads((self.root / "runs" / "va@nano" / "raw@2b.jsonl").read_text())
+        self.assertEqual(rec["draft"], "nano draft")
+
     def test_a_set_name_is_a_known_set_or_a_grid_system(self):
         self.assertEqual(hc.set_name("va@cohere-transcribe-2-nano"), "va@cohere-transcribe-2-nano")
         for bad in ("va@", "nope"):

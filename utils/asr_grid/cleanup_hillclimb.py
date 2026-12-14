@@ -740,19 +740,29 @@ def cmd_run(a) -> None:
         sys.exit(f"{path} has no harness stamp, so it may hold another harness's drafts: move it aside, "
                  f"or if you know it is this harness, write {print_} to {stamp}")
     stamp.write_text(print_ + "\n")
-    done = {json.loads(line)["id"] for line in path.read_text().splitlines()} if path.exists() else set()
+    kept = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    if a.set.startswith("va@"):  # another ASR's drafts: they change when that ASR is run again
+        now = {i["id"]: i["draft"] for i in items}
+        stale = [r["id"] for r in kept if "draft" in r and r["id"] in now and r["draft"] != now[r["id"]]]
+        if stale:
+            sys.exit(f"{path} cleaned {len(stale)} drafts that {va_data(a.set).name} has since changed "
+                     f"({', '.join(stale[:3])}): move it aside to clean the new drafts")
+    done = {r["id"] for r in kept}
     todo = [i for i in items if i["id"] not in done]
     if variant is None:
         with open(path, "a") as f:
             for it in todo:
-                f.write(json.dumps({"id": it["id"], "clean": it["draft"], "model": "", "seconds": 0}) + "\n")
+                f.write(json.dumps({"id": it["id"], "draft": it["draft"], "clean": it["draft"], "model": "",
+                                    "seconds": 0}) + "\n")
         return
     cleaner = _cleaner(a.model, variant)
     mode_key = f"hillclimb-{a.variant}"  # keys v2t's prefix cache to this variant's prompt
     clean_one(cleaner, variant, mode_key, "warm up the prefix cache")
+    # a va@ record keeps the draft it cleaned, so a rerun of that ASR cannot be joined to it
+    keep_draft = a.set.startswith("va@")
     with open(path, "a") as f:
         for n, (it, out) in enumerate(clean_many(cleaner, variant, mode_key, todo), 1):
-            f.write(json.dumps({"id": it["id"]} | out) + "\n")
+            f.write(json.dumps({"id": it["id"]} | ({"draft": it["draft"]} if keep_draft else {}) | out) + "\n")
             f.flush()
             if n % 25 == 0:
                 print(f"{n}/{len(todo)}", flush=True)
@@ -945,6 +955,12 @@ def cmd_va_csv(a) -> None:
     missing = [r["id"] for r in rows if r["id"] not in got]
     if missing:
         sys.exit(f"{len(missing)} clips not run yet")
+    # a record that kept its draft must have cleaned this very draft (records from before 14 Dec 2026
+    # kept none and are taken as they are)
+    stale = [r["id"] for r in rows if "draft" in got[r["id"]] and got[r["id"]]["draft"] != r["v2t_raw"]]
+    if stale:
+        sys.exit(f"{len(stale)} clips were cleaned from older drafts than {va_data(a.set).name} "
+                 f"({', '.join(stale[:3])}): move the run aside and run it again")
     from v2t import backends
 
     name = a.run + ("+model" if a.model_text else "+length" if a.length_guard_only else "")

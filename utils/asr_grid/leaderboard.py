@@ -177,12 +177,19 @@ def arms(proxy: bool) -> list[dict]:
 
     for system, (label, gb, kind) in ASR.items():
         raw_done = False
+        alone = va.ROOT / f"data-asr-{system}.csv"
+        drafts = {r["id"]: (r["intended_text"], r["v2t_raw"]) for r in read_csv(alone)} if alone.exists() else None
         for run, (clabel, cgb) in CLEANUP.items():
             data = va.ROOT / f"data-asr-{system}+{run}.csv"
             scored = va.ROOT / f"scored-asr-{system}+{run}.csv"
             if not data.exists() or (not proxy and not scored.exists()):
                 continue
             rows = read_csv(data)
+            if drafts is not None and {r["id"]: (r["intended_text"], r["v2t_raw"]) for r in rows} != drafts:
+                # the speech model was run again after this cleanup export: its drafts are stale
+                print(f"left out {label} + {clabel}: {data.name} was made from older {label} drafts "
+                      f"than {alone.name}; rerun the cleanup and export it again", file=sys.stderr)
+                continue
             s = proxy_summary(rows) if proxy else va.summarise(scored)
             stt = [float(r["stt_s"]) for r in rows]
             both = [float(r["stt_s"]) + float(r["cleanup_s"] or 0) for r in rows]
