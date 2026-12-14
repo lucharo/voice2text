@@ -178,7 +178,10 @@ def arms(proxy: bool) -> list[dict]:
     for system, (label, gb, kind) in ASR.items():
         raw_done = False
         alone = va.ROOT / f"data-asr-{system}.csv"
-        drafts = {r["id"]: (r["intended_text"], r["v2t_raw"]) for r in read_csv(alone)} if alone.exists() else None
+        alone_rows = read_csv(alone) if alone.exists() else None
+        drafts = {r["id"]: (r["intended_text"], r["v2t_raw"]) for r in alone_rows} if alone_rows else None
+        # the speech model's own timings, which a rerun with the same text still updates
+        alone_stt = {r["id"]: float(r["stt_s"]) for r in alone_rows} if alone_rows else None
         for run, (clabel, cgb) in CLEANUP.items():
             data = va.ROOT / f"data-asr-{system}+{run}.csv"
             scored = va.ROOT / f"scored-asr-{system}+{run}.csv"
@@ -191,8 +194,8 @@ def arms(proxy: bool) -> list[dict]:
                       f"than {alone.name}; rerun the cleanup and export it again", file=sys.stderr)
                 continue
             s = proxy_summary(rows) if proxy else va.summarise(scored)
-            stt = [float(r["stt_s"]) for r in rows]
-            both = [float(r["stt_s"]) + float(r["cleanup_s"] or 0) for r in rows]
+            stt = [alone_stt[r["id"]] if alone_stt else float(r["stt_s"]) for r in rows]
+            both = [t + float(r["cleanup_s"] or 0) for t, r in zip(stt, rows)]
             if not raw_done and complete(s["v2t_raw"], label) and current(rows, scored, "v2t_raw", label):
                 out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
                                 wait=statistics.median(stt), **s["v2t_raw"]))

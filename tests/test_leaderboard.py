@@ -107,6 +107,16 @@ class Board(unittest.TestCase):
 
         self.assertEqual([(a["run"], a["ZER"]) for a in arms], [(None, 1.0)])
 
+    def test_a_speech_model_rerun_with_the_same_text_updates_both_waits(self):
+        export = [row(1, "a", "b", stt=0.5, cleanup=0.1), row(2, "a", "b", stt=0.5, cleanup=0.1)]
+        write(self.root / "data-asr-parakeet-v3-coreml+casual@0.8b.csv", export)
+        write(self.root / "data-asr-parakeet-v3-coreml.csv", [row(1, "a", "a", stt=0.2), row(2, "a", "a", stt=0.2)])
+
+        raw, hybrid = lb.arms(proxy=True)
+
+        self.assertAlmostEqual(raw["wait"], 0.2)
+        self.assertAlmostEqual(hybrid["wait"], 0.3)
+
     def test_a_speech_model_rerun_after_judging_is_left_out(self):
         self.scored("scored-asr-whisper-turbo.csv", [row(1, "a", "a")], [("0", "0")])
         write(self.root / "data-asr-whisper-turbo.csv", [row(1, "changed", "changed")])
