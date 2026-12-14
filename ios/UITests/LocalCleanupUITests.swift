@@ -12,6 +12,9 @@ import XCTest
     continueAfterFailure = false
     let app = XCUIApplication.v2t()
     app.launchEnvironment["V2T_LOCAL_CLEANUP_URL"] = URL(fileURLWithPath: archive).absoluteString
+    // the default text size whatever the shared Simulator was left at: at accessibility sizes Advanced runs to nine
+    // screens and the section is past reveal()'s swipes (HistoryUITests sets its size the same way)
+    app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
     app.launch()
     openAdvanced(app)
     let local = app.buttons["v2t.cleanupModel.local"]
