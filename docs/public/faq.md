@@ -82,7 +82,7 @@ Well down to moderate noise, and worse on a loud Underground platform. [Benchmar
 
 ## What models does v2t use on an iPhone? { #what-would-v2t-on-an-iphone-use }
 
-iPhones that can run Apple Intelligence use **NVIDIA Nemotron Unified ASR 0.6B** on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3** (transcription and dictionary replacements only). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
+iPhones that can run Apple Intelligence use **NVIDIA Nemotron Unified ASR 0.6B** on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3**, with dictionary replacements. Either can download **Faster cleanup** (Qwen2.5 0.5B, 584 MB) in **Settings › Advanced › Cleanup model**: about twice as fast as Apple Intelligence, but it leaves more filler words in. Liquid AI's LFM2.5-350M was tried too and rewrote 21.5% of what was said, against 3.4% for Qwen2.5 0.5B ([#67](https://github.com/lucharo/voice2text/issues/67)). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
 
 ## Are there separate iPhone transcription and cleanup results?
 

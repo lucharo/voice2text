@@ -36,7 +36,7 @@ one choice:
 | This device | Speech model | Cleanup |
 | --- | --- | --- |
 | Can run Apple Intelligence | NVIDIA Nemotron-Labs Unified ASR 0.6B (627 MB download) | Apple Intelligence, when it is turned on in Settings |
-| Cannot (iPhone 15 and 15 Plus, the iPhone 13 and 14 families, SE 3rd generation) | NVIDIA Parakeet TDT 0.6B v3 (630 MB download) | None, only your dictionary's replacements |
+| Cannot (iPhone 15 and 15 Plus, the iPhone 13 and 14 families, SE 3rd generation) | NVIDIA Parakeet TDT 0.6B v3 (630 MB download) | Only your dictionary's replacements, or **Faster cleanup** once you download it in Advanced |
 | iPhone 11 and 12 families, SE 2nd generation | None: dictation is not supported yet | None |
 
 Older phones get Parakeet, which makes a few more mistakes (see
@@ -176,6 +176,14 @@ flowchart LR
   transcription stays at **0.16–0.20 s** after Done while cleanup takes **1.65–2.82 s** median
   (about 90% of the wait). Turn it off with **Tidy punctuation**; the switch is greyed out
   when Apple Intelligence is off or not ready, or when the device can't run it.
+- **Faster cleanup**, in **Advanced** › **Cleanup model**, is a second choice beside Apple
+  Intelligence, which stays the default: a small open model (Qwen2.5 0.5B, 584 MB download) that
+  cleans on the Neural Engine. On the same iPhone 16 Pro over 188 real dictations it took **1.13 s**
+  per dictation against **2.53 s** for Apple Intelligence, faster on every one, but left 55% of "um"s
+  and repeats in against 23%
+  ([#343](https://github.com/lucharo/voice2text/issues/343#issuecomment-7694793109)). On a device
+  without Apple Intelligence it is the only cleanup there is. The keyboard's own dictation (**Dictate
+  in the keyboard**) can't hold it, so there you get the words as heard plus your replacements.
 - **Dictionary** has two lists. **Spell exactly** holds names and jargon: cleanup spells them as
   written, and the keyboard never autocorrects them. **Replace** turns what v2t heard into what you
   want written (whole words, any capitalisation); it runs after cleanup, whether cleanup is on or
