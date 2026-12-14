@@ -38,6 +38,25 @@ notebook falls back to the committed `utils/model_intake/snapshot.json`.
 
 All phone benchmarks ran on an iPhone 16 Pro, in a separate benchmark app. The iOS app was also tried on an iPhone 17 Pro. See [iPhone and iPad](iphone.md) for setup and device limits. These measurements do not establish performance on other devices or newer app builds.
 
+## In noise: the Tube and the street { #in-noise }
+
+To test transit noise, 150 LibriSpeech clips were mixed with recorded noise at six levels, from
+20 dB to −10 dB signal-to-noise ratio, and also scored clean. The noise came from DEMAND's metro, station, street and bus
+recordings, and from twelve real London Underground recordings ([#279](https://github.com/lucharo/voice2text/issues/279),
+[PR #289](https://github.com/lucharo/voice2text/pull/289), measured on a Mac in December 2026).
+
+- Without a denoiser, every model stays under 3% word errors down to 0 dB on DEMAND noise.
+- Real Tube noise is much harder. At −10 dB, v2t's default (Parakeet v3, Core ML) makes 43.6%
+  errors on the Tube sets, against 23.5% on DEMAND's.
+- Cohere Transcribe 2 Nano holds up best on the Mac: 8.9 points fewer errors than the default at
+  −10 dB on the Tube sets, level with Wispr Flow's cloud service. It is not a v2t option yet.
+- A denoiser (DeepFilterNet 3) before the model never helps: it changes little down to 5 dB and
+  adds errors at 0 dB and below.
+
+The noise is added to clean read speech, so these levels do not map one to one onto a phone held
+on a train. The full tables, the method and the commands are in
+[Transit and street noise](https://github.com/lucharo/voice2text/blob/main/utils/asr_grid/README.md#transit-and-street-noise).
+
 ## Keyboard correctness
 
 Unit and Simulator tests cover typing rules, the dictionary and Swift/Python cleanup-guard parity.
