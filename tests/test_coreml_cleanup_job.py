@@ -82,7 +82,16 @@ class ScoreArm(unittest.TestCase):
 
         s = score.score_arm(rows, self.INPUTS, {}, [], [])
 
-        self.assertEqual((s["vs_ref_wer"], s["ref_n"]), (None, 0))
+        self.assertEqual((s["vs_ref_wer"], s["ref_n"], s["punct_f1"], s["cap_f1"]), (None, 0, None, None))
+
+    def test_a_chunk_kept_as_heard_with_an_error_counts_in_text_but_not_in_time(self):
+        rows = {"x": {"chunk_in": ["so um we ship it"], "chunk_out": ["So we ship it."], "chunk_s": [1.0]},
+                "y": {"chunk_in": ["call me at noon"], "chunk_out": ["call me at noon"], "chunk_s": [0.001],
+                      "errors": ["prompt of 900 tokens fills the 768-token context"]}}
+
+        s = score.score_arm(rows, self.INPUTS, {}, [], [])
+
+        self.assertEqual((s["n"], s["errors"], s["s_p50"]), (2, 1, 1.0))
 
     def test_dictionary_replacements_apply_after_the_guards(self):
         rows = {"y": {"chunk_in": ["call me at noon"], "chunk_out": ["Call me at noon."], "chunk_s": [1.0]}}

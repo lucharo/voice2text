@@ -153,6 +153,9 @@ def main(argv: list[str] | None = None) -> int:
     agree = sum(x["out"] == y["out"] for x, y in zip(res[True], res[False]))
     for reuse in (True, False):
         r = [x for x in res[reuse] if not x.get("limited")]
+        if not r:
+            print(f"{'kept cache' if reuse else 'no cache  '}: every chunk filled the context; nothing timed")
+            continue
         print(f"{'kept cache' if reuse else 'no cache  '}: {len(r)} chunks, s/chunk p50 {statistics.median(x['s'] for x in r):.3f}, "
               f"first token p50 {statistics.median(x['ttft'] for x in r) * 1000:.0f} ms, prefilled p50 "
               f"{statistics.median(x['prefilled'] for x in r):.0f} tokens, decode {sum(x['tokens'] for x in r) / sum(x['s'] - x['ttft'] for x in r):.1f} tok/s")

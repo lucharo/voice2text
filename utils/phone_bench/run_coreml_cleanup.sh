@@ -53,7 +53,8 @@ for stage in $STAGES; do
     for _ in $(seq 40); do
       $PY phone_sync.py "$job" --device "$UDID" --out "$res" > /dev/null 2>&1 || true
       n=$(grep -c '"event":"clean"' "$res/$name.coreml.jsonl" 2> /dev/null || true); n=${n:-0}
-      grep -Eq '"event":"(end|stopped)"' "$res/$name.log.jsonl" 2> /dev/null && ended=1
+      # ended or stopped in the latest launch only: the log keeps earlier launches' rows
+      ended=$($PY -c 'import json,sys; rows=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]; s=max((i for i,r in enumerate(rows) if r.get("event")=="start"), default=-1); print(int(s >= 0 and any(r.get("event") in ("end","stopped") for r in rows[s:])))' "$res/$name.log.jsonl" 2> /dev/null || echo 0)
       [ "$ended" = 1 ] || [ "$n" -ge 3 ] && break
       sleep 30
     done

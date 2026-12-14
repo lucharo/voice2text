@@ -95,7 +95,14 @@ prefilled. Convert on a Linux machine (`OMP_NUM_THREADS=1`, or the k-means worke
 bash anemll/utils/convert_model.sh --model Qwen2.5-0.5B-Instruct --output out --context 768 --batch 128 \
   --chunk 2 --lut2 6,0 --lut3 6 --prefix qwen25 --skip-check --only <step>   # steps 1 2 3 4 5 7, one at a time
 xcrun coremlcompiler compile out/<name>.mlpackage <model folder>            # each package, on the Mac
+cp out/meta.yaml out/*.json out/merges.txt <model folder>/
+sed -i '' 's/lut_lmhead: none/lut_lmhead: 6/; s/lm_head: qwen25_lm_head.mlmodelc/lm_head: qwen25_lm_head_lut6.mlmodelc/' <model folder>/meta.yaml
 ```
+
+Step 7 writes `meta.yaml` before anything is compiled, and at this revision it looks only for a compiled
+`.mlmodelc` LM head, so it names `qwen25_lm_head.mlmodelc` and no LUT; the `sed` points it at the 6-bit head
+step 2 made. Prefill batch size is baked into the embeddings model too, so a second batch size needs its own
+embeddings, not a copy.
 
 `tools/coreml_cleanup_job.py` writes the three jobs (Apple's model against it on real dictations, the
 levers on their own, and a background run), `run_coreml_cleanup.sh` runs them on a plugged-in phone and

@@ -49,8 +49,10 @@ def arm_rows(results: Path, job: dict, arm: str) -> tuple[dict, list[dict]]:
 
 
 def done(rows: dict) -> dict:
-    """The dictations the arm cleaned: a row the runner wrote after the arm threw has errors and no chunks."""
-    return {i: r for i, r in rows.items() if r.get("chunk_in")}
+    """The dictations the arm cleaned without an error: a row the runner wrote after the arm threw has no chunks,
+    and a chunk that failed or did not fit the context keeps its words with an error, in near-zero time. Those
+    count in the text scores (as the app keeps them) but not in timings or speed comparisons."""
+    return {i: r for i, r in rows.items() if r.get("chunk_in") and not r.get("errors")}
 
 
 def secs(r: dict) -> float:
@@ -86,6 +88,8 @@ def score_arm(rows: dict, inputs: dict, refs: dict, vocab, replacements) -> dict
             ref_err[1] += n
             ref_err[2] += 1
     s = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in ce.summary(c).items()}
+    if not ref_err[2]:  # punctuation, capitals and digits are measured against the reference
+        s.update({k: None for k in ("punct_f1", "comma_f1", "stop_f1", "question_f1", "cap_f1", "digits")})
     stats["failed"] += 0  # present when nothing failed
     t = [secs(r) for r in done(rows).values()]
     s.update(n=len(rows), s_p50=pct(t, 0.5), s_p90=pct(t, 0.9),
