@@ -38,6 +38,22 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: s.resumeData.path))
   }
 
+  /// Deleting a paused download also deletes the bytes URLSession holds for it in its own temporary file.
+  @Test func deletingAPausedDownloadDeletesItsBytes() async throws {
+    let server = try await RangeServer.start(serving: body)
+    defer { server.stop() }
+    let s = store(server)
+
+    await stopPartWay(s)
+    let partial = try #require(s.partialDownload, "the resume data names URLSession's temporary file")
+    #expect(LocalCleanupStore.bytes(in: partial) >= s.downloadedBytes)
+    #expect(s.bytes >= LocalCleanupStore.bytes(in: partial))
+    try s.delete()
+
+    #expect(!FileManager.default.fileExists(atPath: partial.path))
+    #expect(s.bytes == 0)
+  }
+
   @Test func aRefusedResumeStartsAgainOnce() async throws {
     let server = try await RangeServer.start(serving: body)
     defer { server.stop() }

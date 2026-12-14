@@ -35,8 +35,9 @@ public struct LocalCleanupStore: Sendable {
     }
   }
 
-  /// Bytes the model takes on the device, a partial download included.
-  public var bytes: Int64 { Self.bytes(in: root) }
+  /// Bytes the model takes on the device, a partial download included (URLSession keeps that in its own temporary
+  /// file, named in the resume data).
+  public var bytes: Int64 { Self.bytes(in: root) + (partialDownload.map { Self.bytes(in: $0) } ?? 0) }
 
   /// Free space a download needs before it starts: the rest of the archive (all of it, less what a paused download
   /// already holds), the extracted model, which sits beside the archive until the archive is deleted, and a reserve
@@ -48,22 +49,39 @@ public struct LocalCleanupStore: Sendable {
   public static let reserveBytes: Int64 = 200_000_000
 
   /// How much of the archive a paused download already holds, from URLSession's resume data (its
-  /// `NSURLSessionResumeBytesReceived`); 0 when there is none or it cannot be read. The data is a keyed archive of a
-  /// dictionary on iOS 26 and macOS 26 (a plain property list on older systems).
+  /// `NSURLSessionResumeBytesReceived`); 0 when there is none or it cannot be read.
   public var downloadedBytes: Int64 {
+    guard let received = (resumeInfo["NSURLSessionResumeBytesReceived"] as? NSNumber)?.int64Value else { return 0 }
+    return min(max(0, received), model.archiveBytes)
+  }
+
+  /// The file a paused download's bytes are in: URLSession keeps it in the app's temporary folder until the download
+  /// finishes or the system clears it, and names it in the resume data. Nil when there is none.
+  public var partialDownload: URL? {
+    let info = resumeInfo
+    let file: URL
+    if let path = info["NSURLSessionResumeInfoLocalPath"] as? String {
+      file = URL(fileURLWithPath: path)
+    } else if let name = info["NSURLSessionResumeInfoTempFileName"] as? String, !name.contains("/") {
+      file = FileManager.default.temporaryDirectory.appending(path: name)
+    } else {
+      return nil
+    }
+    return FileManager.default.fileExists(atPath: file.path) ? file : nil
+  }
+
+  /// URLSession's resume data as a dictionary: a keyed archive on iOS 26 and macOS 26 (a plain property list on
+  /// older systems); empty when there is none or it cannot be read.
+  var resumeInfo: [String: Any] {
     guard let data = try? Data(contentsOf: resumeData),
           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-    else { return 0 }
-    var info = plist
-    if plist["$archiver"] as? String == "NSKeyedArchiver", let u = try? NSKeyedUnarchiver(forReadingFrom: data) {
-      u.requiresSecureCoding = false
-      // CFNetwork files the dictionary under the literal key "NSKeyedArchiveRootObjectKey", not under that
-      // constant's value ("root") as NSKeyedArchiver.archivedData(withRootObject:) does
-      info = (u.decodeObject(forKey: "NSKeyedArchiveRootObjectKey") ?? u.decodeObject(forKey: NSKeyedArchiveRootObjectKey)) as? [String: Any] ?? [:]
-      u.finishDecoding()
-    }
-    guard let received = (info["NSURLSessionResumeBytesReceived"] as? NSNumber)?.int64Value else { return 0 }
-    return min(max(0, received), model.archiveBytes)
+    else { return [:] }
+    guard plist["$archiver"] as? String == "NSKeyedArchiver", let u = try? NSKeyedUnarchiver(forReadingFrom: data) else { return plist }
+    u.requiresSecureCoding = false
+    defer { u.finishDecoding() }
+    // CFNetwork files the dictionary under the literal key "NSKeyedArchiveRootObjectKey", not under that constant's
+    // value ("root") as NSKeyedArchiver.archivedData(withRootObject:) does
+    return (u.decodeObject(forKey: "NSKeyedArchiveRootObjectKey") ?? u.decodeObject(forKey: NSKeyedArchiveRootObjectKey)) as? [String: Any] ?? [:]
   }
 
   public enum InstallError: Error, Equatable, LocalizedError {
@@ -107,8 +125,10 @@ public struct LocalCleanupStore: Sendable {
     try? root.setResourceValues(values)
   }
 
-  /// Deletes the model, any partial download and anything left from an interrupted install.
+  /// Deletes the model, any partial download (URLSession's temporary file too, which the resume data names) and
+  /// anything left from an interrupted install.
   public func delete() throws {
+    if let partial = partialDownload { try FileManager.default.removeItem(at: partial) }
     if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
   }
 
@@ -140,9 +160,12 @@ public struct LocalCleanupStore: Sendable {
     do { _ = try ArchiveStream.process(readingFrom: decoder, writingTo: extractor) } catch { throw InstallError.unreadableArchive }
   }
 
-  /// The size on disk of every file under `url`, 0 when it does not exist.
+  /// The size on disk of `url`, a file or every file under a folder; 0 when it does not exist.
   public static func bytes(in url: URL) -> Int64 {
     let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+    if let v = try? url.resourceValues(forKeys: Set(keys)), v.isRegularFile == true {
+      return Int64(v.totalFileAllocatedSize ?? v.fileSize ?? 0)
+    }
     guard let walk = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys) else { return 0 }
     var total: Int64 = 0
     for case let file as URL in walk {
