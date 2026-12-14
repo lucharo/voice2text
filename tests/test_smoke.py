@@ -8844,6 +8844,7 @@ class V2TSmokeTests(unittest.TestCase):
             sys.modules, {"mlx_whisper": whisper, "huggingface_hub": hub}
         ):
             stt = backends.WhisperSTT()
+            self._patch_release_cache()
             text = stt.transcribe("a.wav")
 
         self.assertEqual(text, "hi there")
@@ -8865,6 +8866,7 @@ class V2TSmokeTests(unittest.TestCase):
             sys.modules, {"mlx_whisper": whisper, "huggingface_hub": hub}
         ):
             stt = backends.WhisperSTT(str(local))
+            self._patch_release_cache()
             stt.transcribe("a.wav")
 
         hub.snapshot_download.assert_not_called()
@@ -8880,13 +8882,13 @@ class V2TSmokeTests(unittest.TestCase):
         whisper = types.SimpleNamespace(transcribe=mock.Mock(return_value={"text": "ok"}))
         with mock.patch.dict(sys.modules, {"mlx_whisper": whisper, "huggingface_hub": types.SimpleNamespace(snapshot_download=mock.Mock())}):
             stt = backends.WhisperSTT(str(local))
-        with mock.patch.object(backends, "release_cache") as release:
-            self.assertEqual(stt.transcribe("a.wav"), "ok")
-            release.assert_called_once_with()
-            whisper.transcribe.side_effect = RuntimeError("Metal ran out")
-            with self.assertRaises(RuntimeError):
-                stt.transcribe("a.wav")
-            self.assertEqual(release.call_count, 2, "a failed decode lets go of its buffers too")
+        release = self._patch_release_cache()
+        self.assertEqual(stt.transcribe("a.wav"), "ok")
+        release.assert_called_once_with()
+        whisper.transcribe.side_effect = RuntimeError("Metal ran out")
+        with self.assertRaises(RuntimeError):
+            stt.transcribe("a.wav")
+        self.assertEqual(release.call_count, 2, "a failed decode lets go of its buffers too")
 
     def test_whisper_snapshot_without_weights_is_retried_online(self):
         import types
