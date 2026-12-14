@@ -168,10 +168,20 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "debuggingInstall") }
   }
 
-  /// Apple Intelligence tidies each dictation when this is on and the model is available.
+  /// Apple Intelligence (or the downloaded model) tidies each dictation when this is on and the model is available.
   var cleanupEnabled: Bool {
     get { defaults.object(forKey: "cleanupEnabled") as? Bool ?? true }
     set { defaults.set(newValue, forKey: "cleanupEnabled") }
+  }
+
+  /// The user picked the downloaded cleanup model over Apple's in Advanced (#343): set when they pick it (its
+  /// download starts then), cleared when they pick Apple's, cancel or fail the download, or delete the model. The
+  /// app runs it only once it is on the device; the keyboard's own dictation cannot run it, so there this means the
+  /// words as heard plus the dictionary's replacements.
+  static let localCleanupPickedKey = "localCleanupPicked"
+  var localCleanupPicked: Bool {
+    get { defaults.bool(forKey: Self.localCleanupPickedKey) }
+    set { defaults.set(newValue, forKey: Self.localCleanupPickedKey) }
   }
 
   /// Learn personal word and next-word counts on this device from what the user types (#191).

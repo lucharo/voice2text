@@ -291,17 +291,24 @@ struct MicReadyToggle: View {
   }
 }
 
-/// Apple Intelligence cleanup on or off; greyed out, with why, where Apple Intelligence is unavailable.
+/// Cleanup on or off, naming the model that cleans (Apple Intelligence, or the one downloaded in Advanced, #343);
+/// greyed out, with why, where neither can run.
 struct CleanupToggle: View {
   @EnvironmentObject var dictation: DictationService
+  @EnvironmentObject var localCleanup: LocalCleanupService
   @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
-  var available: Bool { dictation.recommendation.cleanup == .appleIntelligence }
   var body: some View {
+    let rec = dictation.recommendation
+    let kind = localCleanup.cleanup(for: rec)
     Toggle(isOn: $cleanup) {
       Text("Tidy punctuation")
-      Text(available ? "Apple Intelligence, on this \(dictation.recommendation.deviceName)" : dictation.recommendation.cleanupUnavailable)
+      switch kind {
+      case .appleIntelligence: Text("Apple Intelligence, on this \(rec.deviceName)")
+      case .localModel: Text("\(Recommendation.localCleanupName), on this \(rec.deviceName)")
+      case .dictionaryOnly: Text(rec.cleanupUnavailable + (rec.tier == .notSupported ? "" : " Advanced has a model to download instead."))
+      }
     }
-    .disabled(!available)
+    .disabled(kind == .dictionaryOnly)
     .accessibilityIdentifier("v2t.cleanup")
   }
 }
@@ -460,6 +467,7 @@ struct AdvancedPage: View {
       }
       SkinToneSection()
       Section("Speech model") { ModelCard() }
+      if dictation.recommendation.tier != .notSupported { CleanupModelSection() }
       Section("Storage") { StorageRows() }
       if build.showsDebugging { KeyboardLogSection() }
     }
@@ -473,18 +481,128 @@ struct ModelCard: View {
   /// The FAQ answer on the iPhone models we measured and why this one ships.
   static let evaluation = URL(string: "https://v2t.luischav.es/faq/#what-would-v2t-on-an-iphone-use")!
   @EnvironmentObject var dictation: DictationService
+  @EnvironmentObject var localCleanup: LocalCleanupService
   @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
   var body: some View {
     let rec = dictation.recommendation
+    let kind = localCleanup.cleanup(for: rec)
     VStack(alignment: .leading, spacing: 4) {
       Label(dictation.speech.displayName, systemImage: "waveform").font(.subheadline.weight(.semibold))
-      Label(rec.cleanup == .appleIntelligence && !cleanup ? "Cleanup: off" : rec.cleanupName, systemImage: "sparkles").font(.subheadline)
+      Label(kind != .dictionaryOnly && !cleanup ? "Cleanup: off" : rec.cleanupName(kind), systemImage: "sparkles").font(.subheadline)
       Text(rec.reason).font(.footnote).foregroundStyle(.secondary)
       if !rec.measured { Text(rec.untestedLine).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("v2t.model.untested") }
     }
     .padding(.vertical, 4)
     Link("How we chose this model", destination: Self.evaluation)
       .accessibilityIdentifier("v2t.model.evaluation")
+  }
+}
+
+/// Which model tidies dictations (#343): Apple Intelligence, the default wherever it is available, or Qwen2.5 0.5B,
+/// downloaded when picked. Measured on an iPhone 16 Pro over 188 real dictations: Qwen took 1.13 s per dictation
+/// (median) against 2.53 s for Apple's model, but left 55% of filler words in against 23%.
+struct CleanupModelSection: View {
+  @EnvironmentObject var dictation: DictationService
+  @EnvironmentObject var local: LocalCleanupService
+  @State private var confirmDelete = false
+
+  var body: some View {
+    let rec = dictation.recommendation
+    let apple = rec.cleanup == .appleIntelligence
+    let device = rec.deviceName
+    Section {
+      CleanupChoiceRow(title: "Apple Intelligence",
+                       detail: apple ? "Built in, no download. Takes out more filler words."
+                         : rec.appleIntelligenceCompatible ? "Off or not ready on this \(device)." : "This \(device) can't run it.",
+                       selected: apple && !local.picked) { local.pickApple() }
+        .disabled(!apple)
+        .accessibilityIdentifier("v2t.cleanupModel.apple")
+      CleanupChoiceRow(title: local.model.displayName,
+                       detail: local.isReady
+                         ? "About twice as fast, but leaves more filler words in. On this \(device), \(StorageRows.size(local.bytes))."
+                         : "About twice as fast, but leaves more filler words in. \(local.model.downloadMB) MB download.",
+                       selected: local.picked || local.cleanup(for: rec) == .localModel) { local.pick() }
+        .accessibilityIdentifier("v2t.cleanupModel.local")
+      status(apple: apple)
+      if local.bytes > 0, !local.phase.isBusy {
+        Button(local.isReady ? "Delete \(local.model.displayName)" : "Delete the partial download", role: .destructive) { confirmDelete = true }
+          .accessibilityIdentifier("v2t.cleanupModel.delete")
+          .confirmationDialog("Delete \(local.model.displayName)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { local.delete() }
+          } message: {
+            Text(apple ? "Apple Intelligence tidies your dictations instead." : "Your dictations get no cleanup until you download it again (\(local.model.downloadMB) MB).")
+          }
+      }
+    } header: {
+      Text("Cleanup model")
+    } footer: {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(apple ? "Apple Intelligence is used unless you pick another. Both run on this \(device); nothing leaves it."
+             : "\(local.model.displayName) runs on this \(device); nothing leaves it.")
+        if dictation.speech == .nemotron {
+          Text("With \(local.model.displayName) picked, Dictate in the keyboard gives the words as heard, plus your dictionary's replacements: the keyboard can't run it.")
+            .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
+        }
+      }
+    }
+  }
+
+  /// The download under way, the first load, or why it failed.
+  @ViewBuilder private func status(apple: Bool) -> some View {
+    switch local.phase {
+    case .downloading(let p):
+      VStack(alignment: .leading, spacing: 6) {
+        ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
+        if apple { Text("Apple Intelligence tidies your dictations until it's ready.").font(.footnote).foregroundStyle(.secondary) }
+        Button("Cancel download") { local.cancelDownload() }.font(.footnote)
+          .accessibilityIdentifier("v2t.cleanupModel.cancel")
+      }
+      .accessibilityIdentifier("v2t.cleanupModel.progress")
+    case .installing:
+      Text("Checking and unpacking it…").font(.footnote).foregroundStyle(.secondary)
+    case .preparing:
+      Text("Getting it ready for this \(dictation.recommendation.deviceName). The first time takes about half a minute.").font(.footnote).foregroundStyle(.secondary)
+        .accessibilityIdentifier("v2t.cleanupModel.preparing")
+    case .failed(let message):
+      VStack(alignment: .leading, spacing: 6) {
+        Text(message).font(.footnote).foregroundStyle(.red)
+        Button("Try again") { local.pick() }.font(.footnote)
+      }
+      .accessibilityIdentifier("v2t.cleanupModel.failed")
+    case .idle:
+      EmptyView()
+    }
+  }
+}
+
+/// One cleanup model to pick, with what it costs; a checkmark on the one in use.
+struct CleanupChoiceRow: View {
+  let title: String, detail: String, selected: Bool
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      HStack {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(title)
+          Text(detail).font(.footnote).foregroundStyle(.secondary)
+        }
+        Spacer()
+        if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold) }
+      }
+      .contentShape(.rect)
+    }
+    .tint(.primary)  // a choice, as Settings draws one: the title in the text colour, greyed out when disabled
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
+extension LocalCleanupService.Phase {
+  /// A download, install or first load is under way: the files must not be deleted under it.
+  var isBusy: Bool {
+    switch self {
+    case .downloading, .installing, .preparing: true
+    case .idle, .failed: false
+    }
   }
 }
 

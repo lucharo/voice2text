@@ -17,6 +17,10 @@ packages:
   # the speech engine, with FluidAudio pinned in its Package.swift
   V2TSpeech:
     path: Packages/V2TSpeech
+  # cleanup with a downloaded model on the Neural Engine (#343), with swift-transformers pinned in its Package.swift;
+  # the app only: the keyboard extension cannot hold the ~800 MB the model takes while it cleans
+  V2TLocalCleanup:
+    path: Packages/V2TLocalCleanup
 targets:
   V2T:
     type: application
@@ -52,6 +56,8 @@ targets:
         product: V2TCleanup
       - package: V2TKeyboardCore
         product: V2TPieces
+      - package: V2TLocalCleanup
+        product: V2TLocalCleanup
     info:
       path: App/Info.plist
       properties:

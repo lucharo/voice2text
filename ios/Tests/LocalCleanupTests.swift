@@ -1,0 +1,146 @@
+import Foundation
+import Testing
+import V2TCleanup
+import V2TLocalCleanup
+@testable import V2T
+
+/// What the downloaded model is asked and answers, standing in for the Neural Engine.
+actor FakeLocalModel {
+  var asked: [String] = []
+  /// Chunks answered with this text instead of a copy.
+  var answers: [String: String] = [:]
+  var capped: Set<String> = []
+  var failing: Set<String> = []
+  func set(answers: [String: String] = [:], capped: Set<String> = [], failing: Set<String> = []) {
+    self.answers = answers
+    self.capped = capped
+    self.failing = failing
+  }
+  func clean(_ chunk: String) throws -> (text: String, capped: Bool) {
+    asked.append(chunk)
+    if failing.contains(chunk) { throw CancellationError() }
+    return (answers[chunk] ?? chunk, capped.contains(chunk))
+  }
+}
+
+/// `LocalCleanupHook.run` is one value for the whole app, and a service with the model on the device sets it: every
+/// test here runs one at a time and puts it back.
+@Suite(.serialized) struct LocalCleanupTests {
+
+/// The cleaner with the downloaded model picked: its chunks and today's guards.
+struct Cleaning {
+  func withModel(_ model: FakeLocalModel, _ body: () async throws -> Void) async rethrows {
+    let saved = LocalCleanupHook.run
+    LocalCleanupHook.run = { chunk, _ in try await model.clean(chunk) }
+    defer { LocalCleanupHook.run = saved }
+    try await body()
+  }
+
+  @Test func cleansInSixtyWordChunks() async {
+    let model = FakeLocalModel()
+    let sentence = Array(repeating: "word", count: 39).joined(separator: " ") + "."  // 40 words
+    await withModel(model) {
+      _ = await Cleaner(kind: .localModel).clean([sentence, sentence, sentence].joined(separator: " "), terms: [])
+    }
+    #expect(await model.asked == [sentence, sentence, sentence])  // 80 words would pass 60: one sentence each
+  }
+
+  @Test func eachAnswerPassesTheSpokenWordsGuard() async {
+    let model = FakeLocalModel()
+    let heard = "um so we ship the release on Monday"
+    // the model also dropped "release": keep_spoken_words puts it back; the filler stays out
+    await model.set(answers: [heard: "So we ship the on Monday."])
+    let out = await withModelResult(model) { await Cleaner(kind: .localModel).cleanReporting(heard, terms: []) }
+    #expect(out.text == keepSpokenWords(raw: heard, clean: "So we ship the on Monday.", vocabulary: [], disfluencies: true).text)
+    #expect(out.text.contains("release"))
+    #expect(out.answered)
+  }
+
+  @Test func aChunkCutOffAtItsCapIsKeptAsHeardButCountsAsAnswered() async {
+    let model = FakeLocalModel()
+    let heard = "um so we ship it"
+    await model.set(answers: [heard: "So we"], capped: [heard])
+    let out = await withModelResult(model) { await Cleaner(kind: .localModel).cleanReporting(heard, terms: []) }
+    #expect(out.text == heard)
+    #expect(out.answered)
+  }
+
+  @Test func aFailedChunkIsKeptAsHeardAndCountsAsNotAnswered() async {
+    let model = FakeLocalModel()
+    let heard = "um so we ship it"
+    await model.set(failing: [heard])
+    let out = await withModelResult(model) { await Cleaner(kind: .localModel).cleanReporting(heard, terms: []) }
+    #expect(out.text == heard)
+    #expect(!out.answered)
+  }
+
+  /// As in the keyboard, where the app never sets the hook.
+  @Test func withoutTheModelTheWordsStayAsHeard() async {
+    let saved = LocalCleanupHook.run
+    LocalCleanupHook.run = nil
+    defer { LocalCleanupHook.run = saved }
+    let out = await Cleaner(kind: .localModel).cleanReporting("um so we ship it", terms: [])
+    #expect(out.text == "um so we ship it")
+    #expect(!out.answered)
+  }
+
+  func withModelResult(_ model: FakeLocalModel, _ body: () async -> (text: String, answered: Bool)) async -> (text: String, answered: Bool) {
+    let saved = LocalCleanupHook.run
+    LocalCleanupHook.run = { chunk, _ in try await model.clean(chunk) }
+    defer { LocalCleanupHook.run = saved }
+    return await body()
+  }
+}
+
+/// Which cleanup the app runs, from the pick, Apple Intelligence and whether the model is on the device.
+@MainActor final class Service {
+  /// A service with the model on the device hands its engine to the cleaner: take it back after each test.
+  deinit { LocalCleanupHook.run = nil }
+  let defaults = UserDefaults(suiteName: "v2t-local-cleanup-\(UUID().uuidString)")!
+  let root = FileManager.default.temporaryDirectory.appending(path: "v2t-local-cleanup-\(UUID().uuidString)")
+  let appleOn = Recommendation.choose(for: .init(appleIntelligence: true, appleIntelligenceCompatible: true))
+  let appleOff = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))
+
+  func service(downloaded: Bool) throws -> LocalCleanupService {
+    let store = LocalCleanupStore(root: root.appending(path: UUID().uuidString))  // one folder per service
+    if downloaded {
+      for name in store.model.files {
+        let file = name.hasSuffix(".mlmodelc") ? store.folder.appending(path: "\(name)/coremldata.bin") : store.folder.appending(path: name)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
+      }
+    }
+    return LocalCleanupService(store: store, settings: Settings(defaults: defaults))
+  }
+
+  @Test func applesModelStaysTheDefault() throws {
+    let s = try service(downloaded: true)
+    #expect(s.cleanup(for: appleOn) == .appleIntelligence)
+  }
+
+  @Test func pickingTheDownloadedModelUsesItAndTellsTheKeyboard() throws {
+    let s = try service(downloaded: true)
+    s.pick()
+    #expect(s.cleanup(for: appleOn) == .localModel)
+    #expect(Settings(defaults: defaults).localCleanupPicked)
+    s.pickApple()
+    #expect(s.cleanup(for: appleOn) == .appleIntelligence)
+    #expect(!Settings(defaults: defaults).localCleanupPicked)
+  }
+
+  @Test func withoutAppleIntelligenceTheDownloadedModelRunsUnpicked() throws {
+    #expect(try service(downloaded: true).cleanup(for: appleOff) == .localModel)
+    #expect(try service(downloaded: false).cleanup(for: appleOff) == .dictionaryOnly)
+  }
+
+  @Test func deletingGoesBackToApplesModel() throws {
+    let s = try service(downloaded: true)
+    s.pick()
+    s.delete()
+    #expect(!s.isReady)
+    #expect(s.cleanup(for: appleOn) == .appleIntelligence)
+    #expect(!Settings(defaults: defaults).localCleanupPicked)
+    #expect(!FileManager.default.fileExists(atPath: s.store.root.path))
+  }
+}
+}

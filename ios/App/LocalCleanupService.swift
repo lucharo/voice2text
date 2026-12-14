@@ -1,0 +1,192 @@
+import Foundation
+import SwiftUI
+import UIKit
+import V2TCleanup
+import V2TLocalCleanup
+import os
+
+private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup")
+
+/// The cleanup model the user can download in Advanced instead of Apple's (#343): whether it is on the device, its
+/// download and first load, picking it, deleting it, and the engine `Cleaner` runs through `LocalCleanupHook`.
+/// Apple's model stays the default; the downloaded one runs only when picked, or on a device with no Apple
+/// Intelligence to use instead.
+@MainActor final class LocalCleanupService: ObservableObject {
+  static let shared = LocalCleanupService()
+
+  enum Phase: Equatable {
+    case idle
+    case downloading(Double)
+    /// Checking the download and unpacking it.
+    case installing
+    /// The first load, which compiles the model for the Neural Engine (about 26 s on an iPhone 16 Pro).
+    case preparing
+    case failed(String)
+  }
+
+  @Published private(set) var phase = Phase.idle
+  /// Every file the model needs is on the device.
+  @Published private(set) var isReady = false
+  /// Bytes it takes on the device, a partial download included.
+  @Published private(set) var bytes: Int64 = 0
+  /// The user picked it over Apple's model (`Settings.localCleanupPicked`).
+  @Published private(set) var picked: Bool
+
+  let store: LocalCleanupStore
+  private let settings: Settings
+  private var engine: LocalCleanupEngine?
+  private var task: Task<Void, Never>?
+  private var memoryWarning: NSObjectProtocol?
+
+  var model: LocalCleanupModel { store.model }
+
+  init(store: LocalCleanupStore = LocalCleanupStore(model: LocalCleanupService.model), settings: Settings = .shared) {
+    self.store = store
+    self.settings = settings
+    picked = settings.localCleanupPicked
+    refresh()
+    // iOS warns before it ends an app for its memory: the model's ~800 MB go first, and load again when next needed
+    memoryWarning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.engine?.unload() }
+    }
+  }
+
+  /// The model to download. A Simulator or test run can point the download at another place, such as the archive
+  /// as a file on the Mac (V2T_LOCAL_CLEANUP_URL).
+  nonisolated static var model: LocalCleanupModel {
+    if let s = ProcessInfo.processInfo.environment["V2T_LOCAL_CLEANUP_URL"], let url = URL(string: s) { return .qwen25.with(url: url) }
+    return .qwen25
+  }
+
+  /// The cleanup the app runs on a device whose own is `recommendation.cleanup`.
+  func cleanup(for recommendation: Recommendation) -> Recommendation.Cleanup {
+    switch CleanupEngine.effective(localPicked: picked, appleIntelligence: recommendation.cleanup == .appleIntelligence, localReady: isReady) {
+    case .localModel: .localModel
+    case .appleIntelligence: .appleIntelligence
+    case .none: .dictionaryOnly
+    }
+  }
+
+  /// Picks the downloaded model: it runs from the next dictation when it is on the device, otherwise once its
+  /// download, which starts now, has finished.
+  func pick() {
+    setPicked(true)
+    if isReady { prewarm() } else { download() }
+  }
+
+  /// Picks Apple's model: stops a download under way (a later one resumes it) and frees the model's memory. Its
+  /// files stay until deleted.
+  func pickApple() {
+    setPicked(false)
+    task?.cancel()
+    engine?.unload()
+  }
+
+  private func setPicked(_ value: Bool) {
+    picked = value
+    settings.localCleanupPicked = value
+  }
+
+  /// Loads the model ahead of a dictation that will use it (the microphone session warming up), so the first
+  /// cleanup does not wait for the load.
+  func prewarm(for recommendation: Recommendation? = nil) {
+    guard isReady, let engine else { return }
+    if let recommendation, cleanup(for: recommendation) != .localModel { return }
+    Task.detached(priority: .utility) { try? await engine.load() }
+  }
+
+  /// Downloads, checks and unpacks the model, then loads it once so the Neural Engine compile happens here and not
+  /// during a dictation. Cancelling or a failure clears the pick, so Apple's model (or none) stays in use.
+  func download() {
+    guard task == nil else { return }
+    phase = .downloading(0)
+    let store = store
+    task = Task {
+      defer { task = nil; refresh() }
+      do {
+        let needed = store.model.archiveBytes + store.model.installedBytes + 200_000_000
+        if let free = Self.freeBytes(), free < needed {
+          throw Failure.space(ByteCountFormatter.string(fromByteCount: needed, countStyle: .file))
+        }
+        let percent = OSAllocatedUnfairLock(initialState: -1)
+        try await LocalCleanupDownload(store: store) { p in
+          // URLSession reports every few kilobytes: pass on each whole percent once
+          let whole = Int(p * 100)
+          guard percent.withLock({ last in defer { last = whole }; return last != whole }) else { return }
+          Task { @MainActor in if case .downloading = self.phase { self.phase = .downloading(p) } }
+        }.run()
+        phase = .installing
+        try await Task.detached(priority: .userInitiated) { try store.install(from: store.archive) }.value
+        refresh()
+        phase = .preparing
+        let t0 = ContinuousClock.now
+        try await installEngine().load()
+        log.info("first load took \((ContinuousClock.now - t0).seconds, privacy: .public) s")
+        phase = .idle
+      } catch is CancellationError {
+        phase = .idle
+        setPicked(false)
+      } catch {
+        log.error("download failed: \(error.localizedDescription, privacy: .public)")
+        phase = .failed(Self.message(for: error))
+        setPicked(false)
+      }
+    }
+  }
+
+  func cancelDownload() {
+    task?.cancel()
+  }
+
+  /// Deletes the model and any partial download; Apple's model (or none) is used from the next dictation.
+  func delete() {
+    task?.cancel()
+    LocalCleanupHook.run = nil
+    engine?.unload()
+    engine = nil
+    setPicked(false)
+    do {
+      try store.delete()
+      phase = .idle
+    } catch {
+      phase = .failed("Couldn't delete it: \(error.localizedDescription)")
+    }
+    refresh()
+  }
+
+  private func refresh() {
+    isReady = store.isReady
+    bytes = store.bytes
+    if isReady, engine == nil { installEngine() }
+  }
+
+  /// The engine for the model on the device, handed to `Cleaner`.
+  @discardableResult
+  private func installEngine() -> LocalCleanupEngine {
+    if let engine { return engine }
+    let e = LocalCleanupEngine(model: store.model, folder: store.folder)
+    engine = e
+    LocalCleanupHook.run = { chunk, mode in
+      let r = try await e.clean(chunk, mode: mode)
+      return (r.text, r.capped)
+    }
+    return e
+  }
+
+  enum Failure: Error { case space(String) }
+
+  static func message(for error: Error) -> String {
+    switch error {
+    case Failure.space(let needed): "Not enough space: it needs about \(needed) free while it downloads."
+    case let e as LocalizedError where e.errorDescription != nil: e.errorDescription!
+    case let e as URLError where e.code == .notConnectedToInternet: "You're offline. Try again when you're connected."
+    case is LocalCleanupEngine.Failure: "It downloaded but couldn't load on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")."
+    default: "The download stopped. Try again to carry on."
+    }
+  }
+
+  static func freeBytes() -> Int64? {
+    try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+      .volumeAvailableCapacityForImportantUsage
+  }
+}

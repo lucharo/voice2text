@@ -7,7 +7,9 @@ import V2TSpeech
 struct Recommendation: Equatable {
   /// The model itself is chosen in V2TSpeech, which other apps share.
   typealias Speech = SpeechEngine.Model
-  enum Cleanup: String { case appleIntelligence, dictionaryOnly }
+  /// What tidies a dictation. `choose` gives the device's own (Apple Intelligence or none); the app swaps in
+  /// `localModel` when the user downloaded Qwen2.5 0.5B in Advanced (#343, `LocalCleanupService.cleanup(for:)`).
+  enum Cleanup: String { case appleIntelligence, dictionaryOnly, localModel }
   /// What dictation this device gets (the owner's tiers, 2026-11-12: "Tiers now, measure next").
   enum Tier: String {
     /// Apple Intelligence-compatible: transcription and cleanup.
@@ -35,12 +37,20 @@ struct Recommendation: Equatable {
 
   var downloadMB: Int { speech.downloadMB }
 
-  var cleanupName: String {
+  var cleanupName: String { cleanupName(cleanup) }
+
+  /// The model card's line for `cleanup`, which the app may have swapped for the downloaded model.
+  func cleanupName(_ cleanup: Cleanup) -> String {
     switch cleanup {
     case .appleIntelligence: "Cleanup: Apple Intelligence, on this \(deviceName)"
     case .dictionaryOnly: "Cleanup: none, your dictionary's replacements only"
+    case .localModel: "Cleanup: \(Self.localCleanupName), on this \(deviceName)"
     }
   }
+
+  /// The downloaded cleanup model, as the user sees it (V2TLocalCleanup's `LocalCleanupModel.qwen25.displayName`,
+  /// which the keyboard does not link).
+  static let localCleanupName = "Qwen2.5 0.5B"
 
   /// Why the cleanup switch is greyed out, and what the user gets instead. Without cleanup the dictionary's
   /// replacements still apply; its exact spellings are only used by cleanup.
