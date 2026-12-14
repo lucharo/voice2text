@@ -66,11 +66,11 @@ No settings change. To locate the text cursor in Chromium browsers and Electron 
 
 Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which could keep busy pages using extra CPU and could flip VS Code into Screen Reader Optimized mode on a second dictation. From 0.7.0 ([#267](https://github.com/lucharo/voice2text/issues/267), [#268](https://github.com/lucharo/voice2text/pull/268)), `v2t` checks whether a text cursor is already readable first — skipping native apps and apps where another assistive tool already enabled the tree — holds the Electron flag across back-to-back dictations without re-writing `true`, and switches it back off after 60 s idle or when `v2t` quits. Browsers' flag switches off as soon as each dictation ends.
 
-<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-14; Verified 2026-12-14 against #92, #129, #208 and the Benchmarks page. -->
+<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-14; Verified 2026-12-14 against #92, #129, #208 and the Benchmarks page (frontier charts). -->
 
 ## Which model should I choose?
 
-Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when getting your own terms right matters more than a wait of 2 to 3 s, and Bark 3.0 Pro if you only dictate in English. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, and [Configuration](reference/config.md) lists the available backends.
+Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when getting your own terms right matters more than a wait of 2 to 3 s, and Bark 3.0 Pro if you only dictate in English. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, with [every speech model on one Mac](benchmarks.md#frontier) on one chart, and [Configuration](reference/config.md) lists the available backends.
 
 On a Mac with Apple Intelligence on, the **Cleanup** menu also offers **Apple Intelligence (on this Mac)**: on an M1 Pro it formatted best of the cleanup models (25.65% formatted WER against 28.24% for the default) and kept 99.21% of words, but took 1.19 s per clip against 0.17 s, and downloads nothing ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
 
