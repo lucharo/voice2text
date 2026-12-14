@@ -125,6 +125,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         .environmentObject(history)
         .environmentObject(dictionary)
         .environmentObject(dictation)
+        .environmentObject(dictation.localCleanup)
         .environmentObject(iCloud)
         // UI tests that start with nothing learned (V2T_LAYOUT) run without iCloud: the Simulator's store keeps
         // what an earlier test synced and would bring it back

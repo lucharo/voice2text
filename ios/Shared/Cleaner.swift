@@ -7,16 +7,43 @@ import os
 
 private let log = Logger(subsystem: "es.luischav.v2t", category: "cleanup")
 
+/// Runs the downloaded cleanup model on one chunk (#343). The app sets it once the model is on the device
+/// (V2TLocalCleanup, which the keyboard never links); in the keyboard it stays nil, so a Cleaner there can only use
+/// Apple's model.
+enum LocalCleanupHook {
+  /// The cleaned chunk, and whether the model was still writing at its token cap (the chunk is then kept as heard).
+  typealias Run = @Sendable (_ chunk: String, _ mode: CleanupMode) async throws -> (text: String, capped: Bool)
+  private static let lock = OSAllocatedUnfairLock<Run?>(initialState: nil)
+  static var run: Run? {
+    get { lock.withLock { $0 } }
+    set { lock.withLock { $0 = newValue } }
+  }
+  /// The chunk size the model was measured with on the phone: its 768-token context holds the prompt, about 60
+  /// words and their answer.
+  static let chunkWords = 60
+}
+
 /// Tidies a transcript on the device with Apple Intelligence, set up as measured on an iPhone 16 Pro (#67):
 /// the Mac app's casual prompt with the dictionary as instructions, each chunk labelled as dictation in a
 /// quoted block (CleanupPrompt.appleFrame, #126) under the permissive content guardrails (0 refusals in
-/// 600), greedy, at most 3x the chunk's words, 30 s per chunk. Every chunk then passes the Mac's guards: a length guard, and keep_spoken_words,
+/// 600), greedy, at most 3x the chunk's words, 30 s per chunk. Or, when the user downloaded and picked it, with
+/// Qwen2.5 0.5B on the Neural Engine (#343, `LocalCleanupHook`): 60-word chunks, the casual rules and three
+/// examples without the dictionary, greedy, at most 3x the chunk's words, 30 s per chunk. Every chunk then passes the Mac's guards: a length guard, and keep_spoken_words,
 /// which puts back any word the model dropped or changed that it had no licence to (fillers, repeats,
 /// numbers in digits and dictionary spellings excepted; since #253 also restarts, filler phrases, spoken
 /// symbols joined and slang units, as on the Mac, where it was measured with Qwen3.5 2B, not yet with
-/// Apple's model). Any failure keeps the words as heard.
+/// Apple's model). Any failure keeps the words as heard, and so does a chunk the model was still writing at its cap.
 struct Cleaner: Sendable {
   let kind: Recommendation.Cleanup
+
+  /// The cleaner for the keyboard's own dictation: Apple's model when the device has it and cleanup is on, except
+  /// once the user's picked downloaded model is on the device, which the keyboard cannot run (#343): then none, so
+  /// the words as heard plus the dictionary's replacements, as Advanced says. While that model still downloads, the
+  /// app cleans with Apple's model, and so does the keyboard.
+  static func forKeyboard(_ r: Recommendation, settings: Settings) -> Cleaner? {
+    guard settings.cleanupEnabled, r.cleanup == .appleIntelligence else { return nil }
+    return settings.localCleanupPicked && settings.localCleanupUsable ? nil : Cleaner(kind: .appleIntelligence)
+  }
 
   /// `mode`: casual (the app's setting, with the spoken-words guard) or strict ("thorough": drops fillers and
   /// false starts, length guard only, as on the Mac), the latter for the cleanup comparison (#122).
@@ -28,20 +55,25 @@ struct Cleaner: Sendable {
   /// the background Apple rate-limits the model, `LanguageModelError.rateLimited`) or was cancelled and so
   /// kept its words as heard, or when cleanup could not run at all.
   func cleanReporting(_ text: String, terms: [String], mode: CleanupMode = .casual) async -> (text: String, answered: Bool) {
-    guard kind == .appleIntelligence else { log.info("cleanup skipped: not recommended on this iPhone"); return (text, false) }
-    #if canImport(FoundationModels)
-    let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
-    guard case .available = model.availability else { log.info("cleanup skipped: Apple Intelligence unavailable"); return (text, false) }
-    var parts: [String] = []
-    var answered = true
-    for chunk in chunkText(text) {
-      if Task.isCancelled { parts.append(chunk); answered = false; continue }  // a cancelled run stops asking the model
-      let instructions = CleanupPrompt.messages(for: chunk, mode: mode, vocabulary: terms)[0].content
-      let words = chunk.split(separator: " ").count
-      let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: max(64, words * 3))
-      let cleaned: String
-      do {
-        cleaned = try await withThrowingTaskGroup(of: String.self) { g in
+    switch kind {
+    case .dictionaryOnly:
+      log.info("cleanup skipped: not recommended on this iPhone")
+      return (text, false)
+    case .localModel:
+      guard let run = LocalCleanupHook.run else { log.info("cleanup skipped: the downloaded model is not set up"); return (text, false) }
+      return await cleanChunks(text, terms: terms, mode: mode, maxWords: LocalCleanupHook.chunkWords, model: "local") { chunk in
+        let r = try await run(chunk, mode)
+        return r.capped ? nil : r.text
+      }
+    case .appleIntelligence:
+      #if canImport(FoundationModels)
+      let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+      guard case .available = model.availability else { log.info("cleanup skipped: Apple Intelligence unavailable"); return (text, false) }
+      return await cleanChunks(text, terms: terms, mode: mode, maxWords: V2TCleanup.chunkWords, model: "apple") { chunk in
+        let instructions = CleanupPrompt.messages(for: chunk, mode: mode, vocabulary: terms)[0].content
+        let words = chunk.split(separator: " ").count
+        let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: max(64, words * 3))
+        return try await withThrowingTaskGroup(of: String.self) { g in
           g.addTask {
             let session = LanguageModelSession(model: model, instructions: instructions)
             return try await session.respond(to: CleanupPrompt.appleFrame(chunk), options: options).content
@@ -51,12 +83,31 @@ struct Cleaner: Sendable {
           g.cancelAll()
           return first
         }
+      }
+      #else
+      return (text, false)
+      #endif
+    }
+  }
+
+  /// Splits `text` into chunks of at most `maxWords` words and cleans each with `answer`, then holds it to the
+  /// guards. `answer` throws when the model failed or ran out of time (the chunk is kept as heard and counts as not
+  /// answered), and returns nil for an answer cut off at its cap (kept as heard; the model did answer).
+  private func cleanChunks(_ text: String, terms: [String], mode: CleanupMode, maxWords: Int, model: String,
+                           answer: (String) async throws -> String?) async -> (text: String, answered: Bool) {
+    var parts: [String] = []
+    var answered = true
+    for chunk in chunkText(text, maxWords: maxWords) {
+      if Task.isCancelled { parts.append(chunk); answered = false; continue }  // a cancelled run stops asking the model
+      let cleaned: String?
+      do {
+        cleaned = try await answer(chunk)
       } catch {
         parts.append(chunk)
         answered = false
         continue
       }
-      let c = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+      let c = cleaned?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       if c.isEmpty || !withinLengthGuard(raw: chunk, clean: c, mode: mode, disfluencies: mode == .casual) {
         parts.append(chunk)
       } else {
@@ -64,10 +115,7 @@ struct Cleaner: Sendable {
       }
     }
     let out = parts.joined(separator: " ").trimmingCharacters(in: .whitespaces)
-    log.info("cleanup ran: \(parts.count, privacy: .public) chunks, \(terms.count, privacy: .public) terms, changed \(out != text, privacy: .public)")
+    log.info("cleanup ran (\(model, privacy: .public)): \(parts.count, privacy: .public) chunks, \(terms.count, privacy: .public) terms, changed \(out != text, privacy: .public)")
     return (out, answered)
-    #else
-    return (text, false)
-    #endif
   }
 }

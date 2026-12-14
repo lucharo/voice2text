@@ -1049,8 +1049,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     guard dictation.local == nil else { return }
     dictation.local = LocalDictation(source: source, speech: speech, cleaner: {
-      let r = Recommendation.current
-      return Settings.shared.cleanupEnabled && r.cleanup == .appleIntelligence ? Cleaner(kind: r.cleanup) : nil
+      // the downloaded cleanup model runs only in the app (#343)
+      Cleaner.forKeyboard(Recommendation.current, settings: Settings.shared)
     })
     dictation.local?.onNothingTyped = { [weak self] in self?.logLocalDictation() }
   }

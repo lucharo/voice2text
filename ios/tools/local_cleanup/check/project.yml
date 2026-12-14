@@ -1,0 +1,34 @@
+# xcodegen spec for a phone check of the downloadable cleanup model (#343): a separate app (its own bundle id, never
+# the v2t app) that installs the model from its archive, loads the device's speech model and the cleanup model in
+# one process, cleans the chunks it is given and writes what it measured. See run.sh.
+name: LocalCleanupCheck
+options:
+  bundleIdPrefix: es.luischav.v2t
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: ${V2T_TEAM}
+    CODE_SIGN_STYLE: Automatic
+packages:
+  V2TLocalCleanup:
+    path: ../../../Packages/V2TLocalCleanup
+  V2TSpeech:
+    path: ../../../Packages/V2TSpeech
+targets:
+  LocalCleanupCheck:
+    type: application
+    platform: iOS
+    sources: [App.swift]
+    dependencies:
+      - package: V2TLocalCleanup
+        product: V2TLocalCleanup
+      - package: V2TSpeech
+        product: V2TSpeech
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: es.luischav.v2t.cleanupcheck
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIFileSharingEnabled: YES
+      TARGETED_DEVICE_FAMILY: "1"
