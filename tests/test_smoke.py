@@ -2497,6 +2497,25 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertFalse(bad_partial.exists())
         self.assertFalse(old_backup.exists())
 
+        # Case 3: killed after partial.rename(target) while target is already ready,
+        # leaving a backup and download folder behind -> acquires lock and cleans both.
+        (target / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
+        leftover_old = target.with_name(f"{target.name}-old-333")
+        leftover_old.mkdir()
+        leftover_dl = target.with_name(f"{target.name}-download")
+        leftover_dl.mkdir()
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            cleaned = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(cleaned, target)
+        self.assertFalse(leftover_old.exists())
+        self.assertFalse(leftover_dl.exists())
+        download.assert_not_called()
+        quantize.assert_not_called()
+
     def test_bark_pro_compile_failure_leaves_no_compiled_copy_and_keeps_the_download(self):
         import shutil
 

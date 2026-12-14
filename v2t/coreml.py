@@ -193,6 +193,17 @@ def bark_pro_ready(folder: Path | None = None) -> bool:
         return False
 
 
+def _has_bark_scratch(target: Path) -> bool:
+    """Whether stale partial/backup/download folders sit beside `target`."""
+    if not target.parent.exists():
+        return False
+    return (
+        any(target.parent.glob(f"{target.name}-partial-*"))
+        or any(target.parent.glob(f"{target.name}-old-*"))
+        or target.with_name(target.name + "-download").exists()
+    )
+
+
 def _bark_pro_compiled() -> Path:
     """Bark 3.0 Pro's compiled models, downloading and compiling them the first time.
 
@@ -206,13 +217,14 @@ def _bark_pro_compiled() -> Path:
     import fcntl
 
     target = bark_pro_folder()
-    if bark_pro_ready(target):
+    if bark_pro_ready(target) and not _has_bark_scratch(target):
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     with open(target.with_name(target.name + ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         _recover_and_cleanup_bark_scratch(target)
         if bark_pro_ready(target):  # compiled while this process waited, or recovered
+            shutil.rmtree(target.with_name(target.name + "-download"), ignore_errors=True)
             return target
         return _bark_pro_compile(target)
 
