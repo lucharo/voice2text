@@ -108,6 +108,9 @@ def plist_data() -> dict:
     return {
         "Label": LABEL,
         "ProgramArguments": [str(menubar.app_executable()), "--start"],
+        # launchd.plist(5): omitting ProcessType throttles CPU and I/O bandwidth;
+        # Interactive keeps the menu app and its child engine out of background throttling.
+        "ProcessType": "Interactive",
         "RunAtLoad": True,
         "StandardOutPath": str(log),
         "StandardErrorPath": str(log),

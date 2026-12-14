@@ -1,19 +1,34 @@
 import UIKit
 
-/// The keyboard's side of dictation. With a warm session in the app, the mic key records in place; without
-/// one, it opens the v2t app once (the only route iOS leaves a keyboard), which starts the session and
-/// sends the user back.
+/// The keyboard's side of dictation. With a warm session in the app, the mic key records in place through the app.
+/// Without one, the keyboard records and transcribes by itself (`local`, #243) when it can; otherwise it opens the
+/// v2t app once (the only route iOS leaves a keyboard), which starts the session and sends the user back.
 @MainActor final class DictationClient {
   private weak var controller: UIInputViewController?
   private let defaults = Settings.shared.defaults
   private var observer: DarwinObserver?
   var onText: ((String) -> Void)?
   var onState: ((DictationState) -> Void)?
+  /// A message for the suggestion bar (an in-keyboard dictation that failed after Done).
+  var onNotice: ((String) -> Void)?
+  /// Dictation inside the keyboard, set while the keyboard can do it (Full Access, the model on the device).
+  var local: LocalDictation? {
+    didSet {
+      oldValue?.cancel()
+      local?.onState = { [weak self] _ in guard let self else { return }; onState?(state) }
+      local?.onText = { [weak self] text in self?.localFinished(text) }
+      local?.onError = { [weak self] message in self?.onNotice?(message) }
+    }
+  }
 
   init(controller: UIInputViewController) { self.controller = controller }
 
+  /// The current dictation request's id, used to keep the wait timer across a transient heartbeat lapse (#170).
+  var requestId: String { defaults.string(forKey: DictationChannel.requestIdKey) ?? "" }
+
   var state: DictationState {
     guard controller?.hasFullAccess == true else { return .unavailable }
+    if let local, local.isActive { return local.state }
     let beat = defaults.double(forKey: DictationChannel.heartbeatKey)
     guard Date().timeIntervalSince1970 - beat < DictationChannel.heartbeatTimeout else { return .needsApp }
     return DictationState(rawValue: defaults.string(forKey: DictationChannel.stateKey) ?? "") ?? .needsApp
@@ -24,9 +39,71 @@ import UIKit
     changed()  // a result that finished while the keyboard was away (the user was in the v2t app)
   }
 
-  func detach() { observer = nil }
+  /// The keyboard closed (an app switch, the keyboard swiped away): an in-keyboard recording stops as at Done and goes
+  /// to History, kept unfinished until transcribed, so the app can finish it if iOS ends the keyboard first (#273). It
+  /// is not typed: the field it was for is gone.
+  func detach() {
+    observer = nil
+    hostLeft()
+  }
+
+  /// The app the keyboard types into went to the background, or the keyboard closed: an in-keyboard recording is
+  /// kept as at Done, never typed (#273).
+  func hostLeft() {
+    guard let local, local.state == .listening else { return }
+    dictationLog.log("host left or keyboard closed mid-dictation")
+    defaults.set("", forKey: DictationChannel.requestDocumentKey)
+    local.keyboardClosed()
+  }
+
+  /// The levels for the recording panel's waveform: the keyboard's own while it records, else the app's file.
+  func levels() -> [Float]? {
+    if let local, local.isActive { return local.levels }
+    return DictationChannel.readLevels()
+  }
+
+  /// When the app's recording began, for the recording panel's timer; nil for the keyboard's own recording, which
+  /// cannot outlive the panel that times it.
+  func listeningSince() -> Date? {
+    if let local, local.isActive { return nil }
+    let t = defaults.double(forKey: DictationChannel.listeningSinceKey)
+    guard t > 0, state == .listening else { return nil }
+    let since = Date(timeIntervalSince1970: t)
+    return since <= Date() ? since : nil
+  }
+
+  /// The microphone the recording panel names: the keyboard's own while it records, else the app's.
+  func microphone() -> Microphone? {
+    if let local, local.isActive { return local.microphone }
+    return DictationChannel.readMicrophone(from: defaults)
+  }
+
+  /// The stored microphone choice shared with the app (#248).
+  var microphoneChoice: MicrophoneChoice { Settings(defaults: defaults).microphoneChoice }
+
+  /// Saves `choice` and switches the active recording or warm session in place (#248). Reselecting the current
+  /// choice is a no-op so tapping the already-selected pill to dismiss the picker never interrupts capture.
+  func chooseMicrophone(_ choice: MicrophoneChoice) {
+    guard controller?.hasFullAccess == true else { return }
+    let settings = Settings(defaults: defaults)
+    guard choice != settings.microphoneChoice else { return }
+    settings.microphoneChoice = choice
+    if let local, local.isActive {
+      local.switchMicrophone(to: choice)
+    } else {
+      DictationChannel.post(DictationChannel.microphoneChanged)
+    }
+  }
 
   func toggle() {
+    if let local, local.isActive {
+      if local.state == .listening {
+        stampDocument()  // the field the user is in when they stop is where the text goes
+        local.stop()
+      }
+      onState?(state)
+      return
+    }
     // no speech model yet (or deleted): open v2t, which offers the download, rather than record for nothing
     if defaults.bool(forKey: DictationChannel.modelMissingKey), state == .idle || state == .needsApp {
       newRequest()
@@ -43,11 +120,28 @@ import UIKit
       DictationChannel.post(DictationChannel.stop)
     case .needsApp:
       newRequest()
-      openApp()
+      if let local, local.canRecord { local.start() } else { openApp() }
     case .transcribing, .cleaningUp, .unavailable:
       break
     }
     onState?(state)
+  }
+
+  /// The keyboard's own microphone could not record (no permission, Lockdown Mode, WebKit refused): as before #243,
+  /// the app takes the dictation.
+  func localCouldNotRecord() {
+    guard let local, local.state == .listening else { return }
+    local.cancel()
+    newRequest()
+    openApp()
+    onState?(state)
+  }
+
+  /// Types an in-keyboard dictation's text only in the field the user stopped in; in any other it stays in History.
+  private func localFinished(_ text: String) {
+    let now = document
+    guard !now.isEmpty, now == defaults.string(forKey: DictationChannel.requestDocumentKey) else { return }
+    onText?(text)
   }
 
   /// While recording: stops and drops the result; the request id moves on, so the text that comes back answers
@@ -55,6 +149,11 @@ import UIKit
   /// transcribes or cleans up: the app stops that work and keeps nothing, so a slow or stuck transcription
   /// never holds the keyboard.
   func cancel() {
+    if let local, local.isActive {
+      local.cancel()
+      onState?(state)
+      return
+    }
     switch state {
     case .listening:
       defaults.set(UUID().uuidString, forKey: DictationChannel.requestIdKey)
@@ -73,7 +172,12 @@ import UIKit
     stampDocument()
   }
 
-  private var document: String { controller?.textDocumentProxy.documentIdentifier.uuidString ?? "" }
+  /// The field's identifier, empty while the keyboard is closed: Swift declares `documentIdentifier` non-optional but
+  /// iOS hands back nil then, and reading it straight crashes the keyboard (an in-keyboard dictation can finish after
+  /// the keyboard closed).
+  private var document: String {
+    ((controller?.textDocumentProxy as? NSObject)?.value(forKey: "documentIdentifier") as? UUID)?.uuidString ?? ""
+  }
 
   private func stampDocument() { defaults.set(document, forKey: DictationChannel.requestDocumentKey) }
 

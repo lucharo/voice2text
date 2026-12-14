@@ -31,7 +31,7 @@ import numpy as np
 from scipy.io import wavfile
 
 from v2t import (
-    app, backends, bench, cli, config, coreml, menubar, models, nemotron, permissions, service, update,
+    app, backends, bench, cli, config, coreml, menubar, models, nemotron, permissions, priority, service, update,
 )
 
 
@@ -204,6 +204,12 @@ class V2TSmokeTests(unittest.TestCase):
         notify = mock.patch.object(app, "_notify")
         notify.start()
         self.addCleanup(notify.stop)
+        # Host frontmost app varies across dev Macs (Terminal, Ghostty, fluide):
+        # isolate tests from whatever window has focus; per-app tests patch this explicitly.
+        self.real_frontmost_app = app._frontmost_app
+        frontmost = mock.patch.object(app, "_frontmost_app", return_value=(None, None))
+        frontmost.start()
+        self.addCleanup(frontmost.stop)
         # Nor start the helper process that prepares Core ML's speech model (#244): warmup
         # loads in this process, as for every other backend; the helper's tests use the real one.
         self.real_prime_stt = app.VoiceToText._prime_stt
@@ -1373,6 +1379,22 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual((text, seen), ("raw words", [48000]))
 
+    def test_audio_past_full_scale_saturates_in_wavs_instead_of_wrapping(self):
+        # resample_poly overshoots ±1.0 on loud transients; int16 must clip, not wrap (#312)
+        loud = np.array([[0.5], [1.15], [-1.15], [2.0], [-0.25]], dtype=np.float32)
+        expected = [16383, 32767, -32767, 32767, -8191]
+        voice = app.VoiceToText(config.Config(save_history=False, sample_rate=48000))
+        seen = []
+        voice.stt = types.SimpleNamespace(
+            sample_rate=16000,
+            transcribe=lambda path: seen.append(wavfile.read(path)[1].tolist()) or "raw",
+        )
+        voice._transcribe_whole(loud)
+        self.assertEqual(seen, [expected])
+
+        voice._keep_audio(loud)
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].tolist(), expected)
+
     def test_parakeet_loads_its_model_quantized(self):
         loaded = mock.Mock(name="bf16")
         fake = types.SimpleNamespace(from_pretrained=mock.Mock(return_value=loaded))
@@ -1473,14 +1495,122 @@ class V2TSmokeTests(unittest.TestCase):
         self.addCleanup(lock.close)
         config.ensure_dirs()
         config.last_audio_path().write_bytes(b"stale")
+        config.recordings_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (config.recordings_dir() / "2026-12-06T18-09-36Z-1.wav").write_bytes(b"stale")
         self._process_ones(
             config.Config(cleanup_enabled=False, keep_last_audio=False), 8
         )
         self.assertFalse(config.last_audio_path().exists())
+        self.assertEqual(config.kept_recordings(), [])
         self.assertEqual(config.read_status()["state"], "idle")
+
+        # keep_audio_count = 0 also disables retention and removes kept audio
+        config.last_audio_path().write_bytes(b"stale")
+        config.recordings_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (config.recordings_dir() / "2026-12-06T18-09-36Z-2.wav").write_bytes(b"stale")
+        self._process_ones(
+            config.Config(cleanup_enabled=False, keep_last_audio=True, keep_audio_count=0), 8
+        )
+        self.assertFalse(config.last_audio_path().exists())
+        self.assertEqual(config.kept_recordings(), [])
+
+    def test_recent_recordings_are_kept_up_to_keep_audio_count_and_matched_to_history(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        cfg = config.Config(cleanup_enabled=False, keep_audio_count=3)
+        for samples in (8, 16, 24, 32):
+            self._process_ones(cfg, samples)
+
+        rows = config.read_history()
+        self.assertEqual(len(rows), 4)
+        kept = config.kept_recordings()
+        self.assertEqual(len(kept), 3)
+        self.assertEqual(stat.S_IMODE(config.recordings_dir().stat().st_mode), 0o700)
+        self.assertIsNone(config.recording_for_id(rows[0]["id"]))
+
+        for row, expected_samples in zip(rows[1:], (16, 24, 32)):
+            path = config.recording_for_id(row["id"], row["ts"])
+            self.assertIsNotNone(path)
+            self.assertEqual(
+                path.name,
+                f"{config.recording_stamp(row['ts'])}-{row['id']}.wav",
+            )
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            rate, pcm = wavfile.read(path)
+            self.assertEqual((rate, pcm.shape), (16000, (expected_samples,)))
+
+        # A stale file sharing only the row id (e.g. from a rebuilt history.sqlite)
+        # must not match a newer row with a different timestamp.
+        stale = config.recordings_dir() / f"2020-01-01T00-00-00Z-{rows[0]['id']}.wav"
+        stale.write_bytes(b"old")
+        self.assertIsNone(config.recording_for_id(rows[0]["id"], rows[0]["ts"]))
+
+        last = config.last_audio_path()
+        self.assertEqual(wavfile.read(last)[1].shape, (32,))
+        self.assertEqual(last.stat().st_ino, config.recording_for_id(rows[-1]["id"], rows[-1]["ts"]).stat().st_ino)
+
+        code, out, _err = self._history_output([])
+        self.assertEqual(code, 0)
+        self.assertIn(config.recording_for_id(rows[-1]["id"], rows[-1]["ts"]).name, out)
+        self.assertNotIn(stale.name, out)
+
+    def test_recent_recordings_keep_last_n_when_history_is_off(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        cfg = config.Config(cleanup_enabled=False, save_history=False, keep_audio_count=3)
+        # 6 recordings in one UTC second (> 2 * keep_audio_count): pruned names must not
+        # be reused and mis-sorted ahead of newer recordings.
+        for samples in (8, 16, 24, 32, 40, 48):
+            self._process_ones(cfg, samples)
+
+        kept = config.kept_recordings()
+        self.assertEqual([wavfile.read(p)[1].shape[0] for p in kept], [32, 40, 48])
+        self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (48,))
+
+    def test_keep_audio_count_config_defaults_sets_and_validates(self):
+        self.assertEqual(config.load().keep_audio_count, 10)
+        config.set_value("behavior.keep_audio_count", "5")
+        self.assertEqual(config.load().keep_audio_count, 5)
+        for bad in ("-1", "ten"):
+            with self.assertRaises(SystemExit):
+                config.set_value("behavior.keep_audio_count", bad)
+        config.write_config("[behavior]\nkeep_audio_count = true\n")
+        with self.assertRaises(SystemExit):
+            config.load()
+        # --path still prints all four paths even when config.toml is invalid
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = cli.cmd_config(["--path"])
+        self.assertEqual(code, 0)
+        for label in ("home:", "config:", "history:", "audio:"):
+            self.assertIn(label, output.getvalue())
+
+    def _fake_parakeet_stt(self):
+        """A ParakeetSTT wired to fake mlx/parakeet_mlx modules; returns (stt, sizes, clear_cache, modules)."""
+        sizes: list[int] = []
+        model = mock.Mock()
+        model.preprocessor_config.sample_rate = 16000
+        model.preprocessor_config.hop_length = 160
+        model.generate.side_effect = lambda mel: (
+            sizes.append(mel[1]) or [mock.Mock(text=f" part{len(sizes)} ")]
+        )
+        fake_mx = types.SimpleNamespace(array=np.asarray, clear_cache=mock.Mock())
+        audio_module = types.SimpleNamespace(
+            get_logmel=mock.Mock(side_effect=lambda pcm, cfg: ("mel", pcm.size))
+        )
+        stt = object.__new__(backends.ParakeetSTT)  # no model download
+        stt.model = model
+        modules = {
+            "mlx": mock.Mock(core=fake_mx),
+            "mlx.core": fake_mx,
+            "parakeet_mlx": mock.Mock(audio=audio_module),
+            "parakeet_mlx.audio": audio_module,
+        }
+        return stt, sizes, fake_mx.clear_cache, modules
 
     def test_parakeet_decode_runs_the_model_frees_its_buffers_and_skips_a_sub_hop_piece(self):
         model = mock.Mock()
+        model.preprocessor_config.sample_rate = 16000
         model.preprocessor_config.hop_length = 160
         model.generate.return_value = [mock.Mock(text=" piece words ")]
         fake_mx = types.SimpleNamespace(array=np.asarray, clear_cache=mock.Mock())
@@ -1506,6 +1636,34 @@ class V2TSmokeTests(unittest.TestCase):
         model.generate.assert_called_once_with(("mel", 16000))
         model.transcribe_stream.assert_not_called()
         fake_mx.clear_cache.assert_called_once()  # after the decode: freed buffers go back
+
+    def test_parakeet_decode_and_transcribe_cut_long_audio_into_pieces(self):
+        stt, sizes, clear_cache, modules = self._fake_parakeet_stt()
+        long_audio = self._speech_with_pauses(70, (27.0, 58.0))
+        short_audio = np.full(16000 * 59, 0.5, dtype=np.float32)
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+        ):
+            empty = stt.decode(np.zeros((0, 1), dtype=np.float32))
+            short_text = stt.decode(short_audio)
+            sizes_after_short = list(sizes)
+            sizes.clear()
+            long_text = stt.decode(long_audio)
+            sizes_after_decode = list(sizes)
+            sizes.clear()
+            file_text = stt.transcribe("long.wav")
+
+        self.assertEqual(empty, "")
+        self.assertEqual((short_text, sizes_after_short), ("part1", [16000 * 59]))
+        self.assertEqual(long_text, "part1 part2 part3")
+        self.assertEqual(sizes_after_decode, list(self._PIECE_SIZES))
+        self.assertEqual(file_text, "part1 part2 part3")
+        self.assertEqual(sizes, list(self._PIECE_SIZES))
+        read.assert_called_once_with("long.wav", 16000)
+        stt.model.transcribe.assert_not_called()
+        self.assertEqual(clear_cache.call_count, 1 + 3 + 3)
 
     @staticmethod
     def _speech_with_pauses(seconds: float, pauses_at: tuple[float, ...]) -> np.ndarray:
@@ -1731,9 +1889,11 @@ class V2TSmokeTests(unittest.TestCase):
         model._release_held()
         self.assertEqual(model._held, {})
 
-    def _coreml_load_logs(self, clock: list[float]) -> list[str]:
+    def _coreml_load_logs(
+        self, clock: list[float], runtime_name: str = "libcoremlpython"
+    ) -> list[str]:
         """The lines CoreMLParakeet logs while loading, with `clock` as perf_counter's
-        readings: before and after `import coremltools`, then before and after each model."""
+        readings: before and after loading the Core ML runtime, then before and after each model."""
         logged: list[str] = []
         sink = app.logger.add(lambda m: logged.append(str(m).strip()), format="{message}")
         self.addCleanup(app.logger.remove, sink)
@@ -1743,14 +1903,21 @@ class V2TSmokeTests(unittest.TestCase):
                 (folder / name).mkdir()
             (folder / coreml.FILES[4]).write_text("{}")
             with (
-                mock.patch.object(coreml, "_import_coremltools", return_value=mock.Mock()),
+                mock.patch.object(
+                    coreml,
+                    "_import_coreml_runtime",
+                    return_value=(mock.Mock(), runtime_name),
+                ),
                 mock.patch.object(coreml.time, "perf_counter", side_effect=clock),
             ):
                 coreml.CoreMLParakeet(folder)
         return logged
 
     def test_coreml_load_logs_the_import_and_each_model_and_names_one_prepared(self):
-        logged = self._coreml_load_logs([0.0, 25.4, 30.0, 30.1, 31.0, 43.6, 44.0, 44.1, 45.0, 45.2])
+        logged = self._coreml_load_logs(
+            [0.0, 25.4, 30.0, 30.1, 31.0, 43.6, 44.0, 44.1, 45.0, 45.2],
+            runtime_name="coremltools",
+        )
 
         self.assertEqual(logged, [
             "import coremltools 25.4s",
@@ -1760,20 +1927,139 @@ class V2TSmokeTests(unittest.TestCase):
         ])
 
     def test_coreml_slow_cpu_only_preprocessor_is_not_called_neural_engine_preparation(self):
-        logged = self._coreml_load_logs([0.0, 1.7, 2.0, 6.0, 7.0, 7.1, 8.0, 8.1, 9.0, 9.2])
+        logged = self._coreml_load_logs([0.0, 0.01, 2.0, 6.0, 7.0, 7.1, 8.0, 8.1, 9.0, 9.2])
 
         self.assertEqual(logged, [
-            "import coremltools 1.7s",
+            "import libcoremlpython 0.0s",
             "Core ML models: Preprocessor 4.0s, Encoder_v2 0.1s, Decoder 0.1s, JointDecisionv3 0.2s",
         ])
 
     def test_coreml_load_with_its_cache_warm_says_nothing_was_prepared_again(self):
-        logged = self._coreml_load_logs([0.0, 1.7, 2.0, 2.1, 3.0, 3.09, 4.0, 4.1, 5.0, 5.2])
+        logged = self._coreml_load_logs([0.0, 0.01, 2.0, 2.1, 3.0, 3.09, 4.0, 4.1, 5.0, 5.2])
 
         self.assertEqual(logged, [
-            "import coremltools 1.7s",
+            "import libcoremlpython 0.0s",
             "Core ML models: Preprocessor 0.1s, Encoder_v2 0.1s, Decoder 0.1s, JointDecisionv3 0.2s",
         ])
+
+    def test_coreml_direct_proxy_loads_models_and_converts_float16_inputs(self):
+        init_calls: list[tuple] = []
+        predict_calls: list[tuple[dict, object]] = []
+
+        class FakeProxy:
+            def __init__(self, path, compute_units, function_name, hints, asset):
+                init_calls.append((path, compute_units, function_name, hints, asset))
+
+            def predict(self, data, state):
+                predict_calls.append((data, state))
+                return {"out": np.zeros(1, np.float32)}
+
+        fake_native = types.SimpleNamespace(_MLModelProxy=FakeProxy)
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir()
+            (folder / coreml.FILES[4]).write_text("{}")
+
+            with (
+                mock.patch.object(coreml, "_import_libcoremlpython", return_value=fake_native),
+                mock.patch.object(
+                    coreml, "_import_coremltools", side_effect=AssertionError("should not import coremltools")
+                ),
+            ):
+                model = coreml.CoreMLParakeet(folder)
+
+        self.assertEqual(
+            init_calls,
+            [
+                (str(folder / coreml.FILES[0]), "CPU_ONLY", "", {}, None),
+                (str(folder / coreml.FILES[1]), "CPU_AND_NE", "", {}, None),
+                (str(folder / coreml.FILES[2]), "CPU_AND_NE", "", {}, None),
+                (str(folder / coreml.FILES[3]), "CPU_AND_NE", "", {}, None),
+            ],
+        )
+
+        # Through _predict: float16 becomes a private C-contiguous float32 array kept in _held.
+        f16 = np.array([1.5, -2.0], dtype=np.float16)
+        i32 = np.array([7], dtype=np.int32)
+        model._predict(model.pre, {"a": f16, "b": i32})
+        sent, state = predict_calls[-1]
+        self.assertIsNone(state)
+        self.assertEqual(sent["a"].dtype, np.float32)
+        self.assertEqual(sent["b"].dtype, np.int32)
+        self.assertEqual(sent["a"].tolist(), [1.5, -2.0])
+        self.assertIs(model._held[id(sent["a"])], sent["a"])
+
+        # Directly on _ProxyCompiledModel.predict: float16 is also cast without mutating caller's dict.
+        raw = {"x": np.array([0.5], dtype=np.float16)}
+        model.pre.predict(raw)
+        sent_direct, state_direct = predict_calls[-1]
+        self.assertIsNone(state_direct)
+        self.assertEqual(sent_direct["x"].dtype, np.float32)
+        self.assertEqual(raw["x"].dtype, np.float16)
+
+        with self.assertRaises(TypeError):
+            model.pre.predict(["not-a-dict"])
+
+    def test_coreml_falls_back_to_full_coremltools_when_so_is_missing_or_incompatible(self):
+        fake_ct = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir()
+            (folder / coreml.FILES[4]).write_text("{}")
+
+            # 1. Missing .so -> falls back to _import_coremltools()
+            with (
+                mock.patch.dict(sys.modules),
+                mock.patch.object(coreml, "_find_libcoremlpython", return_value=None),
+                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct) as full_import,
+            ):
+                sys.modules.pop("coremltools.libcoremlpython", None)
+                runtime, label = coreml._import_coreml_runtime()
+            self.assertIs(runtime, fake_ct)
+            self.assertEqual(label, "coremltools")
+            full_import.assert_called_once_with()
+
+            # 2. Incompatible _MLModelProxy constructor -> falls back to ct.models.CompiledMLModel
+            def bad_proxy(*_args):
+                raise TypeError("signature changed")
+
+            fake_native = types.SimpleNamespace(_MLModelProxy=bad_proxy)
+            with (
+                mock.patch.object(coreml, "_import_libcoremlpython", return_value=fake_native),
+                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct) as full_import2,
+            ):
+                runtime2, label2 = coreml._import_coreml_runtime()
+                self.assertEqual(label2, "libcoremlpython")
+                with self.assertRaises(TypeError):
+                    runtime2.models.CompiledMLModel(123, compute_units="CPU_ONLY")
+                full_import2.assert_not_called()
+                runtime2.models.CompiledMLModel("/m.mlmodelc", compute_units="CPU_AND_NE")
+                full_import2.assert_called_once_with()
+                fake_ct.models.CompiledMLModel.assert_called_once_with(
+                    "/m.mlmodelc", compute_units=fake_ct.ComputeUnit.CPU_AND_NE
+                )
+
+    def test_coreml_direct_load_skips_coremltools_and_allows_later_full_import(self):
+        # Fresh subprocess: real libcoremlpython loads without importing coremltools,
+        # and a subsequent full import (e.g. Bark 3.0 Pro compile) reuses the same module.
+        if coreml._find_libcoremlpython() is None:
+            self.skipTest("coremltools native library not installed in this environment")
+        probe = (
+            "import sys; from v2t import coreml; "
+            "rt, label = coreml._import_coreml_runtime(); "
+            "assert label == 'libcoremlpython', label; "
+            "assert 'coremltools' not in sys.modules; "
+            "assert 'coremltools.libcoremlpython' in sys.modules; "
+            "first = sys.modules['coremltools.libcoremlpython']._MLModelProxy; "
+            "ct = coreml._import_coremltools(); "
+            "assert ct.models.model._MLModelProxy is first; "
+            "print('OK')"
+        )
+        run = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip().splitlines()[-1], "OK")
 
     def test_coreml_without_its_model_files_names_the_missing_ones(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2591,35 +2877,54 @@ class V2TSmokeTests(unittest.TestCase):
     # 70 s with pauses at 27 s and 58 s: pieces end at 27.05 s and 58.05 s
     _PIECE_SIZES = (432800, 496000, 1120000 - 928800)
 
-    def _hold_long(self, voice, expect: list[str | None]):
+    def _hold_long(self, voice, expect: list, *, settle: bool = False):
         """Hold a 70 s recording, fed as 0-5 s, 5-60 s and 60-70 s; after each slice
-        wait for the worker to drain it and, where `expect` names one, for that
-        partial. Returns the partial seen after each slice, the paste mock and
-        the log lines."""
+        wait for the worker to drain it and, where `expect` names a partial string or
+        predicate `(partial, lines) -> bool`, for that evidence. With `settle`, also
+        wait for one full extra pass of the worker loop after the evidence lands so
+        tests asserting no follow-up preview ran observe that pass. Returns the
+        partial seen after each slice, the paste mock and the log lines."""
         lines: list[str] = []
         sink = app.logger.add(lambda m: lines.append(str(m)), format="{message}")
         self.addCleanup(app.logger.remove, sink)
         audio = self._speech_with_pauses(70, (27.0, 58.0))
+        ticks = [0]
+        check_input = voice._check_input
+
+        def count_tick():
+            check_input()
+            ticks[0] += 1
+
         with mock.patch.object(app.sd, "InputStream"):
             voice.start_recording()
-        worker = app.threading.Thread(target=voice.process_next)
-        worker.start()
-        self.addCleanup(worker.join)
-        statuses = []
-        for (lo, hi), wanted in zip(((0, 5), (5, 60), (60, 70)), expect):
-            frame = audio[lo * 16000 : hi * 16000].reshape(-1, 1)
-            voice.audio_callback(frame, len(frame), None, None)
-            for _ in range(100):
-                partial = config.read_status().get("partial")
-                drained = voice.live.fed == len(voice.live.frames)
-                if drained and (wanted is None or partial == wanted):
-                    break
-                app.time.sleep(0.02)
-            app.time.sleep(0.25)  # one more pass of the worker's 0.1 s loop
-            statuses.append(config.read_status().get("partial"))
-        with mock.patch.object(voice, "paste_to_cursor") as paste:
-            voice.stop_recording()  # a moment of wall clock: the audio decides
-            worker.join(timeout=5)
+        with mock.patch.object(voice, "_check_input", side_effect=count_tick):
+            worker = app.threading.Thread(target=voice.process_next)
+            worker.start()
+            self.addCleanup(worker.join)
+            statuses = []
+            for (lo, hi), wanted in zip(((0, 5), (5, 60), (60, 70)), expect):
+                frame = audio[lo * 16000 : hi * 16000].reshape(-1, 1)
+                voice.audio_callback(frame, len(frame), None, None)
+                for _ in range(250):
+                    partial = config.read_status().get("partial")
+                    drained = voice.live.fed == len(voice.live.frames)
+                    ready = (
+                        wanted is None
+                        or (wanted(partial, lines) if callable(wanted) else partial == wanted)
+                    )
+                    if drained and ready:
+                        break
+                    app.time.sleep(0.02)
+                if settle:
+                    target = ticks[0] + 2
+                    for _ in range(250):
+                        if ticks[0] >= target:
+                            break
+                        app.time.sleep(0.02)
+                statuses.append(config.read_status().get("partial"))
+            with mock.patch.object(voice, "paste_to_cursor") as paste:
+                voice.stop_recording()  # a moment of wall clock: the audio decides
+                worker.join(timeout=5)
         voice.live = None
         self.assertFalse(worker.is_alive())
         return statuses, paste, lines
@@ -2632,7 +2937,10 @@ class V2TSmokeTests(unittest.TestCase):
         order: list = []
         self._pieces_or_tail(voice, lambda audio: "tail", pieces=order)
 
-        statuses, paste, lines = self._hold_long(voice, [None, "piece tail", None])
+        statuses, paste, lines = self._hold_long(
+            voice,
+            [None, "piece tail", lambda _p, ls: any(line.startswith("Heard so far") and "70s" in line for line in ls)],
+        )
 
         self.assertEqual(order, list(self._PIECE_SIZES), "each piece once, the first at 60 s")
         self.assertEqual(statuses[1], "piece tail", "the first piece plus a preview of the rest")
@@ -2681,7 +2989,7 @@ class V2TSmokeTests(unittest.TestCase):
         previews: list[int] = []
         stt = self._pieces_only_stt(voice, decoded, previews)
 
-        statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        statuses, paste, lines = self._hold_long(voice, [None, "p tail", "p p tail"])
 
         self.assertEqual(decoded, list(self._PIECE_SIZES), "each piece once, the last on release")
         self.assertEqual(statuses[1], "p tail", "the pieces so far plus a preview of the rest")
@@ -2711,7 +3019,7 @@ class V2TSmokeTests(unittest.TestCase):
         )
         voice.stt = stt
 
-        statuses, paste, _lines = self._hold_long(voice, [None, "p", None])
+        statuses, paste, _lines = self._hold_long(voice, [None, "p", "p p"], settle=True)
 
         stt.decode.assert_not_called()  # Qwen3-ASR: a preview would be a full decode
         self.assertEqual(decoded, list(self._PIECE_SIZES))
@@ -2766,7 +3074,9 @@ class V2TSmokeTests(unittest.TestCase):
         calls: list = []
         self._recording_cleaner(voice, calls)
 
-        _statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        _statuses, paste, lines = self._hold_long(
+            voice, [None, lambda _p, _l: len(calls) >= 1, lambda p, _l: bool(p and "done." in p)]
+        )
 
         segment = "word " * 85 + "stop."
         rest = "after " + "more " * 10 + "done. last bit."
@@ -2793,7 +3103,7 @@ class V2TSmokeTests(unittest.TestCase):
             backends.PieceDecoder, "finish",
             lambda decoder: "Word " + " ".join(decoder.texts[0].split()[1:]) + " more last bit.",
         ):
-            _statuses, paste, _lines = self._hold_long(voice, [None, None, None])
+            _statuses, paste, _lines = self._hold_long(voice, [None, lambda _p, _l: len(calls) >= 1, None])
 
         whole = "Word " + "word " * 84 + "stop. after more last bit."
         self.assertEqual(calls[-1], (whole, False))
@@ -2810,7 +3120,15 @@ class V2TSmokeTests(unittest.TestCase):
         calls: list = []
         self._recording_cleaner(voice, calls, fail_while_held=True)
 
-        _statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        _statuses, paste, lines = self._hold_long(
+            voice,
+            [
+                None,
+                lambda _p, ls: any("Cleanup while recording off" in line for line in ls),
+                lambda p, _l: bool(p and "done." in p),
+            ],
+            settle=True,
+        )
 
         raw = " ".join(pieces)
         self.assertEqual(calls, [("word " * 85 + "stop.", True), (raw, False)])
@@ -2911,7 +3229,15 @@ class V2TSmokeTests(unittest.TestCase):
 
         self._pieces_or_tail(voice, tail)
 
-        statuses, paste, lines = self._hold_long(voice, [None, None, None])
+        statuses, paste, lines = self._hold_long(
+            voice,
+            [
+                lambda _p, ls: any("Live preview off for this recording" in line for line in ls),
+                "piece",
+                "piece piece",
+            ],
+            settle=True,
+        )
 
         self.assertEqual(len(previews), 1, "off for the rest of the recording")
         self.assertIn("Live preview off for this recording: metal out of memory\n", lines)
@@ -3025,6 +3351,96 @@ class V2TSmokeTests(unittest.TestCase):
             (record["raw"], record["streamed"]), ("whole-file words", False)
         )
         self.assertEqual(wavfile.read(config.last_audio_path())[1].shape, (88000,))
+
+    def test_long_whole_file_paths_route_parakeet_through_piece_decoder(self):
+        long_audio = self._speech_with_pauses(70, (27.0, 58.0))
+        frame = long_audio.reshape(-1, 1)
+
+        # 1a. process_audio at matching sample_rate -> ParakeetSTT.decode -> PieceDecoder
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice.stt = stt
+        voice.processing = True
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(voice, "paste_to_cursor") as paste:
+            voice.process_audio([frame], 70.0)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "process_audio decodes in pieces")
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 1b. process_audio at a different capture rate -> temp WAV -> ParakeetSTT.transcribe -> PieceDecoder
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_48 = app.VoiceToText(
+            config.Config(cleanup_enabled=False, save_history=False, sample_rate=48000)
+        )
+        voice_48.stt = stt
+        voice_48.processing = True
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+            mock.patch.object(voice_48, "paste_to_cursor") as paste,
+        ):
+            voice_48.process_audio([np.full((48000, 1), 0.5, dtype=np.float32)], 70.0)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "WAV fallback decodes in pieces")
+        self.assertEqual(read.call_args.args[1], 16000)
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 2. process_live fallback when streaming fails while the key is held
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_held = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice_held.stt = stt
+        real_pieces = stt.pieces
+        calls = {"n": 0}
+
+        def fail_once_pieces():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("stream failed while held")
+            return real_pieces()
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(stt, "pieces", side_effect=fail_once_pieces),
+            mock.patch.object(app.sd, "InputStream"),
+            mock.patch.object(voice_held, "paste_to_cursor") as paste,
+        ):
+            voice_held.start_recording()
+            self.assertTrue(voice_held.process_next(timeout=0))  # fails while held, detaches
+            self.assertIsNone(voice_held.live)
+            voice_held.audio_callback(frame, len(frame), None, None)
+            voice_held.stop_recording()  # queues (frames, duration) for process_audio
+            self.assertTrue(voice_held.process_next(timeout=0))
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "while-held fallback decodes in pieces")
+        paste.assert_called_once_with("part1 part2 part3")
+
+        # 3. process_live fallback when streaming fails at release
+        stt, sizes, _clear, modules = self._fake_parakeet_stt()
+        voice_rel = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=False))
+        voice_rel.stt = stt
+        real_finish = backends.PieceDecoder.finish
+        finish_calls = {"n": 0}
+
+        def fail_first_finish(decoder):
+            finish_calls["n"] += 1
+            if finish_calls["n"] == 1:
+                raise RuntimeError("piece failed at release")
+            return real_finish(decoder)
+
+        with (
+            mock.patch.dict(sys.modules, modules),
+            mock.patch.object(backends.PieceDecoder, "finish", fail_first_finish),
+            mock.patch.object(app.sd, "InputStream"),
+            mock.patch.object(voice_rel, "paste_to_cursor") as paste,
+        ):
+            voice_rel.start_recording()
+            voice_rel.audio_callback(frame, len(frame), None, None)
+            voice_rel.stop_recording()
+            self.assertTrue(voice_rel.process_next(timeout=0))
+        # 1 live piece ran in the while loop before finish() raised; then the
+        # at-release fallback re-decoded the whole 70 s recording in pieces
+        self.assertEqual(sizes[:1], [self._PIECE_SIZES[0]])
+        self.assertEqual(sizes[1:], list(self._PIECE_SIZES), "at-release fallback decodes in pieces")
+        paste.assert_called_once_with("part2 part3 part4")
 
     def test_partials_reach_the_status_file_but_never_the_log(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -3329,16 +3745,264 @@ class V2TSmokeTests(unittest.TestCase):
             kCGHIDEventTap=0,
         )
 
-        with (
-            mock.patch.dict(
-                sys.modules, {"AppKit": fake_appkit, "Quartz": fake_quartz}
-            ),
-            mock.patch.object(app.time, "sleep"),
-        ):
+        with mock.patch.dict(sys.modules, {"AppKit": fake_appkit, "Quartz": fake_quartz}):
             voice.paste_to_cursor("dictated")
+            voice.restore_clipboard()
 
         pasteboard.clearContents.assert_called_once()
         pasteboard.writeObjects_.assert_not_called()
+
+    class _Item:
+        """An NSPasteboardItem: alloc().init(), then data by type."""
+
+        @classmethod
+        def alloc(cls):
+            return cls()
+
+        def init(self):
+            self.data = {}
+            return self
+
+        def setData_forType_(self, data, kind):
+            self.data[kind] = data
+
+        def types(self):
+            return list(self.data)
+
+        def dataForType_(self, kind):
+            return self.data.get(kind)
+
+    class _Pasteboard:
+        """The general pasteboard: items, and a change count every write bumps."""
+
+        TEXT = "public.utf8-plain-text"
+
+        def __init__(self, item_class, text):
+            self.item_class, self.changes, self.items = item_class, 0, []
+            self.copy(text)
+
+        def copy(self, text):  # what Cmd+C in another app does
+            self.clearContents()
+            self.setString_forType_(text, self.TEXT)
+
+        def text(self):
+            return self.items[0].dataForType_(self.TEXT) if self.items else None
+
+        def changeCount(self):
+            return self.changes
+
+        def pasteboardItems(self):
+            return list(self.items)
+
+        def clearContents(self):
+            self.items, self.changes = [], self.changes + 1
+
+        def setString_forType_(self, text, kind):
+            item = self.item_class.alloc().init()
+            item.setData_forType_(text, kind)
+            self.items = [item]
+            return True
+
+        def writeObjects_(self, items):
+            self.items = list(items)
+            return True
+
+    def _clipboard(self, text):
+        board = self._Pasteboard(self._Item, text)
+        appkit = types.SimpleNamespace(NSPasteboardItem=self._Item, NSPasteboardTypeString=board.TEXT)
+        patch = mock.patch.dict(sys.modules, {"AppKit": appkit})
+        patch.start()
+        self.addCleanup(patch.stop)
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        self.addCleanup(voice.restore_clipboard)
+        return voice, board
+
+    def test_an_app_slow_to_take_the_paste_still_gets_the_dictation(self):
+        # #276: v2t put the old clipboard back 0.3 s after Cmd+V, so an app that read the
+        # clipboard later pasted that instead of the dictation.
+        voice, board = self._clipboard("copied earlier")
+        pasted = []
+        reader = threading.Timer(0.6, lambda: pasted.append(board.text()))
+
+        t0 = time.perf_counter()
+        voice._paste(board, "dictated", reader.start)
+        returned_s = time.perf_counter() - t0
+        timer = voice.pending_restore[0]
+        reader.join(5)
+        timer.join(5)
+
+        self.assertEqual(pasted, ["dictated"])
+        self.assertEqual(board.text(), "copied earlier")
+        self.assertLess(returned_s, 0.25)  # the wait no longer holds up the next dictation
+
+    def test_a_paste_before_the_last_restore_keeps_the_users_clipboard(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "one", lambda: None)
+        voice._paste(board, "two", lambda: None)
+        voice.restore_clipboard()
+
+        self.assertEqual(board.text(), "copied earlier")
+
+    def test_a_timer_never_restores_a_later_paste(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "one", lambda: None)
+        first = voice.pending_restore
+        voice._paste(board, "two", lambda: None)
+        voice.restore_clipboard(only=first[1])  # the first paste's timer, firing late
+
+        self.assertEqual(board.text(), "two")
+        voice.restore_clipboard()
+        self.assertEqual(board.text(), "copied earlier")
+
+    def test_a_restart_brings_the_clipboard_back_first(self):
+        voice, board = self._clipboard("copied earlier")
+        voice._paste(board, "dictated", lambda: None)
+
+        with (
+            mock.patch.object(app, "CLIPBOARD_RESTORE_S", 0.05),
+            mock.patch.object(voice, "_await_mic_closed"),
+            mock.patch.object(voice, "_clear_status"),
+            mock.patch.object(app.os, "execv") as execv,
+        ):
+            voice._reload()
+
+        execv.assert_called_once()
+        self.assertEqual(board.text(), "copied earlier")
+        self.assertIsNone(voice.pending_restore)
+
+    def test_a_stop_while_the_clipboard_settles_stops_rather_than_restarts(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+
+        def stop_meanwhile():
+            voice.stopping = True
+
+        with (
+            mock.patch.object(voice, "settle_clipboard", side_effect=stop_meanwhile),
+            mock.patch.object(app.os, "execv") as execv,
+        ):
+            voice._restart_for_microphone()
+
+        execv.assert_not_called()
+
+    def test_a_copy_after_the_paste_is_kept(self):
+        voice, board = self._clipboard("copied earlier")
+
+        voice._paste(board, "dictated", lambda: None)
+        board.copy("copied after")
+        voice.restore_clipboard()
+
+        self.assertEqual(board.text(), "copied after")
+
+    def test_engine_paste_waits_for_shared_clipboard_lock_from_recent_menu(self):
+        # #225: if the Mac menu app holds run/clipboard.lock while pasting a recent
+        # dictation, the engine waits until it restores the original clipboard and
+        # releases the lock before snapshotting, so neither paste loses the clipboard.
+        import fcntl
+
+        voice, board = self._clipboard("recent temporary paste")
+        lock_path = config.run_dir() / "clipboard.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        holder = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def finish_native_restore():
+            time.sleep(0.08)
+            board.copy("user original clipboard")
+            os.close(holder)
+
+        t = threading.Thread(target=finish_native_restore)
+        t.start()
+        try:
+            voice._paste(board, "engine dictation", lambda: None)
+        finally:
+            t.join(5)
+
+        self.assertEqual(board.text(), "engine dictation")
+        voice.restore_clipboard()
+        self.assertEqual(board.text(), "user original clipboard")
+
+    def test_engine_paste_waits_for_clipboard_lock_even_when_stopping_and_fails_on_timeout(self):
+        import fcntl
+
+        voice, board = self._clipboard("recent temporary paste")
+        lock_path = config.run_dir() / "clipboard.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # (a) Graceful stop must still wait for the native lease to finish restoring.
+        holder = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        voice.stopping = True
+
+        def finish_native_restore():
+            time.sleep(0.08)
+            board.copy("user original clipboard")
+            os.close(holder)
+
+        t = threading.Thread(target=finish_native_restore)
+        t.start()
+        try:
+            voice._paste(board, "final dictation", lambda: None)
+        finally:
+            t.join(5)
+        self.assertEqual(board.text(), "final dictation")
+        voice.restore_clipboard()
+        self.assertEqual(board.text(), "user original clipboard")
+
+        # (b) Contention timeout raises without modifying the clipboard.
+        stuck = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(stuck, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        board.copy("untouched temp clipboard")
+        try:
+            with mock.patch.object(app, "CLIPBOARD_RESTORE_S", -0.95):
+                with self.assertRaises(RuntimeError):
+                    voice._paste(board, "should not overwrite", lambda: None)
+        finally:
+            os.close(stuck)
+        self.assertEqual(board.text(), "untouched temp clipboard")
+
+    def test_deliver_skips_paste_and_saves_history_if_app_changes_during_clipboard_wait(self):
+        import fcntl
+
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=True))
+        voice.stt = mock.Mock(transcribe=lambda path: "dictated words")
+        voice.processing = True
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+
+        lock_path = config.run_dir() / "clipboard.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        holder = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        front_pid = [100]
+
+        def switch_and_release():
+            time.sleep(0.08)
+            front_pid[0] = 200  # user switched apps during clipboard lease wait
+            os.close(holder)
+
+        sent = []
+        pasted = []
+        t = threading.Thread(target=switch_and_release)
+        t.start()
+        try:
+            with (
+                mock.patch.object(voice, "_frontmost_pid", side_effect=lambda: front_pid[0]),
+                mock.patch.object(voice, "_send_live", side_effect=lambda e: sent.append(e["state"])),
+                mock.patch.object(voice, "paste_to_cursor", side_effect=pasted.append),
+            ):
+                voice.process_audio([np.ones((8, 1), dtype=np.float32)], 1.0)
+        finally:
+            t.join(5)
+
+        self.assertEqual(pasted, [])
+        self.assertNotIn("delivering", sent)
+        rows = config.read_history()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[-1]["clean"], "dictated words")
+        self.assertIn("destination app changed", rows[-1]["outcome"])
 
     def test_paste_aborts_before_clear_if_clipboard_snapshot_keeps_changing(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -3682,8 +4346,456 @@ class V2TSmokeTests(unittest.TestCase):
         table = bench.md_stt_table(results, samples)
 
         self.assertIsNone(results["whisper:model"])
-        self.assertIn("| load | n/a |", table)
+        self.assertIn("| load (cold) | n/a |", table)
+        self.assertIn("| load (warm) | n/a |", table)
+        self.assertIn("| peak memory | n/a |", table)
         self.assertIn("| short (1.0s) | n/a |", table)
+
+    def test_bench_records_machine_hardware_cold_warm_load_and_peak_memory(self):
+        info = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "os": "macOS 26.0", "arch": "arm64"}
+        start_state = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "load5": 2.4, "mem_free_pct": 68, "disk_free_gb": 42.5}
+        end_state = {**start_state, "load5": 3.1}
+
+        live = bench.machine_info()
+        self.assertTrue(live["chip"])
+        self.assertGreater(live["cores"], 0)
+        if sys.platform == "darwin":
+            self.assertGreater(live["memory_gb"], 0)
+            self.assertEqual(bench.host_label(info), "Apple-M1-Pro-16GB")
+        self.assertEqual(bench.format_machine(info), "Apple M1 Pro · 8 cores · 16 GB")
+
+        samples = [("short", Path("short.wav"), 2.0)]
+        fake_stt = mock.Mock(transcribe=mock.Mock(return_value="hi"))
+        fake_clean = mock.Mock(cleanup=mock.Mock(return_value=("Hi.", 0.05, 0.12)))
+        with (
+            mock.patch.object(backends, "make_stt", return_value=fake_stt),
+            mock.patch.object(backends, "make_cleanup", return_value=fake_clean),
+            mock.patch.object(bench, "peak_memory_gb", return_value=1.23),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            stt_res = bench.bench_stt(["parakeet-coreml:m"], samples, repeat=1)
+            clean_res = bench.bench_cleanup(["mlx:m"], ["raw"], 1, "")
+
+        self.assertEqual(stt_res["parakeet-coreml:m"]["peak_mem_gb"], 1.23)
+        self.assertIsNone(stt_res["parakeet-coreml:m"]["load_cold"])
+        self.assertIsNotNone(stt_res["parakeet-coreml:m"]["load_warm"])
+        self.assertEqual(clean_res["mlx:m"]["peak_mem_gb"], 1.23)
+        self.assertIsNotNone(clean_res["mlx:m"]["load_cold"])
+        self.assertIsNotNone(clean_res["mlx:m"]["load_warm"])
+
+        stt_md = bench.md_stt_table(stt_res, samples)
+        clean_md = bench.md_cleanup_table(clean_res, ["raw"])
+        self.assertIn("| load (cold) | n/a |", stt_md)
+        self.assertIn("| peak memory | 1.23 GB |", stt_md)
+        self.assertIn("| peak memory | 1.23 GB |", clean_md)
+
+        out_path = Path(self.tempdir.name) / "bench.md"
+        bench.write_results(stt_md + "\n\n" + clean_md, out_path, machine=info, start_state=start_state, end_state=end_state)
+        written = out_path.read_text()
+        self.assertIn("# v2t benchmark — Apple M1 Pro · 8 cores · 16 GB —", written)
+        self.assertIn("- **Machine:** Apple M1 Pro · 8 cores · 16 GB · macOS 26.0 · arm64", written)
+        self.assertIn("- **Start state:** load5 2.4 · memory free 68% · disk free 42.5 GB", written)
+        self.assertIn("- **End state:** load5 3.1 · memory free 68% · disk free 42.5 GB", written)
+
+    def test_cold_coreml_probe_isolates_cache_and_failed_probe_does_not_substitute_warm(self):
+        from v2t import coreml
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            external = root / "outside.bin"
+            external.write_bytes(b"weights")
+            os.utime(external, (1_000_000, 1_000_000))
+            model_dir = root / "model"
+            model_dir.mkdir()
+            (model_dir / "rel.bin").symlink_to("../outside.bin")
+            captured: dict = {}
+
+            def fake_run(cmd, *, env=None, **_kwargs):
+                captured["env"] = env
+                captured["src"] = cmd[-2]
+                Path(cmd[-1]).write_text(json.dumps({"load_cold": 13.7}))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                mock.patch.object(bench.platform, "system", return_value="Darwin"),
+                mock.patch.object(coreml, "missing_files", return_value=[]),
+                mock.patch.object(bench.subprocess, "run", side_effect=fake_run),
+            ):
+                cold = bench.cold_coreml_load_s(str(model_dir))
+
+            self.assertEqual(cold, 13.7)
+            self.assertEqual(captured["src"], str(model_dir))
+            self.assertNotEqual(captured["env"]["HOME"], os.environ.get("HOME"))
+            self.assertEqual(captured["env"]["CFFIXED_USER_HOME"], captured["env"]["HOME"])
+            self.assertTrue(captured["env"]["TMPDIR"])
+            self.assertEqual(int(external.stat().st_mtime), 1_000_000)
+
+        samples = [("short", Path("short.wav"), 2.0)]
+        fake_stt = mock.Mock(transcribe=mock.Mock(return_value="hi"))
+        with (
+            mock.patch.object(bench, "cold_coreml_load_s", return_value=None),
+            mock.patch.object(backends, "make_stt", return_value=fake_stt),
+            mock.patch.object(bench, "peak_memory_gb", return_value=0.14),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            res = bench.bench_stt(["parakeet-coreml:m"], samples, repeat=1, cold_coreml=True)
+        self.assertIsNone(res["parakeet-coreml:m"]["load_cold"])
+        self.assertIn("| load (cold) | n/a |", bench.md_stt_table(res, samples))
+
+    def test_warm_load_initializers_load_whisper_weights_and_ollama_server(self):
+        fake_whisper = backends.WhisperSTT.__new__(backends.WhisperSTT)
+        fake_whisper.model_path = "/tmp/fake-whisper"
+        get_model = mock.Mock()
+        fake_mlx_core = types.SimpleNamespace(float16="f16")
+        fake_mlx = types.SimpleNamespace(core=fake_mlx_core)
+        fake_transcribe = types.SimpleNamespace(ModelHolder=types.SimpleNamespace(get_model=get_model))
+        with mock.patch.dict(
+            sys.modules,
+            {"mlx": fake_mlx, "mlx.core": fake_mlx_core, "mlx_whisper.transcribe": fake_transcribe},
+        ):
+            bench._init_stt_model(fake_whisper)
+        get_model.assert_called_once_with("/tmp/fake-whisper", "f16")
+
+        fake_ollama = backends.OllamaCleanup("qwen3:4b", url="http://127.0.0.1:11434")
+        seen_req = {}
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self):
+                return b'{"done": true}'
+
+        def fake_urlopen(req, timeout=0):
+            seen_req["url"] = req.full_url
+            seen_req["body"] = json.loads(req.data.decode())
+            return FakeResp()
+
+        with mock.patch.object(bench.urllib.request, "urlopen", side_effect=fake_urlopen):
+            bench._init_cleanup_model(fake_ollama, "http://127.0.0.1:11434")
+        self.assertEqual(seen_req["url"], "http://127.0.0.1:11434/api/generate")
+        self.assertEqual(
+            seen_req["body"],
+            {
+                "model": "qwen3:4b",
+                "prompt": "",
+                "stream": False,
+                "options": {"num_ctx": backends.OLLAMA_NUM_CTX},
+            },
+        )
+
+        # Ollama memory is scoped to the exact requested model on that server (/api/ps),
+        # so another concurrently resident Ollama model never contaminates the reading,
+        # and missing/unattributed models return None (never Python client memory).
+        ps_models = [
+            {"name": "qwen3:8b", "size": 5_000_000_000},
+            {"name": "qwen3:latest", "size": 2_400_000_000},
+            {"name": "qwen3:1.7b", "size": 1_850_000_000},
+        ]
+        with (
+            mock.patch.object(bench, "_ollama_ps_models", return_value=ps_models),
+            mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.09)),
+        ):
+            self.assertEqual(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id="qwen3:1.7b",
+                ),
+                1.85,
+            )
+            # Untagged model resolves to :latest, never matching qwen3:8b listed earlier
+            self.assertEqual(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id="qwen3",
+                ),
+                2.4,
+            )
+            self.assertIsNone(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id="other",
+                )
+            )
+            self.assertIsNone(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://localhost:11434",
+                    model_id=None,
+                )
+            )
+        with (
+            mock.patch.object(bench, "_ollama_ps_models", return_value=None),
+            mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.09)),
+        ):
+            self.assertIsNone(
+                bench.peak_memory_gb(
+                    uses_mlx=False,
+                    engine="ollama",
+                    url="http://127.0.0.1:11434",
+                    model_id="qwen3:1.7b",
+                )
+            )
+
+        # MLXWhisper.close() delegates to WhisperSTT.close() so weights are freed before warm probes.
+        from utils.asr_grid import grid
+
+        wrapper = object.__new__(grid.MLXWhisper)
+        wrapper.stt = mock.Mock()
+        wrapper.close()
+        wrapper.stt.close.assert_called_once_with()
+
+        # _release_memory() empties PyTorch's MPS cache when torch is loaded and MPS is available.
+        fake_torch = mock.Mock()
+        fake_torch.backends.mps.is_available.return_value = True
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}):
+            bench._release_memory()
+        fake_torch.mps.synchronize.assert_called_once_with()
+        fake_torch.mps.empty_cache.assert_called_once_with()
+
+        # Subprocess probe env includes repo root on PYTHONPATH for out-of-checkout launches.
+        env = bench._probe_env()
+        self.assertEqual(env["PYTHONPATH"].split(os.pathsep)[0], bench._REPO_ROOT)
+
+    def test_grid_run_records_machine_load_and_peak_memory_in_sidecar_and_report(self):
+        from utils.asr_grid import grid
+
+        class FakeCoreML:
+            uses_mlx = False
+
+            def __init__(self, repo, mode):
+                pass
+
+            def run(self, clip):
+                return {"offline": "hello world", "offline_s": 0.2}
+
+        fake_info = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "os": "macOS 26.0", "arch": "arm64"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sets").mkdir()
+            (root / "results").mkdir()
+            clip = {"id": "c1", "text": "hello world", "lang": "en", "duration_s": 5.0, "path": "x.wav"}
+            (root / "sets" / "fixture.jsonl").write_text(json.dumps(clip) + "\n")
+            words = lambda text, lang: (text or "").lower().split()  # noqa: E731
+            errors = lambda ref, hyp, lang="en": 0 if ref == hyp else 1  # noqa: E731
+            with (
+                mock.patch.object(grid, "GRID", root),
+                mock.patch.object(grid, "SETS", root / "sets"),
+                mock.patch.object(grid, "RESULTS", root / "results"),
+                mock.patch.object(grid, "normalise", words),
+                mock.patch.object(grid, "edits", errors),
+                mock.patch.dict(grid.RUNTIMES, {"parakeet-coreml": FakeCoreML}),
+                mock.patch.object(grid, "_coreml_model_folder", return_value=root / "model"),
+                mock.patch.object(bench, "machine_info", return_value=fake_info),
+                mock.patch.object(bench, "process_memory_gb", return_value=(0.12, 0.34)),
+                mock.patch.object(bench, "cold_coreml_load_s", return_value=14.2),
+                mock.patch.object(grid, "_measure_warm_load", return_value=None),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                grid.run("parakeet-v3-coreml", "fixture", limit=None, cold_load=True)
+                # Sidecar .runs.jsonl must not confuse incomplete_cells or score_set
+                self.assertEqual(grid.incomplete_cells("fixture"), {})
+                scored = grid.score_set("fixture")
+                grid.report()
+
+            runs = grid.read_jsonl(root / "results" / "fixture" / "parakeet-v3-coreml.runs.jsonl")
+            self.assertEqual(len(runs), 1)
+            self.assertEqual(runs[0]["machine"], fake_info)
+            self.assertEqual(runs[0]["start"]["chip"], "Apple M1 Pro")
+            self.assertEqual(runs[0]["start"]["cores"], 8)
+            self.assertEqual(runs[0]["start"]["memory_gb"], 16)
+            self.assertEqual(runs[0]["load_cold_s"], 14.2)
+            # Initial constructor duration is never mislabelled as load_warm_s
+            self.assertIsNone(runs[0]["load_warm_s"])
+            self.assertEqual(runs[0]["peak_mem_gb"], 0.34)
+            self.assertEqual(runs[0]["process_peak_mem_gb"], 0.34)
+
+            # Per-clip row records scoped current footprint (0.12), not lifetime high-water mark (0.34)
+            clip_rows = grid.read_jsonl(root / "results" / "fixture" / "parakeet-v3-coreml.jsonl")
+            self.assertEqual(clip_rows[0]["peak_mem_gb"], 0.12)
+
+            self.assertEqual(len(scored), 1)
+            # Summary peak keeps the recorded physical-footprint run peak (0.34), never discarding it to 0.12
+            self.assertEqual(scored[0]["peak_gb"], 0.34)
+            self.assertEqual(scored[0]["load_cold_s"], 14.2)
+            self.assertIsNone(scored[0]["load_warm_s"])
+            self.assertEqual(scored[0]["machine"], "Apple M1 Pro · 8 cores · 16 GB")
+
+            report_text = next(root.glob("*-report.md")).read_text()
+            self.assertIn("Apple M1 Pro · 8 cores · 16 GB", report_text)
+            self.assertIn("14.2s / –", report_text)
+            self.assertIn("0.34 GB", report_text)
+
+        # Grid warm-load probe is valid Python, and Bark Core ML resolves to grid-models.
+        compile(grid._GRID_WARM_LOAD_PROBE, "<grid-warm-probe>", "exec")
+        bark_repo = "ConwayResearch/Underdog-Bark-3.0-Pro"
+        expected_bark_dir = grid.EVAL / "grid-models" / "underdog-bark-3.0-pro-coreml"
+        self.assertEqual(grid._coreml_model_folder(bark_repo), expected_bark_dir)
+        with mock.patch.object(bench, "_measure_fresh_warm_load_stt", return_value=0.77) as warm_stt:
+            self.assertEqual(grid._measure_warm_load("parakeet-coreml", bark_repo, "offline"), 0.77)
+        warm_stt.assert_called_once_with(f"parakeet-coreml:{expected_bark_dir}")
+
+        # FluidAudio (external child process): chunked retains helper peak_mem_gb,
+        # and measured_engine never substitutes the Python parent footprint when absent.
+        class FakeExternal:
+            uses_mlx = False
+            external_memory = True
+
+            def __init__(self, peaks):
+                self._peaks = iter(peaks)
+                self.last_peak_mem_gb = None
+
+            def decode(self, _audio):
+                self.last_peak_mem_gb = next(self._peaks)
+                return "piece"
+
+        audio = np.zeros(grid.SAMPLE_RATE * (grid.CHUNK_S + grid.CHUNK_SEARCH_S + 2), dtype=np.float32)
+        with mock.patch.object(bench, "process_memory_gb", return_value=(0.05, 0.08)):
+            ext_with = FakeExternal([1.15, 1.42])
+            with_peaks = grid.measured_engine(ext_with, lambda: grid.chunked(ext_with, audio))
+            self.assertEqual(with_peaks["pieces"], 2)
+            self.assertEqual(with_peaks["peak_mem_gb"], 1.42)
+            ext_none = FakeExternal([None, None])
+            no_peaks = grid.measured_engine(ext_none, lambda: grid.chunked(ext_none, audio))
+            self.assertEqual(no_peaks["pieces"], 2)
+            self.assertNotIn("peak_mem_gb", no_peaks)
+
+    def test_bench_ollama_cold_load_verifies_unloaded_server_state_or_reports_none(self):
+        from v2t import backends, bench
+
+        fake_ollama = backends.OllamaCleanup(model="qwen3:1.7b", url="http://localhost:11434")
+
+        # 1) Resident model successfully unloaded (`keep_alive: 0` + `/api/ps` confirms absent) -> numeric load_cold
+        with (
+            mock.patch.object(backends, "make_cleanup", return_value=fake_ollama),
+            mock.patch.object(bench, "_ollama_model_resident", side_effect=[True, False]),
+            mock.patch.object(bench.urllib.request, "urlopen") as mock_open,
+            mock.patch.object(bench, "_init_cleanup_model"),
+            mock.patch.object(fake_ollama, "cleanup", return_value=("clean", 0.05, 0.1)),
+            mock.patch.object(bench, "peak_memory_gb", return_value=2.1),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            mock_open.return_value.__enter__.return_value.read.return_value = b"{}"
+            row = bench._bench_one_cleanup("ollama:qwen3:1.7b", ["hi there"], 1, "http://localhost:11434")
+        self.assertIsNotNone(row)
+        self.assertIsNotNone(row["load_cold"])
+        self.assertGreaterEqual(row["load_cold"], 0.0)
+        sent_req = mock_open.call_args.args[0]
+        self.assertEqual(json.loads(sent_req.data.decode())["keep_alive"], 0)
+
+        # 2) Resident model cannot be verified cold -> load_cold is None (never mislabels warm hit as cold)
+        with (
+            mock.patch.object(backends, "make_cleanup", return_value=fake_ollama),
+            mock.patch.object(bench, "_ensure_ollama_cold", return_value=False),
+            mock.patch.object(bench, "_init_cleanup_model"),
+            mock.patch.object(fake_ollama, "cleanup", return_value=("clean", 0.05, 0.1)),
+            mock.patch.object(bench, "peak_memory_gb", return_value=2.1),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            row_warm = bench._bench_one_cleanup("ollama:qwen3:1.7b", ["hi there"], 1, "http://localhost:11434")
+        self.assertIsNotNone(row_warm)
+        self.assertIsNone(row_warm["load_cold"])
+
+    def test_cleanup_eval_writers_include_machine_load_and_peak_memory(self):
+        from utils.asr_grid import cleanup_bench
+        from utils.cleanup_speed import bench_cleanup, bench_streaming
+
+        fake_info = {"chip": "Apple M1 Pro", "cores": 8, "memory_gb": 16, "os": "macOS 26.0", "arch": "arm64"}
+        with mock.patch.object(bench, "machine_info", return_value=fake_info):
+            m = cleanup_bench._machine()
+        self.assertEqual((m["chip"], m["cores"], m["memory_gb"]), ("Apple M1 Pro", 8, 16))
+        self.assertEqual(
+            cleanup_bench._machine_cell([{"machine": fake_info}]),
+            "Apple M1 Pro · 8 cores · 16 GB",
+        )
+        self.assertEqual(
+            cleanup_bench._load_cell([{"load_cold_s": 3.4, "load_warm_s": 1.2}]),
+            "3.4s / 1.2s",
+        )
+        # Explicit null load_cold_s (e.g. unverified Ollama server state) must never fall back to loaded.load_s
+        self.assertEqual(
+            cleanup_bench._load_cell(
+                [{"load_cold_s": None, "load_warm_s": 0.9, "loaded": {"load_s": 0.4, "load_cold_s": None}}]
+            ),
+            "– / 0.9s",
+        )
+        self.assertEqual(
+            cleanup_bench._load_cell(
+                [{"load_cold_s": None, "load_warm_s": None, "loaded": {"load_s": 0.4, "load_cold_s": None}}]
+            ),
+            "–",
+        )
+        # Legacy records without load_cold_s display their init duration separately, not as cold
+        self.assertEqual(
+            cleanup_bench._load_cell([{"loaded": {"load_s": 2.3}}]),
+            "2.3s (init)",
+        )
+        # Remote Ollama run with no local runner measurement renders as unavailable, never 0.0 GB.
+        self.assertEqual(
+            cleanup_bench._memory_cell([{"engine": "ollama", "loaded": {}, "after": {}}]),
+            "–",
+        )
+        self.assertEqual(
+            cleanup_bench._memory_cell([
+                {"engine": "ollama", "loaded": {"ollama_runner_mb": 2048}, "after": {"ollama_runner_mb": 2560}}
+            ]),
+            "2.0 / 2.5 GB (Ollama runner)",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            row = {
+                "config": {
+                    "model": "qwen",
+                    "mode": "casual",
+                    "n_terms": 5,
+                    "machine": fake_info,
+                    "load_cold_s": 2.5,
+                    "load_warm_s": 1.1,
+                    "peak_mem_gb": 1.85,
+                },
+                "baseline_chunks": 1,
+                "prefix_same": True,
+                "lookup_same": True,
+                "baseline_s": 1.0,
+                "baseline_last_chunk_s": 1.0,
+                "prefix_s": 0.5,
+                "prefix_last_chunk_s": 0.5,
+                "lookup_s": 0.3,
+                "lookup_last_chunk_s": 0.3,
+            }
+            with mock.patch.object(bench_cleanup, "OUT", root), contextlib.redirect_stdout(io.StringIO()):
+                bench_cleanup.report([row])
+            text = next(root.glob("*-report.md")).read_text()
+            self.assertIn("Apple M1 Pro · 8 cores · 16 GB", text)
+            self.assertIn("2.50s / 1.10s", text)
+            self.assertIn("1.85 GB", text)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            srow = {
+                "id": 1, "audio_s": 40.0, "words": 100, "pieces": 3,
+                "batch_s": 1.2, "batch_chunks": 2,
+                "stream_during_s": 0.8, "stream_after_s": 0.4, "stream_total_s": 1.2,
+                "stream_chunks": 2, "early_words": 70, "identical": True,
+                "similarity": 1.0, "load": 3.0, "machine": fake_info,
+            }
+            with mock.patch.object(bench_streaming, "OUT", root), contextlib.redirect_stdout(io.StringIO()):
+                bench_streaming.report([srow], "qwen", machine=fake_info, load_cold_s=3.1, load_warm_s=1.4, peak_mem_gb=2.1)
+            stext = next(root.glob("*-report.md")).read_text()
+            self.assertIn("Apple M1 Pro · 8 cores · 16 GB", stext)
+            self.assertIn("3.10s / 1.40s", stext)
+            self.assertIn("2.10 GB", stext)
 
     def test_setup_recommends_the_real_parakeet_install(self):
         output = io.StringIO()
@@ -3818,16 +4930,284 @@ class V2TSmokeTests(unittest.TestCase):
             "home": self.tempdir.name,
             "config": str(config.config_path()),
             "models": {"transcription": [], "cleanup": []},
+            "processing": config.processing_metadata(),
             "settings": {
                 "transcription.backend": "parakeet-coreml", "transcription.model": "",
                 "transcription.live_transcript": False,
                 "transcription.preview": "backend", "transcription.preview_language": "auto",
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
-                "cleanup.mode": "casual", "hotkey.key": "alt_r", "audio.sample_rate": 16000,
+                "cleanup.mode": "casual", "cleanup.per_app": True, "cleanup.apps": {},
+                "hotkey.key": "alt_r", "audio.sample_rate": 16000,
                 "behavior.pause_music": False, "behavior.save_history": True,
-                "behavior.keep_last_audio": True, "ollama.url": "http://localhost:11434",
+                "behavior.keep_last_audio": True, "behavior.keep_audio_count": 10,
+                "ollama.url": "http://localhost:11434",
             },
         })
+
+    def test_per_app_processing_mode_defaults_and_overrides(self):
+        cfg = config.Config(cleanup_enabled=True, cleanup_per_app=True)
+        for app_name, bundle_id in (
+            ("Terminal", "com.apple.Terminal"),
+            ("iTerm2", "com.googlecode.iterm2"),
+            ("Ghostty", "com.mitchellh.ghostty"),
+            ("Warp", "dev.warp.Warp-Stable"),
+            ("WezTerm", "com.github.wez.wezterm"),
+            ("kitty", "net.kovidgoyal.kitty"),
+            ("Alacritty", "org.alacritty"),
+            ("Visual Studio Code", "com.microsoft.VSCode"),
+            ("Cursor", "com.todesktop.230313mzl4w4u92"),
+            ("Zed", "dev.zed.Zed"),
+            ("Claude", "com.anthropic.claudefordesktop"),
+            ("Codex", "com.openai.codex"),
+            ("fluide", "com.thenewcomputer.fluide"),
+        ):
+            with self.subTest(app=app_name):
+                self.assertEqual(
+                    config.processing_mode_for_app(cfg, app_name=app_name),
+                    ("none", "default-app"),
+                )
+                self.assertEqual(
+                    config.processing_mode_for_app(cfg, bundle_id=bundle_id),
+                    ("none", "default-app"),
+                )
+
+        for prose_app, bundle_id in (
+            ("Slack", "com.tinyspeck.slackmacgap"),
+            ("Mail", "com.apple.mail"),
+            ("Safari", "com.apple.Safari"),
+            ("Messages", "com.apple.MobileSMS"),
+        ):
+            with self.subTest(app=prose_app):
+                self.assertEqual(
+                    config.processing_mode_for_app(cfg, app_name=prose_app, bundle_id=bundle_id),
+                    ("cleanup", "global"),
+                )
+
+        # User overrides take precedence (bundle ID beats display name when both set).
+        cfg_override = config.Config(
+            cleanup_enabled=True,
+            cleanup_per_app=True,
+            app_modes={
+                "Ghostty": "cleanup",
+                "Slack": "none",
+                "com.mitchellh.ghostty": "none",
+            },
+        )
+        self.assertEqual(
+            config.processing_mode_for_app(cfg_override, app_name="Ghostty"),
+            ("cleanup", "override"),
+        )
+        self.assertEqual(
+            config.processing_mode_for_app(
+                cfg_override, app_name="Ghostty", bundle_id="com.mitchellh.ghostty"
+            ),
+            ("none", "override"),
+        )
+        self.assertEqual(
+            config.processing_mode_for_app(cfg_override, app_name="Slack"),
+            ("none", "override"),
+        )
+
+        # Turning per-app off falls back to global cleanup everywhere; turning global cleanup off yields none.
+        self.assertEqual(
+            config.processing_mode_for_app(
+                config.Config(cleanup_enabled=True, cleanup_per_app=False),
+                app_name="Ghostty",
+            ),
+            ("cleanup", "global"),
+        )
+        self.assertEqual(
+            config.processing_mode_for_app(
+                config.Config(cleanup_enabled=False, app_modes={"Slack": "cleanup"}),
+                app_name="Slack",
+            ),
+            ("none", "off"),
+        )
+
+    def test_config_set_and_reset_per_app_modes_round_trips_toml(self):
+        config.write_config('[cleanup]\nenabled = true  # keep comment\nper_app = true\n')
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.Ghostty", "cleanup"]), 0
+            )
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.Visual Studio Code", "cleanup"]), 0
+            )
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.com.apple.Terminal", "cleanup"]), 0
+            )
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.Slack", "none"]), 0
+            )
+
+        loaded = config.load()
+        self.assertEqual(
+            loaded.app_modes,
+            {
+                "Ghostty": "cleanup",
+                "Visual Studio Code": "cleanup",
+                "com.apple.Terminal": "cleanup",
+                "Slack": "none",
+            },
+        )
+        self.assertIn("# keep comment", config.config_path().read_text())
+
+        # Case-insensitive update replaces rather than duplicating.
+        config.set_value("cleanup.apps.ghostty", "none")
+        loaded = config.load()
+        self.assertEqual(
+            [k for k in loaded.app_modes if k.lower() == "ghostty"], ["ghostty"]
+        )
+        self.assertEqual(loaded.app_modes["ghostty"], "none")
+
+        # Setting to `default` deletes the override cleanly.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(
+                cli.cmd_config(["set", "cleanup.apps.Ghostty", "default"]), 0
+            )
+        self.assertIn("cleanup.apps.Ghostty = default", out.getvalue())
+        self.assertNotIn("ghostty", {k.lower() for k in config.load().app_modes})
+
+        # Invalid mode refused without altering config.toml.
+        before = config.config_path().read_text()
+        with self.assertRaises(SystemExit) as refused:
+            config.set_value("cleanup.apps.Slack", "magic")
+        self.assertIn("invalid processing mode", str(refused.exception))
+        self.assertEqual(config.config_path().read_text(), before)
+
+        # Bracketed comments on table headers (`[cleanup] # See [cleanup.apps]`) are
+        # parsed cleanly and preserved verbatim.
+        config.write_config('[cleanup] # See [cleanup.apps]\nmode = "casual"\n')
+        config.set_value("cleanup.mode", "strict")
+        self.assertEqual(
+            config.config_path().read_text(),
+            '[cleanup] # See [cleanup.apps]\nmode = "strict"\n',
+        )
+
+        # Quoted dotted table headers, [[array]] headers, and multiline string literals
+        # containing key-like text are preserved untouched when editing [cleanup].
+        config.write_config(
+            '[cleanup]\nmode = "casual"\nnotes = \'\'\'\nmode = "strict"\n\'\'\'\n\n'
+            '["profile.name"]\nmode = "strict"\n\n[[extra]]\nmode = "keep"\n'
+        )
+        config.set_value("cleanup.mode", "strict")
+        doc = tomllib.loads(config.config_path().read_text())
+        self.assertEqual(doc["cleanup"]["mode"], "strict")
+        self.assertEqual(doc["cleanup"]["notes"], 'mode = "strict"\n')
+        self.assertEqual(doc["profile.name"]["mode"], "strict")
+        self.assertEqual(doc["extra"][0]["mode"], "keep")
+
+        # Repairing an already-invalid config value via `v2t config set` succeeds
+        # (both standard keys and `[cleanup.apps]` entries), while unrelated writes still reject it.
+        config.write_config('[cleanup]\nmode = "stricts"\n')
+        config.set_value("cleanup.mode", "strict")
+        self.assertEqual(config.load().mode, "strict")
+
+        config.write_config('[cleanup]\nenabled = true\n\n[cleanup.apps]\nSlack = "bogus"\n')
+        with self.assertRaises(SystemExit):
+            config.set_value("hotkey.key", "cmd_r")
+        config.set_value("cleanup.apps.Slack", "none")
+        self.assertEqual(config.load().app_modes, {"Slack": "none"})
+
+        config.write_config('[cleanup]\nenabled = true\n\n[cleanup.apps]\nSlack = "bogus"\n')
+        config.set_value("cleanup.apps.Slack", "default")
+        self.assertEqual(config.load().app_modes, {})
+
+    def test_dictation_applies_frontmost_app_processing_mode_and_skips_early_cleanup_in_terminals(self):
+        config.ensure_dirs()
+        speech = np.full((16000, 1), 0.1, dtype=np.float32)
+
+        def run_whole_file(voice, frontmost):
+            pasted: list[str] = []
+            with (
+                mock.patch.object(app, "_frontmost_app", return_value=frontmost),
+                mock.patch.object(voice, "paste_to_cursor", side_effect=pasted.append),
+                mock.patch.object(voice, "_open_stream", side_effect=lambda _r: setattr(voice, "recording", True) or (0.0, 0.0, 0.0)),
+                mock.patch.object(voice, "_close_stream"),
+                mock.patch.object(voice, "_devices_current", return_value=True),
+                mock.patch.object(voice, "_nominal_rate_changed", return_value=False),
+            ):
+                voice._open_microphone(show=True, resume=None)
+                voice.frames.append(speech)
+                voice.stop_recording()
+                voice.process_next(timeout=0)
+            return pasted
+
+        voice = app.VoiceToText(config.Config(cleanup_enabled=True, cleanup_per_app=True))
+        voice.stt = mock.Mock(streaming=False, transcribe=mock.Mock(return_value="um run C L I tests"))
+        voice.cleaner = mock.Mock(
+            model_id="qwen-test",
+            cleanup=mock.Mock(return_value=("Run CLI tests.", 0.01, 0.05)),
+            prefetch=mock.Mock(),
+        )
+        config.write_dictionary([], [("tests", "checks")])
+
+        # 1) Terminal default -> mode `none`: no cleanup, no prefetch, acronyms + replacements still run.
+        pasted = run_whole_file(voice, ("Ghostty", "com.mitchellh.ghostty"))
+        self.assertEqual(pasted, ["um run CLI checks"])
+        voice.cleaner.cleanup.assert_not_called()
+        voice.cleaner.prefetch.assert_not_called()
+
+        # 2) Messaging app -> mode `cleanup`: prefetch + cleanup both run.
+        pasted = run_whole_file(voice, ("Slack", "com.tinyspeck.slackmacgap"))
+        self.assertEqual(pasted, ["Run CLI checks."])
+        voice.cleaner.cleanup.assert_called_once()
+        voice.cleaner.prefetch.assert_called_once()
+
+        # History records the target app and resolved processing mode.
+        rows = config.read_history()
+        self.assertEqual(rows[-2]["app"], "Ghostty")
+        self.assertEqual(rows[-2]["processing_mode"], "none")
+        self.assertNotIn("cleanup_engine", rows[-2])
+        self.assertEqual(rows[-1]["app"], "Slack")
+        self.assertEqual(rows[-1]["processing_mode"], "cleanup")
+        self.assertEqual(rows[-1]["cleanup_engine"], "mlx")
+
+        # 3) Live config reload of [cleanup.apps] applies in place with no model reload.
+        config.set_values([("cleanup.apps.Ghostty", "cleanup"), ("cleanup.apps.Slack", "none")])
+        with mock.patch.object(voice, "_free_models") as free_models:
+            voice.reload_requested.set()
+            voice._apply_settings()
+        free_models.assert_not_called()
+        voice.cleaner.cleanup.reset_mock()
+        self.assertEqual(run_whole_file(voice, ("Ghostty", "com.mitchellh.ghostty")), ["Run CLI checks."])
+        voice.cleaner.cleanup.assert_called_once()
+        voice.cleaner.cleanup.reset_mock()
+        self.assertEqual(run_whole_file(voice, ("Slack", "com.tinyspeck.slackmacgap")), ["um run CLI checks"])
+        voice.cleaner.cleanup.assert_not_called()
+
+        # 4) Streaming path with live recording open: EarlyCleanup fires during
+        # recording for cleanup-mode apps (Slack) and is suppressed for raw-mode apps (Ghostty).
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        segment = "word " * 85 + "stop."
+        rest = "after " + "more " * 10 + "done. last bit."
+
+        # 4a) Cleanup-mode app (Slack): EarlyCleanup runs while recording (second tuple item True)
+        slack_voice = app.VoiceToText(config.Config(cleanup_enabled=True, cleanup_per_app=True))
+        self._texts_stt(slack_voice, list(self._EARLY_PIECES))
+        slack_calls: list = []
+        self._recording_cleaner(slack_voice, slack_calls)
+        with mock.patch.object(app, "_frontmost_app", return_value=("Slack", "com.tinyspeck.slackmacgap")):
+            _statuses, _paste, _lines = self._hold_long(
+                slack_voice, [None, lambda _p, _l: len(slack_calls) >= 1, lambda p, _l: bool(p and "done." in p)]
+            )
+        self.assertEqual(slack_calls, [(segment, True), (rest, False)])
+
+        # 4b) Raw-mode app (Ghostty): EarlyCleanup never runs while recording OR at release
+        ghostty_voice = app.VoiceToText(config.Config(cleanup_enabled=True, cleanup_per_app=True))
+        self._texts_stt(ghostty_voice, list(self._EARLY_PIECES))
+        ghostty_calls: list = []
+        self._recording_cleaner(ghostty_voice, ghostty_calls)
+        with mock.patch.object(app, "_frontmost_app", return_value=("Ghostty", "com.mitchellh.ghostty")):
+            _statuses, ghostty_paste, _lines = self._hold_long(
+                ghostty_voice,
+                [None, lambda p, _l: bool(p and "stop." in p), lambda p, _l: bool(p and "done." in p)],
+            )
+        self.assertEqual(ghostty_calls, [])
+        ghostty_paste.assert_called_once_with(f"{segment} {rest}")
 
     def test_config_set_needs_a_key_and_a_value(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
@@ -4702,6 +6082,7 @@ class V2TSmokeTests(unittest.TestCase):
                 "--start",
             ],
         )
+        self.assertEqual(data["ProcessType"], "Interactive")
         self.assertTrue(data["RunAtLoad"])
         self.assertNotIn("KeepAlive", data)
         launchctl.assert_called_once_with("bootstrap", f"gui/{os.getuid()}", str(plist))
@@ -5212,10 +6593,10 @@ class V2TSmokeTests(unittest.TestCase):
             ("ship it", "Ship it to Claude.", "Ship it."),
             ("we think it is", "We think it's.", "We think it is."),
             # a dictionary word fixes one misheard word, not the phrase it swallowed
-            ("send clod the report today", "Send Claude today.", "Send Clod the report today."),
+            ("send clod the report today", "Send Claude today.", "Send clod the report today."),
             ("clock code is great", "Claude Code is great.", "Claude Code is great."),
             ("she leaves clod stays", "She left. Claude stays.", "She leaves. Claude stays."),
-            ("send clod one today", "Send Claude today.", "Send Clod one today."),
+            ("send clod one today", "Send Claude today.", "Send clod one today."),
             # one of a repeated word the cleanup dropped whole comes back
             ("I can can attend on Friday", "I attend on Friday.", "I can attend on Friday."),
             # words put back at the end go before the full stop, capitals kept
@@ -5229,6 +6610,196 @@ class V2TSmokeTests(unittest.TestCase):
                 text, _counts = backends.keep_spoken_words(raw, clean, ["Claude", "Claude Code"])
                 self.assertEqual(text, expected)
 
+    def test_keep_spoken_words_keeps_a_numbers_sign_point_currency_and_unit(self):
+        # (#315) a number the dictation has in digits keeps its sign, point, currency and unit, and a
+        # unit or sign word goes only when the written number carries it, in both modes
+        cases = [
+            ("take 1.5 milligrams", "Take 15 milligrams.", "Take 1.5 milligrams."),
+            ("it is -40 degrees", "It is 40 degrees.", "It is -40 degrees."),
+            ("it costs €50", "It costs $50.", "It costs €50."),
+            ("half is 1/2", "Half is 12.", "Half is 1/2."),
+            ("it costs 53 cents", "It costs $53.", "It costs 53 cents."),
+            ("it is minus 40 degrees", "It is 40 degrees.", "It is minus 40 degrees."),
+            ("about 50 percent", "About 50.", "About 50 percent."),
+            ("meet at 3 pm", "Meet at 3.", "Meet at 3 pm."),
+            ("it costs 50 euros", "It costs $50.", "It costs 50 euros."),
+            ("about fifty percent", "About 50.", "About fifty percent."),
+            ("meet at three pm", "Meet at 3.", "Meet at three pm."),
+            ("it costs fifty euros", "It costs $50.", "It costs fifty euros."),
+            ("one cent", "$1.", "one cent."),
+            ("fifty pence", "$0.50.", "fifty pence."),
+            ("fifty three cents", "£0.53.", "fifty three cents."),
+            # ... and every way of writing the same amount stays
+            ("take 1.5 milligrams", "Take 1.5 milligrams.", "Take 1.5 milligrams."),
+            ("it costs 53 cents", "It costs $0.53.", "It costs $0.53."),
+            ("it costs 53 cents", "It costs 53¢.", "It costs 53¢."),
+            ("it is minus 40", "It is -40.", "It is -40."),
+            ("it costs 40 dollars", "It costs $40.", "It costs $40."),
+            ("we sold 2,500", "We sold 2500.", "We sold 2500."),
+            ("about fifty percent", "About 50%.", "About 50%."),
+            ("about fifty per cent", "About 50%.", "About 50%."),
+            ("meet at three pm", "Meet at 3pm.", "Meet at 3pm."),
+            ("meet at three pm", "Meet at 3 p.m.", "Meet at 3 p.m."),
+            ("it costs fifty euros", "It costs €50.", "It costs €50."),
+            ("one cent", "1¢.", "1¢."),
+            ("fifty pence", "£0.50.", "£0.50."),
+        ]
+        for disfluencies in (False, True):
+            for raw, clean, expected in cases:
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+            # a hyphen after a letter is no minus: a dictionary term only re-punctuated stays
+            for raw, clean in (("ask GPT4", "Ask GPT-4."), ("the COVID19 data", "The COVID-19 data.")):
+                with self.subTest(raw=raw, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, ["GPT-4", "COVID-19"], disfluencies=disfluencies)
+                    self.assertEqual(text, clean)
+
+    def test_keep_spoken_words_keeps_a_number_in_digits_only_with_the_value_said(self):
+        # (#258) the number words come back when the digits say another amount
+        cases = [
+            ("fifty three cents", "82 cents.", "fifty three cents."),
+            ("thirty nine employees", "40 employees.", "thirty nine employees."),
+            ("five hundred", "5 00.", "five hundred."),
+            ("fifty three", "50 3.", "fifty three."),
+            ("one hundred and five", "100 5.", "one hundred and five."),
+            ("forty degrees", "-40 degrees.", "forty degrees."),
+            ("minus forty degrees", "40 degrees.", "minus forty degrees."),
+            ("fifty three cents", "0.53 cents.", "fifty three cents."),
+            ("one dollar and fifty cents", "$1.60.", "one dollar and fifty cents."),
+            ("buy a ticket", "Buy 1 ticket.", "Buy a ticket."),
+            ("fifty three cents", "$53.", "fifty three cents."),
+            ("fifty three cents", "$0.53 cents.", "fifty three cents."),
+            ("one dollar and fifty dollars", "$1.50.", "one dollar and fifty dollars."),
+            ("one dollar and fifty cents", "$1.50 cents.", "one dollar and fifty cents."),
+            ("the twenty second of may", "The 20th of May.", "The twenty second of May."),
+            ("set a twenty second timeout", "Set a 22s timeout.", "Set a twenty second timeout."),
+            ("fifty three cents", "$0.53\u00a2.", "fifty three cents."),
+            ("fifty three cents", "US$53.", "Fifty three cents."),
+            ("the balance is forty dollars today", "The balance is -US$40 today.", "The balance is forty dollars today."),
+            ("one dollar and fifty cents", "$1+$50.", "one dollar and fifty cents."),
+            ("the balance is forty dollars today", "The balance is US$-40 today.", "The balance is forty dollars today."),
+            ("we ranked first and second", "We ranked 1st.", "We ranked first and second."),
+            ("wait one second", "Wait 12th.", "Wait one second."),
+            ("the twenty second of may", "The 20 of May.", "The twenty second of May."),
+            ("one dollar and fifty cents", "1.50\u00a2.", "one dollar and fifty cents."),
+            ("one point five litres", "1:5 litres.", "one point five litres."),
+            ("fifty three dollars", "53\u00a2.", "fifty three dollars."),
+            ("wait one second", "Wait 12s.", "Wait one second."),
+            ("I have one dollar and fifty employees", "I have $1.50 employees.", "I have one dollar and fifty employees."),
+            # ... and stay in every way a number is written for the words said
+            ("fifty three cents", "53 cents.", "53 cents."),
+            ("fifty three cents", "$0.53.", "$0.53."),
+            ("fifty three cents", "53\u00a2.", "53\u00a2."),
+            ("the pr three five nine merged", "The PR #359 merged.", "The PR #359 merged."),
+            ("nineteen eighty four", "1984.", "1984."),
+            ("two oh four", "204.", "204."),
+            ("three thirty", "3:30.", "3:30."),
+            ("at three o'clock", "At 3:00.", "At 3:00."),
+            ("use model five point one", "Use model 5.1.", "Use model 5.1."),
+            ("five point one point two", "5.1.2.", "5.1.2."),
+            ("it says twenty five percent", "It said 25%.", "It says 25%."),
+            ("we paid twenty five dollars", "We paid $25.", "We paid $25."),
+            ("two thousand five hundred", "2,500.", "2,500."),
+            ("two million dollars", "$2M.", "$2M."),
+            ("minus forty degrees", "-40 degrees.", "-40 degrees."),
+            ("minus forty degrees", "minus 40 degrees.", "minus 40 degrees."),
+            ("one point five million", "$1,500,000.", "$1,500,000."),
+            ("one dollar and fifty cents", "$1.50.", "$1.50."),
+            ("one trillion", "1,000,000,000,000.", "1,000,000,000,000."),
+            ("wait one second", "Wait 1s.", "Wait 1s."),
+            ("set a twenty second timeout", "Set a 20s timeout.", "Set a 20s timeout."),
+            ("the twenty second of may", "The 22nd of May.", "The 22nd of May."),
+            ("the second of may", "The 2nd of May.", "The 2nd of May."),
+            ("the twenty first century", "The 21st century.", "The 21st century."),
+            ("send three three boxes", "Send 3 boxes.", "Send 3 boxes."),
+            ("ask gpt four for help", "Ask GPT-4 for help.", "Ask GPT-4 for help."),
+        ]
+        for raw, clean, expected in cases:
+            for disfluencies in (False, True):
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, ["GPT-4"], disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+
+    def test_keep_spoken_words_with_disfluencies_lets_like_go_before_an_amount(self):
+        cases = [
+            ("I was running like 15 miles a day", "I was running 15 miles a day.", "I was running 15 miles a day."),
+            ("it's been like almost 10 years", "It's been almost 10 years.", "It's been almost 10 years."),
+            ("it took like a hundred years", "It took a hundred years.", "It took a hundred years."),
+            ("it took like a hundred tries", "It took a hundred tries.", "It took like a hundred tries."),
+            ("it took like one point five hours", "It took one point five hours.", "It took one point five hours."),
+            ("it took like two and a half hours", "It took two and a half hours.", "It took two and a half hours."),
+            ("I'm feeling like a million bucks", "I'm feeling a million bucks.", "I'm feeling like a million bucks."),
+            ("What was dating like a hundred years ago?", "What was dating a hundred years ago?",
+             "What was dating like a hundred years ago?"),
+            ("Each minute has been like a hundred years.", "Each minute has been a hundred years.",
+             "Each minute has been like a hundred years."),
+            ("it has been like ten years", "It has been ten years.", "It has been ten years."),
+            ("He's spending like a million dollars total is nothing", "He's spending a million dollars total is nothing.",
+             "He's spending like a million dollars total is nothing."),
+            ("He's spending like a million dollars a year is nothing", "He's spending a million dollars a year is nothing.",
+             "He's spending like a million dollars a year is nothing."),
+            ("What's it been like ten years since you left?", "What's it been ten years since you left?",
+             "What's it been like ten years since you left?"),
+            ("He's talking like a million dollars is nothing", "He's talking a million dollars is nothing.",
+             "He's talking like a million dollars is nothing."),
+            ("since it's been like almost 10 years since graduation", "Since it's been almost 10 years since graduation.",
+             "Since it's been like almost 10 years since graduation."),
+            ("it's been like almost 10 years.", "It's been almost 10 years.", "It's been almost 10 years."),
+            ("They are fighting like two children", "They are fighting two children.", "They are fighting like two children."),
+            ("They have been like two peas in a pod", "They have been two peas in a pod.",
+             "They have been like two peas in a pod."),
+            ("there were like a hundred people", "There were a hundred people.", "There were like a hundred people."),
+            # "like" kept: a comparison, a verb, or an approximator with no amount after it
+            ("what people like about it", "What people about it.", "What people like about it."),
+            ("I'd like two coffees", "I'd two coffees.", "I'd like two coffees."),
+            ("the kids like five minutes of TV", "The kids five minutes of TV.", "The kids like five minutes of TV."),
+            ("I would also like two coffees", "I would also two coffees.", "I would also like two coffees."),
+            ("Does it like two scoops?", "Does it two scoops?", "Does it like two scoops?"),
+            ("They behaved like two children", "They behaved two children.", "They behaved like two children."),
+            ("Like two of my posts", "Two of my posts.", "Like two of my posts."),
+            ("They are like two peas in a pod", "They are two peas in a pod.", "They are like two peas in a pod."),
+            ("The drones flew by like two birds", "The drones flew by two birds.", "The drones flew by like two birds."),
+            ("Does your sibling like two scoops?", "Does your sibling two scoops?", "Does your sibling like two scoops?"),
+            ("it was like a dream", "It was a dream.", "It was like a dream."),
+            ("it tastes like 7up", "It tastes 7up.", "It tastes like 7up."),
+        ]
+        # which words come back, not their case: a word put back before a capitalised one leaves that capital
+        # ("Like Two of my posts."), as the guard does for any word put back at a sentence start
+        for raw, clean, expected in cases:
+            with self.subTest(raw=raw):
+                text, _counts = backends.keep_spoken_words(raw, clean, disfluencies=True)
+                self.assertEqual(text.lower(), expected.lower())
+
+    def test_like_before_an_amount_fires_only_in_its_closed_template(self):
+        # (#263) every (word before "like", word after the unit) pair the rule allows, and one step outside
+        # each list: the rule never fires outside the closed lists, so a meaningful "like" can only be lost
+        # in a pair listed here
+        def drops(before: str, after: str) -> bool:
+            words = f"we {before} like two hours {after}".split() if after else f"we {before} like two hours".split()
+            return backends.DisfluencyPlan(words)._amount_like(2)
+
+        for before in backends.LIKE_AMOUNT_AFTER - {"been"}:
+            for after in ["", *(f"{r} week" for r in backends.LIKE_RATE)]:
+                with self.subTest(before=before, after=after):
+                    self.assertTrue(drops(before, after))
+            for after in [*"is was and of now later that the or ago late since total".split(), "a year is", "a"]:
+                with self.subTest(before=before, after=after):
+                    self.assertFalse(drops(before, after))
+        for before in "like kids it them would also behaved talking feeling acting by in are is".split():
+            with self.subTest(before=before):
+                self.assertFalse(drops(before, ""))
+        for lead in [*backends.LIKE_BEEN_AFTER, "it has", "it had"]:
+            words = f"{lead} been like two hours".split()
+            self.assertTrue(backends.DisfluencyPlan(words)._amount_like(len(words) - 3), lead)
+        for lead in "we has each minute has they".split(","):
+            words = f"{lead} been like two hours".split()
+            self.assertFalse(backends.DisfluencyPlan(words)._amount_like(len(words) - 3), lead)
+        for verb in backends.LIKE_ING_VERBS:
+            plan = backends.DisfluencyPlan(f"I'm {verb} like two hours".split())
+            self.assertTrue(plan._amount_like(2), verb)
+            self.assertFalse(backends.DisfluencyPlan(f"your {verb} like two hours".split())._amount_like(2), verb)
+
     def test_keep_spoken_words_keeps_a_dictionary_word_only_for_a_similar_spoken_word(self):
         vocabulary = ["Claude", "Claude Code", "Codex", "GPT-4", "5.1"]
         # (a word put back takes the capital of the cleaned word it replaces)
@@ -5239,17 +6810,184 @@ class V2TSmokeTests(unittest.TestCase):
             ("please ask clot clot about it", "Please ask Claude about it.", "Please ask Claude about it."),
             # a dictionary term in digits for the number words said
             ("use model five point one", "Use model 5.1.", "Use model 5.1."),
-            # a dictionary word swapped in for an unrelated word, or for a filler
-            ("we met him yesterday", "We met Claude yesterday.", "We met Him yesterday."),
+            # a dictionary word swapped in for an unrelated word, or for a filler (#89: mid-sentence stays lowercase)
+            ("we met him yesterday", "We met Claude yesterday.", "We met him yesterday."),
             ("uh at a good size", "Codex at a good size.", "Uh at a good size."),
+            ("she left. him too", "She left. Claude too.", "She left. Him too."),
+            ("she left? him too", "She left? Claude too.", "She left? Him too."),
+            ("she left! him too", "She left! Claude too.", "She left! Him too."),
+            ('she said "done." him', 'She said "done." Claude.', 'She said "done." Him.'),
+            ("she leaves him", "She left. Claude.", "She leaves. Him."),
+            ("she leaves him", "She left, Claude.", "She leaves, him."),
             # dictionary words recited beside the word they replace
-            ("ship it on friday", "Ship Claude Code Codex on Friday.", "Ship It on Friday."),
-            ("ask clot today", "Ask Claude Codex today.", "Ask Clot today."),
+            ("ship it on friday", "Ship Claude Code Codex on Friday.", "Ship it on Friday."),
+            ("ask clot today", "Ask Claude Codex today.", "Ask clot today."),
+            # (#90) numbers, digit-bearing dictionary terms, and bare "#" require spoken backing, used once
+            ("please send clod reports", "Please send 5 Claude reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send Claude GPT-4 reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send GPT-4 Claude reports.", "Please send clod reports."),
+            ("please send clod reports", "Please send Claude 5.1 reports.", "Please send clod reports."),
+            ("please send four reports", "Please send 4 GPT-4 reports.", "Please send four reports."),
+            ("please send four reports", "Please send GPT-4 GPT-4 reports.", "Please send four reports."),
+            ("please send four reports", "Please send GPT-4 reports.", "Please send four reports."),
+            ("ask gpt four", "Ask GPT-4 4.", "Ask gpt four."),
+            ("ask gpt four", "Ask GPT-4 GPT-4.", "Ask gpt four."),
+            ("ask gpt five", "Ask GPT-4 5.", "Ask gpt five."),
+            ("ask gpt", "Ask GPT-4.", "Ask gpt."),
+            ("please send clod reports", "Please send # Claude reports.", "Please send clod reports."),
+            ("please send five reports", "Please send # 5 reports.", "Please send five reports."),
+            ("ask gpt four five", "Ask GPT-4 5.", "Ask GPT-4 5."),
+        ]
+        for raw, clean, expected in cases:
+            for disfluencies in (False, True):
+                with self.subTest(raw=raw, clean=clean, disfluencies=disfluencies):
+                    text, _counts = backends.keep_spoken_words(raw, clean, vocabulary, disfluencies=disfluencies)
+                    self.assertEqual(text, expected)
+        # without a dictionary entry, stray letters around digits are rejected too
+        for disfluencies in (False, True):
+            text, _counts = backends.keep_spoken_words("ask four", "Ask GPT-4.", [], disfluencies=disfluencies)
+            self.assertEqual(text, "Ask four.")
+
+    def test_keep_spoken_words_with_disfluencies_lets_restarts_fillers_and_retractions_go(self):
+        cases = [
+            # a restart, also when the alignment puts the repeat after the dropped words
+            ("Can you can you grab the keys?", "Can you grab the keys?", "Can you grab the keys?"),
+            ("So would you would anyone mind?", "So would anyone mind?", "So would anyone mind?"),
+            ("I was going to I figured we could go", "I figured we could go.", "I figured we could go."),
+            # filler phrases, but not "like" as a verb or a comparison
+            ("it's like really cold you know", "It's really cold.", "It's really cold."),
+            ("it looks like rain", "It looks rain.", "It looks like rain."),
+            # what a correction cue takes back, but not a cue on its own
+            ("on Thursday no wait on Friday", "On Friday.", "On Friday."),
+            ("room 204. Sorry, room 214 please", "Room 214 please.", "Room 214 please."),
+            ("sorry for the delay", "For the delay.", "sorry For the delay."),
+            # spoken symbols joined, slang units after a number
+            ("mail jo at brightline dot co", "Mail jo@brightline.co.", "Mail jo@brightline.co."),
+            ("call get user profile", "Call getUserProfile.", "Call getUserProfile."),
+            ("it was forty bucks", "It was $40.", "It was $40."),
+            ("it needs 256 megs", "It needs 256 MB.", "It needs 256 MB."),
+            # but not a finished sentence, a cue word inside a phrase, a filler phrase that carries
+            # meaning or a symbol written as another
+            ("I sent the report. I booked it.", "I booked it.", "I sent the report. I booked it."),
+            ("I can help but no promises tonight", "I can help tonight.", "I can help but no promises tonight."),
+            ("Do you know if it runs?", "Do if it runs?", "Do you know if it runs?"),
+            ("mail jo at brightline dot co", "Mail jo.brightline.co.", "Mail jo at brightline dot co."),
+            ("it needs 256 megs", "It needs 256 GB.", "It needs 256 megs."),
+            ("it was forty bucks", "It was 40.", "It was forty bucks."),
+            ("mail jo at brightline dot co", "Mail jo@bright.lineco.", "Mail jo at brightline dot co."),
+            ("I hope I can help", "I can help.", "I hope I can help."),
+            ("we were there", "We're there.", "We were there."),
+            ("I mean business today", "Business today.", "I mean Business today."),
+            ("use set dash e dash o", "Use set -e o.", "Use set -e dash o."),
+            ("allocate twenty percent", "Allocate 20 MB.", "Allocate 20 percent."),
+            ("You know my address", "My address.", "You know My address."),
+            ("under two gigs", "Under 2 GB.", "Under 2 GB."),
+            ("I drink tea, I drink coffee.", "I drink coffee.", "I drink tea, I drink coffee."),
+            ("I sent it. Sorry, I missed your call.", "I missed your call.", "I sent it. Sorry, I missed your call."),
+            ("The Bucks won.", "The $40 won.", "The Bucks won."),
+            ("It costs two grand", "It costs 2KB.", "It costs two grand."),
+            ("I don't like coffee", "I don't coffee.", "I don't like coffee."),
+            ("I did it, I regret it.", "I regret it.", "I did it, I regret it."),
+            ("The file is now here", "The file is nowhere.", "The file is now here."),
+            ("run git dash -version", "Run git -version.", "Run git dash -version."),
+            ("run git dash -version", "Run git --version.", "Run git --version."),
+            # the seventh review (#255): a finished clause ending in a particle, a separate quantity
+            # after an apology, units swapped between amounts, a space inside a joined address, a
+            # comparison with "like"
+            ("I came in, I went out.", "I went out.", "I came in, I went out."),
+            ("Seven arrived. Sorry, eight are late.", "Eight are late.", "Seven arrived. Sorry, Eight are late."),
+            ("forty bucks, two gigs", "40 GB, $2.", "forty bucks, two gigs."),
+            ("forty bucks, two gigs", "$40, 2 GB.", "$40, 2 GB."),
+            ("mail jo at brightline dot co", "Mail jo@bright line.co.", "Mail jo at brightline dot co."),
+            ("It tastes like coffee.", "It tastes coffee.", "It tastes like coffee."),
+            ("it was, like, cold", "It was cold.", "It was cold."),
+            # a thousand multiplied, not stuck on; "a" and fractions as amounts
+            ("it costs 1.5 grand", "It costs $1.5000.", "It costs 1.5 grand."),
+            ("it costs 1.5 grand", "It costs $1,500.", "It costs $1,500."),
+            ("it costs a grand", "It costs $1,000.", "It costs $1,000."),
+            ("it costs a grand", "It costs $5,000.", "It costs a grand."),
+            ("one and a half gigs", "1.5 GB.", "1.5 GB."),
+            ("minus forty bucks", "-$40.", "-$40."),
+            ("point five gigs", ".5 GB.", ".5 GB."),
+            ("half a grand", "$500.", "$500."),
+            ("it costs two grand", "It costs $2.", "It costs two grand."),
+            ("half a million bucks", "$500,000.", "$500,000."),
+            ("one fifty bucks", "$51.", "one fifty bucks."),
+            ("nineteen hundred bucks", "$1900.", "$1900."),
+            ("allocate one half gig", "Allocate 1.5 GB.", "Allocate one half gig."),
+            ("a million and a half bucks", "$1,000,000.50.", "a million and a half bucks."),
+            ("twenty five bucks", "$2, $5.", "twenty five bucks."),
+            ("twenty uh five bucks", "$2, $5.", "twenty uh five bucks."),
+            ("forty bucks and ten quid", "$40 and £10.", "$40 and £10."),
+            ("Order twenty. Five bucks each.", "Order $25 each.", "Order twenty. Five bucks each."),
+            ("Send send three packages tomorrow", "3 packages tomorrow.", "Send send three packages tomorrow."),
+            ("They only play one kind of gig.", "They only play 1 GB.", "They only play one kind of gig."),
+            ("Do you know, do they deliver?", "Do they deliver?", "Do you know, Do they deliver?"),
+            ("mail jane at acme corp dot com", "Mail jane@acme corp.com.", "Mail jane at acme corp dot com."),
+            ("I I mean it seriously", "Mean it seriously.", "I Mean it seriously."),
+            ("mail jane dot doe smith at acme dot com", "Mail jane.doe smith@acme.com.",
+             "Mail jane dot doe smith at acme dot com."),
+            ("path foo slash bar slash baz", "Path foo/bar /baz.", "Path foo slash bar slash /baz."),
+            ("email jo at x dot com and open readme dot md", "Email jo@x.com and open readme.md.",
+             "Email jo@x.com and open readme.md."),
+            ("jo at x dot com, readme dot md", "jo@x.com, readme.md.", "jo@x.com, readme.md."),
+            # a plain space said inside an address stays a space: the guard keeps what was said
+            ("mail jane at acme research corp dot com", "Mail jane@acme research corp.com.",
+             "Mail jane@acme research corp.com."),
+            ("mail jo at brightline dot co", "Mail jo @ brightline.co.", "Mail jo at brightline dot co."),
+            ("mail jo at brightline uh dot co", "Mail jo@brightline .co.", "Mail jo at brightline uh dot .co."),
+            ("half a million bucks", "$1,000,000.50.", "half a million bucks."),
+            ("mail jo at brightline dot co", "Mail jo @brightline.co.", "Mail jo at brightline dot co."),
+            ("open slash tmp slash", "Open /tmp/.", "Open /tmp/."),
+            # two restarts never erase every copy of the word they repeat; an address never splits
+            ("I uh I uh went home", "Uh went home.", "I I Uh went home."),
+            ("mail jo at brightline dot co", "Mail jo@brightline .co.", "Mail jo at brightline dot .co."),
+            ("it was -40 bucks and two gigs", "It was -40 GB.", "It was -40 bucks and two gigs."),
+            ("mail first dot middle dot last at team dot example dot co dot uk",
+             "Mail first.middle.last@team.example.co.uk.", "Mail first.middle.last@team.example.co.uk."),
+            # one restart of a repeated one goes, not both
+            ("Can you can you grab the keys", "Grab the keys.", "Can you can you Grab the keys."),
+            # restarts that begin differently
+            ("Can you could you grab the keys", "Could you grab the keys.", "Could you grab the keys."),
+            ("I uh we pushed it", "We pushed it.", "We pushed it."),
+            # any other dropped or changed word still comes back
+            ("send the blue report today", "Send the report today.", "Send the blue report today."),
+            ("buy three apples", "Buy 3 pears.", "Buy 3 apples."),
         ]
         for raw, clean, expected in cases:
             with self.subTest(raw=raw):
-                text, _counts = backends.keep_spoken_words(raw, clean, vocabulary)
+                text, _counts = backends.keep_spoken_words(raw, clean, (), disfluencies=True)
                 self.assertEqual(text, expected)
+
+    def test_disfluency_plan_marks_what_may_go_from_the_raw_alone(self):
+        def drops(raw):
+            plan = backends.DisfluencyPlan(raw.split())
+            return sorted(" ".join(plan.tokens[a:b]) for a, b in plan.drops)
+
+        # a restart, and the same words left out one place later
+        self.assertEqual(drops("so would you would anyone"), ["would you", "you would"])
+        # a retraction and its cue, from any word it takes back
+        self.assertEqual(
+            drops("on Thursday, no wait, on Friday"),
+            ["Thursday, no wait,", "Thursday, no wait, on", "on Thursday, no wait,"],
+        )
+        self.assertEqual(drops("it's like really cold you know"), ["like", "you know"])
+        # nothing in finished clauses, an apology, a comparison or a phrasal verb
+        for raw in ("I drink tea, I drink coffee.", "I sent it. Sorry, I missed your call.",
+                    "It tastes like coffee.", "I came in, I went out.", "Seven arrived. Sorry, eight are late."):
+            with self.subTest(raw=raw):
+                self.assertEqual(drops(raw), [])
+
+    def test_disfluencies_lower_the_casual_length_floor(self):
+        raw, clean = "We can we can we can meet at noon", "We can meet at noon."
+        self.assertFalse(backends.within_length_guard(raw, clean, "casual"))
+        self.assertTrue(backends.within_length_guard(raw, clean, "casual", disfluencies=True))
+        self.assertFalse(backends.within_length_guard(raw, "Noon.", "casual", disfluencies=True))
+        # numbers in digits, fillers and joined names do not count against it
+        self.assertTrue(backends.within_length_guard("it was forty dollars", "It was $40.", "casual", disfluencies=True))
+        self.assertTrue(backends.within_length_guard("um um um hello", "Hello.", "casual", disfluencies=True))
+        self.assertTrue(backends.within_length_guard("open report 2026 dot csv", "Open report2026.csv.", "casual", disfluencies=True))
+        self.assertTrue(backends.within_length_guard("It's like, you know, cold.", "It's cold.", "casual", disfluencies=True))
 
     def test_parakeet_picks_the_loader_by_the_repos_file_layout(self):
         def cached(files):
@@ -7573,6 +9311,106 @@ class V2TSmokeTests(unittest.TestCase):
             meter.add(100.0 + 0.3 * index, samples)
         self.assertEqual(meter.segments(16000), [(0, 104000, 16000)])
 
+    def test_the_rate_meter_reads_sub_millisecond_blocks_with_jitter_at_the_rate_asked_for(self):
+        # Built-in MacBook Pro microphone with blocksize=0 delivers 15 frames every
+        # 0.9375 ms; occasional 1-3 ms scheduling delays must not be misread as 8 kHz.
+        import random
+
+        rng = random.Random(42)
+        meter, now = app.RateMeter(), 100.0
+        total = 0
+        for index in range(10667):  # ~10 s at 16 kHz in 15-frame blocks
+            due = 100.0 + (index + 1) * (15 / 16000)
+            if rng.random() < 0.03:
+                due += rng.uniform(0.0012, 0.003)
+            else:
+                due += abs(rng.gauss(0, 0.00005))
+            if 4.0 <= (index + 1) * (15 / 16000) < 4.35:
+                due = 104.35 + 1e-5 * index  # a 350 ms stall and catch-up burst
+            now = max(now + 1e-6, due)
+            meter.add(now, 15)
+            total += 15
+        self.assertEqual(meter.segments(16000), [(0, total, 16000)])
+
+    def test_the_rate_meter_detects_switches_on_sub_millisecond_and_narrowband_streams(self):
+        # Fixed 15-frame blocks switching from 16 kHz (0.9375 ms) to 48 kHz (0.3125 ms)
+        meter, now = app.RateMeter(), 100.0
+        for _ in range(2133):
+            now += 15 / 16000
+            meter.add(now, 15)
+        switch = meter.frames
+        for _ in range(6400):
+            now += 15 / 48000
+            meter.add(now, 15)
+        runs = meter.segments(16000)
+        self.assertEqual([rate for *_x, rate in runs], [16000, 48000], runs)
+        self.assertLessEqual(abs(runs[0][1] - switch), 480, runs)
+
+        # A genuine 8 kHz narrowband stream (e.g. Bluetooth HFP) is still detected
+        narrow = self._meter((2, 16000), (1.0, 0), (2, 8000))
+        self.assertEqual(narrow.segments(16000), [(0, 32000, 16000), (32000, 48000, 8000)])
+
+    def test_the_rate_meter_places_a_switch_from_large_blocks_to_sub_millisecond_ones(self):
+        # A Bluetooth headset at 16 kHz in 64 ms blocks, then (no pause) the built-in
+        # microphone at 48 kHz in 0.9375 ms blocks: the small blocks soon outnumber the
+        # large ones, which must still not read as stall waits (#314). Both orders.
+        def blocks(meter, now, seconds, rate, block_s):
+            frames = round(rate * block_s)
+            for _ in range(round(seconds / block_s)):
+                now += block_s
+                meter.add(now, frames)
+            return now
+
+        for first, second in (((20, 16000, 0.064), (2, 48000, 45 / 48000)),
+                              ((2, 48000, 45 / 48000), (20, 16000, 0.064))):
+            with self.subTest(first=first):
+                meter = app.RateMeter()
+                now = blocks(meter, 100.0, *first)
+                switch = meter.frames
+                blocks(meter, now, *second)
+                runs = meter.segments(16000)
+                self.assertEqual([rate for *_x, rate in runs], [first[1], second[1]], runs)
+                self.assertEqual((runs[0][0], runs[-1][1]), (0, meter.frames))
+                self.assertLessEqual(abs(runs[0][1] - switch), round(first[1] * 0.13), runs)
+
+    def test_the_rate_meter_handles_micro_bursts_and_degenerate_inputs(self):
+        # Hardware delivering 3 rapid callbacks per 3 ms cycle at 16 kHz and 48 kHz
+        for rate in (16000, 48000):
+            meter, now = app.RateMeter(), 100.0
+            per = rate * 3 // 1000 // 3
+            for _ in range(1000):
+                for dt in (0.0029, 0.00005, 0.00005):
+                    now += dt
+                    meter.add(now, per)
+            with self.subTest(rate=rate):
+                self.assertEqual(meter.segments(16000), [(0, meter.frames, rate)])
+
+        # Frequent 100 ms stalls (every 200 ms) must not create a low-rate bias
+        stalled, now = app.RateMeter(), 100.0
+        for index in range(600):  # 6 s at 16 kHz in 10 ms blocks
+            due = 100.0 + 0.01 * (index + 1)
+            cycle = (index * 0.01) % 0.25
+            if 0.15 <= cycle < 0.25:
+                due = 100.0 + ((index * 0.01) // 0.25 + 1) * 0.25 + 1e-5 * index
+            now = max(now + 1e-6, due)
+            stalled.add(now, 160)
+        self.assertEqual(stalled.segments(16000), [(0, 600 * 160, 16000)])
+
+        # Empty, prefilled-only, single-block, frozen-clock, and zero-frame meters
+        self.assertEqual(app.RateMeter().segments(16000), [])
+        self.assertEqual(app.RateMeter(prefilled=500).segments(16000), [(0, 500, 16000)])
+        one = app.RateMeter()
+        one.add(100.0, 160)
+        self.assertEqual(one.segments(16000), [(0, 160, 16000)])
+        frozen = app.RateMeter()
+        for _ in range(50):
+            frozen.add(100.0, 160)
+        self.assertEqual(frozen.segments(16000), [(0, 8000, 16000)])
+        zeros = app.RateMeter()
+        for index in range(50):
+            zeros.add(100.0 + 0.01 * index, 0)
+        self.assertEqual(zeros.segments(16000), [])
+
     @staticmethod
     def _speak(voice, clock, seconds: float, rate: int, level: float = 0.25) -> np.ndarray:
         """Deliver `seconds` of audio to the callback in 10 ms blocks of the wall clock,
@@ -7777,13 +9615,17 @@ class V2TSmokeTests(unittest.TestCase):
         voice.on_release("HOTKEY")
         nominal[0] = 48000.0  # a call app set the microphone to 48 kHz between the taps
         clock.return_value = 100.3
-        voice.on_press("HOTKEY")
+        with mock.patch.object(voice, "_refresh_audio_devices", wraps=voice._refresh_audio_devices) as refresh:
+            voice.on_press("HOTKEY")
         clock.return_value = 100.4
         voice.on_release("HOTKEY")
 
         self.assertIs(voice.stream, second)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
+        # PortAudio's device list predates the new rate: re-read it before opening (#313)
+        refresh.assert_called_once()
+        self.assertEqual(voice.input_rate, 48000.0)
 
     def test_history_command_flags_a_dictation_resampled_from_another_rate(self):
         config.append_history(
@@ -7799,6 +9641,601 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertIn("mic sent 48 kHz, resampled", first)
         self.assertIn("switched to MacBook Pro Microphone", first)
         self.assertNotIn("resampled", second)
+
+    def test_pinned_files_locks_within_limit_dedupes_and_handles_refusal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            small = root / "decoder.bnnsir"
+            small.write_bytes(b"a" * 32768)
+            other = root / "joint.bnnsir"
+            other.write_bytes(b"b" * 16384)
+            too_big = root / "huge.bnnsir"
+            too_big.write_bytes(b"c" * 65536)
+            empty = root / "empty.bnnsir"
+            empty.write_bytes(b"")
+
+            ok_lib = mock.Mock(mlock=mock.Mock(return_value=0), munlock=mock.Mock(return_value=0))
+            with mock.patch.object(priority, "_libc", return_value=ok_lib):
+                pinned = priority.PinnedFiles.pin(
+                    [small, small, empty, other, too_big], max_bytes=60000
+                )
+                try:
+                    self.assertEqual(pinned.paths, [small, other])
+                    self.assertEqual(pinned.bytes, 32768 + 16384)
+                    self.assertEqual(ok_lib.mlock.call_count, 2)
+                finally:
+                    pinned.close()
+                self.assertEqual(ok_lib.munlock.call_count, 2)
+            self.assertEqual(pinned.bytes, 0)
+            self.assertEqual(pinned.paths, [])
+
+            refused_lib = mock.Mock(
+                mlock=mock.Mock(return_value=-1), munlock=mock.Mock(return_value=0)
+            )
+            with mock.patch.object(priority, "_libc", return_value=refused_lib):
+                refused = priority.PinnedFiles.pin([small], max_bytes=60000)
+            self.assertEqual(refused.bytes, 0)
+            self.assertEqual(refused.paths, [])
+            refused_lib.mlock.assert_called_once()
+            refused_lib.munlock.assert_not_called()
+
+    def test_coreml_pins_newly_mapped_bnns_files_and_warms_only_after_idle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir()
+            (folder / coreml.FILES[4]).write_text("{}")
+            existing = folder / "existing.bnnsir"
+            existing.write_bytes(b"x" * 16384)
+            decoder_bnns = folder / "decoder.bnnsir"
+            decoder_bnns.write_bytes(b"y" * 32768)
+
+            ok_lib = mock.Mock(mlock=mock.Mock(return_value=0), munlock=mock.Mock(return_value=0))
+            with (
+                mock.patch.object(priority, "_libc", return_value=ok_lib),
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(mock.Mock(), "libcoremlpython")
+                ),
+                mock.patch.object(
+                    priority,
+                    "mapped_coreml_files",
+                    side_effect=[[existing], [existing, decoder_bnns]],
+                ),
+                mock.patch.object(priority.PinnedFiles, "pin", wraps=priority.PinnedFiles.pin) as pin,
+            ):
+                model = coreml.CoreMLParakeet(folder)
+                pin.assert_called_once_with([decoder_bnns])
+                self.assertEqual(model._pinned.paths, [decoder_bnns])
+                model.close()
+            ok_lib.munlock.assert_called_once()
+            self.assertIsNone(model._pinned)
+
+            calls = []
+            model.window = lambda pcm: calls.append(len(pcm)) or ""
+            with mock.patch.object(coreml.time, "perf_counter", side_effect=[100.0, 130.0, 200.0, 200.0, 200.05]):
+                model._last_used = coreml.time.perf_counter()
+                self.assertIsNone(model.warm_if_idle(idle_s=60.0))
+                self.assertEqual(calls, [])
+                elapsed = model.warm_if_idle(idle_s=60.0)
+            self.assertAlmostEqual(elapsed, 0.05, places=2)
+            self.assertEqual(calls, [coreml.SAMPLE_RATE])
+
+    def test_live_dictation_prefetches_stt_warms_while_recording_and_ends_activity(self):
+        voice, _tap = self._tapper()
+        voice.stt = mock.Mock(streaming=True, sample_rate=16000)
+        voice.cleaner = mock.Mock()
+
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+
+        voice.stt.prefetch.assert_called_once_with()
+        voice.cleaner.prefetch.assert_called_once_with()
+
+        live = app.LiveTranscription([np.full((1600, 1), 0.1, dtype=np.float32)])
+        warmed = []
+
+        def warm():
+            warmed.append(not live.done.is_set())
+            live.finish(0.1)
+
+        voice.stt.warm_if_idle.side_effect = warm
+        voice.stt.pieces.return_value = backends.PieceDecoder(lambda _a: "hello", 16000)
+        voice.cleaner = None
+        voice.paste_to_cursor = mock.Mock()
+        token = object()
+        with (
+            mock.patch.object(priority, "set_thread_qos") as set_qos,
+            mock.patch.object(priority, "begin_activity", return_value=token) as begin,
+            mock.patch.object(priority, "end_activity") as end,
+        ):
+            voice.process_live(live)
+
+        self.assertEqual(warmed, [True])
+        set_qos.assert_called_with(priority.QOS_USER_INTERACTIVE)
+        begin.assert_called_once_with("Voice2Text active dictation", latency_critical=True)
+        end.assert_called_once_with(token)
+
+    def test_non_streaming_recording_warms_stt_while_recording_on_model_thread(self):
+        voice, _tap = self._tapper()
+        voice.cfg = config.Config(sample_rate=48000, cleanup_enabled=False)
+        voice.stt = mock.Mock(streaming=True, sample_rate=16000)
+        voice.cleaner = None
+        self.assertFalse(voice.can_stream())
+
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        self.assertTrue(voice.recording)
+        self.assertTrue(voice.jobs.empty())
+        voice.stt.warm_if_idle.assert_not_called()
+
+        warmed_while_recording = []
+        voice.stt.warm_if_idle.side_effect = lambda: warmed_while_recording.append(voice.recording)
+        self.assertTrue(voice.process_next(timeout=0))
+        self.assertEqual(warmed_while_recording, [True])
+        voice.stt.warm_if_idle.assert_called_once_with()
+
+        voice.audio_callback(np.ones((8, 1), dtype=np.float32), 8, None, None)
+        voice.stop_recording()
+        frames, _duration = voice.jobs.get_nowait()
+        self.assertEqual(len(frames), 1)
+
+    def test_priority_helpers_are_safe_noops_off_darwin(self):
+        priority.end_activity(None)
+        priority.end_activity(object())
+        if sys.platform == "darwin":
+            token = priority.begin_activity("smoke test", latency_critical=True)
+            self.assertIsNotNone(token)
+            priority.end_activity(token)
+            priority.end_activity(token)
+        with mock.patch.object(priority.sys, "platform", "linux"):
+            self.assertFalse(priority.set_thread_qos())
+            self.assertFalse(priority.set_important_io())
+            self.assertIsNone(priority.begin_activity("test"))
+            priority.end_activity(object())
+            self.assertEqual(priority.mapped_coreml_files(), [])
+            pinned = priority.PinnedFiles.pin([Path("/nonexistent")])
+            self.assertEqual(pinned.bytes, 0)
+
+    def test_coreml_short_windows_selects_smallest_window_and_slices_mel(self):
+        model = self._bare_coreml()
+        model.vocab = {0: "\u2581ok"}
+        mel_full = np.arange(1 * 128 * 1501, dtype=np.float32).reshape(1, 128, 1501)
+        mel_len_box = [301]
+        seen: list[tuple[str, tuple[int, ...], bool, int]] = []
+
+        def make_enc(tag: str):
+            def predict(inputs):
+                arr = inputs["mel"]
+                seen.append((tag, tuple(arr.shape), bool(arr.flags.c_contiguous), int(inputs["mel_length"].item())))
+                return {
+                    "encoder": np.zeros((1, 4, 1), np.float32),
+                    "encoder_length": np.array([1], np.int32),
+                }
+
+            return types.SimpleNamespace(predict=predict)
+
+        model.pre = types.SimpleNamespace(
+            predict=lambda _in: {"mel": mel_full, "mel_length": np.array([mel_len_box[0]], np.int32)}
+        )
+        model.enc = make_enc("w15")
+        model._short_encs = ((501, make_enc("w5")), (801, make_enc("w8")))
+        model.dec = types.SimpleNamespace(
+            predict=lambda _in: {
+                "decoder": np.zeros((1, 1, 1), np.float32),
+                "h_out": np.zeros(coreml.DECODER_STATE, np.float32),
+                "c_out": np.zeros(coreml.DECODER_STATE, np.float32),
+            }
+        )
+        model.joint = types.SimpleNamespace(
+            predict=lambda _in: {
+                "token_id": np.array([0], np.int32),
+                "duration": np.array([1], np.int32),
+            }
+        )
+
+        for mlen, expected_tag, expected_frames in (
+            (301, "w5", 501),
+            (501, "w5", 501),
+            (502, "w8", 801),
+            (801, "w8", 801),
+            (802, "w15", 1501),
+            (1501, "w15", 1501),
+        ):
+            mel_len_box[0] = mlen
+            self.assertEqual(model.window(np.zeros(1600, np.float32)), "ok")
+            self.assertEqual(seen[-1], (expected_tag, (1, 128, expected_frames), True, mlen))
+
+        # After close(), short encoders are cleared and window() falls back to 15 s.
+        model.close()
+        mel_len_box[0] = 301
+        self.assertEqual(model.window(np.zeros(1600, np.float32)), "ok")
+        self.assertEqual(seen[-1], ("w15", (1, 128, 1501), True, 301))
+
+    def test_coreml_short_windows_mil_builder_resizes_shapes_and_center_slices_rel_pos(self):
+        from coremltools.proto import Model_pb2
+        from v2t import coreml_windows
+
+        def make_valid_mil(const_7_val: str = "true") -> str:
+            idx_vals = ", ".join(str(i) for i in range(188))
+            mask_vals = ", ".join([const_7_val] * (188 * 188))
+            return "\n".join(
+                [
+                    "program(1.0)",
+                    "{",
+                    "    func main<ios17>(tensor<fp32, [1, 128, 1501]> mel, tensor<int32, [1]> mel_length) {",
+                    '            tensor<string, []> dt_fp16 = const()[name = tensor<string, []>("dt_fp16"), val = tensor<string, []>("fp16")];',
+                    '            tensor<string, []> dt_fp32 = const()[name = tensor<string, []>("dt_fp32"), val = tensor<string, []>("fp32")];',
+                    '            tensor<fp16, [1, 128, 1501]> mel16 = cast(dtype = dt_fp16, x = mel)[name = tensor<string, []>("mel16")];',
+                    '            tensor<int32, [3]> p021 = const()[name = tensor<string, []>("p021"), val = tensor<int32, [3]>([0, 2, 1])];',
+                    '            tensor<fp16, [1, 1501, 128]> mel_t = transpose(perm = p021, x = mel16)[name = tensor<string, []>("mel_t")];',
+                    '            tensor<int32, [1]> ax1 = const()[name = tensor<string, []>("ax1"), val = tensor<int32, [1]>([1])];',
+                    '            tensor<fp16, [1, 1, 1501, 128]> mel_4d = expand_dims(axes = ax1, x = mel_t)[name = tensor<string, []>("mel_4d")];',
+                    '            tensor<fp16, [256, 1, 3, 3]> conv_w = const()[name = tensor<string, []>("conv_w"), val = tensor<fp16, [256, 1, 3, 3]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(64)))];',
+                    '            tensor<fp16, [1, 256, 751, 64]> s1 = conv(weight = conv_w, x = mel_4d)[name = tensor<string, []>("s1")];',
+                    '            tensor<fp16, [1, 256, 376, 32]> s2 = avg_pool(x = s1)[name = tensor<string, []>("s2")];',
+                    '            tensor<fp16, [1, 256, 188, 16]> s3 = avg_pool(x = s2)[name = tensor<string, []>("s3")];',
+                    '            tensor<int32, [3]> var_158 = const()[name = tensor<string, []>("op_158"), val = tensor<int32, [3]>([1, 188, -1])];',
+                    '            tensor<fp16, [1, 188, 4096]> flat = reshape(shape = var_158, x = s3)[name = tensor<string, []>("flat")];',
+                    '            tensor<int32, [4]> q_shape = const()[name = tensor<string, []>("q_shape"), val = tensor<int32, [4]>([1, 8, 188, 128])];',
+                    '            tensor<fp16, [1, 8, 188, 128]> q = reshape(shape = q_shape, x = flat)[name = tensor<string, []>("q")];',
+                    f'            tensor<int32, [1, 188]> expand_dims_0 = const()[name = tensor<string, []>("expand_dims_0"), val = tensor<int32, [1, 188]>([[{idx_vals}]])];',
+                    '            tensor<int32, [3]> var_199 = const()[name = tensor<string, []>("op_199"), val = tensor<int32, [3]>([1, 188, 1])];',
+                    f'            tensor<bool, [1, 188, 188]> const_7 = const()[name = tensor<string, []>("const_7"), val = tensor<bool, [1, 188, 188]>([[[{mask_vals}]]])];',
+                    '            tensor<fp16, [1, 8, 128, 375]> op_273_to_fp16_quantized = constexpr_affine_dequantize()[axis = tensor<int32, []>(3), name = tensor<string, []>("op_273_to_fp16_quantized"), quantized_data = tensor<int8, [1, 8, 128, 375]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(128))), scale = tensor<fp16, [375]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(192))), zero_point = tensor<int8, [375]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(256)))];',
+                    '            tensor<fp16, [1, 8, 188, 375]> x_7 = matmul(x = q, y = op_273_to_fp16_quantized)[name = tensor<string, []>("x_7")];',
+                    '            tensor<int32, [4]> var_281 = const()[name = tensor<string, []>("op_281"), val = tensor<int32, [4]>([1, 8, -1, 188])];',
+                    '            tensor<int32, [4]> var_285_end_0 = const()[name = tensor<string, []>("op_285_end_0"), val = tensor<int32, [4]>([1, 8, 376, 188])];',
+                    '            tensor<int32, [4]> var_286 = const()[name = tensor<string, []>("op_286"), val = tensor<int32, [4]>([1, 8, 188, 375])];',
+                    '            tensor<int32, [4]> matrix_bd_3_end_0 = const()[name = tensor<string, []>("matrix_bd_3_end_0"), val = tensor<int32, [4]>([1, 8, 188, 188])];',
+                    '            tensor<int32, [3]> h_shape = const()[name = tensor<string, []>("h_shape"), val = tensor<int32, [3]>([1, 1024, 188])];',
+                    '            tensor<fp16, [1, 1024, 188]> h = reshape(shape = h_shape, x = q)[name = tensor<string, []>("h")];',
+                    '            tensor<fp16, [1, 1024, 196]> pad_conv = pad(x = h)[name = tensor<string, []>("pad_conv")];',
+                    '            tensor<fp16, [1, 1024, 188]> h_out = avg_pool(x = pad_conv)[name = tensor<string, []>("h_out")];',
+                    '            tensor<fp32, [1, 1024, 188]> encoder = cast(dtype = dt_fp32, x = h_out)[name = tensor<string, []>("cast_0")];',
+                    '            tensor<int32, [1]> encoder_length = identity(x = mel_length)[name = tensor<string, []>("encoder_length")];',
+                    "        } -> (encoder, encoder_length);",
+                    "}",
+                ]
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src_enc = root / "Encoder_v2.mlmodelc"
+            (src_enc / "weights").mkdir(parents=True)
+            (src_enc / "model.mil").write_text(make_valid_mil("true"), encoding="utf-8")
+            (src_enc / "weights" / "weight.bin").write_bytes(b"\x01" * 256)
+
+            pkg = root / "out.mlpackage"
+            coreml_windows.build_short_package(src_enc, pkg)
+            self.assertTrue(
+                os.path.samefile(
+                    src_enc / "weights" / "weight.bin",
+                    pkg / "Data" / "com.apple.CoreML" / "weights" / "weight.bin",
+                )
+            )
+            spec = Model_pb2.Model()
+            spec.ParseFromString((pkg / "Data" / "com.apple.CoreML" / "model.mlmodel").read_bytes())
+            self.assertEqual(spec.specificationVersion, 9)
+            self.assertEqual([f.name for f in spec.description.functions], ["w5", "w8"])
+
+            for fname, mframes, exp_t, exp_start, exp_end in (
+                ("w5", 501, 63, 125, 250),
+                ("w8", 801, 101, 87, 288),
+            ):
+                fn = spec.mlProgram.functions[fname]
+                ops = {op.outputs[0].name: op for op in fn.block_specializations["CoreML8"].operations}
+                self.assertEqual(
+                    [d.constant.size for d in fn.inputs[0].type.tensorType.dimensions],
+                    [1, 128, mframes],
+                )
+                self.assertEqual(
+                    [d.constant.size for d in ops["encoder"].outputs[0].type.tensorType.dimensions],
+                    [1, 1024, exp_t],
+                )
+                self.assertEqual(
+                    list(ops["expand_dims_0"].attributes["val"].immediateValue.tensor.ints.values),
+                    list(range(exp_t)),
+                )
+                c7 = list(ops["const_7"].attributes["val"].immediateValue.tensor.bools.values)
+                self.assertEqual(len(c7), exp_t * exp_t)
+                self.assertTrue(all(c7))
+                # Relative-pos table is center-sliced to [1, 8, 128, 2*t - 1]
+                self.assertEqual(
+                    list(ops["op_273_to_fp16_quantized_cslice_begin"].attributes["val"].immediateValue.tensor.ints.values),
+                    [0, 0, 0, exp_start],
+                )
+                self.assertEqual(
+                    list(ops["op_273_to_fp16_quantized_cslice_end"].attributes["val"].immediateValue.tensor.ints.values),
+                    [1, 8, 128, exp_end],
+                )
+                self.assertEqual(
+                    ops["x_7"].inputs["y"].arguments[0].name,
+                    "op_273_to_fp16_quantized_cslice",
+                )
+                self.assertEqual(
+                    [d.constant.size for d in ops["pad_conv"].outputs[0].type.tensorType.dimensions],
+                    [1, 1024, exp_t + 8],
+                )
+
+            # Causal/non-all-true const_7 must be refused rather than silently mis-resized.
+            (src_enc / "model.mil").write_text(make_valid_mil("false"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "all-true"):
+                coreml_windows.build_short_package(src_enc, root / "bad.mlpackage")
+
+    def test_coreml_short_windows_compiled_numerical_parity(self):
+        from v2t import coreml_windows
+
+        if coreml_windows._macos_major() < 15:
+            self.skipTest("multifunction Core ML compilation and execution require macOS 15+")
+
+        import coremltools as ct
+        from coremltools.converters.mil import Builder as mb
+        from coremltools.converters.mil.mil import types
+
+        rng = np.random.default_rng(7)
+        conv_w = (rng.standard_normal((256, 1, 3, 3)) * 0.05).astype(np.float16)
+        rel_q = rng.integers(-60, 60, size=(1, 8, 128, 375), dtype=np.int8)
+        rel_s = np.full((375,), 0.02, dtype=np.float16)
+        rel_zp = np.zeros((375,), dtype=np.int8)
+
+        @mb.program(
+            input_specs=[
+                mb.TensorSpec(shape=(1, 128, 1501), dtype=types.fp32),
+                mb.TensorSpec(shape=(1,), dtype=types.int32),
+            ],
+            opset_version=ct.target.iOS17,
+        )
+        def prog(mel, mel_length):
+            x = mb.cast(x=mel, dtype="fp16")
+            x = mb.transpose(x=x, perm=[0, 2, 1])
+            x = mb.expand_dims(x=x, axes=[1], name="mel_4d")
+            x = mb.conv(x=x, weight=conv_w, strides=[2, 2], pad_type="custom", pad=[1, 1, 1, 1])
+            x = mb.avg_pool(x=x, kernel_sizes=[3, 3], strides=[2, 2], pad_type="custom", pad=[1, 1, 1, 1])
+            x = mb.avg_pool(x=x, kernel_sizes=[3, 3], strides=[2, 2], pad_type="custom", pad=[1, 1, 1, 1])
+            x = mb.transpose(x=x, perm=[0, 2, 1, 3])
+            x = mb.reshape(x=x, shape=np.array([1, 188, -1], dtype=np.int32))
+            x = mb.slice_by_index(x=x, begin=[0, 0, 0], end=[1, 0, 1024], end_mask=[False, True, False])
+            x = mb.reshape(x=x, shape=np.array([1, -1, 8, 128], dtype=np.int32))
+            q = mb.transpose(x=x, perm=[0, 2, 1, 3])
+            el = mel_length
+            for _ in range(3):
+                el = mb.add(x=mb.floor_div(x=mb.sub(x=el, y=np.int32(1)), y=np.int32(2)), y=np.int32(1))
+            idx = mb.const(val=np.arange(188, dtype=np.int32).reshape(1, 188), name="expand_dims_0")
+            valid = mb.less(x=idx, y=el)
+            valid_q = mb.cast(x=mb.expand_dims(x=valid, axes=[1, 3], name="vq"), dtype="fp16")
+            q = mb.mul(x=q, y=valid_q)
+            rel = mb.constexpr_affine_dequantize(
+                quantized_data=rel_q, zero_point=rel_zp, scale=rel_s, axis=3, name="rel_pos_quantized"
+            )
+            bd = mb.matmul(x=q, y=rel)
+            bd_pad = mb.pad(x=bd, pad=np.array([0, 0, 0, 0, 0, 0, 1, 0], dtype=np.int32))
+            bd_r1 = mb.reshape(x=bd_pad, shape=np.array([1, 8, -1, 188], dtype=np.int32))
+            bd_s1 = mb.slice_by_index(
+                x=bd_r1,
+                begin=np.array([0, 0, 1, 0], dtype=np.int32),
+                end=np.array([1, 8, 376, 188], dtype=np.int32),
+                end_mask=[True, True, True, True],
+            )
+            bd_r2 = mb.reshape(x=bd_s1, shape=np.array([1, 8, 188, 375], dtype=np.int32))
+            bd_s2 = mb.slice_by_index(
+                x=bd_r2,
+                begin=np.array([0, 0, 0, 0], dtype=np.int32),
+                end=np.array([1, 8, 188, 188], dtype=np.int32),
+                end_mask=[True, True, True, False],
+            )
+            c7 = mb.const(val=np.ones((1, 188, 188), dtype=bool), name="const_7")
+            valid_k = mb.expand_dims(x=valid, axes=[1], name="vk")
+            attn_mask = mb.logical_and(x=c7, y=valid_k)
+            attn_mask_f = mb.cast(x=mb.expand_dims(x=attn_mask, axes=[1], name="am"), dtype="fp16")
+            bd_masked = mb.mul(x=bd_s2, y=attn_mask_f)
+            h = mb.reduce_sum(x=bd_masked, axes=[3], keep_dims=False)
+            h = mb.tile(x=h, reps=[1, 128, 1])
+            valid_h = mb.cast(x=mb.expand_dims(x=valid, axes=[1], name="vh"), dtype="fp16")
+            h = mb.mul(x=h, y=valid_h)
+            h_pad = mb.pad(x=h, pad=np.array([0, 0, 0, 0, 4, 4], dtype=np.int32))
+            h_conv = mb.avg_pool(x=h_pad, kernel_sizes=[9], strides=[1], pad_type="valid")
+            h_conv = mb.mul(x=h_conv, y=valid_h)
+            encoder = mb.cast(x=h_conv, dtype="fp32", name="encoder")
+            encoder_length = mb.identity(x=el, name="encoder_length")
+            return encoder, encoder_length
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mlmodel = ct.convert(
+                prog,
+                convert_to="mlprogram",
+                minimum_deployment_target=ct.target.iOS17,
+                skip_model_load=True,
+            )
+            src_pkg = root / "src.mlpackage"
+            mlmodel.save(str(src_pkg))
+            src_enc = root / "Encoder_v2.mlmodelc"
+            ct.utils.compile_model(str(src_pkg), str(src_enc))
+
+            target = root / "cache" / "Encoder_v2_short.mlmodelc"
+            short_enc = coreml_windows.ensure_short_encoder(root, target=target)
+            self.assertEqual(short_enc, target)
+            self.assertTrue(
+                os.path.samefile(src_enc / "weights" / "weight.bin", target / "weights" / "weight.bin")
+            )
+
+            m15 = ct.models.CompiledMLModel(str(src_enc), compute_units=ct.ComputeUnit.CPU_ONLY)
+            m5 = ct.models.CompiledMLModel(str(target), compute_units=ct.ComputeUnit.CPU_ONLY, function_name="w5")
+            m8 = ct.models.CompiledMLModel(str(target), compute_units=ct.ComputeUnit.CPU_ONLY, function_name="w8")
+            owner = self._bare_coreml()
+            self.addCleanup(owner._release_held)
+
+            for mlen, fn, mf in (
+                (160, m5, 501),
+                (500, m5, 501),
+                (501, m5, 501),
+                (502, m8, 801),
+                (800, m8, 801),
+                (801, m8, 801),
+            ):
+                mel_full = np.zeros((1, 128, 1501), dtype=np.float32)
+                mel_full[:, :, :mlen] = rng.standard_normal((1, 128, mlen)).astype(np.float32)
+                ml_arr = np.array([mlen], dtype=np.int32)
+                o15 = owner._predict(m15, {"mel": mel_full, "mel_length": ml_arr})
+                os_ = owner._predict(fn, {"mel": mel_full[:, :, :mf], "mel_length": ml_arr})
+                el15 = int(o15["encoder_length"].item())
+                els = int(os_["encoder_length"].item())
+                self.assertEqual(els, el15)
+                valid_15 = o15["encoder"][:, :, :el15]
+                valid_s = os_["encoder"][:, :, :els]
+                self.assertGreater(float(np.max(np.abs(valid_15))), 0.1)
+                np.testing.assert_allclose(valid_s, valid_15, atol=1e-4, rtol=0.0)
+
+    def test_coreml_short_windows_immutable_cache_and_sync_load(self):
+        from v2t import coreml_windows
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "model"
+            for name in coreml.FILES[:4]:
+                (folder / name).mkdir(parents=True)
+            (folder / coreml.FILES[4]).write_text("{}")
+            src_enc = folder / "Encoder_v2.mlmodelc"
+            (src_enc / "weights").mkdir()
+            (src_enc / "model.mil").write_text(coreml_windows._HEADER_SIG + "\n", encoding="utf-8")
+            (src_enc / "weights" / "weight.bin").write_bytes(b"weights-data-123")
+
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=14):
+                self.assertFalse(coreml_windows.can_build_short_windows(folder))
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=15):
+                self.assertTrue(coreml_windows.can_build_short_windows(folder))
+
+            # Weight deduplication hardlinks identical bytes and preserves differing bytes.
+            same_copy = root / "same.bin"
+            same_copy.write_bytes(b"weights-data-123")
+            self.assertTrue(
+                coreml_windows._deduplicate_weights(src_enc / "weights" / "weight.bin", same_copy)
+            )
+            self.assertTrue(os.path.samefile(src_enc / "weights" / "weight.bin", same_copy))
+            diff_copy = root / "diff.bin"
+            diff_copy.write_bytes(b"different-bytes!")
+            self.assertFalse(
+                coreml_windows._deduplicate_weights(src_enc / "weights" / "weight.bin", diff_copy)
+            )
+            self.assertFalse(os.path.samefile(src_enc / "weights" / "weight.bin", diff_copy))
+
+            # Default cache paths are immutable and keyed by full content fingerprint, so two
+            # concurrent model folders with identical model.mil and equal-sized different
+            # weight.bin get separate directories that never overwrite each other.
+            folder_b = root / "model_b"
+            src_enc_b = folder_b / "Encoder_v2.mlmodelc"
+            (src_enc_b / "weights").mkdir(parents=True)
+            (src_enc_b / "model.mil").write_text(
+                (src_enc / "model.mil").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            alt_weights = b"weights-data-999"
+            self.assertEqual(len(alt_weights), len(b"weights-data-123"))
+            (src_enc_b / "weights" / "weight.bin").write_bytes(alt_weights)
+            self.assertNotEqual(
+                coreml_windows.source_fingerprint(src_enc),
+                coreml_windows.source_fingerprint(src_enc_b),
+            )
+
+            compile_calls: list[tuple[str, str]] = []
+            active_weights = [b"weights-data-123"]
+
+            def fake_compile(pkg_path: str, dst_path: str) -> None:
+                self.assertTrue(dst_path.endswith(".mlmodelc"))
+                compile_calls.append((pkg_path, dst_path))
+                out = Path(dst_path)
+                (out / "weights").mkdir(parents=True)
+                (out / "coremldata.bin").write_bytes(b"meta")
+                (out / "model.mil").write_text("compiled", encoding="utf-8")
+                (out / "weights" / "weight.bin").write_bytes(active_weights[0])
+
+            fake_ct = mock.Mock()
+            fake_ct.utils.compile_model.side_effect = fake_compile
+            cache_root = root / "v2t-home" / "models" / "parakeet-v3-short-windows"
+            with (
+                mock.patch.object(coreml_windows, "_macos_major", return_value=15),
+                mock.patch.object(coreml_windows, "short_encoder_root", return_value=cache_root),
+                mock.patch.object(coreml_windows, "build_short_package"),
+                mock.patch.object(coreml, "_import_coremltools", return_value=fake_ct),
+            ):
+                path_a = coreml_windows.ensure_short_encoder(folder)
+                self.assertIsNotNone(path_a)
+                self.assertEqual(len(compile_calls), 1)
+                # Second call for model A hits cache without recompiling.
+                self.assertEqual(coreml_windows.ensure_short_encoder(folder), path_a)
+                self.assertEqual(len(compile_calls), 1)
+                # Model B builds into its own immutable directory; model A stays intact.
+                active_weights[0] = alt_weights
+                path_b = coreml_windows.ensure_short_encoder(folder_b)
+                self.assertIsNotNone(path_b)
+                self.assertNotEqual(path_a, path_b)
+                self.assertEqual(len(compile_calls), 2)
+                self.assertTrue(
+                    os.path.samefile(src_enc / "weights" / "weight.bin", path_a / "weights" / "weight.bin")
+                )
+                self.assertTrue(
+                    os.path.samefile(src_enc_b / "weights" / "weight.bin", path_b / "weights" / "weight.bin")
+                )
+                # Changing model.mil produces a fresh fingerprint and cache path.
+                (src_enc_b / "model.mil").write_text(
+                    coreml_windows._HEADER_SIG + "\n// changed\n", encoding="utf-8"
+                )
+                path_b2 = coreml_windows.ensure_short_encoder(folder_b)
+                self.assertNotEqual(path_b2, path_b)
+                self.assertEqual(len(compile_calls), 3)
+
+            # Direct _MLModelProxy runtime forwards function_name without importing coremltools.
+            proxy_calls: list[tuple] = []
+
+            class FakeProxy:
+                def __init__(self, path, unit, fn_name, hints, asset):
+                    proxy_calls.append((path, unit, fn_name, hints, asset))
+
+            with mock.patch.object(
+                coreml, "_import_libcoremlpython", return_value=mock.Mock(_MLModelProxy=FakeProxy)
+            ):
+                rt, label = coreml._import_coreml_runtime()
+                self.assertEqual(label, "libcoremlpython")
+                rt.models.CompiledMLModel(
+                    str(path_a), compute_units=rt.ComputeUnit.CPU_AND_NE, function_name="w5"
+                )
+            self.assertEqual(proxy_calls, [(str(path_a), "CPU_AND_NE", "w5", {}, None)])
+
+            # CoreMLParakeet loads w5/w8 synchronously during __init__ (so STT_PRIMER finishes
+            # preparing them before exiting and _finish_stt_load guards them with lifecycle_lock),
+            # falls back cleanly to 15 s on error, and close() releases the handles.
+            loaded_fns: list[str] = []
+
+            def fake_compiled_model(path: str, compute_units=None, function_name=None):
+                if function_name is not None:
+                    loaded_fns.append(function_name)
+                return mock.Mock(path=path, function_name=function_name)
+
+            fake_ct.models.CompiledMLModel.side_effect = fake_compiled_model
+            with (
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(fake_ct, "libcoremlpython")
+                ),
+                mock.patch.object(coreml_windows, "can_build_short_windows", return_value=True),
+                mock.patch.object(coreml_windows, "ensure_short_encoder", return_value=path_a),
+            ):
+                parakeet = coreml.CoreMLParakeet(folder)
+                self.assertEqual([mf for mf, _ in parakeet._short_encs], [501, 801])
+                self.assertEqual(loaded_fns, ["w5", "w8"])
+                parakeet.close()
+                self.assertEqual(parakeet._short_encs, ())
+
+            with (
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(fake_ct, "libcoremlpython")
+                ),
+                mock.patch.object(coreml_windows, "can_build_short_windows", return_value=True),
+                mock.patch.object(
+                    coreml_windows, "ensure_short_encoder", side_effect=RuntimeError("boom")
+                ),
+            ):
+                fallback = coreml.CoreMLParakeet(folder)
+                self.assertEqual(fallback._short_encs, ())
+                fallback.close()
 
 
 if __name__ == "__main__":

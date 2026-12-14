@@ -95,8 +95,8 @@ def outputs(set_name: str, system: str = "parakeet-v3") -> dict[str, dict[str, s
                 continue
             raw, out = clips[cid]["raw"], (r.get("clean") or "").strip()
             # the app's guards, as Cleaner.swift applies them per chunk (these clips are one chunk each)
-            ok = out and backends.within_length_guard(raw, out, "casual")
-            clean = backends.keep_spoken_words(raw, out, vocabulary)[0] if ok else raw
+            ok = out and backends.within_length_guard(raw, out, "casual", disfluencies=True)
+            clean = backends.keep_spoken_words(raw, out, vocabulary, disfluencies=True)[0] if ok else raw
             # then the dictionary's replacements, as DictationService applies them and cleanup_bench did
             clips[cid]["apple-fm (iPhone)"] = config.apply_replacements(clean, replacements)
     return clips

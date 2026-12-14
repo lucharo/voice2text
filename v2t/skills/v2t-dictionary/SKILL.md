@@ -71,6 +71,7 @@ a hint, and every term rides along in every cleanup call, so the list stays lean
 |---|---|---|
 | Something nobody dictates on purpose: `Navio Stokes`, `ICL our`, `OrgorL` | replacement, plus the term | safe to rewrite everywhere |
 | A real word or phrase with its own meaning: `NPR` for "in PR", `Lee`, `purchase` | term only | the replacement would fire on genuine uses |
+| Anything, when the user dictates with cleanup off (`v2t config` shows `cleanup` off, or `v2t history --json` rows carry no `cleanup_model`) | replacement, unless the heard side is an everyday word | a term only reaches the cleanup model, so without cleanup it changes nothing |
 | Misheard differently each time | term only | no stable string to match |
 | Right spelling unknown (`Kime Te`?) | ask the user first | a wrong `written` side corrupts every future dictation |
 | A single common word | prefer a two-word form or a non-word | fewer false matches |

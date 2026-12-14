@@ -33,11 +33,11 @@ def guarded(ins: list[str], outs: list[str], limited: list[bool], vocabulary) ->
         if lim:
             stats["limited"] += 1
             parts.append(chunk)
-        elif not out or not backends.within_length_guard(chunk, out, "casual"):
+        elif not out or not backends.within_length_guard(chunk, out, "casual", disfluencies=True):
             stats["guarded"] += 1
             parts.append(chunk)
         else:
-            parts.append(backends.keep_spoken_words(chunk, out, vocabulary)[0])
+            parts.append(backends.keep_spoken_words(chunk, out, vocabulary, disfluencies=True)[0])
     return " ".join(parts).strip(), stats
 
 

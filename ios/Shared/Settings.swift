@@ -7,6 +7,20 @@ enum MicrophoneChoice: String, CaseIterable, Sendable {
   case iPhone = "iphone"
   /// Wired headphones, a USB mic or AirPods when one is connected; the iPhone's otherwise.
   case connected
+
+  func label(isPad: Bool) -> String {
+    switch self {
+    case .iPhone: isPad ? "This iPad" : "This iPhone"
+    case .connected: "Connected headset"
+    }
+  }
+
+  func symbolName(isPad: Bool) -> String {
+    switch self {
+    case .iPhone: isPad ? "ipad" : "iphone"
+    case .connected: "headphones"
+    }
+  }
 }
 
 final class Settings: @unchecked Sendable {
@@ -92,6 +106,21 @@ final class Settings: @unchecked Sendable {
 
   /// UI tests only: the keyboard shows its recording view in this state ("listening" or "transcribing") with
   /// a made-up waveform, without a microphone session or Full Access. The app clears it on every launch.
+  /// UI tests only (V2T_KEYBOARD_FIXTURE_AUDIO): a clip the keyboard "records" for an in-keyboard dictation instead of
+  /// its microphone, so a Simulator run never captures the room. The app sets or clears it at every launch.
+  var keyboardFixtureAudio: String? {
+    get { defaults.string(forKey: "keyboardFixtureAudio") }
+    set { defaults.set(newValue, forKey: "keyboardFixtureAudio") }
+  }
+
+  /// Opt in to the keyboard's own recorder when v2t's mic session is off (#243).
+  /// With the default off, v2t's session keeps recording through a lock, Control Centre and app switches (#280).
+  static let keyboardRecordsItselfKey = "keyboardRecordsItself"
+  var keyboardRecordsItself: Bool {
+    get { defaults.bool(forKey: Self.keyboardRecordsItselfKey) }
+    set { defaults.set(newValue, forKey: Self.keyboardRecordsItselfKey) }
+  }
+
   var previewRecording: String? {
     get { defaults.string(forKey: "previewRecording") }
     set { defaults.set(newValue, forKey: "previewRecording") }
@@ -105,10 +134,17 @@ final class Settings: @unchecked Sendable {
   }
 
   /// When the keyboard debug log switches itself off; nil while it is off (#162). The app's switch sets it to 24
-  /// hours from now.
+  /// hours from now, or to `KeyboardLogStore.untilTurnedOff` when it is kept on (#281).
   var keyboardDebugLogUntil: Date? {
     get { (defaults.object(forKey: "keyboardDebugLogUntil") as? Double).map(Date.init(timeIntervalSince1970:)) }
     set { defaults.set(newValue?.timeIntervalSince1970, forKey: "keyboardDebugLogUntil") }
+  }
+
+  /// Keep the keyboard debug log on until it is turned off, instead of for 24 hours (#281). While on, the log's
+  /// deadline is `KeyboardLogStore.untilTurnedOff`; the choice is kept for the next time the log is turned on.
+  var keyboardDebugLogKeptOn: Bool {
+    get { defaults.bool(forKey: "keyboardDebugLogKeptOn") }
+    set { defaults.set(newValue, forKey: "keyboardDebugLogKeptOn") }
   }
 
   /// The app syncs the dictionary and learned words through the user's iCloud when this is on (the keyboard
@@ -136,5 +172,12 @@ final class Settings: @unchecked Sendable {
   var cleanupEnabled: Bool {
     get { defaults.object(forKey: "cleanupEnabled") as? Bool ?? true }
     set { defaults.set(newValue, forKey: "cleanupEnabled") }
+  }
+
+  /// Learn personal word and next-word counts on this device from what the user types (#191).
+  static let personalLearningKey = "personalLearning"
+  var personalLearningEnabled: Bool {
+    get { defaults.object(forKey: Self.personalLearningKey) as? Bool ?? true }
+    set { defaults.set(newValue, forKey: Self.personalLearningKey) }
   }
 }

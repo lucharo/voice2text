@@ -11,19 +11,27 @@ import XCTest
     app.launchEnvironment["V2T_RESET_DICTIONARY"] = "1"
     app.launch()
     // a fresh Simulator clone has not added the keyboard yet: add it once, as MicrophoneUITests does
-    if !app.staticTexts["Done: the v2t keyboard is on."].waitForExistence(timeout: 5) {
+    if !keyboardIsOn(app, timeout: 5) {
       app.terminate()
       allowFullAccess()
       app.launch()
     }
     // the setup list changes height as the model row goes from Preparing to Ready; tapping Try it before then
     // can land on the row that moved under it
-    _ = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ready. Transcription runs on this'")).firstMatch.waitForExistence(timeout: 120)
+    _ = modelReady(app).waitForExistence(timeout: 120)
   }
 
   func key(_ id: String) -> XCUIElement { app.descendants(matching: .any)["key.\(id)"] }
   var field: XCUIElement { app.textFields["v2t.try"] }
   var text: String { field.value as? String ?? "" }
+
+  /// The field's text once `done` holds, or after 3 s: the host app applies the keyboard's edits asynchronously,
+  /// so a read straight after a gesture can come before its edit (#291: the long-press accent landed 0.16 s later).
+  func settledText(until done: (String) -> Bool) -> String {
+    let deadline = Date().addingTimeInterval(3)
+    while !done(text), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+    return text
+  }
 
   func showKeyboard() {
     XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -77,10 +85,7 @@ import XCTest
     XCTAssertTrue(suggestion("“Teh”").waitForExistence(timeout: 3))
     shot("04-revert-offer")
     suggestion("“Teh”").tap()
-    // the host applies the keyboard's edit asynchronously: read the field until it settles
-    let settled = Date().addingTimeInterval(3)
-    while text != "Teh ", Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-    XCTAssertEqual(text, "Teh ")
+    XCTAssertEqual(settledText { $0 == "Teh " }, "Teh ")
   }
 
   func testKeepingAWordNoListKnowsSaysItWentIntoTheDictionary() {
@@ -106,9 +111,7 @@ import XCTest
     let start = key("letters-t").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     let end = key("letters-o").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 600, thenHoldForDuration: 0.05)
-    let deadline = Date().addingTimeInterval(3)
-    while text.isEmpty, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-    XCTAssertEqual(text, "To")
+    XCTAssertEqual(settledText { !$0.isEmpty }, "To")
     shot("05-after-swipe")
   }
 
@@ -122,15 +125,13 @@ import XCTest
     let e = key("letters-e")
     let from = e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: e.frame.width, dy: 0)), withVelocity: 80, thenHoldForDuration: 0.2)
-    XCTAssertEqual(text, "Aè")
+    XCTAssertEqual(settledText { $0 == "Aè" }, "Aè")
     // hold space, slide left past the start, then type: the letter lands first (capitalised or not, as the
     // start of the field may ask)
     let space = key("space").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     space.press(forDuration: 0.7, thenDragTo: space.withOffset(CGVector(dx: -60, dy: 0)), withVelocity: 80, thenHoldForDuration: 0.2)
     type("x")
-    let settled = Date().addingTimeInterval(3)
-    while text.lowercased() != "xaè", Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-    XCTAssertEqual(text.lowercased(), "xaè")
+    XCTAssertEqual(settledText { $0.lowercased() == "xaè" }.lowercased(), "xaè")
     shot("08-accent-and-trackpad")
   }
 

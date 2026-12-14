@@ -15,7 +15,10 @@ dictation on this Mac?**
 | `nemotron-3.5-stream` | mlx-audio | cache-aware streaming Nemotron 3.5, multilingual |
 | `voxtral-rt-4bit` | mlx-audio | Mistral Voxtral Mini 4B Realtime, natively streaming, 4-bit |
 | `qwen3-asr-1.7b` (and `-8bit`) | mlx-audio | best open model on the 2026 Open ASR Leaderboard, offline |
+| `qwen3-asr-1.7b-coreml` (and `-ane`) | qwen-coreml | Qwen3-ASR 1.7B Core ML ports through native PyObjC `CoreML` (`utils/asr_grid/qwen_coreml.py`, `uv run --with pyobjc-framework-CoreML`): `mattt/qwen3-asr-1.7b-coreml` (2.36 GB, 8 s ANE encoder + block-16 GPU decoder, ctx 1024; `CPU_AND_NE` fails `-14`) and `xpchu/Qwen3-ASR-1.7B-CoreML-ANE` (2.67 GB, 8 s encoder + 4-part stateful decoder all on ANE, ctx 512, 0.26–0.35 GB process footprint). On the M4 Pro grid (13 Dec 2026, #64), `-ane` matches MLX 8-bit on LS-clean/LS-other/Earnings22 (1.29 / 3.65 / 8.46% vs 1.26 / 3.65 / 8.53%), coexists 10/10 with MLX Qwen3.5-0.8B cleanup, and runs 2.05× slower than MLX 8-bit / 12.7× slower than Parakeet Core ML (0.81 s vs 0.42 s vs 0.058 s interleaved p50); `mattt` runs 4.7× slower than MLX 8-bit (2.07 s). Grid-only (not shipped) |
 | `cohere-transcribe` | mlx-audio | Cohere Transcribe 03-2026, 2B, Apache-2.0, offline, told each clip's language (it has no language detection). Full precision from `viethang/cohere-transcribe-03-2026`, an ungated mirror of the gated `CohereLabs` checkpoint, because mlx-audio reads that layout; the MLX conversions on the Hub (`beshkenadze/*`, `mlx-community/*`) use mlx-audio-swift or mlx-speech tensor names and come out as noise (2026-10-14) |
+| `cohere-transcribe-2-nano` | transformers | Cohere Transcribe 2 Nano (7 Dec 2026), 456M, Apache-2.0, 14 languages, through transformers on PyTorch's MPS device as its model card runs it (its code is on transformers' main branch; the grid's mlx-audio 0.5.7 cannot load it, though mlx-audio 0.6 runs `mlx-community/cohere-transcribe-2.0-nano-*` and FluidAudio's `CoherePipeline` runs `FluidInference/cohere-transcribe-2.0-nano-coreml`), told each clip's language, verbatim, greedy. Its own environment, `grid-envs/transformers` (#275). On the short sets (Max, 10 Dec 2026) 1.42 / 3.27 / 3.52% against Parakeet v3 Core ML's 1.71 / 4.10 / 3.43% in the same run, every gap inside the 95% intervals; median wait 0.29 s against 0.15 s; 1.85 GB of GPU memory after a clip, weights included. With the October numbers for the rest, its 2.74% mean at 0.91 GB puts it on the size Pareto front between Parakeet v3 Core ML and Qwen3-ASR 1.7B 8-bit |
+| `cohere-transcribe-2-nano-coreml` (and `-f16`) | fluidaudio | the same model through FluidInference's Core ML port and FluidAudio's `CoherePipeline` (fa_helper), encoder and decoder on the Neural Engine: the INT8 encoder (`q8/`, 0.53 GB with the fp16 decoder) a phone would ship, and the fp16 one (`f16/`, 0.89 GB); told each clip's language, verbatim, no word timestamps (#275). On the short sets (Max, 10 Dec 2026) q8 scores 1.45 / 3.27 / 3.62% and f16 1.45 / 3.31 / 3.48% against transformers' 1.42 / 3.27 / 3.52%, and its text is identical to transformers' on 141 to 143 of each set's 150 clips: the port converts cleanly. On the 20 transit and Underground sets it stays within 0.32 points of transformers at every noise level and beats Parakeet v3 Core ML on each (tube −10 dB: 34.7 against 43.6%). Median wait 0.25 to 0.29 s on English clips (0.43 s on FLEURS), flat with clip length because the encoder always runs a 35 s window; the helper's peak footprint 0.08 GB, which leaves out the Neural Engine's own copy of the weights |
 | `parakeet-redux` | mlx-audio | Moondream's ternary (1.58-bit) Parakeet v3, 178 MB, offline. Phone candidate |
 | `phonon-2` (and `-packed`) | fermion-research | Fermion's Parakeet v3 retrained at ~2.1 bits, 164 MB, English only, through its own MLX engine (on mlx-audio's Parakeet graph) in an env of its own. `phonon-2` is the engine's default, which dequantises the encoder to fp16; `-packed` keeps it packed (`FERMION_P2_FAST=tdt16`), the memory a phone would need. Phone candidate |
 | `parakeet-v3-8bit` | parakeet-mlx | Parakeet v3 as v2t's `parakeet` backend loads it since 0.5.15 (8-bit), whole-file |
@@ -65,6 +68,73 @@ Meetings and earnings calls come twice, fetched by `fetch_noisy.py`:
 On the same 127 AMI segments Parakeet v3 makes 12.1% errors on the headset and 34.9% on the
 room microphone, so an 8% AMI on a model card and our 30% are not in conflict.
 
+### Transit and street noise
+
+Dictations on the London Underground come back with many more mistakes than at a desk (#279),
+and meetings and earnings calls are not loud transit noise. `fetch_transit.py` mixes the 150
+`ls-clean` clips with recorded noise from [DEMAND](https://zenodo.org/records/1227121) (CC BY 4.0,
+first microphone, 16 kHz): inside a metro train (`TMETRO`), a metro station (`PSTATION`), street
+traffic (`STRAFFIC`) and inside a bus (`TBUS`), one recording per clip, 37 or 38 clips each. Only
+the level changes from set to set: `transit-clean` (the speech alone, the same clips as
+`ls-clean`), `transit-20db`, `transit-10db`, `transit-5db`, `transit-0db`, `transit-minus5db` and
+`transit-minus10db`, where the number is
+how much louder the speech is than the noise over the whole clip. Each clip keeps its stretch of
+noise at every level, and its manifest row names it (`noise`). `denoise_transit.py` writes a copy
+of every set through DeepFilterNet 3 (`<set>-dfn`), to see whether cleaning the audio before the
+model helps; `plot_transit.py` draws WER against SNR and prints the tables below.
+
+DEMAND's metro is not the Tube, and no open dataset has speech transcribed on the Underground
+(CHiME-4's real bus and street recordings come closest, under a paid LDC licence). So the
+`tube-<snr>` sets mix the same clips, at the same levels, with twelve real London Underground
+recordings from Freesound: eight on board (Victoria, Jubilee, Bakerloo and District lines among
+them) and four on platforms, half the clips each, every recording listed with its author and
+licence (CC0 or CC BY) in `fetch_transit.py`. `transit-clean` is their clean point.
+
+On Max (9 and 10 Dec 2026), all three local models barely notice noise down to 0 dB, then break: at −10 dB
+v2t's default makes 23.5% errors. Noise from a busy metro station or inside a metro train costs
+by far the most (Parakeet v3 at −10 dB: 43.8% and 29.4%, street traffic 13.6%, inside a bus
+3.9%). DeepFilterNet 3 before the model never helps: it is within 0.6 points down to 5 dB and
+costs 1.3 to 2.2 points at 0 dB and 8.6 to 10.6 at −10 dB, so the models cope better with the
+noise than with the denoiser's artefacts. Paired on the same clips, that cost is real at 0 and
+−10 dB for every model (95% intervals 0.5 to 3.7 and 6.3 to 13.2 points). Cohere Transcribe 2
+Nano is lowest from 0 dB down; paired against the default it makes 2.2 points fewer errors at −5
+dB (0.8 to 3.7) and 4.4 fewer at −10 dB (1.7 to 7.0), and ties at 0 dB.
+
+Real Tube noise is far harder than DEMAND's at the same level. The default makes 43.6% errors
+at −10 dB on the Tube sets against 23.5% (paired, 12.7 to 27.8 points more) and 18.8% against
+8.1% at −5 dB; platforms (46.8%) are worse than on board (40.8%). Cohere Transcribe 2 Nano
+holds up best there too: 8.9 points under the default at −10 dB (5.7 to 12.3) and 6.5 at −5 dB
+(4.1 to 9.2).
+
+Wispr Flow (its cloud service, called clip by clip from a local script as in the `wispr` set,
+formatting off; it answered with its `canto_2.0` model) has the lowest WER down to −5 dB on
+DEMAND noise (1.3% clean, 4.8% at −5 dB) and level with Cohere Transcribe 2 Nano below that:
+paired, Wispr minus Cohere is −1.1 points at −5 dB (−2.2 to −0.1) on DEMAND, and a tie at
+every Tube level (−10 dB: +1.8, −0.8 to +4.5). On the device, Cohere Nano matches the cloud
+service in loud transit noise; the default trails both by 2 to 9 points from −5 dB down.
+
+| WER, 150 clips | clean | 20 dB | 10 dB | 5 dB | 0 dB | −5 dB | −10 dB |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Cohere Transcribe 2 Nano | 1.4% | 1.5% | 1.6% | 1.8% | 2.3% | 5.9% | 19.1% |
+| Cohere Transcribe 2 Nano + DeepFilterNet 3 | 1.5% | 1.5% | 1.6% | 1.9% | 3.8% | 8.5% | 27.7% |
+| Parakeet v3, Core ML (v2t's default) | 1.7% | 1.8% | 1.9% | 2.4% | 2.7% | 8.1% | 23.5% |
+| Parakeet v3, Core ML + DeepFilterNet 3 | 1.8% | 2.1% | 2.3% | 2.4% | 4.9% | 11.8% | 34.1% |
+| Bark 3.0 Pro (MLX, bf16) | 1.8% | 1.6% | 1.8% | 1.7% | 2.5% | 9.4% | 22.2% |
+| Bark 3.0 Pro + DeepFilterNet 3 | 1.8% | 1.9% | 2.0% | 2.3% | 3.8% | 10.7% | 31.1% |
+| Wispr Flow (cloud) | 1.3% | 1.3% | 1.4% | 1.5% | 1.9% | 4.8% | 20.3% |
+
+| WER, 150 clips, London Underground | clean | 20 dB | 10 dB | 5 dB | 0 dB | −5 dB | −10 dB |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Cohere Transcribe 2 Nano | 1.4% | 1.5% | 1.6% | 2.0% | 3.3% | 12.2% | 34.7% |
+| Parakeet v3, Core ML (v2t's default) | 1.7% | 1.7% | 2.0% | 2.5% | 5.0% | 18.8% | 43.6% |
+| Bark 3.0 Pro (MLX, bf16) | 1.8% | 1.6% | 1.7% | 2.2% | 3.9% | 16.3% | 42.1% |
+| Wispr Flow (cloud) | 1.3% | 1.3% | 1.4% | 1.8% | 2.8% | 13.4% | 36.5% |
+
+The SNR here is over the whole clip, and LibriSpeech is clean read speech close to the
+microphone, and the noise is added rather than spoken over (no one raises their voice, no phone
+microphone), so these levels do not map one to one onto a phone held on a train; recordings made
+there (#279's second part) are what places a real dictation on this curve.
+
 `<set>-full` (`ls-clean-full`, `ls-other-full`, `fleurs-es-full`, and `ami-ihm-full` after
 `fetch_noisy.py --full ami-ihm`) is the whole test split: run a shortlisted model on it when a
 decision needs the leaderboard's own precision (Parakeet v3 on LibriSpeech clean took about
@@ -87,10 +157,17 @@ folder, as v2t does):
 ```bash
 swift build -c release --package-path utils/asr_grid/fa_helper
 hf download FluidInference/nemotron-labs-unified-asr-0.6b-coreml --local-dir ~/.v2t/eval/grid-models/nemotron-unified-coreml \
-  --include 'coreml/*.json' 'coreml/nemotron_unified_decoder.mlmodelc/*' 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder.mlmodelc/*' 'coreml/nemotron_unified_encoder_int8.mlmodelc/*' \
-  'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' 'coreml/nemotron_unified_encoder_streaming_70_2_5.mlmodelc/*'
+  --include 'coreml/vocab.json' --include 'coreml/metadata.json' \
+  --include 'coreml/nemotron_unified_decoder.mlmodelc/*' --include 'coreml/nemotron_unified_joint_decision_single_step.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_int8.mlmodelc/*' \
+  --include 'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_streaming_70_2_5.mlmodelc/*'
 .venv/bin/python utils/asr_grid/grid.py run --system nemotron-unified --set fleurs-es
+# Cohere Transcribe 2 Nano's Core ML port (grid.COHERE_NANO_DIR): the x*x encoder and decoder
+hf download FluidInference/cohere-transcribe-2.0-nano-coreml --local-dir ~/.v2t/eval/grid-models/cohere-transcribe-2-nano-coreml \
+  --include 'q8/vocab.json' --include 'q8/cohere_encoder_v3.mlmodelc/*' \
+  --include 'q8/cohere_decoder_cache_external_v4.mlmodelc/*' --include 'f16/vocab.json' \
+  --include 'f16/cohere_encoder_v3.mlmodelc/*' --include 'f16/cohere_decoder_cache_external_v4.mlmodelc/*'
+.venv/bin/python utils/asr_grid/grid.py run --system cohere-transcribe-2-nano-coreml --set ls-clean
 ```
 
 ```bash
@@ -106,6 +183,14 @@ uv venv ~/.v2t/eval/grid-envs/bark && VIRTUAL_ENV=~/.v2t/eval/grid-envs/bark \
   uv pip install mlx-audio==0.5.7 coremltools==9.0 constriction==0.5.0 soundfile soxr whisper-normalizer
 # Bark's repositories go in ~/.v2t/eval/grid-models/underdog-bark-3.0{,-plus,-clean,-pro} (hf download elsewhere, then rsync)
 
+uv venv ~/.v2t/eval/grid-envs/transformers && VIRTUAL_ENV=~/.v2t/eval/grid-envs/transformers \
+  uv pip install "transformers[torch,audio] @ git+https://github.com/huggingface/transformers" soundfile ${=SCORE}
+hf download CohereLabs/cohere-transcribe-2.0-nano
+# parakeet-v3-coreml reads v2t's own copy of the Core ML files; the grid loads offline, so fetch them once
+HF_HUB_OFFLINE=0 .venv/bin/python -c 'from v2t.coreml import model_folder; print(model_folder())'
+
+uv run --script utils/asr_grid/fetch_transit.py     # transit-* and tube-* sets (downloads LibriSpeech test-clean, DEMAND, Freesound)
+uv run --script utils/asr_grid/denoise_transit.py   # their DeepFilterNet 3 copies
 ~/.v2t/eval/grid-envs/mlxaudio/bin/python utils/asr_grid/grid.py prepare
 .venv/bin/python utils/asr_grid/grid.py run --system parakeet-v3 --set ls-clean
 ~/.v2t/eval/grid-envs/mlxaudio/bin/python utils/asr_grid/grid.py run --system voxtral-rt-4bit --set wispr
@@ -116,6 +201,9 @@ uv venv ~/.v2t/eval/grid-envs/bark && VIRTUAL_ENV=~/.v2t/eval/grid-envs/bark \
 .venv/bin/python utils/asr_grid/grid.py agree --system nemotron-unified-stream-1.12 --against nemotron-unified
 .venv/bin/python utils/asr_grid/plot_wait.py               # the README's wait-vs-length chart
 uv run --script utils/asr_grid/plot_pareto.py              # WER vs size and vs wait, short sets
+~/.v2t/eval/grid-envs/transformers/bin/python utils/asr_grid/grid.py run --system cohere-transcribe-2-nano --set transit-0db
+bash utils/asr_grid/run_transit.sh                         # every transit and Tube cell, one at a time
+uv run --script utils/asr_grid/plot_transit.py             # WER vs SNR on the transit and Tube sets
 ```
 
 When disk is tight, sweep models one at a time: download one, run every set, delete it with
@@ -138,6 +226,125 @@ For every finished cell on one screen (WER against wait and against disk, our nu
 the Open ASR Leaderboard's, which engine runs which model), run `just intake`: the notebook in
 [`../model_intake`](../model_intake/intake.py) scores these results with `score_set` and reads its
 model facts from [`models.toml`](../model_intake/models.toml), where a new model is onboarded.
+
+### Voice Arena dictation edits
+
+[`voicearena.py`](voicearena.py) scores the shipped transcription and cleanup on Voice Arena's 151
+public Dictation Bench clips with their AMEND judge (#220): the share of drafts that need no edit
+(ZER) and the character edit rate (AMEND), raw and cleaned, with bootstrap intervals. The clips are
+CC BY-NC and stay under `~/.v2t/eval/voicearena`. The judge is Claude Opus 5.5 at max effort, on
+Vertex AI by default (`--provider openrouter` for AMEND's own route); calls are cached by prompt,
+so a rerun after a cleanup change pays only for the drafts that changed (about $9 for a full run,
+2 Dec 2026). The steps are in the script's docstring.
+
+### Hill-climbing the casual cleanup
+
+[`cleanup_hillclimb.py`](cleanup_hillclimb.py) tunes the casual cleanup without tuning on Voice
+Arena (#253). `synth` writes spoken drafts and the text the speaker meant with Claude Opus 5.5
+(600 drafts in 24 calls, $5.19, 2 Dec 2026), split by batch into a training pool, which worked
+examples come from, and a dev set. `run` cleans a set as v2t would, with a variant's prompt,
+examples and guard; `score` compares every run on a set with the intended text after the Open ASR
+Leaderboard's normalisation, a free stand-in for the judge; `reguard` redoes the guards from the
+kept model text after a change to them. Only a variant worth it goes to Voice Arena: `run --set
+va`, `va-csv`, then `voicearena.py judge --data data-<run>.csv`. `apple-export` and
+`apple-import` run a variant through Apple's on-device model with
+[`apple_cleanup.swift`](apple_cleanup.swift) on a Mac with Apple Intelligence on.
+
+| Casual cleanup, Voice Arena's 151 clips | ZER | Change from raw (95% CI) |
+|---|---|---|
+| Raw transcript (Parakeet v3, Core ML) | 47.7% | |
+| Cleanup up to 0.6.2, Qwen3.5 2B | 49.7% | +2.0 (0.0 to +4.6) |
+| `v2+train3` (shipped), Qwen3.5 2B | 52.3% | +4.6 (+1.3 to +8.6) |
+| `v2+train3` (shipped), Qwen3.5 0.8B | 50.3% | +2.6 (−0.7 to +6.0) |
+| `v2r+train5`, Qwen3.5 2B | 51.0% | +3.3 (−0.7 to +7.3) |
+
+### Searching the cleanup prompt automatically
+
+[`cleanup_optimize.py`](cleanup_optimize.py) searches the casual cleanup's prompt, worked examples
+and decoding (temperature, top_p, repeat_penalty) with Harness²'s propose, probe, compose, select
+and reflect loop: Claude Opus 5.5 proposes, the small model cleans the 150 training drafts, the
+best goes to the 450 dev drafts, and Voice Arena is judged only at the end. It stays one call per
+chunk. Without MLX, both scripts run GGUF builds of the same models through llama.cpp's
+llama-server (`cleanup_hillclimb.py serve`), one request per server: with several requests per
+server its batching changed 52 of 450 greedy drafts between identical runs.
+
+On a 96-core Linux node (Q4_K_M builds, 2 Dec 2026, scored with main's guard after #257 and #261), the
+shipped prompt scored on dev: Qwen3.5 0.8B 40.4%, 2B 52.2%, 4B 57.6%, MiniCPM5 2B 50.0%, Granite
+4.2 3B 55.8% (its Q4_K_M keeps writing after the answer on 63% of chunks, so Granite ran at Q8_0),
+Ternary-Bonsai-2 2B 42.7% and 4B 49.1% (2-bit ternary), LFM2.5 1.2B 39.6% and 2.6B 46.9% (its
+template always opens a thinking block, closed before it answers), and Qwen3.5 0.8B at 6 and 8 bits
+42.2% and 42.7%.
+Eight steps per Qwen model; the cost is the editor's tokens. The search kept greedy decoding every
+time, and on the 2B harness every sampling setting tried scored 0.7 to 4.7 points lower on dev.
+Voice Arena is scored with main's guard, and with the guard before #257 (e548dda) beside it:
+
+| Searched harness ([`cleanup_harnesses/`](cleanup_harnesses)) | Dev, shipped → searched | Voice Arena ZER | Change from raw (95% CI) | Before #257 | Editor cost |
+|---|---|---|---|---|---|
+| Raw transcript | | 48.3% | | 48.3% | |
+| Qwen3.5 0.8B, shipped prompt | | 50.3% | +2.0 (−1.3 to +5.3) | 51.0% | |
+| Qwen3.5 0.8B, `opt:cpu-q08b` | 40.4% → 49.1% | 51.7% | +3.3 (−0.7 to +7.3) | 53.0% | $7.70 |
+| Qwen3.5 2B, shipped prompt | | 51.7% | +3.3 (−0.7 to +7.3) | 53.0% | |
+| Qwen3.5 2B, `opt:cpu-q2b` | 52.2% → 59.1% | 52.3% | +4.0 (0.0 to +7.9) | 53.6% | $10.09 |
+| Qwen3.5 4B, shipped prompt | | 53.6% | +5.3 (+0.7 to +10.6) | 53.6% | |
+| Qwen3.5 4B, `opt:cpu-q4b` | 57.6% → 65.3% | 55.6% | +7.3 (+2.0 to +12.6) | 57.6% | $7.52 |
+
+Paired on Voice Arena with main's guard: the 4B harness against the shipped prompt on 2B, +4.0
+points (+0.7 to +7.9; 7 clips better, 1 worse), and against the shipped prompt on 4B, +2.0 (−1.3
+to +5.3; 5 better, 2 worse). The 0.8B and 2B harnesses gain 1.3 and 0.7 on their own model (2 and 1 clips better,
+none worse): their dev gains come from disfluencies, which fill the synthetic set but few Voice
+Arena clips. The searched prompts are 911 to 1,024 words against the shipped 797. Main's guard
+costs up to 2.0 points against the one before #257 (none on shipped 4B): it puts back a filler `like` the model
+dropped before a number or describing word (`running like 15 miles`, `like full width`).
+
+v2t's word guard (`keep_spoken_words`) gives up some ZER and saves edits. Judged on the model's
+own text: 2B shipped 55.0% without it against 51.7% with it (paired +3.3, −0.7 to +7.3), but AMEND
+3.37% against 1.23%, because the model now and then answers or rewrites the dictation; 4B searched
+60.3% against 55.6% (+4.6, +0.7 to +9.3), AMEND 1.58% against 1.09%. The length guard alone
+catches one or two of those rewrites (2B shipped: 55.0%, AMEND 1.94%). Besides the `like` fillers,
+the word guard reverts a misheard word (`Gift ideals` → `ideas`), `playin'` → `playing` and a
+restart (`is it's due`). Voice Arena judging cost $32.60 over these runs (552 calls, raw re-scored
+once).
+
+### Smaller models and distillation
+
+The aim: Qwen3.5 2B's cleanup at 0.8B's speed. A second synthetic set (`synth --version 2`, 675
+drafts, $3.95, 3 Dec 2026) follows Voice Arena's mix: about half need no edit, and some have a word
+the recogniser misheard, which the target keeps because v2t's guard puts a changed word back. Two
+differently worded generators make its dev splits (`v2-dev`, `v2-dev-b`). `rank` checks a set
+against Voice Arena: Spearman's rho between each judged arm's score on the set and its Voice Arena
+ZER. Over all 11 judged arms it is 0.47 and 0.52 (synth v1 dev: 0.76). Over the 6 arms with v2t's
+word guard it is 0.99 and 0.93 (synth v1: 0.93). The arms without the guard disagree by design:
+their model fixes the misheard words, which Voice Arena's judge rewards and synth v2's targets do
+not. The guard stays, so the guarded rho is the one that counts.
+
+No other small model beats Qwen at its size with the shipped prompt (dev scores above; synth v2
+agrees). Granite 4.2 3B scores below Qwen3.5 4B on both v2 splits at about the same speed, so no
+model was judged on Voice Arena.
+
+[`cleanup_distil.py`](cleanup_distil.py) distils the cleanup into Qwen3.5 0.8B with LoRA (rank 16,
+every linear layer), on the 192 synthetic training drafts (v1 `train` and v2 `v2-train`, never a
+dev split or Voice Arena) whose target, written by Claude Opus 5.5, the guard leaves unchanged.
+Opus's targets passed the guard more often than Qwen3.5 4B's own cleanups with its searched prompt
+(192 against 179 of 250). The student sees the shipped prompt, so v2t needs only the new weights.
+Three epochs took 55 minutes on 64 CPU threads; epoch 2 scored best on all three dev sets.
+
+| Shipped prompt, main's guard | Dev v1 / v2 a / v2 b | Voice Arena ZER | AMEND |
+|---|---|---|---|
+| Qwen3.5 0.8B | 40.4% / 69.0% / 67.6% | 50.3% | 1.61% |
+| Qwen3.5 0.8B, distilled (192 drafts) | 59.3% / 84.7% / 79.3% | 53.6% | 1.23% |
+| the same, MLX 4-bit on a Mac | 57.8% / - / - | 53.6% | 1.18% |
+| Qwen3.5 2B | 52.2% / 78.0% / 76.4% | 51.7% | 1.23% |
+| Qwen3.5 4B | 57.6% / 83.3% / 77.8% | 53.6% | 1.23% |
+
+Paired on Voice Arena, the distilled 0.8B against shipped 2B: +2.0 points (−0.7 to +5.3; 4 clips
+better, 1 worse); against shipped 0.8B, +3.3 (0.0 to +6.6). Its median cleanup took 1.24 s on this
+CPU against 1.71 s for 2B. The merged model converts with `mlx_lm.convert -q --q-bits 4` (4.5 bits
+per weight). On a Mac (3 Dec 2026) the MLX build gave the same Voice Arena ZER (raw 47.7% there:
++6.0, +2.0 to +10.6); 84% of its synth v1 dev outputs were identical to the GGUF build's, and on 60
+of the maintainer's own dictations its cleanup took 0.209 s median and 0.575 s p90, against 0.267 s
+and 1.002 s for the shipped 2B and 0.125 s and 0.394 s for the shipped 0.8B. A six-step prompt
+search on the distilled model (`opt:cpu-student`, $5.41) raised its dev score from 59.3% to 60.9%
+but not its Voice Arena ZER (53.6% either way), so it keeps the shipped prompt.
 
 ## Reading the numbers
 

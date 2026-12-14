@@ -83,6 +83,68 @@ enum RealTypoEval {
     return r
   }
 
+  /// Splits `sentence` into `(word, before)` pairs using the same word-character rule as `TypingContext(before:)`,
+  /// preserving raw punctuation in `before` so sentence terminators keep `sentenceStart == true`.
+  static func sentenceWordSpans(_ sentence: String) -> [(word: String, before: String)] {
+    var out: [(word: String, before: String)] = []
+    var start: String.Index?
+    var i = sentence.startIndex
+    while i < sentence.endIndex {
+      let ch = sentence[i]
+      let inWord = ch.isLetter || ((ch == "'" || ch == "’") && start != nil)
+      if inWord {
+        if start == nil { start = i }
+      } else if let s = start {
+        var end = i
+        while end > s, sentence[sentence.index(before: end)] == "'" || sentence[sentence.index(before: end)] == "’" {
+          end = sentence.index(before: end)
+        }
+        if end > s { out.append((String(sentence[s..<end]), String(sentence[..<s]))) }
+        start = nil
+      }
+      i = sentence.index(after: i)
+    }
+    if let s = start {
+      var end = sentence.endIndex
+      while end > s, sentence[sentence.index(before: end)] == "'" || sentence[sentence.index(before: end)] == "’" {
+        end = sentence.index(before: end)
+      }
+      if end > s { out.append((String(sentence[s..<end]), String(sentence[..<s]))) }
+    }
+    return out
+  }
+
+  /// Each sentence word that has misspellings in `rows` typed as each of its misspellings after the real
+  /// preceding text of that sentence: an in-context misspelling benchmark (EN and ES).
+  static func inContextMisspellingRow(_ name: String, _ sentences: [String], _ rows: [(String, [String])], suggester s: Suggester) -> Result {
+    var byTarget: [String: [String]] = [:]
+    for (typo, targets) in rows {
+      if s.lexicons.contains(where: { $0.entry(of: typo) != nil }) { continue }
+      for raw in Set(targets.map { $0.lowercased() }) {
+        guard s.lexicons.contains(where: { $0.entry(of: raw) != nil }) else { continue }
+        byTarget[raw, default: []].append(typo)
+      }
+    }
+    var r = Result(name: name)
+    for sentence in sentences {
+      for (idx, span) in sentenceWordSpans(sentence).enumerated() where idx > 0 {
+        let target = span.word.lowercased()
+        guard let list = byTarget[target] else { continue }
+        let ctx = TypingContext(before: span.before)
+        for typo in list {
+          r.total += 1
+          let typed = taps(typo, s.layout)
+          let got = s.autocorrection(for: typed, context: ctx)
+          if let g = got, g.lowercased() == target { r.fixed += 1 }
+          else if let g = got { r.wrong += 1; if r.wrongExamples.count < 25 { r.wrongExamples.append("\(typo)->\(g) (\(span.word))") } }
+          else { r.untouched += 1 }
+          if s.suggestions(for: typed, context: ctx, limit: 3).contains(where: { $0.word.lowercased() == target }) { r.top3 += 1 }
+        }
+      }
+    }
+    return r
+  }
+
   /// Every sentence typed through the engine as written (capitals typed as capitals, punctuation and spaces
   /// as keys, taps at key centres), counting the words autocorrect changed. Each sentence is a fresh field.
   static func correctTextRow(_ name: String, _ sentences: [String], lexicons: [Lexicon], layout: KeyboardLayout,
@@ -133,11 +195,17 @@ struct RealTypoEvalTests {
   func realMisspellingsAndRealText() throws {
     let en = try Fixtures.english.get(), es = try Fixtures.spanish.get()
     let enLayout = KeyboardLayout(width: 402, language: .english), esLayout = KeyboardLayout(width: 402, language: .spanish)
+    let enRows = try RealTypoEval.misspellings("en"), esRows = try RealTypoEval.misspellings("es")
+    let enText = try RealTypoEval.sentences("en"), esText = try RealTypoEval.sentences("es")
     let rows = [
-      RealTypoEval.misspellingRow("EN Wikipedia misspellings, EN", try RealTypoEval.misspellings("en"),
-                                  suggester: Suggester(lexicons: [en], layout: enLayout), context: "I think the "),
-      RealTypoEval.misspellingRow("ES Wikipedia misspellings, ES", try RealTypoEval.misspellings("es"),
-                                  suggester: Suggester(lexicons: [es], layout: esLayout), context: "Creo que el "),
+      RealTypoEval.misspellingRow("EN Wikipedia misspellings, EN", enRows,
+                                  suggester: Suggester(lexicons: [en], layout: enLayout), context: "xyzzy "),
+      RealTypoEval.misspellingRow("ES Wikipedia misspellings, ES", esRows,
+                                  suggester: Suggester(lexicons: [es], layout: esLayout), context: "xyzzy "),
+      RealTypoEval.inContextMisspellingRow("EN misspellings in Tatoeba context", enText, enRows,
+                                           suggester: Suggester(lexicons: [en], layout: enLayout)),
+      RealTypoEval.inContextMisspellingRow("ES misspellings in Tatoeba context", esText, esRows,
+                                           suggester: Suggester(lexicons: [es], layout: esLayout)),
     ]
     print("realtypo | set | misspellings scored | fixed | wrong word | left as typed | meant word in bar (top-3) | real-word errors skipped | meant word not in lexicon")
     for r in rows {
@@ -147,9 +215,9 @@ struct RealTypoEvalTests {
     }
     var keyTimes: [Double] = []
     let text = [
-      RealTypoEval.correctTextRow("EN Tatoeba sentences, EN", try RealTypoEval.sentences("en"), lexicons: [en], layout: enLayout, keyTimes: &keyTimes),
-      RealTypoEval.correctTextRow("ES Tatoeba sentences, ES", try RealTypoEval.sentences("es"), lexicons: [es], layout: esLayout, keyTimes: &keyTimes),
-      RealTypoEval.correctTextRow("EN Tatoeba sentences, EN+ES", try RealTypoEval.sentences("en"), lexicons: [en, es], layout: enLayout, keyTimes: &keyTimes),
+      RealTypoEval.correctTextRow("EN Tatoeba sentences, EN", enText, lexicons: [en], layout: enLayout, keyTimes: &keyTimes),
+      RealTypoEval.correctTextRow("ES Tatoeba sentences, ES", esText, lexicons: [es], layout: esLayout, keyTimes: &keyTimes),
+      RealTypoEval.correctTextRow("EN Tatoeba sentences, EN+ES", enText, lexicons: [en, es], layout: enLayout, keyTimes: &keyTimes),
     ]
     print("realtypo | correct text | words | words autocorrect changed")
     for r in text {
@@ -157,15 +225,44 @@ struct RealTypoEvalTests {
       print("realtypo-changed | \(r.name) | \(r.changedExamples)")
     }
     print("realtypo-latency | key + bar + bold slot, Mac | \(RealTypoEval.stats(keyTimes)) over \(keyTimes.count) keys")
-    // floors a couple of points under the measured values (2026-11-12), so a regression fails
+    // floors a couple of points under the measured values, so a regression fails
     func share(_ a: Int, _ n: Int) -> Double { 100 * Double(a) / Double(max(1, n)) }
     #expect(share(rows[0].fixed, rows[0].scored) >= 86, "English misspellings fixed")
     #expect(share(rows[0].wrong, rows[0].scored) <= 6, "English misspellings made a wrong word")
     #expect(share(rows[1].fixed, rows[1].scored) >= 87.5, "Spanish misspellings fixed")
     #expect(share(rows[1].wrong, rows[1].scored) <= 6, "Spanish misspellings made a wrong word")
+    #expect(share(rows[2].fixed, rows[2].scored) >= 85.5, "English in-context misspellings fixed")
+    #expect(share(rows[3].fixed, rows[3].scored) >= 80.5, "Spanish in-context misspellings fixed")
     #expect(share(text[0].changed, text[0].words) <= 0.5, "correct English words changed")
     #expect(share(text[1].changed, text[1].words) <= 2.5, "correct Spanish words changed")
     #expect(share(text[2].changed, text[2].words) <= 0.5, "correct English words changed with Spanish on")
+  }
+
+  /// Multi-target misspellings must score against the actual sentence word, not any other listed target.
+  @Test func inContextMisspellingCountsAlternateListedTargetAsWrong() throws {
+    let en = try Fixtures.english.get()
+    let s = Suggester(lexicons: [en], layout: KeyboardLayout(width: 402, language: .english))
+    // "teh" autocorrects to "the", never to "tea": listing both targets must count "tea" in the sentence as wrong.
+    let r = RealTypoEval.inContextMisspellingRow("multi", ["drink tea"], [("teh", ["the", "tea"])], suggester: s)
+    #expect(r.scored == 1)
+    #expect(r.fixed == 0)
+    #expect(r.wrong == 1)
+  }
+
+  /// Punctuation in the prefix must survive so words after a sentence boundary get sentence-start context.
+  @Test func inContextMisspellingPreservesSentenceBoundaries() throws {
+    let spans = RealTypoEval.sentenceWordSpans("We love our life. Some call them problems.")
+    let some = try #require(spans.first { $0.word == "Some" })
+    let ctx = TypingContext(before: some.before)
+    #expect(ctx.sentenceStart)
+    #expect(ctx.previous == nil)
+    // "will" flips "aee" to "see", whereas after a full stop ("will. ") sentence-start context does not.
+    let en = try Fixtures.english.get()
+    let s = Suggester(lexicons: [en], layout: KeyboardLayout(width: 402, language: .english))
+    let mid = RealTypoEval.inContextMisspellingRow("mid", ["I will see"], [("aee", ["see"])], suggester: s)
+    let split = RealTypoEval.inContextMisspellingRow("split", ["I will. See"], [("aee", ["see"])], suggester: s)
+    #expect(mid.fixed == 1)
+    #expect(split.fixed == 0)
   }
 }
 
@@ -220,6 +317,8 @@ struct RealTypoTuning {
           case "fgap": s.followerLanguageGap = v
           case "tapcost": s.ambiguousTapCost = v
           case "tapgap": s.ambiguousTapGap = v
+          case "cw": s.contextWeight = v
+          case "ccap": s.contextCap = v
           default: Issue.record("unknown key \(p[0])")
           }
         }
@@ -233,16 +332,23 @@ struct RealTypoTuning {
     let enLayout = KeyboardLayout(width: 402, language: .english), esLayout = KeyboardLayout(width: 402, language: .spanish)
     let enRows = try RealTypoEval.misspellings("en"), esRows = try RealTypoEval.misspellings("es")
     let enText = try RealTypoEval.sentences("en"), esText = try RealTypoEval.sentences("es")
+    var enronDev: [String] = []
+    if NoisyTyping.available { enronDev = try NoisyTyping.sentences(try NoisyTyping.file("dev.txt")).map { $0.words.joined(separator: " ") } }
     for (name, apply) in Self.settings(Self.spec!) {
       func make(_ lex: [Lexicon], _ layout: KeyboardLayout) -> Suggester {
         let s = Suggester(lexicons: lex, layout: layout)
         apply(s)
         return s
       }
-      for r in [RealTypoEval.misspellingRow("EN", enRows, suggester: make([en], enLayout), context: "I think the "),
-                RealTypoEval.misspellingRow("ES", esRows, suggester: make([es], esLayout), context: "Creo que el "),
-                RealTypoEval.misspellingRow("EN, with ES on", enRows, suggester: make([en, es], enLayout), context: "I think the ")] {
-        print("typotune | \(name) | \(r.name) | fixed \(RealTypoEval.pct(r.fixed, r.scored)) | wrong \(RealTypoEval.pct(r.wrong, r.scored)) | top-3 \(RealTypoEval.pct(r.top3, r.scored))")
+      for r in [RealTypoEval.misspellingRow("EN (dummy)", enRows, suggester: make([en], enLayout), context: "I think the "),
+                RealTypoEval.misspellingRow("EN (neutral)", enRows, suggester: make([en], enLayout), context: "xyzzy "),
+                RealTypoEval.misspellingRow("ES (dummy)", esRows, suggester: make([es], esLayout), context: "Creo que el "),
+                RealTypoEval.misspellingRow("ES (neutral)", esRows, suggester: make([es], esLayout), context: "xyzzy "),
+                RealTypoEval.misspellingRow("EN, with ES on", enRows, suggester: make([en, es], enLayout), context: "I think the "),
+                RealTypoEval.inContextMisspellingRow("EN in-context (Tatoeba)", enText, enRows, suggester: make([en], enLayout)),
+                RealTypoEval.inContextMisspellingRow("ES in-context (Tatoeba)", esText, esRows, suggester: make([es], esLayout))]
+        + (enronDev.isEmpty ? [] : [RealTypoEval.inContextMisspellingRow("EN in-context (Enron dev)", enronDev, enRows, suggester: make([en], enLayout))]) {
+        print("typotune | \(name) | \(r.name) | n=\(r.scored) | fixed \(RealTypoEval.pct(r.fixed, r.scored)) | wrong \(RealTypoEval.pct(r.wrong, r.scored)) | top-3 \(RealTypoEval.pct(r.top3, r.scored))")
       }
       var times: [Double] = []
       for r in [RealTypoEval.correctTextRow("EN text", enText, lexicons: [en], layout: enLayout, keyTimes: &times, configure: apply),

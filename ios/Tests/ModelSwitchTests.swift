@@ -1,0 +1,110 @@
+import AVFAudio
+import Foundation
+import Testing
+@testable import V2T
+import V2TSpeech
+
+/// A speech model that loads at once (or fails) and transcribes nothing, recording what was asked of it.
+final class StubModel: SpeechModel, @unchecked Sendable {
+  var fails = false
+  private(set) var prepared = false
+  private(set) var unloaded = false
+  init(fails: Bool = false) { self.fails = fails }
+  func prepare(language: String, allowDownload: Bool, progress: @escaping @Sendable (SpeechEngine.State) -> Void) async throws {
+    progress(.downloading(0.5))
+    if fails { throw CocoaError(.fileReadNoPermission) }
+    prepared = true
+  }
+  func unload() async { unloaded = true }
+  func transcribe(_ samples: [Float], language: String) async throws -> String { "" }
+}
+
+/// An update that brings a better model keeps the old one working, and one tap moves to the new one (#283).
+@Suite(.serialized) @MainActor struct ModelSwitchTests {
+  let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-switch-\(UUID().uuidString)")
+  let defaults: UserDefaults = {
+    let d = UserDefaults(suiteName: "v2t-model-switch-tests")!
+    d.removePersistentDomain(forName: "v2t-model-switch-tests")
+    return d
+  }()
+
+  /// A model's folder holding the one file its store requires, so it counts as on the device.
+  func store(_ name: String, onDevice: Bool) throws -> ModelStore {
+    let folder = dir.appending(path: "Models/\(name)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    if onDevice { try Data(repeating: 1, count: 100).write(to: folder.appending(path: "vocab.json")) }
+    return ModelStore(modelFolder: folder, folders: [dir.appending(path: "Models")]) { ModelStore.hasAll(["vocab.json"], in: $0) }
+  }
+
+  @Test func theBestModelIsUsedWhenItIsOnTheDeviceOrNothingIs() {
+    #expect(DictationService.modelInUse(best: .nemotron) { _ in true } == .nemotron)
+    #expect(DictationService.modelInUse(best: .nemotron) { _ in false } == .nemotron)
+  }
+
+  @Test func anOlderModelOnTheDeviceKeepsWorkingUntilTheSwitch() {
+    #expect(DictationService.modelInUse(best: .nemotron) { $0 == .parakeet } == .parakeet)
+  }
+
+  /// A switch whose download finished but whose first load failed leaves both models' files on the device: the next
+  /// launch keeps the model dictation last ran on, not the one that failed.
+  @Test func aFailedSwitchKeepsTheOldModelAcrossLaunches() {
+    #expect(DictationService.modelInUse(best: .nemotron, saved: .parakeet) { _ in true } == .parakeet)
+  }
+
+  @Test func aSavedModelWhoseFilesAreGoneGivesWayToTheBest() {
+    #expect(DictationService.modelInUse(best: .nemotron, saved: .parakeet) { $0 == .nemotron } == .nemotron)
+    #expect(DictationService.modelInUse(best: .nemotron, saved: .parakeet) { _ in false } == .nemotron)
+  }
+
+  @Test func thePermissionsRowCountsTheMicrophone() {
+    #expect(PermissionsPage.summary(keyboardSeen: nil, microphone: .granted) == "Needs you")
+    #expect(PermissionsPage.summary(keyboardSeen: .now, microphone: .denied) == "Needs you")
+    #expect(PermissionsPage.summary(keyboardSeen: .now, microphone: .undetermined) == "Keyboard on")
+    #expect(PermissionsPage.summary(keyboardSeen: .now, microphone: .granted) == "All on")
+  }
+
+  /// The recommendation names Nemotron, the device holds Parakeet: the notice shows, the switch loads Nemotron,
+  /// tells the keyboard, and deletes Parakeet's files.
+  @Test func switchingLoadsTheBetterModelAndDeletesTheOldOne() async throws {
+    var rec = Recommendation.current
+    rec = Recommendation(speech: .nemotron, cleanup: rec.cleanup, reason: rec.reason, measured: rec.measured)
+    let old = try store("parakeet", onDevice: true)
+    let new = try store("nemotron", onDevice: true)
+    let oldEngine = StubModel(), newEngine = StubModel()
+    let d = DictationService(recommendation: rec, history: History(file: dir.appending(path: "h.json")),
+                             dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: SilentAudio(),
+                             store: old, engine: oldEngine, speech: .parakeet, makeModel: { _ in (newEngine, new) }, defaults: defaults)
+    #expect(d.betterModel == .nemotron)
+
+    await d.switchToBetterModel()
+
+    #expect(newEngine.prepared)
+    #expect(oldEngine.unloaded)
+    #expect(d.speech == .nemotron)
+    #expect(d.betterModel == nil)
+    #expect(d.switchState == nil)
+    #expect(d.engineState == .ready)
+    #expect(defaults.string(forKey: DictationChannel.speechModelKey) == "nemotron")
+    #expect(!FileManager.default.fileExists(atPath: old.modelFolder.path))
+    #expect(FileManager.default.fileExists(atPath: new.modelFolder.path))
+  }
+
+  /// A failed download leaves the old model in use and says why; the notice can be tapped again.
+  @Test func aFailedSwitchKeepsTheOldModel() async throws {
+    var rec = Recommendation.current
+    rec = Recommendation(speech: .nemotron, cleanup: rec.cleanup, reason: rec.reason, measured: rec.measured)
+    let old = try store("parakeet", onDevice: true)
+    let new = try store("nemotron", onDevice: false)
+    let d = DictationService(recommendation: rec, history: History(file: dir.appending(path: "h.json")),
+                             dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: SilentAudio(),
+                             store: old, engine: StubModel(), speech: .parakeet, makeModel: { _ in (StubModel(fails: true), new) },
+                             defaults: defaults)
+
+    await d.switchToBetterModel()
+
+    #expect(d.speech == .parakeet)
+    #expect(d.betterModel == .nemotron)
+    #expect(d.switchState?.isFailed == true)
+    #expect(FileManager.default.fileExists(atPath: old.modelFolder.appending(path: "vocab.json").path))
+  }
+}

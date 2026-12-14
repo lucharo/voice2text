@@ -177,16 +177,21 @@ struct TypingExerciseView: View {
     if session.finished { focused = false }
   }
 
-  /// The exercise is for the debug log: it turns it on for its 24 hours if it is off, and says so.
+  /// The exercise is for the debug log: it turns it on if it is off (for its 24 hours, or until turned off when Keep
+  /// it on is set), and says so.
   private func turnOnLog() {
     guard logNote == nil else { return }
     if let until = KeyboardLogSection.activeUntil {
-      logNote = "The keyboard debug log is on until \(until.formatted(date: .abbreviated, time: .shortened)) and records this exercise."
+      logNote = KeyboardLogStore.isKeptOn(until)
+        ? "The keyboard debug log is on and records this exercise."
+        : "The keyboard debug log is on until \(until.formatted(date: .abbreviated, time: .shortened)) and records this exercise."
     } else {
-      Settings.shared.keyboardDebugLogUntil = Date().addingTimeInterval(KeyboardLogStore.lifetime)
+      let keptOn = Settings.shared.keyboardDebugLogKeptOn
+      Settings.shared.keyboardDebugLogUntil = KeyboardLogStore.deadline(keptOn: keptOn)
       // tools/phone_kb_timing.sh turns it off again only when its own run turned it on
       Settings.shared.keyboardDebugLogByTimingRun = ProcessInfo.processInfo.environment["V2T_TIMING_RUN"] == "1"
-      logNote = "The keyboard debug log is now on for 24 hours, to record this exercise."
+      logNote = keptOn ? "The keyboard debug log is now on, to record this exercise."
+                       : "The keyboard debug log is now on for 24 hours, to record this exercise."
     }
   }
 }

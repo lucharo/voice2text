@@ -20,7 +20,7 @@ uv tool install --reinstall --python 3.13 --compile-bytecode voice2text
 
 ## It records, but does not paste
 
-Click a text field before releasing Fn and check Accessibility permission. Recover the result with **Copy Last Transcription** in the menu or:
+Click a text field before releasing Fn and check Accessibility permission. Recover the result from the last-transcription row in the menu (a click copies it, or ⌘C with the menu open) or:
 
 ```bash
 v2t history --last 1
@@ -32,13 +32,13 @@ Copy the displayed cleaned text and paste it into the intended field.
 
 Speak while watching System Settings → Sound → Input. If the input meter stays flat, choose another microphone. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
 
-To retry the last recording:
+To retry the last recording (or any of the last 10 in `~/.v2t/run/recordings/`, named with their UTC timestamp and history id):
 
 ```bash
 v2t transcribe ~/.v2t/run/last-recording.wav
 ```
 
-`behavior.keep_last_audio` must be enabled, as it is by default.
+`behavior.keep_last_audio` must be enabled, as it is by default (`behavior.keep_audio_count`, default `10`, controls how many are kept).
 
 ## Cleanup changed what I said
 
@@ -50,15 +50,29 @@ Check for two copies of **Voice2Text**, often in `/Applications` and `~/Applicat
 
 ## The bubble is misplaced or missing
 
-Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Live words are off by default; enable **Settings → Live Words in Bubble (Experimental)** to try the preview.
+Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Native Mac apps expose the cursor on their own. Chromium browsers and Electron apps such as Slack and VS Code keep their accessibility tree off for speed until an assistive tool asks, so `v2t` asks when you dictate; on the first dictation into a cold Electron app the bubble can start at the fallback position and move to the cursor once the app builds its tree (~2 s). Live words are off by default; enable **Settings → Live Words in Bubble (Experimental)** to try the preview.
+
+## Does the bubble change anything in the apps I dictate into?
+
+No settings change. To locate the text cursor in Chromium browsers and Electron apps, `v2t` sets an accessibility flag in the running app (`AXEnhancedUserInterface` in browsers, `AXManualAccessibility` in Electron apps). It lives only in that app's memory: no preference file or System Settings entry is modified, and no panel opens. Without Accessibility permission, macOS refuses the request silently and the bubble stays at its fallback position; `v2t` only prompts for permission at start or when you open Accessibility settings from its menu.
+
+Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which could keep busy pages using extra CPU and could flip VS Code into Screen Reader Optimized mode on a second dictation. From 0.7.0 ([#267](https://github.com/lucharo/voice2text/issues/267), [#268](https://github.com/lucharo/voice2text/pull/268)), `v2t` checks whether a text cursor is already readable first — skipping native apps and apps where another assistive tool already enabled the tree — holds the Electron flag across back-to-back dictations without re-writing `true`, and switches it back off after 60 s idle or when `v2t` quits. Browsers' flag switches off as soon as each dictation ends.
+
+<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-08; Verified 2026-12-08. -->
 
 ## Which model should I choose?
 
 Start with the default. [Benchmarks](benchmarks.md) shows the measured accuracy and speed trade-offs, with separate Mac, iPhone and cleanup results. [Configuration](reference/config.md) lists the available backends.
 
+<!-- FAQ dates: Created 2026-12-13; Updated 2026-12-13; Verified 2026-12-13 against utils/asr_grid/README.md (PR #289). -->
+
+## How well does it work on the Tube or in the street?
+
+Well down to moderate noise, and worse on a loud Underground platform. [Benchmarks](benchmarks.md#in-noise) shows word errors at six noise levels with real London Underground recordings, and why a denoiser does not help.
+
 ## Are there separate iPhone transcription and cleanup results?
 
-Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cleanup fidelity and cleanup-engine timing, with links to the original measurements. The [Marimo notebook](benchmarks.md#marimo-notebook) covers Mac speech models; its working browser embed is still tracked separately.
+Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cleanup fidelity and cleanup-engine timing, with links to the original measurements. The embedded [Mac speech model intake notebook](benchmarks.md#marimo-notebook) compares Mac speech models on a recorded public snapshot, with an option to open it full-page.
 
 ## Where is the iPhone keyboard debug log?
 
@@ -66,11 +80,11 @@ In the app, scroll to **Debugging → Keyboard debug log** on the first page (Te
 
 ## Is the iPhone keyboard slow to type on?
 
-No. On an iPhone 16 Pro the keyboard's own work for a tap is about 5 ms, and the letter reaches the app before the suggestion bar updates. The keyboard's debug log estimates about 51 ms from lifting a finger to the next frame, most of it outside that work; [#237](https://github.com/lucharo/voice2text/issues/237) is finding out where it goes.
+No. On an iPhone 16 Pro the keyboard's own work for a tap is about 5 ms, and the letter reaches the app before the suggestion bar updates. The keyboard's debug log estimates about 34 ms from lifting a finger to the keyboard's next frame; the app you type into draws the letter itself, maybe a frame later, and that is not measured. Until [#237](https://github.com/lucharo/voice2text/issues/237) the estimate was about 51 ms, because the keyboard drew at 60 Hz, so a change waited two 16.7 ms frames; it now draws at 120 Hz while you type, and the same two frames take 17 ms.
 
 ## Does my dictionary sync between the Mac and the iPhone?
 
-Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (the next release after 0.6.2) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and at the bottom of the iPhone app's Dictionary screen. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
+Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (0.7.0 and later) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and at the bottom of the iPhone app's Dictionary screen. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
 
 ## How do TestFlight builds reach the App Store?
 
@@ -84,7 +98,13 @@ The [release guide](maintainers/index.md#how-do-i-promote-a-testflight-build-to-
 
 ## Which step made a dictation slow?
 
-The log times transcription, cleanup and pasting separately. Transcription runs while you speak, so after you stop only the last piece is left. Cleanup also runs while you speak once 80 or more words have settled up to a sentence end, so on a long dictation only the rest is cleaned after you stop, and the log line then says how many words were cleaned while recording; a short dictation is still cleaned whole after you stop ([#183](https://github.com/lucharo/voice2text/pull/183)). For an unusually slow cleanup, include the **stall mark** warning and nearby thread stacks in [#168](https://github.com/lucharo/voice2text/issues/168), after removing personal text. That investigation is still open.
+The log times transcription, cleanup and pasting separately. Transcription runs while you speak, so after you stop only the last piece is left. Cleanup also runs while you speak once 80 or more words have settled up to a sentence end, so on a long dictation only the rest is cleaned after you stop, and the log line then says how many words were cleaned while recording; a short dictation is still cleaned whole after you stop ([#183](https://github.com/lucharo/voice2text/pull/183)). A cleanup past its **stall mark** writes every thread's stack to the log; include that warning and the stacks when reporting it, after removing personal text.
+
+The first cleanup after hours of idle used to be the slow one: macOS had moved the idle cleanup model's weights out of memory, and that cleanup read them back first ([#168](https://github.com/lucharo/voice2text/issues/168)). v2t now reads them back while you speak, from the moment a recording shows ([#245](https://github.com/lucharo/voice2text/pull/245)).
+
+## Why does a restart sometimes take 20 seconds?
+
+macOS empties Core ML's cache by itself, and when it has, loading the speech model prepares it for the Neural Engine again: 12 to 28 s, in about half of one Mac's restarts. The hotkey works within a second anyway: a helper process does that preparation, and a dictation made meanwhile is pasted once the model is ready, with the menu reading **Ready · speech model loading…** ([#244](https://github.com/lucharo/voice2text/issues/244)). The log says `Core ML prepared Encoder_v2 for the Neural Engine` when it happens; with Core ML's cache intact the hotkey works about 0.5 s after the engine starts and everything is loaded by about 4 s.
 
 ---
 <!-- doc-audit:last-reviewed -->

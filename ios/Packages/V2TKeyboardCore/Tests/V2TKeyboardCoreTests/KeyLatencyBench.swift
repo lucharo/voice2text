@@ -23,14 +23,16 @@ enum KeyLatencyBench {
 
   /// Types each sentence, a key at a time, with taps scattered `spread` key widths around the key centres.
   static func type(_ sentences: [String], lexicons: [Lexicon], layout: KeyboardLayout, emoji: [String: EmojiIndex],
-                   spread: Double, into t: inout Times) {
+                   spread: Double, into t: inout Times, configure: (Suggester) -> Void = { _ in }) {
     var rng = SeededRandom(state: 7)
     let u = Double(layout.unitWidth)
     var centres: [Character: CGPoint] = [:]
     for k in layout.keys { if case .character(let c) = k.action, c.count == 1, let ch = c.first { centres[ch] = k.center } }
     // one engine for the whole run, as one keyboard session: its memos carry across words as on the phone
     let p = FakeProxy()
-    let e = TypingEngine(proxy: p, suggester: Suggester(lexicons: lexicons, layout: layout))
+    let s = Suggester(lexicons: lexicons, layout: layout)
+    configure(s)
+    let e = TypingEngine(proxy: p, suggester: s)
     e.emojiIndexes = emoji
     var now = 0.0
     for sentence in sentences {
@@ -74,9 +76,10 @@ struct KeyLatencyBenchTests {
     let emoji = ["en": try KeyLatencyBench.emojiIndex("en"), "es": try KeyLatencyBench.emojiIndex("es")]
     let layout = KeyboardLayout(width: 402, language: .english)
     let sentences = Array(try RealTypoEval.sentences("en").prefix(400))
+    let configure: (Suggester) -> Void = RealTypoTuning.spec.flatMap { RealTypoTuning.settings($0).first?.apply } ?? { _ in }
     for (name, lexicons) in [("EN", [en]), ("EN+ES", [en, es])] {
       var t = KeyLatencyBench.Times()
-      KeyLatencyBench.type(sentences, lexicons: lexicons, layout: layout, emoji: emoji, spread: 0.25, into: &t)
+      KeyLatencyBench.type(sentences, lexicons: lexicons, layout: layout, emoji: emoji, spread: 0.25, into: &t, configure: configure)
       print("latency | \(name) | key \(KeyLatencyBench.stats(t.key)) ms over \(t.key.count) keys")
       print("latency | \(name) | bar \(KeyLatencyBench.stats(t.bar)) ms")
       print("latency | \(name) | bold \(KeyLatencyBench.stats(t.bold)) ms")

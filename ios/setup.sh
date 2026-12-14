@@ -19,6 +19,13 @@ if [ ! -f build/fixtures/dictation-en.wav ]; then
   say -o build/fixtures/dictation-en.aiff "Testing the v two t keyboard on the simulator."
   afconvert -f WAVE -d LEF32@16000 -c 1 build/fixtures/dictation-en.aiff build/fixtures/dictation-en.wav
 fi
+# about 3 s of speech is ~190 KB; `say` run over ssh on Max wrote ~4 KB of nothing, and every dictation UI test then
+# typed nothing (2026-12-09). Checked on every run, so a silent clip left by an earlier run is caught too.
+if [ "$(wc -c < build/fixtures/dictation-en.wav)" -lt 50000 ]; then
+  rm -f build/fixtures/dictation-en.aiff build/fixtures/dictation-en.wav
+  echo "setup.sh: the test clip has no speech (say made none); copy build/fixtures/dictation-en.wav from a Mac where it worked" >&2
+  exit 1
+fi
 xcodegen generate --quiet
 
 if [ "${1:-}" = test ]; then

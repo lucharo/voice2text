@@ -6,7 +6,7 @@
   "order": "abba",
   "arms": [
     {"id": "parakeet-coreml", "runtime": "parakeet-coreml"},
-    {"id": "parakeet-mlx", "runtime": "mlx-stt", "model": "mlx-community__parakeet-tdt-0.6b-v3", "options": {"model_type": "parakeet"}},
+    {"id": "parakeet-mlx", "runtime": "mlx-stt", "model": "v2t__parakeet-tdt-0.6b-v3-bf16", "options": {"model_type": "parakeet"}},
     {"id": "bark-ane", "runtime": "bark", "options": {"units": "ane"}}
   ]
 }

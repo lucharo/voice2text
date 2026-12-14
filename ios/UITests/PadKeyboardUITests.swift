@@ -22,7 +22,7 @@ import XCTest
   func launch(layout: String = "en") {
     app.launchEnvironment["V2T_LAYOUT"] = layout
     app.launch()
-    _ = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ready. Transcription runs on this'")).firstMatch.waitForExistence(timeout: 120)
+    _ = modelReady(app).waitForExistence(timeout: 120)
   }
 
   func showKeyboard() {
@@ -124,6 +124,6 @@ import XCTest
     XCUIDevice.shared.orientation = .landscapeLeft
     sleep(2)
     shot("47-ipad-app-landscape")
-    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ready. Transcription runs on this iPad'")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["Speech stays on this iPad, offline."].exists)
   }
 }

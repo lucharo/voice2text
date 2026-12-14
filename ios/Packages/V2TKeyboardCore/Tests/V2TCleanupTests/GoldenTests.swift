@@ -6,10 +6,10 @@ import Testing
 /// byte. Strings are compared as UTF-8, since Swift's `==` would call NFC and NFD forms of a word equal.
 struct Golden: Decodable {
   struct Counts: Decodable, Equatable { let restored: Int, reverted: Int, removed: Int }
-  struct Keep: Decodable { let raw: String, clean: String, vocabulary: [String], text: String, counts: Counts }
+  struct Keep: Decodable { let raw: String, clean: String, vocabulary: [String], disfluencies: Bool, text: String, counts: Counts }
   struct Sounds: Decodable { let spoken: String, written: String, alike: Bool }
   struct Chunk: Decodable { let text: String, max_words: Int, chunks: [String] }
-  struct Guard: Decodable { let raw: String, clean: String, mode: String, ok: Bool }
+  struct Guard: Decodable { let raw: String, clean: String, mode: String, disfluencies: Bool, ok: Bool }
   struct Message: Decodable { let role: String, content: String }
   struct Messages: Decodable { let text: String, mode: String, vocabulary: [String], messages: [Message] }
   struct Bare: Decodable { let token: String, bare: String }
@@ -64,11 +64,11 @@ private func mode(_ name: String) -> CleanupMode { CleanupMode(rawValue: name)! 
 
   @Test func keepSpokenWordsMatchesPython() {
     for c in golden.keep_spoken_words {
-      let got = keepSpokenWords(raw: c.raw, clean: c.clean, vocabulary: c.vocabulary)
+      let got = keepSpokenWords(raw: c.raw, clean: c.clean, vocabulary: c.vocabulary, disfluencies: c.disfluencies)
 
       let counts = Golden.Counts(
         restored: got.counts.restored, reverted: got.counts.reverted, removed: got.counts.removed)
-      #expect(Exact(got.text) == Exact(c.text), "raw: \(c.raw.debugDescription) clean: \(c.clean.debugDescription)")
+      #expect(Exact(got.text) == Exact(c.text), "raw: \(c.raw.debugDescription) clean: \(c.clean.debugDescription) disfluencies: \(c.disfluencies)")
       #expect(counts == c.counts, "raw: \(c.raw.debugDescription) clean: \(c.clean.debugDescription)")
     }
   }
@@ -89,7 +89,7 @@ private func mode(_ name: String) -> CleanupMode { CleanupMode(rawValue: name)! 
 
   @Test func lengthGuardMatchesPython() {
     for c in golden.within_length_guard {
-      #expect(withinLengthGuard(raw: c.raw, clean: c.clean, mode: mode(c.mode)) == c.ok, "\(c)")
+      #expect(withinLengthGuard(raw: c.raw, clean: c.clean, mode: mode(c.mode), disfluencies: c.disfluencies) == c.ok, "\(c)")
     }
   }
 

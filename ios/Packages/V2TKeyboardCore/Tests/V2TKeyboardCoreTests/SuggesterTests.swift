@@ -37,9 +37,10 @@ struct SuggesterTests {
     #expect(try english().autocorrection(for: taps(typed, en)) == expected)
   }
 
-  @Test(arguments: [("qeu", "que"), ("cancion", "canción"), ("tambien", "también"), ("manana", "mañana"), ("graicas", "gracias")])
-  func classicSpanishTyposAreCorrected(typed: String, expected: String) throws {
-    #expect(try spanish().autocorrection(for: taps(typed, es)) == expected)
+  @Test(arguments: [("qeu", "creo ", "que"), ("cancion", "", "canción"), ("tambien", "", "también"), ("manana", "", "mañana"), ("graicas", "", "gracias")])
+  func classicSpanishTyposAreCorrected(typed: String, before: String, expected: String) throws {
+    let got = try spanish().autocorrection(for: taps(typed, es), context: TypingContext(before: before))
+    #expect(got == expected)
   }
 
   /// The search sees letters only: a word with digits is never autocorrected, or the digits would vanish.

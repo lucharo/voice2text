@@ -58,6 +58,24 @@ class LoadJob(unittest.TestCase):
         self.assertEqual(msgs, ["job name and arm ids may use only letters, digits, . _ -"] * 3)
 
 
+
+class ShippedJobs(unittest.TestCase):
+    """The Mac tools know every runtime the app runs, so every job in jobs/ can be pushed."""
+
+    def test_every_shipped_job_loads(self):
+        for path in sorted((pc.HERE / "jobs").glob("*.json")):
+            with self.subTest(job=path.name):
+                pc.load_job(path)
+
+    def test_runtimes_and_sets_match_the_app(self):
+        import re
+        swift = (pc.HERE / "App/Arms.swift").read_text()
+        start = swift.index("= [", swift.index("let runtimeSet"))  # past the [String: ItemSet] type
+        table = swift[start:swift.index("]", start)]
+        app = dict(re.findall(r'"([\w-]+)": \.(\w+)', table))
+        self.assertEqual(app, pc.SETS)
+        self.assertEqual(set(pc.RUNTIMES), set(pc.SETS))
+
 class PromptJobs(unittest.TestCase):
     """A cleanup job may read its items and AFM prompt files from Documents (#126)."""
 
@@ -299,6 +317,42 @@ class Progress(unittest.TestCase):
 
         self.assertNotIn("stopped", phone_sync.progress(JOB, self.out, 4))
 
+    def test_an_error_before_any_start_is_reported_as_stopped(self):
+        write(self.out / "j.log.jsonl", [
+            {"event": "error", "msg": "duplicate id x", "t": 1},
+            {"event": "hb", "t": 2}])
+
+        s = phone_sync.progress(JOB, self.out, 3)
+
+        self.assertFalse(s["ended"])
+        self.assertEqual(s["stopped"], ["duplicate id x"])
+        self.assertIn("STOPPED: duplicate id x", phone_sync.line(s, "usb", 3))
+
+    def test_an_error_after_an_earlier_launch_supersedes_it(self):
+        cases = [
+            ("after start", [{"event": "start", "items": 1, "t": 1}, {"event": "error", "msg": "missing resource", "t": 2}]),
+            ("after end", [{"event": "start", "items": 1, "t": 1}, {"event": "end", "t": 2}, {"event": "error", "msg": "bad inputs", "t": 3}]),
+            ("after stopped", [
+                {"event": "start", "items": 1, "t": 1},
+                {"event": "arm_failed", "arm": "a", "msg": "old arm failure", "t": 2},
+                {"event": "stopped", "failed": ["a"], "t": 3},
+                {"event": "error", "msg": "bad inputs", "t": 4},
+            ]),
+        ]
+        for label, rows in cases:
+            with self.subTest(label=label):
+                write(self.out / "j.log.jsonl", rows)
+                s = phone_sync.progress(JOB, self.out, 5)
+                self.assertFalse(s["ended"])
+                self.assertEqual(s["stopped"], [rows[-1]["msg"]])
+
+    def test_an_error_before_the_latest_start_is_forgotten(self):
+        write(self.out / "j.log.jsonl", [
+            {"event": "error", "msg": "bad inputs", "t": 1},
+            {"event": "start", "items": 1, "t": 2}])
+
+        self.assertNotIn("stopped", phone_sync.progress(JOB, self.out, 3))
+
     def test_end_after_the_latest_start_marks_the_job_ended(self):
         write(self.out / "j.log.jsonl", [{"event": "start", "items": 1, "t": 1}, {"event": "end", "t": 2}])
         self.assertTrue(phone_sync.progress(JOB, self.out, 3)["ended"])
@@ -347,6 +401,26 @@ class Finished(unittest.TestCase):
                      mock.patch.object(pc, "copy_from", return_value=copy), mock.patch("builtins.print"):
                     got.append(phone_sync.sync_once(JOB, out, "udid", None)["stopped_now"])
             self.assertEqual(got, [True, False, False])
+
+    def test_watch_exits_nonzero_on_a_fresh_pre_start_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "out"
+            out.mkdir()
+            job_file = Path(d) / "job.json"
+            job_file.write_text(json.dumps(JOB))
+            write(out / "j.log.jsonl", [{"event": "error", "msg": "malformed inputs", "t": 1}])
+            # stale local error when phone is unreachable does not stop the watch
+            with mock.patch.object(pc, "reach", return_value=None), mock.patch("builtins.print"):
+                self.assertFalse(phone_sync.sync_once(JOB, out, "udid", None)["stopped_now"])
+            # fresh error read from the phone ends --watch with exit code 1, even if arm files are absent
+            copies = {"j.log.jsonl": "copied", "j.a.jsonl": "absent", "j.b.jsonl": "absent"}
+            with mock.patch.object(sys, "argv", ["phone_sync.py", str(job_file), "--out", str(out), "--watch", "60"]), \
+                 mock.patch.object(pc, "pick_device", return_value="udid"), \
+                 mock.patch.object(pc, "reach", return_value="wired"), \
+                 mock.patch.object(pc, "copy_from", side_effect=lambda u, n, p: copies[n]), \
+                 mock.patch.object(phone_sync.time, "sleep", side_effect=AssertionError("should not sleep")), \
+                 mock.patch("builtins.print"):
+                self.assertEqual(phone_sync.main(), 1)
 
 
 if __name__ == "__main__":

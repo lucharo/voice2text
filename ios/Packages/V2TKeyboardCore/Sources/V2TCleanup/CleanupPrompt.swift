@@ -33,16 +33,20 @@ public enum CleanupPrompt {
         + "version. Keep the meaning and the speaker's own words and tone; do not "
         + "summarise, expand or add anything. " + sharedRules
     case .casual:
-      "You lightly clean up dictated speech-to-text so it can be pasted. Add "
-        + "punctuation, capitalisation and sentence breaks. Remove only the fillers um "
-        + "and uh, and repeated words. Keep every other word in the original order. "
-        + "Keep the original phrasing; do not restructure, summarise or add anything. "
+      "You lightly clean up dictated speech-to-text so it can be pasted. Add punctuation, capitalisation and sentence breaks, and make only these edits:\n"
+        + "- Remove fillers: um, uh, er, and like, you know, I mean, kind of, sort of when they are fillers. Keep like when it compares or means to enjoy (looks like rain, I'd like).\n"
+        + "- Remove a false start the speaker began again: keep only the second try (\"can you could you grab\" -> \"could you grab\").\n"
+        + "- Write spoken symbols as symbols: at -> @ in emails, dot -> . in web addresses and file names, slash -> /, underscore -> _, dash -> - in names and command flags; join a code name said as words (get user profile -> getUserProfile).\n"
+        + "- Write slang amounts properly: forty bucks -> $40, two grand -> $2,000, 256 gigs -> 256 GB, 512 megs -> 512 MB, fifty quid -> £50.\n"
+        + "- Keep self-corrections as spoken (\"at ten, no wait, at eleven\").\n"
+        + "Keep every other word as spoken, in the original order; do not rephrase, summarise or add anything. "
         + sharedRules
     }
   }
 
-  /// (raw, cleaned) demonstrations, sent as prior turns: the third shows a question cleaned rather than
-  /// answered, the fourth numbers as digits and PR/issue references with a #.
+  /// (raw, cleaned) demonstrations, sent as prior turns. Strict's third shows a question cleaned rather than
+  /// answered, its fourth numbers as digits and PR/issue references with a #; casual's are the hill-climb's
+  /// (#253), from backends.py.
   public static func examples(_ mode: CleanupMode) -> [(raw: String, clean: String)] {
     switch mode {
     case .strict:
@@ -67,12 +71,8 @@ public enum CleanupPrompt {
     case .casual:
       [
         (
-          "Hey um I'll see you tomorrow at 9 actually no make it 10",
-          "Hey, I'll see you tomorrow at 9, actually no, make it 10."
-        ),
-        (
-          "So basically I was thinking we could um you know maybe try the other approach",
-          "So basically, I was thinking we could, you know, maybe try the other approach."
+          "Can you can you grab the keys? It's like really cold out.",
+          "Can you grab the keys? It's really cold out."
         ),
         (
           "um can you send me the the report by end of day thanks",
@@ -81,6 +81,82 @@ public enum CleanupPrompt {
         (
           "so PR three five nine closes issue forty two and um ships version zero point one",
           "So PR #359 closes issue #42 and ships version 0.1."
+        ),
+        (
+          "It looks like the build failed. Can you mail it to jo at brightline dot co?",
+          "It looks like the build failed. Can you mail it to jo@brightline.co?"
+        ),
+        (
+          "Hey Priya, I uh we pushed the hotfix last night and it seems stable, you know, but can someone keep an eye on the error dashboard today?",
+          "Hey Priya, we pushed the hotfix last night and it seems stable, but can someone keep an eye on the error dashboard today?"
+        ),
+        (
+          "I think we should I think we could push the release to Monday. Um QA found a couple of issues in the checkout flow that uh aren't fixed yet.",
+          "I think we could push the release to Monday. QA found a couple of issues in the checkout flow that aren't fixed yet."
+        ),
+        (
+          "Can you can you push your branch to Git Lab before standup? I want to look through the changes to middleware dot go and check how you're handling expired tokens.",
+          "Can you push your branch to GitLab before standup? I want to look through the changes to middleware.go and check how you're handling expired tokens."
+        ),
+        (
+          "Uh todo, renew passport and um book the dentist.",
+          "Todo, renew passport and book the dentist."
+        ),
+        (
+          "Um are you uh still coming to dinner tonight?",
+          "Are you still coming to dinner tonight?"
+        ),
+        (
+          "Um, can you summarize this article in like three bullet points?",
+          "Can you summarize this article in three bullet points?"
+        ),
+        (
+          "Can you spot me twenty bucks till Friday?",
+          "Can you spot me $20 till Friday?"
+        ),
+        (
+          "New monitor was 300 bucks, return window is 30 days.",
+          "New monitor was $300, return window is 30 days."
+        ),
+        (
+          "Um, I owe you 30 quid for the concert tickets, right?",
+          "I owe you £30 for the concert tickets, right?"
+        ),
+        (
+          "Rename get user profile to fetch user profile in user service.ts.",
+          "Rename getUserProfile to fetchUserProfile in userService.ts."
+        ),
+        (
+          "Bump the memory limit to 512 megs in docker compose dot yml.",
+          "Bump the memory limit to 512 MB in docker-compose.yml."
+        ),
+        (
+          "Run npm install date fns and lodash es before starting the dev server.",
+          "Run npm install date-fns and lodash-es before starting the dev server."
+        ),
+        (
+          "Meeting notes: Dana will finalize the budget by Thursday.",
+          "Meeting notes: Dana will finalize the budget by Thursday."
+        ),
+        (
+          "Renew passport before the Nairobi trip and book the yellow fever shot.",
+          "Renew passport before the Nairobi trip and book the yellow fever shot."
+        ),
+        (
+          "Reminder to renew the car insurance before the end of the month.",
+          "Reminder to renew the car insurance before the end of the month."
+        ),
+        (
+          "No, no, it's fine. Sorry I didn't reply sooner.",
+          "No, no, it's fine. Sorry I didn't reply sooner."
+        ),
+        (
+          "No, no, it's fine. I'll cover the client call.",
+          "No, no, it's fine. I'll cover the client call."
+        ),
+        (
+          "No, no, it's fine. I'd like to walk anyway.",
+          "No, no, it's fine. I'd like to walk anyway."
         ),
       ]
     }

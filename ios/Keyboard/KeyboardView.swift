@@ -7,9 +7,15 @@ import V2TKeyboardCore
   func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?)
   func keyboardView(_ v: KeyboardView, action: KeyAction)
   func keyboardViewDelete(_ v: KeyboardView, wholeWord: Bool)
-  func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint])
+  func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint], gesture: Int)
   func keyboardView(_ v: KeyboardView, moveCursor by: Int)
   func keyboardViewKeyDown(_ v: KeyboardView)
+  /// The mic key was held rather than tapped (#278): no dictation starts.
+  func keyboardViewHeldMic(_ v: KeyboardView)
+}
+
+extension KeyboardViewDelegate {
+  func keyboardViewHeldMic(_ v: KeyboardView) {}
 }
 
 /// The key area: keys drawn as Core Animation layers (no view per key, no SwiftUI on the touch path), key
@@ -58,6 +64,8 @@ final class KeyboardView: UIView {
   private var arbiter: TouchArbiter<ObjectIdentifier>
   /// The finger whose balloon is showing, so another finger lifting does not hide it.
   private var previewOwner: ObjectIdentifier?
+  /// Holds the screen's top rate while a finger types (#237).
+  let frameBoost = FrameRateBoost()
 
   init(layout: KeyboardLayout) {
     self.layout = layout
@@ -287,6 +295,7 @@ final class KeyboardView: UIView {
   // MARK: touches
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    frameBoost.touch()
     for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
       let p = touch.location(in: self)
       guard let key = layout.key(at: p) else { continue }
@@ -321,6 +330,14 @@ final class KeyboardView: UIView {
             self.setTrackpad(true)
           }
         }
+      case .mic:
+        setPressed(key, true)
+        track.timer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+          MainActor.assumeIsolated {
+            guard let self, self.arbiter.hold(id, types: false) else { return }
+            self.delegate?.keyboardViewHeldMic(self)
+          }
+        }
       default:
         setPressed(key, true)
       }
@@ -343,6 +360,7 @@ final class KeyboardView: UIView {
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+    frameBoost.touch()
     for touch in touches {
       let id = ObjectIdentifier(touch)
       guard let track = tracks[id] else { continue }
@@ -376,6 +394,7 @@ final class KeyboardView: UIView {
   }
 
   private func finish(_ touch: UITouch, cancelled: Bool) {
+    frameBoost.touch()  // the lift's own edit (a slow tap, a long-press alternative) draws at the fast rate too
     let id = ObjectIdentifier(touch)
     guard let track = tracks.removeValue(forKey: id) else { return }
     release(track, id)
@@ -392,7 +411,7 @@ final class KeyboardView: UIView {
     let events = arbiter.ended(id, at: touch.location(in: self), time: touch.timestamp)
     lastLift = touch.timestamp
     if logging { logLift(track, touch, mode: mode, path: path, events: events, id: id) }
-    apply(events)
+    apply(events, lifted: (id, track.number))
     if track.trackpad { setTrackpad(false); return }
     if !track.alternatives.isEmpty {
       // older fingers typed just above may have used up an automatic capital. A letter key's menu is the same
@@ -449,7 +468,7 @@ final class KeyboardView: UIView {
     setPressed(track.key, false)
   }
 
-  private func apply(_ events: [TouchArbiter<ObjectIdentifier>.Event]) {
+  private func apply(_ events: [TouchArbiter<ObjectIdentifier>.Event], lifted: (ObjectIdentifier, Int)? = nil) {
     for e in events {
       switch e {
       case .tapped(let key, let at, let id):
@@ -464,9 +483,10 @@ final class KeyboardView: UIView {
         if let track = tracks[id] { track.timer?.invalidate(); track.timer = nil }
         if let log = debugLog, log.isOn, let n = tracks[id]?.number, n > 0 { log.log("swipe-start", [.init("n", .i(n))]) }
         if previewOwner == id { hidePreview() }
-      case .swiped(let trace, _):
+      case .swiped(let trace, let id):
         clearTrail()
-        delegate?.keyboardView(self, swiped: trace)
+        let gesture = lifted?.0 == id ? lifted!.1 : (tracks[id]?.number ?? 0)
+        delegate?.keyboardView(self, swiped: trace, gesture: gesture)
       }
     }
   }
@@ -477,6 +497,7 @@ final class KeyboardView: UIView {
     track.timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self, weak track] _ in
       MainActor.assumeIsolated {
         guard let self, let track else { return }  // finish() invalidates the timer when the finger lifts
+        self.frameBoost.touch()  // a held, still finger: each deletion keeps the fast rate
         track.repeats += 1
         // after a dozen characters, Apple's delete speeds up to whole words
         if track.repeats > 12 {

@@ -1,6 +1,7 @@
 import OSLog
 import UIKit
 import V2TKeyboardCore
+import V2TSpeech
 
 let latencyLog = Logger(subsystem: "es.luischav.v2t.keyboard", category: "latency")
 
@@ -12,6 +13,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// Reloads the words autocorrect leaves alone when the app's iCloud sync downloads some while the keyboard is
   /// open, as a background push lets it do; the keyboard also reloads them each time it appears.
   private var syncObserver: DarwinObserver?
+  /// Reloads or clears the on-device personal word/pair counts when the app toggles the switch or taps Reset (#191).
+  private var personalObserver: DarwinObserver?
+  private var personalModel: PersonalLanguageModel?
+  private let personalQueue = DispatchQueue(label: "v2t.personal-model", qos: .utility)
+  /// The app the keyboard types into going to the background (#273): its view may not disappear first.
+  private var hostObserver: NSObjectProtocol?
+  private var powerObservers: [NSObjectProtocol] = []
   private var proxy: ProxyAdapter!
   /// The opt-in debug log (#162), while the app's switch is on.
   private var debugLog: KeyboardDebugLog?
@@ -40,11 +48,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// The user cancelled the current dictation: it shows no panel while it is still listening or transcribing;
   /// cleared once the app is idle again.
   private var cancelled = false
-  /// When Done was tapped for the dictation whose wait just ended, if the panel closed before its text came.
-  private var waitEndedFrom: Date?
-  /// Seconds from Done to the text, held while the panel is still up: the app sends the text before it
-  /// reports idle, so "Done in 1.4 s" waits for the keys and the bar to come back.
-  private var doneIn: TimeInterval?
+  /// Tracks when Done was tapped (keyed on the request id) and the "Done in" duration until the panel hides (#170).
+  private var waitTimer = DictationWaitTimer()
   private var heightConstraint: NSLayoutConstraint?
   private var keysHeightConstraint: NSLayoutConstraint?
   private let haptics = UIImpactFeedbackGenerator(style: .light)
@@ -55,6 +60,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// True while the engine edits the document, so our own edits don't trigger a resync.
   private var engineEditing = false
   private lazy var dictation = DictationClient(controller: self)
+  /// The speech model inside the keyboard (#243), loaded once per keyboard process and kept across opens.
+  private static var speech: SpeechLoader?
+  /// The keyboard's own microphone, a hidden web view (#243).
+  private var webCapture: WebAudioCapture?
   /// Made when the emoji key is tapped, dropped when the panel closes.
   private var emojiPanel: EmojiPanel?
   /// Contact names and no-shortcut phrases from the system's supplementary lexicon.
@@ -86,12 +95,37 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     proxy = ProxyAdapter(self)
     engine = TypingEngine(proxy: proxy, suggester: Suggester(lexicons: lexicons, layout: layout))
     engine.learned = userWords()
+    // leaving the app mid-dictation (home, an app switch) can suspend the keyboard without viewDidDisappear: the
+    // recording is kept as at Done before iOS suspends or ends the keyboard (#273)
+    hostObserver = NotificationCenter.default.addObserver(forName: .NSExtensionHostDidEnterBackground, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.dictation.hostLeft()
+        self?.flushPersonalModel(wait: false)
+      }
+    }
+    // Low Power Mode and heat can each hold the screen at 60 Hz: the log says when either changes mid-session
+    powerObservers = ([.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] as [Notification.Name]).map {
+      NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.dlog("power", Self.powerFields()) }
+      }
+    }
     syncObserver = DictationChannel.observe(DictationChannel.dictionarySynced) { [weak self] in
       guard let self else { return }
       engine.learned = userWords()
       refresh()
     }
+    personalObserver = DictationChannel.observe(PersonalLanguageStore.changedNotification) { [weak self] in
+      guard let self else { return }
+      engine.discardPendingPersonal()
+      applyPersonalLearning(reload: true)
+      refresh()
+    }
     engine.onLearn = { Settings.shared.learn($0) }
+    engine.onPersonalRecord = { [weak self] in
+      guard let self, let model = self.personalModel, model.pendingWrites >= PersonalLanguageStore.flushEveryWords,
+            let dir = PersonalLanguageStore.groupDirectory else { return }
+      self.personalQueue.async { _ = model.flush(to: dir) }
+    }
     // a word you keep that no word list knows ("marimo") becomes a v2t dictionary term, for dictation too
     engine.onNewWord = { [weak self] word in
       guard (try? PersonalDictionary().addTerm(word)) != nil else { return }  // already there, or the App Group is closed
@@ -117,16 +151,35 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       if emoji { EmojiStore.record(word, toned: tonedEmoji) }  // the bar's emoji joins the panel's recents
     }
     bar.onDismiss = { [weak self] in self?.dismissKeyboard() }
+    bar.onHistory = { [weak self] in self?.showHistory(true) }
+    bar.showsHistory = true
     bar.showsDismiss = !layout.form.isPad
-    panel.onStop = { [weak self] in self?.dictation.toggle() }
+    panel.onStop = { [weak self] in
+      guard let self else { return }
+      waitTimer.stopTapped(requestId: dictation.requestId, at: panel.stoppedAt ?? Date())
+      dictation.toggle()
+    }
     panel.onCancel = { [weak self] in
       guard let self else { return }
       cancelled = true  // the keys come straight back; its transcription is not typed
+      waitTimer.reset()
       dictation.cancel()
       showDictation(dictation.state)  // also restores the keys if cancel raced a completed dictation
     }
     // the app may end without another notification (quit or crashed): the panel checks the heartbeat itself
     panel.liveState = { [weak self] in self?.dictation.state }
+    panel.levelsSource = { [weak self] in self?.dictation.levels() }
+    panel.listeningSinceSource = { [weak self] in self?.dictation.listeningSince() }
+    panel.microphoneSource = { [weak self] in self?.dictation.microphone() }
+    panel.microphoneChoiceSource = { [weak self] in self?.dictation.microphoneChoice ?? .iPhone }
+    panel.onChooseMicrophone = { [weak self] choice in
+      guard let self else { return }
+      self.dlog("mic-choice", [.init("choice", .s(choice.rawValue)), .init("from", .s("recording"))])
+      self.dictation.chooseMicrophone(choice)
+      self.panel.refreshMicrophone(force: true)
+    }
+    panel.onPickerToggle = { [weak self] in self?.updateHeight() }
+    dictation.onNotice = { [weak self] in self?.bar.showNotice($0) }
     panel.onStateChange = { [weak self] state in self?.showDictation(state) }
     panel.isHidden = true
     for v in [bar, keyboardView!, panel] as [UIView] {
@@ -134,6 +187,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       view.addSubview(v)
     }
     view.bringSubviewToFront(keyboardView)
+    let stray = StrayTouchLog(target: nil, action: nil)
+    stray.keys = keyboardView
+    stray.onStray = { [weak self] p, hit in self?.dlog("stray", [.init("p", .pt(p)), .init("in", .s(hit))]) }
+    view.addGestureRecognizer(stray)
     view.bringSubviewToFront(panel)  // the recording view covers the keys (key previews draw outside them)
     let h = view.heightAnchor.constraint(equalToConstant: SuggestionBar.height + layout.height)
     h.priority = .defaultHigh
@@ -159,17 +216,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       guard let self else { return }
       // the log keeps a dictation's length, not its words: History already holds them, in the app
       dlog("dictation", [.init("chars", .i(text.count)), .init("words", .i(text.split(whereSeparator: \.isWhitespace).count))])
+      logLocalDictation()
       if let id = documentID { dictatedFields.insert(id) }
       edit("dictation") { $0.insertFinished(text) }
-      // the text usually comes while the panel still shows the wait; the stop time is then the panel's
-      // (stoppedAt is set only once Done was tapped or the wait shown, so it may still read .listening when the
-      // app went straight to idle)
-      let from = panel.isHidden ? waitEndedFrom : (cancelled ? nil : panel.stoppedAt)
-      waitEndedFrom = nil
-      if let from {  // stop times are cleared per request, so any wait, however long, is this dictation's
-        doneIn = Date().timeIntervalSince(from)
-        if panel.isHidden { showDoneIn() }  // otherwise once the panel closes
-      }
+      waitTimer.textArrived(requestId: dictation.requestId, cancelled: cancelled)
+      if !cancelled { readyAfter = true }  // the keyboard stays on the mic for the next one (#282)
+      if panel.isHidden { enterReadyIfNeeded() }  // otherwise once the panel closes
+      showDoneIn()
     }
     dictation.onState = { [weak self] state in self?.showDictation(state) }
   }
@@ -184,8 +237,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     emojiPanel?.reload()  // the default skin tone may have changed in the app meanwhile
     emojiSearch?.refresh()
     dictation.attach()
+    panel.canChooseMicrophone = hasFullAccess || Settings.shared.previewRecording != nil
     if let p = Settings.shared.previewRecording {
-      if p == "done" {
+      if p == "ready" {
+        showHistory(true, ready: true)  // UI tests: the keyboard as it stays after a dictation (#282)
+        historyPanel?.status = DictationState.doneLabel(elapsed: 1.4)
+      } else if p == "done" {
         bar.showNotice(DictationState.doneLabel(elapsed: 1.4), for: 600)  // UI tests: the bar once the text is in
       } else {
         panel.preview = true
@@ -199,6 +256,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     releaseEdgeTouches()
+    setUpLocalDictation()
   }
 
   /// iOS holds back touches within about 30 pt of the screen's left and right edges while its own edge gestures
@@ -219,9 +277,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
+    flushPersonalModel(wait: true)
+    showHistory(false)  // it opens with the dictations as they are then
     dictation.detach()
     panel.stopTimer()
+    webCapture?.tearDown()
     frameProbe.stop()
+    keyboardView.frameBoost.stop()
     dlog("disappear")
     debugLog?.flush(wait: true)  // iOS may end a closed keyboard before a queued write runs
   }
@@ -280,12 +342,54 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     loadSystemLexicon()
     let settings = Settings.shared
     engine.learned = userWords()
+    applyPersonalLearning(reload: true)
     let wanted = settings.suggestionLanguages.map(\.rawValue)
     if settings.layoutLanguage != language || engine.suggester.lexicons.map(\.language) != wanted {
       language = settings.layoutLanguage
       let lexicons = settings.suggestionLanguages.compactMap { LexiconStore.load($0) }
       engine.replaceLayout(with: Suggester(lexicons: lexicons, layout: keyboardView.layout))
       relayout(page: .letters)
+    }
+  }
+
+  /// Connects or detaches the on-device personal word/pair store according to Full Access and the app's switch (#191).
+  private func applyPersonalLearning(reload: Bool) {
+    let on = hasFullAccess && Settings.shared.personalLearningEnabled
+    guard on, let dir = PersonalLanguageStore.groupDirectory else {
+      engine.suggester.personal = nil
+      engine.recordPersonal = false
+      engine.discardPendingPersonal()
+      if let model = personalModel, let dir = hasFullAccess ? PersonalLanguageStore.groupDirectory : nil {
+        // Persist any pending counts before releasing; if a write fails, keep the detached model so re-enabling
+        // retries instead of losing unpersisted counts.
+        personalQueue.sync { model.sync(with: dir) }
+        if model.pendingWrites == 0 { personalModel = nil }
+      } else {
+        personalModel = nil
+      }
+      return
+    }
+    let model = personalModel ?? PersonalLanguageModel()
+    if personalModel == nil {
+      personalQueue.sync { model.load(from: dir) }
+      personalModel = model
+    } else if reload {
+      personalQueue.sync { model.sync(with: dir) }
+    }
+    engine.suggester.personal = model
+    engine.recordPersonal = Self.unloggedReason(textDocumentProxy) == nil
+  }
+
+  private func flushPersonalModel(wait: Bool) {
+    engine.flushPersonal()
+    guard let model = personalModel, let dir = PersonalLanguageStore.groupDirectory else { return }
+    if wait {
+      // Drain any in-flight async flush and flush remaining/restored deltas before the extension disappears.
+      personalQueue.sync {
+        if model.pendingWrites > 0 { _ = model.flush(to: dir) }
+      }
+    } else if model.pendingWrites > 0 {
+      personalQueue.async { _ = model.flush(to: dir) }
     }
   }
 
@@ -345,16 +449,48 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if debugLog == nil {
       let group = hasFullAccess ? KeyboardLogStore.groupDirectory : nil
       let writable = group.map { (try? FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)) != nil } ?? false
-      setDebugLog(KeyboardDebugLog(directory: writable ? group! : KeyboardLogStore.localDirectory))
+      setDebugLog(KeyboardDebugLog(directory: writable ? group! : KeyboardLogStore.localDirectory,
+                                   generation: writable ? KeyboardLogStore.generation : nil))
     }
     debugLog?.start(until: until)
     dlog("appear", [.init("fullAccess", .b(hasFullAccess)), .init("store", .s(debugLog?.directory == KeyboardLogStore.localDirectory ? "keyboard" : "group")),
                     .init("layout", .s(language.rawValue)), .init("languages", .list(engine.suggester.lexicons.map { .s($0.language) })),
                     .init("width", .d(Double(view.bounds.width))), .init("form", .s("\(keyboardView.layout.form)")),
                     .init("wall", .s(Date().ISO8601Format())),  // anchors the uptime clock, which restarts with the phone
+                    // the screen's top rate, and whether this extension may draw above 60 Hz on an iPhone (#237)
+                    .init("maxFPS", .i(view.window?.windowScene?.screen.maximumFramesPerSecond ?? -1)),
+                    .init("over60", .b(Bundle.main.object(forInfoDictionaryKey: "CADisableMinimumFrameDurationOnPhone") as? Bool ?? false)),
+                    .init("os", .s(UIDevice.current.systemVersion)), .init("model", .s(Recommendation.Device.hardwareModel)),
+                    .init("reduceMotion", .b(UIAccessibility.isReduceMotionEnabled))] + Self.powerFields() + [
                     .init("version", .s(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))])
     loggedField = nil  // the field gets its line again, after this one
     typedSinceHost = false
+  }
+
+  /// Low Power Mode, the thermal state and the battery: what can hold the screen at 60 Hz whatever the keyboard asks
+  /// for. iOS gives a keyboard no public way to tell which app it is typing in (#310's review), so these stand in.
+  static func powerFields() -> [LogField] {
+    let device = UIDevice.current
+    device.isBatteryMonitoringEnabled = true
+    let state = switch device.batteryState {
+    case .charging: "charging"
+    case .full: "full"
+    case .unplugged: "unplugged"
+    default: "unknown"
+    }
+    return [.init("lowPower", .b(ProcessInfo.processInfo.isLowPowerModeEnabled)),
+            .init("thermal", .s(thermalName(ProcessInfo.processInfo.thermalState))),
+            .init("battery", .d(Double(device.batteryLevel))), .init("charging", .s(state))]
+  }
+
+  static func thermalName(_ t: ProcessInfo.ThermalState) -> String {
+    switch t {
+    case .nominal: "nominal"
+    case .fair: "fair"
+    case .serious: "serious"
+    case .critical: "critical"
+    @unknown default: "unknown"
+    }
   }
 
   /// The field the log last described, so each field gets one line.
@@ -384,9 +520,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   /// One debug log line, when the log is on; `fields` is only built then.
-  private func dlog(_ event: String, _ fields: @autoclosure () -> [LogField] = [], at t: TimeInterval? = nil) {
+  private func dlog(_ event: String, _ fields: @autoclosure () -> [LogField] = [], at t: TimeInterval? = nil, generation: Int? = nil) {
     guard let log = debugLog, log.isOn else { return }
-    log.log(event, fields(), at: t)
+    log.log(event, fields(), at: t, generation: generation)
   }
 
   /// The host changed the text or moved the cursor: how much text is before the cursor, as far as the engine
@@ -424,6 +560,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     } else {
       log.suspend(false)
       log.log("resume")
+      log.log("power", Self.powerFields())  // a change while the log was paused went unrecorded
     }
     debugSkip = reason
     bar.showsDebugDot = log.isOn
@@ -442,6 +579,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     t.autocorrect = p.autocorrectionType != .no && ![.URL, .emailAddress, .webSearch, .twitter].contains(type)
     if [.URL, .emailAddress].contains(type) { t.capitalization = .none }
     engine.traits = t
+    // Never count words typed in password, one-time-code, payment or secure fields (#191).
+    let allowPersonal = hasFullAccess && Settings.shared.personalLearningEnabled && Self.unloggedReason(p) == nil
+    engine.recordPersonal = allowPersonal
+    if !allowPersonal { engine.discardPendingPersonal() }
     applyDebugSkip()
     if let log = debugLog, log.isOn, let id = documentID, id != loggedField {
       loggedField = id
@@ -488,8 +629,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if let log = debugLog, log.isOn {
       log.log("kt", [.init("kind", .s(name)), .init("engine", .d((t1 - t0) * 1000)), .init("bar", .d(refreshTimes.bar)),
                      .init("bold", .d(refreshTimes.bold)), .init("ms", .d((t2 - t0) * 1000))])
-      frameProbe.arm(kind: name, lift: lift ?? (name == "key" ? keyboardView.lastLift : nil), edited: t0) { [weak self] kind, fromLift, fromEdit in
-        self?.dlog("frame", [.init("kind", .s(kind)), .init("fromLift", fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(fromEdit))])
+      frameProbe.arm(kind: name, lift: lift ?? (name == "key" ? keyboardView.lastLift : nil), edited: t0) { [weak self] f in
+        self?.dlog("frame", [.init("kind", .s(f.kind)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(f.fromEdit)),
+                             .init("commit", f.commit.map { .d($0) } ?? .null), .init("tick", .d(f.tick)), .init("vsync", .d(f.vsync)),
+                             .init("period", .d(f.period))])
       }
     }
   }
@@ -591,6 +734,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
+  func keyboardViewHeldMic(_ v: KeyboardView) {
+    guard emojiSearch == nil, historyPanel == nil else { return }
+    haptics.impactOccurred()
+    showHistory(true)
+  }
+
   func keyboardViewDelete(_ v: KeyboardView, wholeWord: Bool) {
     dlog("act", [.init("a", .s(wholeWord ? "deleteWord" : "delete")), .init("search", .b(emojiSearch != nil))])
     if let s = emojiSearch { s.deleteBackward(); return }
@@ -608,34 +757,127 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     refresh()
   }
 
-  func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint]) {
+  func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint], gesture: Int) {
+    let gestureField: [LogField] = gesture > 0 ? [.init("n", .i(gesture))] : []
     // search takes taps only; the line tells the report this lifted swipe has no decode coming
-    guard emojiSearch == nil else { dlog("swipe", [.init("ignored", .s("emoji search"))]); return }
+    guard emojiSearch == nil else { dlog("swipe", gestureField + [.init("ignored", .s("emoji search"))]); return }
     var decoder = MultiSwipeDecoder(decoders)
     decoder.languagePrior = engine.suggester.languagePrior  // the language last written in, as the bar's
+    decoder.personal = engine.suggester.personal
+    let swipeDecoder = decoder
     let t0 = CACurrentMediaTime()
     let epoch = inputEpoch, document = documentID
     // the words before the swipe pick the language and promote the words that usually come next; the engine's
     // leave out a word still being typed, which the swipe ends, and keep a swiped one, which has no space yet
     let context = engine.context
-    // decided now: by the time the decode returns, focus may have moved out of a field the log must skip
-    // the finger's lift as UIKit stamped it (set just before this call), so a late delivery counts in lift to frame
+    // decided now: by the time the decode returns, focus may have moved out of a field the log must skip, or Clear
+    // log may have run in the app (capture the generation alongside liftedAt so a pre-clear swipe stays cleared, #171)
     let loggable = debugLog?.isOn == true, liftedAt = v.lastLift ?? ProcessInfo.processInfo.systemUptime
+    let logGeneration = debugLog?.generation.current
     decodeQueue.async {
       defer { latencyLog.log("swipe-decode \(String(format: "%.2f", (CACurrentMediaTime() - t0) * 1000), privacy: .public) ms") }
       let d0 = CACurrentMediaTime()  // after any earlier swipe's decode: decodeMs is the decoder's own time
-      let scored = decoder.decodeScored(trace, context: context, limit: 4)
+      let scored = swipeDecoder.decodeScored(trace, context: context, limit: 4)
       let words = scored.map(\.word), ms = (CACurrentMediaTime() - d0) * 1000
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         let applies = !words.isEmpty && self.inputEpoch == epoch && self.emojiSearch == nil
           && document != nil && self.documentID == document  // nil once the keyboard has closed
-        if loggable { self.dlog("swipe", [.init("points", .i(trace.count)), .init("trace", .list(KeyboardDebugLog.sample(trace, limit: 48).map { .pt($0) })),
+        if loggable { self.dlog("swipe", gestureField + [.init("points", .i(trace.count)), .init("trace", .list(KeyboardDebugLog.sample(trace, limit: 48).map { .pt($0) })),
                             .init("candidates", .list(scored.map { .obj([.init("w", .s($0.word)), .init("s", .d($0.score))]) })),
-                            .init("applied", .b(applies)), .init("decodeMs", .d(ms))], at: liftedAt) }
+                            .init("applied", .b(applies)), .init("decodeMs", .d(ms))], at: liftedAt, generation: logGeneration) }
         guard applies else { return }
         self.edit("swipe-apply", lift: liftedAt) { $0.swipe(Array(words.prefix(4))) }
       }
+    }
+  }
+
+  // MARK: recent dictations (#278)
+
+  /// Open while the recent dictations show; dropped when they close.
+  private var historyPanel: HistoryPanel?
+  /// The ready strip's status while its clock has the list open, so ✕ goes back to the strip as it was.
+  private var listFromReady: String??
+
+  /// Shows the recent dictations over the bar and the keys (the bar's clock, or a held mic key), or the ready strip
+  /// after a dictation (`ready`), or takes them away.
+  private func showHistory(_ on: Bool, ready: Bool = false) {
+    historyPanel?.removeFromSuperview()
+    historyPanel = nil
+    if !on || ready { listFromReady = nil }
+    if on {
+      if emojiPanel != nil { showEmoji(false) }
+      if emojiSearch != nil { endEmojiSearch(); showEmoji(false) }
+      let p = HistoryPanel(ready: ready)
+      p.onInsert = { [weak self] text in
+        guard let self else { return }
+        dlog("history", [.init("chars", .i(text.count))])  // its length only, as for a dictation
+        if let id = documentID { dictatedFields.insert(id) }
+        closeList()
+        edit("history") { $0.insertFinished(text) }
+      }
+      p.onCopy = { [weak self] text in
+        guard let self else { return }
+        UIPasteboard.general.string = text
+        haptics.impactOccurred()
+        closeList(status: "Copied")
+      }
+      p.onClose = { [weak self] in self?.closeList() }
+      p.onLetters = { [weak self] in
+        guard let self else { return }
+        showHistory(false)
+        if keyboardView.layout.page != .letters { relayout(page: .letters) }  // the keyboard key means letters, from any page
+      }
+      p.onDictate = { [weak self] in self?.startDictation() }
+      p.onOpenList = { [weak self] in
+        guard let self else { return }
+        let status = historyPanel?.status
+        showHistory(true)
+        listFromReady = .some(status)
+      }
+      p.microphoneChoice = dictation.microphoneChoice
+      p.activeMicrophone = dictation.microphone()
+      p.showsMicrophonePicker = hasFullAccess || Settings.shared.previewRecording != nil
+      p.onChooseMicrophone = { [weak self] choice in
+        guard let self else { return }
+        self.dlog("mic-choice", [.init("choice", .s(choice.rawValue)), .init("from", .s(ready ? "ready" : "history"))])
+        self.dictation.chooseMicrophone(choice)
+        self.historyPanel?.activeMicrophone = self.dictation.microphone()
+      }
+      p.onPickerToggle = { [weak self] in self?.updateHeight() }
+      p.translatesAutoresizingMaskIntoConstraints = false
+      view.insertSubview(p, belowSubview: panel)
+      NSLayoutConstraint.activate([
+        p.topAnchor.constraint(equalTo: view.topAnchor),
+        p.bottomAnchor.constraint(equalTo: ready ? view.bottomAnchor : keyboardView.bottomAnchor),
+        p.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+        p.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      ])
+      // without Full Access iOS keeps the App Group, and so the dictations, from the keyboard
+      let empty = hasFullAccess ? "Your dictations show here once you have dictated."
+        : "Allow Full Access to v2t in Settings to see your dictations here."
+      p.show(hasFullAccess ? RecentDictations.read() : [], emptyText: empty)
+      historyPanel = p
+    }
+    // both cover the bar and the keys
+    keyboardView.isHidden = on || !panel.isHidden
+    keyboardView.accessibilityElementsHidden = on
+    bar.isHidden = on || !panel.isHidden
+    bar.accessibilityElementsHidden = on
+    updateHeight()
+    UIAccessibility.post(notification: .screenChanged, argument: historyPanel)
+  }
+
+  /// Leaves the list for where it was opened from: the ready strip (showing `status`, if given, else as it was), or
+  /// the letters (with `status` as a notice in the bar).
+  private func closeList(status: String? = nil) {
+    guard let h = historyPanel, !h.ready else { return }
+    if let back = listFromReady {
+      showHistory(true, ready: true)
+      historyPanel?.status = status ?? back
+    } else {
+      showHistory(false)
+      if let status { bar.showNotice(status) }
     }
   }
 
@@ -644,6 +886,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// Covers the bar and the keys with the emoji panel, or takes it away (ABC). The panel is dropped when it
   /// closes, with the emoji it has drawn: a keyboard's memory is tight.
   private func showEmoji(_ on: Bool) {
+    if on, historyPanel != nil { showHistory(false) }
     if on {
       let p = emojiPanel ?? makeEmojiPanel()
       emojiPanel = p
@@ -751,35 +994,122 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   private func updateHeight() {
-    heightConstraint?.constant = panel.isCompact && !panel.isHidden
-      ? RecordingPanel.stripHeight : barHeight + keyboardView.layout.height
+    if panel.isCompact, !panel.isHidden {
+      heightConstraint?.constant = panel.preferredCompactHeight
+    } else if let h = historyPanel, h.ready {
+      heightConstraint?.constant = h.preferredReadyHeight
+    } else {
+      heightConstraint?.constant = barHeight + keyboardView.layout.height
+    }
   }
 
   // MARK: dictation
 
+  /// Lets the mic key dictate inside the keyboard when there is no warm session (#243): with Full Access, the model on
+  /// the device and memory to spare, it loads the model in the background (once per keyboard process) and readies the
+  /// hidden web view that records. Otherwise the mic key opens the app, as before.
+  private func setUpLocalDictation() {
+    func off(_ reason: String) {
+      dictation.local = nil
+      dlog("local-dictation-off", [.init("reason", .s(reason)), .init("avail_mb", .i(SpeechLoader.availableMB))])
+    }
+    // a UI test's clip: checked before anything else, so an unreadable one stops the test whatever path it takes
+    let fixture = Settings.shared.keyboardFixtureAudio.map { path in
+      FixtureAudio(path: path) ?? { preconditionFailure("V2T_KEYBOARD_FIXTURE_AUDIO is set but unreadable: \(path)") }()
+    }
+    guard hasFullAccess else { return off("no full access") }
+    // The app's session is the default: it records through a lock and app switches (#280).
+    guard Settings.shared.keyboardRecordsItself else { return off("records through v2t") }
+    let defaults = Settings.shared.defaults
+    guard !defaults.bool(forKey: DictationChannel.modelMissingKey) else { return off("no model") }
+    // The selected model can change while this keyboard process still holds a loaded Nemotron.
+    guard defaults.string(forKey: DictationChannel.speechModelKey) == SpeechEngine.Model.nemotron.rawValue else {
+      return off("model not usable here")
+    }
+    if Self.speech == nil {
+      guard SpeechLoader.hasRoom else { return off("memory") }
+      Self.speech = SpeechLoader.forThisDevice()
+    }
+    guard let speech = Self.speech else { return off("model not usable here") }
+    guard !speech.failed else { return off("load failed") }
+    speech.preload()
+    let source: AudioSource
+    if let fixture {
+      source = fixture  // a UI test's clip; the app records it too, should the mic key open the app
+    } else {
+      let capture = webCapture ?? WebAudioCapture()
+      webCapture = capture
+      capture.onFailure = { [weak self] reason, heardAudio in
+        guard let self else { return }
+        dlog("local-dictation-failed", [.init("reason", .s(reason)), .init("heard", .b(heardAudio))])
+        if heardAudio { dictation.local?.microphoneStopped() } else { dictation.localCouldNotRecord() }
+      }
+      capture.prepare(in: view)
+      source = capture
+    }
+    guard dictation.local == nil else { return }
+    dictation.local = LocalDictation(source: source, speech: speech, cleaner: {
+      let r = Recommendation.current
+      return Settings.shared.cleanupEnabled && r.cleanup == .appleIntelligence ? Cleaner(kind: r.cleanup) : nil
+    })
+    dictation.local?.onNothingTyped = { [weak self] in self?.logLocalDictation() }
+  }
+
+  /// The debug log's line for a dictation the keyboard did by itself: how long each part took and its memory.
+  private func logLocalDictation() {
+    guard let r = dictation.local?.takeReport() else { return }
+    var fields: [LogField] = [
+      .init("typed", .b(r.typed)), .init("peak", .d(Double(r.peak))), .init("audio_s", .d(r.audio)), .init("total_ms", .i(Int(r.total * 1000))), .init("load_wait_ms", .i(Int(r.loadWait * 1000))),
+      .init("mem_mb", .i(Self.footprint().now)), .init("mem_peak_mb", .i(Self.footprint().peak)), .init("avail_mb", .i(SpeechLoader.availableMB)),
+    ]
+    if let c = r.cleanup { fields.append(.init("cleanup_ms", .i(Int(c * 1000)))) }
+    if let a = webCapture?.firstAudioAfter { fields.append(.init("first_audio_ms", .i(Int(a * 1000)))) }
+    if let l = Self.speech?.loadSeconds { fields.append(.init("load_s", .d(l))) }
+    // whether Apple Intelligence answers inside the keyboard, where cleanup runs for this path
+    fields.append(.init("ai_available", .b(AppleIntelligenceStatus.current.available)))
+    dlog("local-dictation", fields)
+  }
+
+  /// This process's memory footprint now and at its peak, in MB.
+  static func footprint() -> (now: Int, peak: Int) {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+    let kr = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+    }
+    guard kr == KERN_SUCCESS else { return (-1, -1) }
+    return (Int(info.phys_footprint / 1_048_576), Int(info.ledger_phys_footprint_peak / 1_048_576))
+  }
+
   private func startDictation() {
+    if historyPanel != nil { showHistory(false) }
     // a new request, whether or not its listening state is ever seen here (the app hand-off): no old timing
-    waitEndedFrom = nil
-    doneIn = nil
+    waitTimer.reset()
     dictation.toggle()
   }
 
   /// Replaces the keys while dictating; the keys come back once the text is in.
   private func showDictation(_ state: DictationState) {
+    historyPanel?.activeMicrophone = dictation.microphone()
+    historyPanel?.microphoneChoice = dictation.microphoneChoice
     if state != loggedDictationState {  // the report times the mic key to the panel from these lines
       loggedDictationState = state
       dlog("dictation-state", [.init("state", .s(state.rawValue))])
     }
     let active = [.listening, .transcribing, .cleaningUp].contains(state)
-    if state == .listening { waitEndedFrom = nil; doneIn = nil }
-    // the wait after Done ended before its text came: keep when it began, for the bar's total
-    if !active, !panel.isHidden, !cancelled { waitEndedFrom = panel.stoppedAt }
+    let waitStop = waitTimer.stateChanged(to: state, requestId: dictation.requestId, cancelled: cancelled)
     if !active { cancelled = false }
     guard (active && !cancelled) || panel.preview else {
       setPanel(visible: false)
+      enterReadyIfNeeded()
       showDoneIn()
       return
     }
+    if panel.preview, !active {
+      panel.refreshMicrophone(force: true)
+      return
+    }
+    if active { readyAfter = false }
     var bottomRow = CGRect.zero
     if !panel.isCompact {
       view.layoutIfNeeded()
@@ -787,7 +1117,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       let row = layout.keys.filter { $0.row == layout.metrics.rows - 1 }.map(\.frame).reduce(CGRect.null) { $0.union($1) }
       bottomRow = keyboardView.convert(row, to: panel)
     }
-    panel.show(state, bottomRow: bottomRow)
+    panel.show(state, bottomRow: bottomRow, stoppedAt: waitStop)
     // show() can find the app gone and hide the panel at once (onStateChange): then the keys must come back
     setPanel(visible: !panel.isHidden)
     showDoneIn()
@@ -797,10 +1127,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// "Done in 1.4 s" in the bar, once, when the text is in and the panel has closed.
   private func showDoneIn() {
-    guard let seconds = doneIn, panel.isHidden else { return }
-    doneIn = nil
-    waitEndedFrom = nil  // this dictation's stop time is spent
-    bar.showNotice(DictationState.doneLabel(elapsed: seconds))
+    guard let seconds = waitTimer.takeDoneIn(panelHidden: panel.isHidden) else { return }
+    let label = DictationState.doneLabel(elapsed: seconds)
+    if let h = historyPanel, h.ready { h.status = label } else { bar.showNotice(label) }
+  }
+
+  /// A dictation's text came in: the keyboard stays ready for the next one instead of going back to the keys.
+  private var readyAfter = false
+
+  private func enterReadyIfNeeded() {
+    guard readyAfter, panel.isHidden else { return }
+    readyAfter = false
+    showHistory(true, ready: true)
   }
 
   /// While the panel covers them, the keys and the bar are hidden from VoiceOver and focus moves to Done.
@@ -809,11 +1147,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let wasModal = panel.accessibilityViewIsModal
     // the emoji panel covers the keys and the bar; emoji search brings the keys back, in place of the bar
     let emoji = emojiPanel != nil && emojiSearch == nil
-    keyboardView.accessibilityElementsHidden = visible || emoji
-    bar.accessibilityElementsHidden = visible || emojiPanel != nil
+    // recent dictations, list or ready strip, cover the bar and the keys whatever state comes in next
+    let history = historyPanel != nil
+    keyboardView.accessibilityElementsHidden = visible || emoji || history
+    bar.accessibilityElementsHidden = visible || emojiPanel != nil || history
     // the panel is clear like the rest of the keyboard, so the keys and bar it replaces are hidden
-    keyboardView.isHidden = visible || emoji
-    bar.isHidden = visible || emojiPanel != nil
+    keyboardView.isHidden = visible || emoji || history
+    bar.isHidden = visible || emojiPanel != nil || history
     emojiPanel?.isHidden = visible || emojiSearch != nil  // the clear recording panel would show the emoji grid through it
     emojiSearch?.isHidden = visible
     updateHeight()
@@ -822,17 +1162,32 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 }
 
-/// Times the first frame after an edit, for the debug log: a display link woken by the edit reads when that frame
-/// is shown (`targetTimestamp`), on the same clock as a touch's timestamp, so the keyboard can say how long after
-/// the finger lifted its change reached the screen. An estimate: the host app draws the typed text in its own
-/// process, maybe a frame later. Paused between edits, so it costs nothing while the log is off.
+/// Times the first frame after an edit, for the debug log: a display link woken by the edit reads when the frame
+/// that follows the edit's commit to Core Animation is shown (`targetTimestamp`), on the same clock as a touch's
+/// timestamp, so the keyboard can say how long after the finger lifted its change reached the screen. An estimate:
+/// the host app draws the typed text in its own process, maybe a frame later. Paused between edits, so it costs
+/// nothing while the log is off.
 @MainActor final class FrameProbe {
   private var link: CADisplayLink?
-  private var pending: (kind: String, lift: TimeInterval?, edited: TimeInterval, report: (String, Double?, Double) -> Void)?
+  private var pending: (kind: String, lift: TimeInterval?, edited: TimeInterval, commit: TimeInterval?, report: (FrameTiming) -> Void)?
 
-  func arm(kind: String, lift: TimeInterval?, edited: TimeInterval, report: @escaping (String, Double?, Double) -> Void) {
+  /// When each part of an edit's way to the screen came, in ms from the start of its handling: the run loop's
+  /// commit of the change to Core Animation, the display link's callback, the vsync it belongs to, and the frame it
+  /// targets; plus the link's frame period, which says the rate the keyboard's frames run at (#237).
+  struct FrameTiming {
+    var kind: String, fromLift: Double?, fromEdit: Double, commit: Double?, tick: Double, vsync: Double, period: Double
+  }
+
+  func arm(kind: String, lift: TimeInterval?, edited: TimeInterval, report: @escaping (FrameTiming) -> Void) {
     // a newer edit before the frame: the frame shows both, and is timed from the older lift
-    if pending == nil { pending = (kind, lift, edited, report) }
+    if pending == nil {
+      pending = (kind, lift, edited, nil, report)
+      // after UIKit's own before-waiting observer (order 2,000,000), which commits the change to Core Animation
+      let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_001) { [weak self] _, _ in
+        MainActor.assumeIsolated { if self?.pending?.commit == nil { self?.pending?.commit = CACurrentMediaTime() } }
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
     if link == nil {
       let l = CADisplayLink(target: Target(self), selector: #selector(Target.tick(_:)))
       l.add(to: .main, forMode: .common)
@@ -842,11 +1197,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   fileprivate func tick(_ l: CADisplayLink) {
+    let now = CACurrentMediaTime()
+    guard let p = pending else { l.isPaused = true; return }
+    // a frame that began before the edit reached Core Animation cannot show it: while another display link runs
+    // (FrameRateBoost), the run loop that handles the touch also delivers the tick of the frame already under way,
+    // before the edit is committed, and that frame's target is in the past
+    guard let committed = p.commit, l.timestamp >= committed else { return }
     l.isPaused = true
-    guard let p = pending else { return }
     pending = nil
-    let shown = l.targetTimestamp
-    p.report(p.kind, p.lift.map { (shown - $0) * 1000 }, (shown - p.edited) * 1000)
+    let shown = l.targetTimestamp, ms = { ($0 - p.edited) * 1000 }
+    p.report(FrameTiming(kind: p.kind, fromLift: p.lift.map { (shown - $0) * 1000 }, fromEdit: ms(shown), commit: p.commit.map(ms),
+                         tick: ms(now), vsync: ms(l.timestamp), period: (shown - l.timestamp) * 1000))
   }
 
   /// Takes the display link out of the run loop (the keyboard closed).

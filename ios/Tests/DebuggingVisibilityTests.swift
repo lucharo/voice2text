@@ -228,4 +228,26 @@ struct DebuggingVisibilityTests {
     #expect(DebuggingVisibility.keyboardLogUntil(settings: settings, thisInstall: testFlight, shownByBuild: false, now: late) == nil)
     #expect(DebuggingVisibility.keyboardLogUntil(settings: settings, thisInstall: nil, shownByBuild: true, now: late) == nil)
   }
+
+  /// Keep it on (#281): the deadline is the far future, which survives the round trip through the App Group and the
+  /// keyboard's check, and it stays the kept-on deadline however far ahead the clock is.
+  @Test func aLogKeptOnHasNoDeadlineTheKeyboardReaches() {
+    let settings = Settings(defaults: defaults)
+    settings.keyboardDebugLogKeptOn = true
+    settings.keyboardDebugLogUntil = KeyboardLogStore.deadline(keptOn: settings.keyboardDebugLogKeptOn, from: now)
+    settings.debuggingInstall = testFlight
+    let years = Date(timeIntervalSince1970: 3_000_000_000)
+
+    let result = DebuggingVisibility.keyboardLogUntil(settings: Settings(defaults: defaults), thisInstall: testFlight, shownByBuild: false, now: years)
+
+    #expect(result.map(KeyboardLogStore.isKeptOn) == true)
+    #expect(Settings(defaults: defaults).keyboardDebugLogKeptOn)
+  }
+
+  @Test func aLogNotKeptOnLastsTwentyFourHours() {
+    let deadline = KeyboardLogStore.deadline(keptOn: false, from: now)
+    #expect(deadline == now.addingTimeInterval(24 * 3600))
+    #expect(!KeyboardLogStore.isKeptOn(deadline))
+    #expect(Settings(defaults: defaults).keyboardDebugLogKeptOn == false)  // off by default
+  }
 }

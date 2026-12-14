@@ -6,6 +6,7 @@ macOS-only at runtime (native pasteboard, System Events paste, global hotkey).
 from __future__ import annotations
 
 import array
+import bisect
 import collections
 import ctypes
 import dataclasses
@@ -18,11 +19,13 @@ import queue
 import shutil
 import signal
 import socket
+import statistics
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +33,7 @@ import sounddevice as sd
 from loguru import logger
 from scipy.io import wavfile
 
-from . import backends, config, permissions
+from . import backends, config, permissions, priority
 from .config import Config
 
 
@@ -69,8 +72,16 @@ MIC_REOPEN_WAIT_S = 0.3
 # re-enable, keys back at once with it). A handler slower than this is logged.
 SLOW_KEY_S = 0.25
 # How long an Esc on the tap waits for the lifecycle lock before queueing its cancel:
-# more than a paste holds it (0.31 s including the clipboard restore in the log).
+# more than a paste holds it (0.31 s in the log while the restore below ran inside it).
 ESC_LOCK_WAIT_S = 0.5
+# How long the dictated text stays on the clipboard after the synthetic Cmd+V before the
+# user's own clipboard comes back. The target app reads the clipboard only when it handles
+# the keystroke; v2t used to restore after a fixed 0.3 s, and an app slower than that pasted
+# the restored clipboard instead of the dictation (#276). v2t's own paste took up to 1.69 s
+# in the maintainer's log (285 pastes to 2026-12-09), so a busy Mac stalls that long. The
+# restore runs on its own thread, so this wait holds up nothing; it is skipped when anything
+# else writes the clipboard first, and a next paste brings the clipboard back at once.
+CLIPBOARD_RESTORE_S = 2.0
 SOUND_PANE = "x-apple.systempreferences:com.apple.Sound-Settings.extension"
 # How a changed config.toml reaches a running engine on SIGHUP (_apply_settings). These
 # replace one model each; every other setting but the capture rate is read where it is
@@ -92,28 +103,26 @@ CLEANUP_STALL_CHARS_PER_S = 200.0
 # rate asked for: a Bluetooth microphone switched off mid-dictation moved macOS to the
 # built-in one, and the open stream went on at its 48 kHz while v2t counted 16 kHz, so
 # two minutes of speech came out as four words (#241). The real rate is measured from
-# when the blocks arrive, in windows of RATE_WINDOW_S of wall clock: each window's
-# frames over their time, leaving out a stalled callback's blocks (its long wait and
-# the burst after it), snapped to the rate asked for within RATE_TOLERANCE, else to
-# the nearest of the rates CoreAudio devices run at (neighbours such as 22050 and
-# 24000 are 9% apart; recent AirPods record at 24 kHz in call mode). A pause of
-# RATE_GAP_S with no block at all (the device going away) is not timed. A window off
-# the rate asked for counts only when a neighbour agrees, or, as the last one, when it
-# and the window before do not average back to the rate asked for, as a stall and its
-# burst do. A switch is placed at the block that best separates the two rates, and the
-# audio after it is resampled before it is transcribed. Tested against 3,000 simulated
-# recordings with stalls (none misread) and 3,000 with a switch, a tail of 0.3 to 4 s
-# and maybe a pause (10 misplaced), with 2 ms of arrival jitter; a mismatched tail under
-# RATE_TAIL_S goes uncorrected (RateMeter.segments).
-RATE_WINDOW_S = 1.0
+# when blocks arrive, grouped into wall-clock buckets of RATE_BUCKET_S (50 ms) inside
+# each continuous stretch (pauses over RATE_GAP_S start a new stretch). Bucketing keeps
+# the total frames over total wall time regardless of callback block size — CoreAudio on
+# the built-in MacBook Pro microphone delivers 15 frames every 0.9375 ms, which an older
+# fixed 2 ms burst cutoff discarded entirely so only jitter-delayed blocks (>= 2 ms,
+# <= 7,500 Hz) survived and real 16 kHz speech was misread as 8 kHz and upsampled 2x into
+# half-speed word salad. Inside each bucket normal jitter and its immediate catch-up
+# cancel out; buckets dominated by a stall wait or a catch-up burst right after a stall
+# or pause (blocks arriving faster than 4x the highest real rate) are excluded, then a
+# 5-bucket rolling median removes residual impulses while keeping step edges sharp. A
+# non-expected run must last at least RATE_MIN_RUN_S across RATE_MIN_BUCKETS steady
+# buckets and RATE_MIN_BLOCKS blocks, snapped to the rate asked for within RATE_TOLERANCE
+# or the nearest standard CoreAudio rate; a switch with no pause is placed at the block
+# maximising cumulative frame separation between the two rates (RateMeter.segments).
+RATE_BUCKET_S = 0.05
+RATE_MIN_RUN_S = 0.25
+RATE_MIN_BUCKETS = 4
 RATE_MIN_BLOCKS = 10
 RATE_TOLERANCE = 0.2
 RATE_GAP_S = 0.5
-# The last window before the end or a pause can be shorter, judged from this much.
-RATE_TAIL_S = 0.25
-RATE_TAIL_BLOCKS = 20
-# Blocks closer together than this came in a burst: held back by a stalled callback.
-RATE_BURST_S = 0.002
 STANDARD_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 # How often a shown recording looks for the default input changing under it, and how
 # long the pill then names the new one.
@@ -184,6 +193,7 @@ def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None):
         _v2t_tap = None
 
         def _create_event_tap(self):
+            priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
             self._v2t_tap = super()._create_event_tap()
             return self._v2t_tap
 
@@ -435,164 +445,226 @@ class RateMeter:
         """(start, end, rate) runs covering every frame: the rate each stretch really
         came at. Frames that cannot be judged (too few blocks, untimed) take the rate of
         the stretch before them, or of the first that can be judged, or `expected`."""
-        # Each block's own rate, its frames over the time since the block before; none
-        # for the first block, the first after a pause, and a block in a burst (held
-        # back by a stalled callback, then delivered at once).
-        paced: list[float | None] = []
-        gaps: list[float] = []
-        for index, frames in enumerate(self.counts):
-            gap = self.times[index] - self.times[index - 1] if index else 0.0
-            gaps.append(gap)
-            paced.append(frames / gap if index and RATE_BURST_S <= gap <= RATE_GAP_S else None)
-        # Windows of RATE_WINDOW_S of arrivals, cut at pauses: [first block, end block,
-        # seconds, starts after a pause, timed frames, pause before it in seconds]
-        windows: list[list] = []
-        for index, frames in enumerate(self.counts):
-            gap = self.times[index] - self.times[index - 1] if index else None
-            if not windows or gap is None or not 0 <= gap <= RATE_GAP_S:
-                pause = gap if gap is not None and gap > RATE_GAP_S else 0.0
-                windows.append([index, index + 1, 0.0, True, 0, pause])
-                continue
-            window = windows[-1]
-            if window[2] >= RATE_WINDOW_S:
-                window = [index, index, 0.0, False, 0, 0.0]
-                windows.append(window)
-            window[1] = index + 1
-            window[2] += gap
-            window[4] += frames
-        count = len(windows)
-
-        def measure(blocks: list[int]) -> float | None:
-            """These blocks' frames over their gaps, left out the blocks of a stall: its
-            long wait (over three times the usual gap) and its burst (no gap)."""
-            usual = sorted(gaps[at] for at in blocks if paced[at] is not None)
-            if not usual:
-                return None
-            longest = 3 * usual[len(usual) // 2]
-            kept = [at for at in blocks if paced[at] is not None and gaps[at] <= longest]
-            seconds = sum(gaps[at] for at in kept)
-            return sum(self.counts[at] for at in kept) / seconds if seconds > 0 else None
-
-        rates: list[int | None] = []
-        previous = expected
-        for index, (first, end, seconds, *_rest) in enumerate(windows):
-            blocks = list(range(first, end))
-            timed = [at for at in blocks if paced[at] is not None]
-            # the last window before a pause or the end may be short: judged from less
-            last = index == count - 1 or windows[index + 1][3]
-            least_s, least_blocks = (RATE_TAIL_S, RATE_TAIL_BLOCKS) if last else (RATE_WINDOW_S / 2, RATE_MIN_BLOCKS)
-            rate = measure(blocks) if len(timed) >= least_blocks and seconds >= least_s else None
-            if rate is None:
-                rates.append(None)
-                continue
-            rate = _snap_rate(rate, expected)
-            if rate != previous:
-                # a switch in this window: its blocks clearly off the rate before give
-                # the new one (the whole window reads a rate between the two). Clearly:
-                # beyond halfway to that reading, and beyond the callback's jitter.
-                # Halfway is taken again from the new rate those blocks give.
-                guess = rate
-                for _ in range(2):
-                    apart = max(math.log(1.3), abs(math.log(guess / previous)) / 2)
-                    off = [at for at in timed if abs(math.log(paced[at] / previous)) > apart]
-                    if len(off) < RATE_TAIL_BLOCKS or sum(gaps[at] for at in off) < RATE_TAIL_S:
-                        break
-                    guess = measure(off) or guess
-                    rate = _snap_rate(guess, expected)
-            rates.append(rate)
-            previous = rate
-        # A window counts as off only when a neighbour agrees with it, or, the last one
-        # judged (a switch near the end has no window after it), when it and those
-        # before it back to the last judged one do not average back to `expected`, as a
-        # stall and its burst do; a pause counts in that average only when a burst
-        # follows it (a microphone that went away sent nothing meanwhile).
-        judged_at = [index for index, rate in enumerate(rates) if rate is not None]
-        agreed = list(rates)
-        for index, rate in enumerate(rates):
-            if rate is None or rate == expected:
-                continue
-            neighbours = rates[max(0, index - 1) : index] + rates[index + 1 : index + 2]
-            if rate in neighbours:
-                continue
-            if index == judged_at[-1]:
-                before = [at for at in judged_at if at < index]
-                if not before:
-                    continue  # judged alone: nothing to say it is a stall
-                span = windows[before[-1] :]
-                frames = span[0][4] + sum(sum(self.counts[w[0] : w[1]]) for w in span[1:])
-                seconds = span[0][2]
-                for w in span[1:]:
-                    burst = sum(
-                        self.counts[at] for at in range(w[0] + 1, w[1])
-                        if self.times[at] - self.times[at - 1] < RATE_BURST_S
-                    )
-                    seconds += w[2] + (w[5] if burst >= expected * w[5] / 4 else 0.0)
-                if _snap_rate(frames / seconds, expected) != expected:
-                    continue
-            agreed[index] = None
-        known = next((rate for rate in agreed if rate is not None), expected)
-        filled = []
-        for rate in agreed:
-            known = rate if rate is not None else known
-            filled.append(known)
-        # A device does not move between two close rates (44.1 and 48 kHz) within a
-        # second: neighbours off at close rates are one rate, the longer one's, and a
-        # short window's reading carries more of the callback's jitter.
-        for index in range(1, count):
-            a, b = filled[index - 1], filled[index]
-            if a != b and expected not in (a, b) and abs(math.log(a / b)) < math.log(1 + RATE_TOLERANCE):
-                if windows[index][2] <= windows[index - 1][2]:
-                    filled[index] = a
-                else:
-                    filled[index - 1] = b
-        # Where the rate changes between two windows with no pause, the switch falls in
-        # one of them: put it at the block that best separates the two rates.
+        n = len(self.counts)
         offsets = [self.prefilled]
         for frames in self.counts:
             offsets.append(offsets[-1] + frames)
-        changes: list[tuple[int, int]] = [(0, expected)]  # (first block, rate)
-        for index, (first, *_rest) in enumerate(windows):
-            # a recording is taken to start at the rate asked for, so a switch inside
-            # its first window is placed too (a stream off from the start moves it to 0)
-            old = filled[index - 1] if index else expected
-            if filled[index] != old:
-                new = filled[index]
-                if index == 0 or not windows[index][3]:
-                    low, high = windows[max(0, index - 1)][0], windows[index][1]
+        total = offsets[-1]
+        if n < 2:
+            return [(0, total, expected)] if total else []
 
-                    def nearer(rate: float, to: int, other: int) -> bool:
-                        return abs(math.log(rate / to)) < abs(math.log(rate / other))
+        gaps = [0.0] + [self.times[i] - self.times[i - 1] for i in range(1, n)]
+        # A block arriving faster than 4x the highest real rate is a buffered burst
+        # draining after a callback stall, not real-time capture.
+        burst_rate = 4.0 * max(expected, max(STANDARD_RATES))
 
-                    score = sum(1 for rate in paced[low:high] if rate is not None and nearer(rate, new, old))
-                    best, first = score, low
-                    for at in range(low, high):
-                        rate = paced[at]
-                        if rate is not None:
-                            score += 1 if nearer(rate, old, new) else -1 if nearer(rate, new, old) else 0
-                        if score > best:
-                            best, first = score, at + 1
-                changes.append((first, new))
+        # Split into continuous stretches separated by pauses (> RATE_GAP_S) or clock steps.
+        stretches: list[tuple[int, int, bool]] = []
+        start, after_pause = 0, False
+        for i in range(1, n):
+            if not 0.0 <= gaps[i] <= RATE_GAP_S:
+                stretches.append((start, i, after_pause))
+                start = i
+                after_pause = gaps[i] > RATE_GAP_S
+        stretches.append((start, n, after_pause))
+
+        stretch_runs: list[list[tuple[int, int, int | None]]] = []
+        for s_lo, s_hi, s_after_pause in stretches:
+            # Group timed blocks (s_lo + 1 .. s_hi - 1) into >= RATE_BUCKET_S wall-clock buckets:
+            # [blk_lo, blk_hi, frames, dt, burst_frames, max_gap]
+            buckets: list[list] = []
+            b_lo = s_lo + 1
+            b_frames, b_dt, b_burst, b_max_gap = 0, 0.0, 0, 0.0
+            for i in range(s_lo + 1, s_hi):
+                frames = self.counts[i]
+                gap = gaps[i]
+                b_frames += frames
+                b_dt += gap
+                if gap > b_max_gap:
+                    b_max_gap = gap
+                if gap <= 0.0 or frames / gap > burst_rate:
+                    b_burst += frames
+                if b_dt >= RATE_BUCKET_S:
+                    buckets.append([b_lo, i + 1, b_frames, b_dt, b_burst, b_max_gap])
+                    b_lo = i + 1
+                    b_frames, b_dt, b_burst, b_max_gap = 0, 0.0, 0, 0.0
+            if b_lo < s_hi:
+                if buckets:
+                    buckets[-1][1] = s_hi
+                    buckets[-1][2] += b_frames
+                    buckets[-1][3] += b_dt
+                    buckets[-1][4] += b_burst
+                    buckets[-1][5] = max(buckets[-1][5], b_max_gap)
+                elif b_dt > 0.0:
+                    buckets.append([b_lo, s_hi, b_frames, b_dt, b_burst, b_max_gap])
+
+            def usual_gap(blk_lo: int, blk_hi: int, s_lo=s_lo, s_hi=s_hi) -> float:
+                """The usual block gap around blocks blk_lo..blk_hi-1: the larger of the
+                median gaps in the RATE_GAP_S before and after them. Judged locally, not
+                over the whole stretch: after a switch with no pause from a headset's
+                64 ms blocks to the built-in microphone's 0.94 ms ones, the small blocks
+                outnumber the large and a stretch-wide median made every headset bucket
+                look like a stall (#314). The larger side, so a catch-up burst's
+                near-zero gaps on one side of a stall do not hide it."""
+                start, end = self.times[blk_lo - 1], self.times[blk_hi - 1]
+                before = bisect.bisect_left(self.times, start - RATE_GAP_S, s_lo + 1, blk_lo)
+                after = bisect.bisect_right(self.times, end + RATE_GAP_S, blk_hi, s_hi)
+                sides = (
+                    [gaps[i] for i in range(before, blk_lo) if gaps[i] > 0.0],
+                    [gaps[i] for i in range(blk_hi, after) if gaps[i] > 0.0],
+                )
+                medians = [statistics.median(side) for side in sides if side]
+                if medians:
+                    return max(medians)
+                # nothing around it (a stretch of one bucket): the stretch's own median
+                own = [gaps[i] for i in range(s_lo + 1, s_hi) if gaps[i] > 0.0]
+                return statistics.median(own) if own else 0.0
+
+            # A stall wait: a gap of at least one bucket and > 3x the usual block gap.
+            # Only buckets with such a long gap need the (slower) local look.
+            stall_wait = [
+                b[5] >= RATE_BUCKET_S and b[5] > 3 * usual_gap(b[0], b[1]) for b in buckets
+            ]
+
+            # Exclude empty buckets, buckets containing a stall wait, and catch-up burst
+            # buckets right after a pause or stall gap.
+            steady_idx: list[int] = []
+            for idx, b in enumerate(buckets):
+                if b[2] <= 0:
+                    continue
+                after_stall = (idx == 0 and s_after_pause) or (idx > 0 and stall_wait[idx - 1])
+                is_stall_burst = after_stall and b[4] * 2 >= b[2]
+                if not stall_wait[idx] and not is_stall_burst:
+                    steady_idx.append(idx)
+
+            steady_blocks = sum(buckets[idx][1] - buckets[idx][0] for idx in steady_idx)
+            steady_dt = sum(buckets[idx][3] for idx in steady_idx)
+            if (
+                len(steady_idx) < RATE_MIN_BUCKETS
+                or steady_blocks < RATE_MIN_BLOCKS
+                or steady_dt < RATE_MIN_RUN_S
+            ):
+                stretch_runs.append([(s_lo, s_hi, None)])
+                continue
+
+            s_rates = [buckets[idx][2] / buckets[idx][3] for idx in steady_idx]
+            ns = len(steady_idx)
+            width = min(5, ns)
+            half = width // 2
+            smooth = [
+                statistics.median(s_rates[lo_w : lo_w + width])
+                for pos in range(ns)
+                for lo_w in (max(0, min(pos - half, ns - width)),)
+            ]
+            snapped = [_snap_rate(r, expected) for r in smooth]
+
+            # Group consecutive steady buckets at the same (or close non-expected) rate:
+            # neighbours such as 44.1 and 48 kHz do not alternate within a second.
+            groups: list[list] = []
+            for pos, rate in enumerate(snapped):
+                if groups and (
+                    groups[-1][2] == rate
+                    or (
+                        expected not in (groups[-1][2], rate)
+                        and abs(math.log(groups[-1][2] / rate)) < math.log(1 + RATE_TOLERANCE)
+                    )
+                ):
+                    groups[-1][1] = pos + 1
+                else:
+                    groups.append([pos, pos + 1, rate])
+
+            judged: list[list] = []
+            for p_lo, p_hi, _rate in groups:
+                g_indices = steady_idx[p_lo:p_hi]
+                g_dt = sum(buckets[j][3] for j in g_indices)
+                g_blocks = sum(buckets[j][1] - buckets[j][0] for j in g_indices)
+                g_rate: int | None = _snap_rate(statistics.median(s_rates[p_lo:p_hi]), expected)
+                if g_rate != expected:
+                    if (
+                        (p_hi - p_lo) < RATE_MIN_BUCKETS
+                        or g_dt < RATE_MIN_RUN_S
+                        or g_blocks < RATE_MIN_BLOCKS
+                    ):
+                        g_rate = None
+                elif (p_hi - p_lo) < 2 and g_dt < RATE_MIN_RUN_S / 2:
+                    g_rate = None
+                judged.append([p_lo, p_hi, g_rate])
+
+            first_known = next((g[2] for g in judged if g[2] is not None), None)
+            if first_known is None:
+                stretch_runs.append([(s_lo, s_hi, None)])
+                continue
+            cur = first_known
+            merged: list[list] = []
+            for p_lo, p_hi, g_rate in judged:
+                cur = g_rate if g_rate is not None else cur
+                if merged and merged[-1][2] == cur:
+                    merged[-1][1] = p_hi
+                else:
+                    merged.append([p_lo, p_hi, cur])
+
+            # Place each transition between two rates at the block that best separates
+            # cumulative frames from the geometric midpoint rate.
+            blk_runs: list[tuple[int, int, int | None]] = []
+            cut = s_lo
+            for idx, (p_lo, p_hi, rate) in enumerate(merged):
+                if idx + 1 < len(merged):
+                    nxt_rate = merged[idx + 1][2]
+                    b_left = steady_idx[max(p_lo, p_hi - 2)]
+                    b_right = steady_idx[min(merged[idx + 1][1] - 1, p_hi + 1)]
+                    lo_blk = buckets[b_left][0]
+                    hi_blk = buckets[b_right][1]
+                    mid = math.sqrt(rate * nxt_rate)
+                    sign = 1.0 if nxt_rate > rate else -1.0
+                    prefix, best_val, best_blk = 0.0, 0.0, lo_blk
+                    for blk in range(lo_blk, hi_blk):
+                        prefix += sign * (self.counts[blk] - mid * gaps[blk])
+                        if prefix < best_val:
+                            best_val = prefix
+                            best_blk = blk + 1
+                    next_cut = max(cut, best_blk)
+                else:
+                    next_cut = s_hi
+                if next_cut > cut:
+                    blk_runs.append((cut, next_cut, rate))
+                    cut = next_cut
+            stretch_runs.append(blk_runs)
+
+        known = next(
+            (rate for runs in stretch_runs for _a, _b, rate in runs if rate is not None),
+            expected,
+        )
         runs: list[tuple[int, int, int]] = []
         if self.prefilled:
             runs.append((0, self.prefilled, expected))
-        for number, (first, rate) in enumerate(changes):
-            end = changes[number + 1][0] if number + 1 < len(changes) else len(self.counts)
-            lo, hi = offsets[first], offsets[end]
-            if hi <= lo:
-                continue
-            if runs and runs[-1][2] == rate:
-                runs[-1] = (runs[-1][0], hi, rate)
-            else:
-                runs.append((lo, hi, rate))
+        for stretch in stretch_runs:
+            for b_lo, b_hi, rate in stretch:
+                known = rate if rate is not None else known
+                lo, hi = offsets[b_lo], offsets[b_hi]
+                if hi <= lo:
+                    continue
+                if runs and runs[-1][2] == known:
+                    runs[-1] = (runs[-1][0], hi, known)
+                else:
+                    runs.append((lo, hi, known))
         return runs
 
 
 def _snap_rate(measured: float, expected: int) -> int:
     """The rate a stream measured at `measured` frames a second runs at: `expected`
     within RATE_TOLERANCE, else the nearest of it and the standard rates."""
+    if measured <= 0:
+        return expected
     if abs(measured / expected - 1) <= RATE_TOLERANCE:
         return expected
     return min((expected, *STANDARD_RATES), key=lambda rate: abs(math.log(measured / rate)))
+
+
+def pcm16(audio: np.ndarray) -> np.ndarray:
+    """16-bit PCM of float audio (full scale 1). Clipped first: resampling overshoots
+    ±1.0 on loud transients, and a bare int16 cast wraps those samples into
+    full-scale clicks of the opposite sign (#312)."""
+    return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
 
 
 def resample_runs(audio: np.ndarray, runs: list[tuple[int, int, int]], rate: int) -> np.ndarray:
@@ -649,6 +721,19 @@ def _notify(title: str, text: str) -> None:
         pass
 
 
+def _pasteboard_items(saved: list) -> list:
+    """NSPasteboardItems holding each saved item's types and data."""
+    from AppKit import NSPasteboardItem
+
+    items = []
+    for values in saved:
+        item = NSPasteboardItem.alloc().init()
+        for kind, data in values:
+            item.setData_forType_(data, kind)
+        items.append(item)
+    return items
+
+
 def _tail(text: str, limit: int = 80) -> str:
     """The last `limit` characters of a partial transcript, cut on a word."""
     flat = " ".join(text.split())
@@ -693,6 +778,27 @@ def check_and_request_permissions() -> bool:
     return newly_granted
 
 
+def _frontmost_app() -> tuple[str | None, str | None]:
+    """`(localizedName, bundleIdentifier)` of the frontmost macOS app, or `(None, None)`.
+
+    Read at dictation start so per-app processing mode (#233) knows whether the user
+    is dictating into a terminal, editor, agent, browser or chat window.
+    """
+    if sys.platform != "darwin":
+        return None, None
+    try:
+        import AppKit
+
+        front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+        if front is None:
+            return None, None
+        name = front.localizedName()
+        bundle = front.bundleIdentifier()
+        return (str(name) if name else None, str(bundle) if bundle else None)
+    except Exception:
+        return None, None
+
+
 class LiveTranscription:
     """A recording being transcribed while it is still going (issue #12).
 
@@ -702,8 +808,13 @@ class LiveTranscription:
     until the hotkey thread calls `finish` or `cancel`.
     """
 
-    def __init__(self, frames: list[np.ndarray]):
+    def __init__(
+        self,
+        frames: list[np.ndarray],
+        target_app: tuple[str | None, str | None] | None = None,
+    ):
         self.frames = frames
+        self.target_app = target_app
         self.fed = 0  # frames already handed to the feeder
         self.done = threading.Event()
         self.cancelled = False
@@ -766,6 +877,7 @@ class VoiceToText:
         self.cancelled_audio = None  # one recoverable clip, held in memory only
         self.cancelled_job = None
         self.undo_requested = threading.Event()
+        self.warm_stt_requested = threading.Event()
         self.undo_timer = None  # running while a cancelled dictation is recoverable
         self.undo_key_down = False  # a Cmd+Z press taken for undo, until its key-up
         self.frames: list[np.ndarray] = []
@@ -790,6 +902,7 @@ class VoiceToText:
         self.shutdown_read_fd = None
         self.shutdown_write_fd = None
         self.instance_lock = None
+        self._engine_activity = None
         self.stopping = False
         self.finalizing_recording = False
         self.startup_complete = False
@@ -824,6 +937,8 @@ class VoiceToText:
         self.notice_until = 0.0
         self.partial = ""  # the recording's live words, resent with a notice's status
         self.rate_info: dict = {}  # the rate check's history fields for the job in hand
+        self.kept_audio: Path | None = None  # kept WAV in run/recordings/ for the job in hand
+        self.kept_audio_ts: str | None = None  # UTC ISO timestamp shared with its history row
         self.park_timer: threading.Timer | None = None
         self.warning = ""  # about the last dictation, shown until the next one
         self.shown = False  # the recording is past the hold threshold and visible
@@ -855,12 +970,38 @@ class VoiceToText:
         # Esc's choice on the tap and the paste decision, each a few instructions long
         # under this lock, so one always sees the other (never held while waiting)
         self.paste_gate = threading.Lock()
+        # Held while a paste reads and writes the clipboard and while a restore runs, so a
+        # paste never saves a clipboard a restore is about to change.
+        self.restore_lock = threading.RLock()
+        self.pending_restore = None  # (timer, restore) for the clipboard a paste replaced
         self.esc_waiting = 0  # Esc cancels queued in key_events, not yet handled
         self.hotkey_thread: threading.Thread | None = None
         self.vocabulary: list[str] = []  # from dictionary.txt; refreshed per dictation
         self.replacements: list[tuple[str, str]] = []
         self.dictionary_mtime = -1.0
+        self.target_app: tuple[str | None, str | None] | None = None
+        self._job_target_apps: dict[int, tuple[str | None, str | None] | None] = {}
         self.status_details = self._details(cfg)
+
+    def _processing_mode_for(
+        self, target_app: tuple[str | None, str | None] | None
+    ) -> tuple[str, str]:
+        """Resolve `(processing_mode, source)` for `target_app` under current config."""
+        if self.cleaner is None and not self.cleanup_failed:
+            return "none", "off"
+        app_name, bundle_id = target_app if target_app else (None, None)
+        effective = (
+            self.cfg
+            if self.cfg.cleanup_enabled
+            else Config(
+                cleanup_enabled=True,
+                cleanup_per_app=self.cfg.cleanup_per_app,
+                app_modes=self.cfg.app_modes,
+            )
+        )
+        return config.processing_mode_for_app(
+            effective, app_name=app_name, bundle_id=bundle_id
+        )
 
     @staticmethod
     def _details(cfg: Config) -> dict:
@@ -1031,6 +1172,9 @@ class VoiceToText:
             "The microphone stop never finished (a macOS audio deadlock, "
             "PortAudio#1174); restarting v2t to release it"
         )
+        self.settle_clipboard()
+        if self.stopping:  # a Stop or Quit during that wait: the run loop shuts down instead
+            return
         self._clear_status()
         sys.stdout.flush()
         sys.stderr.flush()
@@ -1168,6 +1312,7 @@ class VoiceToText:
         self._await_mic_closed(MIC_STUCK_S)  # the last dictation's stop, if still running
         if self.stopping:  # a Stop that arrived meanwhile wins: shut down, don't restart
             return
+        self.settle_clipboard()
         self._clear_status()
         sys.stdout.flush()
         sys.stderr.flush()
@@ -1250,8 +1395,11 @@ class VoiceToText:
         """Whether a kept stream must not be reused: the default input changed, another
         app changed its nominal rate, or the last recording came at the wrong rate. A
         stream opened at one rate can go on delivering another, unlabelled (#241)."""
-        if self._input_changed() or self.rate_mismatch_seen:
-            return True
+        return self._input_changed() or self.rate_mismatch_seen or self._nominal_rate_changed()
+
+    def _nominal_rate_changed(self) -> bool:
+        """Whether another app changed the input's nominal rate since v2t last opened it
+        (an unreadable rate is not known to have changed)."""
         rate = _input_nominal_rate(self.devices_input_id)
         return rate is not None and self.input_rate is not None and rate != self.input_rate
 
@@ -1313,7 +1461,14 @@ class VoiceToText:
                         self.recording = True
                 else:
                     opened_at = time.perf_counter()
-                    refresh = not self._devices_current() or self.rate_mismatch_seen
+                    # PortAudio's device list is a snapshot: a new default input, a
+                    # mismatch seen, or a nominal rate another app changed (#313) all
+                    # leave it describing the device as it was, so re-read it first
+                    refresh = (
+                        not self._devices_current()
+                        or self.rate_mismatch_seen
+                        or self._nominal_rate_changed()
+                    )
                     try:
                         self.open_phases = self._open_stream(refresh)
                     except Exception as error:
@@ -1356,6 +1511,7 @@ class VoiceToText:
             self.cancel_requested = False
             self.current_audio = None
             self.delivered = False
+            self.target_app = _frontmost_app()
             self.recording_input_id = self.default_seen_id = self.devices_input_id
             if show:
                 self._show_recording()
@@ -1383,11 +1539,16 @@ class VoiceToText:
                     subprocess.run(["nowplaying-cli", "pause"], check=False)
             self._set_state("recording")
             logger.info("Recording...")
-            # the cleanup model's memory comes back while the user speaks, not after (#168)
-            getattr(self.cleaner, "prefetch", lambda: None)()
+            # the models' memory comes back while the user speaks, not after (#168)
+            getattr(self.stt, "prefetch", lambda: None)()
+            processing_mode, _ = self._processing_mode_for(self.target_app)
+            if processing_mode == "cleanup":
+                getattr(self.cleaner, "prefetch", lambda: None)()
             if self.can_stream():
-                self.live = LiveTranscription(self.frames)
+                self.live = LiveTranscription(self.frames, target_app=self.target_app)
                 self.jobs.put(self.live)
+            else:
+                self.warm_stt_requested.set()
 
     def can_stream(self) -> bool:
         """Whether recordings are transcribed while they happen.
@@ -1465,6 +1626,7 @@ class VoiceToText:
                 elif self.frames:
                     frames, self.frames = self.frames, []
                     self.processing = True
+                    self._job_target_apps[id(frames)] = self.target_app
                     self.jobs.put((frames, duration))
                     self._await_cleanup_shown()
                 else:
@@ -1482,43 +1644,63 @@ class VoiceToText:
         elif self.cleanup_pending:
             self._set_state("loading-cleanup")
 
-    def process_audio(self, frames: list[np.ndarray], audio_s: float):
+    def process_audio(
+        self,
+        frames: list[np.ndarray],
+        audio_s: float,
+        target_app: tuple[str | None, str | None] | None = None,
+    ):
         next_state, error_message, levels = "idle", "", None
+        if target_app is None:
+            target_app = self._job_target_apps.pop(id(frames), None)
+        else:
+            self._job_target_apps.pop(id(frames), None)
         self.rate_info = {}
-        try:
-            if self.cancel_requested:
-                return
-            self.current_audio = (frames, audio_s)
-            self._set_state("transcribing")
-            audio = self._measured_audio(frames)
-            self._keep_audio(audio)
-            levels = audio_levels(audio, self.cfg.sample_rate)
-            if levels["peak"] < 1e-4:  # dead silence == no mic access, not a quiet room
-                error_message = self._no_audio(audio_s, levels)
-                next_state = "error"
-                return
-            logger.info("Transcribing...")
-            self.refresh_dictionary()
-            t0 = time.perf_counter()
-            raw_text = self._transcribe_whole(audio)
-            stt_s = time.perf_counter() - t0
-            logger.info(f"Transcribed {len(raw_text)} characters ({stt_s:.2f}s)")
-            if not raw_text:
-                self._no_speech(audio_s, levels, stt_s)
-                return
+        self.kept_audio = None
+        self.kept_audio_ts = None
+        priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
+        with priority.activity("Voice2Text active dictation", latency_critical=True):
+            try:
+                if self.cancel_requested:
+                    return
+                self.current_audio = (frames, audio_s)
+                self._set_state("transcribing")
+                audio = self._measured_audio(frames)
+                self._keep_audio(audio)
+                levels = audio_levels(audio, self.cfg.sample_rate)
+                if levels["peak"] < 1e-4:  # dead silence == no mic access, not a quiet room
+                    error_message = self._no_audio(audio_s, levels)
+                    next_state = "error"
+                    return
+                logger.info("Transcribing...")
+                self.refresh_dictionary()
+                t0 = time.perf_counter()
+                raw_text = self._transcribe_whole(audio)
+                stt_s = time.perf_counter() - t0
+                logger.info(f"Transcribed {len(raw_text)} characters ({stt_s:.2f}s)")
+                if not raw_text:
+                    self._no_speech(audio_s, levels, stt_s)
+                    return
 
-            self._deliver(raw_text, audio_s, stt_s, streamed=False, levels=levels)
-        except Exception as error:
-            next_state, error_message = "error", f"{type(error).__name__}: {error}"
-            logger.exception(f"Transcription failed: {error}")
-            if levels is not None:  # the audio was there: keep the failure on record
-                self._record(audio_s, levels, outcome=f"error: {error_message}")
-        finally:
-            self._restore_media()
-            if not self.stopping:
-                self._set_state(next_state, error_message)
-            self.processing = False
-            self.current_audio = None
+                self._deliver(
+                    raw_text,
+                    audio_s,
+                    stt_s,
+                    streamed=False,
+                    levels=levels,
+                    target_app=target_app,
+                )
+            except Exception as error:
+                next_state, error_message = "error", f"{type(error).__name__}: {error}"
+                logger.exception(f"Transcription failed: {error}")
+                if levels is not None:  # the audio was there: keep the failure on record
+                    self._record(audio_s, levels, outcome=f"error: {error_message}")
+            finally:
+                self._restore_media()
+                if not self.stopping:
+                    self._set_state(next_state, error_message)
+                self.processing = False
+                self.current_audio = None
 
     def _no_audio(self, audio_s: float, levels: dict) -> str:
         """The dead-input error: log it, open the Microphone pane once, record it."""
@@ -1558,22 +1740,38 @@ class VoiceToText:
         """One history row for the current recording, if history is on."""
         if not self.cfg.save_history:
             return
+        ts = fields.pop("ts", None) or self.kept_audio_ts
+        record = {
+            **({"ts": ts} if ts else {}),
+            "trigger": self.trigger,
+            "device": self.input_device,
+            "sample_rate": self.cfg.sample_rate,
+            "audio_s": round(audio_s, 2),
+            **levels,
+            "backend": self.cfg.backend,
+            "model": self.stt_model,
+            **self.rate_info,
+            **fields,
+        }
         try:
-            config.append_history(
-                {
-                    "trigger": self.trigger,
-                    "device": self.input_device,
-                    "sample_rate": self.cfg.sample_rate,
-                    "audio_s": round(audio_s, 2),
-                    **levels,
-                    "backend": self.cfg.backend,
-                    "model": self.stt_model,
-                    **self.rate_info,
-                    **fields,
-                }
-            )
+            row_id = config.append_history(record)
         except OSError as error:
             logger.warning(f"Could not save transcription history: {error}")
+            return
+        if (
+            self.kept_audio is not None
+            and isinstance(row_id, int)
+            and not isinstance(row_id, bool)
+            and row_id > 0
+        ):
+            stamp = config.recording_stamp(ts)
+            named = self.kept_audio.with_name(f"{stamp}-{row_id}.wav")
+            if named != self.kept_audio:
+                try:
+                    os.replace(self.kept_audio, named)
+                except OSError as error:
+                    logger.warning(f"Could not tag kept recording with history id {row_id}: {error}")
+            self.kept_audio = None
 
     def _measured_audio(self, frames: list[np.ndarray]) -> np.ndarray:
         """The recording as one array at the configured rate. A stretch whose blocks came
@@ -1603,33 +1801,67 @@ class VoiceToText:
                 seconds += (end - start) / rate
             self.rate_info["rate_segments"] = starts
         self.rate_mismatch_seen = True
+        elapsed = meter.times[-1] - meter.times[0] if len(meter.times) >= 2 else 0.0
         logger.warning(
             f"The microphone delivered {measured} Hz audio to a stream opened at {expected} Hz "
-            f"(the input changed under it?); resampled before transcribing"
+            f"({len(audio)} frames in {elapsed:.1f}s; the input changed under it?); resampled before transcribing"
         )
         return resample_runs(audio, runs, expected)
 
     def _keep_audio(self, audio: np.ndarray) -> None:
-        """Keep this recording's audio as run/last-recording.wav (owner-only, replaced
-        every time) so a dictation that came out cut can be transcribed again with
-        `v2t transcribe`. Never fatal: the transcription matters more than the copy."""
-        path = config.last_audio_path()
-        if not self.cfg.keep_last_audio:
-            path.unlink(
-                missing_ok=True
-            )  # retention off: keep nothing from before either
+        """Keep the last `keep_audio_count` recordings in run/recordings/ (owner-only,
+        tagged with the history row id once recorded) and hardlink the latest as
+        run/last-recording.wav, so any recent dictation that came out cut or wrong can
+        be transcribed again with `v2t transcribe`. Never fatal."""
+        last_path = config.last_audio_path()
+        rec_dir = config.recordings_dir()
+        keep_count = self.cfg.keep_audio_count if self.cfg.keep_last_audio else 0
+        if keep_count <= 0:
+            last_path.unlink(missing_ok=True)
+            if rec_dir.is_dir():
+                for entry in rec_dir.iterdir():
+                    if entry.is_file() and (
+                        entry.suffix == ".wav" or entry.name.endswith(".wav.tmp")
+                    ):
+                        entry.unlink(missing_ok=True)
+                try:
+                    rec_dir.rmdir()
+                except OSError:
+                    pass
+            self.kept_audio = None
+            self.kept_audio_ts = None
             return
-        temp_path = path.with_suffix(".wav.tmp")
+        temp_path = None
+        last_temp = last_path.with_suffix(".wav.tmp")
         try:
             config.ensure_dirs()
-            wavfile.write(
-                temp_path, self.cfg.sample_rate, (audio * 32767).astype(np.int16)
-            )
+            rec_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            rec_dir.chmod(0o700)
+            now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            stamp = config.recording_stamp(now_iso)
+            target = config.next_recording_path(stamp)
+            temp_path = target.with_suffix(".wav.tmp")
+            wavfile.write(temp_path, self.cfg.sample_rate, pcm16(audio))
             temp_path.chmod(0o600)
-            os.replace(temp_path, path)
+            os.replace(temp_path, target)
+            temp_path = None
+            last_temp.unlink(missing_ok=True)
+            try:
+                os.link(target, last_temp)
+            except OSError:
+                shutil.copy2(target, last_temp)
+                last_temp.chmod(0o600)
+            os.replace(last_temp, last_path)
+            others = [entry for entry in config.kept_recordings() if entry != target]
+            for stale in others[: max(0, len(others) - (keep_count - 1))]:
+                stale.unlink(missing_ok=True)
+            self.kept_audio = target
+            self.kept_audio_ts = now_iso
         except Exception as error:
             logger.warning(f"Could not keep the recording's audio: {error}")
-            temp_path.unlink(missing_ok=True)
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+            last_temp.unlink(missing_ok=True)
 
     def _transcribe_whole(self, audio: np.ndarray) -> str:
         """Whole-file decoding of one recording.
@@ -1643,9 +1875,7 @@ class VoiceToText:
         if isinstance(rate, int) and rate == self.cfg.sample_rate:
             return self.stt.decode(audio)
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-            wavfile.write(
-                f.name, self.cfg.sample_rate, (audio * 32767).astype(np.int16)
-            )
+            wavfile.write(f.name, self.cfg.sample_rate, pcm16(audio))
             temp_path = f.name
         try:
             return self.stt.transcribe(temp_path)
@@ -1670,6 +1900,12 @@ class VoiceToText:
         raw_text = None  # set once some decoder produced the text
         levels = None  # set once the recording's audio is in hand
         self.rate_info = {}
+        self.kept_audio = None
+        self.kept_audio_ts = None
+        priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
+        dictation_activity = priority.begin_activity(
+            "Voice2Text active dictation", latency_critical=True
+        )
         try:
             if live.cancelled:
                 return
@@ -1686,8 +1922,15 @@ class VoiceToText:
                 stream.start()
                 tail_previews = False
             logged = 0  # samples heard when the log last said so (Nemotron)
-            # off for the recording once a segment fails: then it is all cleaned after Stop
-            early = EarlyCleanup() if self.cleaner is not None else None
+            # off for the recording once a segment fails, or when this app uses mode `none`
+            live_mode, _ = self._processing_mode_for(live.target_app)
+            early = (
+                EarlyCleanup()
+                if self.cleaner is not None and live_mode == "cleanup"
+                else None
+            )
+            if not live.done.is_set():
+                self._warm_stt_if_idle()
             while True:
                 if self.stopping and not live.done.is_set():
                     live.cancel()  # shutdown mid-recording drops it, as before
@@ -1793,6 +2036,7 @@ class VoiceToText:
                 streamed=streamed,
                 levels=levels,
                 early=early,
+                target_app=live.target_app,
             )
         except Exception as error:
             with self.lifecycle_lock:
@@ -1813,7 +2057,8 @@ class VoiceToText:
                 )
                 try:
                     audio = self._measured_audio(live.frames)
-                    self._keep_audio(audio)  # a push may have failed before the keep
+                    if self.kept_audio is None:
+                        self._keep_audio(audio)  # a push may have failed before the keep
                     levels = audio_levels(audio, self.cfg.sample_rate)
                     raw_text = self._transcribe_whole(audio)
                     stt_s = time.perf_counter() - live.stopped_at
@@ -1827,6 +2072,7 @@ class VoiceToText:
                             stt_s,
                             streamed=False,
                             levels=levels,
+                            target_app=live.target_app,
                         )
                     else:
                         self._no_speech(live.duration, levels, stt_s)
@@ -1840,6 +2086,7 @@ class VoiceToText:
             if next_state == "error" and levels is not None:
                 self._record(live.duration, levels, outcome=f"error: {error_message}")
         finally:
+            priority.end_activity(dictation_activity)
             # Only a job that reached release here owns the idle/error transition:
             # a cancelled one was cleaned up by cancel_recording (a new recording
             # may already be running), a handed-back one is still recording.
@@ -1862,6 +2109,98 @@ class VoiceToText:
         )
         self._set_state("recording", partial=text)
 
+    def _apply_processing_mode(
+        self,
+        processing_mode: str,
+        raw_text: str,
+        early: EarlyCleanup | None,
+        target_app: tuple[str | None, str | None] | None,
+    ) -> tuple[str, float, dict, dict, bool]:
+        """Run the resolved per-app processing mode (`none` | `cleanup`; extensible for
+        future modes such as a terminal command mode).
+
+        Returns `(processed_text, elapsed_s, stats, extra, used_cleanup)`.
+        """
+        if processing_mode == "none" or self.cleaner is None:
+            if processing_mode == "none" and self.cleaner is not None and target_app:
+                app_label = target_app[0] or target_app[1]
+                if app_label:
+                    logger.info(f"Skipping cleanup for {app_label} (mode: none)")
+            return raw_text, 0.0, {}, {}, False
+        if processing_mode == "cleanup":
+            return self._run_cleanup_mode(raw_text, early)
+        logger.warning(f"Unknown processing mode {processing_mode!r}; keeping raw text")
+        return raw_text, 0.0, {}, {}, False
+
+    def _run_cleanup_mode(
+        self, raw_text: str, early: EarlyCleanup | None
+    ) -> tuple[str, float, dict, dict, bool]:
+        """The `cleanup` processing mode: LLM punctuation/filler pass with early segments."""
+        self._set_state("cleaning")
+        cleaned_text, cleanup_s, stats, extra = raw_text, 0.0, {}, {}
+        rest = early.stream.rest(raw_text) if early and early.parts else None
+        if early and early.parts and rest is None:
+            logger.warning(
+                "The transcript changed under the sentences cleaned while recording; "
+                "cleaning all of it"
+            )
+        to_clean = raw_text if rest is None else rest
+        logger.info("Cleaning up...")
+        stall_s = cleanup_stall_s(to_clean)
+        # Once past the stall mark, Python writes every thread's stack to stderr,
+        # which the menu app keeps in v2t.log; the watchdog is cancelled on time.
+        faulthandler.dump_traceback_later(stall_s)
+        try:
+            try:
+                if to_clean:
+                    cleaned_text, _ttft, cleanup_s = self.cleaner.cleanup(
+                        to_clean, self.cfg.mode
+                    )
+                    stats = getattr(self.cleaner, "last_stats", None)
+                else:  # Stop fell right after a cleaned sentence
+                    cleaned_text, cleanup_s, stats = "", 0.0, {}
+            finally:
+                faulthandler.cancel_dump_traceback_later()
+            if not isinstance(stats, dict):  # engines without chunk stats
+                stats = {}
+            if to_clean and not cleaned_text:
+                raise RuntimeError("empty response")
+            if rest is not None and early is not None:
+                cleaned_text = " ".join([*early.parts, cleaned_text]).strip()
+                stats = {
+                    key: stats.get(key, 0) + early.stats.get(key, 0)
+                    for key in {*stats, *early.stats}
+                }
+                extra = {
+                    "cleaned_while_recording": len(early.stream.taken),
+                    "early_cleanup_s": round(early.seconds, 3),
+                }
+            if cleanup_s > stall_s:
+                logger.warning(
+                    f"Cleanup took {cleanup_s:.1f}s, past its {stall_s:.1f}s stall mark: "
+                    "the thread stacks above show where each thread was"
+                )
+            logger.info(
+                f"Cleaned {len(cleaned_text)} characters ({cleanup_s:.2f}s"
+                + (
+                    f" after release; {len(early.stream.taken)} words cleaned while "
+                    f"recording in {early.seconds:.2f}s)"
+                    if extra and early is not None
+                    else ")"
+                )
+            )
+            if stats.get("guarded") or stats.get("limited"):
+                logger.warning(
+                    f"Cleanup kept raw text for {stats.get('guarded', 0)} chunk(s) "
+                    f"that changed length too much and {stats.get('limited', 0)} "
+                    f"that hit the token limit (of {stats.get('chunks', 0)})"
+                )
+        except Exception as e:
+            logger.error(f"LLM cleanup failed: {e}")
+            logger.warning("Falling back to raw transcription")
+            cleaned_text = raw_text
+        return cleaned_text, cleanup_s, stats, extra, True
+
     def _deliver(
         self,
         raw_text: str,
@@ -1870,8 +2209,9 @@ class VoiceToText:
         streamed: bool,
         levels: dict | None = None,
         early: EarlyCleanup | None = None,
+        target_app: tuple[str | None, str | None] | None = None,
     ) -> None:
-        """Clean up, paste and record one transcription. Raises on failure.
+        """Process, paste and record one transcription. Raises on failure.
 
         With `early`, the segments it cleaned while recording are kept and only the
         rest of `raw_text` is cleaned now, unless the text no longer begins with them.
@@ -1879,103 +2219,110 @@ class VoiceToText:
         if self.cancel_requested:
             return
         levels = levels or {}
-        if self.cleanup_failed:  # kept for `v2t history`, never pasted uncleaned (#212)
+        processing_mode, _mode_source = self._processing_mode_for(target_app)
+        app_label = (target_app[0] or target_app[1]) if target_app else None
+        if self.cleanup_failed and processing_mode == "cleanup":  # kept for `v2t history`, never pasted uncleaned (#212)
             logger.warning("Not pasted: the cleanup model did not load; the raw text is in history")
-            self._record(audio_s, levels, streamed=streamed, stt_s=round(stt_s, 3), raw=raw_text,
-                         outcome=f"error: {self.cleanup_failed}")
+            self._record(
+                audio_s,
+                levels,
+                streamed=streamed,
+                stt_s=round(stt_s, 3),
+                raw=raw_text,
+                app=app_label,
+                processing_mode=processing_mode,
+                outcome=f"error: {self.cleanup_failed}",
+            )
             return
-        cleaned_text, cleanup_s, stats = raw_text, 0.0, {}
-        extra: dict = {}
-        if self.cleaner is not None:
-            self._set_state("cleaning")
-            rest = early.stream.rest(raw_text) if early and early.parts else None
-            if early and early.parts and rest is None:
-                logger.warning(
-                    "The transcript changed under the sentences cleaned while recording; "
-                    "cleaning all of it"
-                )
-            to_clean = raw_text if rest is None else rest
-            logger.info("Cleaning up...")
-            stall_s = cleanup_stall_s(to_clean)
-            # Once past the stall mark, Python writes every thread's stack to stderr,
-            # which the menu app keeps in v2t.log; the watchdog is cancelled on time.
-            faulthandler.dump_traceback_later(stall_s)
-            try:
-                try:
-                    if to_clean:
-                        cleaned_text, _ttft, cleanup_s = self.cleaner.cleanup(
-                            to_clean, self.cfg.mode
-                        )
-                        stats = getattr(self.cleaner, "last_stats", None)
-                    else:  # Stop fell right after a cleaned sentence
-                        cleaned_text, cleanup_s, stats = "", 0.0, {}
-                finally:
-                    faulthandler.cancel_dump_traceback_later()
-                if not isinstance(stats, dict):  # engines without chunk stats
-                    stats = {}
-                if to_clean and not cleaned_text:
-                    raise RuntimeError("empty response")
-                if rest is not None and early is not None:
-                    cleaned_text = " ".join([*early.parts, cleaned_text]).strip()
-                    stats = {
-                        key: stats.get(key, 0) + early.stats.get(key, 0)
-                        for key in {*stats, *early.stats}
-                    }
-                    extra = {
-                        "cleaned_while_recording": len(early.stream.taken),
-                        "early_cleanup_s": round(early.seconds, 3),
-                    }
-                if cleanup_s > stall_s:
-                    logger.warning(
-                        f"Cleanup took {cleanup_s:.1f}s, past its {stall_s:.1f}s stall mark: "
-                        "the thread stacks above show where each thread was"
-                    )
-                logger.info(
-                    f"Cleaned {len(cleaned_text)} characters ({cleanup_s:.2f}s"
-                    + (
-                        f" after release; {len(early.stream.taken)} words cleaned while "
-                        f"recording in {early.seconds:.2f}s)"
-                        if extra and early is not None
-                        else ")"
-                    )
-                )
-                if stats.get("guarded") or stats.get("limited"):
-                    logger.warning(
-                        f"Cleanup kept raw text for {stats.get('guarded', 0)} chunk(s) "
-                        f"that changed length too much and {stats.get('limited', 0)} "
-                        f"that hit the token limit (of {stats.get('chunks', 0)})"
-                    )
-            except Exception as e:
-                logger.error(f"LLM cleanup failed: {e}")
-                logger.warning("Falling back to raw transcription")
-                cleaned_text = raw_text
+        cleaned_text, cleanup_s, stats, extra, used_cleanup = self._apply_processing_mode(
+            processing_mode, raw_text, early, target_app
+        )
         cleaned_text = config.join_spelled_acronyms(cleaned_text)
         fired = config.replacements_fired(cleaned_text, self.replacements)
         cleaned_text = config.apply_replacements(cleaned_text, self.replacements)
 
         t0 = time.perf_counter()
+        with self.lifecycle_lock:
+            if self.cancel_requested:
+                return
+        # Acquire the shared clipboard lease before publishing "delivering" so a
+        # recent-dictation paste finishes its delivery window and restores the user's
+        # clipboard first, and so a focus switch during the wait never pastes into
+        # the wrong app (#225).
+        intended_pid = self._frontmost_pid()
+        clipboard_lock = None
+        paste_error = None
+        try:
+            clipboard_lock, waited = self._acquire_clipboard_lock()
+            if waited and intended_pid is not None and self._frontmost_pid() != intended_pid:
+                paste_error = "destination app changed while waiting for clipboard"
+        except RuntimeError as error:
+            paste_error = str(error)
+
+        if paste_error is not None:
+            if clipboard_lock is not None:
+                try:
+                    os.close(clipboard_lock)
+                except OSError:
+                    pass
+            with self.lifecycle_lock:
+                if self.cancel_requested:
+                    return
+            logger.warning(f"Skipped paste ({paste_error}); transcript saved to history")
+            warning = self._warn_about_level(levels, audio_s)
+            self._record(
+                audio_s,
+                levels,
+                level_warning=warning or None,
+                streamed=streamed,
+                stt_s=round(stt_s, 3),
+                cleanup_engine=self.cfg.cleanup_engine if self.cleaner else None,
+                cleanup_model=self.cleaner.model_id if self.cleaner else None,
+                mode=self.cfg.mode,
+                cleanup_chunks=stats.get("chunks"),
+                cleanup_guarded=stats.get("guarded"),
+                cleanup_limited=stats.get("limited"),
+                cleanup_s=round(cleanup_s, 3),
+                replacements=len(fired),
+                raw=raw_text,
+                clean=cleaned_text,
+                outcome=f"error: {paste_error}",
+                **extra,
+            )
+            return
+
         # An Esc queued behind a hotkey event (the release that queued this dictation)
         # gets its turn before the paste decision; it is handled within milliseconds
         # unless a microphone is opening, so the wait is bounded.
         deadline = time.perf_counter() + 2.0
-        while True:
-            with self.lifecycle_lock:
-                if self.cancel_requested:
-                    return
-                # Serialize the final paste decision with Esc. Once pasted, Esc
-                # belongs to the target app; never claim that a paste was cancelled.
-                with self.paste_gate:
-                    go = not self.esc_waiting or time.perf_counter() >= deadline
+        self._pending_clipboard_lock = clipboard_lock
+        try:
+            while True:
+                with self.lifecycle_lock:
+                    if self.cancel_requested:
+                        return
+                    # Serialize the final paste decision with Esc. Once pasted, Esc
+                    # belongs to the target app; never claim that a paste was cancelled.
+                    with self.paste_gate:
+                        go = not self.esc_waiting or time.perf_counter() >= deadline
+                        if go:
+                            self.delivered = True
                     if go:
-                        self.delivered = True
-                if go:
-                    # The pill fades out as the paste lands, before the caret moves.
-                    self._set_state("delivering")
-                    self.paste_to_cursor(cleaned_text)
-                    break
-            time.sleep(0.01)  # outside the lock: the queued cancel needs it
+                        # The pill fades out as the paste lands, before the caret moves.
+                        self._set_state("delivering")
+                        self.paste_to_cursor(cleaned_text)
+                        break
+                time.sleep(0.01)  # outside the lock: the queued cancel needs it
+        finally:
+            leftover = getattr(self, "_pending_clipboard_lock", None)
+            self._pending_clipboard_lock = None
+            if leftover is not None:
+                try:
+                    os.close(leftover)
+                except OSError:
+                    pass
         paste_s = time.perf_counter() - t0
-        logger.success(f"Pasted ({paste_s:.2f}s including clipboard restore)")
+        logger.success(f"Pasted ({paste_s:.2f}s)")
 
         warning = self._warn_about_level(levels, audio_s)
         self._record(
@@ -1984,9 +2331,11 @@ class VoiceToText:
             level_warning=warning or None,
             streamed=streamed,
             stt_s=round(stt_s, 3),
-            cleanup_engine=self.cfg.cleanup_engine if self.cleaner else None,
-            cleanup_model=self.cleaner.model_id if self.cleaner else None,
+            cleanup_engine=self.cfg.cleanup_engine if used_cleanup else None,
+            cleanup_model=self.cleaner.model_id if used_cleanup and self.cleaner else None,
             mode=self.cfg.mode,
+            app=app_label,
+            processing_mode=processing_mode,
             cleanup_chunks=stats.get("chunks"),
             cleanup_guarded=stats.get("guarded"),
             cleanup_limited=stats.get("limited"),
@@ -1999,14 +2348,34 @@ class VoiceToText:
             **extra,
         )
 
+    def _warm_stt_if_idle(self) -> None:
+        """Run the speech model's idle warmup on the model-owning thread."""
+        try:
+            getattr(self.stt, "warm_if_idle", lambda: None)()
+        except Exception as error:
+            logger.warning(f"Speech model idle warmup failed: {error}")
+
+    def _warm_stt_while_recording(self) -> None:
+        """Warm a non-streaming speech model on the model-owning thread while recording."""
+        if not self.warm_stt_requested.is_set() or self.processing or not self.jobs.empty():
+            return
+        self.warm_stt_requested.clear()
+        if not (self.recording and self.shown) or self.stopping or self.stt is None:
+            return
+        priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
+        with priority.activity("Voice2Text active dictation", latency_critical=True):
+            self._warm_stt_if_idle()
+
     def process_next(self, timeout: float | None = None) -> bool:
         """Process one queued recording on the model-owning thread."""
         if self.undo_requested.is_set() and not self.processing:
             self.undo_requested.clear()
             self.undo_cancelled()
+        self._warm_stt_while_recording()
         try:
             job = self.jobs.get(timeout=timeout)
         except queue.Empty:
+            self._warm_stt_while_recording()
             return True
         if job is None:
             return False
@@ -2022,7 +2391,7 @@ class VoiceToText:
 
     def paste_to_cursor(self, text: str) -> None:
         """Paste at the cursor, preserving every native pasteboard representation."""
-        from AppKit import NSPasteboard, NSPasteboardItem, NSPasteboardTypeString
+        from AppKit import NSPasteboard
         from Quartz import (
             CGEventCreateKeyboardEvent,
             CGEventPost,
@@ -2031,7 +2400,90 @@ class VoiceToText:
             kCGHIDEventTap,
         )
 
-        pasteboard = NSPasteboard.generalPasteboard()
+        def command_v():
+            down = CGEventCreateKeyboardEvent(None, 9, True)
+            up = CGEventCreateKeyboardEvent(None, 9, False)
+            CGEventSetFlags(down, kCGEventFlagMaskCommand)
+            CGEventSetFlags(up, kCGEventFlagMaskCommand)
+            CGEventPost(kCGHIDEventTap, down)
+            CGEventPost(kCGHIDEventTap, up)
+
+        self._paste(NSPasteboard.generalPasteboard(), text, command_v)
+
+    def _paste(self, pasteboard, text: str, press) -> None:  # internal for tests
+        """Puts `text` on the clipboard, `press`es Cmd+V, and brings the clipboard it replaced back
+        CLIPBOARD_RESTORE_S later, unless something else has written the clipboard by then."""
+        from AppKit import NSPasteboardTypeString
+
+        with self.restore_lock:
+            self.restore_clipboard()  # an earlier paste's clipboard first, so it is the one saved
+            self._paste_locked(pasteboard, text, press, NSPasteboardTypeString)
+
+    def _frontmost_pid(self) -> int | None:
+        """Process ID of the currently frontmost macOS application, or None if unavailable."""
+        try:
+            from AppKit import NSWorkspace
+
+            app = NSWorkspace.sharedWorkspace().frontmostApplication()
+            return int(app.processIdentifier()) if app is not None else None
+        except Exception:
+            return None
+
+    def _acquire_clipboard_lock(self) -> tuple[int | None, bool]:
+        """Exclusive flock(2) on run/clipboard.lock shared with the Mac menu app's Recent
+        dictations menu (#225), held across a paste until its clipboard restore finishes.
+        Returns (fd_or_none_if_open_failed, waited). Raises RuntimeError on contention
+        timeout so the clipboard is never overwritten while another owner holds it."""
+        import fcntl
+
+        # Flush our own prior paste first so we never contend with our own lock fd.
+        self.restore_clipboard()
+
+        lock_path = config.run_dir() / "clipboard.lock"
+        try:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        except OSError:
+            return None, False
+        deadline = time.monotonic() + CLIPBOARD_RESTORE_S + 1.0
+        waited = False
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd, waited
+            except BlockingIOError:
+                waited = True
+                if time.monotonic() >= deadline:
+                    os.close(fd)
+                    raise RuntimeError("clipboard lease timed out") from None
+                time.sleep(0.025)
+            except OSError:
+                os.close(fd)
+                return None, waited
+
+    def _paste_locked(self, pasteboard, text: str, press, text_type) -> None:
+        handed = getattr(self, "_pending_clipboard_lock", None)
+        if handed is not None:
+            self._pending_clipboard_lock = None
+            lock_fd, waited = handed, False
+            intended_pid = None
+        else:
+            intended_pid = self._frontmost_pid()
+            lock_fd, waited = self._acquire_clipboard_lock()
+
+        def release_lock() -> None:
+            nonlocal lock_fd
+            if lock_fd is not None:
+                fd, lock_fd = lock_fd, None
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+        if waited and intended_pid is not None and self._frontmost_pid() != intended_pid:
+            release_lock()
+            raise RuntimeError("destination app changed while waiting for clipboard")
+
         saved = None
         for _ in range(2):
             snapshot_change = pasteboard.changeCount()
@@ -2047,35 +2499,56 @@ class VoiceToText:
                 saved = snapshot
                 break
         if saved is None:
+            release_lock()
             raise RuntimeError("clipboard changed while preparing paste")
         dictated_change = None
+
+        def restore():
+            try:
+                if dictated_change is not None and pasteboard.changeCount() != dictated_change:
+                    return  # the user (or an app) wrote the clipboard since: keep theirs
+                pasteboard.clearContents()
+                if saved:
+                    pasteboard.writeObjects_(_pasteboard_items(saved))
+            finally:
+                release_lock()
+
         try:
             pasteboard.clearContents()
-            if not pasteboard.setString_forType_(text, NSPasteboardTypeString):
+            if not pasteboard.setString_forType_(text, text_type):
                 raise RuntimeError("could not write to the clipboard")
             dictated_change = pasteboard.changeCount()
-            down = CGEventCreateKeyboardEvent(None, 9, True)
-            up = CGEventCreateKeyboardEvent(None, 9, False)
-            CGEventSetFlags(down, kCGEventFlagMaskCommand)
-            CGEventSetFlags(up, kCGEventFlagMaskCommand)
-            CGEventPost(kCGHIDEventTap, down)
-            CGEventPost(kCGHIDEventTap, up)
-            # Give slower targets time to consume the synthetic paste before restoration.
-            time.sleep(0.3)
-        finally:
-            should_restore = (
-                dictated_change is None or pasteboard.changeCount() == dictated_change
-            )
-            if should_restore:
-                pasteboard.clearContents()
-                restored = []
-                for values in saved:
-                    item = NSPasteboardItem.alloc().init()
-                    for kind, data in values:
-                        item.setData_forType_(data, kind)
-                    restored.append(item)
-                if restored:
-                    pasteboard.writeObjects_(restored)
+            press()
+        except BaseException:
+            restore()
+            raise
+        timer = threading.Timer(CLIPBOARD_RESTORE_S, lambda: self.restore_clipboard(only=restore))
+        self.pending_restore = (timer, restore)
+        timer.start()  # not a daemon: quitting v2t right after a paste still restores the clipboard
+
+    def restore_clipboard(self, only=None) -> None:
+        """Brings back the clipboard the last paste replaced, if that is still waiting; with
+        `only`, just when the one waiting is that paste's (a timer never restores a later one)."""
+        with self.restore_lock:
+            pending = self.pending_restore
+            if pending is None or (only is not None and pending[1] is not only):
+                return
+            self.pending_restore = None
+            timer, restore = pending
+            timer.cancel()
+            try:
+                restore()
+            except Exception as e:  # the timer's thread: a failure is logged, never raised into nothing
+                logger.error(f"Could not restore the clipboard: {e}")
+
+    def settle_clipboard(self) -> None:
+        """Before this process is replaced or ends: lets the last paste's target take it, then
+        brings the user's clipboard back, which an exec or a hard exit would otherwise lose."""
+        with self.restore_lock:
+            pending = self.pending_restore
+        if pending is not None:
+            pending[0].join(CLIPBOARD_RESTORE_S + 1)
+            self.restore_clipboard()
 
     # --- run loop -----------------------------------------------------------
     # --- hotkey: hold to talk, or double-tap for hands-free -----------------
@@ -2217,6 +2690,7 @@ class VoiceToText:
                     self.presses_pending -= kind == "down"
 
     def _hotkey_loop(self) -> None:
+        priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
         while True:
             self._handle_key_event(*self.key_events.get())
 
@@ -2519,6 +2993,9 @@ class VoiceToText:
             if not isinstance(job, tuple):  # the shutdown sentinel; no streamed jobs without a model
                 continue
             frames, duration = job
+            self._job_target_apps.pop(id(frames), None)
+            self.kept_audio = None
+            self.kept_audio_ts = None
             audio = self._measured_audio(frames)
             self._keep_audio(audio)
             self._record(duration, audio_levels(audio, self.cfg.sample_rate),
@@ -2638,6 +3115,8 @@ class VoiceToText:
             sys.exit(1)
         config.clear_last_error()
         config.ensure_dirs()
+        priority.set_important_io()
+        priority.set_thread_qos(priority.QOS_USER_INITIATED)
         started = time.perf_counter()
         self.hotkey = _resolve_hotkey(self.cfg.hotkey)
         # the hotkey library loads the Quartz bindings: 0.15 s warm, 4.5 s on a start that
@@ -2648,6 +3127,7 @@ class VoiceToText:
         signal.signal(signal.SIGINT, self._handle_signal)
         signal.signal(signal.SIGUSR1, self.request_undo)
         try:
+            self._engine_activity = priority.begin_activity("Voice2Text push-to-talk engine")
             self.warmup()
             self.startup_complete = True
             self._set_state("idle")
@@ -2671,6 +3151,7 @@ class VoiceToText:
                 # #244); the cleanup model loads while the helper prepares the speech model
                 self._load_deferred_cleanup()
                 self._load_deferred_stt()
+                priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
                 while listener.is_alive() and self._keep_running():
                     if not self.process_next(timeout=0.25):
                         break
@@ -2744,6 +3225,9 @@ class VoiceToText:
         mic_free = self._await_mic_closed(MIC_STUCK_S)
         self._restore_media()
         self._clear_status()
+        getattr(self.stt, "close", lambda: None)()
+        priority.end_activity(self._engine_activity)
+        self._engine_activity = None
         for fd in (self.shutdown_read_fd, self.shutdown_write_fd):
             if fd is not None:
                 os.close(fd)
@@ -2755,6 +3239,7 @@ class VoiceToText:
             # sounddevice's exit hook terminates PortAudio, which would wait on the
             # deadlocked CoreAudio lock forever and keep the microphone held.
             logger.warning("Microphone stop still stuck; exiting without PortAudio teardown")
+            self.settle_clipboard()
             sys.stdout.flush()
             sys.stderr.flush()
             os._exit(0)

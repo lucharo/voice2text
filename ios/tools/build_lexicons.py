@@ -11,16 +11,19 @@ Outputs are not committed: ios/setup.sh runs this before building.
     uv run tools/build_lexicons.py <out-dir>
 
 Format (little-endian), sorted by folded key bytes, then frequency descending:
-    "V2TL" u32 version=2, u32 count, u32 key_blob_len, u32 word_blob_len
+    "V2TL" u32 version=3, u32 count, u32 key_blob_len, u32 word_blob_len
     u32 key_offsets[count+1], u32 word_offsets[count+1], u8 freqs[count], key_blob, word_blob
     "BIGR" u32 pairs, u32 prev[pairs], u32 next[pairs], u8 cost[pairs], u8 lift[pairs]
+    "CTXT" u32 contexts, u32 c_pairs, u32 c_prev[contexts], u32 c_offsets[contexts+1], u8 c_backoff[contexts],
+           u32 c_next[c_pairs], i8 c_pmi[c_pairs]
 The folded key is what a typist can produce on the letter keys: lowercase, accents and ñ folded to their
 base letter, apostrophes and hyphens dropped ("don't" -> "dont", "año" -> "ano").
 
 The bigram section lists, for each word (an entry index; 0xFFFFFFFF for the start of a sentence), the words
 that most often follow it in the sentences, sorted by `prev` then by `cost`. `cost` is -ln P(next | prev) and
 `lift` is ln(P(next | prev) / P(next)), floored at 0; both in sixteenths of a nat. Version 1 files have no
-bigram section.
+bigram section. Version 3 adds `CTXT`: all seen pairs (not capped at 24) with absolute-discounted signed PMI
+and per-context backoff -ln(gamma(prev)), sorted by `c_next` within each context for O(log M) lookup.
 """
 import collections
 import gzip
@@ -34,7 +37,7 @@ import unicodedata
 import urllib.request
 from pathlib import Path
 
-BUILD = 4  # bump when the output changes for the same inputs, so setup.sh rebuilds
+BUILD = 5  # bump when the output changes for the same inputs, so setup.sh rebuilds
 COMMIT = "127336e9f29d69607eab55982324b210279ae8c5"  # LatinIME main, 2025-02-26
 URL = "https://android.googlesource.com/platform/packages/inputmethods/LatinIME/+/{commit}/dictionaries/{name}?format=TEXT"
 LISTS = {
@@ -47,6 +50,11 @@ TATOEBA_URL = ("https://huggingface.co/datasets/sentence-transformers/parallel-s
                f"{TATOEBA_REV}/en-es/train-00000-of-00001.parquet")
 TATOEBA_SHA = "b62747cc931b16ec95f265b37e3328c0ea9f211c2e0eb3ceb309d5932af37448"
 TATOEBA_COLUMN = {"en": "english", "es": "non_english"}
+# Matches fetch_misspellings.py: hold out every 200th sentence so RealTypoEval's correct-text rows stay out-of-sample.
+EVAL_SENTENCE_STRIDE = 200
+# Context scoring table (CTXT section): absolute-discounting signed PMI across all seen pairs (no top-24 cap).
+CTX_DISCOUNT = 0.75
+CTX_MIN_PREV = 2
 
 # AOSP flags words that are real but rarely meant when typing a message. They stay valid words (never
 # autocorrected away) but lose this many frequency steps (about 0.08 nats each), so "govt" and "GRU" stop
@@ -114,8 +122,11 @@ def sort_rows(entries: dict[str, tuple[int, str]]) -> list[tuple[bytes, int, str
     return sorted((key.encode(), -freq, word) for word, (freq, key) in entries.items())
 
 
-def bigrams(rows: list[tuple[bytes, int, str]], sentences: list[str]) -> list[tuple[int, int, int, int]]:
-    """(prev, next, cost, lift) rows for the bigram section."""
+def bigrams(rows: list[tuple[bytes, int, str]], sentences: list[str]) -> tuple[
+    list[tuple[int, int, int, int]],
+    list[tuple[int, int, list[tuple[int, int, int]]]],
+]:
+    """(prev, next, cost, lift) rows for BIGR, and (prev, neg_backoff_q, [(next, pmi_q, count)]) rows for CTXT."""
     # each lowercase spelling maps to its commonest entry ("i" -> "I"); followers must be lowercase words
     # or "I" and its contractions, so the corpus's names (Tom, Mary) are never predicted
     entry: dict[str, tuple[int, int]] = {}
@@ -136,26 +147,46 @@ def bigrams(rows: list[tuple[bytes, int, str]], sentences: list[str]) -> list[tu
         seq = ["^"] + toks
         prev_count.update(seq[:-1])
         pair.update(zip(seq, seq[1:]))
+    n1_plus: collections.Counter[str] = collections.Counter()
+    for a, _ in pair:
+        n1_plus[a] += 1
     total = sum(unigram.values())
     by_prev: dict[int, list[tuple[int, int, int]]] = collections.defaultdict(list)
+    ctx_by_prev: dict[int, list[tuple[int, int]]] = collections.defaultdict(list)
+    ctx_backoff: dict[int, int] = {}
     for (a, b), c in pair.items():
-        if c < MIN_PAIR or prev_count[a] < MIN_PREV or b not in entry:
+        if b not in entry:
             continue
         p = START if a == "^" else entry.get(a, (None,))[0]
         n = entry[b][0]
         if p is None or not followable(n):
             continue
-        cost = -math.log(c / prev_count[a])
-        lift = math.log(c * total / (prev_count[a] * unigram[b]))
-        by_prev[p].append((n, min(255, round(cost * 16)), max(0, min(255, round(lift * 16)))))
+        ca = prev_count[a]
+        if c >= MIN_PAIR and ca >= MIN_PREV:
+            cost = -math.log(c / ca)
+            lift = math.log(c * total / (ca * unigram[b]))
+            by_prev[p].append((n, min(255, round(cost * 16)), max(0, min(255, round(lift * 16)))))
+        if ca >= CTX_MIN_PREV:
+            gamma = CTX_DISCOUNT * n1_plus[a] / ca
+            if p not in ctx_backoff:
+                ctx_backoff[p] = max(0, min(255, round(-math.log(gamma) * 16)))
+            pw = unigram[b] / total
+            pmi = math.log((c - CTX_DISCOUNT) / (ca * pw) + gamma)
+            pmi_q = max(-128, min(127, round(pmi * 16)))
+            ctx_by_prev[p].append((n, pmi_q))
     out = []
     for p in sorted(by_prev):
         kept = sorted(by_prev[p], key=lambda r: (r[1], r[0]))[:START_FOLLOWERS if p == START else FOLLOWERS]
         out += [(p, n, cost, lift) for n, cost, lift in kept]
-    return out
+    ctx = [(p, ctx_backoff[p], sorted(ctx_by_prev[p], key=lambda r: r[0])) for p in sorted(ctx_by_prev)]
+    return out, ctx
 
 
-def compile_lexicon(rows: list[tuple[bytes, int, str]], pairs: list[tuple[int, int, int, int]]) -> bytes:
+def compile_lexicon(
+    rows: list[tuple[bytes, int, str]],
+    pairs: list[tuple[int, int, int, int]],
+    contexts: list[tuple[int, int, list[tuple[int, int]]]],
+) -> bytes:
     keys, words, freqs = bytearray(), bytearray(), bytearray()
     key_offsets, word_offsets = [0], [0]
     for key, negfreq, word in rows:
@@ -165,12 +196,31 @@ def compile_lexicon(rows: list[tuple[bytes, int, str]], pairs: list[tuple[int, i
         word_offsets.append(len(words))
         freqs.append(-negfreq)
     n = len(rows)
-    header = b"V2TL" + struct.pack("<IIII", 2, n, len(keys), len(words))
+    header = b"V2TL" + struct.pack("<IIII", 3, n, len(keys), len(words))
     m = len(pairs)
-    section = (b"BIGR" + struct.pack("<I", m) + struct.pack(f"<{m}I", *(r[0] for r in pairs))
-               + struct.pack(f"<{m}I", *(r[1] for r in pairs)) + bytes(r[2] for r in pairs) + bytes(r[3] for r in pairs))
+    bigr = (b"BIGR" + struct.pack("<I", m) + struct.pack(f"<{m}I", *(r[0] for r in pairs))
+            + struct.pack(f"<{m}I", *(r[1] for r in pairs)) + bytes(r[2] for r in pairs) + bytes(r[3] for r in pairs))
+    c_prev: list[int] = []
+    c_offsets: list[int] = [0]
+    c_backoff = bytearray()
+    c_next: list[int] = []
+    c_pmi: list[int] = []
+    for p, bo, plist in contexts:
+        c_prev.append(p)
+        c_backoff.append(bo)
+        for nxt, pmi_q in plist:
+            c_next.append(nxt)
+            c_pmi.append(pmi_q)
+        c_offsets.append(len(c_next))
+    nc, np_ = len(c_prev), len(c_next)
+    ctxt = (b"CTXT" + struct.pack("<II", nc, np_)
+            + struct.pack(f"<{nc}I", *c_prev)
+            + struct.pack(f"<{nc + 1}I", *c_offsets)
+            + bytes(c_backoff)
+            + struct.pack(f"<{np_}I", *c_next)
+            + struct.pack(f"<{np_}b", *c_pmi))
     return (header + struct.pack(f"<{n + 1}I", *key_offsets) + struct.pack(f"<{n + 1}I", *word_offsets)
-            + bytes(freqs) + bytes(keys) + bytes(words) + section)
+            + bytes(freqs) + bytes(keys) + bytes(words) + bigr + ctxt)
 
 
 def download(url: str, sha: str, name: str) -> bytes:
@@ -197,8 +247,13 @@ def tatoeba() -> dict[str, list[str]]:
     import pyarrow.parquet as pq
 
     table = pq.read_table(io.BytesIO(download(TATOEBA_URL, TATOEBA_SHA, "tatoeba en-es")))
-    # a sentence translated several times appears once per pair; count it once
-    return {lang: sorted(set(table.column(col).to_pylist())) for lang, col in TATOEBA_COLUMN.items()}
+    # hold out the every-200th sentences fetch_misspellings.py uses for RealTypoEval, then count each unique sentence once
+    out: dict[str, list[str]] = {}
+    for lang, col in TATOEBA_COLUMN.items():
+        raw = table.column(col).to_pylist()
+        held_out = {s.strip() for s in raw[::EVAL_SENTENCE_STRIDE] if s and "\n" not in s}
+        out[lang] = sorted({s for s in raw if s and s.strip() not in held_out})
+    return out
 
 
 def main() -> None:
@@ -218,10 +273,11 @@ def main() -> None:
         if chat:
             add_chat_words(entries, chat)
         rows = sort_rows(entries)
-        pairs = bigrams(rows, sentences[lang])
-        target.write_bytes(compile_lexicon(rows, pairs))
+        pairs, contexts = bigrams(rows, sentences[lang])
+        target.write_bytes(compile_lexicon(rows, pairs, contexts))
         stamp.write_text(source)
-        print(f"{target}: {len(entries)} words, {len(pairs)} bigrams, {target.stat().st_size / 1e6:.1f} MB")
+        c_pairs = sum(len(c[2]) for c in contexts)
+        print(f"{target}: {len(entries)} words, {len(pairs)} bigrams, {c_pairs} ctx pairs ({len(contexts)} prev), {target.stat().st_size / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

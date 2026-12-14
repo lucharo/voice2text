@@ -16,6 +16,31 @@ from pathlib import Path
 
 import phone_common as pc
 
+F32_LIMIT_BYTES = 1_500_000_000  # >1.5 GB float32 Parakeet + bf16 cast exceeds iPhone's ~3.5 GB limit (#74)
+
+
+def check_mlx_speech_models(job: dict, models_dir: Path) -> None:
+    """Refuse float32 Parakeet MLX checkpoints before copying 2.5 GB to a phone that will Jetsam-kill them (#74)."""
+    tools_dir = str(pc.HERE / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import parakeet_bf16
+
+    for arm in job["arms"]:
+        if arm["runtime"] != "mlx-stt":
+            continue
+        if arm.get("options", {}).get("model_type", "parakeet") != "parakeet":
+            continue
+        folder = models_dir / arm["model"]
+        f32_bytes = parakeet_bf16.float32_weight_bytes(folder)
+        if f32_bytes > F32_LIMIT_BYTES:
+            gb = f32_bytes / (1024**3)
+            raise SystemExit(
+                f"arm {arm['id']}: {folder} has {gb:.2f} GB of float32 weights, which exceeds the iPhone's "
+                f"per-app memory limit when mlx-audio-swift casts them to bf16 (#74). Convert once with:\n"
+                f"  uv run utils/phone_bench/tools/parakeet_bf16.py {folder}"
+            )
+
 
 def phone_files(udid: str, sub: str) -> set[str] | None:
     """Relative paths of the files under Documents/<sub> in the app, or None if it cannot be listed."""
@@ -56,6 +81,7 @@ def main() -> int:
     missing = [m for m in models if not (a.models / m).is_dir()]
     if missing:
         sys.exit("not on this Mac: " + ", ".join(str(a.models / m) for m in missing))
+    check_mlx_speech_models(job, a.models)
     extra = pc.job_files(job, a.job)
     if gone := [str(src) for src, _ in extra if not src.is_file()]:
         sys.exit("not on this Mac: " + ", ".join(gone))

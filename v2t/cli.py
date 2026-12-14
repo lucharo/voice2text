@@ -2,6 +2,7 @@
 
 v2t                 run push-to-talk (default)
 v2t transcribe      transcribe existing audio files (no microphone)
+v2t serve           the model on 127.0.0.1 over OpenAI's transcription API
 v2t setup           guided first-run config (pick models, detect Ollama)
     v2t history         show or search past transcriptions
     v2t dictionary      names and jargon to spell right (add / import-wispr / apply)
@@ -357,6 +358,10 @@ def _history_header(record: dict) -> str:
         parts.append(f"mic sent {rate / 1000:g} kHz, resampled")
     if switched := record.get("input_switched_to"):
         parts.append(f"switched to {switched}")
+    if isinstance(row_id := record.get("id"), int) and (
+        kept := config.recording_for_id(row_id, record.get("ts"))
+    ):
+        parts.append(kept.name)
     return " · ".join(parts)
 
 
@@ -551,8 +556,15 @@ def cmd_config(argv: list[str]) -> int:
         pairs = list(zip(a.set[1::2], a.set[2::2]))
         cfg = config.set_values(pairs)
         if not a.json:
+            eff = config.settings(cfg)
             for setting, _ in pairs:
-                print(f"{setting} = {config.settings(cfg)[setting]!r}  ({config.config_path()})")
+                if setting.startswith("cleanup.apps."):
+                    app_key = setting[len("cleanup.apps.") :].strip()
+                    hit = config.app_mode_override(cfg.app_modes, app_name=app_key, bundle_id=app_key)
+                    shown = repr(hit[1]) if hit is not None else "default"
+                    print(f"{setting} = {shown}  ({config.config_path()})")
+                else:
+                    print(f"{setting} = {eff[setting]!r}  ({config.config_path()})")
             return 0
     if a.json:
         from . import models
@@ -563,6 +575,7 @@ def cmd_config(argv: list[str]) -> int:
             "config": str(config.config_path()),
             "settings": config.settings(cfg),
             "models": models.pickers(cfg),
+            "processing": config.processing_metadata(),
         }))
         return 0
     if a.init:
@@ -573,7 +586,10 @@ def cmd_config(argv: list[str]) -> int:
         f"config:  {config.config_path()}{'' if config.config_path().exists() else '  (using defaults; v2t config --init to create)'}"
     )
     print(f"history: {config.history_path()}")
-    print(f"audio:   {config.last_audio_path()}  (last recording, if keep_last_audio)")
+    print(
+        f"audio:   {config.recordings_dir()}  "
+        f"(recent recordings + {config.last_audio_path().name}, if keep_last_audio)"
+    )
     if not a.path:
         from dataclasses import asdict
 
@@ -938,6 +954,12 @@ def cmd_update(argv: list[str]) -> int:
     return 0
 
 
+def cmd_serve(argv: list[str]) -> int:
+    from .serve import cmd_serve as serve
+
+    return serve(argv)
+
+
 def _which(name: str) -> bool:
     from shutil import which
 
@@ -948,6 +970,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     table = {
         "transcribe": cmd_transcribe,
+        "serve": cmd_serve,
         "setup": cmd_setup,
         "history": cmd_history,
         "dictionary": cmd_dictionary,

@@ -480,6 +480,56 @@ What each gap comes from:
 
 _Created: 2026-10-27 · Updated: 2026-10-27 (grid follows the leaderboard) · Verified: 2026-10-27 · Leaderboard version 26-10-2026._
 
+## Does denoising help speech recognition on the Tube or in a noisy street?
+
+**Short answer:** No. On the DEMAND transit sets (#279, PR #289), putting DeepFilterNet 3 in
+front of the model never helped any of the three on-device models. Down to 5 dB it stays within
+0.6 points. It costs 1.3 to 2.2 points at 0 dB and 8.6 to 10.6 points at −10 dB, and paired on the
+same clips that cost is real at both levels. For example, Cohere Transcribe 2 Nano goes from 19.1%
+to 27.7% at −10 dB. The models cope better with the noise than with the denoiser's artefacts.
+
+### Sources
+
+- [PR #289](https://github.com/lucharo/voice2text/pull/289), merged as 4740d43. See
+  [`utils/asr_grid/README.md`](../utils/asr_grid/README.md), "Transit and street noise", and its
+  `-dfn` rows.
+
+_Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets on Max._
+
+## Where is Cohere Transcribe 2 Nano on the Pareto, and can v2t use it?
+
+**Short answer:** It is on the size frontier. Over LibriSpeech clean, LibriSpeech other and FLEURS
+Spanish (150 clips each, run on Max), its mean error is 2.74% at 0.91 GB, against Parakeet v3 Core ML's
+3.08% at 0.63 GB. On each set the gap is inside the 95% intervals. It is about twice as slow: a median
+wait of 0.29 s against 0.15 s, through transformers on the Mac's GPU. In real Tube noise it is the best
+on-device model (34.7% against Parakeet's 43.6% at −10 dB) and ties Wispr Flow's cloud.
+
+v2t can't ship it through transformers, but FluidInference's Core ML port runs it through
+FluidAudio's `CoherePipeline` (`.transcribe2Nano`), the runtime the iPhone app already uses, and keeps
+its accuracy (#302). With the INT8 encoder on the Neural Engine (0.53 GB on disk) it scores 1.45 / 3.27 /
+3.62% against transformers' 1.42 / 3.27 / 3.52%, and stays within 0.32 points of transformers on all 20
+transit and Tube sets. Its median wait is 0.25 to 0.29 s on English clips (0.43 s on FLEURS), about
+twice Parakeet v3 Core ML's, and flat with clip length because its encoder always runs a 35 s window.
+mlx-audio 0.6 is not measured.
+
+On an iPhone 16 Pro (`jobs/cohere-nano.json`, the same 450 clips, ABBA blocks of 50 beside Parakeet v3
+int8) the Core ML port keeps the Mac's accuracy: 1.45 / 3.35 / 3.60% (mean 2.80%), against Parakeet's
+1.90 / 3.91 / 4.03% (mean 3.28%). Its median decode is 0.27 s against Parakeet's 0.10 s (95th
+percentile 0.51 s against 0.25 s), so on the phone it is about 2.6 times slower. The first load took
+20 s against 16 s, and reloads under a second. The app's footprint peaked at 0.73 GB with Nano and
+0.71 GB with Parakeet. The phone ran hot: iOS reported its thermal state as serious for 82% of Nano's
+clips and 89% of Parakeet's, so these are hot-phone times for both.
+
+### Sources
+
+- [PR #301](https://github.com/lucharo/voice2text/pull/301), merged as f097c18.
+- [PR #289](https://github.com/lucharo/voice2text/pull/289), the transit and Tube results.
+- [PR #302](https://github.com/lucharo/voice2text/pull/302), the Core ML port.
+- [#275](https://github.com/lucharo/voice2text/issues/275).
+
+_Created: 2026-12-10 · Verified: 2026-12-11 against `~/.v2t/eval/grid/nano-pareto-scores.json` on Max
+and `~/.v2t/eval/phone-jobs/cohere-nano/` on the M1._
+
 ## Which Macs were the benchmarks run on?
 
 **Short answer:** The ASR grid (#54, #51, #56) ran on an M4 Pro with 48 GB. The `just bench`
@@ -516,14 +566,31 @@ _Created: 2026-10-19 · Unresolved until #52 has iPhone timings._
 
 ## Is the iPhone keyboard slow to type on?
 
-**Short answer:** no. A tap's own handling (engine, suggestion bar, bold slot) is 4.8 ms median and 10.0 ms p95 on an
-iPhone 16 Pro, and 4.2 ms of that median is the suggestion bar's search. The character goes to the app in the engine step, before
-that search. The debug log's `frame` lines estimate lift to the next frame at 51 ms median: 17.6 ms (p95 26.3)
-from the touch's timestamp to the key's handling, then a steady 33.5 ms from handling to the target timestamp of the
-next CADisplayLink callback. That is an estimate: the probe sees display-link callbacks, not when the frame reaches the
-screen. 62 of 319 bar updates took longer than one 120 Hz frame. Moving the search off the main thread was not measured,
-and counting slow searches does not say which frames it would bring forward. Decision: the search stays on the main
-thread until #237 explains the 33.5 ms.
+**Short answer:** no. A tap's own handling (engine, suggestion bar, bold slot) is about 5 ms median and 10 ms p95 on an
+iPhone 16 Pro, most of it the suggestion bar's search, and the character goes to the app before that search. The
+debug log estimates lift to the keyboard's next frame at about 34 ms median since #251 (the host app's own drawing
+of the letter is not measured): about 17 ms from the touch's timestamp to the
+key's handling, then 17.1 ms from handling to the frame. Before #251 the second part was a steady 33.5 ms: the keyboard
+extension drew at 60 Hz, its change was committed to Core Animation within a few ms and then rendered on the next vsync
+and shown on the one after, two 16.7 ms frames. A keyboard extension, like an app, stays at 60 Hz on a ProMotion iPhone
+without `CADisableMinimumFrameDurationOnPhone`, and even with it Core Animation keeps a still UI at 60 Hz, since a typed
+letter is not an animation; a paused display link asking for 120 Hz from each touch until 0.5 s after the last one
+holds the faster rate. The probe estimates from display-link callbacks; the host app draws the typed text in its own
+process, maybe a frame later. Ruled out for the 33.5 ms: main-thread work after the insert, a proxy round trip and
+implicit animations (the commit came early and nothing filled the gap). The bar's search stays on the main thread
+(decision qmx4mdui2a951): it holds up the keyboard's own redraw only, and rarely past a frame.
+
+### Sources
+
+- `ios/tools/kb_log_report.py` ("Edit to frame" and the frame period) and the debug log's `frame` lines (commit,
+  tick, vsync, period), from #251.
+- Simulator, 359 keys: commit 2.8 ms, next vsync 15.9 ms, frame 32.5 ms, period 16.67 ms on every key; the keyboard's
+  `appear` line read maxFPS 60 and over60 false.
+- Phone runs of 2 Dec 2026, iPhone 16 Pro, iOS 27.2.1, Release, about 370 keys each, in the order after, before,
+  after: 17.1, 33.4 and 17.1 ms median from handling to frame, periods 8.3, 16.7 and 8.3 ms. 1 Dec, before: 33.5 ms.
+- Apple, "Optimizing iPhone and iPad apps to support ProMotion displays".
+
+_Created: 2026-12-01 · Updated: 2026-12-02 · Verified: 2026-12-02 on iPhone L · Scope/version: main after #251._
 
 ## Does a scripted typing run on the iPhone tell us anything?
 

@@ -20,12 +20,12 @@ import XCTest
     app.launchEnvironment["V2T_RESET_KEYBOARD_LOG"] = "1"  // the log off and empty: the exercise turns it on
     app.launch()
     // a fresh Simulator clone has not added the keyboard yet: add it once, as KeyboardUITests does
-    if !app.staticTexts["Done: the v2t keyboard is on."].waitForExistence(timeout: 5) {
+    if !keyboardIsOn(app, timeout: 5) {
       app.terminate()
       allowFullAccess()
       app.launch()
     }
-    _ = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ready. Transcription runs on this'")).firstMatch.waitForExistence(timeout: 120)
+    _ = modelReady(app).waitForExistence(timeout: 120)
     // whatever happens, the log is off again for the tests after this one, its files kept for the tools
     addTeardownBlock { @MainActor in
       let app = XCUIApplication.v2t()
@@ -38,6 +38,7 @@ import XCTest
 
   /// Debugging › Typing exercise on the home page, then the v2t keyboard in its field.
   func openExercise() {
+    openAdvanced(app)
     let link = app.buttons["settings.typingExercise"]
     reveal(link, in: app)
     XCTAssertTrue(link.waitForExistence(timeout: 5), app.debugDescription)

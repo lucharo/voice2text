@@ -4,7 +4,7 @@ import Testing
 @testable import V2TKeyboardCore
 
 /// Autocorrect on real phone taps: the touch model, which RealTypoEval's key-centre taps cannot measure. The taps
-/// are the phone group of Vertanen and Kristensson's noisy-typing dataset (CC BY 4.0, https://osf.io/5xwng/),
+/// are the phone group of Vertanen and Kristensson's noisy-typing dataset (CC BY 4.0, https://zenodo.org/records/24225302),
 /// fetched by `ios/tools/fetch_noisy_typing.py` (ios/setup.sh runs it): Enron email sentences copied on an iPhone 4
 /// or a Nexus 4 keyboard, force aligned by the authors to the words they mean, so each word can be typed on its own.
 ///
@@ -147,6 +147,9 @@ enum NoisyTyping {
     /// Of the words tapped wrong, those whose meant word was in the bar's three slots before the space.
     var inBar = 0
     var changedExamples: [String] = [], wrongExamples: [String] = [], untouchedExamples: [String] = []
+    /// Optional per-word outcomes (`sentKey\twordIdx\tpopups\tstatus`) when `recordPerWord` is true, for paired
+    /// bootstrap comparisons between arms.
+    var perWord: [String] = []
 
     static func == (a: Result, b: Result) -> Bool {
       [a.sentences, a.words, a.taps, a.offLetterKeys, a.tappedRight, a.kept, a.changed, a.tappedWrong, a.fixed, a.wrong, a.untouched, a.realWord, a.inBar]
@@ -159,13 +162,13 @@ enum NoisyTyping {
   /// each with its own engine and suggester (the counts do not depend on the order): for the tuning harness, which
   /// runs alone. In the whole suite it would starve DebugLogTests' per-key timing (p99 9 to 10 ms against 8).
   static func row(_ name: String, _ sentences: [Sentence], keyboards: [String: [Character: CGRect]], lexicons: [Lexicon],
-                  layout: KeyboardLayout, touches: Touches = .real, parallel: Bool = false,
+                  layout: KeyboardLayout, touches: Touches = .real, parallel: Bool = false, recordPerWord: Bool = false,
                   configure: (Suggester) -> Void = { _ in }) -> Result {
     let chunks = stride(from: 0, to: sentences.count, by: 50).map { Array(sentences[$0..<min($0 + 50, sentences.count)]) }
     var parts = [Result](repeating: Result(name: name), count: chunks.count)
     let lock = NSLock()
     func typeChunk(_ i: Int) {
-      let r = type(name, chunks[i], keyboards: keyboards, lexicons: lexicons, layout: layout, touches: touches, configure: configure)
+      let r = type(name, chunks[i], keyboards: keyboards, lexicons: lexicons, layout: layout, touches: touches, recordPerWord: recordPerWord, configure: configure)
       lock.lock()
       parts[i] = r
       lock.unlock()
@@ -179,12 +182,13 @@ enum NoisyTyping {
       r.changedExamples += p.changedExamples.prefix(30 - r.changedExamples.count)
       r.wrongExamples += p.wrongExamples.prefix(30 - r.wrongExamples.count)
       r.untouchedExamples += p.untouchedExamples.prefix(30 - r.untouchedExamples.count)
+      if recordPerWord { r.perWord += p.perWord }
     }
     return r
   }
 
   static func type(_ name: String, _ sentences: [Sentence], keyboards: [String: [Character: CGRect]], lexicons: [Lexicon],
-                   layout: KeyboardLayout, touches: Touches, configure: (Suggester) -> Void) -> Result {
+                   layout: KeyboardLayout, touches: Touches, recordPerWord: Bool = false, configure: (Suggester) -> Void) -> Result {
     var r = Result(name: name)
     var mappings: [String: Mapping] = [:]
     for sentence in sentences {
@@ -192,13 +196,15 @@ enum NoisyTyping {
       let map = mappings[sentence.keyboard] ?? Mapping(from: keys, to: layout)
       mappings[sentence.keyboard] = map
       r.sentences += 1
+      let sentKey = sentence.words.joined(separator: " ")
+      let isPop = fullSizeWithPopups(sentence.source) ? 1 : 0
       let p = FakeProxy()
       let s = Suggester(lexicons: lexicons, layout: layout)
       configure(s)
       let e = TypingEngine(proxy: p, suggester: s)
       e.resync()
       var t: TimeInterval = 0
-      for (word, taps) in zip(sentence.words, sentence.taps) {
+      for (widx, (word, taps)) in zip(sentence.words, sentence.taps).enumerated() {
         var letters = ""
         for tap in taps {
           let (ch, onKey) = letter(at: map(tap.down), in: layout)
@@ -215,24 +221,26 @@ enum NoisyTyping {
         let typed = String(p.text.dropLast().split(separator: " ").last ?? "")
         let got = String(decoding: Lexicon.fold(typed), as: UTF8.self)
         r.words += 1
+        let status: String
         if letters == word {
           r.tappedRight += 1
-          if got == word { r.kept += 1 } else {
-            r.changed += 1
+          if got == word { r.kept += 1; status = "rk" } else {
+            r.changed += 1; status = "rc"
             if r.changedExamples.count < 30 { r.changedExamples.append("\(word)->\(typed)") }
           }
         } else {
           r.tappedWrong += 1
           if lexicons.contains(where: { $0.entry(of: letters) != nil }) { r.realWord += 1 }
           if bar.contains(word) { r.inBar += 1 }
-          if got == word { r.fixed += 1 } else if got == letters {
-            r.untouched += 1
+          if got == word { r.fixed += 1; status = "wf" } else if got == letters {
+            r.untouched += 1; status = "wu"
             if r.untouchedExamples.count < 30 { r.untouchedExamples.append("\(letters) (\(word))") }
           } else {
-            r.wrong += 1
+            r.wrong += 1; status = "ww"
             if r.wrongExamples.count < 30 { r.wrongExamples.append("\(letters)->\(typed) (\(word))") }
           }
         }
+        if recordPerWord { r.perWord.append("\(sentKey)\t\(sentence.source)\t\(sentence.id)\t\(widx)\t\(isPop)\t\(status)") }
       }
     }
     return r
@@ -358,16 +366,35 @@ struct NoisyTypingTuning {
 
   @Test(.enabled(if: env["V2T_TYPO_TUNE"] != nil && NoisyTyping.available))
   func table() throws {
-    let en = try Fixtures.english.get()
+    let en = try Fixtures.english.get(), es = try Fixtures.spanish.get()
     let layout = KeyboardLayout(width: 402, language: .english)
     let keyboards = try NoisyTyping.keyboards(try NoisyTyping.file("keyboards.txt"))
     let split = Self.env["V2T_NOISY_SPLIT"] ?? "dev"
     let sentences = try NoisyTyping.sentences(try NoisyTyping.file("\(split).txt"))
     let popups = sentences.filter { NoisyTyping.fullSizeWithPopups($0.source) }
+    var unseen: [NoisyTyping.Sentence] = []
+    if split == "test" {
+      let devSents = Set(try NoisyTyping.sentences(try NoisyTyping.file("dev.txt")).map(\.words))
+      unseen = sentences.filter { !devSents.contains($0.words) }
+    }
+    let dumpDir = Self.env["V2T_NOISY_DUMP"].map { URL(fileURLWithPath: $0) }
+    if let dumpDir { try FileManager.default.createDirectory(at: dumpDir, withIntermediateDirectories: true) }
+    let bothLangs = Self.env["V2T_NOISY_BILINGUAL"] == "1"
     NoisyTyping.printHeader()
     for (name, apply) in RealTypoTuning.settings(Self.env["V2T_TYPO_TUNE"]!) {
-      NoisyTyping.printRow(NoisyTyping.row("\(name) | \(split), all", sentences, keyboards: keyboards, lexicons: [en], layout: layout, parallel: true, configure: apply), label: "noisytune")
+      let all = NoisyTyping.row("\(name) | \(split), all", sentences, keyboards: keyboards, lexicons: [en], layout: layout, parallel: true, recordPerWord: dumpDir != nil, configure: apply)
+      NoisyTyping.printRow(all, label: "noisytune")
+      if let dumpDir {
+        try (all.perWord.joined(separator: "\n") + "\n").write(to: dumpDir.appending(path: "\(name)-\(split).tsv"), atomically: true, encoding: .utf8)
+      }
       NoisyTyping.printRow(NoisyTyping.row("\(name) | \(split), full-size, key popups", popups, keyboards: keyboards, lexicons: [en], layout: layout, parallel: true, configure: apply), label: "noisytune")
+      if !unseen.isEmpty {
+        NoisyTyping.printRow(NoisyTyping.row("\(name) | test, unseen sentences", unseen, keyboards: keyboards, lexicons: [en], layout: layout, parallel: true, configure: apply), label: "noisytune")
+        NoisyTyping.printRow(NoisyTyping.row("\(name) | test, unseen full-size, key popups", unseen.filter { NoisyTyping.fullSizeWithPopups($0.source) }, keyboards: keyboards, lexicons: [en], layout: layout, parallel: true, configure: apply), label: "noisytune")
+      }
+      if bothLangs {
+        NoisyTyping.printRow(NoisyTyping.row("\(name) | \(split), all, EN+ES on", sentences, keyboards: keyboards, lexicons: [en, es], layout: layout, parallel: true, configure: apply), label: "noisytune")
+      }
     }
   }
 }

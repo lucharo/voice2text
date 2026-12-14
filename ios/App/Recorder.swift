@@ -3,20 +3,6 @@
 /// Microphone capture as 16 kHz mono floats. The engine keeps running between dictations while the session
 /// is warm, so a dictation the keyboard starts from the background begins instantly: iOS lets a background
 /// app keep an audio session it started in the foreground, never start a new one.
-protocol AudioSource: AnyObject, Sendable {
-  var running: Bool { get }
-  func warmUp() throws
-  func coolDown()
-  func begin()
-  func end() -> [Float]
-  /// The current recording's samples from `offset` on (empty past its end), for transcribing while recording.
-  func captured(from offset: Int) -> [Float]
-  /// Root-mean-square of the latest audio while recording, 0 otherwise.
-  var level: Float { get }
-  /// The input the session records from, nil when it is off.
-  var microphone: Microphone? { get }
-}
-
 final class Recorder: AudioSource, @unchecked Sendable {
   private let engine = AVAudioEngine()
   private let lock = NSLock()
@@ -26,17 +12,27 @@ final class Recorder: AudioSource, @unchecked Sendable {
   private var resetConverter = false
   private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
   private(set) var running = false
+  private var activeChoice: MicrophoneChoice?
   private var lastLevel: Float = 0
-  /// Called on the main actor if iOS stops the audio engine unexpectedly (e.g. a route/format change).
+  /// True while `switchMicrophone` or our own configuration-change recovery is restarting the engine, so our
+  /// observer ignores the notification we triggered.
+  private var reconfiguring = false
+  /// Timestamps of recent automatic configuration-change reattaches, capped to avoid spinning on an oscillating route.
+  private var reattachTimes: [Date] = []
+  /// Called on the main actor if iOS stops the audio engine unexpectedly and reattaching fails.
   var onUnexpectedStop: (@MainActor @Sendable () -> Void)?
+  /// Called on the main actor after a route change was recovered so the service can republish the active input.
+  var onRouteReconfigured: (@MainActor @Sendable () -> Void)?
+  /// Internal seam so tests can exercise `Recorder`'s real failure rollback without hardware audio routes.
+  var reconfigureHook: ((MicrophoneChoice, Bool) throws -> Void)?
   private var configObserver: NSObjectProtocol?
 
   init() {
     configObserver = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
     ) { [weak self] _ in
-      guard let self, self.running, !self.engine.isRunning else { return }
-      MainActor.assumeIsolated { self.onUnexpectedStop?() }
+      guard let self, self.running, !self.reconfiguring, !self.engine.isRunning else { return }
+      MainActor.assumeIsolated { self.handleConfigurationChange() }
     }
   }
 
@@ -55,40 +51,105 @@ final class Recorder: AudioSource, @unchecked Sendable {
   /// connected microphone allows HFP, which turns them into a mono call headset while the session is on.
   func warmUp() throws {
     guard !running else { return }
-    let session = AVAudioSession.sharedInstance()
+    reattachTimes = []
     let choice = Settings.shared.microphoneChoice
+    do {
+      try runConfigure(choice: choice, activate: true)
+    } catch {
+      // roll back, so a retry does not install a second tap on the same bus (which crashes)
+      release(clearSamples: true)
+      throw error
+    }
+    activeChoice = choice
+    running = true
+  }
+
+  /// Switches the active microphone without deactivating the audio session or dropping captured samples, so a live
+  /// dictation or background warm session switches input in place (#248).
+  func switchMicrophone(to choice: MicrophoneChoice) throws {
+    guard running, choice != activeChoice else { return }
+    reconfiguring = true
+    reattachTimes = []
+    defer { reconfiguring = false }
+    detachEngine()
+    do {
+      try runConfigure(choice: choice, activate: false)
+    } catch {
+      // Keep any samples already recorded so DictationService.audioLost() -> stop() -> end() can transcribe them.
+      release(clearSamples: false)
+      activeChoice = nil
+      running = false
+      throw error
+    }
+    activeChoice = choice
+  }
+
+  private func runConfigure(choice: MicrophoneChoice, activate: Bool) throws {
+    if let reconfigureHook {
+      try reconfigureHook(choice, activate)
+      return
+    }
+    try configureAndStart(choice: choice, activate: activate)
+  }
+
+  private func configureAndStart(choice: MicrophoneChoice, activate: Bool) throws {
+    let session = AVAudioSession.sharedInstance()
     try session.setCategory(.playAndRecord, mode: .default, options: Self.options(for: choice))
     // iOS mutes haptics and system sounds while an app records, and the input runs for the whole warm session:
     // without this the keyboard's key haptics and clicks go quiet for as long as the mic is ready
     try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
-    try session.setActive(true)
+    if activate { try session.setActive(true) }
     // a wired headset would otherwise take over the input even with the iPhone's microphone chosen
     let builtIn = session.availableInputs?.first { $0.portType == .builtInMic }
     try? session.setPreferredInput(choice == .iPhone ? builtIn : nil)
+    try attachAndStartEngine()
+  }
+
+  private func attachAndStartEngine() throws {
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0 else {
-      release()
       throw NSError(domain: "Recorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "Microphone input format is unavailable."])
     }
     let conv = AVAudioConverter(from: format, to: target)
-    lock.lock(); converter = conv; resetConverter = false; lock.unlock()
+    lock.lock(); converter = conv; resetConverter = true; lock.unlock()
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in self?.append(buffer) }
     engine.prepare()
+    try engine.start()
+  }
+
+  private func detachEngine() {
+    engine.inputNode.removeTap(onBus: 0)
+    engine.stop()
+    engine.reset()
+    lock.lock(); converter = nil; lock.unlock()
+  }
+
+  /// A route/format change (Bluetooth HFP settling after a switch, or a headset plugged in mid-dictation) stops
+  /// `AVAudioEngine`. Reattach the tap at the new input format while keeping already-captured samples; only report
+  /// audio lost when restarting fails or the route oscillates.
+  @MainActor private func handleConfigurationChange() {
+    let now = Date()
+    reattachTimes.removeAll { now.timeIntervalSince($0) >= 5 }
+    guard reattachTimes.count < 3 else { onUnexpectedStop?(); return }
+    reattachTimes.append(now)
+    reconfiguring = true
+    detachEngine()
     do {
-      try engine.start()
+      try attachAndStartEngine()
+      reconfiguring = false
+      onRouteReconfigured?()
     } catch {
-      // roll back, so a retry does not install a second tap on the same bus (which crashes)
-      release()
-      throw error
+      reconfiguring = false
+      onUnexpectedStop?()
     }
-    running = true
   }
 
   /// Stops the tap and releases the microphone (the orange dot goes away). A dictation in progress is dropped.
   func coolDown() {
     guard running else { return }
-    release()
+    release(clearSamples: true)
+    activeChoice = nil
     running = false
   }
 
@@ -102,13 +163,24 @@ final class Recorder: AudioSource, @unchecked Sendable {
     return Microphone(name: input.portName)
   }
 
-  private func release() {
-    lock.lock(); capturing = false; samples = []; lastLevel = 0; resetConverter = false; lock.unlock()
+  private func release(clearSamples: Bool) {
+    lock.lock()
+    capturing = false
+    if clearSamples { samples = [] }
+    lastLevel = 0
+    resetConverter = false
+    lock.unlock()
     engine.inputNode.removeTap(onBus: 0)
     engine.stop()
     engine.reset()
     lock.lock(); converter = nil; lock.unlock()
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+  }
+
+  /// Appends already-converted 16 kHz mono samples while capturing (used by `append(_:)` and unit tests).
+  func appendConverted(_ chunk: [Float]) {
+    let rms = chunk.isEmpty ? 0 : (chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count)).squareRoot()
+    lock.lock(); if capturing { samples += chunk; lastLevel = rms }; lock.unlock()
   }
 
   func begin() {
@@ -150,46 +222,6 @@ final class Recorder: AudioSource, @unchecked Sendable {
     }
     guard error == nil, let ch = out.floatChannelData else { return }
     let chunk = Array(UnsafeBufferPointer(start: ch[0], count: Int(out.frameLength)))
-    let rms = chunk.isEmpty ? 0 : (chunk.reduce(0) { $0 + $1 * $1 } / Float(chunk.count)).squareRoot()
-    lock.lock(); if capturing { samples += chunk; lastLevel = rms }; lock.unlock()
-  }
-}
-
-/// UI tests only (V2T_FIXTURE_AUDIO): "records" a synthetic clip instead of the microphone, so a Simulator
-/// run never captures the room around the Mac. The clip is 16 kHz mono 32-bit float WAV made by setup.sh
-/// with macOS `say`.
-final class FixtureAudio: AudioSource, @unchecked Sendable {
-  private let samples: [Float]
-  private(set) var running = false
-  init?(path: String) {
-    guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
-          let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
-          (try? file.read(into: buf)) != nil, let ch = buf.floatChannelData else { return nil }
-    samples = Array(UnsafeBufferPointer(start: ch[0], count: Int(buf.frameLength)))
-  }
-  private var began: Date?
-  /// V2T_FIXTURE_MIC_FAILS: the microphone refuses to start, as when another app holds it.
-  private let fails = ProcessInfo.processInfo.environment["V2T_FIXTURE_MIC_FAILS"] != nil
-  func warmUp() throws {
-    if fails { throw NSError(domain: "FixtureAudio", code: 1, userInfo: [NSLocalizedDescriptionKey: "microphone unavailable (test)"]) }
-    running = true
-  }
-  /// A fixed name, so a UI test can check the keyboard shows the input without depending on the Mac's.
-  var microphone: Microphone? { running ? Microphone(name: "Test clip") : nil }
-  func coolDown() { running = false }
-  func begin() { began = Date() }
-  func end() -> [Float] { began = nil; return samples }
-  /// The part of the clip a microphone would have delivered by now.
-  func captured(from offset: Int) -> [Float] {
-    guard let began else { return [] }
-    let end = min(samples.count, Int(Date().timeIntervalSince(began) * 16_000))
-    return offset < end ? Array(samples[max(0, offset)..<end]) : []
-  }
-  /// The clip's level at the time since begin(), looping, so the keyboard's waveform moves in UI tests.
-  var level: Float {
-    guard let began, !samples.isEmpty else { return 0 }
-    let at = Int(Date().timeIntervalSince(began) * 16_000) % samples.count
-    let window = samples[at..<min(samples.count, at + 800)]
-    return (window.reduce(0) { $0 + $1 * $1 } / Float(max(1, window.count))).squareRoot()
+    appendConverted(chunk)
   }
 }

@@ -25,14 +25,19 @@ enum Py {
 
   static func isSpace(_ s: Unicode.Scalar) -> Bool { whitespace.contains(s.value) }
 
+  /// `str.isalpha()` on one code point: Unicode Letter categories (Lu, Ll, Lt, Lm, Lo).
+  static func isAlpha(_ s: Unicode.Scalar) -> Bool {
+    switch s.properties.generalCategory {
+    case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: return true
+    default: return false
+    }
+  }
+
   /// `re`'s `\w` on a str pattern: `str.isalnum()` (a letter, or any Numeric_Type) or the underscore.
   /// Accented letters and ñ are letters; combining marks are not.
   static func isWord(_ s: Unicode.Scalar) -> Bool {
     if s == "_" { return true }
-    switch s.properties.generalCategory {
-    case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: return true
-    default: return s.properties.numericType != nil
-    }
+    return isAlpha(s) || s.properties.numericType != nil
   }
 
   /// `str.isdigit()` on one code point: Numeric_Type Decimal or Digit ("²" is a digit, "½" is not).

@@ -45,9 +45,11 @@ Anything ffmpeg reads works: `.wav`, `.m4a`, `.mp3`, `.opus`, and video files.
   command instead of looping or running parallel processes (it is GPU-bound either way).
 - **History.** Every result is a row in `~/.v2t/history/history.sqlite` (table `transcriptions`)
   with its source path, unless the user set `save_history = false` in `~/.v2t/config.toml`.
-- **Recovering a cut dictation.** The app keeps the last hotkey recording's audio at
-  `~/.v2t/run/last-recording.wav` (replaced each time; `keep_last_audio = false` turns it off), so
-  `v2t transcribe ~/.v2t/run/last-recording.wav` redoes a dictation that came out short.
+- **Recovering a cut dictation.** The app keeps the last 10 hotkey recordings under
+  `~/.v2t/run/recordings/` (named `<UTC timestamp>-<history id>.wav`; `behavior.keep_audio_count`
+  controls how many and `keep_last_audio = false` turns it off), with `~/.v2t/run/last-recording.wav`
+  always pointing at the latest one, so `v2t transcribe ~/.v2t/run/last-recording.wav` (or any file
+  in `run/recordings/`) redoes a dictation that came out short.
 - **Reading it back.** `v2t history` lists recent entries with timings, `v2t history <term>` searches
   raw and clean text, `--json` re-emits rows. For anything else, `sqlite3` on the database:
   dictation rows also carry `device`, `loud_frac` and `outcome`, which is where a silent microphone shows.

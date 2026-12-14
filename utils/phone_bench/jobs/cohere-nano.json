@@ -1,0 +1,11 @@
+{
+  "name": "cohere-nano",
+  "set": "speech",
+  "rounds": 1,
+  "block": 50,
+  "order": "abba",
+  "arms": [
+    {"id": "parakeet-coreml", "runtime": "parakeet-coreml"},
+    {"id": "cohere-nano-q8", "runtime": "cohere-nano", "model": "FluidInference__cohere-transcribe-2.0-nano-coreml-q8"}
+  ]
+}

@@ -118,7 +118,7 @@ a wrong word has to be deleted and a misspelling left alone does not.
 ### On real phone taps (2026-11-12)
 
 `NoisyTypingEval` types the phone taps of Vertanen and Kristensson's noisy-typing dataset (CC BY 4.0,
-https://osf.io/5xwng/, fetched by `tools/fetch_noisy_typing.py`): Enron email sentences copied on an iPhone 4 or a
+https://zenodo.org/records/24225302, moved from https://osf.io/5xwng/, fetched by `tools/fetch_noisy_typing.py`): Enron email sentences copied on an iPhone 4 or a
 Nexus 4, which the authors force aligned to the words meant, typed here a word at a time with the words before
 as context. Each dataset keyboard is mapped onto the 402 pt layout by one straight line for x and one for y
 through the letter centres; after it, the share of taps that type the meant key is within 0.2 points of the
@@ -424,6 +424,47 @@ Not changed:
 
 - **"Leavn" at the start of a message** offered "Llevan": with no words before it, the language is the last one
   written; with English last it is "Lean". **"clade"** still becomes "clad".
+
+### Preceding-word context scoring (#203, 2026-12-10)
+
+Until now, autocorrect only added a positive lift from the lexicon's top-24 `BIGR` follower table, so words
+outside a preceding word's top 24 (like "type" after "can") got zero context lift and lost to a closer high-frequency
+word ("tye" → "the").
+
+Version 3 of `.v2tlex` (`build_lexicons.py`, `BUILD = 5`) appends a read-only `CTXT` section holding all seen
+Tatoeba bigram pairs per preceding word (not capped at 24) with absolute-discounted (`D = 0.75`) signed PMI and
+per-context backoff `-ln(gamma(prev))`, sorted by target entry for `O(log M)` zero-allocation mmap lookup
+(`en.v2tlex` 5.7 MB / +1.2 MB, 219,140 pairs across 12,128 contexts; `es.v2tlex` 8.6 MB / +1.4 MB, 258,594 pairs
+across 17,659 contexts). The `BUILD = 5` builder also holds out the every-200th Tatoeba sentences used by
+`RealTypoEval` so the correct-text rows stay out-of-sample.
+
+`Suggester` scores candidates with anchored signed PMI (`contextWeight = 0.5`, `contextCap = 6`):
+`0.5 * min(6, max(0, pmi - backoff))` for seen pairs and `0` for unseen pairs (non-negative so `correctionFloor`
+and out-of-corpus words keep their baseline floor; v1/v2 lexicons or `contextWeight = 0` fall back to the legacy
+`BIGR` lift). The `BIGR` section is unchanged, so next-word predictions and swipe decoding stay identical.
+
+Controlled ablation on `NoisyTypingEval` (tuned on `dev`, frozen and evaluated once on `test`; paired
+sentence-level bootstrap 95% CIs vs held-out v3 baseline `A0'`):
+
+| Arm | Test all fixed (Δ, 95% CI) | Test all wrong (Δ) | Test popups fixed (Δ, 95% CI) | Test unseen fixed (Δ) | Test EN+ES fixed (Δ) | Tapped right changed | EN / EN+ES key latency (mean) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `A0'` baseline (v3, off) | 71.7% (14,314) | 7.8% (1,553) | 72.6% (3,399) | 68.9% (4,312) | 70.9% (14,139) | 35 | 0.382 / 0.728 ms |
+| `G_mfirst7` (missed 1st letter) | 71.8% (+0.04 pp, [-0.02, +0.10]) | 7.8% (-0.02 pp) | 72.6% (+0.00 pp, [-0.15, +0.14]) | 68.8% (-0.05 pp) | 70.9% (+0.05 pp) | 35 | +31% (rejected) |
+| `G_beam96` (`beamWidth = 96`) | 72.3% (+0.52 pp, [+0.40, +0.65]) | 7.6% (-0.20 pp) | 73.5% (+0.90 pp, [+0.60, +1.21]) | 69.2% (+0.34 pp) | 71.4% (+0.52 pp) | 35 | +52% (rejected) |
+| `C1` positive-only all pairs | 72.1% (+0.34 pp, [+0.13, +0.56]) | 7.6% (-0.22 pp) | 72.8% (+0.17 pp, [-0.20, +0.55]) | 69.5% (+0.61 pp) | 71.2% (+0.38 pp) | 35 | — |
+| **`C2` anchored PMI (`0.5`, cap `6`, shipped)** | **73.1% (+1.40 pp, [+1.12, +1.68])** | **7.2% (-0.61 pp)** | **73.9% (+1.28 pp, [+0.85, +1.77])** | **70.8% (+1.87 pp)** | **72.3% (+1.39 pp)** | **32 (-3)** | **0.393 / 0.735 ms (+3% / +1%)** |
+| `C3` raw signed PMI (`0.6`, floor `-3`) | 73.1% (+1.37 pp, [+1.08, +1.67]) | 7.0% (-0.83 pp) | 73.9% (+1.26 pp, [+0.78, +1.78]) | 70.6% (+1.71 pp) | 72.2% (+1.37 pp) | 33 (-2) | 0.390 / 0.729 ms (+2% / +0.1%) |
+
+Why `C2` over the alternatives:
+- Candidate generation (`mfirst=7`, `beam=96`) cost +31% to +52% per-key latency (exceeding the 10% budget), and
+  missed-first-letter search added only +0.04 pp on test (not significant).
+- Positive-only coverage (`C1`) gave only +0.34 pp on test (+0.17 pp on popups, not significant) and regressed
+  in-context `RealTypoEval`, confirming negative syntactic evidence is what drives the gain.
+- Raw signed PMI (`C3`) scored slightly below `C2` on `NoisyTypingEval` test (+1.37 vs +1.40 pp, unseen +1.71 vs
+  +1.87 pp) and pushed unseen bigrams below `correctionFloor = -18` in existing `AutocorrectRulesTests` cases.
+- On the 2 Dec debug log (`LogReplayEval`), `tye` after `can` flips from `the` to `type`. Slips whose preceding word
+  is out-of-vocabulary (`thag'd`), rare (`ut`), or a missing proper noun (`clade` → `Claude`) remain out of scope for
+  a static Tatoeba bigram table.
 
 ## Where Gboard and SwiftKey differ
 

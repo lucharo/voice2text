@@ -388,7 +388,7 @@ struct EmojiSuggestionTests {
   }
 
   @Test func aTypoGetsTheEmojiOfItsCorrection() throws {
-    let (e, _) = try engine("I want ")
+    let (e, _) = try engine("two ")
     for ch in "pizzs" { e.character(String(ch)) }
     #expect(e.pendingAutocorrection == "pizzas")  // no keyword of its own: its singular names 🍕
     #expect(e.emojiSuggestion == "🍕")

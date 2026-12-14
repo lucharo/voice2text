@@ -7,15 +7,55 @@ are separate tests.
 
 <noscript><p><a href="../assets/benchmarks.json">Download the recorded benchmark data (JSON).</a></p></noscript>
 
-## Marimo notebook
+## Mac speech model intake notebook { #marimo-notebook }
 
-The [STT model intake notebook](https://github.com/lucharo/voice2text/blob/main/utils/model_intake/intake.py)
-compares Mac speech models and engines by accuracy, wait and size. It reads local grid results;
-a [working browser embed is tracked in #121](https://github.com/lucharo/voice2text/issues/121).
+Explore all 32 recorded Mac speech-to-text runs across 16 models and 7 engines (accuracy vs wait,
+accuracy vs disk size, parallel trade-offs, reported vs local scores, engine matrix and raw table).
+This notebook covers **Mac speech recognition only**; iPhone transcription and cleanup benchmarks
+stay separate above.
+
+- **Measured:** 29 September – 29 October 2026 on one Apple M4 Pro (one model on the GPU or Neural Engine at a time).
+- **Datasets:** 8 public labelled sets — LibriSpeech clean, other and long; FLEURS Spanish; AMI far-field (room mic) and headset (AMI-Cleaned); Earnings22 original chunks and cleaned (6 whole calls). Personal dictations and audio are excluded.
+- **Scorer:** Open ASR Leaderboard normalisation and compound-merging word alignment (`utils/asr_grid/oasr`).
+
+<div class="intake-toolbar" markdown="0">
+  <a class="intake-action intake-action--primary" href="../intake/" target="_blank" rel="noopener">Open full-page ↗</a>
+  <a class="intake-action" href="../assets/intake-snapshot.json">Download snapshot (JSON)</a>
+  <a class="intake-action" href="https://github.com/lucharo/voice2text/blob/main/utils/model_intake/intake.py" target="_blank" rel="noopener">Notebook source</a>
+</div>
+
+<div class="intake-frame-wrap" markdown="0">
+  <iframe class="intake-frame" src="../intake/" title="Mac speech-to-text model intake notebook (read-only)" loading="lazy"></iframe>
+</div>
+
+<noscript><p><a href="../intake/">Open the read-only STT model intake notebook</a> or <a href="../assets/intake-snapshot.json">download the aggregate snapshot (JSON)</a>.</p></noscript>
+
+Run the original live notebook locally against `~/.v2t/eval/grid` with `just intake`
+(`uvx marimo run --sandbox utils/model_intake/intake.py`). When no local grid exists, the same
+notebook falls back to the committed `utils/model_intake/snapshot.json`.
 
 ## Devices tested { #on-the-iphone }
 
 All phone benchmarks ran on an iPhone 16 Pro, in a separate benchmark app. The iOS app was also tried on an iPhone 17 Pro. See [iPhone and iPad](iphone.md) for setup and device limits. These measurements do not establish performance on other devices or newer app builds.
+
+## In noise: the Tube and the street { #in-noise }
+
+To test transit noise, 150 LibriSpeech clips were mixed with recorded noise at six levels, from
+20 dB to −10 dB signal-to-noise ratio, and also scored clean. The noise came from DEMAND's metro, station, street and bus
+recordings, and from twelve real London Underground recordings ([#279](https://github.com/lucharo/voice2text/issues/279),
+[PR #289](https://github.com/lucharo/voice2text/pull/289), measured on a Mac in December 2026).
+
+- Without a denoiser, every model stays under 3% word errors down to 0 dB on DEMAND noise.
+- Real Tube noise is much harder. At −10 dB, v2t's default (Parakeet v3, Core ML) makes 43.6%
+  errors on the Tube sets, against 23.5% on DEMAND's.
+- Cohere Transcribe 2 Nano holds up best on the Mac: 8.9 points fewer errors than the default at
+  −10 dB on the Tube sets, level with Wispr Flow's cloud service. It is not a v2t option yet.
+- A denoiser (DeepFilterNet 3) before the model never helps: it changes little down to 5 dB and
+  adds errors at 0 dB and below.
+
+The noise is added to clean read speech, so these levels do not map one to one onto a phone held
+on a train. The full tables, the method and the commands are in
+[Transit and street noise](https://github.com/lucharo/voice2text/blob/main/utils/asr_grid/README.md#transit-and-street-noise).
 
 ## Keyboard correctness
 
@@ -38,4 +78,4 @@ keystroke latency have not been benchmarked.
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-11-11 · commit `641c3a0` · verified against code._
+_Last reviewed: 2026-12-13 · verified against code and bundled Mac intake snapshot._

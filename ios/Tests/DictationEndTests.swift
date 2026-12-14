@@ -20,10 +20,15 @@ actor StubSpeech: SpeechModel {
 
   func transcribe(_ samples: [Float], language: String) async throws -> String {
     decodes.append(samples.count)
+    if failing.contains(samples.count) { throw StubFailure() }
     if holdDecode { holdDecode = false; await hold() }
     return "<\(samples.count)>"
   }
 
+  private var failing: Set<Int> = []
+  struct StubFailure: Error {}
+  /// Every decode of exactly `count` samples throws.
+  func failDecodes(of count: Int) { failing.insert(count) }
   func holdTheNextLoad() { holdLoad = true }
   func holdTheNextDecode() { holdDecode = true }
   /// Returns once the held load or decode has started.
@@ -44,12 +49,16 @@ actor StubSpeech: SpeechModel {
 
 /// A microphone whose whole recording arrives at Stop (nothing while recording), so every piece is decoded then.
 final class StoppedAudio: AudioSource, @unchecked Sendable {
+  let samples: [Float]
+
   /// 13 s of speech, a pause, 11.5 s, a pause, 14 s: three pieces at Stop, the first 208,800 samples.
-  let samples: [Float] = {
-    func speech(_ s: Double) -> [Float] { (0..<Int(s * 16_000)).map { $0 % 2 == 0 ? 0.5 : -0.5 } }
-    let pause = [Float](repeating: 0, count: 8_000)
-    return speech(13) + pause + speech(11.5) + pause + speech(14)
-  }()
+  init(samples: [Float]? = nil) {
+    self.samples = samples ?? {
+      func speech(_ s: Double) -> [Float] { (0..<Int(s * 16_000)).map { $0 % 2 == 0 ? 0.5 : -0.5 } }
+      let pause = [Float](repeating: 0, count: 8_000)
+      return speech(13) + pause + speech(11.5) + pause + speech(14)
+    }()
+  }
   private(set) var running = false
   func warmUp() throws { running = true }
   func coolDown() { running = false }
@@ -81,7 +90,7 @@ final class TestClock: @unchecked Sendable {
     let store = ModelStore(modelFolder: model, folders: [dir.appending(path: "Models")]) { ModelStore.hasAll(["vocab.json"], in: $0) }
     if loadedBefore { store.markLoaded() }
     let dictation = DictationService(
-      recommendation: recommendation, history: History(file: dir.appending(path: "h.json")),
+      recommendation: recommendation, history: History(file: dir.appending(path: "h.json"), audio: dir.appending(path: "audio")),
       dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: recorder, store: store,
       engine: speech, defaults: defaults, now: { [clock] in clock.now })
     dictation.refreshModelStorage()
@@ -112,6 +121,19 @@ final class TestClock: @unchecked Sendable {
     #expect(defaults.string(forKey: DictationChannel.resultKey) == nil)
     #expect(dictation.history.items.isEmpty)
     #expect(dictation.lastText == "")
+  }
+
+  /// #280: a keyboard that reopens mid-dictation (after a lock or an app switch) times the recording from when the
+  /// app began it, which the app writes as it starts listening.
+  @Test func startingARecordingWritesWhenItBegan() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    dictation.start()
+    #expect(dictation.state == .listening)
+    #expect(defaults.double(forKey: DictationChannel.listeningSinceKey) == clock.now.timeIntervalSince1970)
+    dictation.coolDown()
   }
 
   @Test func cancelAfterDoneFreesTheKeyboardStopsDecodingAndDeliversNothing() async throws {

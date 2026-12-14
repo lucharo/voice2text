@@ -13,11 +13,12 @@ import XCTest
     if let preview { app.launchEnvironment["V2T_PREVIEW_RECORDING"] = preview } else { app.launchEnvironment.removeValue(forKey: "V2T_PREVIEW_RECORDING") }
     app.launch()
     // a fresh Simulator clone has not added the keyboard yet: add it once, as KeyboardUITests does
-    if !app.staticTexts["Done: the v2t keyboard is on."].waitForExistence(timeout: 5) {
+    if !keyboardIsOn(app, timeout: 5) {
       app.terminate()
       allowFullAccess()
       app.launch()
     }
+    openTab(app, "Try")
     let field = app.textFields["v2t.try"]
     XCTAssertTrue(field.waitForExistence(timeout: 10))
     sleep(2)  // the setup list settles before the field is tapped

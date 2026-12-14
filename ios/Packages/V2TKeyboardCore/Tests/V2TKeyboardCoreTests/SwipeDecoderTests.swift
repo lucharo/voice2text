@@ -123,6 +123,46 @@ struct SwipeDecoderTests {
     #expect(m.decodeScored(Self.leaving, context: e.context).first?.word == "kirchhoff")
   }
 
+  /// A swipe for "speed" from a typing log (iPhone 17 Pro, English and Spanish on, #204), as logged (48 of its
+  /// 130 points): it starts on s, goes to p, loops back across e, and lifts between d and f. Without checking that
+  /// a candidate's interior keys were actually approached in order, the arc-length resample of "spread" shifted
+  /// onto e and outranked "speed".
+  static let speed: [CGPoint] = [
+    (66.7, 70.7), (85, 70), (91.7, 70), (109.7, 69.7), (132.7, 68.3), (159.7, 66.3), (179.3, 64.3), (209.3, 60.3),
+    (245.3, 54.7), (281.3, 46), (302, 40), (320.7, 35.3), (328, 35.3), (333, 35.3), (337.7, 35.3), (344.7, 35),
+    (349.3, 31.7), (350, 26.7), (348.7, 23.3), (340.3, 17.7), (326.3, 12), (310, 7.7), (298, 4.7), (277.7, 1.3),
+    (252.7, -1), (225, -1.7), (206, -1.7), (177, 1.7), (148.3, 11.3), (122, 24), (108.7, 31.3), (97.3, 38.3),
+    (94.3, 42), (91.3, 46.7), (89.3, 49.3), (87.3, 54), (85.7, 57.3), (84, 61), (83.3, 63.3), (82.3, 68.7),
+    (82.7, 76.3), (88, 84.3), (95, 89), (107.3, 94), (122, 95), (137.7, 95), (149, 93.3), (160.7, 88.7)
+  ].map { CGPoint(x: $0.0, y: $0.1) }
+
+  /// A swipe meant for "put" from the same typing log (#204), as logged (48 of its 63 points): it starts on p,
+  /// passes across u, and lifts inside r (31.6 pt past t), so geometry alone rightly reads "poor".
+  static let putOvershotToR: [CGPoint] = [
+    (372.7, 21), (368.7, 21.7), (360.7, 22.7), (359.3, 22.7), (358, 23), (354.7, 24), (352.7, 24.3), (350.7, 25.3),
+    (344.7, 27.7), (341, 28.7), (336.7, 30), (326.7, 32.3), (320.7, 33.3), (315, 34), (309, 35), (297, 35.7),
+    (290.3, 35.7), (284.3, 35.7), (271.3, 35.7), (264.3, 35.7), (257.7, 35.7), (243.3, 35.7), (236.3, 36),
+    (230, 36.3), (217.3, 36.7), (211.7, 36.7), (205.7, 37), (195, 37), (190, 37), (185.7, 37), (177.7, 37),
+    (173.7, 37), (170.7, 37), (165.7, 37), (163.7, 37), (161.7, 37), (160.3, 37), (158.3, 37), (157.3, 37),
+    (156.3, 37), (155, 37), (154.3, 37), (154, 37), (153.3, 37), (153, 37), (152.7, 37), (151, 38.3), (149.3, 40)
+  ].map { CGPoint(x: $0.0, y: $0.1) }
+
+  /// A swipe for "speed" after "it'll" must decode to "speed", not "spread" (#204).
+  @Test func speedTraceDecodesToSpeedNotSpread() throws {
+    let (_, m) = try Self.keyboard()
+    let got = m.decodeScored(Self.speed, context: "Maybe it'll ")
+    #expect(got.first?.word == "speed")
+  }
+
+  /// Known limit (#204): the trace lifts inside r (31.6 pt past t), so geometry reads "poor"; fixing it needs
+  /// stronger follower context than Tatoeba's 0.38-nat lift on "didn't put".
+  @Test func putTraceOvershotToRIsKnownLanguageModelLimit() throws {
+    let (_, m) = try Self.keyboard()
+    withKnownIssue("lifts inside r (31.6 pt past t); needs stronger follower bonus in a lexicon change (#204)") {
+      #expect(m.decodeScored(Self.putOvershotToR, context: "They didn't ").first?.word == "put")
+    }
+  }
+
   @Test func aSingleTouchIsNotASwipe() throws {
     let decoder = SwipeDecoder(lexicon: try Fixtures.english.get(), layout: KeyboardLayout(width: 402))
     #expect(decoder.decode([CGPoint(x: 100, y: 30)]) == [])
@@ -152,6 +192,182 @@ struct SwipeDecoderTests {
       #expect(Double(acc.top1) / Double(acc.total) >= 0.90)
       #expect(Double(acc.top3) / Double(acc.total) >= 0.97)
     }
+  }
+}
+
+/// Replays the logged `swipe` traces in a keyboard debug log (#162, #204) with the rebuilt engine context.
+///
+///     V2T_KB_LOG=~/.v2t/eval/kb-logs/.../keyboard.jsonl swift test --filter SwipeLogReplay 2>&1 | grep '^swipe-replay'
+struct SwipeLogReplay {
+  struct Entry {
+    let idx: Int
+    let trace: [CGPoint]
+    let logged: [String]
+    let now: [String]
+    let scores: [Double]
+    var outcome: String
+    var picked: String?
+
+    /// Known target: kept swipes (with the #204 spread -> speed trace), replaced swipes (picked word),
+    /// plus the #204 poor -> put trace.
+    var target: String? {
+      if trace == SwipeDecoderTests.speed { "speed" }
+      else if trace == SwipeDecoderTests.putOvershotToR { "put" }
+      else if outcome == "kept" { logged.first }
+      else if outcome == "replaced" { picked }
+      else { nil }
+    }
+  }
+
+  struct Summary {
+    let total: Int
+    let matchedLogged: Int
+    let kept: Int
+    let replaced: Int
+    let deleted: Int
+    let known: Int
+    let top1: Int
+    let top4: Int
+    let swipes: [Entry]
+  }
+
+  static func replay(lines: [String], lexicons: [String: Lexicon]) -> Summary {
+    var engine: TypingEngine?, proxy = FakeProxy(), decoder: MultiSwipeDecoder?
+    var total = 0, matchedLogged = 0
+    var swipes: [Entry] = []
+    var openIdx: Int?
+    for (lineNo, line) in lines.enumerated() {
+      guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+            let name = o["e"] as? String else { continue }
+      let now = (o["t"] as? Double ?? 0) / 1000
+      if name == "appear" {
+        openIdx = nil
+        guard (o["form"] as? String ?? "phone") == "phone" else { engine = nil; decoder = nil; continue }
+        let langs = (o["languages"] as? [String] ?? ["en"]).compactMap { lexicons[$0] }
+        let layout = KeyboardLayout(width: CGFloat(o["width"] as? Double ?? 402),
+                                    language: KeyboardLanguage(rawValue: o["layout"] as? String ?? "en") ?? .english)
+        proxy = FakeProxy()
+        let e = TypingEngine(proxy: proxy, suggester: Suggester(lexicons: langs, layout: layout))
+        engine = e
+        decoder = MultiSwipeDecoder(langs.map { SwipeDecoder(lexicon: $0, layout: layout) })
+        continue
+      }
+      guard let e = engine, let d = decoder else { continue }
+      switch name {
+      case "field":
+        e.traits = FieldTraits(autocorrect: o["autocorrect"] as? Bool ?? true)
+        e.resync()
+        openIdx = nil
+      case "key":
+        guard let text = o["text"] as? String, o["search"] as? Bool != true else { continue }
+        let p = (o["p"] as? [Double]).map { CGPoint(x: $0[0], y: $0[1]) }
+        e.character(text, at: p, now: now)
+        openIdx = nil
+      case "act":
+        if o["search"] as? Bool == true { break }
+        switch o["a"] as? String {
+        case "space": e.space(now: now); openIdx = nil
+        case "returnKey": e.returnKey(); openIdx = nil
+        case "tab": e.character("\t"); openIdx = nil
+        case "delete":
+          e.delete()
+          if let oi = openIdx { swipes[oi].outcome = "deleted"; openIdx = nil }
+        case "deleteWord":
+          e.deleteWord()
+          if let oi = openIdx { swipes[oi].outcome = "deleted"; openIdx = nil }
+        case "shift": e.shiftTap(now: now)
+        case "capsLock": e.capsLockTap()
+        default: break
+        }
+      case "swipe":
+        guard o["ignored"] == nil, o["applied"] as? Bool == true,
+              let raw = o["trace"] as? [[Double]], raw.count >= 2 else { continue }
+        let trace = raw.map { CGPoint(x: $0[0], y: $0[1]) }
+        let logged = (o["candidates"] as? [[String: Any]] ?? []).compactMap { $0["w"] as? String }
+        var d = d
+        d.languagePrior = e.suggester.languagePrior
+        let got = d.decodeScored(trace, context: e.context)
+        let words = got.map(\.word)
+        total += 1
+        if words.first == logged.first { matchedLogged += 1 }
+        swipes.append(Entry(idx: lineNo + 1, trace: trace, logged: logged, now: words, scores: got.map(\.score), outcome: "kept", picked: nil))
+        openIdx = swipes.count - 1
+        // keep context locked to what the phone actually committed
+        if let first = logged.first { e.swipe([first] + Array(logged.dropFirst())) }
+      case "pick":
+        let bar = e.suggestions()
+        let w = o["word"] as? String ?? (o["slot"] as? Int).flatMap { $0 >= 0 && $0 < bar.count ? bar[$0].word : nil }
+        if let oi = openIdx, let w, swipes[oi].logged.contains(where: { $0.lowercased() == w.lowercased() }) {
+          swipes[oi].outcome = "replaced"; swipes[oi].picked = w
+        }
+        openIdx = nil
+        if let w { e.pick(w) }
+      case "cursor":
+        let by = o["by"] as? Int ?? 0
+        if by < 0 { proxy.text = String(proxy.text.dropLast(-by)) }
+        proxy.text += String(repeating: "█", count: max(1, by))
+        e.resync()
+        openIdx = nil
+      case "emoji":
+        if let s = o["emoji"] as? String { e.emoji(s) }
+        openIdx = nil
+      case "host", "dictation":
+        let chars = o["chars"] as? Int ?? 0
+        if name == "host" { proxy.text = "" } else { e.insertFinished("") }
+        proxy.text += String(repeating: "█", count: chars)
+        e.resync()
+        openIdx = nil
+      default: break
+      }
+    }
+    var kept = 0, replaced = 0, deleted = 0, known = 0, top1 = 0, top4 = 0
+    for s in swipes {
+      switch s.outcome {
+      case "kept": kept += 1
+      case "replaced": replaced += 1
+      case "deleted": deleted += 1
+      default: break
+      }
+      if let target = s.target {
+        known += 1
+        if s.now.first?.lowercased() == target.lowercased() { top1 += 1 }
+        if s.now.contains(where: { $0.lowercased() == target.lowercased() }) { top4 += 1 }
+      }
+    }
+    return Summary(total: total, matchedLogged: matchedLogged, kept: kept, replaced: replaced,
+                   deleted: deleted, known: known, top1: top1, top4: top4, swipes: swipes)
+  }
+
+  @Test func punctuationThenDeleteKeepsSwipedWord() throws {
+    let layout = KeyboardLayout(width: 402, language: .english)
+    var rng = SeededRandom(state: 1)
+    let pts = try #require(syntheticTrace("hello", layout: layout, jitter: 0, rng: &rng))
+    let trace = pts.map { "[\($0.x),\($0.y)]" }.joined(separator: ",")
+    let lines = [
+      #"{"e":"appear","t":0,"form":"phone","width":402,"layout":"en","languages":["en"]}"#,
+      #"{"e":"swipe","t":100,"applied":true,"trace":[\#(trace)],"candidates":[{"w":"hello"},{"w":"help"}]}"#,
+      #"{"e":"key","t":200,"text":","}"#,
+      #"{"e":"act","t":300,"a":"delete"}"#,
+    ]
+    let summary = Self.replay(lines: lines, lexicons: ["en": try Fixtures.english.get()])
+    #expect(summary.total == 1)
+    #expect(summary.kept == 1)
+    #expect(summary.deleted == 0)
+    #expect(summary.known == 1)
+    #expect(summary.swipes.first?.outcome == "kept")
+  }
+
+  @Test(.enabled(if: LogReplayEval.path != nil, "set V2T_KB_LOG=<path to keyboard.jsonl>"))
+  func replayLoggedSwipes() throws {
+    let path = try #require(LogReplayEval.path)
+    let lines = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").map(String.init)
+    let lexicons = ["en": try Fixtures.english.get(), "es": try Fixtures.spanish.get()]
+    let summary = Self.replay(lines: lines, lexicons: lexicons)
+    for s in summary.swipes where s.now.first != s.logged.first {
+      let top = zip(s.now.prefix(4), s.scores.prefix(4)).map { "\($0.0)(\(String(format: "%.2f", $0.1)))" }.joined(separator: ",")
+      print("swipe-replay | L\(s.idx) [\(s.outcome)] logged=\(s.logged.first ?? "-") target=\(s.target ?? "?") now=\(top)")
+    }
+    print("swipe-replay | summary total=\(summary.total) matchedLogged=\(summary.matchedLogged)/\(summary.total) kept=\(summary.kept) replaced=\(summary.replaced) deleted=\(summary.deleted) known=\(summary.known) top1=\(summary.top1)/\(summary.known) top4=\(summary.top4)/\(summary.known)")
   }
 }
 

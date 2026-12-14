@@ -10,8 +10,9 @@ Measured on an M4 Pro (#56): on 450 labelled clips (LibriSpeech clean and other,
 FLEURS Spanish) 2.00 / 4.66 / 5.67% WER against 2.03 / 4.28 / 5.40% for MLX 8-bit,
 the decode 0.64x MLX's (per-clip median ratio, interleaved), shorter on every clip;
 peak memory 0.34 GB against 2.6 GB. The four models load in 0.1 to 0.3 s once
-compiled; `import coremltools` adds 1.3 to 1.6 s, as it also imports scikit-learn,
-which parakeet-mlx's librosa installs (and torch when that is installed).
+compiled; loading only `coremltools.libcoremlpython`'s native `_MLModelProxy` takes
+about 2 ms instead of 1.3 to 1.6 s for `import coremltools`, falling back to the full
+package only when the `.so` cannot be found (and for Bark 3.0 Pro's one-time compile).
 
 The pure parts (`tdt_greedy`, `detokenize`, the window cutting through PieceDecoder)
 need neither coremltools nor the model files, so the tests run without them.
@@ -29,6 +30,7 @@ from typing import Callable
 
 import numpy as np
 
+from . import coreml_windows, priority
 from .backends import PieceDecoder
 
 # The compiled models on Hugging Face. v2t downloads only the files in FILES (about
@@ -81,6 +83,10 @@ DECODER_STATE = (2, 1, 640)  # the prediction network's LSTM h and c
 # PIECE_SEARCH_S = WINDOW. On 40 recordings of 65-286 s this gave 2.45% WER (#52).
 PIECE_S = 12.0
 PIECE_SEARCH_S = 3.0
+# After this long unused, a 1 s silent pass at recording start wakes aned and faults back
+# any compressed Espresso/Python heap pages while the user is still speaking (~69 ms warm).
+IDLE_WARM_S = 60.0
+WARM_LOG_S = 0.5
 
 Predict = Callable[[int, object], tuple[object, object]]
 Joint = Callable[[int, object], tuple[int, int]]
@@ -248,6 +254,111 @@ def model_folder(folder: Path | None = None, repo: str = COREML_REPO) -> Path:
     return load_cache_first(COREML_REPO, fetch)
 
 
+class _ComputeUnit:
+    """ComputeUnit names accepted by `coremltools.libcoremlpython._MLModelProxy`."""
+
+    ALL = "ALL"
+    CPU_AND_GPU = "CPU_AND_GPU"
+    CPU_ONLY = "CPU_ONLY"
+    CPU_AND_NE = "CPU_AND_NE"
+
+
+class _ProxyCompiledModel:
+    """`coremltools.models.CompiledMLModel`'s predict path straight on `_MLModelProxy`.
+
+    `CompiledMLModel` checks `data`, casts any float16 NumPy inputs to float32, and
+    calls `_MLModelProxy(path, compute_units.name, "", {}, None).predict(data, None)`.
+    Calling the native proxy directly skips `import coremltools` (~1.3 s warm, #222).
+    """
+
+    def __init__(
+        self,
+        proxy_cls,
+        path: str,
+        compute_units: str,
+        function_name: str | None = None,
+    ):
+        if not isinstance(path, str):
+            raise TypeError('The "path" parameter must be of type "str".')
+        if function_name is None:
+            function_name = ""
+        if not isinstance(function_name, str):
+            raise TypeError('The "function_name" parameter must be of type "str".')
+        unit = compute_units.name if hasattr(compute_units, "name") else compute_units
+        self._proxy = proxy_cls(path, unit, function_name, {}, None)
+
+    def predict(self, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise TypeError(f'"data" parameter must be a dict, but got {type(data)}.')
+        prepared = {
+            key: (
+                value.astype(np.float32)
+                if isinstance(value, np.ndarray) and value.dtype == np.float16
+                else value
+            )
+            for key, value in data.items()
+        }
+        return self._proxy.predict(prepared, None)
+
+
+def _find_libcoremlpython() -> Path | None:
+    """Locate `coremltools`' native `libcoremlpython` `.so` without importing `coremltools`."""
+    import importlib.machinery
+    import importlib.util
+    import sys
+
+    if "coremltools" in sys.modules and sys.modules["coremltools"] is None:
+        return None
+    try:
+        spec = importlib.util.find_spec("coremltools")
+    except (ImportError, ValueError):
+        return None
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    for location in spec.submodule_search_locations:
+        directory = Path(location)
+        for suffix in importlib.machinery.EXTENSION_SUFFIXES:
+            candidate = directory / f"libcoremlpython{suffix}"
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _import_libcoremlpython():
+    """Load `coremltools.libcoremlpython` directly from its `.so`, or return None to fall back.
+
+    Registers the extension under `sys.modules["coremltools.libcoremlpython"]` without
+    importing `coremltools`: a later full `import coremltools` (e.g. Bark 3.0 Pro's
+    `compile_model`) then reuses the same module instead of re-running pybind11's type
+    registration (`type "_MLModelProxy" is already registered`).
+    """
+    import importlib.util
+    import sys
+
+    if "coremltools" in sys.modules and sys.modules["coremltools"] is None:
+        return None
+    if "coremltools.libcoremlpython" in sys.modules:
+        existing = sys.modules["coremltools.libcoremlpython"]
+        return existing if existing is not None and hasattr(existing, "_MLModelProxy") else None
+    so_path = _find_libcoremlpython()
+    if so_path is None:
+        return None
+    spec = importlib.util.spec_from_file_location("coremltools.libcoremlpython", str(so_path))
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["coremltools.libcoremlpython"] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop("coremltools.libcoremlpython", None)
+        return None
+    if not hasattr(module, "_MLModelProxy"):
+        sys.modules.pop("coremltools.libcoremlpython", None)
+        return None
+    return module
+
+
 def _import_coremltools():
     """coremltools without the converters' optional backends.
 
@@ -272,6 +383,47 @@ def _import_coremltools():
             if sys.modules.get(name) is None:
                 del sys.modules[name]
     return coremltools
+
+
+def _import_coreml_runtime():
+    """`(runtime, label)` for running compiled Core ML models.
+
+    Prefers loading only `coremltools.libcoremlpython`'s `_MLModelProxy` (~2 ms);
+    falls back to `_import_coremltools()` when the `.so` cannot be found or loaded.
+    """
+    import types
+
+    native = _import_libcoremlpython()
+    if native is not None:
+        proxy_cls = native._MLModelProxy
+
+        def compiled_model(
+            path: str,
+            compute_units: str = _ComputeUnit.ALL,
+            function_name: str | None = None,
+        ):
+            try:
+                return _ProxyCompiledModel(
+                    proxy_cls, path, compute_units, function_name=function_name
+                )
+            except TypeError:
+                if not isinstance(path, str) or (
+                    function_name is not None and not isinstance(function_name, str)
+                ):
+                    raise
+                ct = _import_coremltools()
+                unit = compute_units.name if hasattr(compute_units, "name") else compute_units
+                kwargs = {"compute_units": getattr(ct.ComputeUnit, unit)}
+                if function_name is not None:
+                    kwargs["function_name"] = function_name
+                return ct.models.CompiledMLModel(path, **kwargs)
+
+        runtime = types.SimpleNamespace(
+            ComputeUnit=_ComputeUnit,
+            models=types.SimpleNamespace(CompiledMLModel=compiled_model),
+        )
+        return runtime, "libcoremlpython"
+    return _import_coremltools(), "coremltools"
 
 
 # Inputs of models already dropped (a settings change that swaps the model) that Core ML
@@ -308,7 +460,12 @@ class CoreMLParakeet:
 
     lead = 0  # samples of silence before each recording
 
-    def __init__(self, folder: Path = COREML_DIR, lead_silence_s: float = 0.0):
+    def __init__(
+        self,
+        folder: Path = COREML_DIR,
+        lead_silence_s: float = 0.0,
+        short_windows: bool = True,
+    ):
         missing = missing_files(folder)
         if missing:
             raise SystemExit(
@@ -320,7 +477,7 @@ class CoreMLParakeet:
 
         start = time.perf_counter()
         try:
-            ct = _import_coremltools()
+            ct, runtime_name = _import_coreml_runtime()
         except ImportError as e:
             raise SystemExit(
                 "parakeet-coreml needs coremltools and its native library, which has no Python 3.14 "
@@ -328,15 +485,21 @@ class CoreMLParakeet:
             ) from e
         # Every array handed to predict(), by address, kept until Core ML has let go (_predict).
         self._held: dict[int, np.ndarray] = {}
-        logger.info(f"import coremltools {time.perf_counter() - start:.1f}s")
+        self._pinned: priority.PinnedFiles | None = None
+        self._short_encs: tuple[tuple[int, object], ...] = ()
+        self._last_used = start
+        logger.info(f"import {runtime_name} {time.perf_counter() - start:.1f}s")
         units = ct.ComputeUnit
         took: dict[str, float] = {}
         prepared: list[str] = []  # Neural Engine models slow enough to have been prepared
+        mapped_before = set(priority.mapped_coreml_files())
 
         def load(name: str, compute_units):
             began = time.perf_counter()
             loaded = ct.models.CompiledMLModel(str(folder / name), compute_units=compute_units)
-            seconds = took[name.removesuffix(".mlmodelc")] = time.perf_counter() - began
+            ended = time.perf_counter()
+            self._last_used = ended
+            seconds = took[name.removesuffix(".mlmodelc")] = ended - began
             if compute_units != units.CPU_ONLY and seconds > PREPARED_S:
                 prepared.append(name.removesuffix(".mlmodelc"))
             return loaded
@@ -351,9 +514,68 @@ class CoreMLParakeet:
                 f"Core ML prepared {', '.join(prepared)} for the Neural Engine instead of reading "
                 "its cache: a first load, or macOS had cleared that cache"
             )
+        if short_windows and coreml_windows.can_build_short_windows(folder):
+            self._load_short_windows(folder, units.CPU_AND_NE, ct.models.CompiledMLModel)
         vocab = json.loads((folder / FILES[4]).read_text())
         self.vocab = {int(k): v for k, v in vocab.items()}
         self.lead = int(lead_silence_s * SAMPLE_RATE)
+        # Keep the compiled BNNS weight files Core ML mapped (~35.7 MB for Parakeet v3) wired in
+        # RAM so macOS cannot evict them under swap pressure (vmmap on an idle engine showed 16 KB
+        # resident out of 72.6 MB mapped files).
+        new_mapped = [path for path in priority.mapped_coreml_files() if path not in mapped_before]
+        self._pinned = priority.PinnedFiles.pin(new_mapped)
+        if self._pinned.bytes:
+            logger.info(
+                f"Pinned Core ML weights ({self._pinned.bytes / 2**20:.1f} MB in "
+                f"{len(self._pinned.paths)} files)"
+            )
+
+    def _load_short_windows(self, folder: Path, compute_units, loader) -> None:
+        """Build/load 5 s and 8 s weight-shared encoder functions synchronously.
+
+        Runs inside __init__ so STT_PRIMER prepares their Neural Engine cache in its helper
+        subprocess and _finish_stt_load loads the warm handles under lifecycle_lock (Core ML
+        load holds Python's GIL and must not overlap an active recording, #244).
+        """
+        from loguru import logger
+
+        try:
+            short_dir = coreml_windows.ensure_short_encoder(folder)
+            if short_dir is None:
+                return
+            loaded: list[tuple[int, object]] = []
+            took: list[str] = []
+            prepared: list[str] = []
+            for func_name, mel_frames in coreml_windows.SHORT_WINDOWS:
+                began = time.perf_counter()
+                model = loader(
+                    str(short_dir),
+                    compute_units=compute_units,
+                    function_name=func_name,
+                )
+                ended = time.perf_counter()
+                self._last_used = ended
+                seconds = ended - began
+                took.append(f"{func_name} {seconds:.1f}s")
+                if seconds > PREPARED_S:
+                    prepared.append(func_name)
+                loaded.append((mel_frames, model))
+            self._short_encs = tuple(loaded)
+            logger.info("Core ML short windows: " + ", ".join(took))
+            if prepared:
+                logger.warning(
+                    f"Core ML prepared {', '.join(prepared)} for the Neural Engine instead of "
+                    "reading its cache: a first load, or macOS had cleared that cache"
+                )
+        except Exception as e:
+            logger.warning(f"Core ML short windows unavailable ({e}); using 15s window")
+
+    def _encoder_for(self, mel_len: int) -> tuple[object, int | None]:
+        """Smallest ready encoder window covering `mel_len` frames, else the 15 s default."""
+        for max_frames, model in getattr(self, "_short_encs", ()):
+            if mel_len <= max_frames:
+                return model, max_frames
+        return self.enc, None
 
     def pieces(self) -> PieceDecoder:
         """A PieceDecoder for one recording, every piece within one window, already
@@ -379,7 +601,17 @@ class CoreMLParakeet:
         are C-contiguous and keep their dtype, so coremltools makes no temporary of
         its own, and nothing else in Python refers to them once predict() returns.
         """
-        own = {name: np.array(value, order="C", copy=True) for name, value in inputs.items()}
+        own = {
+            name: np.array(
+                value,
+                dtype=np.float32
+                if isinstance(value, np.ndarray) and value.dtype == np.float16
+                else None,
+                order="C",
+                copy=True,
+            )
+            for name, value in inputs.items()
+        }
         for array in own.values():
             self._held[id(array)] = array
         return model.predict(own)
@@ -396,8 +628,31 @@ class CoreMLParakeet:
                 del self._held[address]
         release_orphaned()
 
+    def close(self) -> None:
+        """Release the pinned Core ML BNNS weight mappings and any short-window handles."""
+        self._short_encs = ()
+        pinned = getattr(self, "_pinned", None)
+        if pinned is not None:
+            self._pinned = None
+            pinned.close()
+
     def __del__(self) -> None:
+        self.close()
         orphan_held(self)  # Core ML may release the last inputs after the model is gone
+
+    def warm_if_idle(self, idle_s: float = IDLE_WARM_S) -> float | None:
+        """Run a 1 s silent pass after a long idle to wake the Neural Engine and fault
+        compressed Core ML / Python heap pages back in while the user is still speaking."""
+        if time.perf_counter() - getattr(self, "_last_used", 0.0) < idle_s:
+            return None
+        began = time.perf_counter()
+        self.window(np.zeros(SAMPLE_RATE, np.float32))
+        seconds = time.perf_counter() - began
+        if seconds >= WARM_LOG_S:
+            from loguru import logger
+
+            logger.info(f"Warmed the speech model after idle ({seconds:.1f}s, while recording)")
+        return seconds
 
     def window(self, pcm: np.ndarray) -> str:
         """Text for at most one WINDOW of audio, zero-padded to it (numpy refuses more)."""
@@ -407,9 +662,12 @@ class CoreMLParakeet:
         mel = self._predict(
             self.pre, {"audio_signal": x, "audio_length": np.array([pcm.size], np.int32)}
         )
-        enc = self._predict(
-            self.enc, {"mel": mel["mel"], "mel_length": mel["mel_length"].astype(np.int32)}
-        )
+        mel_len = mel["mel_length"].astype(np.int32)
+        enc_model, max_frames = self._encoder_for(int(mel_len.reshape(-1)[0]))
+        mel_in = mel["mel"]
+        if max_frames is not None and max_frames < mel_in.shape[2]:
+            mel_in = mel_in[:, :, :max_frames]
+        enc = self._predict(enc_model, {"mel": mel_in, "mel_length": mel_len})
         frames = enc["encoder"]
 
         def joint(t: int, out) -> tuple[int, int]:
@@ -435,4 +693,5 @@ class CoreMLParakeet:
         tokens = tdt_greedy(
             int(enc["encoder_length"].reshape(-1)[0]), joint, predict, (zeros, zeros)
         )
+        self._last_used = time.perf_counter()
         return detokenize(tokens, self.vocab)

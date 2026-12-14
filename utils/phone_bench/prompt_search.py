@@ -22,7 +22,7 @@ terms allow scoring against it but not tuning on it, #122):
   cleaned, so a candidate that splits long sentences everywhere is not taken for one that adds breaks
   at cuts.
 
-Every candidate's chunks get the app's guards here, as ios/App/Cleaner.swift applies them: the casual
+Every candidate's chunks get the app's guards here, as ios/Shared/Cleaner.swift applies them: the casual
 length guard, then keep_spoken_words. Scores per candidate: words (WER after normalisation on e22 against
 the references; on dictations, how many normalised words cleanup changed against what was heard),
 formatted WER on e22, outputs over 1.3x their input (answers), guard reverts, extra sentence ends (the
@@ -189,11 +189,11 @@ def guarded(chunks_in: list[str], chunks_out: list[str], vocabulary) -> tuple[st
         o = o.strip()
         if len(o.split()) > ANSWER * max(len(c.split()), 1):
             st["answers"] += 1
-        if not o or not backends.within_length_guard(c, o, "casual"):
+        if not o or not backends.within_length_guard(c, o, "casual", disfluencies=True):
             st["reverts"] += 1
             parts.append(c)
         else:
-            parts.append(backends.keep_spoken_words(c, o, vocabulary)[0])
+            parts.append(backends.keep_spoken_words(c, o, vocabulary, disfluencies=True)[0])
     return " ".join(parts).strip(), st
 
 

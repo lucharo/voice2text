@@ -25,14 +25,24 @@ struct Voice2TextApp {
 final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
-    private var engine: Process?
+    private var engine: Process? {
+        didSet { updateActivity() }
+    }
+    /// Activity tokens keeping macOS from App-Napping this accessory app and throttling its
+    /// child engine to Utility QoS (PRI 20): engineActivity holds while the engine runs (still
+    /// allowing Mac idle sleep), dictationActivity adds latencyCritical while dictating.
+    private var engineActivity: NSObjectProtocol?
+    private var dictationActivity: NSObjectProtocol?
     /// When this app started the engine and when it asked it to stop, for the
     /// seconds in v2t.log's "engine exited" line (#207).
     private var engineStartedAt: Date?
     private var engineStopAskedAt: Date?
     private var timer: Timer?
     private var phase = "off" {
-        didSet { noteLifecycle(from: oldValue) }
+        didSet {
+            noteLifecycle(from: oldValue)
+            updateActivity()
+        }
     }
     /// A restart in progress (Restart, an update, a setting applied by the engine), so the
     /// pill says "Restarting…" for the stop and keeps going through the loads.
@@ -40,13 +50,30 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// "Ready" or "Stopped", shown on the pill for a moment after a start or a stop ends.
     private var lifecycleFlash: (text: String, icon: PillView.StatusIcon, until: Date)?
     private var status: [String: Any] = [:]
-    private var externalEngine = false
+    private var externalEngine: ExternalEngineKind = .none
+    private var externalEngineProbe = ExternalEngineProbe.live
+    private var takeover: ExternalEngineTakeover?
     private var lockFD: Int32 = -1
     private var logHandle: FileHandle?
     private var rendered = ""
     private var terminationPending = false
     private var lastTranscription: String?
+    /// Current microphone (live CoreAudio default input, else newest history row), shown
+    /// in the menu so a dead Bluetooth HFP link is visible before dictating (#26).
+    private var currentInputDevice: String?
     private let pill = Pill()
+    private lazy var recentDictations = RecentDictationsController(
+        historyURL: { [weak self] in
+            (self?.home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".v2t"))
+                .appendingPathComponent("history/history.sqlite")
+        },
+        paster: RecentDictationsPaster(
+            clipboardLockURL: { [weak self] in
+                (self?.home ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".v2t"))
+                    .appendingPathComponent("run/clipboard.lock")
+            }
+        )
+    )
     /// What the Voice2Text window (AppWindow.swift) shows, kept current by `syncAppState`.
     private let appState = AppState()
     private lazy var appWindow = AppWindow(state: appState)
@@ -69,6 +96,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// New ones with each render: a menu can be the submenu of only one item.
     private var transcriptionPicker = NSMenu()
     private var cleanupPicker = NSMenu()
+    /// Per-app processing mode metadata from `v2t config --json` (`modes`, default raw apps/bundles).
+    private var processingConfig: [String: Any] = [:]
+    /// Frontmost non-v2t app captured when the menu opens, for the per-app mode control (#233).
+    private var frontmostApp: (name: String, bundleID: String?, icon: NSImage?)?
     private var configFile: URL?
     private var configDate: Date?
     /// The engine that was running, too old to reload itself, when a setting changed.
@@ -88,6 +119,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var checkingForUpdate = false
     private var updating = false
     private var updateFailed = false
+    /// The app's version on disk when brew replaced the bundle under the running app, read as the menu opens.
+    private var appliedUpdate: String?
+    private var appliedCheckedAt: Date?
 
     /// The running engine reloads on SIGHUP and reads the config.toml these switches write
     /// (not one from --config, and no flags overriding it).
@@ -130,9 +164,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         item.menu = menu
+        pill.configure(home: home)
         pill.onUndo = { [weak self] in self?.undoDictation() }
         pill.onLog = { [weak self] in self?.appendLog($0) }
         pill.anchor = { [weak self] in self?.item.button?.window?.frame }
+        recentDictations.startHotKey()
         menu.delegate = self
         listenForLiveEvents()
         dictionarySync.onChange = { [weak self] in
@@ -144,6 +180,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.refresh()
             self?.checkForUpdate()
+            self?.refreshAppliedUpdate()
         }
         // Opening the app starts dictation once both grants exist, so nobody
         // has to press Start after a login, an upgrade or a relaunch. Without
@@ -157,7 +194,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             showWindow(name.flatMap(WindowSection.init(rawValue:)), activate: false)
         }
         let granted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && AXIsProcessTrusted()
-        if CommandLine.arguments.contains("--start") || granted {
+        if (CommandLine.arguments.contains("--start") || granted) && externalEngine == .none {
             start()
         }
     }
@@ -170,6 +207,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        recentDictations.teardown()
+        takeover?.cancel()
+        takeover = nil
         pill.teardown()
         if let liveSource {  // a second launch that lost the lock never bound it
             liveSource.cancel()
@@ -187,13 +227,60 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             while engine.isRunning && Date() < deadline { usleep(50_000) }
             if engine.isRunning { kill(engine.processIdentifier, SIGKILL) }
         }
+        endActivities()
         logHandle?.closeFile()
         logHandle = nil
         if lockFD >= 0 { close(lockFD) }
     }
 
+    private static let activeDictationPhases: Set<String> = [
+        "recording", "transcribing", "cleaning", "delivering",
+    ]
+
+    /// Holds `.userInitiatedAllowingIdleSystemSleep` while our engine runs so macOS never
+    /// App-Naps this accessory app or cascades Utility QoS throttling to its Python child,
+    /// and adds `.latencyCritical` during active dictation for zero timer coalescing.
+    private func updateActivity() {
+        let shouldHoldEngine = engine != nil
+        if shouldHoldEngine && engineActivity == nil {
+            engineActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep],
+                reason: "Keep Voice2Text push-to-talk engine responsive"
+            )
+        } else if !shouldHoldEngine, let token = engineActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            engineActivity = nil
+        }
+
+        let shouldHoldDictation = Self.activeDictationPhases.contains(phase)
+        if shouldHoldDictation && dictationActivity == nil {
+            dictationActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "Voice2Text active dictation"
+            )
+        } else if !shouldHoldDictation, let token = dictationActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            dictationActivity = nil
+        }
+    }
+
+    private func endActivities() {
+        if let token = dictationActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            dictationActivity = nil
+        }
+        if let token = engineActivity {
+            ProcessInfo.processInfo.endActivity(token)
+            engineActivity = nil
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let engine else { return .terminateNow }
+        guard let engine else {
+            takeover?.cancel()
+            takeover = nil
+            return .terminateNow
+        }
         terminationPending = true
         phase = "stopping"
         render()
@@ -255,7 +342,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func start() {
-        guard engine == nil && !externalEngine && phase != "permissions" && phase != "starting" else { return }
+        guard engine == nil && externalEngine == .none && takeover == nil && phase != "permissions" && phase != "starting" else { return }
         try? FileManager.default.removeItem(at: home.appendingPathComponent("run/last-error"))
         phase = "permissions"
         render()
@@ -441,6 +528,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         settings = read
         models = value["models"] as? [String: Any] ?? [:]
+        processingConfig = value["processing"] as? [String: Any] ?? [:]
         modelsReadAt = Date()
         configFile = URL(fileURLWithPath: path)
         configDate = modified(configFile)
@@ -549,9 +637,55 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func stop() {
         restartWhenStopped = false
         restarting = false  // a Stop cancels a restart in progress: it ends on Stopped
+        takeover?.cancel()
+        takeover = nil
         if let engine { terminateEngine(engine) }
-        phase = "stopping"
+        phase = engine == nil ? "off" : "stopping"
         render()
+    }
+
+    /// Stops an external engine (orphaned/ended-session or running in a Terminal window)
+    /// that holds `run/v2t.lock`, waits for the lock to free, and starts this app's own engine.
+    @objc private func takeOverExternalEngine() {
+        guard engine == nil, takeover == nil, let pid = externalEngine.pid else { return }
+        let wasStale = externalEngine.isStale
+        try? FileManager.default.removeItem(at: home.appendingPathComponent("run/last-error"))
+        restarting = true
+        phase = "stopping"
+        rendered = ""
+        render()
+        let lockURL = home.appendingPathComponent("run/v2t.lock")
+        let statusURL = home.appendingPathComponent("run/status.json")
+        let controller = ExternalEngineTakeover(
+            pid: pid,
+            wasStale: wasStale,
+            lockURL: lockURL,
+            statusURL: statusURL,
+            grace: Self.teardownGrace,
+            probe: externalEngineProbe,
+            onLog: { [weak self] in self?.appendLog($0) },
+            onDone: { [weak self] outcome in
+                guard let self else { return }
+                self.takeover = nil
+                switch outcome {
+                case .readyToStart:
+                    self.externalEngine = .none
+                    self.status = [:]
+                    self.restarting = false
+                    self.phase = "off"
+                    self.rendered = ""
+                    self.start()
+                case .failed(let reason):
+                    self.restarting = false
+                    self.appendLog("takeover failed: \(reason)")
+                    self.phase = "error"
+                    self.rendered = ""
+                    self.refresh()
+                }
+            }
+        )
+        takeover = controller
+        controller.begin()
     }
 
     /// Whether the running engine restarts itself on SIGHUP: every engine that
@@ -603,7 +737,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateCheckedAt = Date()
         checkingForUpdate = true
         var arguments = ["update", "--json", "--app", Bundle.main.bundlePath]
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+        if let version = Self.runningVersion {
             arguments += ["--app-version", version]
         }
         let environment = engineEnvironment(python: python)
@@ -617,6 +751,25 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.render()
             }
         }
+    }
+
+    private static let runningVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+
+    /// The version in the bundle's Info.plist on disk, which brew rewrites when it upgrades the app in place.
+    private static var versionOnDisk: String? {
+        let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
+        return NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"] as? String
+    }
+
+    /// Notices, at most once a minute or as the menu opens, that brew put a newer app on disk
+    /// under the running one, for the badge and the "update applied" row.
+    private func refreshAppliedUpdate(force: Bool = false) {
+        if !force, let last = appliedCheckedAt, Date().timeIntervalSince(last) < 60 { return }
+        appliedCheckedAt = Date()
+        let onDisk = Self.versionOnDisk.flatMap { $0 == Self.runningVersion ? nil : $0 }
+        guard onDisk != appliedUpdate else { return }
+        appliedUpdate = onDisk
+        render()
     }
 
     private var availableUpdate: String? {
@@ -688,29 +841,16 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Quits, and runs `command` (reopen, or rebuild and reopen) once this process
-    /// has gone. The waiter leaves this app's process group first, so a login
-    /// agent's teardown of the group does not take it along.
-    private func relaunchApp(_ command: [String], python: String) {
-        let waiter = Process()
-        waiter.executableURL = URL(fileURLWithPath: python)
-        waiter.arguments = ["-c", """
-            import os, sys, time
-            if os.fork(): os._exit(0)
-            os.setsid()
-            pid = int(sys.argv[1])
-            while True:
-                try: os.kill(pid, 0)
-                except ProcessLookupError: break
-                time.sleep(0.5)
-            os.execv(sys.argv[2], sys.argv[2:])
-            """, String(getpid())] + command
-        waiter.environment = engineEnvironment(python: python)
-        waiter.standardInput = FileHandle.nullDevice
-        do {
-            try waiter.run()
-            waiter.waitUntilExit()  // the fork returns at once
-        } catch {
-            appendLog("could not relaunch: \(error.localizedDescription); quit and reopen Voice2Text")
+    /// has gone. The waiter is a shell in a session of its own, so a login agent's
+    /// teardown of this app's process group does not take it along, and it needs no
+    /// engine: a relaunch into an app brew replaced works before v2t is installed.
+    private func relaunchApp(_ command: [String], python: String?) {
+        let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.5; done; shift; exec \"$@\""
+        let arguments = ["/bin/sh", "-c", script, "sh", String(getpid())] + command
+        let environment = (python.map(engineEnvironment) ?? ProcessInfo.processInfo.environment).map { "\($0)=\($1)" }
+        let log = home.appendingPathComponent("run/v2t.log").path
+        guard Self.spawnInOwnSession(arguments, environment: environment, log: log) else {
+            appendLog("could not relaunch; quit and reopen Voice2Text")
             return
         }
         appendLog("quitting to relaunch: \(command.joined(separator: " "))")
@@ -718,25 +858,70 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quitSoon()
     }
 
+    /// Starts `arguments` as the leader of a new session, with stdin from /dev/null and its
+    /// output appended to `log`. It inherits no other descriptor: holding menubar.lock would
+    /// make the reopened app quit as a second copy.
+    private static func spawnInOwnSession(_ arguments: [String], environment: [String], log: String) -> Bool {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, log, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+        posix_spawn_file_actions_adddup2(&actions, 1, 2)
+        let argv = arguments.map { strdup($0) } + [nil]
+        let envp = environment.map { strdup($0) } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+        var pid: pid_t = 0
+        return posix_spawn(&pid, arguments[0], &actions, &attributes, argv, envp) == 0
+    }
+
     private func refresh() {
+        if takeover != nil {
+            render()
+            return
+        }
         let url = home.appendingPathComponent("run/status.json")
+        let lockURL = home.appendingPathComponent("run/v2t.lock")
+        let previousExternal = externalEngine
+        let lockPID = ExternalEngineProbe.lockHolderPID(lockURL: lockURL)
+        let classifiedExternal: ExternalEngineKind
+        if engine == nil, let lockPID {
+            classifiedExternal = externalEngineProbe.classify(pid: lockPID)
+        } else if engine == nil, case .terminal(let pid) = previousExternal, restarting, kill(pid, 0) == 0 {
+            classifiedExternal = previousExternal
+        } else {
+            classifiedExternal = .none
+        }
+        externalEngine = classifiedExternal
         var live = false
-        if let data = try? Data(contentsOf: url),
-           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let pid = value["pid"] as? Int, engineOwnsLock(pid) {
-                live = true
-                status = value
-                externalEngine = engine == nil
-                if phase != "stopping" {
-                    let before = phase
-                    phase = value["state"] as? String ?? phase
-                    // a model just loaded may have just downloaded: re-read the pickers
-                    if phase == "idle" && before != "idle" { configDate = nil }
-                }
+        if !classifiedExternal.isStale,
+           let data = try? Data(contentsOf: url),
+           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let pid = value["pid"] as? Int,
+           let lockPID, pid_t(pid) == lockPID {
+            live = true
+            status = value
+            if phase != "stopping" {
+                let before = phase
+                phase = value["state"] as? String ?? phase
+                // a model just loaded may have just downloaded: re-read the pickers
+                if phase == "idle" && before != "idle" { configDate = nil }
             }
         }
         if phase == "awaiting-accessibility" && AXIsProcessTrusted() {
             launchEngine()
+            return
+        }
+        if classifiedExternal.isStale {
+            status = [:]
+            if !["permissions", "permission-error", "awaiting-accessibility", "stopping"].contains(phase) {
+                phase = "stale-engine"
+            }
+            render()
             return
         }
         // Our engine is still running but has cleared its status: it is replacing itself to
@@ -745,21 +930,22 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             restarting = true
             phase = "starting"
         }
-        // A terminal engine asked to Restart clears its status and execs under the same PID:
-        // keep saying Restarting while that PID lives, and Off only once it has exited.
-        if !live, engine == nil, externalEngine, restarting, let pid = status["pid"] as? Int, kill(pid_t(pid), 0) == 0 {
+        // A terminal engine starting up or asked to Restart holds no status yet while execing
+        // under the same PID: keep saying Starting/Restarting while that PID lives.
+        if !live, engine == nil, case .terminal(let pid) = externalEngine, kill(pid, 0) == 0 {
             phase = "starting"
             sendPendingReload()
             render()
             return
         }
-        if !live && engine == nil && !["permissions", "permission-error", "awaiting-accessibility", "error", "no-engine"].contains(phase) {
+        if !live && engine == nil && externalEngine == .none && !["permissions", "permission-error", "awaiting-accessibility", "error", "no-engine"].contains(phase) {
             phase = "off"
             status = [:]
-            externalEngine = false
             try? FileManager.default.removeItem(at: url)
         }
-        if engine == nil, let message = try? String(contentsOf: home.appendingPathComponent("run/last-error"), encoding: .utf8), !message.isEmpty {
+        if engine == nil && externalEngine == .none,
+           let message = try? String(contentsOf: home.appendingPathComponent("run/last-error"), encoding: .utf8),
+           !message.isEmpty {
             phase = "error"
         }
         sendPendingReload()
@@ -817,17 +1003,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func engineOwnsLock(_ pid: Int) -> Bool {
-        let path = home.appendingPathComponent("run/v2t.lock").path
-        let fd = open(path, O_RDWR)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
-        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-            flock(fd, LOCK_UN)
-            return false
-        }
-        let owner = try? String(contentsOfFile: path, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return owner == String(pid)
+        ExternalEngineProbe.lockHolderPID(lockURL: home.appendingPathComponent("run/v2t.lock")) == pid_t(pid)
     }
 
     /// What the pill says while the engine starts, loads, stops or restarts, so a hotkey
@@ -861,8 +1037,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             restarting = false
         } else if phase == "off" && before == "stopping" {
             // A restart's stop is followed by its start; a quit takes the pill with it.
-            if !restarting && !restartWhenStopped && !terminationPending { flash = ("Stopped", .stopped) }
-        } else if ["error", "permission-error", "no-engine", "off"].contains(phase) {
+            if !restarting && !restartWhenStopped && !terminationPending && takeover == nil { flash = ("Stopped", .stopped) }
+        } else if ["error", "permission-error", "no-engine", "off", "stale-engine"].contains(phase) {
             restarting = false
         }
         guard let (text, icon) = flash else { return }
@@ -879,9 +1055,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let lifecycleFlashSeconds: TimeInterval = 1.4
 
     // The menu is rebuilt on every state change and every open. Layout, top to
-    // bottom: state (bold, with its symbol) and the models under it in small
-    // grey type; start/stop; the last transcription with a copy action; the two
-    // permission rows with coloured status dots; links; quit.
+    // bottom: a header with the state's badge and a start/stop switch, then any
+    // row that needs a click (grants, another copy); tiles for History, Dictionary,
+    // Log and the window; the last transcription, a click copies it; the three
+    // pickers with their current values in grey; the version or a two-line update
+    // row with Release Notes; More (settings, config, restart, feedback); Quit.
     private func render() {
         updatePill()
         syncAppState()
@@ -897,8 +1075,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let cleanupLoading = status["cleanup_loading"] as? Bool == true
         // likewise the speech model, prepared by a helper process meanwhile (#244)
         let sttLoading = status["stt_loading"] as? Bool == true
+        let audioWarning = status["warning"] as? String ?? ""
+        let inputDevice = currentInputDevice ?? ""
         let other = otherCopy
-        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
@@ -916,12 +1096,13 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "awaiting-accessibility": ("hand.raised", "Turn on Voice2Text under Accessibility", .systemOrange)
         case "error": ("exclamationmark.triangle", "Could not start — open Log", .systemOrange)
         case "no-engine": ("exclamationmark.triangle", "v2t is not installed", .systemOrange)
+        case "stale-engine": ("exclamationmark.triangle", "Stale engine holding lock", .systemOrange)
         default: ("waveform.slash", "Off", nil)
         }
         let icon = NSImage(systemSymbolName: presentation.0, accessibilityDescription: presentation.1)
             ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: presentation.1)
         icon?.isTemplate = true
-        item.button?.image = icon
+        item.button?.image = icon.map { availableUpdate != nil || appliedUpdate != nil ? badgedForUpdate($0) : $0 }
         item.button?.imagePosition = .imageOnly
         item.button?.title = ""
         item.button?.toolTip = heardTail.isEmpty ? presentation.1 : "\(presentation.1)\n…\(heardTail)"
@@ -930,84 +1111,53 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // would close a submenu under the pointer. Opening rebuilds it fresh.
         guard !menuIsOpen else { return }
         menu.removeAllItems()
+        let busy = ["permissions", "starting", "stopping", "awaiting-accessibility"].contains(phase)
 
-        let state = add(presentation.1, image: symbol(presentation.0, color: presentation.2), enabled: false)
-        state.attributedTitle = NSAttributedString(
-            string: presentation.1,
-            attributes: [.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)]
-        )
-        if !stt.isEmpty && !cleanup.isEmpty {
-            let models = "\(stt) · \(cleanup == "off" ? "no cleanup" : "clean: \(cleanup)")"
-            add(models, enabled: false).attributedTitle = secondary(models)
-        }
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-            add("Version \(version)", enabled: false).attributedTitle = secondary("Version \(version)")
-        }
-        if phase == "no-engine" {
-            // A prebuilt shell (brew cask) with no engine to run: name the one command.
-            let hint = "Run: uv tool install --python 3.13 --compile-bytecode voice2text"
-            add(hint, enabled: false).attributedTitle = secondary(hint)
-        }
-        if let other {
-            let folder = (other.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
-            let warning = add("Another copy in \(folder)", image: symbol("exclamationmark.triangle", color: .systemOrange), enabled: false)
-            warning.toolTip = "Both copies share one identity, so each takes the other's Microphone and Accessibility permissions."
-            if engine == nil && canResolveOtherCopy {
-                add(runningFromSystemCopy ? "Move Other Copy to Bin" : "Switch to /Applications Copy",
-                    action: #selector(resolveOtherCopy), image: symbol(runningFromSystemCopy ? "trash" : "arrow.right.circle"))
-            }
-        }
+        // The header: what v2t is doing, and a switch that starts and stops it, as Tailscale's does.
+        let header = NSMenuItem()
+        header.view = MenuHeaderView(
+            title: "Voice2Text", subtitle: presentation.1,
+            glyph: presentation.0, tint: presentation.2,
+            on: engine != nil || externalEngine.isLiveTerminal,
+            switchEnabled: !busy,
+            showSwitch: !externalEngine.isLiveTerminal,
+            target: self, action: #selector(toggleEngine(_:)))
+        menu.addItem(header)
+        addAttentionRows(other: other, microphone: microphone, accessibility: accessibility, audioWarning: audioWarning)
         menu.addItem(.separator())
 
-        if phase == "cancelled" {
-            add("Undo Cancel · Resume Dictation", action: #selector(undoDictation), image: symbol("arrow.uturn.backward"))
-        }
-        if externalEngine { add("Running from terminal", image: symbol("terminal"), enabled: false) }
-        else if phase == "permissions" || phase == "starting" { add("Starting…", image: symbol("hourglass"), enabled: false) }
-        else if phase == "stopping" { add("Stopping…", image: symbol("hourglass"), enabled: false) }
-        else if phase == "awaiting-accessibility" { add("Cancel Start", action: #selector(cancelStart), image: symbol("xmark")) }
-        else if engine == nil { add("Start v2t", action: #selector(start), image: symbol("play.fill"), key: "s") }
-        else { add("Stop v2t", action: #selector(stop), image: symbol("stop.fill"), key: "s") }
-        // Restart only the engine: the app stays, and so does its menu-bar icon.
-        if !["permissions", "starting", "stopping", "awaiting-accessibility"].contains(phase)
-            && (engine != nil || (externalEngine && engineRestartsOnSignal)) {
-            add("Restart v2t", action: #selector(restartEngine), image: symbol("arrow.clockwise"), key: "r")
-        }
-        if updating {
-            add("Updating Voice2Text…", image: symbol("hourglass"), enabled: false)
-        } else if let latest = availableUpdate {
-            add("Update to v\(latest)", action: #selector(runUpdate), image: symbol("arrow.down.circle"))
-            if updateFailed {
-                add("Last update failed — open Log", enabled: false).attributedTitle = secondary("Last update failed — open Log")
-            }
-        }
+        let tiles = NSMenuItem()
+        tiles.view = MenuTilesView(tiles: [
+            ("clock.arrow.circlepath", "History", #selector(openHistory)),
+            ("character.book.closed", "Dictionary", #selector(openDictionary)),
+            ("doc.text", "Log", #selector(openLog)),
+            ("macwindow", "Open", #selector(openWindow)),
+        ], target: self)
+        menu.addItem(tiles)
         menu.addItem(.separator())
 
         if let last = lastTranscription {
-            add("Last transcription", enabled: false).attributedTitle = secondary("Last transcription")
-            let preview = add(excerpt(last), enabled: false)
-            preview.attributedTitle = NSAttributedString(string: excerpt(last), attributes: [.font: NSFont.menuFont(ofSize: 12)])
-            preview.toolTip = last
-            add("Copy Last Transcription", action: #selector(copyLast), image: symbol("doc.on.doc"), key: "c")
-            menu.addItem(.separator())
+            let row = add("Copy Last Transcription", action: #selector(copyLast), key: "c")
+            row.attributedTitle = twoLine(excerpt(last, limit: 44), "Click to copy the last transcription")
+            row.toolTip = last
         }
+        let recentRow = add("Recent Dictations…", action: #selector(openRecentDictations))
+        recentRow.attributedTitle = withValue("Recent Dictations…", recentDictations.shortcutDisplay)
+        menu.addItem(.separator())
 
-        // Only what still needs doing: granted permissions no longer take two rows.
-        if !microphone {
-            add("Microphone · Click to grant", action: #selector(openMicrophone), image: statusDot(false))
+        if let rows = models["transcription"] as? [[String: Any]], !rows.isEmpty {
+            transcriptionPicker = NSMenu()
+            fillModelMenu(transcriptionPicker, rows)
+            add("Transcription").attributedTitle = withValue("Transcription", stt.isEmpty ? Self.currentLabel(rows) : stt)
+            menu.items.last?.submenu = transcriptionPicker
         }
-        if !accessibility {
-            add("Accessibility · Click to grant", action: #selector(openAccessibility), image: statusDot(false))
+        if let rows = models["cleanup"] as? [[String: Any]], !rows.isEmpty {
+            cleanupPicker = NSMenu()
+            fillModelMenu(cleanupPicker, rows)
+            add("Cleanup").attributedTitle = withValue("Cleanup", cleanup.isEmpty ? Self.currentLabel(rows) : cleanup == "off" ? "Off" : cleanup)
+            menu.items.last?.submenu = cleanupPicker
         }
-        if globeKeyOpensSomething {
-            let row = add("Globe Key · Click to set Do Nothing", action: #selector(openKeyboardSettings), image: statusDot(false))
-            row.toolTip = "Until \"Press 🌐 key to\" is Do Nothing, pressing Fn can also open the emoji picker or switch input source, and dictated text can land there."
-        }
-        if ["permission-error", "awaiting-accessibility"].contains(phase) {
-            add("Reset Permissions", action: #selector(resetPermissions), image: symbol("arrow.counterclockwise"))
-        }
-        if !microphone || !accessibility || globeKeyOpensSomething { menu.addItem(.separator()) }
-
+        addPerAppModeRow()
         let pillStyles = NSMenu()
         for style in PillStyle.allCases {
             let row = NSMenuItem(title: style.title, action: #selector(choosePill(_:)), keyEquivalent: "")
@@ -1016,31 +1166,161 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row.state = style == pill.style ? .on : .off
             pillStyles.addItem(row)
         }
-        if appState.onboarding != nil {
-            add("Finish Setting Up…", action: #selector(openWindow), image: symbol("checklist"))
+        add("Pill").attributedTitle = withValue("Pill", pill.style.title)
+        menu.items.last?.submenu = pillStyles
+        if !inputDevice.isEmpty {
+            let inputRow = add("Input", action: #selector(openSoundInputSettings))
+            inputRow.attributedTitle = withValue("Input", inputDevice)
+            inputRow.toolTip = "Current input device. Click to open System Settings → Sound → Input."
         }
-        add("Open Voice2Text…", action: #selector(openWindow), image: symbol("macwindow"), key: ",")
-        add("Pill", image: symbol("capsule")).submenu = pillStyles
-        if let rows = models["transcription"] as? [[String: Any]], !rows.isEmpty {
-            transcriptionPicker = NSMenu()
-            fillModelMenu(transcriptionPicker, rows)
-            add("Transcription Model", image: symbol("waveform")).submenu = transcriptionPicker
-        }
-        if let rows = models["cleanup"] as? [[String: Any]], !rows.isEmpty {
-            cleanupPicker = NSMenu()
-            fillModelMenu(cleanupPicker, rows)
-            add("Cleanup Model", image: symbol("text.badge.checkmark")).submenu = cleanupPicker
-        }
-        if !settings.isEmpty { add("Settings", image: symbol("slider.horizontal.3")).submenu = settingsMenu() }
-        add("Config Folder", image: symbol("gearshape")).submenu = configMenu()
-        add("Transcription History", action: #selector(openHistory), image: symbol("clock.arrow.circlepath"))
-        // the menu is built on the main thread, where the sync lives
-        let dictionary = add("Dictionary", image: symbol("character.book.closed"))
-        MainActor.assumeIsolated { dictionary.submenu = dictionaryMenu() }
-        add("Log", action: #selector(openLog), image: symbol("doc.text"))
-        add("Send Feedback…", action: #selector(openFeedback), image: symbol("bubble.left"))
         menu.addItem(.separator())
+
+        addUpdateRows()
+        menu.addItem(.separator())
+
+        if appState.onboarding != nil { add("Finish Setting Up…", action: #selector(openWindow)) }
+        // The rest, opened less often, under More.
+        let more = NSMenu()
+        func moreRow(_ title: String, _ action: Selector?, key: String = "") -> NSMenuItem {
+            let row = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            row.target = self
+            more.addItem(row)
+            return row
+        }
+        if !settings.isEmpty { moreRow("Settings", nil).submenu = settingsMenu() }
+        // the menu is built on the main thread, where the sync lives
+        let dictionary = moreRow("Dictionary", nil)
+        MainActor.assumeIsolated { dictionary.submenu = dictionaryMenu() }
+        moreRow("Config Folder", nil).submenu = configMenu()
+        _ = moreRow("Open Voice2Text…", #selector(openWindow), key: ",")
+        if !busy && (engine != nil || (externalEngine.isLiveTerminal && engineRestartsOnSignal)) {
+            _ = moreRow("Restart v2t", #selector(restartEngine), key: "r")
+        }
+        _ = moreRow("Send Feedback…", #selector(openFeedback))
+        add("More").submenu = more
         add("Quit Voice2Text", action: #selector(quit), key: "q")
+    }
+
+    /// Rows that only show when something needs a click: stale/terminal engine, near-silent warning, another copy, an undo, missing grants.
+    private func addAttentionRows(other: URL?, microphone: Bool, accessibility: Bool, audioWarning: String) {
+        switch externalEngine {
+        case .stale(let pid, let reason):
+            let row = add("Take Over", action: #selector(takeOverExternalEngine))
+            row.attributedTitle = twoLine("⚠︎ Stale engine holding the lock", "Click to Take over and start Voice2Text")
+            row.toolTip = reason.explanation(pid: pid)
+        case .terminal(let pid):
+            let row = add("Running in a Terminal window", action: #selector(takeOverExternalEngine))
+            row.attributedTitle = twoLine("Running in a Terminal window", "Stop it there, or Take over")
+            row.toolTip = "v2t (pid \(pid)) is running in a Terminal window. Stop it there, or click to Take over and let this app run v2t."
+        case .none:
+            break
+        }
+        if let warning = InputAudio.formatWarning(audioWarning, inputDevice: currentInputDevice) {
+            let row = NSMenuItem()
+            row.view = MenuWarningView(
+                message: warning.message,
+                detail: warning.detail,
+                target: self,
+                action: #selector(openSoundInputSettings)
+            )
+            menu.addItem(row)
+        }
+        if phase == "no-engine" {
+            // A prebuilt shell (brew cask) with no engine to run: name the one command.
+            let hint = "Run: uv tool install --python 3.13 --compile-bytecode voice2text"
+            add(hint, enabled: false).attributedTitle = secondary(hint)
+        }
+        if let other {
+            let folder = (other.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+            let warning = add("⚠︎ Another copy in \(folder)", enabled: false)
+            warning.toolTip = "Both copies share one identity, so each takes the other's Microphone and Accessibility permissions."
+            if engine == nil && canResolveOtherCopy {
+                add(runningFromSystemCopy ? "Move Other Copy to Bin" : "Switch to /Applications Copy", action: #selector(resolveOtherCopy))
+            }
+        }
+        if phase == "cancelled" {
+            add("Undo Cancel · Resume Dictation", action: #selector(undoDictation))
+        }
+        if !microphone {
+            add("Microphone", action: #selector(openMicrophone)).attributedTitle = twoLine("Microphone", "Click to grant")
+        }
+        if !accessibility {
+            add("Accessibility", action: #selector(openAccessibility)).attributedTitle = twoLine("Accessibility", "Click to grant")
+        }
+        if globeKeyOpensSomething {
+            let row = add("Globe Key", action: #selector(openKeyboardSettings))
+            row.attributedTitle = twoLine("Globe Key", "Click to set Do Nothing")
+            row.toolTip = "Until \"Press 🌐 key to\" is Do Nothing, pressing Fn can also open the emoji picker or switch input source, and dictated text can land there."
+        }
+        if phase == "awaiting-accessibility" { add("Cancel Start", action: #selector(cancelStart)) }
+        if ["permission-error", "awaiting-accessibility"].contains(phase) {
+            add("Reset Permissions", action: #selector(resetPermissions))
+        }
+    }
+
+    /// The version, and Tailscale's two-line update rows: one to update, or one to relaunch
+    /// into a version already on disk (brew upgraded the app underneath it).
+    private func addUpdateRows() {
+        if updating {
+            add("Updating…", enabled: false).attributedTitle = twoLine("Updating to v\(availableUpdate ?? "")…", "v2t restarts when it is done")
+        } else if let applied = appliedUpdate {
+            add("Relaunch", action: #selector(relaunchApplied)).attributedTitle = twoLine("Version \(applied) update applied", "Click to relaunch Voice2Text")
+            add("Release Notes", action: #selector(openReleaseNotes)).representedObject = applied
+        } else if let latest = availableUpdate {
+            add("Update", action: #selector(runUpdate)).attributedTitle = twoLine("Version \(latest) available",
+                updateFailed ? "Last update failed, see Log" : "Click to update and restart")
+            add("Release Notes", action: #selector(openReleaseNotes)).representedObject = latest
+        } else {
+            let version = "Version \(Self.runningVersion ?? "?")"
+            add(version, enabled: false).attributedTitle = secondary(version)
+        }
+    }
+
+    /// The configured choice in a picker's rows, for when no engine runs to report one.
+    private static func currentLabel(_ rows: [[String: Any]]) -> String {
+        rows.first { $0["current"] as? Bool == true }?["label"] as? String ?? ""
+    }
+
+    /// A row's name with its current value after it in grey: "Cleanup   Off".
+    private func withValue(_ title: String, _ value: String) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+        if !value.isEmpty { text.append(NSAttributedString(string: "   ")); text.append(secondary(value)) }
+        return text
+    }
+
+    private func twoLine(_ title: String, _ detail: String, titleFont: NSFont = .menuFont(ofSize: 0)) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: title, attributes: [.font: titleFont])
+        guard !detail.isEmpty else { return text }
+        text.append(NSAttributedString(string: "\n" + detail, attributes: [
+            .font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+        ]))
+        return text
+    }
+
+    /// Closes the menu first: while it is open the header is not redrawn, so a switch left
+    /// in hand could show a start the engine's stopping phase had refused.
+    @objc private func toggleEngine(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        menu.cancelTracking()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if on {
+                if self.externalEngine.isStale { self.takeOverExternalEngine() }
+                else { self.start() }
+            } else {
+                self.stop()
+            }
+        }
+    }
+
+    @objc private func relaunchApplied() {
+        relaunchApp(["/usr/bin/open", Bundle.main.bundlePath], python: pythonExecutable)
+    }
+
+    @objc private func openReleaseNotes(_ sender: NSMenuItem) {
+        guard let version = sender.representedObject as? String,
+              let url = URL(string: "https://github.com/lucharo/voice2text/releases/tag/v\(version)") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// A picker about to open re-reads the rows (about 90 ms), unless they were read
@@ -1055,7 +1335,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === self.menu else { return }
         loadLastTranscription()
+        loadInputDevice()
         loadSettings()
+        frontmostApp = Self.captureFrontmostApp()
+        refreshAppliedUpdate(force: true)
         rendered = ""
         render()
         menuIsOpen = true
@@ -1081,10 +1364,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @discardableResult
-    private func add(_ title: String, action: Selector? = nil, image: NSImage? = nil, key: String = "", enabled: Bool = true) -> NSMenuItem {
+    private func add(_ title: String, action: Selector? = nil, key: String = "", enabled: Bool = true) -> NSMenuItem {
         let row = NSMenuItem(title: title, action: action, keyEquivalent: key)
         row.target = self
-        row.image = image
         row.isEnabled = enabled
         menu.addItem(row)
         return row
@@ -1095,18 +1377,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .font: NSFont.menuFont(ofSize: 11),
             .foregroundColor: NSColor.secondaryLabelColor,
         ])
-    }
-
-    private func symbol(_ name: String, color: NSColor? = nil) -> NSImage? {
-        var configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-        if let color { configuration = configuration.applying(.init(paletteColors: [color])) }
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
-        image?.isTemplate = color == nil
-        return image
-    }
-
-    private func statusDot(_ granted: Bool) -> NSImage? {
-        symbol(granted ? "checkmark.circle.fill" : "circle", color: granted ? .systemGreen : .systemOrange)
     }
 
     private func excerpt(_ text: String, limit: Int = 60) -> String {
@@ -1131,6 +1401,15 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if sqlite3_step(row) == SQLITE_ROW, let text = sqlite3_column_text(row, 0) {
             lastTranscription = String(cString: text)
         }
+    }
+
+    private func loadInputDevice() {
+        currentInputDevice = InputAudio.currentInputDevice(
+            historyURL: home.appendingPathComponent("history/history.sqlite"))
+    }
+
+    @objc private func openSoundInputSettings() {
+        NSWorkspace.shared.open(InputAudio.soundInputSettingsURL)
     }
 
     @objc private func choosePill(_ sender: NSMenuItem) {
@@ -1173,6 +1452,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(last, forType: .string)
+    }
+
+    @objc private func openRecentDictations() {
+        DispatchQueue.main.async { [weak self] in
+            self?.recentDictations.open()
+        }
     }
 
     private func openPane(_ pane: String) {
@@ -1233,6 +1518,173 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: Per-app processing mode (#233)
+
+    private static let fallbackProcessingModes = [
+        ProcessingModeOption(id: "none", title: "Raw"),
+        ProcessingModeOption(id: "cleanup", title: "Cleanup"),
+    ]
+
+    /// Frontmost app being dictated into (ignoring Voice2Text itself when its own window is focused).
+    private static func captureFrontmostApp() -> (name: String, bundleID: String?, icon: NSImage?)? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier { return nil }
+        if let own = Bundle.main.bundleIdentifier, app.bundleIdentifier == own { return nil }
+        guard let name = app.localizedName ?? app.bundleIdentifier, !name.isEmpty else { return nil }
+        return (name: name, bundleID: app.bundleIdentifier, icon: app.icon)
+    }
+
+    private var processingModes: [ProcessingModeOption] {
+        guard let rows = processingConfig["modes"] as? [[String: Any]], !rows.isEmpty else {
+            return Self.fallbackProcessingModes
+        }
+        let parsed = rows.compactMap { row -> ProcessingModeOption? in
+            guard let id = row["id"] as? String, let label = row["label"] as? String else { return nil }
+            return ProcessingModeOption(id: id, title: label)
+        }
+        return parsed.isEmpty ? Self.fallbackProcessingModes : parsed
+    }
+
+    private var perAppEnabled: Bool {
+        settings["cleanup.per_app"] as? Bool ?? true
+    }
+
+    private var appModeOverrides: [String: String] {
+        settings["cleanup.apps"] as? [String: String] ?? [:]
+    }
+
+    private func isDefaultRawApp(name: String, bundleID: String?) -> Bool {
+        let bundles = Set((processingConfig["default_raw_bundles"] as? [String] ?? []).map { $0.lowercased() })
+        if let bundleID, bundles.contains(bundleID.lowercased()) { return true }
+        let names = Set((processingConfig["default_raw_apps"] as? [String] ?? []).map { $0.lowercased() })
+        return names.contains(name.lowercased())
+    }
+
+    private func overrideKey(for name: String, bundleID: String?) -> (key: String, mode: String)? {
+        let overrides = appModeOverrides
+        let byLower = Dictionary(
+            overrides.map { ($0.key.trimmingCharacters(in: .whitespaces).lowercased(), ($0.key, $0.value)) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        if let bundleID, let hit = byLower[bundleID.trimmingCharacters(in: .whitespaces).lowercased()] { return hit }
+        if let hit = byLower[name.trimmingCharacters(in: .whitespaces).lowercased()] { return hit }
+        return nil
+    }
+
+    private func resolvedMode(for name: String, bundleID: String?) -> (mode: String, source: String, defaultMode: String) {
+        let cleanupOn = settings["cleanup.enabled"] as? Bool ?? true
+        let defaultMode = isDefaultRawApp(name: name, bundleID: bundleID) ? "none" : "cleanup"
+        if !cleanupOn { return ("none", "off", defaultMode) }
+        if !perAppEnabled { return ("cleanup", "global", "cleanup") }
+        if let hit = overrideKey(for: name, bundleID: bundleID) {
+            return (hit.mode, "override", defaultMode)
+        }
+        return (defaultMode, defaultMode == "none" ? "default-app" : "global", defaultMode)
+    }
+
+    private func subtitleForModeSource(_ source: String) -> String {
+        switch source {
+        case "off": "Cleanup off globally"
+        case "override": "Custom override"
+        case "default-app": "Raw by default"
+        default: "Default"
+        }
+    }
+
+    /// Adds the interactive per-app segmented control right below Cleanup when per-app mode is active.
+    private func addPerAppModeRow() {
+        guard !settings.isEmpty, perAppEnabled, let target = frontmostApp else { return }
+        let resolved = resolvedMode(for: target.name, bundleID: target.bundleID)
+        let cleanupOn = settings["cleanup.enabled"] as? Bool ?? true
+        let row = NSMenuItem()
+        row.view = MenuAppModeView(
+            appName: target.name,
+            subtitle: subtitleForModeSource(resolved.source),
+            appIcon: target.icon,
+            modes: processingModes,
+            selectedModeID: resolved.mode,
+            enabled: cleanupOn
+        ) { [weak self] chosen in
+            self?.selectAppMode(appName: target.name, bundleID: target.bundleID, mode: chosen)
+        }
+        menu.addItem(row)
+    }
+
+    private func selectAppMode(appName: String, bundleID: String?, mode: String) {
+        let defaultMode = isDefaultRawApp(name: appName, bundleID: bundleID) ? "none" : "cleanup"
+        let pairs = PerAppModeSettings.settingPairs(
+            appName: appName,
+            bundleID: bundleID,
+            chosenMode: mode,
+            defaultMode: defaultMode,
+            overrides: appModeOverrides
+        )
+        let synthetic = NSMenuItem()
+        synthetic.representedObject = pairs
+        chooseSetting(synthetic)
+    }
+
+    private func perAppRulesMenu() -> NSMenu {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        let cleanupOn = settings["cleanup.enabled"] as? Bool ?? false
+        if let target = frontmostApp {
+            let resolved = resolvedMode(for: target.name, bundleID: target.bundleID)
+            let header = NSMenuItem(title: "For \(target.name)", action: nil, keyEquivalent: "")
+            header.attributedTitle = secondary("For \(target.name) (\(subtitleForModeSource(resolved.source)))")
+            header.isEnabled = false
+            submenu.addItem(header)
+            for option in processingModes {
+                let item = NSMenuItem(title: option.title, action: #selector(chooseSetting(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = PerAppModeSettings.settingPairs(
+                    appName: target.name,
+                    bundleID: target.bundleID,
+                    chosenMode: option.id,
+                    defaultMode: resolved.defaultMode,
+                    overrides: appModeOverrides
+                )
+                item.state = option.id == resolved.mode ? .on : .off
+                item.isEnabled = cleanupOn && perAppEnabled
+                submenu.addItem(item)
+            }
+            if resolved.source == "override" {
+                let reset = NSMenuItem(title: "Reset \(target.name) to Default", action: #selector(chooseSetting(_:)), keyEquivalent: "")
+                reset.target = self
+                reset.representedObject = PerAppModeSettings.resetPairs(
+                    appName: target.name,
+                    bundleID: target.bundleID,
+                    overrides: appModeOverrides
+                )
+                reset.isEnabled = cleanupOn && perAppEnabled
+                submenu.addItem(reset)
+            }
+            submenu.addItem(.separator())
+        }
+        let overrides = appModeOverrides.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
+        if !overrides.isEmpty {
+            let heading = NSMenuItem(title: "Custom Overrides (click to reset)", action: nil, keyEquivalent: "")
+            heading.attributedTitle = secondary("Custom overrides (click to reset)")
+            heading.isEnabled = false
+            submenu.addItem(heading)
+            let labels = Dictionary(uniqueKeysWithValues: processingModes.map { ($0.id, $0.title) })
+            for (appKey, modeID) in overrides {
+                let item = NSMenuItem(title: appKey, action: #selector(chooseSetting(_:)), keyEquivalent: "")
+                item.target = self
+                item.attributedTitle = withValue(appKey, labels[modeID] ?? modeID)
+                item.representedObject = ["cleanup.apps.\(appKey)", "default"]
+                item.isEnabled = cleanupOn && perAppEnabled
+                submenu.addItem(item)
+            }
+            submenu.addItem(.separator())
+        }
+        let note = NSMenuItem(title: "Raw by default: terminals, editors, agents", action: nil, keyEquivalent: "")
+        note.attributedTitle = secondary("Raw by default: Terminal, iTerm2, Ghostty, Warp, WezTerm, kitty, Alacritty, editors & agents")
+        note.isEnabled = false
+        submenu.addItem(note)
+        return submenu
+    }
+
     /// Each switch writes one line of config.toml through `v2t config set`, so
     /// the file stays the one place settings live.
     private func settingsMenu() -> NSMenu {
@@ -1247,9 +1699,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.indentationLevel = indent
             submenu.addItem(item)
         }
-        func toggle(_ title: String, _ key: String, enabled: Bool = true) {
+        func toggle(_ title: String, _ key: String, enabled: Bool = true, indent: Int = 0) {
             let on = settings[key] as? Bool ?? false
-            row(title, key, on ? "false" : "true", on: on, enabled: enabled)
+            row(title, key, on ? "false" : "true", on: on, enabled: enabled, indent: indent)
         }
         toggle("Live Words in Bubble (Experimental)", "transcription.live_transcript")
         // The words from Nemotron's stream instead of the backend's own previews; the
@@ -1263,6 +1715,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let mode = settings["cleanup.mode"] as? String
         row("Casual", "cleanup.mode", "casual", on: mode == "casual", enabled: cleanup, indent: 1)
         row("Strict", "cleanup.mode", "strict", on: mode == "strict", enabled: cleanup, indent: 1)
+        toggle("Choose Mode by App", "cleanup.per_app", enabled: cleanup, indent: 1)
+        let perAppRow = NSMenuItem(title: "Per-App Rules", action: nil, keyEquivalent: "")
+        perAppRow.indentationLevel = 1
+        perAppRow.isEnabled = cleanup && perAppEnabled
+        perAppRow.submenu = perAppRulesMenu()
+        submenu.addItem(perAppRow)
         submenu.addItem(.separator())
         let keys = NSMenu()
         let hotkey = settings["hotkey.key"] as? String
@@ -1278,12 +1736,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         submenu.addItem(hotkeyRow)
         submenu.addItem(.separator())
         toggle("Save History", "behavior.save_history")
-        toggle("Keep Last Recording", "behavior.keep_last_audio")
+        toggle("Keep Recent Recordings", "behavior.keep_last_audio")
         if needsRestart {
             let running = status["config"] as? String
             let note = status["reload"] as? Bool == false ? "This v2t's launch flags override these settings"
                 : running.map { "This v2t reads \(($0 as NSString).abbreviatingWithTildeInPath)" }
-                ?? (externalEngine ? "Restart v2t in its terminal to apply" : "Stop and start v2t to apply")
+                ?? (externalEngine.isLiveTerminal ? "Restart v2t in its terminal to apply" : "Stop and start v2t to apply")
             submenu.addItem(.separator())
             let item = NSMenuItem(title: note, action: nil, keyEquivalent: "")
             item.attributedTitle = secondary(note)
@@ -1373,7 +1831,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 defaults.set(true, forKey: "cleanupOffPending")
             }
         }
-        appState.start = { [weak self] in self?.start() }
+        appState.start = { [weak self] in
+            guard let self else { return }
+            if self.externalEngine.isStale { self.takeOverExternalEngine() }
+            else { self.start() }
+        }
         appState.requestMicrophone = { [weak self] in self?.openMicrophone() }
         appState.requestAccessibility = { [weak self] in self?.openAccessibility() }
         appState.openKeyboardSettings = { [weak self] in self?.openKeyboardSettings() }
@@ -1551,6 +2013,992 @@ enum PillStyle: String, CaseIterable {
     }
 }
 
+/// Tracks accessibility switches (`AXManualAccessibility` for Electron apps,
+/// `AXEnhancedUserInterface` for Chromium and Gecko browsers) turned on while
+/// dictating so each is switched back off when idle or when v2t quits.
+///
+/// Electron and Chromium build their accessibility tree only for an assistive
+/// client that asks, and only 2 s after the last request: each request restarts
+/// the countdown (`electron_application.mm`, `enableScreenReaderCompleteModeAfterDelay`).
+/// So each app is asked at most once, never on every read, or the tree never
+/// arrives while the pill shows.
+///
+/// For Electron apps, `AXManualAccessibility` is held across back-to-back
+/// dictations without re-writing `true` (avoiding both the 2 s warmup on bursts
+/// and Electron 44's second-write `accessibility-support-changed` event, which
+/// flips editors like VS Code into screen-reader mode), then switched back to
+/// `false` after `manualHoldDuration` (60 s) idle or immediately on quit so
+/// renderer and browser CPU return to baseline. For browsers,
+/// `AXEnhancedUserInterface` is switched back off as soon as the dictation ends
+/// because leaving it on slows tiling window managers such as Amethyst. Native
+/// apps and apps whose text caret is already readable (including apps where
+/// another assistive tool already enabled the tree) are skipped.
+///
+/// All state mutations are lock-protected and idle release writes run via `runRelease`
+/// (a dedicated serial `releaseQueue` in production) so a hung browser's 1 s AX timeout
+/// never stalls `Pill.followQueue` or a new recording start. Owned switches are persisted
+/// to `run/pill-ax-owned.json` with each target's process start time so switches that time
+/// out during Quit (or survive a crash) are restored on the next launch without touching
+/// reused PIDs.
+final class PillAccessibility {
+    enum AppKind: Equatable { case electron, browser, other }
+    enum BoolRead: Equatable { case value(Bool), unsupported, cannotComplete }
+    enum WriteResult: Equatable { case ok, unsupported, cannotComplete }
+
+    struct Target: Hashable {
+        let pid: pid_t
+        let attribute: String
+    }
+
+    struct PersistedSwitch: Codable, Equatable, Hashable {
+        let pid: pid_t
+        let attribute: String
+        let startTimeMicros: UInt64
+    }
+
+    static let manualAttribute = "AXManualAccessibility"
+    static let enhancedAttribute = "AXEnhancedUserInterface"
+    static let manualHoldDuration: TimeInterval = 60
+    static let retryInterval: TimeInterval = 5
+    static let maxReleaseRetries = 12
+
+    private let readBool: (pid_t, String) -> BoolRead
+    private let writeBool: (pid_t, String, Bool) -> WriteResult
+    private let isRunning: (pid_t) -> Bool
+    private let isVoiceOverEnabled: () -> Bool
+    private let now: () -> TimeInterval
+    private let schedule: (TimeInterval, @escaping () -> Void) -> Void
+    private let processStartTime: (pid_t) -> UInt64?
+    private let runRelease: (@escaping () -> Void) -> Void
+
+    private let lock = NSLock()
+    private let persistLock = NSLock()
+    private var loadPersisted: () -> [PersistedSwitch]
+    private var savePersisted: ([PersistedSwitch]) -> Void
+    private var lastSavedPersisted: [PersistedSwitch] = []
+    /// Tracks whether `configureStore(url:)` already staged disk entries into `unreleased`.
+    private var stagedPersisted = false
+
+    private struct PendingRelease {
+        var remaining: Int
+        var retryAt: TimeInterval
+    }
+
+    /// Apps touched in the current dictation, and which switches v2t owns there.
+    private var asked: [pid_t: Set<String>] = [:]
+    /// Electron apps whose AXManualAccessibility v2t is holding across back-to-back
+    /// dictations, mapped to the monotonic deadline when each releases if idle.
+    private var heldManual: [pid_t: TimeInterval] = [:]
+    /// Switches whose off-write timed out (a busy or hung app), mapped to remaining
+    /// release attempts (1 initial + `maxReleaseRetries` retries, 60 s cap) and next retry time.
+    private var unreleased: [Target: PendingRelease] = [:]
+    /// Targets whose off-write is currently executing outside `lock` on `releaseQueue`.
+    private var inFlightRelease: Set<Target> = []
+    /// Targets whose provisional on-write is currently executing outside `lock` on `followQueue`.
+    /// Persisted immediately for crash recovery, and skipped by concurrent `release()` until the
+    /// on-write returns so a premature `false` never races ahead of an in-flight `true`.
+    private var inFlightEnable: Set<Target> = []
+    /// Process start timestamps (microseconds) captured when ownership begins, guarding
+    /// persisted restore entries against PID reuse.
+    private var startTimes: [pid_t: UInt64] = [:]
+    /// Bumped whenever a PID starts a new dictation so an in-flight off-write from an
+    /// earlier dictation cannot clobber the new dictation's tracking state.
+    private var pidGeneration: [pid_t: Int] = [:]
+    /// Bumped whenever an off-write completes for a PID so stale AX reads cannot
+    /// commit an already-readable marker (`asked[pid] = []`) after the switch turned off.
+    private var releaseVersion: [pid_t: Int] = [:]
+    /// PIDs whose off-write finished during the current active dictation; the first
+    /// `noteReadable` after it skips locking out `asked[pid] = []` so a caret measured
+    /// before the off-write landed cannot block re-enabling on the next poll.
+    private var activeSessionReleases: Set<pid_t> = []
+    /// Browsers whose AXEnhancedUserInterface on-write timed out: confirmed on the next poll.
+    private var unconfirmedEnhanced: Set<pid_t> = []
+    private var active = false
+    private var sessionGeneration = 0
+    private var timerGeneration = 0
+
+    init(
+        readBool: @escaping (pid_t, String) -> BoolRead,
+        writeBool: @escaping (pid_t, String, Bool) -> WriteResult,
+        isRunning: @escaping (pid_t) -> Bool,
+        isVoiceOverEnabled: @escaping () -> Bool,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        scheduleRetry: @escaping (TimeInterval, @escaping () -> Void) -> Void,
+        processStartTime: @escaping (pid_t) -> UInt64? = { _ in nil },
+        loadPersisted: @escaping () -> [PersistedSwitch] = { [] },
+        savePersisted: @escaping ([PersistedSwitch]) -> Void = { _ in },
+        runRelease: @escaping (@escaping () -> Void) -> Void = { $0() }
+    ) {
+        self.readBool = readBool
+        self.writeBool = writeBool
+        self.isRunning = isRunning
+        self.isVoiceOverEnabled = isVoiceOverEnabled
+        self.now = now
+        self.schedule = scheduleRetry
+        self.processStartTime = processStartTime
+        self.loadPersisted = loadPersisted
+        self.savePersisted = savePersisted
+        self.runRelease = runRelease
+    }
+
+    static func liveProcessStartTime(_ pid: pid_t) -> UInt64? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return info.pbi_start_tvsec &* 1_000_000 &+ info.pbi_start_tvusec
+    }
+
+    static func fileStore(at url: URL) -> (load: () -> [PersistedSwitch], save: ([PersistedSwitch]) -> Void) {
+        let load: () -> [PersistedSwitch] = {
+            guard let data = try? Data(contentsOf: url),
+                  let decoded = try? JSONDecoder().decode([PersistedSwitch].self, from: data)
+            else { return [] }
+            return decoded
+        }
+        let save: ([PersistedSwitch]) -> Void = { entries in
+            if entries.isEmpty {
+                unlink(url.path)
+                return
+            }
+            guard let data = try? JSONEncoder().encode(entries) else { return }
+            let dir = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(getpid()).\(UUID().uuidString).tmp")
+            let fd = open(tmp.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+            guard fd >= 0 else { return }
+            fchmod(fd, 0o600)
+            let wrote = data.withUnsafeBytes { raw -> Bool in
+                guard let base = raw.baseAddress else { return true }
+                return write(fd, base, raw.count) == raw.count
+            }
+            close(fd)
+            if wrote {
+                rename(tmp.path, url.path)
+            } else {
+                unlink(tmp.path)
+            }
+        }
+        return (load, save)
+    }
+
+    static func live(on releaseQueue: DispatchQueue, storeURL: URL? = nil) -> PillAccessibility {
+        let store = storeURL.map(Self.fileStore(at:))
+        return PillAccessibility(
+            readBool: { pid, attribute in
+                var value: CFTypeRef?
+                let err = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), attribute as CFString, &value)
+                switch err {
+                case .success:
+                    return .value((value as? Bool) ?? (value as? NSNumber)?.boolValue ?? false)
+                case .cannotComplete:
+                    return .cannotComplete
+                default:
+                    return .unsupported
+                }
+            },
+            writeBool: { pid, attribute, on in
+                let err = AXUIElementSetAttributeValue(
+                    AXUIElementCreateApplication(pid), attribute as CFString, on ? kCFBooleanTrue : kCFBooleanFalse)
+                switch err {
+                case .success: return .ok
+                case .cannotComplete: return .cannotComplete
+                default: return .unsupported
+                }
+            },
+            isRunning: { NSRunningApplication(processIdentifier: $0) != nil },
+            isVoiceOverEnabled: { NSWorkspace.shared.isVoiceOverEnabled },
+            now: { ProcessInfo.processInfo.systemUptime },
+            scheduleRetry: { delay, work in releaseQueue.asyncAfter(deadline: .now() + delay, execute: work) },
+            processStartTime: Self.liveProcessStartTime(_:),
+            loadPersisted: store?.load ?? { [] },
+            savePersisted: store?.save ?? { _ in },
+            runRelease: { work in releaseQueue.async(execute: work) }
+        )
+    }
+
+    /// Attaches the persistent store at `url` (e.g. `V2T_HOME/run/pill-ax-owned.json`)
+    /// once the app knows its home directory, staging surviving previous-launch entries
+    /// directly into `unreleased` (pure local JSON + `proc_pidinfo`, zero AX I/O) so
+    /// early recordings merge with them and inherit prior-ownership handling automatically.
+    func configureStore(url: URL) {
+        let store = Self.fileStore(at: url)
+        let saved = store.load()
+        let voiceOver = isVoiceOverEnabled()
+        let liveEntries: [PersistedSwitch] = voiceOver ? [] : saved.filter { entry in
+            isRunning(entry.pid)
+                && entry.startTimeMicros != 0
+                && processStartTime(entry.pid) == entry.startTimeMicros
+        }
+        let currentTime = now()
+        persistLock.lock()
+        lock.lock()
+        loadPersisted = store.load
+        savePersisted = store.save
+        stagedPersisted = true
+        lastSavedPersisted = saved
+        for entry in liveEntries {
+            let target = Target(pid: entry.pid, attribute: entry.attribute)
+            if unreleased[target] == nil
+                && !(asked[entry.pid]?.contains(entry.attribute) ?? false)
+                && !inFlightEnable.contains(target)
+                && !inFlightRelease.contains(target)
+            {
+                unreleased[target] = PendingRelease(remaining: Self.maxReleaseRetries + 1, retryAt: currentTime)
+            }
+            startTimes[entry.pid] = entry.startTimeMicros
+        }
+        lock.unlock()
+        persistLock.unlock()
+    }
+
+    /// Starts a new dictation session and returns its generation token so any
+    /// delayed `followQueue` read from an earlier dictation (or a dictation whose
+    /// `release` already ran) is ignored rather than leaking an enabled AX switch.
+    @discardableResult
+    func beginSession() -> Int {
+        lock.lock()
+        sessionGeneration += 1
+        active = true
+        timerGeneration += 1
+        activeSessionReleases = []
+        let gen = sessionGeneration
+        lock.unlock()
+        return gen
+    }
+
+    /// Restores switches left on disk after a timed-out Quit (or crash), dropping
+    /// any PID that exited or was reused (mismatched process start time), and queues
+    /// the remaining switches for release on `releaseQueue`.
+    func restorePersisted() {
+        let (alreadyStaged, loader): (Bool, () -> [PersistedSwitch]) = {
+            lock.lock()
+            defer { lock.unlock() }
+            return (stagedPersisted, loadPersisted)
+        }()
+        if alreadyStaged {
+            let voiceOver = isVoiceOverEnabled()
+            var shouldDrain = false
+            lock.lock()
+            if voiceOver {
+                heldManual = [:]
+                unreleased = [:]
+                startTimes = [:]
+            }
+            shouldDrain = !active && unreleased.values.contains { $0.remaining > 0 }
+            lock.unlock()
+            flushPersisted(force: true)
+            if shouldDrain {
+                runRelease { [weak self] in self?.drainDueReleases(immediate: false, scheduleNext: true) }
+            }
+            return
+        }
+        let saved = loader()
+        guard !saved.isEmpty else { return }
+        if isVoiceOverEnabled() {
+            flushPersisted(force: true)
+            return
+        }
+        var liveEntries: [PersistedSwitch] = []
+        for entry in saved {
+            guard isRunning(entry.pid),
+                  entry.startTimeMicros != 0,
+                  processStartTime(entry.pid) == entry.startTimeMicros
+            else { continue }
+            liveEntries.append(entry)
+        }
+        let currentTime = now()
+        var shouldDrain = false
+        lock.lock()
+        for entry in liveEntries {
+            let target = Target(pid: entry.pid, attribute: entry.attribute)
+            if unreleased[target] == nil
+                && !(asked[entry.pid]?.contains(entry.attribute) ?? false)
+                && !inFlightEnable.contains(target)
+                && !inFlightRelease.contains(target)
+            {
+                unreleased[target] = PendingRelease(remaining: Self.maxReleaseRetries + 1, retryAt: currentTime)
+            }
+            if entry.startTimeMicros != 0 {
+                startTimes[entry.pid] = entry.startTimeMicros
+            }
+        }
+        shouldDrain = !active && unreleased.values.contains { $0.remaining > 0 }
+        lock.unlock()
+        // Force a disk sync so dead/reused entries are pruned immediately even if none remain.
+        flushPersisted(force: true)
+        if shouldDrain {
+            runRelease { [weak self] in self?.drainDueReleases(immediate: false, scheduleNext: true) }
+        }
+    }
+
+    private func isSameProcess(_ pid: pid_t, expectedStart: UInt64?) -> Bool {
+        guard isRunning(pid) else { return false }
+        if let expectedStart, expectedStart != 0 {
+            return processStartTime(pid) == expectedStart
+        }
+        return true
+    }
+
+    /// Unified PID-identity guard: if we hold any prior state (`heldManual`, `unreleased`,
+    /// or `asked`) for `pid` with a captured start time that no longer matches the live
+    /// process, prune that stale ownership before reusing holds or reclaiming targets.
+    private func pruneIfReplaced(_ pid: pid_t) {
+        let expectedStart: UInt64? = {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let start = startTimes[pid], start != 0 else { return nil }
+            let hasOwned = heldManual[pid] != nil
+                || !(asked[pid]?.isEmpty ?? true)
+                || unreleased.keys.contains(where: { $0.pid == pid })
+            return hasOwned ? start : nil
+        }()
+        guard let expectedStart, !isSameProcess(pid, expectedStart: expectedStart) else { return }
+        lock.lock()
+        // Re-check under lock in case startTimes[pid] was already updated.
+        if startTimes[pid] == expectedStart {
+            pruneReplacedPIDLocked(pid)
+        }
+        lock.unlock()
+        flushPersisted()
+    }
+
+    private func pruneReplacedPIDLocked(_ pid: pid_t) {
+        asked.removeValue(forKey: pid)
+        heldManual.removeValue(forKey: pid)
+        unconfirmedEnhanced.remove(pid)
+        for target in unreleased.keys where target.pid == pid {
+            unreleased.removeValue(forKey: target)
+        }
+        pruneStartTimeLocked(pid: pid)
+    }
+
+    /// Keeps an active dictation from triggering idle releases and promotes any
+    /// switch v2t already owns for `pid`, without enabling new switches or marking
+    /// an unowned pid as already readable.
+    func noteActive(pid: pid_t, session: Int? = nil) {
+        updateActiveState(pid: pid, session: session, markReadableIfUnowned: false)
+    }
+
+    /// Called when `readFocus` already measured a caret without needing to flip an
+    /// accessibility switch. Keeps any owned switch alive, clears any unconfirmed
+    /// browser write, and records an unowned pid as already readable (`asked[pid] = []`)
+    /// so a later non-caret poll (empty rich field or blur) in the same dictation
+    /// cannot write `AXManualAccessibility` and take ownership from another
+    /// assistive tool that already enabled the app's tree.
+    func noteReadable(pid: pid_t, session: Int? = nil) {
+        updateActiveState(pid: pid, session: session, markReadableIfUnowned: true)
+    }
+
+    private func updateActiveState(pid: pid_t, session: Int?, markReadableIfUnowned: Bool) {
+        pruneIfReplaced(pid)
+        let voiceOver = isVoiceOverEnabled()
+        lock.lock()
+        if let session, session != sessionGeneration || !active {
+            lock.unlock()
+            return
+        }
+        active = true
+        timerGeneration += 1
+        pidGeneration[pid, default: 0] += 1
+        if voiceOver {
+            heldManual = [:]
+            unreleased = [:]
+            unconfirmedEnhanced = []
+            startTimes = [:]
+            lock.unlock()
+            flushPersisted()
+            return
+        }
+        let hasInFlightRelease = inFlightRelease.contains(where: { $0.pid == pid })
+        let hadRecentRelease = activeSessionReleases.remove(pid) != nil
+        if !hasInFlightRelease && !hadRecentRelease {
+            if heldManual.removeValue(forKey: pid) != nil {
+                asked[pid, default: []].insert(Self.manualAttribute)
+            }
+            let manualTarget = Target(pid: pid, attribute: Self.manualAttribute)
+            if unreleased.removeValue(forKey: manualTarget) != nil {
+                asked[pid, default: []].insert(Self.manualAttribute)
+            }
+            let enhancedTarget = Target(pid: pid, attribute: Self.enhancedAttribute)
+            if unreleased.removeValue(forKey: enhancedTarget) != nil {
+                asked[pid, default: []].insert(Self.enhancedAttribute)
+            }
+        }
+        if markReadableIfUnowned {
+            unconfirmedEnhanced.remove(pid)
+            // Atomically guard against an off-write (including a timed-out one that may have
+            // applied) that is in flight or completed during this session: skipping promotion
+            // and `asked[pid] = []` keeps any recovery record intact and lets the next poll
+            // confirm or re-enable accessibility if the switch turned off.
+            if asked[pid] == nil && !hadRecentRelease && !hasInFlightRelease {
+                asked[pid] = []
+            }
+        }
+        lock.unlock()
+        flushPersisted()
+    }
+
+    /// Routes one `readFocus` outcome for `pid`:
+    /// - `caretMeasured`: a caret was measured, so skip requesting and record unowned pids as already readable.
+    /// - `nonText`: focus is on a button/control; pause idle releases and keep holds alive without requesting or locking out a later text-field poll.
+    /// - otherwise: no caret was measured yet (cold or partial-AX Electron/browser, Gecko marker-field, or nil focus); request accessibility lazily.
+    func handleFocus(pid: pid_t, caretMeasured: Bool, nonText: Bool = false, kind: @autoclosure () -> AppKind, session: Int? = nil) {
+        if caretMeasured {
+            noteReadable(pid: pid, session: session)
+        } else if nonText {
+            noteActive(pid: pid, session: session)
+        } else {
+            request(pid: pid, kind: kind(), session: session)
+        }
+    }
+
+    func request(pid: pid_t, kind: @autoclosure () -> AppKind, session: Int? = nil) {
+        pruneIfReplaced(pid)
+        let voiceOver = isVoiceOverEnabled()
+        var shouldConfirmEnhanced = false
+        var shouldProceed = false
+        var requestGen = 0
+        lock.lock()
+        if let session, session != sessionGeneration || !active {
+            lock.unlock()
+            return
+        }
+        active = true
+        timerGeneration += 1
+        pidGeneration[pid, default: 0] += 1
+        requestGen = sessionGeneration
+        if voiceOver {
+            asked[pid] = []
+            heldManual = [:]
+            unreleased = [:]
+            unconfirmedEnhanced = []
+            startTimes = [:]
+        } else if inFlightRelease.contains(where: { $0.pid == pid }) {
+            // An off-write for this exact PID is currently executing on releaseQueue:
+            // wait for it to finish rather than racing a fresh true write against it.
+            shouldProceed = false
+        } else if unconfirmedEnhanced.contains(pid) {
+            shouldConfirmEnhanced = true
+        } else if asked[pid] != nil {
+            shouldProceed = false
+        } else if heldManual.removeValue(forKey: pid) != nil {
+            // Still holding AXManualAccessibility from a recent dictation: reuse it
+            // without re-writing true (avoids restarting Electron's 2 s countdown or
+            // emitting accessibility-support-changed on Electron 44 / VS Code).
+            asked[pid] = [Self.manualAttribute]
+        } else {
+            shouldProceed = true
+        }
+        lock.unlock()
+        flushPersisted()
+        if shouldConfirmEnhanced {
+            confirmEnhanced(pid, requestGen: requestGen)
+            return
+        }
+        guard shouldProceed else { return }
+        let resolvedKind = kind()
+        if resolvedKind == .browser {
+            requestEnhanced(pid, requestGen: requestGen)
+            return
+        }
+        requestManual(pid, isElectron: resolvedKind == .electron, requestGen: requestGen)
+    }
+
+    private func requestManual(_ pid: pid_t, isElectron: Bool, requestGen: Int) {
+        let target = Target(pid: pid, attribute: Self.manualAttribute)
+        let (hadUnreleased, expectedStart, startReleaseVersion): (Bool, UInt64?, Int) = {
+            lock.lock()
+            defer { lock.unlock() }
+            return (unreleased[target] != nil, startTimes[pid], releaseVersion[pid] ?? 0)
+        }()
+        if hadUnreleased {
+            if !isSameProcess(pid, expectedStart: expectedStart) {
+                lock.lock()
+                pruneReplacedPIDLocked(pid)
+                lock.unlock()
+                flushPersisted()
+            } else {
+                // Prior release timed out (and may not have applied); Electron 44's
+                // AXManualAccessibility getter returns false even while its scoped
+                // mode is active (0x60f != 0xf in electron_application.mm), so flush
+                // false first to avoid stacking a second true onto an active mode or
+                // pending 2 s timer (where a short <2 s dictation's single false would
+                // only cancel the timer and leave the active scoped mode stuck on).
+                if writeBool(pid, Self.manualAttribute, false) == .cannotComplete {
+                    return
+                }
+                lock.lock()
+                unreleased.removeValue(forKey: target)
+                let stillActive = sessionGeneration == requestGen && active
+                lock.unlock()
+                flushPersisted()
+                guard stillActive else { return }
+            }
+        }
+        let readResult = readBool(pid, Self.manualAttribute)
+        switch readResult {
+        case .cannotComplete:
+            // Busy app: retry on the next follow poll rather than blocking recording start
+            // for a second AX timeout.
+            return
+        case .value(true):
+            // Already enabled (e.g. Electron's app.setAccessibilitySupportEnabled(true)):
+            // leave it alone, unless a release completed concurrently during the read.
+            lock.lock()
+            if sessionGeneration == requestGen && active
+                && (releaseVersion[pid] ?? 0) == startReleaseVersion
+                && !inFlightRelease.contains(where: { $0.pid == pid })
+            {
+                asked[pid] = []
+            }
+            lock.unlock()
+        case .value(false):
+            // Not repeated even when the reply times out: a busy Electron app (Slack just
+            // launched) may have applied it, and a repeat restarts its 2 s countdown.
+            writeManualTrue(pid, requestGen: requestGen, startReleaseVersion: startReleaseVersion)
+        case .unsupported:
+            // Native apps reject AXManualAccessibility; Electron apps without a readable
+            // getter still accept the write.
+            guard isElectron else {
+                lock.lock()
+                if sessionGeneration == requestGen && active
+                    && (releaseVersion[pid] ?? 0) == startReleaseVersion
+                    && !inFlightRelease.contains(where: { $0.pid == pid })
+                {
+                    asked[pid] = []
+                }
+                lock.unlock()
+                return
+            }
+            writeManualTrue(pid, requestGen: requestGen, startReleaseVersion: startReleaseVersion)
+        }
+    }
+
+    /// Persists provisional ownership BEFORE writing `AXManualAccessibility = true` so a
+    /// crash or force-quit mid-write still leaves a recovery record, drops it on definitive
+    /// rejection, and schedules cleanup if `release()` raced while the write was in flight.
+    private func writeManualTrue(_ pid: pid_t, requestGen: Int, startReleaseVersion: Int) {
+        let target = Target(pid: pid, attribute: Self.manualAttribute)
+        let start = processStartTime(pid)
+        lock.lock()
+        guard sessionGeneration == requestGen && active,
+              (releaseVersion[pid] ?? 0) == startReleaseVersion,
+              !inFlightRelease.contains(where: { $0.pid == pid })
+        else {
+            lock.unlock()
+            return
+        }
+        inFlightEnable.insert(target)
+        if let start { startTimes[pid] = start }
+        lock.unlock()
+        flushPersisted()
+
+        let result = writeBool(pid, Self.manualAttribute, true)
+        let owned = result == .ok || result == .cannotComplete
+        var needsLateRelease = false
+        lock.lock()
+        inFlightEnable.remove(target)
+        let stillActive = sessionGeneration == requestGen && active
+        if !owned {
+            if stillActive { asked[pid] = [] }
+            pruneStartTimeLocked(pid: pid)
+        } else if stillActive {
+            asked[pid, default: []].insert(Self.manualAttribute)
+        } else {
+            // `release()` ran while this true-write was in flight: clean it up now that true finished.
+            if !isVoiceOverEnabled() {
+                unreleased[target] = PendingRelease(remaining: Self.maxReleaseRetries + 1, retryAt: now())
+                needsLateRelease = true
+            } else {
+                pruneStartTimeLocked(pid: pid)
+            }
+        }
+        lock.unlock()
+        flushPersisted()
+        if needsLateRelease {
+            runRelease { [weak self] in self?.drainDueReleases(immediate: false, scheduleNext: true) }
+        }
+    }
+
+    private func requestEnhanced(_ pid: pid_t, requestGen: Int) {
+        let target = Target(pid: pid, attribute: Self.enhancedAttribute)
+        let (rawOwnedFromPrior, expectedStart, startReleaseVersion): (Bool, UInt64?, Int) = {
+            lock.lock()
+            defer { lock.unlock() }
+            return (unreleased[target] != nil, startTimes[pid], releaseVersion[pid] ?? 0)
+        }()
+        var ownedFromPrior = rawOwnedFromPrior
+        if ownedFromPrior && !isSameProcess(pid, expectedStart: expectedStart) {
+            ownedFromPrior = false
+            lock.lock()
+            pruneReplacedPIDLocked(pid)
+            lock.unlock()
+            flushPersisted()
+        }
+        // Only a switch read as off (or already owned by v2t) is v2t's to turn on and later
+        // off: an unreadable one may belong to another assistive app, so it is read again next time.
+        guard case .value(let on) = readBool(pid, Self.enhancedAttribute) else { return }
+        if on {
+            let start = ownedFromPrior ? processStartTime(pid) : nil
+            lock.lock()
+            guard sessionGeneration == requestGen && active,
+                  (releaseVersion[pid] ?? 0) == startReleaseVersion,
+                  !inFlightRelease.contains(where: { $0.pid == pid })
+            else {
+                lock.unlock()
+                return
+            }
+            if ownedFromPrior {
+                unreleased.removeValue(forKey: target)
+                asked[pid] = [Self.enhancedAttribute]
+                if let start { startTimes[pid] = start }
+            } else {
+                asked[pid] = []
+            }
+            lock.unlock()
+            flushPersisted()
+            return
+        }
+        let start = processStartTime(pid)
+        lock.lock()
+        guard sessionGeneration == requestGen && active,
+              (releaseVersion[pid] ?? 0) == startReleaseVersion,
+              !inFlightRelease.contains(where: { $0.pid == pid })
+        else {
+            lock.unlock()
+            return
+        }
+        inFlightEnable.insert(target)  // v2t's from here, even if the write below times out after applying
+        unreleased.removeValue(forKey: target)
+        if let start { startTimes[pid] = start }
+        lock.unlock()
+        flushPersisted()
+        // Chromium answers an error to this write even though it applies it, so
+        // only a timeout leaves it unknown; the next read checks it.
+        let result = writeBool(pid, Self.enhancedAttribute, true)
+        var needsLateRelease = false
+        lock.lock()
+        inFlightEnable.remove(target)
+        let stillActive = sessionGeneration == requestGen && active
+        if stillActive {
+            asked[pid, default: []].insert(Self.enhancedAttribute)
+            if result == .cannotComplete {
+                unconfirmedEnhanced.insert(pid)
+            }
+        } else if !isVoiceOverEnabled() {
+            unreleased[target] = PendingRelease(remaining: Self.maxReleaseRetries + 1, retryAt: now())
+            needsLateRelease = true
+        } else {
+            pruneStartTimeLocked(pid: pid)
+        }
+        lock.unlock()
+        flushPersisted()
+        if needsLateRelease {
+            runRelease { [weak self] in self?.drainDueReleases(immediate: false, scheduleNext: true) }
+        }
+    }
+
+    /// After a timed-out write: switch AXEnhancedUserInterface on if it did not
+    /// take, without repeating a write that did (each restarts the 2 s countdown).
+    private func confirmEnhanced(_ pid: pid_t, requestGen: Int) {
+        let target = Target(pid: pid, attribute: Self.enhancedAttribute)
+        guard case .value(let on) = readBool(pid, Self.enhancedAttribute) else { return }
+        if on {
+            lock.lock()
+            unconfirmedEnhanced.remove(pid)
+            lock.unlock()
+            return
+        }
+        lock.lock()
+        guard sessionGeneration == requestGen && active else {
+            lock.unlock()
+            return
+        }
+        asked[pid]?.remove(Self.enhancedAttribute)
+        inFlightEnable.insert(target)
+        lock.unlock()
+        let result = writeBool(pid, Self.enhancedAttribute, true)
+        var needsLateRelease = false
+        lock.lock()
+        inFlightEnable.remove(target)
+        let stillActive = sessionGeneration == requestGen && active
+        if stillActive {
+            asked[pid, default: []].insert(Self.enhancedAttribute)
+            if result != .cannotComplete {
+                unconfirmedEnhanced.remove(pid)
+            }
+        } else {
+            unconfirmedEnhanced.remove(pid)
+            if !isVoiceOverEnabled() {
+                unreleased[target] = PendingRelease(remaining: Self.maxReleaseRetries + 1, retryAt: now())
+                needsLateRelease = true
+            } else {
+                pruneStartTimeLocked(pid: pid)
+            }
+        }
+        lock.unlock()
+        flushPersisted()
+        if needsLateRelease {
+            runRelease { [weak self] in self?.drainDueReleases(immediate: false, scheduleNext: true) }
+        }
+    }
+
+    /// Switch back off attributes v2t turned on once the dictation ends, holding
+    /// Electron `AXManualAccessibility` for `manualHoldDuration` idle (unless
+    /// `immediate: true`, used on app quit or switching the pill Off), and forget
+    /// which apps were asked. Pass `synchronous: true` only on app quit so the
+    /// off-writes and persistence flush before process exit.
+    func release(immediate: Bool = false, synchronous: Bool = false) {
+        let currentTime = now()
+        let voiceOver = isVoiceOverEnabled()
+        var shouldDrain = false
+        lock.lock()
+        active = false
+        sessionGeneration += 1
+        timerGeneration += 1
+        activeSessionReleases = []
+        for (pid, attributes) in asked {
+            for attribute in attributes {
+                if !immediate && attribute == Self.manualAttribute {
+                    heldManual[pid] = currentTime + Self.manualHoldDuration
+                } else {
+                    unreleased[Target(pid: pid, attribute: attribute)] = PendingRelease(
+                        remaining: Self.maxReleaseRetries + 1, retryAt: currentTime)
+                }
+            }
+        }
+        asked = [:]
+        unconfirmedEnhanced = []
+        if voiceOver {
+            // VoiceOver now owns accessibility on every app: do not switch its flags off.
+            heldManual = [:]
+            unreleased = [:]
+            startTimes = [:]
+            lock.unlock()
+            flushPersisted()
+            return
+        }
+        collectDueHeldLocked(now: currentTime, immediate: immediate)
+        shouldDrain = unreleased.values.contains { immediate || $0.remaining > 0 }
+        lock.unlock()
+        flushPersisted()
+
+        if synchronous {
+            drainDueReleases(immediate: immediate, scheduleNext: false)
+        } else if shouldDrain {
+            runRelease { [weak self] in self?.drainDueReleases(immediate: immediate, scheduleNext: true) }
+        } else if !immediate {
+            scheduleNextPass()
+        }
+    }
+
+    private func runIdlePass() {
+        let currentTime = now()
+        if isVoiceOverEnabled() {
+            lock.lock()
+            if !active {
+                heldManual = [:]
+                unreleased = [:]
+                startTimes = [:]
+            }
+            lock.unlock()
+            flushPersisted()
+            return
+        }
+        lock.lock()
+        guard !active else { lock.unlock(); return }
+        collectDueHeldLocked(now: currentTime, immediate: false)
+        lock.unlock()
+        flushPersisted()
+        drainDueReleases(immediate: false, scheduleNext: true)
+    }
+
+    private func collectDueHeldLocked(now currentTime: TimeInterval, immediate: Bool) {
+        for (pid, deadline) in heldManual where immediate || deadline <= currentTime {
+            heldManual.removeValue(forKey: pid)
+            unreleased[Target(pid: pid, attribute: Self.manualAttribute)] = PendingRelease(
+                remaining: Self.maxReleaseRetries + 1, retryAt: currentTime)
+        }
+    }
+
+    private func drainDueReleases(immediate: Bool, scheduleNext: Bool) {
+        // Track targets already attempted in this single pass so an immediate flush
+        // (Quit or Pill-Off) tries each target at most once per pass.
+        var attemptedInPass: Set<Target> = []
+        while true {
+            let currentTime = now()
+            var picked: (target: Target, pending: PendingRelease, gen: Int, expectedStart: UInt64?)?
+            lock.lock()
+            if !immediate && active {
+                lock.unlock()
+                return
+            }
+            let targets = unreleased.keys.sorted { ($0.pid, $0.attribute) < ($1.pid, $1.attribute) }
+            for target in targets {
+                guard !attemptedInPass.contains(target),
+                      !inFlightRelease.contains(target),
+                      let pending = unreleased[target],
+                      immediate || (pending.remaining > 0 && pending.retryAt <= currentTime)
+                else { continue }
+                inFlightRelease.insert(target)
+                picked = (target, pending, pidGeneration[target.pid] ?? 0, startTimes[target.pid])
+                break
+            }
+            lock.unlock()
+            guard let (target, pending, gen, expectedStart) = picked else { break }
+            attemptedInPass.insert(target)
+
+            if isVoiceOverEnabled() {
+                lock.lock()
+                inFlightRelease.remove(target)
+                heldManual = [:]
+                unreleased = [:]
+                startTimes = [:]
+                lock.unlock()
+                flushPersisted()
+                return
+            }
+
+            // Validate both liveness and captured process start time so a retained target
+            // whose PID was reused in-process is pruned without writing to the replacement app.
+            let sameProcess = isSameProcess(target.pid, expectedStart: expectedStart)
+            let result: WriteResult = sameProcess ? writeBool(target.pid, target.attribute, false) : .ok
+            let retryTime = now()
+
+            lock.lock()
+            inFlightRelease.remove(target)
+            let sameGeneration = (pidGeneration[target.pid] ?? 0) == gen
+            // Any completed off-write — including a timed-out `.cannotComplete` that may have
+            // applied before its reply timed out — invalidates concurrent pre-disable reads.
+            releaseVersion[target.pid, default: 0] += 1
+            if active {
+                activeSessionReleases.insert(target.pid)
+            }
+            if sameGeneration {
+                if !sameProcess || result != .cannotComplete {
+                    unreleased.removeValue(forKey: target)
+                    pruneStartTimeLocked(pid: target.pid)
+                } else if !scheduleNext {
+                    // Timed out during synchronous Quit: retain durable ownership for next launch.
+                    unreleased[target] = PendingRelease(
+                        remaining: max(0, pending.remaining - 1), retryAt: .infinity)
+                } else if pending.remaining > 1 {
+                    unreleased[target] = PendingRelease(
+                        remaining: pending.remaining - 1, retryAt: retryTime + Self.retryInterval)
+                } else {
+                    // Hung app exceeded the idle retry cap: stop scheduling idle timers,
+                    // but retain durable ownership and process identity for Quit / next launch.
+                    unreleased[target] = PendingRelease(remaining: 0, retryAt: .infinity)
+                }
+            } else if !sameProcess || result != .cannotComplete {
+                // New dictation started for this PID while our off-write was in flight and
+                // disabled the switch (or the app exited): clear both unreleased and any
+                // stale asked entry so the next follow poll can re-enable accessibility.
+                unreleased.removeValue(forKey: target)
+                asked[target.pid]?.remove(target.attribute)
+                if asked[target.pid]?.isEmpty ?? false {
+                    asked.removeValue(forKey: target.pid)
+                }
+                pruneStartTimeLocked(pid: target.pid)
+            }
+            lock.unlock()
+            flushPersisted()
+        }
+        if scheduleNext {
+            scheduleNextPass()
+        }
+    }
+
+    private func pruneStartTimeLocked(pid: pid_t) {
+        let stillOwned = !(asked[pid]?.isEmpty ?? true)
+            || heldManual[pid] != nil
+            || unreleased.keys.contains(where: { $0.pid == pid })
+            || inFlightRelease.contains(where: { $0.pid == pid })
+            || inFlightEnable.contains(where: { $0.pid == pid })
+        if !stillOwned {
+            startTimes.removeValue(forKey: pid)
+        }
+    }
+
+    private func currentPersistedSnapshotLocked() -> [PersistedSwitch] {
+        var liveTargets: Set<Target> = []
+        for (pid, attrs) in asked {
+            for attr in attrs { liveTargets.insert(Target(pid: pid, attribute: attr)) }
+        }
+        for pid in heldManual.keys {
+            liveTargets.insert(Target(pid: pid, attribute: Self.manualAttribute))
+        }
+        for target in unreleased.keys {
+            liveTargets.insert(target)
+        }
+        for target in inFlightRelease {
+            liveTargets.insert(target)
+        }
+        for target in inFlightEnable {
+            liveTargets.insert(target)
+        }
+        return liveTargets
+            .sorted { ($0.pid, $0.attribute) < ($1.pid, $1.attribute) }
+            .map { PersistedSwitch(pid: $0.pid, attribute: $0.attribute, startTimeMicros: startTimes[$0.pid] ?? 0) }
+    }
+
+    /// Serialises disk writes under `persistLock` (always acquired before `lock`) so
+    /// concurrent `followQueue` and `releaseQueue` updates never reorder snapshots on disk.
+    private func flushPersisted(force: Bool = false) {
+        persistLock.lock()
+        defer { persistLock.unlock() }
+        lock.lock()
+        let snapshot = currentPersistedSnapshotLocked()
+        let saver = savePersisted
+        let changed = force || snapshot != lastSavedPersisted
+        if changed { lastSavedPersisted = snapshot }
+        lock.unlock()
+        if changed { saver(snapshot) }
+    }
+
+    private func scheduleNextPass() {
+        let currentTime = now()
+        var scheduleInfo: (delay: TimeInterval, gen: Int)?
+        lock.lock()
+        guard !active else { lock.unlock(); return }
+        let earliestRetry = unreleased.values.filter { $0.remaining > 0 }.map(\.retryAt).min()
+        let earliestHeld = heldManual.values.min()
+        let earliest: TimeInterval?
+        switch (earliestRetry, earliestHeld) {
+        case let (r?, h?): earliest = min(r, h)
+        case let (r?, nil): earliest = r
+        case let (nil, h?): earliest = h
+        case (nil, nil): earliest = nil
+        }
+        if let earliest {
+            let delay = max(0, earliest - currentTime)
+            timerGeneration += 1
+            scheduleInfo = (delay, timerGeneration)
+        }
+        lock.unlock()
+        guard let (delay, gen) = scheduleInfo else { return }
+        schedule(delay) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let valid = self.timerGeneration == gen && !self.active
+            self.lock.unlock()
+            guard valid else { return }
+            self.runIdlePass()
+        }
+    }
+    /// Electron apps ship "Electron Framework.framework" and take
+    /// AXManualAccessibility; Chromium browsers ship "<Name> Framework.framework"
+    /// and Gecko browsers ship the XUL library, and both take AXEnhancedUserInterface.
+    static func appKind(bundleURL: URL?) -> AppKind {
+        guard let bundle = bundleURL else { return .other }
+        if FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/MacOS/XUL").path) { return .browser }
+        let frameworks = (try? FileManager.default.contentsOfDirectory(atPath: bundle.appendingPathComponent("Contents/Frameworks").path)) ?? []
+        if frameworks.contains("Electron Framework.framework") { return .electron }
+        if frameworks.contains(where: { $0.hasSuffix(" Framework.framework") }) { return .browser }
+        return .other
+    }
+}
+
 /// Floats the pill over every app while the engine records, transcribes or
 /// cleans up. The panel never becomes key and ignores the mouse, so focus,
 /// and with it the paste, stays in the app the user is typing in.
@@ -1572,23 +3020,74 @@ final class Pill: NSObject {
     /// Twice a second: a moved caret or a click into another field brings the
     /// bubble along within half a second, for two accessibility reads a second.
     private static let followInterval: TimeInterval = 0.5
+    /// Minimum gap between mid-dictation Space-loss rebuilds, so a Space that no
+    /// window may join cannot cause a rebuild loop.
+    static let rebuildCooldown: TimeInterval = 1.0
     private var follower: Timer?
     private var following = false  // a read in flight; a hung app skips polls, never stacks them
     private var dictating = false  // from recording until the pill is put away: accessibility to release
     private var followGeneration = 0  // bumped on hide and on a new recording: stale reads are dropped
+    private var renewableAt: TimeInterval = -.infinity
+    private var spaceObserver: NSObjectProtocol?
     private static let followQueue = DispatchQueue(label: "voice2text.pill.follow")
+    private static let releaseQueue = DispatchQueue(label: "voice2text.pill.release")
     private var followQueue: DispatchQueue { Self.followQueue }
     private var target: NSRect?  // the caret the bubble's tail points at, real or estimated
     private var pane: NSRect?
     private var screen: NSScreen?
+    private var initialFocusFallback: Timer?
+    private var awaitingInitialFocus = false
+    private var axSession: Int?
     var onUndo: (() -> Void)?
     var onLog: ((String) -> Void)?
     /// The menu bar icon's frame on screen: the engine's start and stop show under it.
     var anchor: (() -> NSRect?)?
+    /// Peak opacity when visible; tests set 0 so real panels never flash on screen.
+    var opacity: CGFloat = 1
+    /// Injectable Space membership check, focus lookup, and monotonic clock for native tests.
+    var isPanelOnActiveSpace: (NSPanel) -> Bool = { $0.isOnActiveSpace }
+    var focusReader: (_ requestingAccessibility: Bool, _ session: Int?) -> Focus? = {
+        Pill.readFocus(requestingAccessibility: $0, session: $1)
+    }
+    var initialFocusTimeout: TimeInterval = 0.08
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var panelNumber: Int { panel.windowNumber }
+    var isPanelVisible: Bool { panel.isVisible }
+    var panelIgnoresMouseEvents: Bool { panel.ignoresMouseEvents }
     private let undoButton = NSButton(title: "Undo", target: nil, action: nil)
+    private let accessibilityTracker: PillAccessibility
+    /// Optional style override for native tests launched with `-pillPlacement bottom`.
+    var styleOverride: PillStyle?
     var style: PillStyle {
-        get { PillStyle(rawValue: UserDefaults.standard.string(forKey: "pillPlacement") ?? "") ?? .cursorBubble }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "pillPlacement"); hide() }
+        get { styleOverride ?? (PillStyle(rawValue: UserDefaults.standard.string(forKey: "pillPlacement") ?? "") ?? .cursorBubble) }
+        set {
+            let previous = style
+            if styleOverride != nil {
+                styleOverride = newValue
+            } else {
+                UserDefaults.standard.set(newValue.rawValue, forKey: "pillPlacement")
+            }
+            hide()
+            if newValue == .off {
+                dictating = false
+                axSession = nil
+                accessibilityTracker.release(immediate: true)
+            } else if previous == .cursorBubble && newValue != .cursorBubble {
+                dictating = false
+                axSession = nil
+                accessibilityTracker.release(immediate: false)
+            }
+        }
+    }
+
+    /// Configures persistent AX-ownership recovery under `home/run/pill-ax-owned.json`
+    /// and restores any switch left behind by a hung browser during a previous Quit.
+    func configure(home: URL) {
+        let storeURL = home.appendingPathComponent("run/pill-ax-owned.json")
+        accessibilityTracker.configureStore(url: storeURL)
+        Self.releaseQueue.async { [accessibilityTracker] in
+            accessibilityTracker.restorePersisted()
+        }
     }
 
     private static func makePanel() -> NSPanel {
@@ -1605,9 +3104,17 @@ final class Pill: NSObject {
         return panel
     }
 
-    override init() {
+    convenience override init() {
+        self.init(accessibility: Pill.accessibility)
+    }
+
+    init(accessibility: PillAccessibility) {
+        self.accessibilityTracker = accessibility
         super.init()
         panel.contentView = view
+        view.onSizeChange = { [weak self] in
+            if self?.visible == true { self?.position() }
+        }
         // Drawn as a light chip: an inline bezel reads as disabled in a panel
         // that is never key.
         undoButton.isBordered = false
@@ -1623,6 +3130,34 @@ final class Pill: NSObject {
         undoButton.action = #selector(undo)
         undoButton.isHidden = true
         view.addSubview(undoButton)
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.keepOnActiveSpace()
+        }
+    }
+
+    deinit {
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+        }
+    }
+
+    /// Replace the panel with a fresh one and destroy the old WindowServer window.
+    /// Closing a macOS full-screen Space collapses an existing `.canJoinAllSpaces`
+    /// panel onto a single desktop; a fresh panel joins every desktop and
+    /// full-screen Space again (#46, #49).
+    private func renewPanel() {
+        let ignoresMouse = panel.ignoresMouseEvents
+        autoreleasepool {
+            let old = panel
+            old.orderOut(nil)
+            old.contentView = nil
+            old.close()
+            panel = Self.makePanel()
+        }
+        panel.ignoresMouseEvents = ignoresMouse
+        panel.contentView = view
     }
 
     @objc private func undo() { onUndo?() }
@@ -1633,6 +3168,7 @@ final class Pill: NSObject {
                 lifecycle: (text: String, icon: PillView.StatusIcon)? = nil) {
         let dictationPhases: Set = ["recording", "transcribing", "cleaning", "cancelled", "delivering"]
         if let lifecycle, !dictationPhases.contains(phase) {
+            if dictating { dictating = false; axSession = nil; accessibilityTracker.release() }
             showStatus(lifecycle)
             return
         }
@@ -1640,13 +3176,20 @@ final class Pill: NSObject {
             hide()
             view.phase = "idle"
         }
-        if phase == "recording" && view.phase != "recording" {
+        let recordingStarts = phase == "recording" && view.phase != "recording"
+        if recordingStarts {
             followGeneration += 1
             following = false
-            let tracking = style == .cursorBubble
-            focus = followQueue.sync { Self.focused(requestingAccessibility: tracking) }  // waits out a read in flight
+            initialFocusFallback?.invalidate()
+            initialFocusFallback = nil
+            awaitingInitialFocus = false
+            focus = Focus()
             view.begin()
             hide()  // Undo reanchors and restores the selected style's full size.
+        } else if phase != "recording" && awaitingInitialFocus {
+            initialFocusFallback?.invalidate()
+            initialFocusFallback = nil
+            awaitingInitialFocus = false
         }
         let cleaningStarts = phase == "cleaning" && view.phase != "cleaning"
         // The engine says "delivering" just before it pastes: the bubble stops
@@ -1660,19 +3203,82 @@ final class Pill: NSObject {
         let active = ["recording", "transcribing", "cleaning", "cancelled"].contains(phase)
         // Armed for any active phase, including one first seen mid-dictation (the menu
         // app opened while the engine was already transcribing).
-        if active { dictating = true }
+        if active && style == .cursorBubble {
+            if !dictating {
+                dictating = true
+                axSession = accessibilityTracker.beginSession()
+            }
+        } else if style != .cursorBubble && dictating {
+            dictating = false
+            axSession = nil
+            accessibilityTracker.release(immediate: style == .off)
+        }
         guard style != .off, active else {
             hide()
-            // Once per dictation, when it ends (not when the pill is switched off
-            // mid-dictation, nor on every idle refresh: a pass blocked by a hung
-            // browser must not queue up behind the next).
-            if !active && dictating { dictating = false; followQueue.async { Self.releaseAccessibility() } }
+            // Release once when dictation ends or when Pill is switched Off.
+            if (!active || style == .off) && dictating {
+                dictating = false
+                axSession = nil
+                accessibilityTracker.release(immediate: style == .off)
+            }
             return
         }
-        if !visible { show(); log("shown") }
-        else { position() }
+        if recordingStarts && style == .cursorBubble {
+            let session = accessibilityTracker.beginSession()
+            axSession = session
+            beginInitialFocusRead(generation: followGeneration, session: session)
+            view.needsDisplay = true
+            return
+        }
+        if !awaitingInitialFocus {
+            if !visible { show(); log("shown") }
+            else { position() }
+        }
         if cleaningStarts && visible { startTicker() }  // the count's tenths start with the cleanup
         view.needsDisplay = true
+    }
+
+    /// Reads the initial caret off the main thread so a hung app or busy AX bridge never
+    /// freezes the menu app on recording start (#48). Healthy apps resolve in milliseconds
+    /// and open directly at the caret; if the read exceeds `initialFocusTimeout`, the pill
+    /// shows immediately at the fallback position and repositions if the read finishes later.
+    private func beginInitialFocusRead(generation: Int, session: Int) {
+        awaitingInitialFocus = true
+        following = true
+        let reader = focusReader
+        let fallback = Timer(timeInterval: initialFocusTimeout, repeats: false) { [weak self] _ in
+            guard let self, self.followGeneration == generation, self.awaitingInitialFocus else { return }
+            self.awaitingInitialFocus = false
+            self.initialFocusFallback = nil
+            guard self.style == .cursorBubble, self.view.phase == "recording", !self.visible else { return }
+            self.show()
+            self.log("shown")
+        }
+        RunLoop.main.add(fallback, forMode: .common)
+        initialFocusFallback = fallback
+        followQueue.async { [weak self] in
+            let read = reader(true, session)
+            DispatchQueue.main.async {
+                guard let self, self.followGeneration == generation else { return }
+                self.following = false
+                self.initialFocusFallback?.invalidate()
+                self.initialFocusFallback = nil
+                let wasAwaiting = self.awaitingInitialFocus
+                self.awaitingInitialFocus = false
+                guard self.style == .cursorBubble, self.view.phase == "recording" else { return }
+                if let read { self.focus = read }
+                if !self.visible {
+                    if wasAwaiting {
+                        self.show()
+                        self.log("shown")
+                    }
+                } else if read != nil {
+                    if self.place() { self.position() }
+                    self.keepOnActiveSpace()
+                    self.log("moved")
+                }
+            }
+        }
     }
 
     func push(level: Double) {
@@ -1710,30 +3316,38 @@ final class Pill: NSObject {
     /// is a document or terminal pane, and the pill sits at its bottom centre.
     private func show() {
         guard view.phase == "status" ? screen != nil : place() else { return }
+        renewableAt = -.infinity
+        renewPanel()
         position()
         panel.invalidateShadow()
         panel.alphaValue = 0
         panel.orderFrontRegardless()
-        // A day-old panel was found pinned to one desktop despite joining all
-        // of them, so it never showed on the others (2026-10-13, cause unknown);
-        // a new panel joins every desktop.
-        if !panel.isOnActiveSpace {
-            log("rebuilt: was off the active space")
-            let stale = panel
-            panel = Self.makePanel()
-            panel.ignoresMouseEvents = stale.ignoresMouseEvents
-            stale.orderOut(nil)
-            panel.contentView = view
-            position()
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-        }
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 1 }
         visible = true
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = opacity }
         startTicker()
         let follower = Timer(timeInterval: Self.followInterval, repeats: true) { [weak self] _ in self?.follow() }
         RunLoop.main.add(follower, forMode: .common)
         self.follower = follower
+    }
+
+    /// If macOS dropped the visible panel off the active Space (e.g. switching to a
+    /// full-screen app or another desktop mid-dictation), replace it immediately.
+    @discardableResult
+    func keepOnActiveSpace() -> Bool {
+        guard visible, !isPanelOnActiveSpace(panel) else { return false }
+        let currentTime = now()
+        guard currentTime >= renewableAt else { return false }
+        let oldID = panel.windowNumber
+        renewPanel()
+        position()
+        panel.invalidateShadow()
+        panel.alphaValue = opacity
+        panel.orderFrontRegardless()
+        if !isPanelOnActiveSpace(panel) {
+            renewableAt = currentTime + Self.rebuildCooldown
+        }
+        log("rebuilt: was off the active space (from wid \(oldID))")
+        return true
     }
 
     /// Animation frames at half the original 20 Hz history speed, with two-sample
@@ -1753,11 +3367,15 @@ final class Pill: NSObject {
     /// timeout) and move the bubble when the caret or the field changed. The
     /// Undo chip stays put: it belongs to the dictation just cancelled.
     private func follow() {
-        guard visible, !following, view.phase != "cancelled", view.phase != "status", style == .cursorBubble else { return }
+        guard visible else { return }
+        keepOnActiveSpace()
+        guard !following, view.phase != "cancelled", view.phase != "status", style == .cursorBubble else { return }
         following = true
         let generation = followGeneration
+        let session = axSession
+        let reader = focusReader
         followQueue.async { [weak self] in
-            let read = Self.readFocus()  // nil: the lookup failed, which is not a move
+            let read = reader(true, session)  // nil: the lookup failed, which is not a move
             DispatchQueue.main.async {
                 guard let self, generation == self.followGeneration else { return }
                 self.following = false
@@ -1767,6 +3385,7 @@ final class Pill: NSObject {
                 else { return }
                 self.focus = now
                 if self.place() { self.position() }
+                self.keepOnActiveSpace()
                 self.log("moved")
             }
         }
@@ -1799,7 +3418,11 @@ final class Pill: NSObject {
     }
 
     private func position() {
+        let screen = self.screen.flatMap { current in
+            NSScreen.screens.first(where: { $0 == current })
+        } ?? NSScreen.main
         guard let screen else { return }
+        self.screen = screen
         let area = screen.visibleFrame
         var size = view.phase == "cancelled" ? NSSize(width: 214, height: 34) : view.compactSize
         size.width = min(size.width, area.width - 16)
@@ -1827,9 +3450,10 @@ final class Pill: NSObject {
         }
         x = min(max(x, area.minX + 8), area.maxX - size.width - 8)
         y = min(max(y, area.minY + 8), top - size.height - 8)
-        // The tail's base, as far along as keeps its tip on the caret after clamping.
-        view.tailX = min(max((tipX ?? (x + size.width / 2)) - x + PillView.tail + 3, PillView.tail + 9),
-                         size.width - 12)
+        // The tail's base, as far along the pill capsule as keeps its tip on the caret after clamping.
+        let bodyWidth = min(view.pillBodyWidth, size.width)
+        view.tailX = min(max((tipX ?? (x + bodyWidth / 2)) - x + PillView.tail + 3, PillView.tail + 9),
+                         max(PillView.tail + 9, bodyWidth - 12))
         panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
         undoButton.frame = NSRect(x: size.width - 92, y: 6, width: 80, height: 22)
         panel.invalidateShadow()
@@ -1839,6 +3463,15 @@ final class Pill: NSObject {
     /// element's frame (in a terminal such as Ghostty, the split being typed in),
     /// in Cocoa coordinates. One focused-element lookup, so a hung app blocks the
     /// main thread for one AX timeout, not two.
+    /// Reads the current text caret or focused field off the main thread for popups
+    /// anchored where the user is typing (such as the recent-dictations menu, #225).
+    static func readCaretAnchor(completion: @escaping (Focus?) -> Void) {
+        followQueue.async {
+            let read = readFocus(requestingAccessibility: false)
+            DispatchQueue.main.async { completion(read) }
+        }
+    }
+
     private static func focused(requestingAccessibility: Bool) -> Focus {
         readFocus(requestingAccessibility: requestingAccessibility) ?? Focus()
     }
@@ -1848,16 +3481,15 @@ final class Pill: NSObject {
     /// Apps are asked for their accessibility tree only when the pill tracks the
     /// caret: Bottom of screen and Off need no caret, and the browser switch slows
     /// window managers.
-    private static func readFocus(requestingAccessibility: Bool = true) -> Focus? {
-        // Always on followQueue: at recording start (the main thread waits) and by follow().
+    private static func readFocus(requestingAccessibility: Bool = true, session: Int? = nil) -> Focus? {
+        // Always on followQueue: at recording start (asynchronously with fallback) and by follow().
         // Apple: kAXBoundsForRangeParameterizedAttribute returns screen coordinates.
         let system = AXUIElementCreateSystemWide()
         // On the system-wide element this sets every AX call in v2t (Apple,
-        // AXUIElementSetMessagingTimeout): a hung app holds the queue, and a
-        // recording start waiting on it, for 1 s, not 6.
+        // AXUIElementSetMessagingTimeout): a hung app holds followQueue for 1 s, not 6.
         AXUIElementSetMessagingTimeout(system, 1)
+        guard let primary = NSScreen.screens.first else { return nil }
         let app = NSWorkspace.shared.frontmostApplication
-        if let app, requestingAccessibility { requestAccessibility(app) }
         var focused: CFTypeRef?
         // The system-wide lookup can fail with kAXErrorCannotComplete where asking
         // the frontmost app directly works (measured from a child of Claude.app,
@@ -1866,9 +3498,10 @@ final class Pill: NSObject {
             AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
                                           kAXFocusedUIElementAttribute as CFString, &focused)
         }
-        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(),
-              let primary = NSScreen.screens.first
-        else { return nil }
+        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+            if let app, requestingAccessibility { handleFocusAccessibility(app, caretMeasured: false, session: session) }
+            return nil
+        }
         let element = focused as! AXUIElement
         var result = Focus()
         var role: CFTypeRef?
@@ -1876,7 +3509,10 @@ final class Pill: NSObject {
         result.source = "\(app?.bundleIdentifier ?? "?") \(role as? String ?? "?")"
         // A focused button or option can carry a text range (Claude's question
         // panel, 2026-10-08) but is not where the text goes.
-        if let role = role as? String, nonText.contains(role) { return result }
+        if let role = role as? String, nonText.contains(role) {
+            if let app, requestingAccessibility { handleFocusAccessibility(app, caretMeasured: false, nonText: true, session: session) }
+            return result
+        }
         let flip = { (rect: CGRect) in
             NSRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
@@ -1930,6 +3566,14 @@ final class Pill: NSObject {
             }
         } else {
             result.source += " no-text"
+        }
+        // Only ask an app to build its full accessibility tree when no caret was
+        // measured (cold or partial-AX Electron/Chromium, Gecko marker-field).
+        // Apps that already exposed a measurable caret (native apps, held Electron
+        // apps, or apps where another assistive tool already enabled the tree)
+        // skip the request without re-writing true or stealing ownership.
+        if let app, requestingAccessibility {
+            handleFocusAccessibility(app, caretMeasured: result.caret != nil, session: session)
         }
         return result
     }
@@ -2091,110 +3735,54 @@ final class Pill: NSObject {
     private static let textRoles: Set<String> = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"]
     private static let nonText: Set<String> = ["AXButton", "AXRadioButton", "AXCheckBox", "AXLink", "AXMenuItem", "AXPopUpButton"]
 
-    /// Apps asked for their accessibility tree in this dictation, and whether
-    /// v2t switched on AXEnhancedUserInterface there and must switch it off.
-    /// Touched only on `followQueue`, which runs every read, request and release
-    /// in order, so a release can never overtake the request it undoes.
-    private static var asked: [pid_t: Bool] = [:]
-    /// Apps whose switch-off timed out (a busy or hung browser): retried when the next dictation ends.
-    private static var unreleased: Set<pid_t> = []
-    /// Apps whose switch-on timed out: whether it took is read on the next poll.
-    private static var unconfirmed: Set<pid_t> = []
+    /// Tracks accessibility switches turned on for this dictation so each is
+    /// switched back off when it ends. Idle release writes execute on `releaseQueue`
+    /// so a hung browser's timeout never stalls `followQueue`.
+    private static let accessibility = PillAccessibility.live(on: releaseQueue)
 
-    /// Electron and Chromium build their accessibility tree only for an assistive
-    /// client that asks, and only 2 s after the last request: each request restarts
-    /// the countdown (electron_application.mm, enableScreenReaderCompleteModeAfterDelay).
-    /// So each app is asked once per dictation, never on every read, or the tree
-    /// never comes while the pill shows. Electron apps (Slack, Claude) take
-    /// AXManualAccessibility; Chromium browsers reject it and, like Gecko ones
-    /// (Firefox, Zen), take only AXEnhancedUserInterface, the VoiceOver switch.
-    /// That one makes window managers such as Amethyst move the app's windows
-    /// slowly, so it is on only while dictating. Native apps reject both, harmlessly.
-    private static func requestAccessibility(_ app: NSRunningApplication) {
-        let pid = app.processIdentifier
-        let element = AXUIElementCreateApplication(pid)
-        if unconfirmed.contains(pid) {
-            confirmEnhanced(element, pid)
-            return
-        }
-        guard asked[pid] == nil else { return }
-        // Not repeated even when the reply times out: a busy Electron app (Slack just
-        // launched) may have applied it, and a repeat restarts its 2 s countdown.
-        AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        guard isBrowserEngine(app) else {
-            asked[pid] = false
-            return
-        }
-        // Only a switch read as off is v2t's to turn on and later off: an unreadable
-        // one may belong to another assistive app, so it is read again next time.
-        var enhanced: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, "AXEnhancedUserInterface" as CFString, &enhanced) == .success
-        else { return }
-        guard (enhanced as? Bool) != true else {
-            asked[pid] = false
-            return
-        }
-        asked[pid] = true  // v2t's from here, even if the write below times out after applying
-        unreleased.remove(pid)
-        // Chromium answers an error to this write even though it applies it, so
-        // only a timeout leaves it unknown; the next read checks it.
-        if AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) == .cannotComplete {
-            unconfirmed.insert(pid)
-        }
+    private static func handleFocusAccessibility(_ app: NSRunningApplication, caretMeasured: Bool, nonText: Bool = false, session: Int? = nil) {
+        accessibility.handleFocus(
+            pid: app.processIdentifier,
+            caretMeasured: caretMeasured,
+            nonText: nonText,
+            kind: PillAccessibility.appKind(bundleURL: app.bundleURL),
+            session: session)
     }
 
-    /// After a timed-out write: switch AXEnhancedUserInterface on if it did not
-    /// take, without repeating a write that did (each restarts the 2 s countdown).
-    private static func confirmEnhanced(_ element: AXUIElement, _ pid: pid_t) {
-        var enhanced: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, "AXEnhancedUserInterface" as CFString, &enhanced) == .success
-        else { return }
-        if (enhanced as? Bool) == true
-            || AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) != .cannotComplete {
-            unconfirmed.remove(pid)
-        }
+    /// Stop timers and clear visible/following state without starting a fade animation.
+    private func stopTracking() {
+        visible = false
+        renewableAt = -.infinity
+        initialFocusFallback?.invalidate()
+        initialFocusFallback = nil
+        awaitingInitialFocus = false
+        ticker?.invalidate()
+        ticker = nil
+        follower?.invalidate()
+        follower = nil
+        followGeneration += 1
+        following = false
     }
 
-    /// Switch AXEnhancedUserInterface back off where v2t switched it on, once the
-    /// dictation ends, and forget which apps were asked.
-    private static var retryScheduled = false
-
-    private static func releaseAccessibility() {
-        unreleased.formUnion(asked.filter(\.value).keys)
-        asked = [:]
-        unconfirmed = []
-        for pid in unreleased {
-            let gone = NSRunningApplication(processIdentifier: pid) == nil
-            if gone || AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXEnhancedUserInterface" as CFString,
-                                                    kCFBooleanFalse) != .cannotComplete {
-                unreleased.remove(pid)
-            }
-        }
-        // A browser that recovers while v2t is idle is switched off on a later
-        // pass: one pending at a time, every 5 s, until none is left. A dictation
-        // that starts meanwhile takes the app over (requestAccessibility).
-        guard !unreleased.isEmpty, !retryScheduled else { return }
-        retryScheduled = true
-        followQueue.asyncAfter(deadline: .now() + 5) {
-            retryScheduled = false
-            if asked.isEmpty { releaseAccessibility() }
-        }
-    }
-
-    /// On quit, mid-dictation included: no browser is left with the VoiceOver switch on.
+    /// On quit, mid-dictation or idle-hold included: flush owned switches synchronously
+    /// (without waiting on any stuck `followQueue` read) and leave any timed-out targets
+    /// persisted on disk for the next launch to restore (#48).
     func teardown() {
-        hide()
-        followQueue.sync { Self.releaseAccessibility() }
-    }
-
-    /// A Chromium browser ships "<Name> Framework.framework" (Electron apps ship
-    /// "Electron Framework.framework" and take AXManualAccessibility); a Gecko
-    /// browser ships the XUL library.
-    private static func isBrowserEngine(_ app: NSRunningApplication) -> Bool {
-        guard let bundle = app.bundleURL else { return false }
-        if FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/MacOS/XUL").path) { return true }
-        let frameworks = (try? FileManager.default.contentsOfDirectory(atPath: bundle.appendingPathComponent("Contents/Frameworks").path)) ?? []
-        return frameworks.contains { $0.hasSuffix(" Framework.framework") && $0 != "Electron Framework.framework" }
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver = nil
+        }
+        stopTracking()
+        dictating = false
+        axSession = nil
+        autoreleasepool {
+            let old = panel
+            old.orderOut(nil)
+            old.contentView = nil
+            old.close()
+            panel = Self.makePanel()
+        }
+        accessibilityTracker.release(immediate: true, synchronous: true)
     }
 
     /// One line in the engine's log per show and move: where the bubble went and
@@ -2202,21 +3790,24 @@ final class Pill: NSObject {
     private func log(_ event: String) {
         let at = { (rect: NSRect?) in rect.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "none" }
         onLog?("pill \(event): \(focus.source.isEmpty ? "no focus" : focus.source), caret \(at(focus.caret)), box \(at(focus.box)), "
-            + "frame \(at(visible ? panel.frame : nil)), screen \(at(screen?.frame)), on active space \(panel.isOnActiveSpace)")
+            + "frame \(at(visible ? panel.frame : nil)), screen \(at(screen?.frame)), on active space \(isPanelOnActiveSpace(panel)), wid \(panel.windowNumber)")
     }
 
     private func hide() {
         guard visible else { return }
-        visible = false
-        ticker?.invalidate()
-        ticker = nil
-        follower?.invalidate()
-        follower = nil
-        followGeneration += 1
-        following = false
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; panel.animator().alphaValue = 0 }) { [weak self] in
-            guard let self, !self.visible else { return }
-            self.panel.orderOut(nil)
+        stopTracking()
+        let closing = panel
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; closing.animator().alphaValue = 0 }) { [weak self] in
+            autoreleasepool {
+                guard let self, !self.visible, self.panel === closing else { return }
+                let ignoresMouse = closing.ignoresMouseEvents
+                closing.orderOut(nil)
+                closing.contentView = nil
+                closing.close()
+                let idle = Self.makePanel()
+                idle.ignoresMouseEvents = ignoresMouse
+                self.panel = idle
+            }
         }
     }
 }
@@ -2229,11 +3820,26 @@ final class PillView: NSView {
     var statusText = ""
     var statusIcon = StatusIcon.spinner
     var style = PillStyle.cursorBubble
+    /// Injectable monotonic clock for deterministic native tests.
+    var now: () -> TimeInterval = { CACurrentMediaTime() }
+    /// Notifies `Pill` when the elapsed counter widens across a digit boundary (e.g. 9:59 -> 10:00).
+    var onSizeChange: (() -> Void)?
     var phase = "idle" {
         didSet {
-            if phase == "cleaning" && oldValue != "cleaning" { cleaningSince = CACurrentMediaTime(); cleaningTenths = 0 }
+            if phase == "recording" && oldValue != "recording" {
+                recordingSince = now()
+                recordingSeconds = 0
+            }
+            if phase == "cleaning" && oldValue != "cleaning" {
+                cleaningSince = now()
+                cleaningTenths = 0
+            }
         }
     }
+    private var recordingSince: TimeInterval = 0
+    /// Whole seconds elapsed since recording started, moved on only by begin()/tick() so
+    /// the menu app's one-second refresh redraw cannot shift a second early.
+    private(set) var recordingSeconds = 0
     private var cleaningSince = CACurrentMediaTime()
     /// The cleanup count in tenths of a second, moved on only by tick(). The menu app's
     /// one-second refresh redraws the pill between ticks, and a count read off the clock
@@ -2250,22 +3856,52 @@ final class PillView: NSView {
     /// The tail tip's distance from the bubble's left edge with the base's middle
     /// at its leftmost (tail + 9 pt in): the tip runs tail + 3 pt left of it.
     static let tipInset: CGFloat = 6
+    static let timerGap: CGFloat = 6
+    static let timerHeight: CGFloat = 24
+    static let timerFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
 
-    var compactSize: NSSize {
+    var showsRecordingTimer: Bool { phase == "recording" }
+    var recordingTimerText: String { Self.formatElapsed(recordingSeconds) }
+
+    /// Format elapsed seconds as `m:ss` (`0:00`, `0:14`, `1:05`, `12:34`), switching to
+    /// `h:mm:ss` at one hour (`1:00:00`).
+    static func formatElapsed(_ totalSeconds: Int) -> String {
+        let clamped = max(0, totalSeconds)
+        let hours = clamped / 3600
+        let minutes = (clamped % 3600) / 60
+        let seconds = clamped % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+
+    var timerChipWidth: CGFloat {
+        let digits = ceil((recordingTimerText as NSString).size(withAttributes: [.font: Self.timerFont]).width)
+        return max(44, digits + 16)
+    }
+
+    var pillBodyWidth: CGFloat {
         // Reuse the waveform-only pill width when there are no words to show.
         let textWidth = min(252, ceil((partial as NSString).size(withAttributes: [.font: Self.font]).width))
         let statusWidth = ceil((statusText as NSString).size(withAttributes: [.font: Self.font]).width)
         let noticeWidth = min(320, ceil((notice as NSString).size(withAttributes: [.font: Self.font]).width))
-        let width: CGFloat = phase == "recording" && !notice.isEmpty ? 16 + 44 + 12 + noticeWidth + 16
+        return phase == "recording" && !notice.isEmpty ? 16 + 44 + 12 + noticeWidth + 16
             : phase == "recording" && !partial.isEmpty ? 16 + 44 + 12 + textWidth + 16
             : phase == "status" ? 14 + (statusIcon == .spinner ? 28 : 16) + 8 + statusWidth + 16
             : phase == "cleaning" ? 132 : 116
-        return NSSize(width: width, height: 34 + (style == .cursorBubble ? Self.tail : 0))
+    }
+
+    var compactSize: NSSize {
+        let timerExtra = showsRecordingTimer ? Self.timerGap + timerChipWidth : 0
+        return NSSize(width: pillBodyWidth + timerExtra, height: 34 + (style == .cursorBubble ? Self.tail : 0))
     }
 
     func begin() {
         bars = [CGFloat](repeating: 0, count: bars.count)
         loudest = nil
+        recordingSince = now()
+        recordingSeconds = 0
     }
 
     func push(_ rms: Double) {
@@ -2280,8 +3916,11 @@ final class PillView: NSView {
             bars.removeFirst()
             bars.append(((bars.last ?? 0) + next) / 2)
             loudest = nil
+            let previousWidth = timerChipWidth
+            recordingSeconds = max(0, Int(now() - recordingSince))
+            if timerChipWidth != previousWidth { onSizeChange?() }
         } else if phase == "cleaning" {
-            cleaningTenths = Int((CACurrentMediaTime() - cleaningSince) * 10)
+            cleaningTenths = Int((now() - cleaningSince) * 10)
         }
         needsDisplay = true
     }
@@ -2294,6 +3933,11 @@ final class PillView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         var body = bounds
+        let timerReserved = showsRecordingTimer ? Self.timerGap + timerChipWidth : 0
+        let drawTimerChip = showsRecordingTimer && body.width > timerReserved + 44
+        if drawTimerChip {
+            body.size.width -= timerReserved
+        }
         let bubble = hasTail
         if bubble {
             body.size.height -= Self.tail
@@ -2380,6 +4024,26 @@ final class PillView: NSView {
         } else {
             drawBars(in: body.insetBy(dx: 16, dy: 9))
         }
+        if drawTimerChip {
+            let chipWidth = bounds.width - body.maxX - Self.timerGap
+            let chipRect = NSRect(
+                x: body.maxX + Self.timerGap,
+                y: body.midY - Self.timerHeight / 2,
+                width: chipWidth,
+                height: Self.timerHeight
+            )
+            let chipPath = NSBezierPath(
+                roundedRect: chipRect.insetBy(dx: 0.5, dy: 0.5),
+                xRadius: Self.timerHeight / 2, yRadius: Self.timerHeight / 2
+            )
+            NSColor(white: 0.07, alpha: 0.92).setFill()
+            chipPath.fill()
+            NSColor(white: 1, alpha: 0.14).setStroke()
+            chipPath.stroke()
+            let recordingElapsed = recordingTimerText
+            drawText(recordingElapsed, in: chipRect, color: NSColor(white: 1, alpha: 0.88),
+                     font: Self.timerFont, alignment: .center)
+        }
     }
 
     /// Drop the oldest whole words when live text overflows the compact width.
@@ -2421,10 +4085,11 @@ final class PillView: NSView {
         }
     }
 
-    private func drawText(_ text: String, in rect: NSRect, color: NSColor, truncation: NSLineBreakMode = .byTruncatingTail) {
+    private func drawText(_ text: String, in rect: NSRect, color: NSColor, truncation: NSLineBreakMode = .byTruncatingTail,
+                          font: NSFont = PillView.font, alignment: NSTextAlignment = .left) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = truncation
-        let font = Self.font
+        paragraph.alignment = alignment
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
         let line = ceil(font.ascender - font.descender)
         let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
