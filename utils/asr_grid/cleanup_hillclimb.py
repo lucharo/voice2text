@@ -12,6 +12,8 @@ slang units, spoken emails, paths and identifiers) plus drafts that must stay as
     .venv/bin/python utils/asr_grid/cleanup_hillclimb.py score --set dev        # every run so far, free
     .venv/bin/python utils/asr_grid/cleanup_hillclimb.py run --variant v2+train3 --model 2b --set va
     .venv/bin/python utils/asr_grid/cleanup_hillclimb.py va-csv --run v2+train3@2b   # then voicearena.py judge
+    .venv/bin/python utils/asr_grid/cleanup_hillclimb.py run --variant casual --model 0.8b --set va@<system>
+                                                     # another ASR's drafts (leaderboard.py)
 
 Without MLX (Linux, CPU only), a gguf- model runs the same cleanup through llama.cpp's
 llama-server:
@@ -313,6 +315,19 @@ def cmd_synth(a) -> None:
 SETS = ["train", "dev", "va", "v2-train", "v2-dev", "v2-dev-b", "v2-train-extra"]
 
 
+def set_name(name: str) -> str:
+    """A set from SETS, or `va@<system>`: Voice Arena's clips as a grid system transcribed them
+    (leaderboard.py csv writes their data-asr-<system>.csv)."""
+    if name in SETS or (name.startswith("va@") and len(name) > 3):
+        return name
+    raise argparse.ArgumentTypeError(f"choose from {', '.join(SETS)} or va@<grid system>")
+
+
+def va_data(name: str) -> Path:
+    """The Voice Arena data.csv a `va` set's drafts come from: v2t's own run, or a grid system's."""
+    return VA / "data.csv" if name == "va" else VA / f"data-asr-{name.removeprefix('va@')}.csv"
+
+
 def load_set(name: str) -> list[dict]:
     """`train` (the pool few-shot examples come from) and `dev` (scored) split the synthetic set
     by batch; `va` is Voice Arena's raw drafts, the held-out test."""
@@ -326,8 +341,8 @@ def load_set(name: str) -> list[dict]:
             return [i for i in items if i["generator"] == "b"]
         a_items = [i for i in items if i["generator"] == "a"]
         return [i for i in a_items if (i["batch"] % 4 == 0) == (name == "v2-train")]
-    if name == "va":
-        rows = list(csv.DictReader(open(VA / "data.csv")))
+    if name == "va" or name.startswith("va@"):
+        rows = list(csv.DictReader(open(va_data(name))))
         return [{"id": r["id"], "draft": r["v2t_raw"], "intended": r["intended_text"], "kinds": [], "domain": r["domain"]} for r in rows]
     items = [json.loads(line) for line in (ROOT / "synth.jsonl").read_text().splitlines()]
     train = {b for b in {i["batch"] for i in items} if b % 4 == 0}
@@ -725,19 +740,29 @@ def cmd_run(a) -> None:
         sys.exit(f"{path} has no harness stamp, so it may hold another harness's drafts: move it aside, "
                  f"or if you know it is this harness, write {print_} to {stamp}")
     stamp.write_text(print_ + "\n")
-    done = {json.loads(line)["id"] for line in path.read_text().splitlines()} if path.exists() else set()
+    kept = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    if a.set.startswith("va@"):  # another ASR's drafts: they change when that ASR is run again
+        now = {i["id"]: i["draft"] for i in items}
+        stale = [r["id"] for r in kept if "draft" in r and r["id"] in now and r["draft"] != now[r["id"]]]
+        if stale:
+            sys.exit(f"{path} cleaned {len(stale)} drafts that {va_data(a.set).name} has since changed "
+                     f"({', '.join(stale[:3])}): move it aside to clean the new drafts")
+    done = {r["id"] for r in kept}
     todo = [i for i in items if i["id"] not in done]
     if variant is None:
         with open(path, "a") as f:
             for it in todo:
-                f.write(json.dumps({"id": it["id"], "clean": it["draft"], "model": "", "seconds": 0}) + "\n")
+                f.write(json.dumps({"id": it["id"], "draft": it["draft"], "clean": it["draft"], "model": "",
+                                    "seconds": 0}) + "\n")
         return
     cleaner = _cleaner(a.model, variant)
     mode_key = f"hillclimb-{a.variant}"  # keys v2t's prefix cache to this variant's prompt
     clean_one(cleaner, variant, mode_key, "warm up the prefix cache")
+    # a va@ record keeps the draft it cleaned, so a rerun of that ASR cannot be joined to it
+    keep_draft = a.set.startswith("va@")
     with open(path, "a") as f:
         for n, (it, out) in enumerate(clean_many(cleaner, variant, mode_key, todo), 1):
-            f.write(json.dumps({"id": it["id"]} | out) + "\n")
+            f.write(json.dumps({"id": it["id"]} | ({"draft": it["draft"]} if keep_draft else {}) | out) + "\n")
             f.flush()
             if n % 25 == 0:
                 print(f"{n}/{len(todo)}", flush=True)
@@ -922,12 +947,20 @@ def cmd_reguard(a) -> None:
 
 
 def cmd_va_csv(a) -> None:
-    """data-<run>.csv for voicearena.py judge: Voice Arena's data.csv with v2t_clean from the run."""
-    got = {json.loads(line)["id"]: json.loads(line) for line in (ROOT / "runs" / "va" / f"{a.run}.jsonl").read_text().splitlines()}
-    rows = list(csv.DictReader(open(VA / "data.csv")))
+    """data-<run>.csv for voicearena.py judge: Voice Arena's data.csv with v2t_clean from the run.
+    With --set va@<system>, the grid system's data-asr-<system>.csv the same way, written as
+    data-asr-<system>+<run>.csv."""
+    got = {json.loads(line)["id"]: json.loads(line) for line in (ROOT / "runs" / a.set / f"{a.run}.jsonl").read_text().splitlines()}
+    rows = list(csv.DictReader(open(va_data(a.set))))
     missing = [r["id"] for r in rows if r["id"] not in got]
     if missing:
         sys.exit(f"{len(missing)} clips not run yet")
+    # a record that kept its draft must have cleaned this very draft (records from before 14 Dec 2026
+    # kept none and are taken as they are)
+    stale = [r["id"] for r in rows if "draft" in got[r["id"]] and got[r["id"]]["draft"] != r["v2t_raw"]]
+    if stale:
+        sys.exit(f"{len(stale)} clips were cleaned from older drafts than {va_data(a.set).name} "
+                 f"({', '.join(stale[:3])}): move the run aside and run it again")
     from v2t import backends
 
     name = a.run + ("+model" if a.model_text else "+length" if a.length_guard_only else "")
@@ -955,7 +988,7 @@ def cmd_va_csv(a) -> None:
         r["cleanup_s"] = rec["seconds"]
     if unknown:
         sys.exit(f"{len(unknown)} clips have no per-chunk model text to export: {', '.join(unknown[:5])}")
-    out = VA / f"data-{name}.csv"
+    out = VA / (f"data-{name}.csv" if a.set == "va" else f"data-asr-{a.set.removeprefix('va@')}+{name}.csv")
     with open(out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
@@ -1135,21 +1168,22 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("--variant", required=True)
     r.add_argument("--model", default="2b")
-    r.add_argument("--set", default="dev", choices=SETS)
+    r.add_argument("--set", default="dev", type=set_name, help=f"{', '.join(SETS)} or va@<grid system>")
     r.add_argument("--limit", type=int)
     r.add_argument("--sampling", help="temperature=,top_p=,repeat_penalty= (gguf- models only)")
     r.set_defaults(fn=cmd_run)
     c = sub.add_parser("score")
-    c.add_argument("--set", default="dev", choices=SETS)
+    c.add_argument("--set", default="dev", type=set_name, help=f"{', '.join(SETS)} or va@<grid system>")
     c.set_defaults(fn=cmd_score)
     v = sub.add_parser("va-csv")
     v.add_argument("--run", required=True)
+    v.add_argument("--set", default="va", type=set_name, help="va, or va@<grid system>")
     text = v.add_mutually_exclusive_group()
     text.add_argument("--model-text", action="store_true", help="the model's text before the guard")
     text.add_argument("--length-guard-only", action="store_true", help="the length guard without keep_spoken_words")
     v.set_defaults(fn=cmd_va_csv)
     g = sub.add_parser("reguard")
-    g.add_argument("--set", default="dev", choices=SETS)
+    g.add_argument("--set", default="dev", type=set_name, help=f"{', '.join(SETS)} or va@<grid system>")
     g.set_defaults(fn=cmd_reguard)
     e = sub.add_parser("apple-export")
     e.add_argument("--variants", default="casual")

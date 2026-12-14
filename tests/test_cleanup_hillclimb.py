@@ -262,6 +262,22 @@ class RunFiles(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text())["clean"],
                          hc.guard(hc._variants()["v2+train3"], "so um we ship it", "So we ship it."))
 
+    def test_reguard_redoes_a_cleanup_of_another_asrs_drafts(self):
+        va = self.nano_csv("so um we ship it")
+        run = self.root / "runs" / "va@nano" / "v2+train3@0.8b.jsonl"
+        run.parent.mkdir(parents=True)
+        run.write_text(json.dumps({
+            "id": "c1", "draft": "so um we ship it", "clean": "stale", "model": "So we ship it.",
+            "model_parts": ["So we ship it."], "limited_parts": [False],
+            "stats": {"chunks": 1, "guarded": 0, "limited": 0}, "seconds": 0}) + "\n")
+
+        with unittest.mock.patch.object(hc, "VA", va), \
+                unittest.mock.patch.object(sys, "argv", ["cleanup_hillclimb.py", "reguard", "--set", "va@nano"]):
+            hc.main()
+
+        self.assertEqual(json.loads(run.read_text())["clean"],
+                         hc.guard(hc._variants()["v2+train3"], "so um we ship it", "So we ship it."))
+
     def test_reguard_reads_a_sampling_suffix_written_in_exponent_form(self):
         self.assertEqual(hc.run_variant("v2+train3+t1e-05p1rp1@gguf-x"), hc._variants()["v2+train3"])
 
@@ -280,9 +296,79 @@ class RunFiles(unittest.TestCase):
         for run in ("casual-0.6.2@gguf-x", "v2+train3@gguf-x"):  # without and with the disfluency guard
             (self.root / "runs" / "va" / f"{run}.jsonl").write_text(json.dumps(rec) + "\n")
             with unittest.mock.patch.object(hc, "VA", va):
-                hc.cmd_va_csv(SimpleNamespace(run=run, model_text=False, length_guard_only=True))
+                hc.cmd_va_csv(SimpleNamespace(run=run, set="va", model_text=False, length_guard_only=True))
             out[run] = next(csv.DictReader(open(va / f"data-{run}+length.csv")))["v2t_clean"]
         self.assertEqual(out, {"casual-0.6.2@gguf-x": raw, "v2+train3@gguf-x": said})
+
+    def test_another_asrs_drafts_come_from_its_own_csv_and_export_beside_it(self):
+        va = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, va)
+        fields = ["id", "domain", "intended_text", "v2t_raw", "v2t_clean", "cleanup_model", "cleanup_s"]
+        for name, raw in (("data.csv", "parakeet draft"), ("data-asr-nano.csv", "nano draft")):
+            with open(va / name, "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=fields)
+                w.writeheader()
+                w.writerow({"id": "c1", "domain": "d", "intended_text": "it", "v2t_raw": raw, "v2t_clean": raw,
+                            "cleanup_model": "", "cleanup_s": 0})
+        with unittest.mock.patch.object(hc, "VA", va):
+            self.assertEqual([i["draft"] for i in hc.load_set("va@nano")], ["nano draft"])
+            (self.root / "runs" / "va@nano").mkdir(parents=True)
+            (self.root / "runs" / "va@nano" / "casual@0.8b.jsonl").write_text(
+                json.dumps({"id": "c1", "clean": "Nano draft.", "seconds": 0.2}) + "\n")
+            hc.cmd_va_csv(SimpleNamespace(run="casual@0.8b", set="va@nano", model_text=False, length_guard_only=False))
+        row = next(csv.DictReader(open(va / "data-asr-nano+casual@0.8b.csv")))
+        self.assertEqual((row["v2t_raw"], row["v2t_clean"], row["cleanup_s"]), ("nano draft", "Nano draft.", "0.2"))
+        self.assertFalse((va / "data-casual@0.8b.csv").exists())
+
+    def nano_csv(self, raw: str) -> Path:
+        """A Voice Arena folder holding data-asr-nano.csv with one draft, `raw`."""
+        va = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, va)
+        fields = ["id", "domain", "intended_text", "v2t_raw", "v2t_clean", "cleanup_model", "cleanup_s"]
+        with open(va / "data-asr-nano.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=fields)
+            w.writeheader()
+            w.writerow({"id": "c1", "domain": "d", "intended_text": "it", "v2t_raw": raw, "v2t_clean": raw,
+                        "cleanup_model": "", "cleanup_s": 0})
+        return va
+
+    def test_an_export_refuses_a_cleanup_of_an_older_draft(self):
+        va = self.nano_csv("new nano draft")
+        (self.root / "runs" / "va@nano").mkdir(parents=True)
+        (self.root / "runs" / "va@nano" / "casual@0.8b.jsonl").write_text(
+            json.dumps({"id": "c1", "draft": "old nano draft", "clean": "Old nano draft.", "seconds": 0.2}) + "\n")
+
+        with unittest.mock.patch.object(hc, "VA", va), self.assertRaisesRegex(SystemExit, "older drafts"):
+            hc.cmd_va_csv(SimpleNamespace(run="casual@0.8b", set="va@nano", model_text=False, length_guard_only=False))
+
+        self.assertFalse((va / "data-asr-nano+casual@0.8b.csv").exists())
+
+    def test_a_cleanup_of_another_asr_does_not_resume_over_its_changed_drafts(self):
+        va = self.nano_csv("new nano draft")
+        run = self.root / "runs" / "va@nano" / "raw@2b.jsonl"
+        run.parent.mkdir(parents=True)
+        run.write_text(json.dumps({"id": "c1", "draft": "old nano draft", "clean": "old nano draft"}) + "\n")
+        run.with_suffix(".harness").write_text("raw\n")
+        args = SimpleNamespace(variant="raw", model="2b", set="va@nano", limit=None, sampling=None)
+
+        with unittest.mock.patch.object(hc, "VA", va), self.assertRaisesRegex(SystemExit, "since changed"):
+            hc.cmd_run(args)
+
+    def test_a_cleanup_of_another_asr_keeps_the_draft_it_cleaned(self):
+        va = self.nano_csv("nano draft")
+        args = SimpleNamespace(variant="raw", model="2b", set="va@nano", limit=None, sampling=None)
+
+        with unittest.mock.patch.object(hc, "VA", va):
+            hc.cmd_run(args)
+
+        rec = json.loads((self.root / "runs" / "va@nano" / "raw@2b.jsonl").read_text())
+        self.assertEqual(rec["draft"], "nano draft")
+
+    def test_a_set_name_is_a_known_set_or_a_grid_system(self):
+        self.assertEqual(hc.set_name("va@cohere-transcribe-2-nano"), "va@cohere-transcribe-2-nano")
+        for bad in ("va@", "nope"):
+            with self.assertRaises(Exception):
+                hc.set_name(bad)
 
     def test_an_empty_model_reply_counts_against_the_model_only_score(self):
         rec = {"model_parts": [""], "limited_parts": [False], "stats": {"chunks": 1, "guarded": 1, "limited": 0}, "seconds": 0}
