@@ -34,6 +34,38 @@ Run the original live notebook locally against `~/.v2t/eval/grid` with `just int
 (`uvx marimo run --sandbox utils/model_intake/intake.py`). When no local grid exists, the same
 notebook falls back to the committed `utils/model_intake/snapshot.json`.
 
+## Where each model stands (December 2026) { #landscape }
+
+Changes landed on 13 and 14 December made the default faster on short dictations, and two other models
+cheaper to run. Each panel compares one model before and after, on one machine and one measure, so read
+across a panel, not between panels.
+
+![Before and after this week's changes, one panel per model: Parakeet v3 on Core ML by dictation length (M4 Pro, wait after you let go), Bark 3.0 Pro (M1 Pro, wait after you let go) and the Nemotron live preview (M4 Pro, time per clip while you speak). Every value is labelled; hollow circles are before, filled circles after, with an arrow between them.](images/model-landscape-2026-12.png)
+
+- **The default, Parakeet v3 on Core ML, is about twice as fast on short dictations.** The speech step
+  after you let go fell from 36 to 18 ms for dictations up to 3 s and from 41 to 23 ms at 3 to 5 s on an
+  M4 Pro, with the same words on all 508 test clips ([#332](https://github.com/lucharo/voice2text/pull/332)),
+  and the model loads in 0.17 s instead of 0.59 s ([#321](https://github.com/lucharo/voice2text/pull/321)).
+  On a Mac, cleanup (about 0.17 s) is now most of the wait; on the iPhone it is about 90% of it.
+- **Bark 3.0 Pro halves its wait** (187 to 93 ms on an M1 Pro, the same 8.6% word errors) with an 8-bit
+  encoder and an 8 s window ([#341](https://github.com/lucharo/voice2text/pull/341)). It has not been
+  timed beside Parakeet on the same machine, so which is faster is not known.
+- **The Nemotron live preview uses about 1.2 GB less memory and half the disk**, and 0.89 of the time
+  ([#336](https://github.com/lucharo/voice2text/pull/336)).
+- **The most accurate models are still the slowest.** Qwen3-ASR 1.7B catches 88% of dictionary terms
+  against 66% for the default with cleanup, and Cohere Transcribe 2 Nano does best in Tube noise, but both
+  take 2 to 6 times as long, and Cohere Transcribe 2 Nano is not a v2t option
+  ([#70](https://github.com/lucharo/voice2text/issues/70#issuecomment-7674453605),
+  [#289](https://github.com/lucharo/voice2text/pull/289)).
+- **Cleanup: Qwen3.5 0.8B stays the default.** The 2B and 4B models take 2 to 4 times as long for about one
+  point better formatting; Apple's model formats best but takes about 1.2 s on a Mac
+  ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
+- **A 16 GB Mac runs the defaults comfortably** (0.13 GB for speech, 2.5 GB for cleanup, measured one at a
+  time; [#208](https://github.com/lucharo/voice2text/issues/208#issuecomment-7681692434)).
+
+Memory figures for Core ML leave out what the Neural Engine itself holds, and the cleanup times were taken
+on a busy Mac, so read them as rough. Full tables: [#92](https://github.com/lucharo/voice2text/issues/92#issuecomment-7690706248).
+
 ## Devices tested { #on-the-iphone }
 
 All phone speech and cleanup benchmarks ran on an iPhone 16 Pro (benchmark app, plus 330 real dictations up to 17.8 min logged in [#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816), where speech wait stayed flat at **0.16–0.20 s** and Apple Intelligence cleanup took **1.65–2.82 s** median, ~90% of the Done-to-text wait). The iOS app was also tried on an iPhone 17 Pro. See [iPhone and iPad](iphone.md) for setup and device limits. These measurements do not establish performance on other devices or newer app builds.

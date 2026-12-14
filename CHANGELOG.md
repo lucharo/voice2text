@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Bark 3.0 Pro answers in about half the time.** On its one-time setup, v2t now makes a half-size 8-bit copy of Bark 3.0 Pro's speech encoder (1.2 GB to 600 MB) and runs dictations up to 8 s through its 8 s window instead of the 15 s one, on macOS 15 and later. On 120 English clips on a 16 GB M1 Pro, the wait after you let go fell from 187 to 93 ms, faster on every clip, with the same word error rate (#92). The setup runs in the background helper, so the slower first compile never holds up the hotkey.
+- **Nemotron's live preview uses about 1.2 GB less memory.** It now runs the 8-bit encoder on the Neural Engine instead of the 16-bit one, which halves its size on disk (1,186 to 595 MB), shortens its first compile from 22.7 to 17.0 s and makes it slightly faster (0.89 of the time, faster on 117 of 120 clips), with the same English accuracy (#92).
+- **Benchmarks: a 16 GB M1 Pro run and Apple's model as a Mac cleanup.** `benchmarks/results/` gains the 16 GB M1 Pro results (the defaults fit comfortably, #208), and `utils/mac_afm` runs Apple's on-device model over the cleanup benchmark the way the iPhone app does (#129).
+
 ## 0.8.0
 
 - **Recent dictations, right where you type.** Press **⌃⌥V** in any app, browsers included, or pick **Recent Dictations…** in the menu bar, and a small menu of your last 10 dictations opens at the text cursor (#225). Click one, press **Return** or **1** to **9** to paste it at the cursor without losing your clipboard, or hold **Option** (or press **⌘C**) to copy it instead.

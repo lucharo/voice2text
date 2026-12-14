@@ -66,11 +66,11 @@ No settings change. To locate the text cursor in Chromium browsers and Electron 
 
 Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which could keep busy pages using extra CPU and could flip VS Code into Screen Reader Optimized mode on a second dictation. From 0.7.0 ([#267](https://github.com/lucharo/voice2text/issues/267), [#268](https://github.com/lucharo/voice2text/pull/268)), `v2t` checks whether a text cursor is already readable first — skipping native apps and apps where another assistive tool already enabled the tree — holds the Electron flag across back-to-back dictations without re-writing `true`, and switches it back off after 60 s idle or when `v2t` quits. Browsers' flag switches off as soon as each dictation ends.
 
-<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-08; Verified 2026-12-08. -->
+<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-14; Verified 2026-12-14 against #92, #129, #208 and the Benchmarks page. -->
 
 ## Which model should I choose?
 
-Start with the default. [Benchmarks](benchmarks.md) shows the measured accuracy and speed trade-offs, with separate Mac, iPhone and cleanup results. [Configuration](reference/config.md) lists the available backends.
+Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when getting your own terms right matters more than a wait of 2 to 3 s, and Bark 3.0 Pro if you only dictate in English. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, and [Configuration](reference/config.md) lists the available backends.
 
 <!-- FAQ dates: Created 2026-12-13; Updated 2026-12-13; Verified 2026-12-13 against utils/asr_grid/README.md (PR #289). -->
 
