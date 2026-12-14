@@ -99,7 +99,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     Task {
       do { try await engine.load() } catch is CancellationError {} catch {
         log.error("prewarm failed: \(String(describing: error), privacy: .public)")
-        loadFailed = true  // dictations stop trying it until a Try again loads it
+        failLoad()
       }
     }
   }
@@ -179,7 +179,9 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     }
   }
 
-  /// The model would not load: say so, unpick it and stop using it, so Apple's model (or none) cleans instead.
+  /// The model would not load, whichever load it was (picking it, after its download, the mic warming up, or a
+  /// dictation): say so in Advanced, unpick it (the keyboard reads the pick) and stop using it, so Apple's model (or
+  /// none) cleans instead until a Try again loads it.
   private func failLoad() {
     loadFailed = true
     phase = .failed(Self.loadFailedMessage)
@@ -224,9 +226,8 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
         let r = try await e.clean(chunk, mode: mode)
         return (r.text, r.capped)
       } catch LocalCleanupEngine.Failure.loadFailed {
-        // a load from a dictation (a recovered one, before any prewarm) failed: stop using the model, as a failed
-        // prepare does, so Apple's model (or none) cleans the next one
-        await MainActor.run { self?.loadFailed = true }
+        // a load from a dictation (a recovered one, before any prewarm) failed: the same as any failed load
+        await MainActor.run { self?.failLoad() }
         throw LocalCleanupEngine.Failure.loadFailed
       }
     }

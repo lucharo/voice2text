@@ -160,6 +160,23 @@ struct Cleaning {
 
     #expect(s.loadFailed)
     #expect(s.cleanup(for: appleOff) == .dictionaryOnly)
+    #expect(s.phase == .failed(LocalCleanupService.loadFailedMessage))
+  }
+
+  /// Picked at an earlier launch, then failing in a dictation: the pick is cleared too, so the keyboard (which reads
+  /// it) gets Apple's model back, and Advanced shows why.
+  @Test func aPickedModelThatFailsInADictationIsUnpicked() async throws {
+    Settings(defaults: defaults).localCleanupPicked = true
+    let s = try service(downloaded: true)
+    #expect(s.cleanup(for: appleOn) == .localModel)
+    let run = try #require(LocalCleanupHook.run)
+
+    await #expect(throws: LocalCleanupEngine.Failure.loadFailed) { _ = try await run("um so we ship it", .casual) }
+
+    #expect(!s.picked)
+    #expect(!Settings(defaults: defaults).localCleanupPicked)
+    #expect(s.cleanup(for: appleOn) == .appleIntelligence)
+    #expect(s.phase == .failed(LocalCleanupService.loadFailedMessage))
   }
 
   @Test func deletingGoesBackToApplesModel() throws {
