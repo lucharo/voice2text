@@ -349,6 +349,24 @@ template: home.html
         <p>Clean speech, meetings, earnings calls and real Tube noise — every result published with its dataset and scorer.</p>
       </div>
     </div>
+  </div>
+</section>
+
+<section class="sp-section" id="built-with-voice2text">
+  <div class="sp-container">
+    <h2 class="sp-h2">Built with voice2text</h2>
+    <p class="sp-lead">
+      In a voice note inbox on iPhone, you can record “renew the passport” and later
+      find the note by searching for “passport”.
+    </p>
+    <p>
+      The app converts each saved recording to an array of 16 kHz mono <code>Float</code> samples.
+      <code>V2TSpeech</code> transcribes them on the iPhone. The app saves the transcript
+      with the note and searches that text.
+    </p>
+    <p class="sp-pane-note">
+      <a href="https://github.com/lucharo/voice2text/blob/main/ios/README.md#the-speech-engine-in-another-app">Use V2TSpeech in your iPhone app →</a>
+    </p>
 
     <nav class="sp-bottom-links" aria-label="More documentation">
       <a href="how-it-works/">
