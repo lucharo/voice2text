@@ -23,7 +23,7 @@ $(command -v build-slot || true) xcodebuild -project LocalCleanupCheck.xcodeproj
   -destination "id=$udid" -derivedDataPath "$dd" -allowProvisioningUpdates -quiet build
 xcrun devicectl device install app --device "$udid" "$dd/Build/Products/Release-iphoneos/LocalCleanupCheck.app" > /dev/null
 put() { xcrun devicectl device copy to --device "$udid" --domain-type appDataContainer --domain-identifier "$app" --source "$1" --destination "Documents/$2" > /dev/null; }
-put "$archive" "$(basename "$archive")"
+put "$archive" qwen25-0.5b-cleanup-ctx768.aar  # the name the app looks for (LocalCleanupModel.qwen25's archive), whatever the file is called here
 put "$chunks" chunks.json
 printf '%s\n' "$speech" > "$out/speech.txt"
 put "$out/speech.txt" speech.txt
