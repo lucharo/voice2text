@@ -37,6 +37,7 @@ import csv
 import json
 import statistics
 import sys
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -153,6 +154,37 @@ def judged_drafts_match(rows: list[dict], scored: Path, col: str) -> bool:
                for r in rows)
 
 
+def judge_of(scored: Path) -> tuple[str, str]:
+    """(model, effort) that judged `scored`, from the sidecar voicearena.py judge writes beside it.
+    Scores from before the sidecar (13 Dec 2026 and earlier) were all judged with the defaults."""
+    side = scored.with_name(scored.name + ".judge.json")
+    if not side.exists():
+        return va.MODEL, "max"
+    j = json.loads(side.read_text())
+    return j["model"], j["effort"]
+
+
+def one_judge(pts: list[dict]) -> list[dict]:
+    """The judged setups that share the most common judge; any other judge's are left out, so the
+    board never ranks two judges' scores against each other."""
+    judges = Counter(p["judge"] for p in pts if p.get("judge"))
+    if len(judges) <= 1:
+        return pts
+    keep = judges.most_common(1)[0][0]
+    for p in pts:
+        if p.get("judge") not in (None, keep):
+            print(f"left out {p['label']}: judged by {p['judge'][0]} at {p['judge'][1]} effort, "
+                  f"not {keep[0]} at {keep[1]} like the rest", file=sys.stderr)
+    return [p for p in pts if p.get("judge") in (None, keep)]
+
+
+def judge_label(pts: list[dict]) -> str:
+    """The figure's judge line, from the scores it shows."""
+    model, effort = next((p["judge"] for p in pts if p.get("judge")), (va.MODEL, "max"))
+    name = {"claude-opus-5-5": "Claude Opus 5.5"}.get(model, model)
+    return f"Voice Arena's AMEND judge ({name}, {effort} effort)"
+
+
 def arms(proxy: bool) -> list[dict]:
     """Every setup with a score: each ASR alone, and each ASR with each cleanup run exported for
     it. A judged arm needs its scored-asr-<s>+<run>.csv (or scored-asr-<s>.csv for the ASR alone);
@@ -198,13 +230,15 @@ def arms(proxy: bool) -> list[dict]:
             both = [t + float(r["cleanup_s"] or 0) for t, r in zip(stt, rows)]
             if not raw_done and complete(s["v2t_raw"], label) and current(rows, scored, "v2t_raw", label):
                 out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
-                                wait=statistics.median(stt), **s["v2t_raw"]))
+                                wait=statistics.median(stt), judge=None if proxy else judge_of(scored),
+                                **s["v2t_raw"]))
                 raw_done = True
             if complete(s["v2t_clean"], f"{label} + {clabel}") and current(
                 rows, scored, "v2t_clean", f"{label} + {clabel}"
             ):
                 out.append(dict(system=system, run=run, label=f"{label} + {clabel}", kind="hybrid",
-                                gb=gb + cgb, wait=statistics.median(both), base=label, **s["v2t_clean"]))
+                                gb=gb + cgb, wait=statistics.median(both), base=label,
+                                judge=None if proxy else judge_of(scored), **s["v2t_clean"]))
         # the ASR alone, from its own data csv when no cleanup run carried it
         data, scored = va.ROOT / f"data-asr-{system}.csv", va.ROOT / f"scored-asr-{system}.csv"
         if not raw_done and data.exists() and (proxy or scored.exists()):
@@ -212,8 +246,9 @@ def arms(proxy: bool) -> list[dict]:
             s = (proxy_summary(rows) if proxy else va.summarise(scored))["v2t_raw"]
             if complete(s, label) and current(rows, scored, "v2t_raw", label):
                 out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
-                                wait=statistics.median(float(r["stt_s"]) for r in rows), **s))
-    return out
+                                wait=statistics.median(float(r["stt_s"]) for r in rows),
+                                judge=None if proxy else judge_of(scored), **s))
+    return one_judge(out)
 
 
 def front(pts: list[dict], key: str) -> list[dict]:
@@ -373,8 +408,7 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
                 plt.Line2D([], [], color=grey, ls=":", marker=">", ms=5, label="clean mode → with cleanup"),
                 plt.Line2D([], [], color=grey, alpha=0.6, lw=1, marker="_", ms=6, label="95% interval (capped line)")]
     fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False)
-    judge = ("free stand-in: normalised match with the intended text" if proxy
-             else "Voice Arena's AMEND judge (Claude Opus 5.5, max effort)")
+    judge = "free stand-in: normalised match with the intended text" if proxy else judge_label(pts)
     fig.suptitle(f"Dictation setups on Voice Arena's 151 public Dictation Bench clips · {judge} · "
                  f"Max (M1 Max, 64 GB) · {date.today().isoformat()}", x=0.01, ha="left", fontsize=11, color=grey)
     out.parent.mkdir(parents=True, exist_ok=True)

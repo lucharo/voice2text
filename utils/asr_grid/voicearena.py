@@ -324,6 +324,8 @@ def cmd_judge(a) -> None:
     stem = Path(a.data).stem.removeprefix("data")
     name = f"scored{stem}-{a.limit}.csv" if a.limit else f"scored{stem}.csv"
     out.to_csv(ROOT / name, index=False)
+    # who judged it, so a board never ranks scores from two judges as one (leaderboard.judge_of)
+    (ROOT / f"{name}.judge.json").write_text(json.dumps({"model": a.model, "effort": a.effort}) + "\n")
     print(f"wrote {ROOT / name}")
     if isinstance(judge, VertexJudge):
         new = judge.new_calls

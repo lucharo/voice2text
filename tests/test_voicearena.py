@@ -147,3 +147,26 @@ class Summarise(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JudgeProvenance(unittest.TestCase):
+    def test_a_judge_run_records_its_model_and_effort_beside_the_scores(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: [f.unlink() for f in root.iterdir()] and root.rmdir())
+        frame = SimpleNamespace(head=lambda n: frame, to_csv=lambda path, index: Path(path).write_text("id\n"))
+        fakes = {
+            "pandas": SimpleNamespace(read_csv=lambda *a, **k: frame),
+            "amend": SimpleNamespace(),
+            "amend.api": SimpleNamespace(score_dataframe=lambda df, cols, judge, retries: frame),
+            "amend.judge": SimpleNamespace(Judge=lambda **k: object()),
+        }
+        args = SimpleNamespace(limit=None, data="data-asr-x.csv", provider="anthropic", model="claude-x",
+                               effort="high", max_tokens=1, workers=1, retries=0)
+
+        with mock.patch.dict(sys.modules, fakes), mock.patch.object(va, "ROOT", root), \
+                mock.patch("builtins.print"):
+            va.cmd_judge(args)
+
+        side = json.loads((root / "scored-asr-x.csv.judge.json").read_text())
+        self.assertEqual(side, {"model": "claude-x", "effort": "high"})
+

@@ -2,6 +2,7 @@
 kind, and its Pareto front, on a fake Voice Arena folder."""
 
 import csv
+import json
 import shutil
 import sys
 import tempfile
@@ -116,6 +117,20 @@ class Board(unittest.TestCase):
 
         self.assertAlmostEqual(raw["wait"], 0.2)
         self.assertAlmostEqual(hybrid["wait"], 0.3)
+
+    def test_setups_judged_by_another_judge_are_left_out_and_the_figure_names_the_judge(self):
+        for system in ("whisper-turbo", "parakeet-v3-coreml", "cohere-transcribe-2-nano"):
+            rows = [row(1, "a", "a")]
+            write(self.root / f"data-asr-{system}.csv", rows)
+            self.scored(f"scored-asr-{system}.csv", rows, [("0", "0")])
+        (self.root / "scored-asr-whisper-turbo.csv.judge.json").write_text(
+            json.dumps({"model": "claude-other", "effort": "low"}))
+
+        with unittest.mock.patch("sys.stderr"):
+            arms = lb.arms(proxy=False)
+
+        self.assertEqual(sorted(a["system"] for a in arms), ["cohere-transcribe-2-nano", "parakeet-v3-coreml"])
+        self.assertEqual(lb.judge_label(arms), "Voice Arena's AMEND judge (Claude Opus 5.5, max effort)")
 
     def test_a_speech_model_rerun_after_judging_is_left_out(self):
         self.scored("scored-asr-whisper-turbo.csv", [row(1, "a", "a")], [("0", "0")])
