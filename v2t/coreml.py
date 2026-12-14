@@ -211,13 +211,30 @@ def _bark_pro_compiled() -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     with open(target.with_name(target.name + ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if bark_pro_ready(target):  # compiled while this process waited
+        _recover_and_cleanup_bark_scratch(target)
+        if bark_pro_ready(target):  # compiled while this process waited, or recovered
             return target
         return _bark_pro_compile(target)
 
 
-def _cleanup_stale_bark_scratch(target: Path) -> None:
-    """Remove leftover partial/backup folders from an interrupted compile (caller holds lock)."""
+def _recover_and_cleanup_bark_scratch(target: Path) -> None:
+    """Recover from an interrupted atomic swap and remove stale scratch (caller holds lock).
+
+    If Stop killed a helper between `target.rename(backup)` and `partial.rename(target)`,
+    `target` is absent while a completed `partial` (int8) or a valid `old` backup still
+    exists beside it; promote the completed `partial` first, else restore `old`, before
+    deleting leftover scratch folders.
+    """
+    if not target.exists():
+        for cand in sorted(target.parent.glob(f"{target.name}-partial-*")):
+            if cand.is_dir() and bark_pro_ready(cand):
+                cand.rename(target)
+                break
+    if not target.exists():
+        for cand in sorted(target.parent.glob(f"{target.name}-old-*")):
+            if cand.is_dir() and _bark_pro_has_revision(cand):
+                cand.rename(target)
+                break
     for pattern in (f"{target.name}-partial-*", f"{target.name}-old-*"):
         for stray in target.parent.glob(pattern):
             shutil.rmtree(stray, ignore_errors=True)
@@ -230,7 +247,6 @@ def _bark_pro_compile(target: Path) -> Path:
 
     from loguru import logger
 
-    _cleanup_stale_bark_scratch(target)
     logger.info(
         "Bark 3.0 Pro: downloading its Core ML files (1.23 GB), then building its int8 encoder once"
     )
@@ -426,7 +442,7 @@ def _import_libcoremlpython():
     return module
 
 
-def _import_coremltools():
+def _import_coremltools(*, require_native: bool = True):
     """coremltools without the converters' optional backends.
 
     `import coremltools` imports transformers, torch and scikit-learn whenever they
@@ -434,6 +450,8 @@ def _import_coremltools():
     (mlx-lm brings transformers, librosa scikit-learn) that took 5.0 to 5.2 s against
     1.3 to 1.6 s with them hidden (2026-10-26). They are hidden only during the import
     and stay importable afterwards (the cleanup's mlx-lm needs transformers).
+    Pass `require_native=False` for pure-Python MIL/package passes (such as
+    `quantize_multifunction_int8`) that do not execute Core ML models.
     """
     import sys
 
@@ -442,9 +460,11 @@ def _import_coremltools():
         sys.modules[name] = None  # an import of it now raises ImportError
     try:
         import coremltools
-        # Absent on Python 3.14, where `import coremltools` still works and only the
-        # first model load fails, blaming an egg install.
-        import coremltools.libcoremlpython  # noqa: F401
+
+        if require_native:
+            # Absent on Python 3.14 and non-macOS hosts, where `import coremltools`
+            # still works and only the first model load fails, blaming an egg install.
+            import coremltools.libcoremlpython  # noqa: F401
     finally:
         for name in hidden:
             if sys.modules.get(name) is None:

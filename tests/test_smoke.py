@@ -2439,6 +2439,64 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(coreml.bark_pro_ready())
         self.assertEqual((upgraded / "encoder_format").read_text(), coreml.BARK_PRO_ENCODER_FORMAT + "\n")
 
+    def test_bark_pro_recovers_completed_partial_or_backup_after_interrupted_swap(self):
+        import shutil
+
+        home = Path(self.tempdir.name)
+        target = coreml.bark_pro_folder()
+
+        # Case 1: killed between target.rename(backup) and partial.rename(target) with a
+        # completed int8 partial -> promotes partial without re-downloading or recompiling.
+        partial = target.with_name(f"{target.name}-partial-111")
+        backup = target.with_name(f"{target.name}-old-111")
+        for folder in (partial, backup):
+            for name in coreml.FILES:
+                (folder / name).mkdir(parents=True)
+            (folder / "revision").write_text(coreml.BARK_PRO_REVISION + "\n")
+        (partial / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
+        (partial / "marker").write_text("from-partial")
+
+        compiled: list[tuple[str, str]] = []
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            recovered = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(recovered, target)
+        self.assertEqual((target / "marker").read_text(), "from-partial")
+        self.assertTrue(coreml.bark_pro_ready())
+        download.assert_not_called()
+        quantize.assert_not_called()
+        self.assertEqual(
+            sorted(p.name for p in (home / "models").iterdir()),
+            ["underdog-bark-3.0-pro-coreml", "underdog-bark-3.0-pro-coreml.lock"],
+        )
+
+        # Case 2: target absent, partial incomplete, valid legacy backup present, offline ->
+        # restores backup and returns it cleanly.
+        shutil.rmtree(target)
+        bad_partial = target.with_name(f"{target.name}-partial-222")
+        bad_partial.mkdir(parents=True)
+        old_backup = target.with_name(f"{target.name}-old-222")
+        for name in coreml.FILES:
+            (old_backup / name).mkdir(parents=True)
+        (old_backup / "revision").write_text(coreml.BARK_PRO_REVISION + "\n")
+        (old_backup / "marker").write_text("from-backup")
+
+        offline = mock.Mock(side_effect=OSError("offline"))
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=offline)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            restored = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(restored, target)
+        self.assertEqual((target / "marker").read_text(), "from-backup")
+        self.assertFalse(bad_partial.exists())
+        self.assertFalse(old_backup.exists())
+
     def test_bark_pro_compile_failure_leaves_no_compiled_copy_and_keeps_the_download(self):
         import shutil
 
@@ -10519,8 +10577,15 @@ class V2TSmokeTests(unittest.TestCase):
 
             int8_pkg = root / "Encoder_int8.mlpackage"
             work_dir = root / "work"
-            coreml_windows.quantize_multifunction_int8(fp16_pkg, int8_pkg, work_dir=work_dir)
+            # Verify quantize_multifunction_int8 works without coremltools.libcoremlpython (Linux CI).
+            with mock.patch.dict(sys.modules, {"coremltools.libcoremlpython": None}):
+                coreml_windows.quantize_multifunction_int8(fp16_pkg, int8_pkg, work_dir=work_dir)
             self.assertFalse(work_dir.exists())
+            # No stray hidden staging directory left in root beside int8_pkg.
+            self.assertEqual(
+                sorted(p.name for p in root.iterdir()),
+                ["Encoder.mlpackage", "Encoder_int8.mlpackage", "full15.mlpackage", "short8.mlpackage"],
+            )
 
             spec = Model_pb2.Model()
             spec.ParseFromString((int8_pkg / "Data/com.apple.CoreML/model.mlmodel").read_bytes())

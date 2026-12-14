@@ -162,7 +162,7 @@ def quantize_multifunction_int8(
 
     from .coreml import _import_coremltools
 
-    ct = _import_coremltools()
+    ct = _import_coremltools(require_native=False)
     import coremltools.optimize.coreml as cto
     from coremltools.converters.mil.converter import mil_convert
     from coremltools.models.utils import _apply_graph_pass
@@ -179,7 +179,9 @@ def quantize_multifunction_int8(
         owned_tmp = None
         tmp_dir = work_dir
     else:
-        owned_tmp = tempfile.TemporaryDirectory(prefix="v2t-bark-int8-")
+        owned_tmp = tempfile.TemporaryDirectory(
+            prefix=f".{dst_pkg.stem}-work-", dir=dst_pkg.parent
+        )
         tmp_dir = Path(owned_tmp.name)
 
     try:
@@ -227,16 +229,13 @@ def quantize_multifunction_int8(
             desc.add_function(str(part_path), src_function_name="main", target_function_name=fn)
         desc.default_function_name = default_function
 
-        staged = dst_pkg.parent / f".{dst_pkg.stem}.tmp-{os.getpid()}.mlpackage"
+        # Stage inside tmp_dir (same filesystem as dst_pkg, covered by caller's work_dir
+        # cleanup on SIGKILL) while keeping the .mlpackage suffix save_multifunction checks.
+        staged = tmp_dir / f"{dst_pkg.stem}.staged.mlpackage"
         if staged.exists():
             shutil.rmtree(staged)
-        try:
-            ct.utils.save_multifunction(desc, str(staged))
-            _replace_dir(staged, dst_pkg)
-        except Exception:
-            if staged.exists():
-                shutil.rmtree(staged)
-            raise
+        ct.utils.save_multifunction(desc, str(staged))
+        _replace_dir(staged, dst_pkg)
     finally:
         if owned_tmp is not None:
             owned_tmp.cleanup()
