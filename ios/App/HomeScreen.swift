@@ -489,7 +489,7 @@ struct ModelCard: View {
     VStack(alignment: .leading, spacing: 4) {
       Label(dictation.speech.displayName, systemImage: "waveform").font(.subheadline.weight(.semibold))
       Label(kind != .dictionaryOnly && !cleanup ? "Cleanup: off" : rec.cleanupName(kind), systemImage: "sparkles").font(.subheadline)
-      Text(rec.reason).font(.footnote).foregroundStyle(.secondary)
+      Text(rec.reason(for: kind)).font(.footnote).foregroundStyle(.secondary)
       if !rec.measured { Text(rec.untestedLine).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("v2t.model.untested") }
     }
     .padding(.vertical, 4)

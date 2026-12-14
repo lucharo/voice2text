@@ -1,4 +1,6 @@
 import Foundation
+import Network
+import os
 import Testing
 import V2TCleanup
 import V2TLocalCleanup
@@ -219,6 +221,30 @@ struct KeyboardCleanup {
     #expect(s.phase == .failed(LocalCleanupService.loadFailedMessage))
   }
 
+  /// Apple's model picked while the download runs, then Faster cleanup again before the first download has
+  /// stopped: the newer pick stands, and its download starts once the old one has ended.
+  @Test func aPickWhileTheLastDownloadIsStoppingIsKept() async throws {
+    let server = try await StallServer.start()
+    defer { server.stop() }
+    let store = LocalCleanupStore(model: .qwen25.with(url: URL(string: "http://127.0.0.1:\(server.port)/model.aar")!),
+                                  root: root.appending(path: UUID().uuidString))
+    let s = LocalCleanupService(store: store, settings: Settings(defaults: defaults))
+    s.pick()
+    let first = try #require(s.work)
+    s.pickApple()
+    s.pick()
+
+    await first.value
+    for _ in 0..<50 where s.work == nil { await Task.yield() }
+
+    #expect(s.picked)
+    #expect(Settings(defaults: defaults).localCleanupPicked)
+    #expect(s.work != nil)  // the new pick's download
+    #expect(s.phase == .downloading(0))
+    s.pickApple()
+    await s.work?.value
+  }
+
   @Test func deletingGoesBackToApplesModel() throws {
     let s = try service(downloaded: true)
     s.pick()
@@ -229,4 +255,47 @@ struct KeyboardCleanup {
     #expect(!FileManager.default.fileExists(atPath: s.store.root.path))
   }
 }
+}
+
+/// Accepts connections on 127.0.0.1 and never answers, so a download stays in flight until it is cancelled.
+final class StallServer: @unchecked Sendable {
+  private let listener: NWListener
+  private let queue = DispatchQueue(label: "v2t.stall-server")
+  private let lock = NSLock()
+  private var connections: [NWConnection] = []
+  var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+  private init() throws {
+    let params = NWParameters.tcp
+    params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    listener = try NWListener(using: params)
+  }
+
+  static func start() async throws -> StallServer {
+    let s = try StallServer()
+    s.listener.newConnectionHandler = { [weak s] c in
+      guard let s else { return }
+      s.lock.lock(); s.connections.append(c); s.lock.unlock()
+      c.start(queue: s.queue)
+    }
+    try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+      let done = OSAllocatedUnfairLock(initialState: false)
+      s.listener.stateUpdateHandler = { state in
+        let first = { done.withLock { d in defer { d = true }; return !d } }
+        switch state {
+        case .ready: if first() { c.resume() }
+        case .failed(let e): if first() { c.resume(throwing: e) }
+        default: break
+        }
+      }
+      s.listener.start(queue: s.queue)
+    }
+    return s
+  }
+
+  func stop() {
+    listener.cancel()
+    lock.lock(); let all = connections; lock.unlock()
+    for c in all { c.cancel() }
+  }
 }

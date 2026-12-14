@@ -24,6 +24,14 @@ struct Recommendation: Equatable {
   let cleanup: Cleanup
   /// Why, in a sentence the user sees.
   let reason: String
+  /// The part of `reason` about the speech model alone, without what it says about Apple Intelligence cleanup,
+  /// for when the downloaded cleanup model is in use instead (#343); empty when `reason` does not mention cleanup.
+  var speechReason = ""
+  /// `reason` for the cleanup in use: with the downloaded model, the speech part and a line about that model.
+  func reason(for cleanup: Cleanup) -> String {
+    guard cleanup == .localModel, !speechReason.isEmpty else { return reason }
+    return speechReason + " \(Self.localCleanupName) tidies punctuation on this \(deviceName) (Qwen2.5 0.5B, under Cleanup model below)."
+  }
   /// Whether this model of iPhone is the one the phone measurements ran on.
   let measured: Bool
   /// "iPhone" or "iPad", for the words the user sees.
@@ -134,13 +142,15 @@ struct Recommendation: Equatable {
     let speech = Speech.forDevice(appleIntelligenceCompatible: d.appleIntelligenceCompatible)
     if d.appleIntelligenceCompatible {
       let measured = "Measured on an iPhone 16 Pro: the fewest mistakes of the phone models tested (1.7% of words wrong on clear English, 3.4% on harder English, 3.4% on Spanish), text ready about 0.1 s after you stop, or about 1 to 1.5 s with Apple Intelligence cleanup."
-      return Recommendation(
+      var r = Recommendation(
         speech: speech,
         cleanup: d.appleIntelligence ? .appleIntelligence : .dictionaryOnly,
         reason: measured + (d.appleIntelligence
           ? " Apple Intelligence is on, so it tidies punctuation on the \(device) without a download."
           : " Apple Intelligence is off or not ready, so there is no cleanup: turn it on in Settings › Apple Intelligence & Siri."),
         measured: d.isMeasuredModel)
+      r.speechReason = measured
+      return r
     }
     if tier(for: d) == .notSupported {
       // the model this device would get, kept so storage can still name and delete one downloaded before

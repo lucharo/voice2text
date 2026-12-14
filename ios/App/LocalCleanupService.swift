@@ -77,6 +77,15 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
   /// has finished.
   func pick() {
     setPicked(true)
+    // the download or load of an earlier pick is still stopping (Apple's model was picked in between): start this
+    // one once it has, unless the pick has changed again by then
+    if let stopping = task, stopping.isCancelled {
+      Task {
+        await stopping.value
+        if picked { isReady ? prepare() : download() }
+      }
+      return
+    }
     if isReady { prepare() } else { download() }
   }
 
@@ -177,8 +186,8 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
         log.info("first load took \((ContinuousClock.now - t0).seconds, privacy: .public) s")
         phase = .idle
       } catch is CancellationError {
+        // whoever cancelled it set the pick (Apple's picked, Cancel, delete), and may have picked it again since
         phase = .idle
-        setPicked(false)
       } catch {
         log.error("download failed: \(error.localizedDescription, privacy: .public)")
         phase = .failed(Self.message(for: error))
@@ -197,6 +206,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
   }
 
   func cancelDownload() {
+    setPicked(false)
     task?.cancel()
   }
 

@@ -107,4 +107,20 @@ struct RecommendationTests {
     #expect(!r.measured)
     #expect(r.reason.contains("#828"))
   }
+
+  /// With Faster cleanup in use the model card keeps the speech model's measurements and names the downloaded model
+  /// instead of saying Apple Intelligence cleans (or that nothing does) (#343).
+  @Test func theReasonFollowsTheCleanupInUse() {
+    for ai in [true, false] {
+      let r = Recommendation.choose(for: .init(appleIntelligence: ai, appleIntelligenceCompatible: true))
+      #expect(r.reason(for: r.cleanup) == r.reason)
+      let local = r.reason(for: .localModel)
+      #expect(local.hasPrefix("Measured on an iPhone 16 Pro"))
+      #expect(local.contains("Faster cleanup tidies punctuation on this iPhone"))
+      #expect(!local.contains("Apple Intelligence is on") && !local.contains("so there is no cleanup"))
+    }
+    // a device whose reason says nothing about cleanup keeps it as it is
+    let other = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))
+    #expect(other.reason(for: .localModel) == other.reason)
+  }
 }
