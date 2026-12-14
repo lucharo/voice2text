@@ -2261,15 +2261,24 @@ class V2TSmokeTests(unittest.TestCase):
 
     def _bark_pro_hub(self, compiled: list[tuple[str, str]], fail_on: str = ""):
         """Stand-ins for huggingface_hub (snapshot_download fills its local_dir with
-        Bark Pro's packages and vocab) and coremltools (compile_model makes a
-        compiled folder, or raises for the package named `fail_on`)."""
+        Bark Pro's packages and vocab), coreml_windows.quantize_multifunction_int8, and
+        coremltools (compile_model makes a compiled folder, or raises for `fail_on`)."""
+        from v2t import coreml_windows
 
         def snapshot_download(repo, revision, allow_patterns, local_dir):
             folder = Path(local_dir)
             for package in coreml.BARK_PRO_PACKAGES.values():
-                (folder / package).mkdir(parents=True)
+                (folder / package).mkdir(parents=True, exist_ok=True)
             (folder / coreml.BARK_PRO_VOCAB).write_text('{"0": "x"}')
             return str(folder)
+
+        def quantize_int8(src_pkg, dst_pkg, *, work_dir=None, **kwargs):
+            if fail_on == "quantize":
+                raise RuntimeError("quantize failed")
+            if work_dir is not None:
+                Path(work_dir).mkdir(parents=True, exist_ok=True)
+            Path(dst_pkg).mkdir(parents=True, exist_ok=True)
+            return Path(dst_pkg)
 
         def compile_model(source, destination):
             if fail_on and source.endswith(fail_on):
@@ -2280,18 +2289,20 @@ class V2TSmokeTests(unittest.TestCase):
             return destination
 
         download = mock.Mock(side_effect=snapshot_download)
+        quantize = mock.Mock(side_effect=quantize_int8)
         ct = mock.Mock()
         ct.utils.compile_model = compile_model
-        return download, ct
+        return download, ct, quantize, coreml_windows
 
     def test_bark_pro_downloads_its_packages_and_compiles_them_once(self):
         compiled: list[tuple[str, str]] = []
-        download, ct = self._bark_pro_hub(compiled)
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
         home = Path(self.tempdir.name)
 
         with (
             mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
             mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
         ):
             first = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
             second = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
@@ -2310,16 +2321,23 @@ class V2TSmokeTests(unittest.TestCase):
             ],
             local_dir=home / "models/underdog-bark-3.0-pro-coreml-download",
         )
+        quantize.assert_called_once()
+        self.assertEqual(
+            quantize.call_args.args[0],
+            home / "models/underdog-bark-3.0-pro-coreml-download/coreml/Encoder.mlpackage",
+        )
+        int8_pkg_name = quantize.call_args.args[1].name
+        self.assertTrue(int8_pkg_name.endswith("-encoder-int8.mlpackage"))
         self.assertEqual(
             compiled,
             [
                 ("Preprocessor.mlpackage", "Preprocessor.mlmodelc"),
-                ("Encoder.mlpackage", "Encoder_v2.mlmodelc"),
+                (int8_pkg_name, "Encoder_v2.mlmodelc"),
                 ("Decoder.mlpackage", "Decoder.mlmodelc"),
                 ("JointDecisionv3.mlpackage", "JointDecisionv3.mlmodelc"),
             ],
         )
-        # the compiled copy and its lock file are left: no download, no partial folder
+        # the compiled copy and its lock file are left: no download, no partial folder, no int8 staging
         self.assertEqual(
             sorted(p.name for p in (home / "models").iterdir()),
             ["underdog-bark-3.0-pro-coreml", "underdog-bark-3.0-pro-coreml.lock"],
@@ -2331,54 +2349,124 @@ class V2TSmokeTests(unittest.TestCase):
                 "Encoder_v2.mlmodelc",
                 "JointDecisionv3.mlmodelc",
                 "Preprocessor.mlmodelc",
+                "encoder_format",
                 "parakeet_v3_vocab.json",
                 "revision",
             ],
         )
+        self.assertEqual((first / "encoder_format").read_text(), coreml.BARK_PRO_ENCODER_FORMAT + "\n")
         self.assertTrue(coreml.bark_pro_ready())
 
     def test_bark_pro_compiled_from_another_revision_is_compiled_again(self):
         compiled: list[tuple[str, str]] = []
-        download, ct = self._bark_pro_hub(compiled)
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
         old = coreml.bark_pro_folder()
         old.mkdir(parents=True)
         for name in coreml.FILES:
             (old / name).mkdir()
+        (old / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
         (old / "revision").write_text("an older revision\n")
         self.assertFalse(coreml.bark_pro_ready())
 
         with (
             mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
             mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
         ):
             folder = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
 
         self.assertEqual(len(compiled), 4)
         self.assertEqual((folder / "revision").read_text(), coreml.BARK_PRO_REVISION + "\n")
+        self.assertEqual((folder / "encoder_format").read_text(), coreml.BARK_PRO_ENCODER_FORMAT + "\n")
         self.assertTrue((folder / "Encoder_v2.mlmodelc/coremldata.bin").exists())
 
-    def test_bark_pro_compile_failure_leaves_no_compiled_copy_and_keeps_the_download(self):
+    def test_bark_pro_legacy_fp16_folder_upgrades_online_and_falls_back_offline(self):
         compiled: list[tuple[str, str]] = []
-        download, ct = self._bark_pro_hub(compiled, fail_on="Decoder.mlpackage")
-        home = Path(self.tempdir.name)
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
+        legacy = coreml.bark_pro_folder()
+        legacy.mkdir(parents=True)
+        for name in coreml.FILES:
+            (legacy / name).mkdir()
+        (legacy / "revision").write_text(coreml.BARK_PRO_REVISION + "\n")
+        # Stale scratch left by a killed startup helper must also be cleaned under the lock.
+        stale_partial = legacy.with_name(f"{legacy.name}-partial-999999")
+        stale_partial.mkdir()
+        stale_old = legacy.with_name(f"{legacy.name}-old-999999")
+        stale_old.mkdir()
+        self.assertFalse(coreml.bark_pro_ready())
+
+        offline = mock.Mock(side_effect=OSError("offline"))
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=offline)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            fallback = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(fallback, legacy)
+        self.assertEqual(compiled, [])
+        self.assertFalse(stale_partial.exists())
+        self.assertFalse(stale_old.exists())
 
         with (
             mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
             mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(
+                coreml_windows, "quantize_multifunction_int8", side_effect=RuntimeError("boom")
+            ),
             self.assertRaises(RuntimeError),
         ):
             coreml.model_folder(repo=coreml.BARK_PRO_REPO)
-
-        # the download stays for the next try (Hugging Face resumes it); nothing half-compiled
+        # Failed upgrade leaves the existing fp16 copy intact and removes partial scratch.
+        self.assertTrue(coreml._bark_pro_has_revision(legacy))
         self.assertEqual(
-            sorted(p.name for p in (home / "models").iterdir()),
-            ["underdog-bark-3.0-pro-coreml-download", "underdog-bark-3.0-pro-coreml.lock"],
+            sorted(p.name for p in legacy.parent.iterdir()),
+            [
+                "underdog-bark-3.0-pro-coreml",
+                "underdog-bark-3.0-pro-coreml-download",
+                "underdog-bark-3.0-pro-coreml.lock",
+            ],
         )
-        self.assertFalse(coreml.bark_pro_ready())
+
+        compiled.clear()
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            upgraded = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(upgraded, legacy)
+        self.assertEqual(len(compiled), 4)
+        self.assertTrue(coreml.bark_pro_ready())
+        self.assertEqual((upgraded / "encoder_format").read_text(), coreml.BARK_PRO_ENCODER_FORMAT + "\n")
+
+    def test_bark_pro_compile_failure_leaves_no_compiled_copy_and_keeps_the_download(self):
+        import shutil
+
+        for fail_on in ("Decoder.mlpackage", "quantize"):
+            with self.subTest(fail_on=fail_on):
+                home = Path(self.tempdir.name)
+                shutil.rmtree(home / "models", ignore_errors=True)
+                compiled: list[tuple[str, str]] = []
+                download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled, fail_on=fail_on)
+
+                with (
+                    mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
+                    mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+                    mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+                    self.assertRaises(RuntimeError),
+                ):
+                    coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+
+                # the download stays for the next try (Hugging Face resumes it); nothing half-compiled
+                self.assertEqual(
+                    sorted(p.name for p in (home / "models").iterdir()),
+                    ["underdog-bark-3.0-pro-coreml-download", "underdog-bark-3.0-pro-coreml.lock"],
+                )
+                self.assertFalse(coreml.bark_pro_ready())
 
     def test_bark_pro_compiled_by_another_process_while_waiting_is_not_compiled_again(self):
         compiled: list[tuple[str, str]] = []
-        download, ct = self._bark_pro_hub(compiled)
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
         locks: list[int] = []
 
         def other_process_finishes(handle, operation):  # the lock is granted once it is done
@@ -2386,11 +2474,13 @@ class V2TSmokeTests(unittest.TestCase):
             folder = coreml.bark_pro_folder()
             for name in coreml.FILES:
                 (folder / name).mkdir(parents=True)
+            (folder / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
             (folder / "revision").write_text(coreml.BARK_PRO_REVISION + "\n")
 
         with (
             mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
             mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
             mock.patch("fcntl.flock", side_effect=other_process_finishes),
         ):
             folder = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
@@ -2398,6 +2488,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(folder, coreml.bark_pro_folder())
         self.assertEqual(locks, [fcntl.LOCK_EX])
         download.assert_not_called()
+        quantize.assert_not_called()
         self.assertEqual(compiled, [])
 
     def test_config_accepts_the_parakeet_coreml_backend(self):
@@ -5342,6 +5433,7 @@ class V2TSmokeTests(unittest.TestCase):
         compiled = coreml.bark_pro_folder()  # under this test's V2T_HOME
         for name in coreml.FILES:
             (compiled / name).mkdir(parents=True)
+        (compiled / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
 
         states = []
         for revision in ("", coreml.BARK_PRO_REVISION):  # the revision file comes last
@@ -9818,7 +9910,10 @@ class V2TSmokeTests(unittest.TestCase):
             predict=lambda _in: {"mel": mel_full, "mel_length": np.array([mel_len_box[0]], np.int32)}
         )
         model.enc = make_enc("w15")
-        model._short_encs = ((501, make_enc("w5")), (801, make_enc("w8")))
+        model._short_encs = (
+            coreml._ShortEncoder(501, make_enc("w5"), 501),
+            coreml._ShortEncoder(801, make_enc("w8"), 801),
+        )
         model.dec = types.SimpleNamespace(
             predict=lambda _in: {
                 "decoder": np.zeros((1, 1, 1), np.float32),
@@ -10219,7 +10314,7 @@ class V2TSmokeTests(unittest.TestCase):
                 mock.patch.object(coreml_windows, "ensure_short_encoder", return_value=path_a),
             ):
                 parakeet = coreml.CoreMLParakeet(folder)
-                self.assertEqual([mf for mf, _ in parakeet._short_encs], [501, 801])
+                self.assertEqual([e.max_frames for e in parakeet._short_encs], [501, 801])
                 self.assertEqual(loaded_fns, ["w5", "w8"])
                 parakeet.close()
                 self.assertEqual(parakeet._short_encs, ())
@@ -10236,6 +10331,242 @@ class V2TSmokeTests(unittest.TestCase):
                 fallback = coreml.CoreMLParakeet(folder)
                 self.assertEqual(fallback._short_encs, ())
                 fallback.close()
+
+    def test_bark_pro_startup_helper_primes_bark_model_without_blocking_hotkey(self):
+        voice = app.VoiceToText(
+            config.Config(backend="parakeet-coreml", stt_model=coreml.BARK_PRO_REPO, cleanup_enabled=False)
+        )
+        with (
+            mock.patch.object(app.VoiceToText, "_prime_stt", self.real_prime_stt),
+            mock.patch.object(app.subprocess, "Popen") as popen,
+        ):
+            self.assertTrue(voice._prime_stt())
+
+        self.assertEqual(
+            popen.call_args.args[0],
+            [sys.executable, "-c", app.STT_PRIMER, coreml.BARK_PRO_REPO, ""],
+        )
+
+    def test_bark_pro_builtin_short8_detection_and_window_dispatch(self):
+        from v2t import coreml_windows
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name in coreml.FILES:
+                p = folder / name
+                if name.endswith(".mlmodelc"):
+                    p.mkdir(parents=True)
+                else:
+                    p.write_text('{"0": "\\u2581ok"}', encoding="utf-8")
+            mil_path = folder / "Encoder_v2.mlmodelc" / "model.mil"
+
+            # Parakeet v3 single-function MIL has no built-in short8.
+            mil_path.write_text(coreml_windows._HEADER_SIG + "\n", encoding="utf-8")
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=15):
+                self.assertEqual(coreml_windows.builtin_short_windows(folder), ())
+
+            # Bark 3.0 Pro multifunction MIL declares short8 taking the full 1501-frame mel.
+            mil_path.write_text(
+                "program(1.3) {\n"
+                "    func full15<ios18>(tensor<fp32, [1, 128, 1501]> mel, tensor<int32, [1]> mel_length) {}\n"
+                "    func short8<ios18>(tensor<fp32, [1, 128, 1501]> mel, tensor<int32, [1]> mel_length) {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=14):
+                self.assertEqual(coreml_windows.builtin_short_windows(folder), ())
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=15):
+                self.assertEqual(
+                    coreml_windows.builtin_short_windows(folder),
+                    (("short8", 801, 1501),),
+                )
+
+            # CoreMLParakeet loads short8 from Encoder_v2.mlmodelc and dispatches <= 801 without slicing mel.
+            seen: list[tuple[str, tuple[int, ...], int]] = []
+            mel_full = np.zeros((1, 128, 1501), dtype=np.float32)
+            mel_len_box = [400]
+
+            def make_enc(tag: str):
+                def predict(inputs):
+                    seen.append((tag, tuple(inputs["mel"].shape), int(inputs["mel_length"].item())))
+                    return {
+                        "encoder": np.zeros((1, 4, 1), np.float32),
+                        "encoder_length": np.array([1], np.int32),
+                    }
+
+                return types.SimpleNamespace(predict=predict)
+
+            loaded_calls: list[tuple[str, object, str | None]] = []
+
+            def fake_compiled(path: str, compute_units=None, function_name=None):
+                loaded_calls.append((Path(path).name, compute_units, function_name))
+                name = Path(path).name
+                if name == "Preprocessor.mlmodelc":
+                    return types.SimpleNamespace(
+                        predict=lambda _in: {
+                            "mel": mel_full,
+                            "mel_length": np.array([mel_len_box[0]], np.int32),
+                        }
+                    )
+                if name == "Encoder_v2.mlmodelc":
+                    return make_enc(function_name or "full15")
+                if name == "Decoder.mlmodelc":
+                    return types.SimpleNamespace(
+                        predict=lambda _in: {
+                            "decoder": np.zeros((1, 1, 1), np.float32),
+                            "h_out": np.zeros(coreml.DECODER_STATE, np.float32),
+                            "c_out": np.zeros(coreml.DECODER_STATE, np.float32),
+                        }
+                    )
+                return types.SimpleNamespace(
+                    predict=lambda _in: {
+                        "token_id": np.array([0], np.int32),
+                        "duration": np.array([1], np.int32),
+                    }
+                )
+
+            fake_ct = types.SimpleNamespace(
+                ComputeUnit=coreml._ComputeUnit,
+                models=types.SimpleNamespace(CompiledMLModel=fake_compiled),
+            )
+            with (
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(fake_ct, "libcoremlpython")
+                ),
+                mock.patch.object(coreml_windows, "_macos_major", return_value=15),
+            ):
+                bark = coreml.CoreMLParakeet(folder, lead_silence_s=0.25)
+                self.assertEqual(
+                    [(e.max_frames, e.input_frames) for e in bark._short_encs],
+                    [(801, 1501)],
+                )
+                self.assertIn(("Encoder_v2.mlmodelc", coreml._ComputeUnit.CPU_AND_NE, None), loaded_calls)
+                self.assertIn(("Encoder_v2.mlmodelc", coreml._ComputeUnit.CPU_AND_NE, "short8"), loaded_calls)
+
+                for mlen, expected_tag in ((400, "short8"), (801, "short8"), (802, "full15"), (1501, "full15")):
+                    mel_len_box[0] = mlen
+                    self.assertEqual(bark.window(np.zeros(1600, np.float32)), "ok")
+                    # Full 1501-frame mel is passed to Bark's short8 (never truncated to 801)
+                    self.assertEqual(seen[-1], (expected_tag, (1, 128, 1501), mlen))
+                bark.close()
+
+                no_short = coreml.CoreMLParakeet(folder, short_windows=False)
+                self.assertEqual(no_short._short_encs, ())
+                no_short.close()
+
+    def test_bark_pro_quantize_multifunction_int8_and_compiled_execution(self):
+        """Real synthetic Bark-shaped fp16 multifunction Encoder.mlpackage -> int8
+        quantisation (weight-shared full15 + short8, default full15) and compiled
+        Core ML execution on macOS 15+ (CPU_ONLY, <1 MB scratch, zero e5bundlecache)."""
+        import coremltools as ct
+        from coremltools.converters.mil import Builder as mb
+        from coremltools.converters.mil.mil import types
+        from coremltools.proto import Model_pb2
+        from v2t import coreml_windows
+
+        rng = np.random.default_rng(13)
+        weight = (rng.standard_normal((64, 128)) * 0.1).astype(np.float16)
+
+        @mb.program(
+            input_specs=[
+                mb.TensorSpec(shape=(1, 128, 1501), dtype=types.fp32),
+                mb.TensorSpec(shape=(1,), dtype=types.int32),
+            ],
+            opset_version=ct.target.iOS18,
+        )
+        def prog_full(mel, mel_length):
+            x = mb.cast(x=mel, dtype="fp16")
+            x = mb.slice_by_index(x=x, begin=[0, 0, 0], end=[1, 128, 1501], stride=[1, 1, 8])
+            x = mb.transpose(x=x, perm=[0, 2, 1])
+            y = mb.linear(x=x, weight=weight)
+            y = mb.transpose(x=y, perm=[0, 2, 1])
+            enc = mb.cast(x=y, dtype="fp32", name="encoder")
+            el = mb.add(x=mb.floor_div(x=mel_length, y=np.int32(8)), y=np.int32(1))
+            el = mb.minimum(x=el, y=np.int32(188), name="encoder_length")
+            return enc, el
+
+        @mb.program(
+            input_specs=[
+                mb.TensorSpec(shape=(1, 128, 1501), dtype=types.fp32),
+                mb.TensorSpec(shape=(1,), dtype=types.int32),
+            ],
+            opset_version=ct.target.iOS18,
+        )
+        def prog_short(mel, mel_length):
+            x = mb.slice_by_index(x=mel, begin=[0, 0, 0], end=[1, 128, 801])
+            x = mb.cast(x=x, dtype="fp16")
+            x = mb.slice_by_index(x=x, begin=[0, 0, 0], end=[1, 128, 801], stride=[1, 1, 8])
+            x = mb.transpose(x=x, perm=[0, 2, 1])
+            y = mb.linear(x=x, weight=weight)
+            y = mb.transpose(x=y, perm=[0, 2, 1])
+            enc = mb.cast(x=y, dtype="fp32", name="encoder")
+            el = mb.add(x=mb.floor_div(x=mel_length, y=np.int32(8)), y=np.int32(1))
+            el = mb.minimum(x=el, y=np.int32(101), name="encoder_length")
+            return enc, el
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            p_full, p_short = root / "full15.mlpackage", root / "short8.mlpackage"
+            ct.convert(prog_full, minimum_deployment_target=ct.target.iOS18, skip_model_load=True).save(str(p_full))
+            ct.convert(prog_short, minimum_deployment_target=ct.target.iOS18, skip_model_load=True).save(str(p_short))
+
+            desc = ct.utils.MultiFunctionDescriptor()
+            desc.add_function(str(p_full), src_function_name="main", target_function_name="full15")
+            desc.add_function(str(p_short), src_function_name="main", target_function_name="short8")
+            desc.default_function_name = "full15"
+            fp16_pkg = root / "Encoder.mlpackage"
+            ct.utils.save_multifunction(desc, str(fp16_pkg))
+
+            int8_pkg = root / "Encoder_int8.mlpackage"
+            work_dir = root / "work"
+            coreml_windows.quantize_multifunction_int8(fp16_pkg, int8_pkg, work_dir=work_dir)
+            self.assertFalse(work_dir.exists())
+
+            spec = Model_pb2.Model()
+            spec.ParseFromString((int8_pkg / "Data/com.apple.CoreML/model.mlmodel").read_bytes())
+            self.assertEqual(spec.description.defaultFunctionName, "full15")
+            self.assertEqual([f.name for f in spec.description.functions], ["full15", "short8"])
+
+            fp16_w = (fp16_pkg / "Data/com.apple.CoreML/weights/weight.bin").stat().st_size
+            int8_w = (int8_pkg / "Data/com.apple.CoreML/weights/weight.bin").stat().st_size
+            # Weight-shared int8 must shrink the fp16 weight blob substantially (~0.5x).
+            self.assertLess(int8_w, int(fp16_w * 0.7))
+
+            if coreml_windows._macos_major() < 15:
+                return
+
+            fp16_comp = root / "fp16.mlmodelc"
+            int8_comp = root / "Encoder_v2.mlmodelc"
+            ct.utils.compile_model(str(fp16_pkg), str(fp16_comp))
+            ct.utils.compile_model(str(int8_pkg), str(int8_comp))
+
+            self.assertEqual(coreml_windows.builtin_short_windows(root), (("short8", 801, 1501),))
+
+            rt, _ = coreml._import_coreml_runtime()
+            m_fp16 = rt.models.CompiledMLModel(str(fp16_comp), compute_units=rt.ComputeUnit.CPU_ONLY)
+            m_full = rt.models.CompiledMLModel(str(int8_comp), compute_units=rt.ComputeUnit.CPU_ONLY)
+            m_short = rt.models.CompiledMLModel(
+                str(int8_comp), compute_units=rt.ComputeUnit.CPU_ONLY, function_name="short8"
+            )
+            owner = self._bare_coreml()
+            self.addCleanup(owner._release_held)
+
+            mel = np.zeros((1, 128, 1501), dtype=np.float32)
+            mel[:, :, :1000] = rng.standard_normal((1, 128, 1000)).astype(np.float32)
+
+            # Default function is full15 (188 frames, not truncated to 101).
+            o_long = owner._predict(m_full, {"mel": mel, "mel_length": np.array([1000], dtype=np.int32)})
+            self.assertEqual(o_long["encoder"].shape, (1, 64, 188))
+            self.assertEqual(int(o_long["encoder_length"].item()), 126)
+
+            # short8 accepts the full [1, 128, 1501] mel, returns 101 frames, and matches fp16 closely.
+            o_fp16 = owner._predict(m_fp16, {"mel": mel, "mel_length": np.array([400], dtype=np.int32)})
+            o_short = owner._predict(m_short, {"mel": mel, "mel_length": np.array([400], dtype=np.int32)})
+            self.assertEqual(o_short["encoder"].shape, (1, 64, 101))
+            self.assertEqual(int(o_short["encoder_length"].item()), 51)
+            np.testing.assert_allclose(
+                o_short["encoder"][:, :, :51], o_fp16["encoder"][:, :, :51], atol=0.05, rtol=0.0
+            )
 
 
 if __name__ == "__main__":
