@@ -5,7 +5,7 @@
 # name; results go to <results dir>/<job>. With no stage names it runs all three, in that order: about an hour.
 # Plug the phone in, unlock it, leave the bench app on screen (no Guided Access: the background stage
 # switches apps itself), Low Power Mode off. Env: V2T_PHONE (UDID; default iPhone L), BUILD=0 to install the
-# app already built, PY and SCORE_PY.
+# app already built, BACKUP=0 when a fresh copy of v2t's container already exists, PY and SCORE_PY.
 set -euo pipefail
 cd "$(dirname "$0")"
 JOBS=$(cd "${1:?jobs dir}" && pwd); MODELS=$(cd "${2:?models dir}" && pwd); OUT=${3:?results dir}
@@ -24,7 +24,9 @@ xcrun devicectl list devices 2> /dev/null | grep "$UDID" | grep -q available \
 # A fresh copy of v2t's own container first. Nothing here installs over v2t (the bench is a separate app),
 # but a copy costs a minute and is the only way back if something does go wrong.
 backup="$OUT/v2t-container-$(date +%Y%m%dT%H%M%S)"
-if xcrun devicectl device copy from --device "$UDID" --domain-type appDataContainer --domain-identifier es.luischav.v2t \
+if [ "${BACKUP:-1}" = 0 ]; then
+  say "skipping the copy of v2t's container (BACKUP=0)"
+elif xcrun devicectl device copy from --device "$UDID" --domain-type appDataContainer --domain-identifier es.luischav.v2t \
   --source / --destination "$backup" --quiet 2> "$OUT/backup.err"; then
   say "copied v2t's container to $backup ($(du -sh "$backup" | cut -f1))"
 else

@@ -13,6 +13,7 @@ APP = HERE / "build/Build/Products/Release-iphoneos/BenchApp.app"
 RUNTIMES = {"mlx": True, "anemll": True, "anemll-prefix": True, "afm": False, "parakeet-coreml": False, "mlx-stt": True, "bark": False, "nemotron-unified": True, "cohere-nano": True}  # needs a model folder
 SETS = {"mlx": "cleanup", "anemll": "cleanup", "anemll-prefix": "cleanup", "afm": "cleanup", "parakeet-coreml": "speech", "mlx-stt": "speech", "bark": "speech", "nemotron-unified": "speech", "cohere-nano": "speech"}
 ORDERS = ("abba", "alternate", "sequential")
+PROMPT_RUNTIMES = ("afm", "mlx", "anemll-prefix")  # arms that read a prompt file from Documents/prompts
 
 
 def _safe(name) -> bool:
@@ -66,8 +67,8 @@ def load_job(path: Path) -> dict:
             errs.append(f"arm {a['id']}: runtime {rt} runs on the {SETS[rt]} set, not {job['set']}")
         elif RUNTIMES[rt] and not a.get("model"):
             errs.append(f"arm {a['id']}: runtime {rt} needs a model")
-        elif "prompt" in a.get("options", {}) and (rt not in ("afm", "mlx") or not _safe(a["options"]["prompt"])):
-            errs.append(f"arm {a['id']}: prompt is a file name in prompts/ (letters, digits, . _ -), for the afm or mlx runtime")
+        elif "prompt" in a.get("options", {}) and (rt not in PROMPT_RUNTIMES or not _safe(a["options"]["prompt"])):
+            errs.append(f"arm {a['id']}: prompt is a file name in prompts/ (letters, digits, . _ -), for the {', '.join(PROMPT_RUNTIMES)} runtimes")
     if errs:
         raise SystemExit(f"{path}: " + "; ".join(errs))
     return job
