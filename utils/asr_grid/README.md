@@ -198,6 +198,11 @@ uv run --script utils/asr_grid/denoise_transit.py   # their DeepFilterNet 3 copi
 ~/.v2t/eval/grid-envs/mlxaudio/bin/python utils/asr_grid/grid.py report
 ~/.v2t/eval/grid-envs/mlxaudio/bin/python utils/asr_grid/report_html.py --headline "..."
 .venv/bin/python utils/asr_grid/grid.py race --systems parakeet-v3-coreml,nemotron-unified --set ls-clean --limit 60 --tag race-1029
+# the same Core ML system through v2t's code at an older commit, beside today's (needs a throwaway V2T_HOME;
+# give the whole process a throwaway HOME, CFFIXED_USER_HOME and TMPDIR too, so Core ML's cache stays out of ~/Library)
+V2T_HOME=$(mktemp -d) .venv/bin/python utils/asr_grid/grid.py race --systems parakeet-v3-coreml@668fb2f,parakeet-v3-coreml --set ls-clean --tag pareto-1214
+V2T_HOME=$(mktemp -d) .venv/bin/python utils/asr_grid/cleanup_race.py   # Qwen3.5 0.8B against 2B, interleaved
+uv run --script utils/asr_grid/plot_frontier.py            # the Benchmarks page's before/after frontiers
 .venv/bin/python utils/asr_grid/grid.py agree --system nemotron-unified-stream-1.12 --against nemotron-unified
 .venv/bin/python utils/asr_grid/plot_wait.py               # the README's wait-vs-length chart
 uv run --script utils/asr_grid/plot_pareto.py              # WER vs size and vs wait, short sets
@@ -364,7 +369,9 @@ but not its Voice Arena ZER (53.6% either way), so it keeps the shipped prompt.
   and overall, with the load, free memory and free disk before and after. Use it for any speed
   claim: the waits in a `run` cell move with whatever else the Mac is doing. It decodes whole
   files, so from 60 s up the app's waits are shorter than a race shows (its pieces leave only the
-  last one after release); time that path with `grid.py chunk`. **`agree`** scores one
+  last one after release); time that path with `grid.py chunk`. A parakeet-coreml system written
+  `<system>@<git ref>` runs through v2t's code as it was at that commit (unpacked under
+  `$V2T_HOME`, which it requires), so a change can be raced against the code before it. **`agree`** scores one
   system's text against another's, such as a stream against its own whole-file decode.
 - **Streaming rows from FluidAudio** are fed one encoder chunk at a time (0.56 s or 0.16 s) and
   decoded as each chunk arrives, rather than in 0.5 s pushes; `step_p50_s` and `step_p90_s` are
