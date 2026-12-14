@@ -498,8 +498,8 @@ struct ModelCard: View {
   }
 }
 
-/// Which model tidies dictations (#343): Apple Intelligence, the default wherever it is available, or Qwen2.5 0.5B,
-/// downloaded when picked. Measured on an iPhone 16 Pro over 188 real dictations: Qwen took 1.13 s per dictation
+/// Which model tidies dictations (#343): Apple Intelligence, the default wherever it is available, or Faster cleanup
+/// (Qwen2.5 0.5B), downloaded when picked. Measured on an iPhone 16 Pro over 188 real dictations: Qwen took 1.13 s per dictation
 /// (median) against 2.53 s for Apple's model, but left 55% of filler words in against 23%.
 struct CleanupModelSection: View {
   @EnvironmentObject var dictation: DictationService
@@ -517,17 +517,16 @@ struct CleanupModelSection: View {
                        selected: apple && !local.picked) { local.pickApple() }
         .disabled(!apple)
         .accessibilityIdentifier("v2t.cleanupModel.apple")
-      CleanupChoiceRow(title: local.model.displayName,
-                       detail: local.isReady
-                         ? "About twice as fast, but leaves more filler words in. On this \(device), \(StorageRows.size(local.bytes))."
-                         : "About twice as fast, but leaves more filler words in. \(local.model.downloadMB) MB download.",
+      CleanupChoiceRow(title: Recommendation.localCleanupName,
+                       detail: "\(local.model.displayName) · about twice as fast, leaves more filler words in · "
+                         + (local.isReady ? "on this \(device), \(StorageRows.size(local.bytes))" : "\(local.model.downloadMB) MB download"),
                        selected: local.picked || local.cleanup(for: rec) == .localModel) { local.pick() }
         .accessibilityIdentifier("v2t.cleanupModel.local")
       status(apple: apple)
       if local.bytes > 0, !local.phase.isBusy {
-        Button(local.isReady ? "Delete \(local.model.displayName)" : "Delete the partial download", role: .destructive) { confirmDelete = true }
+        Button(local.isReady ? "Delete faster cleanup" : "Delete the partial download", role: .destructive) { confirmDelete = true }
           .accessibilityIdentifier("v2t.cleanupModel.delete")
-          .confirmationDialog("Delete \(local.model.displayName)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+          .confirmationDialog("Delete faster cleanup?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { local.delete() }
           } message: {
             Text(apple ? "Apple Intelligence tidies your dictations instead." : "Your dictations get no cleanup until you download it again (\(local.model.downloadMB) MB).")
@@ -538,9 +537,9 @@ struct CleanupModelSection: View {
     } footer: {
       VStack(alignment: .leading, spacing: 6) {
         Text(apple ? "Apple Intelligence is used unless you pick another. Both run on this \(device); nothing leaves it."
-             : "\(local.model.displayName) runs on this \(device); nothing leaves it.")
+             : "Faster cleanup runs on this \(device); nothing leaves it.")
         if dictation.speech == .nemotron {
-          Text("With \(local.model.displayName) picked, Dictate in the keyboard gives the words as heard, plus your dictionary's replacements: the keyboard can't run it.")
+          Text("With faster cleanup picked, Dictate in the keyboard gives the words as heard, plus your dictionary's replacements: the keyboard can't run it.")
             .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
         }
       }

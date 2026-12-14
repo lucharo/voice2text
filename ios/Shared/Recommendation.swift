@@ -48,9 +48,9 @@ struct Recommendation: Equatable {
     }
   }
 
-  /// The downloaded cleanup model, as the user sees it (V2TLocalCleanup's `LocalCleanupModel.qwen25.displayName`,
-  /// which the keyboard does not link).
-  static let localCleanupName = "Qwen2.5 0.5B"
+  /// The downloaded cleanup, as the user sees it: what it is, not the model's name (Luis's "faster" choice, #343);
+  /// the model, Qwen2.5 0.5B (V2TLocalCleanup's `LocalCleanupModel.qwen25.displayName`), is named in its detail line.
+  static let localCleanupName = "Faster cleanup"
 
   /// Why the cleanup switch is greyed out, and what the user gets instead. Without cleanup the dictionary's
   /// replacements still apply; its exact spellings are only used by cleanup.

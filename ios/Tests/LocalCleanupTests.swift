@@ -92,6 +92,32 @@ struct Cleaning {
   }
 }
 
+/// The keyboard's own dictation cannot run the downloaded model: it keeps Apple's model until the picked model is on
+/// the device, as the app does, then gives the words as heard plus replacements.
+struct KeyboardCleanup {
+  let defaults = UserDefaults(suiteName: "v2t-keyboard-cleanup-\(UUID().uuidString)")!
+  let appleOn = Recommendation.choose(for: .init(appleIntelligence: true, appleIntelligenceCompatible: true))
+  let appleOff = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))
+
+  @Test func keepsApplesModelUntilThePickedModelIsOnTheDevice() {
+    let s = Settings(defaults: defaults)
+    #expect(Cleaner.forKeyboard(appleOn, settings: s)?.kind == .appleIntelligence)
+    s.localCleanupPicked = true  // picked, still downloading
+    #expect(Cleaner.forKeyboard(appleOn, settings: s)?.kind == .appleIntelligence)
+    s.localCleanupUsable = true  // on the device
+    #expect(Cleaner.forKeyboard(appleOn, settings: s) == nil)
+    s.localCleanupPicked = false  // Apple's picked again, the model kept
+    #expect(Cleaner.forKeyboard(appleOn, settings: s)?.kind == .appleIntelligence)
+  }
+
+  @Test func noCleanupWhenItIsOffOrThereIsNoAppleIntelligence() {
+    let s = Settings(defaults: defaults)
+    #expect(Cleaner.forKeyboard(appleOff, settings: s) == nil)
+    s.cleanupEnabled = false
+    #expect(Cleaner.forKeyboard(appleOn, settings: s) == nil)
+  }
+}
+
 /// Which cleanup the app runs, from the pick, Apple Intelligence and whether the model is on the device.
 @MainActor final class Service {
   /// A service with the model on the device hands its engine to the cleaner: take it back after each test.
@@ -116,6 +142,20 @@ struct Cleaning {
   @Test func applesModelStaysTheDefault() throws {
     let s = try service(downloaded: true)
     #expect(s.cleanup(for: appleOn) == .appleIntelligence)
+  }
+
+  /// What the keyboard reads: the model on the device and loading, not just picked.
+  @Test func tellsTheKeyboardWhenTheModelIsUsable() async throws {
+    #expect(!Settings(defaults: defaults).localCleanupUsable)
+    _ = try service(downloaded: false)
+    #expect(!Settings(defaults: defaults).localCleanupUsable)
+    let s = try service(downloaded: true)
+    #expect(Settings(defaults: defaults).localCleanupUsable)
+    s.pick()  // stand-in files: the load fails
+    await s.work?.value
+    #expect(!Settings(defaults: defaults).localCleanupUsable)
+    s.delete()
+    #expect(!Settings(defaults: defaults).localCleanupUsable)
   }
 
   @Test func pickingTheDownloadedModelUsesItAndTellsTheKeyboard() throws {

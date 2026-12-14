@@ -36,6 +36,15 @@ enum LocalCleanupHook {
 struct Cleaner: Sendable {
   let kind: Recommendation.Cleanup
 
+  /// The cleaner for the keyboard's own dictation: Apple's model when the device has it and cleanup is on, except
+  /// once the user's picked downloaded model is on the device, which the keyboard cannot run (#343): then none, so
+  /// the words as heard plus the dictionary's replacements, as Advanced says. While that model still downloads, the
+  /// app cleans with Apple's model, and so does the keyboard.
+  static func forKeyboard(_ r: Recommendation, settings: Settings) -> Cleaner? {
+    guard settings.cleanupEnabled, r.cleanup == .appleIntelligence else { return nil }
+    return settings.localCleanupPicked && settings.localCleanupUsable ? nil : Cleaner(kind: .appleIntelligence)
+  }
+
   /// `mode`: casual (the app's setting, with the spoken-words guard) or strict ("thorough": drops fillers and
   /// false starts, length guard only, as on the Mac), the latter for the cleanup comparison (#122).
   func clean(_ text: String, terms: [String], mode: CleanupMode = .casual) async -> String {

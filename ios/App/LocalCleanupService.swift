@@ -26,14 +26,14 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
 
   @Published private(set) var phase = Phase.idle
   /// Every file the model needs is on the device.
-  @Published private(set) var isReady = false
+  @Published private(set) var isReady = false { didSet { publishUsable() } }
   /// Bytes it takes on the device, a partial download included.
   @Published private(set) var bytes: Int64 = 0
   /// The user picked it over Apple's model (`Settings.localCleanupPicked`).
   @Published private(set) var picked: Bool
   /// Its last load failed: it is not used, picked or not, until a load succeeds (the user's Try again). Kept for
   /// this launch only.
-  @Published private(set) var loadFailed = false
+  @Published private(set) var loadFailed = false { didSet { publishUsable() } }
 
   let store: LocalCleanupStore
   private let settings: Settings
@@ -48,6 +48,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     self.settings = settings
     picked = settings.localCleanupPicked
     refresh()
+    publishUsable()  // also when isReady did not change from its default (a model deleted outside the app)
     // iOS warns before it ends an app for its memory: the model's ~800 MB go first, and load again when next needed
     memoryWarning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.engine?.unload() }
@@ -85,6 +86,13 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     setPicked(false)
     task?.cancel()
     engine?.unload()
+  }
+
+  /// Tells the keyboard whether the model is on the device and loads (`Settings.localCleanupUsable`), so it keeps
+  /// Apple's cleanup while the picked model still downloads.
+  private func publishUsable() {
+    let usable = isReady && !loadFailed
+    if settings.localCleanupUsable != usable { settings.localCleanupUsable = usable }
   }
 
   private func setPicked(_ value: Bool) {

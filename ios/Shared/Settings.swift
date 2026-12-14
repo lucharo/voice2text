@@ -175,13 +175,22 @@ final class Settings: @unchecked Sendable {
   }
 
   /// The user picked the downloaded cleanup model over Apple's in Advanced (#343): set when they pick it (its
-  /// download starts then), cleared when they pick Apple's, cancel or fail the download, or delete the model. The
-  /// app runs it only once it is on the device; the keyboard's own dictation cannot run it, so there this means the
-  /// words as heard plus the dictionary's replacements.
+  /// download starts then), cleared when they pick Apple's, cancel or fail the download, the model will not load, or
+  /// they delete it. The app runs it only once it is on the device (`localCleanupUsable`).
   static let localCleanupPickedKey = "localCleanupPicked"
   var localCleanupPicked: Bool {
     get { defaults.bool(forKey: Self.localCleanupPickedKey) }
     set { defaults.set(newValue, forKey: Self.localCleanupPickedKey) }
+  }
+
+  /// The downloaded cleanup model is on the device and has not failed to load, written by the app (the keyboard
+  /// cannot see the app's files). With it picked and usable, the keyboard's own dictation, which cannot run it, gives
+  /// the words as heard plus the dictionary's replacements; while it still downloads, Apple's model cleans there as
+  /// it does in the app (`Cleaner.forKeyboard`).
+  static let localCleanupUsableKey = "localCleanupUsable"
+  var localCleanupUsable: Bool {
+    get { defaults.bool(forKey: Self.localCleanupUsableKey) }
+    set { defaults.set(newValue, forKey: Self.localCleanupUsableKey) }
   }
 
   /// Learn personal word and next-word counts on this device from what the user types (#191).
