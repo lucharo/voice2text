@@ -4,7 +4,7 @@ lint:
 
 # Fast checks; no models, microphone, or permissions needed
 check: lint
-    uv run python -m unittest -v tests.test_smoke tests.test_apple_cleanup tests.test_cleanup_eval tests.test_cleanup_judge tests.test_agents tests.test_serve tests.test_fetch_transit tests.test_grid_at tests.test_leaderboard tests.test_voicearena tests.test_model_intake
+    uv run python -m unittest -v tests.test_smoke tests.test_agents tests.test_apple_cleanup tests.test_ci_lists tests.test_cleanup_eval tests.test_cleanup_hillclimb tests.test_cleanup_judge tests.test_fetch_transit tests.test_grid_at tests.test_kb_local_dictation tests.test_kb_log_report tests.test_leaderboard tests.test_model_intake tests.test_phone_bench tests.test_phone_bench_models tests.test_prompt_search tests.test_qwen_coreml tests.test_serve tests.test_voicearena
     uv run python -m v2t.config
     uv run python -m v2t.backends
     xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/*.swift v2t/native/dictionary/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework Carbon -framework CloudKit -framework CoreAudio -framework Security -framework SwiftUI
