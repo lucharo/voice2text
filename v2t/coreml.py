@@ -26,7 +26,7 @@ import os
 import shutil
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, NamedTuple
 
 import numpy as np
 
@@ -60,13 +60,19 @@ PREPARED_S = 3.0
 # read speech and dictations, at 1.1 to 1.2 times its wait.
 #
 # The repository ships .mlpackage files (1.23 GB), which v2t downloads from the
-# evaluated revision, compiles once with Core ML (coremltools, no Xcode) under the
-# names in FILES, and keeps in bark_pro_folder(); the download is deleted after.
+# evaluated revision, quantises `Encoder.mlpackage` locally to weight-shared per-channel
+# symmetric int8 (`full15` default + `short8` 8 s window, halving the encoder from 1,197
+# to 600 MB), compiles once with Core ML (coremltools, no Xcode) under the names in FILES,
+# and keeps in bark_pro_folder(); the download is deleted after. On 120 interleaved English
+# clips on an M1 Pro (#92), int8 + short8 cut median wait from 186.5 to 92.8 ms (0.41x,
+# faster on 120/120 clips) with identical 8.608% WER; first cold ANE compile (30.8 s full15,
+# 21.9 s short8) runs inside the startup helper (STT_PRIMER) so it never blocks the hotkey.
 BARK_PRO_REPO = "ConwayResearch/Underdog-Bark-3.0-Pro"
 BARK_PRO_REVISION = "4b5c51e04aa8d16dda9ecdff71bc29f7360149e4"
+BARK_PRO_ENCODER_FORMAT = "int8"
 BARK_PRO_PACKAGES = {  # compiled name (FILES) -> package in the repository
     "Preprocessor.mlmodelc": "coreml/Preprocessor.mlpackage",
-    "Encoder_v2.mlmodelc": "coreml/Encoder.mlpackage",  # default function full15, 15 s
+    "Encoder_v2.mlmodelc": "coreml/Encoder.mlpackage",  # quantised locally to int8 (full15 + short8)
     "Decoder.mlmodelc": "coreml/Decoder.mlpackage",
     "JointDecisionv3.mlmodelc": "coreml/JointDecisionv3.mlpackage",
 }
@@ -165,64 +171,153 @@ def bark_pro_folder() -> Path:
     return home() / "models" / "underdog-bark-3.0-pro-coreml"
 
 
-def bark_pro_ready(folder: Path | None = None) -> bool:
-    """True when Bark 3.0 Pro is compiled, from BARK_PRO_REVISION: its `revision`
-    file is written last, so a folder that has it is whole."""
-    folder = folder or bark_pro_folder()
+def _bark_pro_has_revision(folder: Path) -> bool:
+    """True when `folder` holds a complete compiled Bark 3.0 Pro at BARK_PRO_REVISION
+    (either the legacy fp16 encoder or the current int8 encoder)."""
     try:
         return not missing_files(folder) and (folder / "revision").read_text().strip() == BARK_PRO_REVISION
     except OSError:
         return False
 
 
+def bark_pro_ready(folder: Path | None = None) -> bool:
+    """True when Bark 3.0 Pro is compiled at BARK_PRO_REVISION with the current int8
+    encoder format: its `revision` file is written last, so a folder that has both is whole."""
+    folder = folder or bark_pro_folder()
+    try:
+        return (
+            _bark_pro_has_revision(folder)
+            and (folder / "encoder_format").read_text().strip() == BARK_PRO_ENCODER_FORMAT
+        )
+    except OSError:
+        return False
+
+
+def _has_bark_scratch(target: Path) -> bool:
+    """Whether stale partial/backup/download folders sit beside `target`."""
+    if not target.parent.exists():
+        return False
+    return (
+        any(target.parent.glob(f"{target.name}-partial-*"))
+        or any(target.parent.glob(f"{target.name}-old-*"))
+        or target.with_name(target.name + "-download").exists()
+    )
+
+
 def _bark_pro_compiled() -> Path:
     """Bark 3.0 Pro's compiled models, downloading and compiling them the first time.
 
     The packages go to a folder beside the compiled copy (a resumable Hugging Face
-    download), each is compiled by Core ML into a folder of this process's own, which
-    then replaces the compiled copy in one rename, and the download is deleted. A
-    lock file keeps a second process (the menu app's engine and a CLI run) waiting
-    until the first is done, then it finds the compiled copy ready.
+    download), the encoder is quantised to weight-shared per-channel symmetric int8
+    (`full15` + `short8`), each package is compiled by Core ML into a folder of this
+    process's own, which then replaces the compiled copy atomically, and the download
+    is deleted. A lock file keeps a second process (the menu app's engine and a CLI run)
+    waiting until the first is done, then it finds the compiled copy ready.
     """
     import fcntl
 
     target = bark_pro_folder()
-    if bark_pro_ready(target):
+    if bark_pro_ready(target) and not _has_bark_scratch(target):
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     with open(target.with_name(target.name + ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if bark_pro_ready(target):  # compiled while this process waited
+        _recover_and_cleanup_bark_scratch(target)
+        if bark_pro_ready(target):  # compiled while this process waited, or recovered
+            shutil.rmtree(target.with_name(target.name + "-download"), ignore_errors=True)
             return target
         return _bark_pro_compile(target)
 
 
+def _recover_and_cleanup_bark_scratch(target: Path) -> None:
+    """Recover from an interrupted atomic swap and remove stale scratch (caller holds lock).
+
+    If Stop killed a helper between `target.rename(backup)` and `partial.rename(target)`,
+    `target` is absent while a completed `partial` (int8) or a valid `old` backup still
+    exists beside it; promote the completed `partial` first, else restore `old`, before
+    deleting leftover scratch folders.
+    """
+    if not target.exists():
+        for cand in sorted(target.parent.glob(f"{target.name}-partial-*")):
+            if cand.is_dir() and bark_pro_ready(cand):
+                cand.rename(target)
+                break
+    if not target.exists():
+        for cand in sorted(target.parent.glob(f"{target.name}-old-*")):
+            if cand.is_dir() and _bark_pro_has_revision(cand):
+                cand.rename(target)
+                break
+    for pattern in (f"{target.name}-partial-*", f"{target.name}-old-*"):
+        for stray in target.parent.glob(pattern):
+            shutil.rmtree(stray, ignore_errors=True)
+
+
 def _bark_pro_compile(target: Path) -> Path:
-    """Download and compile Bark 3.0 Pro into `target`; the caller holds the lock."""
+    """Download, quantise the encoder to int8, and compile Bark 3.0 Pro into `target`;
+    the caller holds the lock."""
     from huggingface_hub import snapshot_download
 
     from loguru import logger
 
-    logger.info("Bark 3.0 Pro: downloading its Core ML files (1.23 GB), then compiling them once")
+    logger.info(
+        "Bark 3.0 Pro: downloading its Core ML files (1.23 GB), then building its int8 encoder once"
+    )
     download = target.with_name(target.name + "-download")
     patterns = [f"{package}/*" for package in BARK_PRO_PACKAGES.values()] + [BARK_PRO_VOCAB]
-    source = Path(
-        snapshot_download(BARK_PRO_REPO, revision=BARK_PRO_REVISION, allow_patterns=patterns, local_dir=download)
+    try:
+        source = Path(
+            snapshot_download(
+                BARK_PRO_REPO, revision=BARK_PRO_REVISION, allow_patterns=patterns, local_dir=download
+            )
+        )
+    except Exception as error:
+        if _bark_pro_has_revision(target):
+            logger.warning(
+                f"Bark 3.0 Pro: could not download packages to rebuild the int8 encoder ({error}); "
+                "using the existing compiled copy"
+            )
+            return target
+        raise
+
+    logger.info(
+        f"Bark 3.0 Pro: quantising encoder to int8 and compiling into {target}; "
+        "the first load after prepares the Neural Engine"
     )
-    logger.info(f"Bark 3.0 Pro: compiling into {target}; the first load after takes about a minute")
     ct = _import_coremltools()
-    partial = target.with_name(f"{target.name}-partial-{os.getpid()}")
-    shutil.rmtree(partial, ignore_errors=True)
+    pid = os.getpid()
+    partial = target.with_name(f"{target.name}-partial-{pid}")
+    int8_pkg = target.with_name(f"{target.name}-partial-{pid}-encoder-int8.mlpackage")
+    work_dir = target.with_name(f"{target.name}-partial-{pid}-work")
+    backup = target.with_name(f"{target.name}-old-{pid}")
+    for path in (partial, int8_pkg, work_dir, backup):
+        shutil.rmtree(path, ignore_errors=True)
     partial.mkdir(parents=True)
     try:
         for name, package in BARK_PRO_PACKAGES.items():
-            ct.utils.compile_model(str(source / package), str(partial / name))
+            if name == FILES[1]:  # Encoder_v2.mlmodelc -> int8 multifunction (full15 + short8)
+                coreml_windows.quantize_multifunction_int8(
+                    source / package, int8_pkg, work_dir=work_dir
+                )
+                ct.utils.compile_model(str(int8_pkg), str(partial / name))
+                shutil.rmtree(int8_pkg, ignore_errors=True)
+                shutil.rmtree(work_dir, ignore_errors=True)
+            else:
+                ct.utils.compile_model(str(source / package), str(partial / name))
         shutil.copyfile(source / BARK_PRO_VOCAB, partial / FILES[-1])
+        (partial / "encoder_format").write_text(BARK_PRO_ENCODER_FORMAT + "\n")
         (partial / "revision").write_text(BARK_PRO_REVISION + "\n")
-        shutil.rmtree(target, ignore_errors=True)  # an incomplete or older copy
-        partial.rename(target)
+        if target.exists():
+            target.rename(backup)
+        try:
+            partial.rename(target)
+        except Exception:
+            if backup.exists() and not target.exists():
+                backup.rename(target)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
     finally:
-        shutil.rmtree(partial, ignore_errors=True)
+        for path in (partial, int8_pkg, work_dir):
+            shutil.rmtree(path, ignore_errors=True)
     shutil.rmtree(download, ignore_errors=True)
     return target
 
@@ -359,7 +454,7 @@ def _import_libcoremlpython():
     return module
 
 
-def _import_coremltools():
+def _import_coremltools(*, require_native: bool = True):
     """coremltools without the converters' optional backends.
 
     `import coremltools` imports transformers, torch and scikit-learn whenever they
@@ -367,6 +462,8 @@ def _import_coremltools():
     (mlx-lm brings transformers, librosa scikit-learn) that took 5.0 to 5.2 s against
     1.3 to 1.6 s with them hidden (2026-10-26). They are hidden only during the import
     and stay importable afterwards (the cleanup's mlx-lm needs transformers).
+    Pass `require_native=False` for pure-Python MIL/package passes (such as
+    `quantize_multifunction_int8`) that do not execute Core ML models.
     """
     import sys
 
@@ -375,9 +472,11 @@ def _import_coremltools():
         sys.modules[name] = None  # an import of it now raises ImportError
     try:
         import coremltools
-        # Absent on Python 3.14, where `import coremltools` still works and only the
-        # first model load fails, blaming an egg install.
-        import coremltools.libcoremlpython  # noqa: F401
+
+        if require_native:
+            # Absent on Python 3.14 and non-macOS hosts, where `import coremltools`
+            # still works and only the first model load fails, blaming an egg install.
+            import coremltools.libcoremlpython  # noqa: F401
     finally:
         for name in hidden:
             if sys.modules.get(name) is None:
@@ -450,6 +549,16 @@ def release_orphaned() -> None:
             _orphaned.remove(held)
 
 
+class _ShortEncoder(NamedTuple):
+    """One short-window Core ML encoder handle: dispatches when `mel_len <= max_frames`,
+    passing `mel[:, :, :input_frames]` (or the full 15 s mel when `input_frames` is None
+    or >= `mel.shape[2]`)."""
+
+    max_frames: int
+    model: object
+    input_frames: int | None = None
+
+
 class CoreMLParakeet:
     """Parakeet v3's four Core ML models; `decode(audio)` for 16 kHz float32 audio.
 
@@ -486,7 +595,7 @@ class CoreMLParakeet:
         # Every array handed to predict(), by address, kept until Core ML has let go (_predict).
         self._held: dict[int, np.ndarray] = {}
         self._pinned: priority.PinnedFiles | None = None
-        self._short_encs: tuple[tuple[int, object], ...] = ()
+        self._short_encs: tuple[_ShortEncoder, ...] = ()
         self._last_used = start
         logger.info(f"import {runtime_name} {time.perf_counter() - start:.1f}s")
         units = ct.ComputeUnit
@@ -514,7 +623,7 @@ class CoreMLParakeet:
                 f"Core ML prepared {', '.join(prepared)} for the Neural Engine instead of reading "
                 "its cache: a first load, or macOS had cleared that cache"
             )
-        if short_windows and coreml_windows.can_build_short_windows(folder):
+        if short_windows:
             self._load_short_windows(folder, units.CPU_AND_NE, ct.models.CompiledMLModel)
         vocab = json.loads((folder / FILES[4]).read_text())
         self.vocab = {int(k): v for k, v in vocab.items()}
@@ -531,25 +640,38 @@ class CoreMLParakeet:
             )
 
     def _load_short_windows(self, folder: Path, compute_units, loader) -> None:
-        """Build/load 5 s and 8 s weight-shared encoder functions synchronously.
+        """Build/load weight-shared shorter-window encoder functions synchronously.
 
-        Runs inside __init__ so STT_PRIMER prepares their Neural Engine cache in its helper
-        subprocess and _finish_stt_load loads the warm handles under lifecycle_lock (Core ML
-        load holds Python's GIL and must not overlap an active recording, #244).
+        Uses built-in multifunction functions when present (Bark 3.0 Pro's `short8` in
+        `Encoder_v2.mlmodelc`), else derives `w5`/`w8` locally from Parakeet v3's 15 s
+        encoder (`coreml_windows.ensure_short_encoder`). Runs inside __init__ so
+        STT_PRIMER prepares their Neural Engine cache in its helper subprocess and
+        _finish_stt_load loads the warm handles under lifecycle_lock (Core ML load holds
+        Python's GIL and must not overlap an active recording, #244).
         """
         from loguru import logger
 
         try:
-            short_dir = coreml_windows.ensure_short_encoder(folder)
-            if short_dir is None:
+            builtin = coreml_windows.builtin_short_windows(folder)
+            if builtin:
+                enc_path = str(folder / FILES[1])
+                specs = [(enc_path, fn, max_f, in_f) for fn, max_f, in_f in builtin]
+            elif coreml_windows.can_build_short_windows(folder):
+                short_dir = coreml_windows.ensure_short_encoder(folder)
+                if short_dir is None:
+                    return
+                enc_path = str(short_dir)
+                specs = [(enc_path, fn, mf, mf) for fn, mf in coreml_windows.SHORT_WINDOWS]
+            else:
                 return
-            loaded: list[tuple[int, object]] = []
+
+            loaded: list[_ShortEncoder] = []
             took: list[str] = []
             prepared: list[str] = []
-            for func_name, mel_frames in coreml_windows.SHORT_WINDOWS:
+            for path, func_name, max_frames, input_frames in specs:
                 began = time.perf_counter()
                 model = loader(
-                    str(short_dir),
+                    path,
                     compute_units=compute_units,
                     function_name=func_name,
                 )
@@ -559,7 +681,7 @@ class CoreMLParakeet:
                 took.append(f"{func_name} {seconds:.1f}s")
                 if seconds > PREPARED_S:
                     prepared.append(func_name)
-                loaded.append((mel_frames, model))
+                loaded.append(_ShortEncoder(max_frames, model, input_frames))
             self._short_encs = tuple(loaded)
             logger.info("Core ML short windows: " + ", ".join(took))
             if prepared:
@@ -571,10 +693,14 @@ class CoreMLParakeet:
             logger.warning(f"Core ML short windows unavailable ({e}); using 15s window")
 
     def _encoder_for(self, mel_len: int) -> tuple[object, int | None]:
-        """Smallest ready encoder window covering `mel_len` frames, else the 15 s default."""
-        for max_frames, model in getattr(self, "_short_encs", ()):
-            if mel_len <= max_frames:
-                return model, max_frames
+        """Smallest ready encoder window covering `mel_len` frames, else the 15 s default.
+
+        Returns `(model, input_frames)` where `input_frames` is the mel width the function
+        declares (`None` means pass the full 15 s mel without slicing).
+        """
+        for entry in getattr(self, "_short_encs", ()):
+            if mel_len <= entry.max_frames:
+                return entry.model, entry.input_frames
         return self.enc, None
 
     def pieces(self) -> PieceDecoder:
@@ -663,10 +789,10 @@ class CoreMLParakeet:
             self.pre, {"audio_signal": x, "audio_length": np.array([pcm.size], np.int32)}
         )
         mel_len = mel["mel_length"].astype(np.int32)
-        enc_model, max_frames = self._encoder_for(int(mel_len.reshape(-1)[0]))
+        enc_model, input_frames = self._encoder_for(int(mel_len.reshape(-1)[0]))
         mel_in = mel["mel"]
-        if max_frames is not None and max_frames < mel_in.shape[2]:
-            mel_in = mel_in[:, :, :max_frames]
+        if input_frames is not None and input_frames < mel_in.shape[2]:
+            mel_in = mel_in[:, :, :input_frames]
         enc = self._predict(enc_model, {"mel": mel_in, "mel_length": mel_len})
         frames = enc["encoder"]
 
