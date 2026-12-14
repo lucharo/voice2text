@@ -668,6 +668,19 @@ class ExerciseTests(unittest.TestCase):
         self.assertEqual(j["stray_touches"], {"SuggestionBar": 2})
 
 
+    def test_touches_lost_before_the_keys_are_counted_by_recogniser(self):
+        gate = "_UISystemGestureGateGestureRecognizer:5:delays"
+        ev = [{"t": 0, "e": "lost", "p": [40, 90], "cancelled": True, "by": gate},
+              {"t": 10, "e": "lost", "p": [210, 80], "cancelled": True, "by": gate},
+              {"t": 20, "e": "lost", "p": [160, 120], "cancelled": False, "by": ""}]
+        r = rep.analyse(ev)
+        self.assertEqual(r.lost, {gate: 2, "none": 1})
+        self.assertEqual(r.lost_cancelled, 2)
+        text = rep.text_report(r)
+        self.assertIn("Touches on the keys that never reached them\n  3, cancelled by iOS 2;", text)
+        self.assertIn(f"    {gate}: 2\n    none: 1", text)
+        self.assertEqual(rep.json_report(r)["lost_touches"], {"by": {gate: 2, "none": 1}, "cancelled": 2})
+
     def test_frame_periods_by_the_phone_state(self):
         ev = [{"t": 0, "e": "appear", "lowPower": False, "thermal": "nominal"},
               {"t": 10, "e": "frame", "kind": "key", "fromLift": 40, "fromEdit": 20, "period": 8.33},

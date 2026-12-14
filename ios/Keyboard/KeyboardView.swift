@@ -294,9 +294,17 @@ final class KeyboardView: UIView {
 
   // MARK: touches
 
+  /// Touches whose start reached this view, until the debug log's watcher (StrayTouchLog) asks about them.
+  private var started = Set<ObjectIdentifier>()
+
+  /// Whether this view got the touch's start, forgetting it: a touch on the keys that it never got was lost.
+  func took(_ touch: UITouch) -> Bool { started.remove(ObjectIdentifier(touch)) != nil }
+
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     frameBoost.touch()
+    if started.count > 32 { started.removeAll() }  // a touch the debug log's watcher never asked about
     for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+      started.insert(ObjectIdentifier(touch))
       let p = touch.location(in: self)
       guard let key = layout.key(at: p) else { continue }
       let id = ObjectIdentifier(touch)
