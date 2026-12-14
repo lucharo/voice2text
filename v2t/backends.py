@@ -553,9 +553,14 @@ class WhisperSTT:
             )
 
     def transcribe(self, wav_path: str) -> str:
-        return self._mlx_whisper.transcribe(wav_path, path_or_hf_repo=self.model_path)[
-            "text"
-        ].strip()
+        try:
+            return self._mlx_whisper.transcribe(wav_path, path_or_hf_repo=self.model_path)[
+                "text"
+            ].strip()
+        finally:
+            # as Parakeet and Qwen3-ASR do after each piece: with Ollama or no cleanup,
+            # nothing else empties MLX's cache of freed buffers between dictations
+            release_cache()
 
     def close(self) -> None:
         """Let go of the weights, which mlx-whisper keeps on a class (ModelHolder), not
@@ -877,6 +882,22 @@ LENGTH_GUARD = {"strict": (0.6, 1.3), "casual": (0.75, 1.3)}
 
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 _WORDS = re.compile(r"\S+")
+_BEYOND_LATIN = re.compile(r"[^\u0000-\u024f\s]")  # a letter past Latin Extended-B
+
+
+def output_words(chunk: str) -> int:
+    """How long a chunk is, in words, for a cleanup's output budget: its whitespace words, or
+    half its characters past Latin, whichever is more.
+
+    Chinese, Japanese and Thai have no spaces, so a whole sentence is one whitespace word,
+    and Greek, Cyrillic or Devanagari words take more tokens than English ones. Measured with
+    Qwen3.5's tokenizer on one dictation sentence per language (2026-12-14): 1.1 to 1.3
+    tokens per word in English, Spanish and German, 2.2 to 2.4 in Greek, Ukrainian and Hindi,
+    15 to 21 per "word" in Chinese, Japanese and Thai; 0.26 to 0.47 tokens per character
+    past Latin in all of them. So a budget of two tokens per word keeps about twice the
+    tokens each script needs.
+    """
+    return max(len(_WORDS.findall(chunk)), (len(_BEYOND_LATIN.findall(chunk)) + 1) // 2)
 
 
 def chunk_text(text: str, max_words: int = CHUNK_WORDS) -> list[str]:
@@ -2802,7 +2823,7 @@ class OllamaCleanup(_ChunkedCleanup):
         self.last_stats = {}
 
     def _generate(self, chunk: str, mode: str):
-        max_tokens = int(len(_WORDS.findall(chunk)) * 2) + 64
+        max_tokens = 2 * output_words(chunk) + 64
         req = urllib.request.Request(
             f"{self.url}/api/chat",
             data=json.dumps(
@@ -2810,6 +2831,10 @@ class OllamaCleanup(_ChunkedCleanup):
                     "model": self.model_id,
                     "messages": self._messages(chunk, mode),
                     "stream": True,
+                    # A thinking model (qwen3:4b, qwen3.5) thinks unless told not to, since
+                    # Ollama 0.9: its thoughts spent num_predict and the chunk came back raw.
+                    # A model that cannot think accepts false (Ollama refuses only true).
+                    "think": False,
                     "options": {"temperature": 0, "num_predict": max_tokens, "num_ctx": OLLAMA_NUM_CTX},
                 }
             ).encode(),
@@ -2933,7 +2958,7 @@ class AppleCleanup(_ChunkedCleanup):
         request = {
             "instructions": self._messages(chunk, mode)[0]["content"],
             "prompt": apple_frame(chunk),
-            "max_tokens": max(64, 3 * len(_WORDS.findall(chunk))),
+            "max_tokens": max(64, 3 * output_words(chunk)),
         }
         with self._lock:
             if self._process is None or self._process.poll() is not None:

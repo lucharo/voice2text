@@ -8490,9 +8490,31 @@ class V2TSmokeTests(unittest.TestCase):
                 "model": "m",
                 "messages": backends.cleanup_messages("hello there", "casual"),
                 "stream": True,
+                "think": False,
                 "options": {"temperature": 0, "num_predict": 68, "num_ctx": 4096},
             },
         )
+
+    def test_ollama_cleanup_budgets_scripts_written_without_spaces_by_their_characters(self):
+        """A Chinese, Japanese or Thai sentence is one whitespace word: its budget was 66
+        tokens whatever its length, so a long one stopped at the limit and came back raw."""
+        stream = mock.MagicMock()
+        stream.__enter__.return_value = iter(
+            [json.dumps({"message": {"content": "x"}, "done": True}).encode()]
+        )
+        sentence = "我觉得我们应该在星期五发布迁移，然后整个周末都要密切关注错误率。"  # 32 characters
+        cases = [
+            ("hello there", 68),  # English as before: two tokens a word
+            (sentence * 10, 2 * 160 + 64),  # 320 characters, half of them as words
+            ("Я думаю, что нам стоит выпустить миграцию", 2 * 17 + 64),  # 7 words, 34 letters
+        ]
+        for text, budget in cases:
+            with self.subTest(text=text[:12]), mock.patch.object(
+                backends.urllib.request, "urlopen", return_value=stream
+            ) as urlopen:
+                backends.OllamaCleanup("m", "http://o")._generate(text, "casual")
+                body = json.loads(urlopen.call_args.args[0].data)
+                self.assertEqual(body["options"]["num_predict"], budget)
 
     def _history_output(self, argv: list[str]) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
@@ -8847,6 +8869,24 @@ class V2TSmokeTests(unittest.TestCase):
 
         hub.snapshot_download.assert_not_called()
         whisper.transcribe.assert_called_once_with("a.wav", path_or_hf_repo=str(local))
+
+    def test_whisper_hands_back_mlx_freed_buffers_after_each_file(self):
+        """Parakeet and Qwen3-ASR empty MLX's buffer cache after each piece; Whisper did not,
+        so with Ollama or no cleanup the cache grew from dictation to dictation."""
+        import types
+
+        local = Path(self.tempdir.name) / "whisper-local"
+        local.mkdir()
+        whisper = types.SimpleNamespace(transcribe=mock.Mock(return_value={"text": "ok"}))
+        with mock.patch.dict(sys.modules, {"mlx_whisper": whisper, "huggingface_hub": types.SimpleNamespace(snapshot_download=mock.Mock())}):
+            stt = backends.WhisperSTT(str(local))
+        with mock.patch.object(backends, "release_cache") as release:
+            self.assertEqual(stt.transcribe("a.wav"), "ok")
+            release.assert_called_once_with()
+            whisper.transcribe.side_effect = RuntimeError("Metal ran out")
+            with self.assertRaises(RuntimeError):
+                stt.transcribe("a.wav")
+            self.assertEqual(release.call_count, 2, "a failed decode lets go of its buffers too")
 
     def test_whisper_snapshot_without_weights_is_retried_online(self):
         import types
