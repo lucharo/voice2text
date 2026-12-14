@@ -85,7 +85,7 @@ protocol Arm: AnyObject {
 }
 
 /// Which item set each runtime processes; JobSpec.validate refuses a mismatch.
-let runtimeSet: [String: ItemSet] = ["mlx": .cleanup, "anemll": .cleanup, "afm": .cleanup,
+let runtimeSet: [String: ItemSet] = ["mlx": .cleanup, "anemll": .cleanup, "anemll-prefix": .cleanup, "afm": .cleanup,
                                      "parakeet-coreml": .speech, "mlx-stt": .speech, "bark": .speech,
                                      "nemotron-unified": .speech, "cohere-nano": .speech]
 
@@ -97,17 +97,20 @@ func makeArm(_ s: ArmSpec) throws -> Arm {
     guard FileManager.default.fileExists(atPath: m.path) else { throw BenchError("arm \(s.id): Documents/models/\(s.model!) is missing; run phone_push.py") }
     return m
   }
-  switch s.runtime {
-  case "mlx":
-    let chat = try opt["prompt"].map { name -> ChatPrompt in
+  func chatPrompt() throws -> ChatPrompt? {
+    try opt["prompt"].map { name -> ChatPrompt in
       let url = documents.appendingPathComponent("prompts/\(name)")
       guard FileManager.default.fileExists(atPath: url.path) else { throw BenchError("arm \(s.id): Documents/prompts/\(name) is missing; run phone_push.py") }
       let chat = try JSONDecoder().decode(ChatPrompt.self, from: Data(contentsOf: url))
       guard chat.examples.allSatisfy({ $0.count == 2 }) else { throw BenchError("arm \(s.id): every example in \(name) needs [raw, clean]") }
       return chat
     }
-    return MLXCleanup(dir: try need(), name: s.model!, chat: chat, cpu: opt["device"] == "cpu", withSpeech: opt["speech"] == "true")
+  }
+  switch s.runtime {
+  case "mlx":
+    return MLXCleanup(dir: try need(), name: s.model!, chat: try chatPrompt(), cpu: opt["device"] == "cpu", withSpeech: opt["speech"] == "true")
   case "anemll": return AnemllCleanup(dir: try need(), name: s.model!)
+  case "anemll-prefix": return try AnemllPrefixCleanup(dir: try need(), name: s.model!, chat: try chatPrompt(), options: opt)
   case "afm":
     let prompt = try opt["prompt"].map { name -> AFMPrompt in
       let url = documents.appendingPathComponent("prompts/\(name)")
