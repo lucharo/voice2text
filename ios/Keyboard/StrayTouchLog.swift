@@ -14,8 +14,13 @@ final class StrayTouchLog: UIGestureRecognizer, UIGestureRecognizerDelegate {
   var onStray: ((CGPoint, String) -> Void)?
   /// Whether the keys' view got this touch's start (and forgets it): asked once the touch has ended.
   var keysTook: ((UITouch) -> Bool)?
-  /// Called with a lost touch's point in the keys' view, whether iOS cancelled it, and the recognisers it went to.
-  var onLost: ((CGPoint, Bool, [String]) -> Void)?
+  /// Read when a touch on the keys ends, before the wait: whether the log may record it then (it is on, and the
+  /// field is not one it skips), and the log's Clear generation, so a field change or a Clear during the wait
+  /// still applies to it.
+  var logContext: (() -> (on: Bool, generation: Int?))?
+  /// Called with a lost touch's point in the keys' view, whether iOS cancelled it, the recognisers it went to and
+  /// the generation `logContext` gave.
+  var onLost: ((CGPoint, Bool, [String], Int?) -> Void)?
 
   /// How long after a touch ends to ask whether the keys got it: a recogniser that delays touches hands the start
   /// and the end over together once it fails, after the end reaches this recogniser.
@@ -48,15 +53,17 @@ final class StrayTouchLog: UIGestureRecognizer, UIGestureRecognizerDelegate {
   }
 
   private func check(_ touches: Set<UITouch>, cancelled: Bool) {
-    guard onLost != nil, let keys else { return }
+    guard let keys else { return }
+    let context = logContext?() ?? (on: false, generation: nil)
     for touch in touches {
       guard let hit = touch.view, hit.isDescendant(of: keys) else { continue }
       let p = touch.location(in: keys)
-      let holders = (touch.gestureRecognizers ?? []).filter { $0 !== self }
-        .map { "\(type(of: $0)):\($0.state.rawValue)\($0.delaysTouchesBegan ? ":delays" : "")" }
+      let holders = context.on ? (touch.gestureRecognizers ?? []).filter { $0 !== self }
+        .map { "\(type(of: $0)):\($0.state.rawValue)\($0.delaysTouchesBegan ? ":delays" : "")" } : []
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.settle) { [weak self] in
-        guard let self, self.keysTook?(touch) == false else { return }
-        self.onLost?(p, cancelled, holders)
+        // asked even when nothing is recorded, so the keys forget the touch
+        guard let self, self.keysTook?(touch) == false, context.on else { return }
+        self.onLost?(p, cancelled, holders, context.generation)
       }
     }
   }
