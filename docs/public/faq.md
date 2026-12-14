@@ -8,7 +8,7 @@ The menu says **Ready**, or `v2t status` starts with `idle`. `loading-stt` and `
 
 Check Microphone and Accessibility access for your terminal or **Voice2Text**, whichever you launch. Set System Settings → Keyboard → **Press 🌐 key to** to **Do Nothing**. Hold Fn while speaking; a quick tap does not start dictation.
 
-If Fn opens the emoji picker, the menu's **Globe Key** row opens that setting. To keep Fn for emoji, choose Right Command under **Settings → Hotkey** instead.
+If Fn opens the emoji picker, the menu's **Globe Key** row opens that setting. To keep Fn for emoji, choose Right Command under **More › Settings › Hotkey** instead.
 
 ## The install used Python 3.14
 
@@ -30,7 +30,7 @@ Copy the displayed cleaned text and paste it into the intended field.
 
 ## The microphone is silent or the text is nonsense
 
-Speak while watching System Settings → Sound → Input. If the input meter stays flat, choose another microphone. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
+Speak while watching System Settings → Sound → Input. The menu bar's **Input** row always names the active microphone, and if a recording hears almost no speech-level sound (for example a Bluetooth headset whose call link dropped), a **⚠︎** warning card appears under the menu header until the next good recording; clicking either opens Sound → Input. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
 
 To retry the last recording (or any of the last 10 in `~/.v2t/run/recordings/`, named with their UTC timestamp and history id):
 
@@ -39,6 +39,14 @@ v2t transcribe ~/.v2t/run/last-recording.wav
 ```
 
 `behavior.keep_last_audio` must be enabled, as it is by default (`behavior.keep_audio_count`, default `10`, controls how many are kept).
+
+## The menu switch says another engine is running
+
+If a terminal `v2t` process is running alongside the menu app, or left `~/.v2t/run/v2t.lock` behind after its terminal closed, click **Take over** in the menu bar. Voice2Text stops the old engine and starts its own.
+
+## Cleanup did not run in my terminal or editor
+
+With cleanup turned on, **Choose Mode by App** (`cleanup.per_app = true`) defaults terminals, code editors and coding-agent desktop apps to raw text so commands and prompts stay verbatim. Switch it for the app in front using the **For \<App\>** control in the menu, or override it with `v2t config set cleanup.apps.<app> cleanup`. See [Per-app cleanup](guide.md#per-app-cleanup).
 
 ## Cleanup changed what I said
 
@@ -50,7 +58,7 @@ Check for two copies of **Voice2Text**, often in `/Applications` and `~/Applicat
 
 ## The bubble is misplaced or missing
 
-Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Native Mac apps expose the cursor on their own. Chromium browsers and Electron apps such as Slack and VS Code keep their accessibility tree off for speed until an assistive tool asks, so `v2t` asks when you dictate; on the first dictation into a cold Electron app the bubble can start at the fallback position and move to the cursor once the app builds its tree (~2 s). Live words are off by default; enable **Settings → Live Words in Bubble (Experimental)** to try the preview.
+Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Native Mac apps expose the cursor on their own. Chromium browsers and Electron apps such as Slack and VS Code keep their accessibility tree off for speed until an assistive tool asks, so `v2t` asks when you dictate; on the first dictation into a cold Electron app the bubble can start at the fallback position and move to the cursor once the app builds its tree (~2 s). Live words are off by default; enable **More › Settings → Live Words in Bubble (Experimental)** to try the preview.
 
 ## Does the bubble change anything in the apps I dictate into?
 
@@ -58,15 +66,27 @@ No settings change. To locate the text cursor in Chromium browsers and Electron 
 
 Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which could keep busy pages using extra CPU and could flip VS Code into Screen Reader Optimized mode on a second dictation. From 0.7.0 ([#267](https://github.com/lucharo/voice2text/issues/267), [#268](https://github.com/lucharo/voice2text/pull/268)), `v2t` checks whether a text cursor is already readable first — skipping native apps and apps where another assistive tool already enabled the tree — holds the Electron flag across back-to-back dictations without re-writing `true`, and switches it back off after 60 s idle or when `v2t` quits. Browsers' flag switches off as soon as each dictation ends.
 
-<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-08; Verified 2026-12-08. -->
+<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-14; Verified 2026-12-14 against #92, #129, #208 and the Benchmarks page. -->
 
 ## Which model should I choose?
 
-Start with the default. [Benchmarks](benchmarks.md) shows the measured accuracy and speed trade-offs, with separate Mac, iPhone and cleanup results. [Configuration](reference/config.md) lists the available backends.
+Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when getting your own terms right matters more than a wait of 2 to 3 s, and Bark 3.0 Pro if you only dictate in English. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, and [Configuration](reference/config.md) lists the available backends.
+
+On a Mac with Apple Intelligence on, the **Cleanup** menu also offers **Apple Intelligence (on this Mac)**: on an M1 Pro it formatted best of the cleanup models (25.65% formatted WER against 28.24% for the default) and kept 99.21% of words, but took 1.19 s per clip against 0.17 s, and downloads nothing ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
+
+<!-- FAQ dates: Created 2026-12-13; Updated 2026-12-14; Verified 2026-12-14 against utils/asr_grid/README.md (PR #289) and #129's M1 Pro results (issuecomment-7680067130). -->
+
+## How well does it work on the Tube or in the street?
+
+Well down to moderate noise, and worse on a loud Underground platform. [Benchmarks](benchmarks.md#in-noise) shows word errors at six noise levels with real London Underground recordings, and why a denoiser does not help.
+
+## What models does v2t use on an iPhone? { #what-would-v2t-on-an-iphone-use }
+
+iPhones that can run Apple Intelligence use **NVIDIA Nemotron Unified ASR 0.6B** on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3** (transcription and dictionary replacements only). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
 
 ## Are there separate iPhone transcription and cleanup results?
 
-Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cleanup fidelity and cleanup-engine timing, with links to the original measurements. The [Marimo notebook](benchmarks.md#marimo-notebook) covers Mac speech models; its working browser embed is still tracked separately.
+Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cleanup fidelity and cleanup-engine timing, with links to the original measurements. The embedded [Mac speech model intake notebook](benchmarks.md#marimo-notebook) compares Mac speech models on a recorded public snapshot, with an option to open it full-page.
 
 ## Where is the iPhone keyboard debug log?
 
@@ -102,4 +122,4 @@ macOS empties Core ML's cache by itself, and when it has, loading the speech mod
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-11-11 · commit `641c3a0` · verified against code._
+_Last reviewed: 2026-12-13 · verified against code._

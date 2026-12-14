@@ -10,8 +10,9 @@ Measured on an M4 Pro (#56): on 450 labelled clips (LibriSpeech clean and other,
 FLEURS Spanish) 2.00 / 4.66 / 5.67% WER against 2.03 / 4.28 / 5.40% for MLX 8-bit,
 the decode 0.64x MLX's (per-clip median ratio, interleaved), shorter on every clip;
 peak memory 0.34 GB against 2.6 GB. The four models load in 0.1 to 0.3 s once
-compiled; `import coremltools` adds 1.3 to 1.6 s, as it also imports scikit-learn,
-which parakeet-mlx's librosa installs (and torch when that is installed).
+compiled; loading only `coremltools.libcoremlpython`'s native `_MLModelProxy` takes
+about 2 ms instead of 1.3 to 1.6 s for `import coremltools`, falling back to the full
+package only when the `.so` cannot be found (and for Bark 3.0 Pro's one-time compile).
 
 The pure parts (`tdt_greedy`, `detokenize`, the window cutting through PieceDecoder)
 need neither coremltools nor the model files, so the tests run without them.
@@ -25,11 +26,11 @@ import os
 import shutil
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, NamedTuple
 
 import numpy as np
 
-from . import priority
+from . import coreml_windows, priority
 from .backends import PieceDecoder
 
 # The compiled models on Hugging Face. v2t downloads only the files in FILES (about
@@ -59,13 +60,19 @@ PREPARED_S = 3.0
 # read speech and dictations, at 1.1 to 1.2 times its wait.
 #
 # The repository ships .mlpackage files (1.23 GB), which v2t downloads from the
-# evaluated revision, compiles once with Core ML (coremltools, no Xcode) under the
-# names in FILES, and keeps in bark_pro_folder(); the download is deleted after.
+# evaluated revision, quantises `Encoder.mlpackage` locally to weight-shared per-channel
+# symmetric int8 (`full15` default + `short8` 8 s window, halving the encoder from 1,197
+# to 600 MB), compiles once with Core ML (coremltools, no Xcode) under the names in FILES,
+# and keeps in bark_pro_folder(); the download is deleted after. On 120 interleaved English
+# clips on an M1 Pro (#92), int8 + short8 cut median wait from 186.5 to 92.8 ms (0.41x,
+# faster on 120/120 clips) with identical 8.608% WER; first cold ANE compile (30.8 s full15,
+# 21.9 s short8) runs inside the startup helper (STT_PRIMER) so it never blocks the hotkey.
 BARK_PRO_REPO = "ConwayResearch/Underdog-Bark-3.0-Pro"
 BARK_PRO_REVISION = "4b5c51e04aa8d16dda9ecdff71bc29f7360149e4"
+BARK_PRO_ENCODER_FORMAT = "int8"
 BARK_PRO_PACKAGES = {  # compiled name (FILES) -> package in the repository
     "Preprocessor.mlmodelc": "coreml/Preprocessor.mlpackage",
-    "Encoder_v2.mlmodelc": "coreml/Encoder.mlpackage",  # default function full15, 15 s
+    "Encoder_v2.mlmodelc": "coreml/Encoder.mlpackage",  # quantised locally to int8 (full15 + short8)
     "Decoder.mlmodelc": "coreml/Decoder.mlpackage",
     "JointDecisionv3.mlmodelc": "coreml/JointDecisionv3.mlpackage",
 }
@@ -164,64 +171,153 @@ def bark_pro_folder() -> Path:
     return home() / "models" / "underdog-bark-3.0-pro-coreml"
 
 
-def bark_pro_ready(folder: Path | None = None) -> bool:
-    """True when Bark 3.0 Pro is compiled, from BARK_PRO_REVISION: its `revision`
-    file is written last, so a folder that has it is whole."""
-    folder = folder or bark_pro_folder()
+def _bark_pro_has_revision(folder: Path) -> bool:
+    """True when `folder` holds a complete compiled Bark 3.0 Pro at BARK_PRO_REVISION
+    (either the legacy fp16 encoder or the current int8 encoder)."""
     try:
         return not missing_files(folder) and (folder / "revision").read_text().strip() == BARK_PRO_REVISION
     except OSError:
         return False
 
 
+def bark_pro_ready(folder: Path | None = None) -> bool:
+    """True when Bark 3.0 Pro is compiled at BARK_PRO_REVISION with the current int8
+    encoder format: its `revision` file is written last, so a folder that has both is whole."""
+    folder = folder or bark_pro_folder()
+    try:
+        return (
+            _bark_pro_has_revision(folder)
+            and (folder / "encoder_format").read_text().strip() == BARK_PRO_ENCODER_FORMAT
+        )
+    except OSError:
+        return False
+
+
+def _has_bark_scratch(target: Path) -> bool:
+    """Whether stale partial/backup/download folders sit beside `target`."""
+    if not target.parent.exists():
+        return False
+    return (
+        any(target.parent.glob(f"{target.name}-partial-*"))
+        or any(target.parent.glob(f"{target.name}-old-*"))
+        or target.with_name(target.name + "-download").exists()
+    )
+
+
 def _bark_pro_compiled() -> Path:
     """Bark 3.0 Pro's compiled models, downloading and compiling them the first time.
 
     The packages go to a folder beside the compiled copy (a resumable Hugging Face
-    download), each is compiled by Core ML into a folder of this process's own, which
-    then replaces the compiled copy in one rename, and the download is deleted. A
-    lock file keeps a second process (the menu app's engine and a CLI run) waiting
-    until the first is done, then it finds the compiled copy ready.
+    download), the encoder is quantised to weight-shared per-channel symmetric int8
+    (`full15` + `short8`), each package is compiled by Core ML into a folder of this
+    process's own, which then replaces the compiled copy atomically, and the download
+    is deleted. A lock file keeps a second process (the menu app's engine and a CLI run)
+    waiting until the first is done, then it finds the compiled copy ready.
     """
     import fcntl
 
     target = bark_pro_folder()
-    if bark_pro_ready(target):
+    if bark_pro_ready(target) and not _has_bark_scratch(target):
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     with open(target.with_name(target.name + ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if bark_pro_ready(target):  # compiled while this process waited
+        _recover_and_cleanup_bark_scratch(target)
+        if bark_pro_ready(target):  # compiled while this process waited, or recovered
+            shutil.rmtree(target.with_name(target.name + "-download"), ignore_errors=True)
             return target
         return _bark_pro_compile(target)
 
 
+def _recover_and_cleanup_bark_scratch(target: Path) -> None:
+    """Recover from an interrupted atomic swap and remove stale scratch (caller holds lock).
+
+    If Stop killed a helper between `target.rename(backup)` and `partial.rename(target)`,
+    `target` is absent while a completed `partial` (int8) or a valid `old` backup still
+    exists beside it; promote the completed `partial` first, else restore `old`, before
+    deleting leftover scratch folders.
+    """
+    if not target.exists():
+        for cand in sorted(target.parent.glob(f"{target.name}-partial-*")):
+            if cand.is_dir() and bark_pro_ready(cand):
+                cand.rename(target)
+                break
+    if not target.exists():
+        for cand in sorted(target.parent.glob(f"{target.name}-old-*")):
+            if cand.is_dir() and _bark_pro_has_revision(cand):
+                cand.rename(target)
+                break
+    for pattern in (f"{target.name}-partial-*", f"{target.name}-old-*"):
+        for stray in target.parent.glob(pattern):
+            shutil.rmtree(stray, ignore_errors=True)
+
+
 def _bark_pro_compile(target: Path) -> Path:
-    """Download and compile Bark 3.0 Pro into `target`; the caller holds the lock."""
+    """Download, quantise the encoder to int8, and compile Bark 3.0 Pro into `target`;
+    the caller holds the lock."""
     from huggingface_hub import snapshot_download
 
     from loguru import logger
 
-    logger.info("Bark 3.0 Pro: downloading its Core ML files (1.23 GB), then compiling them once")
+    logger.info(
+        "Bark 3.0 Pro: downloading its Core ML files (1.23 GB), then building its int8 encoder once"
+    )
     download = target.with_name(target.name + "-download")
     patterns = [f"{package}/*" for package in BARK_PRO_PACKAGES.values()] + [BARK_PRO_VOCAB]
-    source = Path(
-        snapshot_download(BARK_PRO_REPO, revision=BARK_PRO_REVISION, allow_patterns=patterns, local_dir=download)
+    try:
+        source = Path(
+            snapshot_download(
+                BARK_PRO_REPO, revision=BARK_PRO_REVISION, allow_patterns=patterns, local_dir=download
+            )
+        )
+    except Exception as error:
+        if _bark_pro_has_revision(target):
+            logger.warning(
+                f"Bark 3.0 Pro: could not download packages to rebuild the int8 encoder ({error}); "
+                "using the existing compiled copy"
+            )
+            return target
+        raise
+
+    logger.info(
+        f"Bark 3.0 Pro: quantising encoder to int8 and compiling into {target}; "
+        "the first load after prepares the Neural Engine"
     )
-    logger.info(f"Bark 3.0 Pro: compiling into {target}; the first load after takes about a minute")
     ct = _import_coremltools()
-    partial = target.with_name(f"{target.name}-partial-{os.getpid()}")
-    shutil.rmtree(partial, ignore_errors=True)
+    pid = os.getpid()
+    partial = target.with_name(f"{target.name}-partial-{pid}")
+    int8_pkg = target.with_name(f"{target.name}-partial-{pid}-encoder-int8.mlpackage")
+    work_dir = target.with_name(f"{target.name}-partial-{pid}-work")
+    backup = target.with_name(f"{target.name}-old-{pid}")
+    for path in (partial, int8_pkg, work_dir, backup):
+        shutil.rmtree(path, ignore_errors=True)
     partial.mkdir(parents=True)
     try:
         for name, package in BARK_PRO_PACKAGES.items():
-            ct.utils.compile_model(str(source / package), str(partial / name))
+            if name == FILES[1]:  # Encoder_v2.mlmodelc -> int8 multifunction (full15 + short8)
+                coreml_windows.quantize_multifunction_int8(
+                    source / package, int8_pkg, work_dir=work_dir
+                )
+                ct.utils.compile_model(str(int8_pkg), str(partial / name))
+                shutil.rmtree(int8_pkg, ignore_errors=True)
+                shutil.rmtree(work_dir, ignore_errors=True)
+            else:
+                ct.utils.compile_model(str(source / package), str(partial / name))
         shutil.copyfile(source / BARK_PRO_VOCAB, partial / FILES[-1])
+        (partial / "encoder_format").write_text(BARK_PRO_ENCODER_FORMAT + "\n")
         (partial / "revision").write_text(BARK_PRO_REVISION + "\n")
-        shutil.rmtree(target, ignore_errors=True)  # an incomplete or older copy
-        partial.rename(target)
+        if target.exists():
+            target.rename(backup)
+        try:
+            partial.rename(target)
+        except Exception:
+            if backup.exists() and not target.exists():
+                backup.rename(target)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
     finally:
-        shutil.rmtree(partial, ignore_errors=True)
+        for path in (partial, int8_pkg, work_dir):
+            shutil.rmtree(path, ignore_errors=True)
     shutil.rmtree(download, ignore_errors=True)
     return target
 
@@ -253,7 +349,112 @@ def model_folder(folder: Path | None = None, repo: str = COREML_REPO) -> Path:
     return load_cache_first(COREML_REPO, fetch)
 
 
-def _import_coremltools():
+class _ComputeUnit:
+    """ComputeUnit names accepted by `coremltools.libcoremlpython._MLModelProxy`."""
+
+    ALL = "ALL"
+    CPU_AND_GPU = "CPU_AND_GPU"
+    CPU_ONLY = "CPU_ONLY"
+    CPU_AND_NE = "CPU_AND_NE"
+
+
+class _ProxyCompiledModel:
+    """`coremltools.models.CompiledMLModel`'s predict path straight on `_MLModelProxy`.
+
+    `CompiledMLModel` checks `data`, casts any float16 NumPy inputs to float32, and
+    calls `_MLModelProxy(path, compute_units.name, "", {}, None).predict(data, None)`.
+    Calling the native proxy directly skips `import coremltools` (~1.3 s warm, #222).
+    """
+
+    def __init__(
+        self,
+        proxy_cls,
+        path: str,
+        compute_units: str,
+        function_name: str | None = None,
+    ):
+        if not isinstance(path, str):
+            raise TypeError('The "path" parameter must be of type "str".')
+        if function_name is None:
+            function_name = ""
+        if not isinstance(function_name, str):
+            raise TypeError('The "function_name" parameter must be of type "str".')
+        unit = compute_units.name if hasattr(compute_units, "name") else compute_units
+        self._proxy = proxy_cls(path, unit, function_name, {}, None)
+
+    def predict(self, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise TypeError(f'"data" parameter must be a dict, but got {type(data)}.')
+        prepared = {
+            key: (
+                value.astype(np.float32)
+                if isinstance(value, np.ndarray) and value.dtype == np.float16
+                else value
+            )
+            for key, value in data.items()
+        }
+        return self._proxy.predict(prepared, None)
+
+
+def _find_libcoremlpython() -> Path | None:
+    """Locate `coremltools`' native `libcoremlpython` `.so` without importing `coremltools`."""
+    import importlib.machinery
+    import importlib.util
+    import sys
+
+    if "coremltools" in sys.modules and sys.modules["coremltools"] is None:
+        return None
+    try:
+        spec = importlib.util.find_spec("coremltools")
+    except (ImportError, ValueError):
+        return None
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    for location in spec.submodule_search_locations:
+        directory = Path(location)
+        for suffix in importlib.machinery.EXTENSION_SUFFIXES:
+            candidate = directory / f"libcoremlpython{suffix}"
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _import_libcoremlpython():
+    """Load `coremltools.libcoremlpython` directly from its `.so`, or return None to fall back.
+
+    Registers the extension under `sys.modules["coremltools.libcoremlpython"]` without
+    importing `coremltools`: a later full `import coremltools` (e.g. Bark 3.0 Pro's
+    `compile_model`) then reuses the same module instead of re-running pybind11's type
+    registration (`type "_MLModelProxy" is already registered`).
+    """
+    import importlib.util
+    import sys
+
+    if "coremltools" in sys.modules and sys.modules["coremltools"] is None:
+        return None
+    if "coremltools.libcoremlpython" in sys.modules:
+        existing = sys.modules["coremltools.libcoremlpython"]
+        return existing if existing is not None and hasattr(existing, "_MLModelProxy") else None
+    so_path = _find_libcoremlpython()
+    if so_path is None:
+        return None
+    spec = importlib.util.spec_from_file_location("coremltools.libcoremlpython", str(so_path))
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["coremltools.libcoremlpython"] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop("coremltools.libcoremlpython", None)
+        return None
+    if not hasattr(module, "_MLModelProxy"):
+        sys.modules.pop("coremltools.libcoremlpython", None)
+        return None
+    return module
+
+
+def _import_coremltools(*, require_native: bool = True):
     """coremltools without the converters' optional backends.
 
     `import coremltools` imports transformers, torch and scikit-learn whenever they
@@ -261,6 +462,8 @@ def _import_coremltools():
     (mlx-lm brings transformers, librosa scikit-learn) that took 5.0 to 5.2 s against
     1.3 to 1.6 s with them hidden (2026-10-26). They are hidden only during the import
     and stay importable afterwards (the cleanup's mlx-lm needs transformers).
+    Pass `require_native=False` for pure-Python MIL/package passes (such as
+    `quantize_multifunction_int8`) that do not execute Core ML models.
     """
     import sys
 
@@ -269,14 +472,57 @@ def _import_coremltools():
         sys.modules[name] = None  # an import of it now raises ImportError
     try:
         import coremltools
-        # Absent on Python 3.14, where `import coremltools` still works and only the
-        # first model load fails, blaming an egg install.
-        import coremltools.libcoremlpython  # noqa: F401
+
+        if require_native:
+            # Absent on Python 3.14 and non-macOS hosts, where `import coremltools`
+            # still works and only the first model load fails, blaming an egg install.
+            import coremltools.libcoremlpython  # noqa: F401
     finally:
         for name in hidden:
             if sys.modules.get(name) is None:
                 del sys.modules[name]
     return coremltools
+
+
+def _import_coreml_runtime():
+    """`(runtime, label)` for running compiled Core ML models.
+
+    Prefers loading only `coremltools.libcoremlpython`'s `_MLModelProxy` (~2 ms);
+    falls back to `_import_coremltools()` when the `.so` cannot be found or loaded.
+    """
+    import types
+
+    native = _import_libcoremlpython()
+    if native is not None:
+        proxy_cls = native._MLModelProxy
+
+        def compiled_model(
+            path: str,
+            compute_units: str = _ComputeUnit.ALL,
+            function_name: str | None = None,
+        ):
+            try:
+                return _ProxyCompiledModel(
+                    proxy_cls, path, compute_units, function_name=function_name
+                )
+            except TypeError:
+                if not isinstance(path, str) or (
+                    function_name is not None and not isinstance(function_name, str)
+                ):
+                    raise
+                ct = _import_coremltools()
+                unit = compute_units.name if hasattr(compute_units, "name") else compute_units
+                kwargs = {"compute_units": getattr(ct.ComputeUnit, unit)}
+                if function_name is not None:
+                    kwargs["function_name"] = function_name
+                return ct.models.CompiledMLModel(path, **kwargs)
+
+        runtime = types.SimpleNamespace(
+            ComputeUnit=_ComputeUnit,
+            models=types.SimpleNamespace(CompiledMLModel=compiled_model),
+        )
+        return runtime, "libcoremlpython"
+    return _import_coremltools(), "coremltools"
 
 
 # Inputs of models already dropped (a settings change that swaps the model) that Core ML
@@ -303,6 +549,16 @@ def release_orphaned() -> None:
             _orphaned.remove(held)
 
 
+class _ShortEncoder(NamedTuple):
+    """One short-window Core ML encoder handle: dispatches when `mel_len <= max_frames`,
+    passing `mel[:, :, :input_frames]` (or the full 15 s mel when `input_frames` is None
+    or >= `mel.shape[2]`)."""
+
+    max_frames: int
+    model: object
+    input_frames: int | None = None
+
+
 class CoreMLParakeet:
     """Parakeet v3's four Core ML models; `decode(audio)` for 16 kHz float32 audio.
 
@@ -313,7 +569,12 @@ class CoreMLParakeet:
 
     lead = 0  # samples of silence before each recording
 
-    def __init__(self, folder: Path = COREML_DIR, lead_silence_s: float = 0.0):
+    def __init__(
+        self,
+        folder: Path = COREML_DIR,
+        lead_silence_s: float = 0.0,
+        short_windows: bool = True,
+    ):
         missing = missing_files(folder)
         if missing:
             raise SystemExit(
@@ -325,7 +586,7 @@ class CoreMLParakeet:
 
         start = time.perf_counter()
         try:
-            ct = _import_coremltools()
+            ct, runtime_name = _import_coreml_runtime()
         except ImportError as e:
             raise SystemExit(
                 "parakeet-coreml needs coremltools and its native library, which has no Python 3.14 "
@@ -334,8 +595,9 @@ class CoreMLParakeet:
         # Every array handed to predict(), by address, kept until Core ML has let go (_predict).
         self._held: dict[int, np.ndarray] = {}
         self._pinned: priority.PinnedFiles | None = None
+        self._short_encs: tuple[_ShortEncoder, ...] = ()
         self._last_used = start
-        logger.info(f"import coremltools {time.perf_counter() - start:.1f}s")
+        logger.info(f"import {runtime_name} {time.perf_counter() - start:.1f}s")
         units = ct.ComputeUnit
         took: dict[str, float] = {}
         prepared: list[str] = []  # Neural Engine models slow enough to have been prepared
@@ -361,6 +623,8 @@ class CoreMLParakeet:
                 f"Core ML prepared {', '.join(prepared)} for the Neural Engine instead of reading "
                 "its cache: a first load, or macOS had cleared that cache"
             )
+        if short_windows:
+            self._load_short_windows(folder, units.CPU_AND_NE, ct.models.CompiledMLModel)
         vocab = json.loads((folder / FILES[4]).read_text())
         self.vocab = {int(k): v for k, v in vocab.items()}
         self.lead = int(lead_silence_s * SAMPLE_RATE)
@@ -374,6 +638,70 @@ class CoreMLParakeet:
                 f"Pinned Core ML weights ({self._pinned.bytes / 2**20:.1f} MB in "
                 f"{len(self._pinned.paths)} files)"
             )
+
+    def _load_short_windows(self, folder: Path, compute_units, loader) -> None:
+        """Build/load weight-shared shorter-window encoder functions synchronously.
+
+        Uses built-in multifunction functions when present (Bark 3.0 Pro's `short8` in
+        `Encoder_v2.mlmodelc`), else derives `w5`/`w8` locally from Parakeet v3's 15 s
+        encoder (`coreml_windows.ensure_short_encoder`). Runs inside __init__ so
+        STT_PRIMER prepares their Neural Engine cache in its helper subprocess and
+        _finish_stt_load loads the warm handles under lifecycle_lock (Core ML load holds
+        Python's GIL and must not overlap an active recording, #244).
+        """
+        from loguru import logger
+
+        try:
+            builtin = coreml_windows.builtin_short_windows(folder)
+            if builtin:
+                enc_path = str(folder / FILES[1])
+                specs = [(enc_path, fn, max_f, in_f) for fn, max_f, in_f in builtin]
+            elif coreml_windows.can_build_short_windows(folder):
+                short_dir = coreml_windows.ensure_short_encoder(folder)
+                if short_dir is None:
+                    return
+                enc_path = str(short_dir)
+                specs = [(enc_path, fn, mf, mf) for fn, mf in coreml_windows.SHORT_WINDOWS]
+            else:
+                return
+
+            loaded: list[_ShortEncoder] = []
+            took: list[str] = []
+            prepared: list[str] = []
+            for path, func_name, max_frames, input_frames in specs:
+                began = time.perf_counter()
+                model = loader(
+                    path,
+                    compute_units=compute_units,
+                    function_name=func_name,
+                )
+                ended = time.perf_counter()
+                self._last_used = ended
+                seconds = ended - began
+                took.append(f"{func_name} {seconds:.1f}s")
+                if seconds > PREPARED_S:
+                    prepared.append(func_name)
+                loaded.append(_ShortEncoder(max_frames, model, input_frames))
+            self._short_encs = tuple(loaded)
+            logger.info("Core ML short windows: " + ", ".join(took))
+            if prepared:
+                logger.warning(
+                    f"Core ML prepared {', '.join(prepared)} for the Neural Engine instead of "
+                    "reading its cache: a first load, or macOS had cleared that cache"
+                )
+        except Exception as e:
+            logger.warning(f"Core ML short windows unavailable ({e}); using 15s window")
+
+    def _encoder_for(self, mel_len: int) -> tuple[object, int | None]:
+        """Smallest ready encoder window covering `mel_len` frames, else the 15 s default.
+
+        Returns `(model, input_frames)` where `input_frames` is the mel width the function
+        declares (`None` means pass the full 15 s mel without slicing).
+        """
+        for entry in getattr(self, "_short_encs", ()):
+            if mel_len <= entry.max_frames:
+                return entry.model, entry.input_frames
+        return self.enc, None
 
     def pieces(self) -> PieceDecoder:
         """A PieceDecoder for one recording, every piece within one window, already
@@ -399,7 +727,17 @@ class CoreMLParakeet:
         are C-contiguous and keep their dtype, so coremltools makes no temporary of
         its own, and nothing else in Python refers to them once predict() returns.
         """
-        own = {name: np.array(value, order="C", copy=True) for name, value in inputs.items()}
+        own = {
+            name: np.array(
+                value,
+                dtype=np.float32
+                if isinstance(value, np.ndarray) and value.dtype == np.float16
+                else None,
+                order="C",
+                copy=True,
+            )
+            for name, value in inputs.items()
+        }
         for array in own.values():
             self._held[id(array)] = array
         return model.predict(own)
@@ -417,7 +755,8 @@ class CoreMLParakeet:
         release_orphaned()
 
     def close(self) -> None:
-        """Release the pinned Core ML BNNS weight mappings."""
+        """Release the pinned Core ML BNNS weight mappings and any short-window handles."""
+        self._short_encs = ()
         pinned = getattr(self, "_pinned", None)
         if pinned is not None:
             self._pinned = None
@@ -449,9 +788,12 @@ class CoreMLParakeet:
         mel = self._predict(
             self.pre, {"audio_signal": x, "audio_length": np.array([pcm.size], np.int32)}
         )
-        enc = self._predict(
-            self.enc, {"mel": mel["mel"], "mel_length": mel["mel_length"].astype(np.int32)}
-        )
+        mel_len = mel["mel_length"].astype(np.int32)
+        enc_model, input_frames = self._encoder_for(int(mel_len.reshape(-1)[0]))
+        mel_in = mel["mel"]
+        if input_frames is not None and input_frames < mel_in.shape[2]:
+            mel_in = mel_in[:, :, :input_frames]
+        enc = self._predict(enc_model, {"mel": mel_in, "mel_length": mel_len})
         frames = enc["encoder"]
 
         def joint(t: int, out) -> tuple[int, int]:

@@ -37,7 +37,7 @@ FLUIDAUDIO_DIR = (
     / SUBFOLDER
 )
 LEFT, CHUNK, RIGHT = 70, 7, 7  # encoder frames: 5.6 s / 0.56 s / 0.56 s
-ENCODER = f"nemotron_unified_encoder_streaming_{LEFT}_{CHUNK}_{RIGHT}.mlmodelc"  # fp16
+ENCODER = f"nemotron_unified_encoder_streaming_{LEFT}_{CHUNK}_{RIGHT}_int8.mlmodelc"
 FILES = (
     ENCODER,
     "nemotron_unified_decoder.mlmodelc",
@@ -207,7 +207,7 @@ def missing_files(folder: Path) -> list[str]:
 
 def model_folder() -> Path:
     """FluidAudio's copy when complete, else the Hugging Face cache at REVISION,
-    downloading only FILES (about 1.2 GB) the first time."""
+    downloading only FILES (about 620 MB) the first time."""
     if not missing_files(FLUIDAUDIO_DIR):
         return FLUIDAUDIO_DIR
     from huggingface_hub import snapshot_download
@@ -236,10 +236,11 @@ class NemotronStream:
     """The streaming models, loaded once; `start()` before each recording, then
     `add(audio)` as it arrives and `step()` to decode what it allows into `text`.
 
-    The encoder runs on all compute units, as FluidAudio runs the fp16 encoder; the
-    decoder and joint on the CPU. The Neural Engine sometimes gives up on a streaming
-    prediction ("ANE op async execution has timed out", #85): the encoder is then
-    loaded again and the step retried once.
+    The int8 encoder is pinned to CPU_AND_NE (#92: half the disk and 1.19 GB less peak
+    memory than fp16 on ALL, and faster per step; int8 on ALL falls back to GPU and is
+    1.28x slower). The decoder and joint run on the CPU. The Neural Engine sometimes
+    gives up on a streaming prediction ("ANE op async execution has timed out", #85):
+    the encoder is then loaded again and the step retried once.
     """
 
     def __del__(self) -> None:
@@ -249,7 +250,7 @@ class NemotronStream:
         orphan_held(self)
 
     def __init__(self, folder: Path | None = None, language: str = "auto"):
-        from .coreml import CoreMLParakeet, _import_coremltools
+        from .coreml import CoreMLParakeet, _import_coreml_runtime
 
         # Core ML's late release of input arrays crashes Python 3.12+ (coremltools 9.0,
         # v2t #66): borrow CoreMLParakeet's guard, which keeps each input referenced.
@@ -260,7 +261,7 @@ class NemotronStream:
         missing = missing_files(folder)
         if missing:
             raise FileNotFoundError(f"Nemotron preview needs {', '.join(missing)} in {folder}")
-        ct = _import_coremltools()
+        ct, _ = _import_coreml_runtime()
         self._ct, self.folder = ct, folder
         self._held: dict[int, np.ndarray] = {}
         self.prompt = np.array([LANGUAGES[language]], np.int32)
@@ -276,7 +277,9 @@ class NemotronStream:
 
     def _load_encoder(self):
         ct = self._ct
-        return ct.models.CompiledMLModel(str(self.folder / ENCODER), compute_units=ct.ComputeUnit.ALL)
+        return ct.models.CompiledMLModel(
+            str(self.folder / ENCODER), compute_units=ct.ComputeUnit.CPU_AND_NE
+        )
 
     def start(self) -> None:
         """Forget the last recording: no audio, no text, the decoder at its start."""

@@ -7,21 +7,97 @@ are separate tests.
 
 <noscript><p><a href="../assets/benchmarks.json">Download the recorded benchmark data (JSON).</a></p></noscript>
 
-## Marimo notebook
+## Mac speech model intake notebook { #marimo-notebook }
 
-The [STT model intake notebook](https://github.com/lucharo/voice2text/blob/main/utils/model_intake/intake.py)
-compares Mac speech models and engines by accuracy, wait and size. It reads local grid results;
-a [working browser embed is tracked in #121](https://github.com/lucharo/voice2text/issues/121).
+Explore all 32 recorded Mac speech-to-text runs across 16 models and 7 engines (accuracy vs wait,
+accuracy vs disk size, parallel trade-offs, reported vs local scores, engine matrix and raw table).
+This notebook covers **Mac speech recognition only**; iPhone transcription and cleanup benchmarks
+stay separate above.
+
+- **Measured:** 29 September – 29 October 2026 on one Apple M4 Pro (one model on the GPU or Neural Engine at a time).
+- **Datasets:** 8 public labelled sets — LibriSpeech clean, other and long; FLEURS Spanish; AMI far-field (room mic) and headset (AMI-Cleaned); Earnings22 original chunks and cleaned (6 whole calls). Personal dictations and audio are excluded.
+- **Scorer:** Open ASR Leaderboard normalisation and compound-merging word alignment (`utils/asr_grid/oasr`).
+
+<div class="intake-toolbar" markdown="0">
+  <a class="intake-action intake-action--primary" href="../intake/" target="_blank" rel="noopener">Open full-page ↗</a>
+  <a class="intake-action" href="../assets/intake-snapshot.json">Download snapshot (JSON)</a>
+  <a class="intake-action" href="https://github.com/lucharo/voice2text/blob/main/utils/model_intake/intake.py" target="_blank" rel="noopener">Notebook source</a>
+</div>
+
+<div class="intake-frame-wrap" markdown="0">
+  <iframe class="intake-frame" src="../intake/" title="Mac speech-to-text model intake notebook (read-only)" loading="lazy"></iframe>
+</div>
+
+<noscript><p><a href="../intake/">Open the read-only STT model intake notebook</a> or <a href="../assets/intake-snapshot.json">download the aggregate snapshot (JSON)</a>.</p></noscript>
+
+Run the original live notebook locally against `~/.v2t/eval/grid` with `just intake`
+(`uvx marimo run --sandbox utils/model_intake/intake.py`). When no local grid exists, the same
+notebook falls back to the committed `utils/model_intake/snapshot.json`.
+
+## Where each model stands (December 2026) { #landscape }
+
+Changes landed on 13 and 14 December made the default faster on short dictations, and two other models
+cheaper to run. Each panel compares one model before and after, on one machine and one measure, so read
+across a panel, not between panels.
+
+![Before and after this week's changes, one panel per model: Parakeet v3 on Core ML by dictation length (M4 Pro, wait after you let go), Bark 3.0 Pro (M1 Pro, wait after you let go) and the Nemotron live preview (M4 Pro, time per clip while you speak). Every value is labelled; hollow circles are before, filled circles after, with an arrow between them.](images/model-landscape-2026-12.png)
+
+- **The default, Parakeet v3 on Core ML, is about twice as fast on short dictations.** The speech step
+  after you let go fell from 36 to 18 ms for dictations up to 3 s and from 41 to 23 ms at 3 to 5 s on an
+  M4 Pro, with the same words on all 508 test clips ([#332](https://github.com/lucharo/voice2text/pull/332)),
+  and the model loads in 0.17 s instead of 0.59 s ([#321](https://github.com/lucharo/voice2text/pull/321)).
+  On a Mac, cleanup (about 0.17 s) is now most of the wait; on the iPhone it is about 90% of it.
+- **Bark 3.0 Pro halves its wait** (187 to 93 ms on an M1 Pro, the same 8.6% word errors) with an 8-bit
+  encoder and an 8 s window ([#341](https://github.com/lucharo/voice2text/pull/341)). It has not been
+  timed beside Parakeet on the same machine, so which is faster is not known.
+- **The Nemotron live preview uses about 1.2 GB less memory and half the disk**, and 0.89 of the time
+  ([#336](https://github.com/lucharo/voice2text/pull/336)).
+- **The most accurate models are still the slowest.** Qwen3-ASR 1.7B catches 88% of dictionary terms
+  against 66% for the default with cleanup, and Cohere Transcribe 2 Nano does best in Tube noise, but both
+  take 2 to 6 times as long, and Cohere Transcribe 2 Nano is not a v2t option
+  ([#70](https://github.com/lucharo/voice2text/issues/70#issuecomment-7674453605),
+  [#289](https://github.com/lucharo/voice2text/pull/289)).
+- **Cleanup: Qwen3.5 0.8B stays the default.** The 2B and 4B models take 2 to 4 times as long for about one
+  point better formatting; Apple's model formats best but takes about 1.2 s on a Mac
+  ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
+- **A 16 GB Mac runs the defaults comfortably** (0.13 GB for speech, 2.5 GB for cleanup, measured one at a
+  time; [#208](https://github.com/lucharo/voice2text/issues/208#issuecomment-7681692434)).
+
+Memory figures for Core ML leave out what the Neural Engine itself holds, and the cleanup times were taken
+on a busy Mac, so read them as rough. Full tables: [#92](https://github.com/lucharo/voice2text/issues/92#issuecomment-7690706248).
 
 ## Devices tested { #on-the-iphone }
 
-All phone benchmarks ran on an iPhone 16 Pro, in a separate benchmark app. The iOS app was also tried on an iPhone 17 Pro. See [iPhone and iPad](iphone.md) for setup and device limits. These measurements do not establish performance on other devices or newer app builds.
+All phone speech and cleanup benchmarks ran on an iPhone 16 Pro (benchmark app, plus 330 real dictations up to 17.8 min logged in [#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816), where speech wait stayed flat at **0.16–0.20 s** and Apple Intelligence cleanup took **1.65–2.82 s** median, ~90% of the Done-to-text wait). The iOS app was also tried on an iPhone 17 Pro. See [iPhone and iPad](iphone.md) for setup and device limits. These measurements do not establish performance on other devices or newer app builds.
+
+## In noise: the Tube and the street { #in-noise }
+
+To test transit noise, 150 LibriSpeech clips were mixed with recorded noise at six levels, from
+20 dB to −10 dB signal-to-noise ratio, and also scored clean. The noise came from DEMAND's metro, station, street and bus
+recordings, and from twelve real London Underground recordings ([#279](https://github.com/lucharo/voice2text/issues/279),
+[PR #289](https://github.com/lucharo/voice2text/pull/289), measured on a Mac in December 2026).
+
+- Without a denoiser, every model stays under 3% word errors down to 0 dB on DEMAND noise.
+- Real Tube noise is much harder. At −10 dB, v2t's default (Parakeet v3, Core ML) makes 43.6%
+  errors on the Tube sets, against 23.5% on DEMAND's.
+- Cohere Transcribe 2 Nano holds up best on the Mac: 8.9 points fewer errors than the default at
+  −10 dB on the Tube sets, level with Wispr Flow's cloud service. It is not a v2t option yet.
+- A denoiser (DeepFilterNet 3) before the model never helps: it changes little down to 5 dB and
+  adds errors at 0 dB and below.
+
+The noise is added to clean read speech, so these levels do not map one to one onto a phone held
+on a train. The full tables, the method and the commands are in
+[Transit and street noise](https://github.com/lucharo/voice2text/blob/main/utils/asr_grid/README.md#transit-and-street-noise).
 
 ## Keyboard correctness
 
 Unit and Simulator tests cover typing rules, the dictionary and Swift/Python cleanup-guard parity.
-Synthetic swipe traces test decoder quality. Real-finger accuracy, iPad device behaviour and phone
-keystroke latency have not been benchmarked.
+Synthetic swipe traces test decoder quality in CI. On real typing logs from one iPhone 16 Pro
+(12 December 2026, 300 keyboard sessions, 42,976 events,
+[#75](https://github.com/lucharo/voice2text/issues/75#issuecomment-7680761222)), **70% of real-finger
+swipes were kept** (44 of 63 decoded), **0.03% of taps were read as swipes** (2 of 6,426),
+autocorrect kept **89%** (90 applied, 10 taken back), and median key-to-suggestions-bar latency was
+**5.0 ms** (11.3 ms p95 across 4,598 keys). iPad hardware behaviour has not been benchmarked yet.
 
 ??? note "Methods and sources"
 
@@ -38,4 +114,4 @@ keystroke latency have not been benchmarked.
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-11-11 · commit `641c3a0` · verified against code._
+_Last reviewed: 2026-12-13 · verified against code and bundled Mac intake snapshot._

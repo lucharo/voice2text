@@ -7,9 +7,8 @@
 
 !!! note "Where to get it"
 
-    Install v2t from the [App Store](https://apps.apple.com/app/id6831059370). Every change goes to TestFlight first, for the testers
-    the maintainer invites, and reaches the App Store in a later release. This page describes the app
-    as of 6 November 2026. Send problems as a
+    Install v2t from the [App Store](https://apps.apple.com/app/id6831059370). Every change goes to TestFlight first, for invited
+    testers, and reaches the App Store in a later release. Send problems as a
     [GitHub issue](https://github.com/lucharo/voice2text/issues), or through TestFlight's
     **Send Beta Feedback** if you test it there.
 
@@ -29,11 +28,7 @@
   works for typing."; the keyboard's mic opens that message. The same goes for the iPad mini (5th
   generation), iPad Air (3rd and 4th generation), iPad (8th, 9th and 10th generation), iPad Pro 11-inch
   (1st and 2nd generation) and iPad Pro 12.9-inch (3rd and 4th generation).
-- **Measured so far:** the speech and cleanup models on one iPhone 16 Pro, in a separate benchmark
-  app, and the app itself on an iPhone 17 Pro (TestFlight build 1). No result from build
-  3, the one described here, has been reported from a phone yet. No other iPhone model has been
-  tested. v2t has never run on an iPad, and the project will claim iPad support only once an
-  M-series iPad and the iPad mini (A17 Pro) pass an end-to-end test.
+- **Measured so far:** the speech and cleanup models on an iPhone 16 Pro (benchmark app), and the app itself on iPhone 16 Pro and iPhone 17 Pro. v2t has not been end-to-end tested on an iPad yet, and the project will claim full iPad support once an M-series iPad and an iPad mini (A17 Pro) pass an end-to-end test.
 
 The app picks the model for you. It asks iOS whether the device can run Apple Intelligence and makes
 one choice:
@@ -65,7 +60,7 @@ section shows what your device got and why, says so when your iPhone model is un
 4. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
    transcription works offline.
 
-The app has four tabs: **Try**, a field to type or dictate into; **History**; **Dictionary**; and **Settings**. A
+The app has **Try**, a field to type or dictate into; **Notes**; **History**; **Dictionary**; and **Settings**. A
 step you skip stays at the top of **Try** with the button that finishes it. Afterwards, **Settings** › **Permissions**
 shows whether the keyboard, Full Access and the microphone are on. iOS asks for the microphone the first time you
 dictate.
@@ -134,6 +129,18 @@ the keys, newest first; scroll for older ones. Tap one to type it again, or hold
 goes back to where you were, and the keyboard key at the bottom left goes back to the letters. After a dictation,
 the clock in the strip opens the same list. The keyboard shows the newest 20 and needs Full Access to see them.
 
+### Voice notes
+
+In **Notes**, tap the microphone to record and **Stop and save** to keep the text. Notes work without adding the keyboard.
+
+On an iPhone with an Action button, open iOS **Settings** › **Action Button** › **Shortcut** › **Choose a Shortcut**.
+Under **v2t**, choose **Record a Voice Note**. Press and hold the button to start. Press and hold again, or tap
+**Save** on the recording Live Activity, to stop and save. The shortcut needs microphone access, a prepared speech
+model and Live Activities enabled for v2t. iOS may ask you to unlock or bring v2t forward.
+
+v2t transcribes on the device and keeps notes there, separate from History. Open a note to copy or share its text.
+If saving is interrupted, **Finish saving note** in Notes retries the stopped recording.
+
 ### The microphone session
 
 The keyboard dictates through it. The mic key turns it on when it is off (it opens v2t once), or
@@ -141,11 +148,13 @@ turn it on yourself with **Keep the mic ready**, in v2t's **Settings**.
 
 - iOS shows the orange microphone dot while the session is on. v2t keeps only what you say between
   tapping the mic and tapping Done or Cancel; it records and saves nothing else.
-- **Microphone**, in **Settings** › **Advanced**, picks where v2t records from. **This iPhone** (the default)
-  uses the phone's own microphone even with AirPods connected, so music in other apps keeps playing
-  as it would without v2t. **Connected headset** uses AirPods or a wired headset; with AirPods, music
-  drops to call quality while the session is on. The app and the recording view show the
-  microphone's name. None of this has been checked on a phone yet.
+- **Switch microphone from the keyboard, even while recording:** tap the microphone's name in the
+  recording strip, the ready strip or the recent dictations drawer to switch between **This iPhone**
+  (or iPad) and a **Connected headset** without opening v2t. Switching mid-dictation keeps everything
+  you have already said. You can also set the default in **Settings** › **Advanced** › **Microphone**:
+  **This iPhone** (default) uses the built-in mic even with AirPods connected so music keeps playing
+  at full quality; **Connected headset** uses AirPods or a wired headset (with AirPods, music drops
+  to call quality while the session is on).
 - The session turns off 15 minutes after your last dictation. Change that with **Keep the mic
   ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
   yourself, as below. A dictation still being transcribed by then is stopped with it.
@@ -161,8 +170,11 @@ flowchart LR
 
 - **Cleanup** runs only on a device that can run Apple Intelligence, with Apple Intelligence turned
   on. It adds punctuation and capitals, drops "um" and repeated words, writes numbers as digits and
-  uses your dictionary's spellings. Any other word it changes reverts to what you said. Cleanup adds
-  about a second. Turn it off with **Tidy punctuation**; the switch is greyed out
+  uses your dictionary's spellings. Any other word it changes reverts to what you said. Across 330
+  real iPhone 16 Pro dictations up to 17.8 minutes
+  ([#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816)), speech
+  transcription stays at **0.16–0.20 s** after Done while cleanup takes **1.65–2.82 s** median
+  (about 90% of the wait). Turn it off with **Tidy punctuation**; the switch is greyed out
   when Apple Intelligence is off or not ready, or when the device can't run it.
 - **Dictionary** has two lists. **Spell exactly** holds names and jargon: cleanup spells them as
   written, and the keyboard never autocorrects them. **Replace** turns what v2t heard into what you
@@ -212,6 +224,12 @@ when you hold the space bar and slide. Their settings are in the app's **Keyboar
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.
+- **Learn from typing:** on by default in **Settings › Keyboard**. The keyboard counts words and
+  word pairs you type and keep (counts only, never sentences, never in password, one-time-code, card
+  or secure fields) to adapt next-word suggestions, completions and autocorrect to how you write. A
+  new word you type and keep three times stops being corrected and appears in suggestions. Counts
+  stay on this device and never sync to iCloud; turn the switch off to pause learning while keeping
+  existing counts, or tap **Reset learned suggestions** at any time to delete them.
 - **Hide the keyboard** with the chevron at the right end of the suggestion bar (on the iPad, the
   hide key in the bottom row).
 - **Keyboard debug log:** off unless you turn it on, in the app's **Advanced** › **Debugging** section
@@ -241,9 +259,9 @@ iOS limits every third-party keyboard, v2t's included:
 - A keyboard never sees taps outside itself, so it cannot hide when you tap away; the app you type
   in decides that. Use the chevron.
 - The globe and microphone below the keys on Face ID iPhones belong to iOS. v2t asks iOS to
-  disable that microphone, since its own mic key dictates. Whether iOS then hides it or only greys
-  it out has not been checked on a phone. If it still shows, Settings › General › Keyboard ›
-  **Enable Dictation** off removes it, for Apple's keyboard too.
+  disable that microphone (`hasDictationKey`), since its own mic key dictates, but iOS still draws
+  it beside v2t's red mic key. Turning off Settings › General › Keyboard › **Enable Dictation**
+  removes it (for Apple's keyboard too).
 
 ## Troubleshooting
 
@@ -290,11 +308,16 @@ in apps that refuse other keyboards. v2t cannot change it.
 Each part was measured separately, and the gaps are listed too. Details and sources:
 [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
 
-- **Transcription:** speech models timed and scored on one iPhone 16 Pro, in a benchmark app.
-- **Cleanup:** Apple Intelligence scored on the same iPhone 16 Pro, also in a benchmark app.
-- **Keyboard:** swipe accuracy comes from simulated touches, autocorrect from checks against Apple's
-  keyboard and lists of real misspellings, and the typing rules from tests in the iPhone Simulator.
-  Nobody has measured accuracy with real fingers, or anything on an iPad.
+- **Transcription:** speech models timed and scored on one iPhone 16 Pro in a benchmark app, plus
+  330 real dictations up to 17.8 minutes where speech wait stayed at 0.16–0.20 s
+  ([#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816)).
+- **Cleanup:** Apple Intelligence scored on the same iPhone 16 Pro in a benchmark app, and timed
+  across those 330 real dictations at 1.65–2.82 s median (~90% of the Done-to-text wait).
+- **Keyboard:** typing rules and autocorrect are covered by unit and Simulator tests; on real
+  iPhone 16 Pro typing logs (12 December 2026, 300 sessions,
+  [#75](https://github.com/lucharo/voice2text/issues/75#issuecomment-7680761222)), 70% of real-finger
+  swipes were kept (44 of 63), 0.03% of taps were read as swipes (2 of 6,426), and median
+  key-to-suggestions-bar time was 5.0 ms. Nothing has been measured on a physical iPad yet.
 
 ## Build it yourself
 

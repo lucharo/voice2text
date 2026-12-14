@@ -612,3 +612,17 @@ engine = "fluidaudio"
 precision = "int8"
 disk_gb = 0.633
 note = "The parakeet-v3-coreml files through FluidAudio's Swift decode, as the iPhone runs them."
+
+[systems."qwen3-asr-1.7b-coreml"]
+model = "qwen3-asr-1.7b"
+engine = "coreml"
+precision = "int8"
+disk_gb = 2.356
+note = "mattt/qwen3-asr-1.7b-coreml: 8 s AudioEncoder on ANE + block-16 stateful TextDecoder (ctx=1024) on GPU/CPU (#64)."
+
+[systems."qwen3-asr-1.7b-coreml-ane"]
+model = "qwen3-asr-1.7b"
+engine = "coreml"
+precision = "int8"
+disk_gb = 2.668
+note = "xpchu/Qwen3-ASR-1.7B-CoreML-ANE: 8 s encoder + 4-part stateful decoder (prefill 128, decode 1, ctx=512), both on the Apple Neural Engine (#64)."
