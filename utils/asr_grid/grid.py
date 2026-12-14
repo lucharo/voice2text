@@ -726,13 +726,12 @@ class MLXWhisper:
 
 def _coreml_model_folder(repo: str, package: str = "v2t") -> Path:
     """Resolve the Core ML model directory used by `ParakeetCoreML` for `repo`: where
-    `package`'s v2t reads it (its own compiled copy, for Bark 3.0 Pro), else
-    ~/.v2t/eval/grid-models/<name>-coreml."""
+    `package`'s v2t reads Parakeet v3, else ~/.v2t/eval/grid-models/<name>-coreml."""
     sys.path.insert(0, str(REPO))
     coreml = importlib.import_module(f"{package}.coreml")
 
-    if repo == coreml.COREML_REPO or repo == getattr(coreml, "BARK_PRO_REPO", None):
-        return coreml.model_folder(repo=repo)
+    if repo == coreml.COREML_REPO:
+        return coreml.model_folder()
     return EVAL / "grid-models" / f"{repo.split('/')[-1].lower()}-coreml"
 
 
