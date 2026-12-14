@@ -5358,7 +5358,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual([r["current"] for r in self._pickers(cfg)["transcription"]], [False] * 5 + [True])
 
     def test_pickers_survive_an_ollama_url_that_does_not_parse(self):
-        row = self._pickers(config.Config(ollama_url="http://[::1"))["cleanup"][-1]
+        row = next(r for r in self._pickers(config.Config(ollama_url="http://[::1"))["cleanup"] if r["id"] == "ollama")
 
         self.assertEqual((row["downloaded"], row["available"], row["note"]), (None, True, "on http://[::1"))
 
@@ -5376,10 +5376,9 @@ class V2TSmokeTests(unittest.TestCase):
     def test_cleanup_picker_leaves_a_remote_ollama_selectable_as_it_cannot_see_its_models(self):
         cfg = config.Config(ollama_url="http://gpu-box:11434")
 
-        row = self._pickers(cfg)["cleanup"][-1]
+        row = next(r for r in self._pickers(cfg)["cleanup"] if r["id"] == "ollama")
 
-        self.assertEqual((row["id"], row["downloaded"], row["available"], row["note"]),
-                         ("ollama", None, True, "on gpu-box"))
+        self.assertEqual((row["downloaded"], row["available"], row["note"]), (None, True, "on gpu-box"))
 
     def test_transcription_picker_adds_a_hand_set_model_as_a_ticked_row_that_cannot_be_picked(self):
         cfg = config.Config(backend="whisper", stt_model="mlx-community/whisper-small")
@@ -5424,7 +5423,12 @@ class V2TSmokeTests(unittest.TestCase):
                     (f"mlx:{backends.MLX_CLEANUP_QUALITY}", "Qwen3.5 4B", False, True, False,
                      "downloads 3.1 GB on first use"),
                     ("ollama", "Ollama · qwen3:4b", bool(pulled), bool(pulled), False, note),
+                    ("apple", "Apple Intelligence (on this Mac)", None, True, False, "built into macOS"),
                 ])
+                # only Apple's row needs a check the menu app makes (#129)
+                self.assertEqual([(r["id"], r["requires"]) for r in rows if r["requires"]],
+                                 [("apple", "apple-intelligence")])
+                self.assertIsNone(rows[-1]["size_gb"])  # no "0 GB" in the window's phrase
 
     def test_cleanup_picker_ticks_off_and_each_row_writes_its_engine_and_model(self):
         rows = self._pickers(config.Config(cleanup_enabled=False, cleanup_engine="ollama"))["cleanup"]

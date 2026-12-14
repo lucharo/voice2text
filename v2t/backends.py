@@ -13,7 +13,10 @@ import copy
 import ctypes
 import json
 import mmap
+import os
+import queue
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -642,6 +645,7 @@ class ModelChoice(NamedTuple):
     label: str
     size_gb: float
     extra: str = ""  # the voice2text[extra] it needs, if any
+    requires: str = ""  # what this Mac must have for the menu to list it ("apple-intelligence")
 
 
 # The menu app's Transcription Model picker, in menu order.
@@ -2831,7 +2835,159 @@ class OllamaCleanup(_ChunkedCleanup):
         return "".join(parts), ttft, limited
 
 
-CLEANUP = {"mlx": MLXCleanup, "ollama": OllamaCleanup}
+# Apple's on-device model (Apple Intelligence, macOS 26), measured on an M1 Pro 16 GB over 600
+# public clips (#129): it kept 99.21% of the words, formatted WER 25.65% (the lowest of the
+# cleanup models), 1.19 s median per clip against 0.17 s for Qwen3.5-0.8B, an 8.7 MB helper
+# (the model runs in a macOS system service), no fallbacks, the guard reverted 4 chunks.
+APPLE_CLEANUP_MODEL = "apple-intelligence"
+APPLE_HELPER_FLAG = "--apple-cleanup"
+APPLE_START_S = 10.0  # the helper's first line, its availability check, comes at once
+APPLE_CHUNK_S = 40.0  # the helper gives up on a chunk itself after 30 s
+
+
+def apple_frame(chunk: str) -> str:
+    """How Apple's model is handed one chunk: labelled as dictation in a quoted block, so it
+    cleans the text instead of answering it (#126). The iPhone app's CleanupPrompt.appleFrame
+    (ios/Packages/V2TKeyboardCore) is the same string; its CleanupTests pins it."""
+    return f'Dictation:\n"""\n{chunk}\n"""\nCleaned:'
+
+
+def apple_helper() -> list[str] | None:
+    """The command that runs Apple's model: the menu app's own executable, which macOS lets
+    use FoundationModels (`Voice2Text --apple-cleanup`, v2t/native/AppleCleanup.swift). The
+    app that started this engine says where it is; otherwise the installed one."""
+    executable = os.environ.get("V2T_APP_EXECUTABLE", "")
+    if not executable or not Path(executable).is_file():
+        from . import menubar
+
+        executable = str(menubar.app_executable()) if menubar.installed() else ""
+    return [executable, APPLE_HELPER_FLAG] if executable else None
+
+
+class AppleCleanup(_ChunkedCleanup):
+    """Cleanup with Apple's on-device model, through the menu app's helper process.
+
+    The prompt is the iPhone app's (ios/Shared/Cleaner.swift): the cleanup system prompt with
+    the dictionary as the session's instructions, each chunk in `apple_frame`, greedy, at most
+    3x the chunk's words; the guards are the other engines' (`_ChunkedCleanup`). A chunk the
+    model fails on (a 30 s timeout, a refusal) keeps its words as heard and counts in
+    `last_stats["failed"]`; when Apple Intelligence is unavailable or the helper is missing or
+    dies, `cleanup` raises, so the dictation keeps the words as heard and the log says why.
+    """
+
+    default_model = APPLE_CLEANUP_MODEL
+
+    def __init__(self, model: str = "", url: str = "", command: list[str] | None = None):
+        self.model_id = APPLE_CLEANUP_MODEL
+        self.command = command
+        self.last_stats = {}
+        self._process: subprocess.Popen | None = None
+        self._lines: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._failed = 0
+
+    def _start(self) -> subprocess.Popen:
+        command = self.command or apple_helper()
+        if command is None:
+            raise RuntimeError(
+                "Apple Intelligence cleanup runs through the Voice2Text menu app, which is not "
+                "installed (brew install --cask voice2text, or v2t menubar install)"
+            )
+        process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
+        )
+        lines: queue.Queue = queue.Queue()
+
+        def read() -> None:  # a thread, so a hung helper cannot hang the dictation
+            with process.stdout:  # closed here, at the helper's end, not under this read
+                for line in process.stdout:
+                    lines.put(line)
+            lines.put(None)
+
+        threading.Thread(target=read, daemon=True, name="apple-cleanup").start()
+        self._lines = lines
+        hello = self._reply(process, APPLE_START_S)
+        if "ready" not in hello:
+            self._stop(process)
+            raise RuntimeError(
+                f"Apple Intelligence is unavailable on this Mac ({hello.get('unavailable', hello)})"
+            )
+        return process
+
+    def _reply(self, process: subprocess.Popen, timeout: float) -> dict:
+        try:
+            line = self._lines.get(timeout=timeout)
+        except queue.Empty:
+            self._stop(process)
+            raise RuntimeError(f"the Apple Intelligence helper did not answer in {timeout:.0f}s") from None
+        if line is None:
+            code = self._stop(process, grace_s=2)
+            raise RuntimeError(f"the Apple Intelligence helper exited (status {code})")
+        try:
+            return json.loads(line)
+        except ValueError:
+            self._stop(process)
+            raise RuntimeError(f"the Apple Intelligence helper answered {line.strip()[:80]!r}") from None
+
+    def _generate(self, chunk: str, mode: str):
+        request = {
+            "instructions": self._messages(chunk, mode)[0]["content"],
+            "prompt": apple_frame(chunk),
+            "max_tokens": max(64, 3 * len(_WORDS.findall(chunk))),
+        }
+        with self._lock:
+            if self._process is None or self._process.poll() is not None:
+                self._process = self._start()
+            process = self._process
+            try:
+                process.stdin.write(json.dumps(request) + "\n")
+                process.stdin.flush()
+                reply = self._reply(process, APPLE_CHUNK_S)
+            except (OSError, RuntimeError):
+                self._stop(process)
+                self._process = None
+                raise
+        if "text" not in reply:
+            self._failed += 1
+            from loguru import logger
+
+            logger.warning(f"Apple Intelligence kept a chunk as heard ({reply.get('error', reply)})")
+            return chunk, None, False
+        return reply["text"], None, False
+
+    def cleanup(self, text: str, mode: str = "casual"):
+        self._failed = 0
+        result = super().cleanup(text, mode)
+        self.last_stats["failed"] = self._failed
+        return result
+
+    @staticmethod
+    def _stop(process: subprocess.Popen, grace_s: float = 0) -> int:
+        """Ends `process`: closes its stdin, which ends a helper waiting for a request, and
+        kills it if it has not exited after `grace_s`; returns its exit status. Its stdout
+        closes in the reader thread once the helper has gone."""
+        try:
+            process.stdin.close()
+        except OSError:  # a dead helper's pipe
+            pass
+        try:
+            code = process.wait(timeout=grace_s) if grace_s else process.poll()
+        except subprocess.TimeoutExpired:
+            code = None
+        if code is None:
+            process.kill()
+            code = process.wait()
+        return code
+
+    def close(self) -> None:
+        """Ends the helper (it also ends by itself when this process goes and its stdin closes)."""
+        with self._lock:
+            process, self._process = self._process, None
+        if process is not None:
+            self._stop(process, grace_s=2)
+
+
+CLEANUP = {"mlx": MLXCleanup, "ollama": OllamaCleanup, "apple": AppleCleanup}
 
 # The menu app's Cleanup Model picker, in menu order, smallest model first.
 CLEANUP_CHOICES = (
@@ -2841,6 +2997,8 @@ CLEANUP_CHOICES = (
     ModelChoice("mlx", MLX_CLEANUP_QUALITY, "Qwen3.5 4B", 3.1),
     # Ollama pulls its own models: v2t never downloads this one
     ModelChoice("ollama", "", "Ollama · qwen3:4b", 2.5),
+    # macOS runs it: nothing to download; listed only where Apple Intelligence is on
+    ModelChoice("apple", "", "Apple Intelligence (on this Mac)", 0, requires="apple-intelligence"),
 )
 
 
@@ -2868,6 +3026,7 @@ _LABELS = {
     "Qwen3.5-4B-4bit": "Qwen3.5-4B",
     "qwen3:4b-instruct-2507": "qwen3:4b",  # the tag Ollama's library no longer serves
     "qwen3:4b-instruct-2507-q4_K_M": "qwen3:4b",
+    APPLE_CLEANUP_MODEL: "Apple Intelligence",
 }
 
 
@@ -2880,7 +3039,7 @@ def short_model(name: str) -> str:
 if __name__ == "__main__":
     # ponytail: pure-logic checks only; live model calls are covered by `v2t bench`.
     assert set(STT) == {"parakeet", "parakeet-coreml", "whisper", "qwen3-asr"}
-    assert set(CLEANUP) == {"mlx", "ollama"}
+    assert set(CLEANUP) == {"mlx", "ollama", "apple"}
     assert ParakeetSTT.streaming and not WhisperSTT.streaming
     assert QwenASRSTT.streaming and QwenASRSTT.previews is False
     assert short_model(QWEN_ASR_DEFAULT) == "qwen3-asr"

@@ -41,7 +41,7 @@ def cmd_run(argv: list[str]) -> int:
     )
     p.add_argument("--model", help="override STT model")
     p.add_argument(
-        "--cleanup-engine", choices=["mlx", "ollama"], help="override cleanup engine"
+        "--cleanup-engine", choices=["mlx", "ollama", "apple"], help="override cleanup engine"
     )
     p.add_argument("--cleanup-model", help="override cleanup model")
     p.add_argument(

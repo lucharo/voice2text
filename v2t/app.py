@@ -1271,6 +1271,7 @@ class VoiceToText:
             if preview or (speech and not getattr(backends.STT[new.backend], "streaming", False)):
                 self.preview = None  # its settings changed, or the new speech model cannot stream
             if cleanup:
+                getattr(self.cleaner, "close", lambda: None)()  # a helper process (Apple Intelligence)
                 self.cleaner = None
             if speech or preview or cleanup:
                 self._free_models()  # before any load: the old and new never share memory
