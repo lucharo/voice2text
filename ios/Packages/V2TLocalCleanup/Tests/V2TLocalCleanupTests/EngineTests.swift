@@ -6,6 +6,22 @@ import Testing
 /// converted model's folder (628 MB, not in the repository). With V2T_LOCAL_CLEANUP_REFERENCE naming the phone
 /// run's rows (`<job>.coreml.jsonl` from utils/phone_bench, #343), it also cleans the first
 /// V2T_LOCAL_CLEANUP_LIMIT (default 40) of that run's chunks and compares each with what the phone's bench arm wrote.
+/// A model folder that will not load (here, an empty one).
+struct EngineLoadFailureTests {
+  @Test func aModelThatWillNotLoadIsNotTriedForEveryChunk() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "v2t-no-model-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let engine = LocalCleanupEngine(folder: folder)
+
+    await #expect(throws: LocalCleanupEngine.Failure.loadFailed) { try await engine.clean("um ship it", mode: .casual) }
+    #expect(engine.loadHasFailed)
+    await #expect(throws: LocalCleanupEngine.Failure.loadFailed) { try await engine.clean("um ship it", mode: .casual) }
+    // an explicit load tries again
+    await #expect(throws: (any Error).self) { try await engine.load() }
+    #expect(engine.loadHasFailed)
+  }
+}
+
 struct EngineTests {
   static let env = ProcessInfo.processInfo.environment
   static let folder = env["V2T_LOCAL_CLEANUP_MODEL"].map { URL(fileURLWithPath: $0) }

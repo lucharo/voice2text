@@ -149,6 +149,19 @@ struct Cleaning {
     }
   }
 
+  /// A dictation (a recovered one, with no prewarm before it) is the first to load a model that will not load:
+  /// the model stops being used, here on a device without Apple Intelligence where it ran by itself.
+  @Test func aFailedLoadDuringADictationStopsUsingTheModel() async throws {
+    let s = try service(downloaded: true)
+    #expect(s.cleanup(for: appleOff) == .localModel)
+    let run = try #require(LocalCleanupHook.run)
+
+    await #expect(throws: LocalCleanupEngine.Failure.loadFailed) { _ = try await run("um so we ship it", .casual) }
+
+    #expect(s.loadFailed)
+    #expect(s.cleanup(for: appleOff) == .dictionaryOnly)
+  }
+
   @Test func deletingGoesBackToApplesModel() throws {
     let s = try service(downloaded: true)
     s.pick()

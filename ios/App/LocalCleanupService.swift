@@ -219,9 +219,16 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     if let engine { return engine }
     let e = LocalCleanupEngine(model: store.model, folder: store.folder)
     engine = e
-    LocalCleanupHook.run = { chunk, mode in
-      let r = try await e.clean(chunk, mode: mode)
-      return (r.text, r.capped)
+    LocalCleanupHook.run = { [weak self] chunk, mode in
+      do {
+        let r = try await e.clean(chunk, mode: mode)
+        return (r.text, r.capped)
+      } catch LocalCleanupEngine.Failure.loadFailed {
+        // a load from a dictation (a recovered one, before any prewarm) failed: stop using the model, as a failed
+        // prepare does, so Apple's model (or none) cleans the next one
+        await MainActor.run { self?.loadFailed = true }
+        throw LocalCleanupEngine.Failure.loadFailed
+      }
     }
     return e
   }

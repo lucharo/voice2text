@@ -35,6 +35,8 @@ public final class LocalCleanupEngine: @unchecked Sendable {
     case unexpectedModel(String)
     case timedOut
     case notLoaded
+    /// The model would not load (damaged files, not enough memory): `clean` stops trying until `load()` succeeds.
+    case loadFailed
   }
 
   public let model: LocalCleanupModel
@@ -44,6 +46,8 @@ public final class LocalCleanupEngine: @unchecked Sendable {
   private var loaded: Loaded?
   /// Bumped by `unload()`: a load that started before it ends without keeping the model.
   private let generation = OSAllocatedUnfairLock(initialState: 0)
+  /// The last load failed: `clean` throws `Failure.loadFailed` without trying again, until `load()` succeeds.
+  private let failedLoad = OSAllocatedUnfairLock(initialState: false)
   private static let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup")
 
   public init(model: LocalCleanupModel = .qwen25, folder: URL) {
@@ -57,6 +61,22 @@ public final class LocalCleanupEngine: @unchecked Sendable {
   /// loaded.
   @discardableResult
   public func load() async throws -> Bool {
+    do {
+      let loadedNow = try await loadOnce()
+      failedLoad.withLock { $0 = false }
+      return loadedNow
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      failedLoad.withLock { $0 = true }
+      throw error
+    }
+  }
+
+  /// Whether the last load failed (and `clean` refuses to try again).
+  public var loadHasFailed: Bool { failedLoad.withLock { $0 } }
+
+  private func loadOnce() async throws -> Bool {
     let started = generation.withLock { $0 }
     if try await onQueue({ self.loaded != nil }) { return false }
     let tokenizer = try await AutoTokenizer.from(modelFolder: folder)
@@ -88,9 +108,12 @@ public final class LocalCleanupEngine: @unchecked Sendable {
   public func isLoaded() async -> Bool { (try? await onQueue { self.loaded != nil }) ?? false }
 
   /// Cleans one chunk (at most `LocalCleanupPrompt.chunkWords` words), loading the model first when it is not
-  /// loaded. `timeLimit` counts from when the model starts on the chunk, not the load.
+  /// loaded; throws `Failure.loadFailed` when it will not load. `timeLimit` counts from when the model starts on the
+  /// chunk, not the load.
   public func clean(_ chunk: String, mode: CleanupMode, timeLimit: Duration = .seconds(30)) async throws -> Cleaned {
-    try await load()
+    // a model that failed to load is not loaded again for every chunk: only an explicit load() retries
+    if failedLoad.withLock({ $0 }) { throw Failure.loadFailed }
+    do { try await load() } catch is CancellationError { throw CancellationError() } catch { throw Failure.loadFailed }
     let flag = CancelFlag()
     return try await withTaskCancellationHandler {
       try await onQueue {
