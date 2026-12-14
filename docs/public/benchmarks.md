@@ -45,7 +45,9 @@ across a panel, not between panels.
 - **The default, Parakeet v3 on Core ML, is about twice as fast on short dictations.** The speech step
   after you let go fell from 36 to 18 ms for dictations up to 3 s and from 41 to 23 ms at 3 to 5 s on an
   M4 Pro, with the same words on all 508 test clips ([#332](https://github.com/lucharo/voice2text/pull/332)),
-  and the model loads in 0.17 s instead of 0.59 s ([#321](https://github.com/lucharo/voice2text/pull/321)).
+  The faster model loader ([#321](https://github.com/lucharo/voice2text/pull/321)) saves about 0.4 s, but
+  loading the two short windows adds 0.5 s, so the engine starts in 0.82 s instead of 0.69 s (warm, M4 Pro):
+  a tenth of a second more, once, when the engine starts.
   On a Mac, cleanup (about 0.17 s) is now most of the wait; on the iPhone it is about 90% of it.
 - **Bark 3.0 Pro halves its wait** (187 to 93 ms on an M1 Pro, the same 8.6% word errors) with an 8-bit
   encoder and an 8 s window ([#341](https://github.com/lucharo/voice2text/pull/341)). It has not been
@@ -65,6 +67,38 @@ across a panel, not between panels.
 
 Memory figures for Core ML leave out what the Neural Engine itself holds, and the cleanup times were taken
 on a busy Mac, so read them as rough. Full tables: [#92](https://github.com/lucharo/voice2text/issues/92#issuecomment-7690706248).
+
+### Every speech model on one Mac { #frontier }
+
+Each point is one model: word errors against the wait after you let go, on 300 English clips of 2 to
+35 s, on one M4 Pro. Hollow points are before 13 December, filled points after. The line joins the best
+trade-offs: nothing to its lower left exists.
+
+![Word errors against the wait after you let go for 17 speech models on an M4 Pro. Parakeet v3 on Core ML, the default, moves from 47 to 31 ms with the same 2.78% word errors; Bark 3.0 Pro moves from 72 to an estimated 36 ms at 2.68%. Cohere Transcribe 2B (1.77%, 175 ms) and Parakeet Unified (2.12%, 184 ms) are the most accurate. Every point is labelled with its name, word errors and wait.](images/speech-frontier-wait-2026-12.png)
+
+- **The default's wait fell from 47 to 31 ms**, with identical text on all 450 clips, Spanish included.
+  The two v2t versions ran clip by clip in one process. On the Spanish clips, 136 of 150 of which run
+  past the new 8 s window, the wait barely moved (0.98 of before).
+- **More accuracy still costs about six times the wait.** Cohere Transcribe 2B (not a v2t option) and
+  Parakeet Unified make a quarter to a third fewer errors, at 175 to 184 ms and 4 to 6.5 times the disk. Most other
+  gaps are inside the 95% ranges, so they are ties.
+- **Bark 3.0 Pro's after point is an estimate**: its October wait on this Mac times the ratio #341
+  measured on an M1 Pro. Its disk change is measured: 1.23 to 0.63 GB, the same as the default.
+
+![The same models, word errors against the disk each takes. Bark 3.0 Pro moves from 1.23 to 0.63 GB; nothing else moved.](images/speech-frontier-disk-2026-12.png)
+
+The Nemotron live preview ([#336](https://github.com/lucharo/voice2text/pull/336)) is not on these
+charts: its words are replaced by the final text. Qwen3-ASR's Core ML ports ([#335](https://github.com/lucharo/voice2text/pull/335))
+and Cohere Transcribe 2 Nano ([#275](https://github.com/lucharo/voice2text/issues/275)) were measured on
+another Mac, so they are left off.
+
+### Cleanup { #cleanup-frontier }
+
+![Cleanup models: Earnings22 formatting errors against time per dictation. On an M1 Pro, Qwen3.5 0.8B 28.24% at 0.17 s, 2B 27.08% at 0.33 s, 4B 26.90% at 0.72 s, Apple's model 25.65% at 1.19 s; on this M4 Pro, 0.8B takes 0.06 s and 2B 0.10 s. Leaving the text as transcribed scores 25.44%.](images/cleanup-frontier-2026-12.png)
+
+On this M4 Pro the default cleanup takes 0.06 s and the 2B model 0.10 s (1.69 times as long, timed
+alternately on the same 600 transcripts). On this formatting score no cleanup model beats leaving the
+text as transcribed (25.44%). Apple's model cannot run on this Mac, so it appears with its M1 Pro time only.
 
 ## Devices tested { #on-the-iphone }
 
