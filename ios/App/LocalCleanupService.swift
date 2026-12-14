@@ -67,11 +67,12 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     }
   }
 
-  /// Picks the downloaded model: it runs from the next dictation when it is on the device, otherwise once its
-  /// download, which starts now, has finished.
+  /// Picks the downloaded model: it runs from the next dictation when it is on the device (loaded now, so a model
+  /// that cannot load says so here and Apple's model stays in use), otherwise once its download, which starts now,
+  /// has finished.
   func pick() {
     setPicked(true)
-    if isReady { prewarm() } else { download() }
+    if isReady { prepare() } else { download() }
   }
 
   /// Picks Apple's model: stops a download under way (a later one resumes it) and frees the model's memory. Its
@@ -88,12 +89,33 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
   }
 
   /// Loads the model ahead of a dictation that will use it (the microphone session warming up), so the first
-  /// cleanup does not wait for the load.
-  func prewarm(for recommendation: Recommendation? = nil) {
-    guard isReady, let engine else { return }
-    if let recommendation, cleanup(for: recommendation) != .localModel { return }
+  /// cleanup does not wait for the load. Not while cleanup is off: then nothing would use its ~800 MB.
+  func prewarm(for recommendation: Recommendation) {
+    guard isReady, settings.cleanupEnabled, cleanup(for: recommendation) == .localModel, let engine else { return }
     Task.detached(priority: .utility) { try? await engine.load() }
   }
+
+  /// Loads the model on the device, showing it as getting ready; a model that cannot load shows why and gives the
+  /// cleanup back to Apple's model (or none). Its first load after a download compiles it for the Neural Engine.
+  func prepare() {
+    guard task == nil else { return }
+    task = Task {
+      defer { task = nil }
+      phase = .preparing
+      do {
+        let t0 = ContinuousClock.now
+        if try await installEngine().load() { log.info("loaded in \((ContinuousClock.now - t0).seconds, privacy: .public) s") }
+        phase = .idle
+      } catch {
+        log.error("load failed: \(String(describing: error), privacy: .public)")
+        phase = .failed(Self.loadFailed)
+        setPicked(false)
+      }
+    }
+  }
+
+  /// The download, install or load under way, for tests to wait on.
+  var work: Task<Void, Never>? { task }
 
   /// Downloads, checks and unpacks the model, then loads it once so the Neural Engine compile happens here and not
   /// during a dictation. Cancelling or a failure clears the pick, so Apple's model (or none) stays in use.
@@ -104,7 +126,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     task = Task {
       defer { task = nil; refresh() }
       do {
-        let needed = store.model.archiveBytes + store.model.installedBytes + 200_000_000
+        let needed = store.spaceNeeded(downloadedBytes: store.downloadedBytes)
         if let free = Self.freeBytes(), free < needed {
           throw Failure.space(ByteCountFormatter.string(fromByteCount: needed, countStyle: .file))
         }
@@ -120,7 +142,15 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
         refresh()
         phase = .preparing
         let t0 = ContinuousClock.now
-        try await installEngine().load()
+        do {
+          try await installEngine().load()
+        } catch {
+          // the model stays on the device: Try again loads it again (prepare)
+          log.error("first load failed: \(String(describing: error), privacy: .public)")
+          phase = .failed(Self.loadFailed)
+          setPicked(false)
+          return
+        }
         log.info("first load took \((ContinuousClock.now - t0).seconds, privacy: .public) s")
         phase = .idle
       } catch is CancellationError {
@@ -175,12 +205,15 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
 
   enum Failure: Error { case space(String) }
 
+  static var loadFailed: String {
+    "It couldn't load on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"). Try again, or delete it and download it again."
+  }
+
   static func message(for error: Error) -> String {
     switch error {
     case Failure.space(let needed): "Not enough space: it needs about \(needed) free while it downloads."
     case let e as LocalizedError where e.errorDescription != nil: e.errorDescription!
     case let e as URLError where e.code == .notConnectedToInternet: "You're offline. Try again when you're connected."
-    case is LocalCleanupEngine.Failure: "It downloaded but couldn't load on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")."
     default: "The download stopped. Try again to carry on."
     }
   }

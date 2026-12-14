@@ -133,6 +133,20 @@ struct Cleaning {
     #expect(try service(downloaded: false).cleanup(for: appleOff) == .dictionaryOnly)
   }
 
+  /// Stand-in files the tokenizer cannot read: picking the model loads it, says it could not, and gives the cleanup
+  /// back to Apple's model; Try again (the same pick) does the same rather than leaving it picked.
+  @Test func aModelThatCannotLoadSaysSoAndGoesBackToApplesModel() async throws {
+    let s = try service(downloaded: true)
+    for _ in 0..<2 {
+      s.pick()
+      await s.work?.value
+      #expect(s.phase == .failed(LocalCleanupService.loadFailed))
+      #expect(!s.picked)
+      #expect(!Settings(defaults: defaults).localCleanupPicked)
+      #expect(s.cleanup(for: appleOn) == .appleIntelligence)
+    }
+  }
+
   @Test func deletingGoesBackToApplesModel() throws {
     let s = try service(downloaded: true)
     s.pick()

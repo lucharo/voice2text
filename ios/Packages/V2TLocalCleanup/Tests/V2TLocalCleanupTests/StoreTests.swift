@@ -149,6 +149,32 @@ struct StoreTests {
     #expect(!FileManager.default.fileExists(atPath: s.archive.path))
   }
 
+  /// A fresh download needs room for the whole archive, the extracted model beside it and the reserve.
+  @Test func aFreshDownloadNeedsRoomForTheArchiveAndTheModel() {
+    let s = LocalCleanupStore(root: root)
+    #expect(s.downloadedBytes == 0)
+    #expect(s.spaceNeeded(downloadedBytes: s.downloadedBytes)
+      == s.model.archiveBytes + s.model.installedBytes + LocalCleanupStore.reserveBytes)
+  }
+
+  /// A paused download already holds part of the archive on the device: only the rest needs room.
+  @Test func aResumedDownloadNeedsRoomOnlyForTheRest() throws {
+    let s = LocalCleanupStore(root: root)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let plist: [String: Any] = ["NSURLSessionResumeBytesReceived": NSNumber(value: Int64(500_000_000)), "NSURLSessionDownloadURL": "https://example.com/x"]
+    try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: s.resumeData)
+
+    #expect(s.downloadedBytes == 500_000_000)
+    #expect(s.spaceNeeded(downloadedBytes: s.downloadedBytes)
+      == s.model.archiveBytes - 500_000_000 + s.model.installedBytes + LocalCleanupStore.reserveBytes)
+  }
+
+  @Test func unreadableResumeDataCountsAsNothingDownloaded() throws {
+    let s = LocalCleanupStore(root: root)
+    try write("not a property list", to: s.resumeData)
+    #expect(s.downloadedBytes == 0)
+  }
+
   /// An error page, or a refused resume, starts again from the beginning; a cancel or no network keeps what a
   /// later try resumes from.
   @Test func whichResumeFailuresStartAgain() {

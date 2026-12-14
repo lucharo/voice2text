@@ -38,6 +38,25 @@ public struct LocalCleanupStore: Sendable {
   /// Bytes the model takes on the device, a partial download included.
   public var bytes: Int64 { Self.bytes(in: root) }
 
+  /// Free space a download needs before it starts: the rest of the archive (all of it, less what a paused download
+  /// already holds), the extracted model, which sits beside the archive until the archive is deleted, and a reserve
+  /// so the phone is not left full.
+  public func spaceNeeded(downloadedBytes: Int64 = 0) -> Int64 {
+    max(0, model.archiveBytes - downloadedBytes) + model.installedBytes + Self.reserveBytes
+  }
+
+  public static let reserveBytes: Int64 = 200_000_000
+
+  /// How much of the archive a paused download already holds, from URLSession's resume data (its
+  /// `NSURLSessionResumeBytesReceived`); 0 when there is none or it cannot be read.
+  public var downloadedBytes: Int64 {
+    guard let data = try? Data(contentsOf: resumeData),
+          let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+          let received = (plist["NSURLSessionResumeBytesReceived"] as? NSNumber)?.int64Value
+    else { return 0 }
+    return min(received, model.archiveBytes)
+  }
+
   public enum InstallError: Error, Equatable, LocalizedError {
     case checksumMismatch(expected: String, found: String)
     case incomplete(missing: [String])
