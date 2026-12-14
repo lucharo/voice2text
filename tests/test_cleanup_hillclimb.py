@@ -262,6 +262,22 @@ class RunFiles(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text())["clean"],
                          hc.guard(hc._variants()["v2+train3"], "so um we ship it", "So we ship it."))
 
+    def test_reguard_redoes_a_cleanup_of_another_asrs_drafts(self):
+        va = self.nano_csv("so um we ship it")
+        run = self.root / "runs" / "va@nano" / "v2+train3@0.8b.jsonl"
+        run.parent.mkdir(parents=True)
+        run.write_text(json.dumps({
+            "id": "c1", "draft": "so um we ship it", "clean": "stale", "model": "So we ship it.",
+            "model_parts": ["So we ship it."], "limited_parts": [False],
+            "stats": {"chunks": 1, "guarded": 0, "limited": 0}, "seconds": 0}) + "\n")
+
+        with unittest.mock.patch.object(hc, "VA", va), \
+                unittest.mock.patch.object(sys, "argv", ["cleanup_hillclimb.py", "reguard", "--set", "va@nano"]):
+            hc.main()
+
+        self.assertEqual(json.loads(run.read_text())["clean"],
+                         hc.guard(hc._variants()["v2+train3"], "so um we ship it", "So we ship it."))
+
     def test_reguard_reads_a_sampling_suffix_written_in_exponent_form(self):
         self.assertEqual(hc.run_variant("v2+train3+t1e-05p1rp1@gguf-x"), hc._variants()["v2+train3"])
 

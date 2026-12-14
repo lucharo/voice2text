@@ -1183,7 +1183,7 @@ def main() -> None:
     text.add_argument("--length-guard-only", action="store_true", help="the length guard without keep_spoken_words")
     v.set_defaults(fn=cmd_va_csv)
     g = sub.add_parser("reguard")
-    g.add_argument("--set", default="dev", choices=SETS)
+    g.add_argument("--set", default="dev", type=set_name, help=f"{', '.join(SETS)} or va@<grid system>")
     g.set_defaults(fn=cmd_reguard)
     e = sub.add_parser("apple-export")
     e.add_argument("--variants", default="casual")
