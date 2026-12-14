@@ -66,7 +66,7 @@ url = "http://localhost:11434"
 | `transcription.preview` | `backend`, `nemotron` | Source of preview words; does not change final text |
 | `transcription.preview_language` | `auto` or a code listed below | Language hint for the Nemotron preview |
 | `cleanup.enabled` | Boolean | Enable the cleanup model (new menu-app setups start with `false`) |
-| `cleanup.engine` | `mlx`, `ollama` | Local in-process MLX or an Ollama server |
+| `cleanup.engine` | `mlx`, `ollama`, `apple` | Local in-process MLX, an Ollama server, or Apple Intelligence on this Mac |
 | `cleanup.model` | Model ID or Ollama tag | Blank uses the engine's default |
 | `cleanup.mode` | `casual`, `strict` | [Cleanup behaviour](../guide.md#casual-or-strict-cleanup) |
 | `cleanup.per_app` | Boolean | Pick raw (`none`) vs `cleanup` by frontmost app when cleanup is enabled (default `true`) |
@@ -113,6 +113,8 @@ Core ML also supports the English-only `ConwayResearch/Underdog-Bark-3.0-Pro` mo
 ## Cleanup models { #cleanup-models }
 
 The MLX default is `mlx-community/Qwen3.5-0.8B-4bit`. The Ollama default is `qwen3:4b-instruct-2507-q4_K_M`; pull it with `ollama pull qwen3:4b-instruct-2507-q4_K_M` before use.
+
+`apple` uses Apple's on-device model (Apple Intelligence) through the menu app; it needs macOS 26 with Apple Intelligence turned on, and the menu's **Cleanup** list shows **Apple Intelligence (on this Mac)** only on such a Mac. It ignores `cleanup.model`, downloads nothing, and gets the same prompt and word guards as the other models. On an M1 Pro over 600 clips it kept 99.21% of words with the lowest formatted WER of the cleanup models (25.65% on Earnings22), but took 1.19 s per clip at the median against 0.17 s for the default ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)). If Apple Intelligence is unavailable, a dictation keeps the words as heard and `v2t.log` says why.
 
 The default MLX pipeline runs locally. Choosing Ollama sends transcript text (and dictionary terms) to the configured `ollama.url`.
 
