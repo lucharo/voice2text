@@ -59,9 +59,10 @@ across a panel, not between panels.
   take 2 to 6 times as long, and Cohere Transcribe 2 Nano is not a v2t option
   ([#70](https://github.com/lucharo/voice2text/issues/70#issuecomment-7674453605),
   [#289](https://github.com/lucharo/voice2text/pull/289)).
-- **Cleanup: Qwen3.5 0.8B stays the default.** The 2B and 4B models take 2 to 4 times as long for about one
-  point better formatting; Apple's model formats best but takes about 1.2 s on a Mac
-  ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
+- **Cleanup: Qwen3.5 0.8B stays the default.** The 2B and 4B models take 2 to 4 times as long and leave a
+  few more drafts ready to send; Apple's model takes about 1.2 s on a Mac and has not been measured on that
+  test ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130),
+  [cleanup chart](#cleanup-frontier)).
 - **A 16 GB Mac runs the defaults comfortably** (0.13 GB for speech, 2.5 GB for cleanup, measured one at a
   time; [#208](https://github.com/lucharo/voice2text/issues/208#issuecomment-7681692434)).
 
@@ -94,11 +95,21 @@ another Mac, so they are left off.
 
 ### Cleanup { #cleanup-frontier }
 
-![Cleanup models: Earnings22 formatting errors against time per dictation. On an M1 Pro, Qwen3.5 0.8B 28.24% at 0.17 s, 2B 27.08% at 0.33 s, 4B 26.90% at 0.72 s, Apple's model 25.65% at 1.19 s; on this M4 Pro, 0.8B takes 0.06 s and 2B 0.10 s. Leaving the text as transcribed scores 25.44%.](images/cleanup-frontier-2026-12.png)
+![Cleanup models: the share of Voice Arena dictation drafts a reader would leave untouched against time per dictation. No cleanup 47.7%; Qwen3.5 0.8B 50.3% at 0.17 s, 2B 52.3% at 0.33 s (M1 Pro times), 4B 53.6% at 0.72 s from a separate run; on this M4 Pro, 0.8B takes 0.06 s and 2B 0.10 s. Beside it, words kept: 99.0 to 99.5% for every model, Apple's included.](images/cleanup-frontier-2026-12.png)
+
+Cleanup's job is a draft you can send as it is. On Voice Arena's 151 public dictation clips, a judge
+leaves 47.7% of the transcribed drafts untouched; the default cleanup raises that to 50.3% and the 2B
+model to 52.3% ([#254](https://github.com/lucharo/voice2text/pull/254)). The 4B model reached 53.6% in a
+separate run on a different build ([#262](https://github.com/lucharo/voice2text/pull/262)), and Apple's
+model has not been measured on this test. Every model keeps 99.0 to 99.5% of the words said. On another
+Mac, the [dictation leaderboard](https://github.com/lucharo/voice2text/pull/320) put the default cleanup
+after each speech model: it added 0 to 2 points each time, and every one of those gains is within the
+margin of error, so the speech model matters more than the cleanup.
 
 On this M4 Pro the default cleanup takes 0.06 s and the 2B model 0.10 s (1.69 times as long, timed
-alternately on the same 600 transcripts). On this formatting score no cleanup model beats leaving the
-text as transcribed (25.44%). Apple's model cannot run on this Mac, so it appears with its M1 Pro time only.
+alternately on the same 600 transcripts). Scored against a word-for-word transcript, where removing fillers
+counts as a difference, no cleanup model comes closer than the text as transcribed; the chart's footnote
+gives those numbers.
 
 ## Devices tested { #on-the-iphone }
 

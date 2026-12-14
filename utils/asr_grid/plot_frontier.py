@@ -15,8 +15,9 @@ changes (#321, #332, #336, #341), on one Mac. Three charts:
    an M1 Pro (BARK_RATIO), with the same word errors (#341 found them unchanged). Every
    other point is that system's October 2026 cell on this Mac, which this week did not touch.
 2. Speech: the same word errors against the disk the model takes.
-3. Cleanup: Earnings22 formatted word errors against time per clip, from #129 (M1 Pro),
-   with Qwen3.5 0.8B and 2B re-timed on this Mac, interleaved (cleanup_race.py).
+3. Cleanup: Voice Arena's share of drafts a reader would leave untouched (#254, #262) against
+   time per dictation (#129, M1 Pro), with Qwen3.5 0.8B and 2B re-timed on this Mac,
+   interleaved (cleanup_race.py), and words kept beside it as the safety check.
 
 WER is pooled over the 300 clips with the grid's scorer (Open ASR Leaderboard
 normalisation, `grid.edits`) and a 95% interval from resampling clips (`grid.interval`).
@@ -76,6 +77,17 @@ CLEANUP = {
     "apple": ("Apple's on-device model", 99.21, 25.65, 1.193),
 }
 RAW_FORMATTED_WER = 25.44
+# Voice Arena (151 public dictation clips, AMEND judge): share of drafts a reader would leave
+# untouched, with the 95% interval of the gain over no cleanup added to no cleanup's share.
+# 0.8B and 2B: PR #254 (#253), Mac MLX builds, no cleanup 47.7%. 4B: PR #262, llama.cpp on a
+# Linux CPU, judged in a separate run where no cleanup scored 48.3%. Apple's model: not measured.
+VOICE_ARENA_RAW = 47.7
+VOICE_ARENA_RAW_262 = 48.3
+VOICE_ARENA = {  # model -> (untouched %, low, high, source)
+    "Qwen3.5-0.8B": (50.3, 47.7 - 0.7, 47.7 + 6.0, "mac"),
+    "Qwen3.5-2B": (52.3, 47.7 + 1.3, 47.7 + 8.6, "mac"),
+    "Qwen3.5-4B": (53.6, 48.3 + 0.7, 48.3 + 10.6, "linux-cpu"),
+}
 
 INK, MUTED, GRIDC = "#1d2026", "#6b7280", "#e8eaed"
 OFFERED, CANDIDATE = "#1f5f99", "#7a8494"
@@ -265,59 +277,86 @@ def cleanup_chart(path: Path) -> None:
     rows = grid.read_jsonl(CLEANUP_RACE)
     here = {}
     for model in ("Qwen3.5-0.8B", "Qwen3.5-2B"):
-        secs = [r["seconds"] for r in rows if r["model"] == model]
-        here[model] = statistics.median(secs)
+        here[model] = statistics.median(r["seconds"] for r in rows if r["model"] == model)
     loads = [r["load1"] for r in rows]
     pairs: dict[tuple[str, str], dict[str, float]] = {}
     for r in rows:
         pairs.setdefault((r["set"], r["id"]), {})[r["model"]] = r["seconds"]
     ratio = statistics.median(v["Qwen3.5-2B"] / v["Qwen3.5-0.8B"] for v in pairs.values() if len(v) == 2)
-    fig, ax = plt.subplots(figsize=(11, 6.8), dpi=220)
+    fig, (ax, side) = plt.subplots(1, 2, figsize=(14, 7), dpi=220, gridspec_kw={"width_ratios": (2.6, 1)})
     style(ax)
-    ax.axhline(RAW_FORMATTED_WER, ls=(0, (4, 3)), lw=1.2, color=MUTED, zorder=1)
-    ax.text(0.052, RAW_FORMATTED_WER + 0.04, f"No cleanup (text as transcribed): {RAW_FORMATTED_WER:.2f}%",
-            fontsize=9, color=MUTED, va="bottom")
-    f = front([(secs, wer, key) for key, (_, _, wer, secs) in CLEANUP.items()])
-    ax.plot([x for x, _, _ in f], [w for _, w, _ in f], color=MUTED, lw=1.6, zorder=1)
-    texts = []
-    for key, (label, kept, wer, secs) in CLEANUP.items():
-        apple = key == "apple"
-        ax.scatter(secs, wer, s=100, marker="D" if apple else "o", color=OFFERED, edgecolor="white", zorder=4)
-        texts.append(ax.text(secs, wer, f"{label}\n{wer:.2f}%, {secs:.2f} s, {kept:.1f}% of words kept",
-                             fontsize=9, color=INK, fontweight="bold" if "default" in label else "normal"))
+    raw = VOICE_ARENA_RAW
+    ax.axhline(raw, ls=(0, (4, 3)), lw=1.2, color=MUTED, zorder=1)
+    ax.text(0.052, raw + 0.15, f"No cleanup (text as transcribed): {raw:.1f}%", fontsize=9, color=MUTED, va="bottom")
+    texts, front_pts = [], []
+    for key, (untouched, lo, hi, source) in VOICE_ARENA.items():
+        label, _, _, secs = CLEANUP[key]
+        other_run = source != "mac"
+        ax.errorbar(secs, untouched, yerr=[[untouched - lo], [hi - untouched]], fmt="none", ecolor=OFFERED,
+                    elinewidth=1, alpha=0.45, zorder=2)
+        ax.scatter(secs, untouched, s=110, marker="s" if other_run else "o", color=OFFERED, edgecolor="white",
+                   zorder=4)
+        text = f"{label}\n{untouched:.1f}% untouched, {secs:.2f} s"
+        if other_run:
+            text += "\n(separate run, #262)"
+        texts.append(ax.text(secs, untouched, text, fontsize=9, color=INK,
+                             fontweight="bold" if "default" in label else "normal"))
+        front_pts.append((secs, -untouched, key))
         if key in here:
-            ax.scatter(here[key], wer, s=100, marker="o", facecolor="white", edgecolor=OFFERED,
+            ax.scatter(here[key], untouched, s=110, marker="o", facecolor="white", edgecolor=OFFERED,
                        linewidth=1.6, zorder=4)
-            ax.plot([here[key], secs], [wer, wer], ls=(0, (1, 2)), color=OFFERED, lw=1.2, zorder=2)
-            texts.append(ax.text(here[key], wer, f"on this Mac: {here[key]:.2f} s", fontsize=8.5, color=MUTED))
+            ax.plot([here[key], secs], [untouched, untouched], ls=(0, (1, 2)), color=OFFERED, lw=1.2, zorder=2)
+            texts.append(ax.text(here[key], untouched, f"on this Mac: {here[key]:.2f} s", fontsize=8.5,
+                                 color=MUTED))
+    f = front(front_pts)  # upper-left front: more untouched drafts, less time
+    ax.plot([x for x, _, _ in f], [-w for _, w, _ in f], color=MUTED, lw=1.6, zorder=1)
     adjust_text(texts, ax=ax, expand=(1.2, 1.6), arrowprops=dict(arrowstyle="-", color="#b8bec7", lw=0.6))
-    ax.set_xticks([0.05, 0.1, 0.2, 0.5, 1, 2])
-    ax.set_xlim(0.05, 2.5)
-    ax.set_ylim(RAW_FORMATTED_WER - 0.25, None)
+    ax.set_xticks([0.05, 0.1, 0.2, 0.5, 1])
+    ax.set_xlim(0.05, 1.3)
+    ax.set_ylim(46, 60)
     ax.set_xlabel("Cleanup time per dictation, median (seconds, log scale)", color=INK)
-    ax.set_ylabel("Earnings22 words and punctuation wrong (%), lower is better", color=INK)
-    ax.set_title("Cleanup: bigger models format a little better and take 2 to 7 times as long",
+    ax.set_ylabel("Drafts a reader would leave untouched (%), higher is better", color=INK)
+    ax.set_title("Cleanup: bigger models leave a few more drafts ready to send, and take 1.7 to 4 times as long",
                  loc="left", fontweight="bold", color=INK, fontsize=13)
     handles = [
-        plt.Line2D([], [], ls="", marker="o", ms=9, color=OFFERED, label="16 GB M1 Pro, busy (#129)"),
-        plt.Line2D([], [], ls="", marker="D", ms=8, color=OFFERED,
-                   label="Apple's model: M1 Pro only, it cannot run on this Mac"),
+        plt.Line2D([], [], ls="", marker="o", ms=9, color=OFFERED, label="Mac build, judged in #254"),
+        plt.Line2D([], [], ls="", marker="s", ms=9, color=OFFERED, label="Linux CPU build, judged in a separate run (#262)"),
         plt.Line2D([], [], ls="", marker="o", ms=9, mfc="white", mec=OFFERED, mew=1.6,
                    label="same model re-timed on this M4 Pro, interleaved"),
-        plt.Line2D([], [], ls="-", color=MUTED, lw=1.6, label="best trade-offs (M1 Pro)"),
+        plt.Line2D([], [], ls="-", color=MUTED, lw=1.6, label="best trade-offs"),
+        plt.Line2D([], [], ls="", marker="|", ms=12, color=OFFERED, alpha=0.5,
+                   label="bar: 95% range of the gain over no cleanup"),
     ]
-    ax.legend(handles=handles, loc="upper right", frameon=False, fontsize=9, labelcolor=INK)
+    ax.legend(handles=handles, loc="upper left", frameon=False, fontsize=9, labelcolor=INK)
+    # the safety check: how much of what was said each model keeps
+    names = list(CLEANUP)
+    side.set_title("Safety check: words kept (%)", loc="left", fontweight="bold", color=INK, fontsize=11)
+    for i, key in enumerate(names):
+        label, kept, _, _ = CLEANUP[key]
+        side.scatter(kept, i, s=90, marker="D" if key == "apple" else "o", color=OFFERED, zorder=3)
+        side.text(kept + 0.06, i, f"{kept:.2f}%", fontsize=9, color=INK, va="center")
+    side.set_yticks(range(len(names)), [CLEANUP[k][0] for k in names], color=INK, fontsize=9)
+    side.invert_yaxis()
+    side.set_xlim(98.5, 100)
+    side.set_ylim(len(names) - 0.4, -0.8)
+    side.grid(color=GRIDC, lw=0.8, axis="x")
+    side.spines[["top", "right", "left"]].set_visible(False)
+    side.tick_params(axis="y", length=0)
+    side.set_xlabel("words kept (%)", color=INK)
+    e22 = ", ".join(f"{CLEANUP[k][0].split(' (')[0]} {CLEANUP[k][2]:.2f}%" for k in names)
     note = (
-        "Errors, words kept and the M1 Pro times: #129 (issuecomment-7680067130), 600 Parakeet v3 transcripts "
-        "(Earnings22, AMI, LibriSpeech clean and other, 150 each), shipped prompt and guards;\n"
-        "the M1 Pro runs were separate batches on a busy Mac (5-minute load 20 to 95).\n"
-        f"This Mac: Apple M4 Pro, 48 GB; Qwen3.5 0.8B and 2B (4-bit MLX) on the same transcripts, alternating per "
-        f"transcript in one process on 14 Dec, 1-minute load {min(loads):.0f} to {max(loads):.0f} (14 cores);\n"
-        f"per transcript, 2B took {ratio:.2f}× as long as 0.8B. Their scores here matched #129's within 0.2 points. "
-        "Sources: utils/asr_grid/plot_frontier.py."
+        "Untouched drafts: Voice Arena's 151 public dictation clips, judged by its AMEND judge (Claude Opus 5.5). "
+        f"Qwen3.5 0.8B and 2B: #253/#254, Mac MLX builds, no cleanup {raw:.1f}%.\n"
+        f"Qwen3.5 4B: #262, llama.cpp on a Linux CPU, judged in a separate run where no cleanup scored "
+        f"{VOICE_ARENA_RAW_262:.1f}%. Apple's model: not measured on this test (it cannot run on this Mac).\n"
+        "Times and words kept: #129 (16 GB M1 Pro, busy, separate batches, 600 Parakeet v3 transcripts). "
+        f"This Mac (M4 Pro, 48 GB): 0.8B and 2B alternating per transcript on the same 600, 1-minute load "
+        f"{min(loads):.0f} to {max(loads):.0f}; 2B took {ratio:.2f}× as long.\n"
+        "Differences from a word-for-word transcript (Earnings22, removing fillers counts against it): "
+        f"no cleanup {RAW_FORMATTED_WER:.2f}%, {e22} (#129). Sources: utils/asr_grid/plot_frontier.py."
     )
     fig.text(0.01, 0.01, note, fontsize=8, color=MUTED, ha="left", va="bottom")
-    fig.tight_layout(rect=(0, 0.11, 1, 1))
+    fig.tight_layout(rect=(0, 0.12, 1, 1))
     fig.savefig(path)
     plt.close(fig)
     print(path, {k: round(v, 3) for k, v in here.items()}, f"ratio {ratio:.2f}")
