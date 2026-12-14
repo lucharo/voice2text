@@ -34,7 +34,7 @@ v2t --strict
 | `--config` | path | Use this configuration file |
 | `--backend` | `parakeet-coreml`, `parakeet`, `whisper`, `qwen3-asr` | Transcription backend |
 | `--model` | model ID or Core ML folder | Override the transcription model |
-| `--cleanup-engine` | `mlx`, `ollama` | Cleanup engine |
+| `--cleanup-engine` | `mlx`, `ollama`, `apple` | Cleanup engine |
 | `--cleanup-model` | model ID or Ollama tag | Override the cleanup model |
 | `--no-cleanup` | | Skip LLM cleanup |
 | `--casual` | | Light cleanup, the default |
