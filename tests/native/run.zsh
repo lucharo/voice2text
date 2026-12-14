@@ -9,6 +9,7 @@
 #   MenuAppModeTests.swift       the Mac menu's per-app processing mode row (#233)
 #   PillTimerTests.swift         the Mac pill's recording elapsed-time counter
 #   RecentDictationsTests.swift  the Mac Recent dictations menu (#225)
+#   AppleCleanupTests.swift      the Apple Intelligence cleanup's picker rows and helper protocol (#129)
 set -euo pipefail
 repo="${0:A:h:h:h}"
 out="$(mktemp -d)"
@@ -48,6 +49,9 @@ xcrun swiftc -parse-as-library -target "$target" \
 xcrun swiftc -parse-as-library -target "$target" \
   "$out/PillSlice.swift" "$repo/v2t/native/RecentDictationsMenu.swift" "$repo/tests/native/RecentDictationsTests.swift" \
   -framework AppKit -framework ApplicationServices -framework Carbon -lsqlite3 -o "$out/recent-dictations-tests"
+xcrun swiftc -parse-as-library -target "$target" \
+  "$repo/v2t/native/AppleCleanup.swift" "$repo/v2t/native/ModelMenu.swift" "$repo/tests/native/AppleCleanupTests.swift" \
+  -framework AppKit -o "$out/apple-cleanup-tests"
 "$out/dictionary-sync-tests"
 "$out/external-engine-tests"
 "$out/input-audio-tests"
@@ -57,3 +61,4 @@ xcrun swiftc -parse-as-library -target "$target" \
 "$out/menu-app-mode-tests"
 "$out/pill-timer-tests"
 "$out/recent-dictations-tests"
+"$out/apple-cleanup-tests"
