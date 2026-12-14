@@ -65,7 +65,7 @@ section shows what your device got and why, says so when your iPhone model is un
 4. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
    transcription works offline.
 
-The app has four tabs: **Try**, a field to type or dictate into; **History**; **Dictionary**; and **Settings**. A
+The app has **Try**, a field to type or dictate into; **Notes**; **History**; **Dictionary**; and **Settings**. A
 step you skip stays at the top of **Try** with the button that finishes it. Afterwards, **Settings** › **Permissions**
 shows whether the keyboard, Full Access and the microphone are on. iOS asks for the microphone the first time you
 dictate.
@@ -133,6 +133,18 @@ Tap the clock at the left of the suggestion bar, or hold the mic key, to see you
 the keys, newest first; scroll for older ones. Tap one to type it again, or hold it to copy it. ✕ at the top right
 goes back to where you were, and the keyboard key at the bottom left goes back to the letters. After a dictation,
 the clock in the strip opens the same list. The keyboard shows the newest 20 and needs Full Access to see them.
+
+### Voice notes
+
+In **Notes**, tap the microphone to record and **Stop and save** to keep the text. Notes work without adding the keyboard.
+
+On an iPhone with an Action button, open iOS **Settings** › **Action Button** › **Shortcut** › **Choose a Shortcut**.
+Under **v2t**, choose **Record a Voice Note**. Press and hold the button to start. Press and hold again, or tap
+**Save** on the recording Live Activity, to stop and save. The shortcut needs microphone access, a prepared speech
+model and Live Activities enabled for v2t. iOS may ask you to unlock or bring v2t forward.
+
+v2t transcribes on the device and keeps notes there, separate from History. Open a note to copy or share its text.
+If saving is interrupted, **Finish saving note** in Notes retries the stopped recording.
 
 ### The microphone session
 
@@ -212,6 +224,12 @@ when you hold the space bar and slide. Their settings are in the app's **Keyboar
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.
+- **Learn from typing:** on by default in **Settings › Keyboard**. The keyboard counts words and
+  word pairs you type and keep (counts only, never sentences, never in password, one-time-code, card
+  or secure fields) to adapt next-word suggestions, completions and autocorrect to how you write. A
+  new word you type and keep three times stops being corrected and appears in suggestions. Counts
+  stay on this device and never sync to iCloud; turn the switch off to pause learning while keeping
+  existing counts, or tap **Reset learned suggestions** at any time to delete them.
 - **Hide the keyboard** with the chevron at the right end of the suggestion bar (on the iPad, the
   hide key in the bottom row).
 - **Keyboard debug log:** off unless you turn it on, in the app's **Advanced** › **Debugging** section
@@ -241,9 +259,9 @@ iOS limits every third-party keyboard, v2t's included:
 - A keyboard never sees taps outside itself, so it cannot hide when you tap away; the app you type
   in decides that. Use the chevron.
 - The globe and microphone below the keys on Face ID iPhones belong to iOS. v2t asks iOS to
-  disable that microphone, since its own mic key dictates. Whether iOS then hides it or only greys
-  it out has not been checked on a phone. If it still shows, Settings › General › Keyboard ›
-  **Enable Dictation** off removes it, for Apple's keyboard too.
+  disable that microphone (`hasDictationKey`), since its own mic key dictates, but iOS still draws
+  it beside v2t's red mic key. Turning off Settings › General › Keyboard › **Enable Dictation**
+  removes it (for Apple's keyboard too).
 
 ## Troubleshooting
 

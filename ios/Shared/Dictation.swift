@@ -123,6 +123,8 @@ enum DictationChannel {
   static let stop = "es.luischav.v2t.dictation.stop"
   /// Cancel after Done: the app stops transcribing that dictation and keeps nothing of it.
   static let cancel = "es.luischav.v2t.dictation.cancel"
+  /// The keyboard changed `Settings.microphoneChoice`: the app applies it to a warm or listening session (#248).
+  static let microphoneChanged = "es.luischav.v2t.dictation.microphone"
   static let changed = "es.luischav.v2t.dictation.changed"
   /// The app's iCloud sync wrote downloaded dictionary entries or learned words: a keyboard open meanwhile (a
   /// background push can sync while it is) reloads the words autocorrect leaves alone.

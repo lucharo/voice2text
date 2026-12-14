@@ -7,7 +7,11 @@ receives nothing about you or your use of it.
 
 - **Your speech** is transcribed on the device. The recording and the text stay on it.
 - **What you type** with the v2t keyboard stays on the device, apart from the words you keep
-  (below). The keyboard asks for Full Access only so it can ask the v2t app to record; it sends
+  (below). When **Learn from typing** is on, the keyboard keeps local counts of words and word pairs
+  you type and keep so next-word suggestions and autocorrect adapt to your writing; it stores counts
+  only (never sentences or order), never counts password, one-time-code, card or secure fields, and
+  never syncs those counts to iCloud. You can turn it off or reset the counts in **Settings › Keyboard**.
+  The keyboard asks for Full Access so it can ask the v2t app to record and store learned counts; it sends
   nothing anywhere.
 - **Cleanup** with Apple Intelligence runs on the device too.
 - **History** is kept on the device until you delete it, in the app or by deleting the app.
