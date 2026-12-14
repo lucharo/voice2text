@@ -11,7 +11,8 @@ reference text for the scorer. Writes three jobs under <dir>:
 
 - `main/`: Apple's model with today's prompt and chunks against the Core ML model (`anemll-prefix`: the
   prompt's KV cache kept between dictations, 768-token context, 2 chunks, 6-bit weights, 128-token prefill)
-  on the same dictations, with Parakeet loaded beside it so `mb` is the app's footprint with both.
+  on the same dictations. (Its memory beside Parakeet is its own footprint plus Parakeet's, measured on
+  their own: loading both needs Parakeet's 632 MB of models staged in Res/models and built into the app.)
 - `levers/`: on the first 30 dictations, the same model without the kept cache, and with 64-token prefill.
 - `background/`: the Core ML arm with `keepalive: audio`, which run_coreml_cleanup.sh sends to the
   background partway through, to see whether cleanup keeps running there as v2t does while it records.
@@ -85,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     chat_name = "qwen-casual.json"
     ins_name = "dictations.jsonl"
     coreml = {"id": "coreml", "runtime": "anemll-prefix", "model": a.model,
-              "options": {"prompt": chat_name, "chunk_words": str(a.chunk_words), "speech": "true"}}
+              "options": {"prompt": chat_name, "chunk_words": str(a.chunk_words)}}
     jobs = {
         "main": {"name": "coreml-cleanup-343", "set": "cleanup", "inputs": ins_name, "block": 25, "order": "abba",
                  "arms": [{"id": "afm", "runtime": "afm", "options": {"prompt": afm_name}}, coreml]},
