@@ -190,6 +190,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let stray = StrayTouchLog(target: nil, action: nil)
     stray.keys = keyboardView
     stray.onStray = { [weak self] p, hit in self?.dlog("stray", [.init("p", .pt(p)), .init("in", .s(hit))]) }
+    stray.keysTook = { [weak kv = keyboardView] in kv?.took($0) ?? true }
+    stray.onLost = { [weak self] p, cancelled, holders in
+      self?.dlog("lost", [.init("p", .pt(p)), .init("cancelled", .b(cancelled)), .init("by", .s(holders.joined(separator: " ")))])
+    }
     view.addGestureRecognizer(stray)
     view.bringSubviewToFront(panel)  // the recording view covers the keys (key previews draw outside them)
     let h = view.heightAnchor.constraint(equalToConstant: SuggestionBar.height + layout.height)

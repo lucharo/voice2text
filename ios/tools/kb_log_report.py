@@ -159,6 +159,8 @@ class Report:
     # word's other gaps); a long gap there means the finger likely tapped and the touch never reached the keys
     dropped: list = field(default_factory=list)
     stray: Counter = field(default_factory=Counter)  # stray lines: touches that landed off the keys, by view
+    lost: Counter = field(default_factory=Counter)  # lost lines: touches on the keys the keys never got, by recognisers
+    lost_cancelled: int = 0  # of those, how many iOS cancelled
     exercises: ExerciseReport | None = None
 
 
@@ -649,6 +651,9 @@ def analyse(events: list[dict]) -> Report:
             key_at = None  # the bar a delete brings back is not the last character's
         elif e == "stray":
             r.stray[ev.get("in", "?")] += 1
+        elif e == "lost":
+            r.lost[ev.get("by") or "none"] += 1
+            r.lost_cancelled += bool(ev.get("cancelled"))
         elif e == "down":
             if ev.get("n") is not None:
                 swipe_lifts_by_n.pop(ev["n"], None)  # a fresh keyboard process reusing gesture numbers drops any stale entry
@@ -861,6 +866,11 @@ def text_report(r: Report) -> str:
         out += [f"    {a} -> {b} ({c}, {x:.1f}x)" for a, b, c, x in r.dropped[:10]]
     if r.stray:
         out += ["", "Touches off the keys", "  " + ", ".join(f"{k} {n}" for k, n in r.stray.most_common())]
+    if r.lost:
+        n = sum(r.lost.values())
+        out += ["", "Touches on the keys that never reached them",
+                f"  {n}, cancelled by iOS {r.lost_cancelled}; the recognisers each went to (class:state):"]
+        out += [f"    {by}: {k}" for by, k in r.lost.most_common()]
     out += ["", "Swipes", f"  {len(r.swipes)} decoded: " + ", ".join(f"{k} {v}" for k, v in outcomes.most_common())]
     typed = [s for s in r.swipes if s.applied]
     if typed:
@@ -985,6 +995,7 @@ def json_report(r: Report) -> dict:
         "decode_ms": spread_json(r.decode_ms),
         "dropped_letters": [{"typed": a, "corrected": b, "letter": c, "gap_ratio": round(x, 2)} for a, b, c, x in r.dropped],
         "stray_touches": dict(r.stray),
+        "lost_touches": {"by": dict(r.lost), "cancelled": r.lost_cancelled},
         "exercises": exercise_json(r.exercises) if r.exercises else None,
     }
 
