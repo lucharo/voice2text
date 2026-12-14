@@ -164,20 +164,6 @@ def judge_of(scored: Path) -> tuple[str, str]:
     return j["model"], j["effort"]
 
 
-def one_judge(pts: list[dict]) -> list[dict]:
-    """The judged setups that share the most common judge; any other judge's are left out, so the
-    board never ranks two judges' scores against each other."""
-    judges = Counter(p["judge"] for p in pts if p.get("judge"))
-    if len(judges) <= 1:
-        return pts
-    keep = judges.most_common(1)[0][0]
-    for p in pts:
-        if p.get("judge") not in (None, keep):
-            print(f"left out {p['label']}: judged by {p['judge'][0]} at {p['judge'][1]} effort, "
-                  f"not {keep[0]} at {keep[1]} like the rest", file=sys.stderr)
-    return [p for p in pts if p.get("judge") in (None, keep)]
-
-
 def judge_label(pts: list[dict]) -> str:
     """The figure's judge line, from the scores it shows."""
     model, effort = next((p["judge"] for p in pts if p.get("judge")), (va.MODEL, "max"))
@@ -207,8 +193,11 @@ def arms(proxy: bool) -> list[dict]:
             return False
         return True
 
+    # every scored candidate first; the board's one judge is chosen over all of them, then each speech
+    # model keeps its first raw arm from that judge (a cleanup export's, else its own csv's)
+    raws: dict[str, list[dict]] = {}
+    hybrids: dict[str, list[dict]] = {}
     for system, (label, gb, kind) in ASR.items():
-        raw_done = False
         alone = va.ROOT / f"data-asr-{system}.csv"
         alone_rows = read_csv(alone) if alone.exists() else None
         drafts = {r["id"]: (r["intended_text"], r["v2t_raw"]) for r in alone_rows} if alone_rows else None
@@ -228,27 +217,43 @@ def arms(proxy: bool) -> list[dict]:
             s = proxy_summary(rows) if proxy else va.summarise(scored)
             stt = [alone_stt[r["id"]] if alone_stt else float(r["stt_s"]) for r in rows]
             both = [t + float(r["cleanup_s"] or 0) for t, r in zip(stt, rows)]
-            if not raw_done and complete(s["v2t_raw"], label) and current(rows, scored, "v2t_raw", label):
-                out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
-                                wait=statistics.median(stt), judge=None if proxy else judge_of(scored),
-                                **s["v2t_raw"]))
-                raw_done = True
+            if complete(s["v2t_raw"], label) and current(rows, scored, "v2t_raw", label):
+                raws.setdefault(system, []).append(dict(
+                    system=system, run=None, label=label, kind=kind, gb=gb, wait=statistics.median(stt),
+                    judge=None if proxy else judge_of(scored), **s["v2t_raw"]))
             if complete(s["v2t_clean"], f"{label} + {clabel}") and current(
                 rows, scored, "v2t_clean", f"{label} + {clabel}"
             ):
-                out.append(dict(system=system, run=run, label=f"{label} + {clabel}", kind="hybrid",
-                                gb=gb + cgb, wait=statistics.median(both), base=label,
-                                judge=None if proxy else judge_of(scored), **s["v2t_clean"]))
-        # the ASR alone, from its own data csv when no cleanup run carried it
+                hybrids.setdefault(system, []).append(dict(
+                    system=system, run=run, label=f"{label} + {clabel}", kind="hybrid", gb=gb + cgb,
+                    wait=statistics.median(both), base=label, judge=None if proxy else judge_of(scored),
+                    **s["v2t_clean"]))
+        # the ASR alone, from its own data csv
         data, scored = va.ROOT / f"data-asr-{system}.csv", va.ROOT / f"scored-asr-{system}.csv"
-        if not raw_done and data.exists() and (proxy or scored.exists()):
+        if data.exists() and (proxy or scored.exists()):
             rows = read_csv(data)
             s = (proxy_summary(rows) if proxy else va.summarise(scored))["v2t_raw"]
             if complete(s, label) and current(rows, scored, "v2t_raw", label):
-                out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
-                                wait=statistics.median(float(r["stt_s"]) for r in rows),
-                                judge=None if proxy else judge_of(scored), **s))
-    return one_judge(out)
+                raws.setdefault(system, []).append(dict(
+                    system=system, run=None, label=label, kind=kind, gb=gb,
+                    wait=statistics.median(float(r["stt_s"]) for r in rows),
+                    judge=None if proxy else judge_of(scored), **s))
+    # one judge for the whole board, so two judges' scores are never ranked against each other
+    judges = Counter(a["judge"] for group in (*raws.values(), *hybrids.values()) for a in group if a["judge"])
+    keep = judges.most_common(1)[0][0] if judges else None
+
+    def same_judge(a: dict) -> bool:
+        if a["judge"] in (None, keep):
+            return True
+        print(f"left out {a['label']} ({a['run'] or 'alone'}): judged by {a['judge'][0]} at "
+              f"{a['judge'][1]} effort, not {keep[0]} at {keep[1]} like the rest", file=sys.stderr)
+        return False
+
+    for system in ASR:
+        raw = next((a for a in raws.get(system, []) if same_judge(a)), None)
+        out += [raw] if raw else []
+        out += [a for a in hybrids.get(system, []) if same_judge(a)]
+    return out
 
 
 def front(pts: list[dict], key: str) -> list[dict]:

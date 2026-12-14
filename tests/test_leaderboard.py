@@ -132,6 +132,23 @@ class Board(unittest.TestCase):
         self.assertEqual(sorted(a["system"] for a in arms), ["cohere-transcribe-2-nano", "parakeet-v3-coreml"])
         self.assertEqual(lb.judge_label(arms), "Voice Arena's AMEND judge (Claude Opus 5.5, max effort)")
 
+    def test_a_speech_model_keeps_its_own_scores_when_its_cleanup_had_another_judge(self):
+        rows = [row(1, "a", "b"), row(2, "a", "b")]
+        write(self.root / "data-asr-parakeet-v3-coreml+casual@0.8b.csv", rows)
+        self.scored("scored-asr-parakeet-v3-coreml+casual@0.8b.csv", rows, [("1", "0"), ("1", "0")])
+        (self.root / "scored-asr-parakeet-v3-coreml+casual@0.8b.csv.judge.json").write_text(
+            json.dumps({"model": "claude-other", "effort": "low"}))
+        for system in ("parakeet-v3-coreml", "cohere-transcribe-2-nano", "whisper-turbo"):
+            write(self.root / f"data-asr-{system}.csv", rows)
+            self.scored(f"scored-asr-{system}.csv", rows, [("0", "0"), ("0", "0")])
+
+        with unittest.mock.patch("sys.stderr"):
+            arms = lb.arms(proxy=False)
+
+        self.assertEqual([(a["system"], a["run"], a["ZER"]) for a in arms],
+                         [("parakeet-v3-coreml", None, 1.0), ("cohere-transcribe-2-nano", None, 1.0),
+                          ("whisper-turbo", None, 1.0)])
+
     def test_a_speech_model_rerun_after_judging_is_left_out(self):
         self.scored("scored-asr-whisper-turbo.csv", [row(1, "a", "a")], [("0", "0")])
         write(self.root / "data-asr-whisper-turbo.csv", [row(1, "changed", "changed")])
