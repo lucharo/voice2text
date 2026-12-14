@@ -7688,6 +7688,7 @@ class V2TSmokeTests(unittest.TestCase):
 
         app.time.perf_counter.return_value = 100.0
         voice.key_down("HOTKEY")  # its recording does not exist yet
+        app.time.perf_counter.return_value = 100.6  # held past HOLD_S: a dictation
         voice.key_down(escape)
 
         self.assertTrue(voice.escape_consumed, "kept from the app without waiting")
@@ -7704,6 +7705,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice.delivered = True  # the last dictation was pasted
         app.time.perf_counter.return_value = 100.0
         voice.key_down("HOTKEY")
+        app.time.perf_counter.return_value = 100.6  # held past HOLD_S: a dictation
         voice.key_down(escape)
         self.assertTrue(voice.escape_consumed, "a queued press is starting a new one")
         self._drain(voice)
@@ -7735,6 +7737,93 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(voice.escape_consumed)
         self.assertTrue(voice.cancel_requested)
         self.assertTrue(voice.key_events.empty())
+
+    def _with_an_undo_offered(self, voice):
+        """A dictation cancelled with Esc, its Undo window open; the cancelled audio."""
+        voice.start_recording()
+        voice.frames = [np.ones((16, 1), dtype=np.float32)]
+        voice.cancel_dictation()
+        voice.consume_escape(True)
+        return voice.cancelled_audio
+
+    def test_escape_during_a_press_not_shown_yet_is_a_shortcut_for_the_app(self):
+        # 6 Dec audit: Fn+Esc, Option+Esc or Fn brushed before Esc swallowed Esc, flashed
+        # "Cancelled", replaced the last Undo with a split second, and took Cmd+Z for 5 s
+        voice, tap = self._tapper()
+        escape = types.SimpleNamespace(name="esc")
+        saved = self._with_an_undo_offered(voice)
+        app.time.perf_counter.return_value = 200.0
+        voice.key_down("HOTKEY")
+        self._drain(voice)  # the press is handled: its microphone is open, not shown
+        self.assertTrue(voice.recording)
+        app.time.perf_counter.return_value = 200.2
+
+        voice.key_down(escape)
+
+        self.assertFalse(voice.escape_consumed, "Esc goes to the app")
+        self.assertFalse(voice.recording, "the press is dropped as a chord")
+        self.assertIs(voice.cancelled_audio, saved, "the last dictation's Undo survives")
+        self.assertEqual(config.read_status()["state"], "cancelled")
+        voice.consume_escape(True)
+        app.time.perf_counter.return_value = 200.3
+        voice.key_up("HOTKEY")
+        self._drain(voice)
+        tap(at=200.5, held=0.1)
+        self.assertFalse(voice.latched, "the chorded press is not a first tap")
+        voice.undo_cancelled()
+        np.testing.assert_array_equal(voice.frames[0], saved[0][0])
+
+    def test_escape_during_a_queued_press_not_shown_yet_is_a_shortcut_for_the_app(self):
+        voice, _tap = self._tapper()
+        escape = types.SimpleNamespace(name="esc")
+        app.time.perf_counter.return_value = 100.0
+        voice.key_down("HOTKEY")  # its microphone is slow to open
+        app.time.perf_counter.return_value = 100.2
+
+        voice.key_down(escape)
+
+        self.assertFalse(voice.escape_consumed, "decided on the tap: Esc goes to the app")
+        self.assertFalse(voice.take_undo_shortcut(False), "and Cmd+Z too")
+        self._drain(voice)
+        self.assertFalse(voice.recording)
+        self.assertIsNone(voice.cancelled_audio)
+        self.assertIsNone(voice.undo_timer)
+        self.assertEqual(config.read_status()["state"], "idle")
+        self.assertEqual(voice.hotkey_pending, 0)
+
+    def test_escape_after_a_hold_whose_timer_has_not_run_cancels_it_as_a_dictation(self):
+        voice, _tap = self._tapper()
+        old = self._with_an_undo_offered(voice)
+        app.time.perf_counter.return_value = 200.0
+        voice.key_down("HOTKEY")
+        self._drain(voice)
+        audio = np.full((16, 1), 0.5, dtype=np.float32)
+        voice.frames = [audio]
+        app.time.perf_counter.return_value = 200.7  # held past HOLD_S, the timer late
+
+        voice.key_down(types.SimpleNamespace(name="esc"))
+
+        self.assertTrue(voice.escape_consumed)
+        self.assertFalse(voice.recording)
+        self.assertIsNot(voice.cancelled_audio, old, "shown first: the old Undo gave way")
+        np.testing.assert_array_equal(voice.cancelled_audio[0][0], audio)
+        self.assertEqual(config.read_status()["state"], "cancelled")
+
+    def test_escape_after_a_brushed_hotkey_still_cancels_the_dictation_in_flight(self):
+        voice, _tap = self._tapper()
+        voice.start_recording()
+        voice.frames = [np.ones((16, 1), dtype=np.float32)]
+        voice.stop_recording()  # transcribing: a press now opens no microphone
+        app.time.perf_counter.return_value = 200.0
+        voice.key_down("HOTKEY")
+        app.time.perf_counter.return_value = 200.1
+
+        voice.key_down(types.SimpleNamespace(name="esc"))
+
+        self.assertTrue(voice.escape_consumed, "the Esc is for the dictation in flight")
+        self._drain(voice)
+        self.assertTrue(voice.cancel_requested)
+        self.assertEqual(config.read_status()["state"], "cancelled")
 
     def test_cmd_z_undoes_while_command_as_the_hotkey_is_down(self):
         voice, _tap = self._tapper()
@@ -7865,6 +7954,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice, _tap = self._tapper()
         app.time.perf_counter.return_value = 100.0
         voice.key_down("HOTKEY")  # its microphone has not opened yet
+        app.time.perf_counter.return_value = 100.6  # held past HOLD_S: a dictation
         voice.key_down(types.SimpleNamespace(name="esc"))
         self.assertTrue(voice.escape_consumed)
 
@@ -8012,6 +8102,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice.key_up("CMD")
         app.time.perf_counter.return_value = 101.0
         voice.key_down("CMD")  # a new hold
+        app.time.perf_counter.return_value = 101.6
         voice.key_down(types.SimpleNamespace(name="esc"))
 
         self.assertTrue(voice.escape_consumed, "the earlier shortcut does not doom the new press")
@@ -9331,6 +9422,32 @@ class V2TSmokeTests(unittest.TestCase):
 
         sleep.assert_called_once()
         self.assertEqual(open_at_load, [("stt", False), ("preview", False)])
+
+    def test_escape_during_the_speech_model_load_does_not_wait_for_its_lock(self):
+        """The load holds lifecycle_lock throughout; Esc on the event tap waited
+        ESC_LOCK_WAIT_S for it each time, holding up every key."""
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.stt_pending, voice.stt_primer = True, self._Helper()
+        waited = []
+
+        def make_stt(*args):
+            def press():
+                began = time.perf_counter()
+                voice.key_down(types.SimpleNamespace(name="esc"))
+                waited.append((time.perf_counter() - began, voice.escape_consumed))
+
+            tap = threading.Thread(target=press)
+            tap.start()
+            tap.join(5)
+            return mock.Mock(sample_rate=16000, decode=mock.Mock(return_value=""), streaming=False)
+
+        with mock.patch.object(backends, "make_stt", side_effect=make_stt):
+            voice._load_deferred_stt()
+
+        (seconds, consumed), = waited
+        self.assertLess(seconds, app.ESC_LOCK_WAIT_S / 2)
+        self.assertFalse(consumed, "nothing to cancel: the app gets it")
+        self.assertFalse(voice.models_loading)
 
     def test_a_failed_speech_model_load_keeps_a_waiting_dictation_and_its_audio(self):
         voice = app.VoiceToText(config.Config(save_history=True))

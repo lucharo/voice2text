@@ -952,6 +952,7 @@ class VoiceToText:
         self.press_seq = 0  # numbers hotkey presses, so a hold timer knows its own
         self.hotkey_pending = 0  # hotkey events queued or being handled (an Esc counts them)
         self.starting = False  # start_recording is opening the microphone (Undo's too)
+        self.models_loading = False  # the deferred speech model load holds lifecycle_lock
         self.presses_pending = 0  # of those, hotkey presses (each may open the microphone)
         self.last_press_queued_at = 0.0  # when the last hotkey press was queued
         # queued keys that will cancel the hotkey press before them as a shortcut (Cmd+F
@@ -2572,11 +2573,27 @@ class VoiceToText:
             # be pasted sees it; the lock is held at most for a paste (0.31 s) then. A
             # held lock or a queued hotkey event means a microphone may be opening.
             doomed = self.chords_for.get(self.queued_presses, 0) > 0  # the press is a shortcut
-            if not self.hotkey_pending and not doomed and self.lifecycle_lock.acquire(timeout=ESC_LOCK_WAIT_S):
+            if (
+                not self.hotkey_pending
+                and not doomed
+                and not self.models_loading  # the load holds the lock throughout (_finish_stt_load)
+                and self.lifecycle_lock.acquire(timeout=ESC_LOCK_WAIT_S)
+            ):
                 try:
-                    self.escape_consumed = self.escape_consumed or self.cancel_dictation()
+                    self.escape_consumed = self.escape_consumed or self._escape(now)
                 finally:
                     self.lifecycle_lock.release()
+                return
+            if (
+                not self.escape_consumed
+                and self.hotkey_pending
+                and not doomed
+                and self._will_chord(now)
+                and not (self.processing and not self.delivered)
+            ):
+                # Esc joins a queued press before it shows, as a shortcut would: it
+                # goes to the app, and on_press drops the press as a chord (_escape)
+                self._queue_chord(key, now)
                 return
             if not self.escape_consumed:  # a repeat of a consumed press stays consumed
                 with self.paste_gate:
@@ -2596,15 +2613,19 @@ class VoiceToText:
                         self.key_events.put(("esc", key, now))
             return
         if key != self.hotkey and self._will_chord(now):
-            with self.pending_lock:
-                self.chords_pending += 1
-                press = self.queued_presses
-                self.chorded_presses.add(press)
-                self.chords_for[press] = self.chords_for.get(press, 0) + 1
-                self.chord_presses.append(press)
-            self.key_events.put(("chord", key, now))
+            self._queue_chord(key, now)
             return
         self._queue_key("down", key, now)
+
+    def _queue_chord(self, key, now: float) -> None:
+        """Queue a key that will cancel the queued hotkey press before it as a shortcut."""
+        with self.pending_lock:
+            self.chords_pending += 1
+            press = self.queued_presses
+            self.chorded_presses.add(press)
+            self.chords_for[press] = self.chords_for.get(press, 0) + 1
+            self.chord_presses.append(press)
+        self.key_events.put(("chord", key, now))
 
     def _will_chord(self, now: float) -> bool:
         """A key that will cancel the hotkey press before it as a shortcut (on_press):
@@ -2656,7 +2677,7 @@ class VoiceToText:
         try:
             if kind == "esc":
                 try:
-                    self.cancel_dictation()
+                    self._escape(at, kept=True)
                     # a swallowed Esc forgets the tap history even when nothing was left to
                     # cancel, as the prediction did when it was queued (key_down)
                     with self.lifecycle_lock:
@@ -2699,9 +2720,38 @@ class VoiceToText:
         self.hotkey_thread = threading.Thread(target=self._hotkey_loop, name="v2t-hotkey", daemon=True)
         self.hotkey_thread.start()
 
+    def _unshown_press(self, at: float) -> bool:
+        """A hotkey press still within HOLD_S of going down, its recording not shown yet:
+        another key now makes it a shortcut, not a dictation."""
+        return self.recording and not self.shown and not self.latched and at - self.press_at < self.HOLD_S
+
+    def _escape(self, at: float, kept: bool = False) -> bool:
+        """Esc; True when it was the dictation's, so the app does not get it.
+
+        During a press not shown yet, Esc is a key like any other: Fn+Esc or Option+Esc is
+        a shortcut, and Fn brushed on the way to Esc is not a dictation, so the press is
+        dropped as a chord and Esc goes to the app. It used to cancel the press as a
+        dictation: Esc was swallowed, "Cancelled" flashed, the last dictation's Undo was
+        replaced by a split second of silence, and Cmd+Z was taken for 5 s.
+
+        `kept`: the event tap already kept this Esc from the app (key_down), so it cancels
+        whatever is there, as the app will not see it.
+        """
+        with self.lifecycle_lock:
+            if not kept and self._unshown_press(at):
+                self.chorded = True  # its release is not a tap
+                self.cancel_recording()
+                return False
+            if self.recording and not self.shown and not self.latched:
+                # held past HOLD_S, its timer not run yet (a slow microphone): a dictation,
+                # shown first as on_release does, which also withdraws an old Undo
+                self._show_recording()
+            return self.cancel_dictation()
+
     def on_press(self, key, at: float | None = None):
         if getattr(key, "name", None) == "esc":
-            self.escape_consumed = self.escape_consumed or self.cancel_dictation()
+            now = time.perf_counter() if at is None else at
+            self.escape_consumed = self.escape_consumed or self._escape(now)
             return
         if key != self.hotkey:
             if self.recording and not self.shown and not self.latched:
@@ -3015,8 +3065,15 @@ class VoiceToText:
         while True:
             with self.lifecycle_lock:  # start_recording takes it: no recording opens during the load
                 if not (self.recording or self.starting):
-                    self._load_stt(announce=False)
-                    self._load_preview_if_on()  # Nemotron is Core ML too: same guard
+                    # Esc skips the lock meanwhile and goes the queued way (key_down): no
+                    # recording is open, and waiting ESC_LOCK_WAIT_S for a lock held for
+                    # the whole load held up the event tap, and every key, on each Esc
+                    self.models_loading = True
+                    try:
+                        self._load_stt(announce=False)
+                        self._load_preview_if_on()  # Nemotron is Core ML too: same guard
+                    finally:
+                        self.models_loading = False
                     break
             time.sleep(0.05)
         from . import LOADING_STARTED
