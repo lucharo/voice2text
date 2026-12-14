@@ -142,12 +142,31 @@ def proxy_summary(rows: list[dict]) -> dict:
     return out
 
 
+def judged_drafts_match(rows: list[dict], scored: Path, col: str) -> bool:
+    """True when `scored` judged exactly these drafts: the same clips, intended texts and `col`
+    text as the current data csv. A rerun that rewrote the data csv leaves the old scores behind,
+    and those must not be ranked against the new run's drafts and timings."""
+    judged = {r["id"]: r for r in read_csv(scored)}
+    if set(judged) != {r["id"] for r in rows}:
+        return False
+    return all(judged[r["id"]]["intended_text"] == r["intended_text"] and judged[r["id"]][col] == r[col]
+               for r in rows)
+
+
 def arms(proxy: bool) -> list[dict]:
     """Every setup with a score: each ASR alone, and each ASR with each cleanup run exported for
     it. A judged arm needs its scored-asr-<s>+<run>.csv (or scored-asr-<s>.csv for the ASR alone);
     a proxy arm only its data csv. A judged arm with any unscored draft is left out, so every
-    setup on the board is scored on all the clips."""
+    setup on the board is scored on all the clips, and so is one whose drafts changed after they
+    were judged."""
     out = []
+
+    def current(rows: list[dict], scored: Path, col: str, name: str) -> bool:
+        if proxy or judged_drafts_match(rows, scored, col):
+            return True
+        print(f"left out {name}: its drafts changed since {scored.name} judged them; rerun the judge",
+              file=sys.stderr)
+        return False
 
     def complete(score: dict, name: str) -> bool:
         if score["failed"] or score["ZER"] is None:
@@ -167,11 +186,13 @@ def arms(proxy: bool) -> list[dict]:
             s = proxy_summary(rows) if proxy else va.summarise(scored)
             stt = [float(r["stt_s"]) for r in rows]
             both = [float(r["stt_s"]) + float(r["cleanup_s"] or 0) for r in rows]
-            if not raw_done and complete(s["v2t_raw"], label):
+            if not raw_done and complete(s["v2t_raw"], label) and current(rows, scored, "v2t_raw", label):
                 out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
                                 wait=statistics.median(stt), **s["v2t_raw"]))
                 raw_done = True
-            if complete(s["v2t_clean"], f"{label} + {clabel}"):
+            if complete(s["v2t_clean"], f"{label} + {clabel}") and current(
+                rows, scored, "v2t_clean", f"{label} + {clabel}"
+            ):
                 out.append(dict(system=system, run=run, label=f"{label} + {clabel}", kind="hybrid",
                                 gb=gb + cgb, wait=statistics.median(both), base=label, **s["v2t_clean"]))
         # the ASR alone, from its own data csv when no cleanup run carried it
@@ -179,7 +200,7 @@ def arms(proxy: bool) -> list[dict]:
         if not raw_done and data.exists() and (proxy or scored.exists()):
             rows = read_csv(data)
             s = (proxy_summary(rows) if proxy else va.summarise(scored))["v2t_raw"]
-            if complete(s, label):
+            if complete(s, label) and current(rows, scored, "v2t_raw", label):
                 out.append(dict(system=system, run=None, label=label, kind=kind, gb=gb,
                                 wait=statistics.median(float(r["stt_s"]) for r in rows), **s))
     return out
