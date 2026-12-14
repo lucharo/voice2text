@@ -161,8 +161,19 @@ struct StoreTests {
   @Test func aResumedDownloadNeedsRoomOnlyForTheRest() throws {
     let s = LocalCleanupStore(root: root)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let plist: [String: Any] = ["NSURLSessionResumeBytesReceived": NSNumber(value: Int64(500_000_000)), "NSURLSessionDownloadURL": "https://example.com/x"]
-    try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: s.resumeData)
+    // as URLSession writes it on macOS 26 and iOS 26: a keyed archive of the dictionary under the key
+    // "NSKeyedArchiveRootObjectKey" (ResumeTests reads URLSession's own)
+    let info: NSDictionary = ["NSURLSessionResumeBytesReceived": NSNumber(value: Int64(500_000_000)), "NSURLSessionDownloadURL": "https://example.com/x"]
+    let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+    archiver.encode(info, forKey: "NSKeyedArchiveRootObjectKey")
+    archiver.finishEncoding()
+    try archiver.encodedData.write(to: s.resumeData)
+    #expect(s.downloadedBytes == 500_000_000)
+    // a keyed archive under Foundation's root key
+    try NSKeyedArchiver.archivedData(withRootObject: info, requiringSecureCoding: false).write(to: s.resumeData)
+    #expect(s.downloadedBytes == 500_000_000)
+    // and as older systems wrote it: a plain property list
+    try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0).write(to: s.resumeData)
 
     #expect(s.downloadedBytes == 500_000_000)
     #expect(s.spaceNeeded(downloadedBytes: s.downloadedBytes)

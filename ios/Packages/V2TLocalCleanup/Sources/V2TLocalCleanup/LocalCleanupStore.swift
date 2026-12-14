@@ -48,13 +48,22 @@ public struct LocalCleanupStore: Sendable {
   public static let reserveBytes: Int64 = 200_000_000
 
   /// How much of the archive a paused download already holds, from URLSession's resume data (its
-  /// `NSURLSessionResumeBytesReceived`); 0 when there is none or it cannot be read.
+  /// `NSURLSessionResumeBytesReceived`); 0 when there is none or it cannot be read. The data is a keyed archive of a
+  /// dictionary on iOS 26 and macOS 26 (a plain property list on older systems).
   public var downloadedBytes: Int64 {
     guard let data = try? Data(contentsOf: resumeData),
-          let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-          let received = (plist["NSURLSessionResumeBytesReceived"] as? NSNumber)?.int64Value
+          let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     else { return 0 }
-    return min(received, model.archiveBytes)
+    var info = plist
+    if plist["$archiver"] as? String == "NSKeyedArchiver", let u = try? NSKeyedUnarchiver(forReadingFrom: data) {
+      u.requiresSecureCoding = false
+      // CFNetwork files the dictionary under the literal key "NSKeyedArchiveRootObjectKey", not under that
+      // constant's value ("root") as NSKeyedArchiver.archivedData(withRootObject:) does
+      info = (u.decodeObject(forKey: "NSKeyedArchiveRootObjectKey") ?? u.decodeObject(forKey: NSKeyedArchiveRootObjectKey)) as? [String: Any] ?? [:]
+      u.finishDecoding()
+    }
+    guard let received = (info["NSURLSessionResumeBytesReceived"] as? NSNumber)?.int64Value else { return 0 }
+    return min(max(0, received), model.archiveBytes)
   }
 
   public enum InstallError: Error, Equatable, LocalizedError {

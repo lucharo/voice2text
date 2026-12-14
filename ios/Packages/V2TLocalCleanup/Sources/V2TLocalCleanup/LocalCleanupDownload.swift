@@ -73,7 +73,12 @@ public final class LocalCleanupDownload: NSObject, URLSessionDownloadDelegate, @
       }
     } onCancel: {
       let task = state.withLock { s -> URLSessionDownloadTask? in s.cancelled = true; return s.task }
-      task?.cancel(byProducingResumeData: { _ in })  // didCompleteWithError gets the resume data
+      // a cancelled run ends only once what the next one resumes from is on disk (this callback comes after
+      // didCompleteWithError, which therefore leaves the ending to it)
+      task?.cancel(byProducingResumeData: { [store] data in
+        if let data { try? data.write(to: store.resumeData, options: .atomic) }
+        self.finish(.failure(CancellationError()))
+      })
     }
   }
 
@@ -110,8 +115,11 @@ public final class LocalCleanupDownload: NSObject, URLSessionDownloadDelegate, @
   public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     let (result, cancelled) = state.withLock { ($0.result, $0.cancelled) }
     if let error {
+      // a cancel's resume data is written by the cancel's own callback, which also ends the run: writing it here
+      // too could truncate the file just as the next run reads it
+      if cancelled && (error as? URLError)?.code == .cancelled { return }
       if let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
-        try? data.write(to: store.resumeData)
+        try? data.write(to: store.resumeData, options: .atomic)
       }
       finish(.failure(cancelled ? CancellationError() : error))
     } else {

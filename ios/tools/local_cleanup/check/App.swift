@@ -33,7 +33,9 @@ enum Check {
 
   @MainActor static func run(_ say: @escaping @MainActor (String) -> Void) async -> String {
     let docs = URL.documentsDirectory
-    var result: [String: Any] = ["device": Recommendation.hardware, "start_mb": megabytes().now]
+    // run.sh's id for this run, so it never takes an earlier run's result for this one
+    let run = (try? String(contentsOf: docs.appending(path: "run.txt"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    var result: [String: Any] = ["run": run, "device": Recommendation.hardware, "start_mb": megabytes().now]
     func mark(_ step: String) { let m = megabytes(); result["\(step)_mb"] = m.now; result["peak_mb"] = m.peak; say("\(step): \(Int(m.now)) MB") }
     func write() {
       if let d = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
