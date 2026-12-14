@@ -7,9 +7,8 @@
 
 !!! note "Where to get it"
 
-    Install v2t from the [App Store](https://apps.apple.com/app/id6831059370). Every change goes to TestFlight first, for the testers
-    the maintainer invites, and reaches the App Store in a later release. This page describes the app
-    as of 6 November 2026. Send problems as a
+    Install v2t from the [App Store](https://apps.apple.com/app/id6831059370). Every change goes to TestFlight first, for invited
+    testers, and reaches the App Store in a later release. Send problems as a
     [GitHub issue](https://github.com/lucharo/voice2text/issues), or through TestFlight's
     **Send Beta Feedback** if you test it there.
 
@@ -29,11 +28,7 @@
   works for typing."; the keyboard's mic opens that message. The same goes for the iPad mini (5th
   generation), iPad Air (3rd and 4th generation), iPad (8th, 9th and 10th generation), iPad Pro 11-inch
   (1st and 2nd generation) and iPad Pro 12.9-inch (3rd and 4th generation).
-- **Measured so far:** the speech and cleanup models on one iPhone 16 Pro, in a separate benchmark
-  app, and the app itself on an iPhone 17 Pro (TestFlight build 1). No result from build
-  3, the one described here, has been reported from a phone yet. No other iPhone model has been
-  tested. v2t has never run on an iPad, and the project will claim iPad support only once an
-  M-series iPad and the iPad mini (A17 Pro) pass an end-to-end test.
+- **Measured so far:** the speech and cleanup models on an iPhone 16 Pro (benchmark app), and the app itself on iPhone 16 Pro and iPhone 17 Pro. v2t has not been end-to-end tested on an iPad yet, and the project will claim full iPad support once an M-series iPad and an iPad mini (A17 Pro) pass an end-to-end test.
 
 The app picks the model for you. It asks iOS whether the device can run Apple Intelligence and makes
 one choice:
@@ -41,7 +36,7 @@ one choice:
 | This device | Speech model | Cleanup |
 | --- | --- | --- |
 | Can run Apple Intelligence | NVIDIA Nemotron-Labs Unified ASR 0.6B (627 MB download) | Apple Intelligence, when it is turned on in Settings |
-| Cannot (iPhone 15 and 15 Plus, the iPhone 13 and 14 families, SE 3rd generation) | NVIDIA Parakeet TDT 0.6B v3 (630 MB download) | None, only your dictionary's replacements |
+| Cannot (iPhone 15 and 15 Plus, the iPhone 13 and 14 families, SE 3rd generation) | NVIDIA Parakeet TDT 0.6B v3 (630 MB download) | Only your dictionary's replacements, or **Faster cleanup** once you download it in Advanced |
 | iPhone 11 and 12 families, SE 2nd generation | None: dictation is not supported yet | None |
 
 Older phones get Parakeet, which makes a few more mistakes (see
@@ -153,11 +148,13 @@ turn it on yourself with **Keep the mic ready**, in v2t's **Settings**.
 
 - iOS shows the orange microphone dot while the session is on. v2t keeps only what you say between
   tapping the mic and tapping Done or Cancel; it records and saves nothing else.
-- **Microphone**, in **Settings** › **Advanced**, picks where v2t records from. **This iPhone** (the default)
-  uses the phone's own microphone even with AirPods connected, so music in other apps keeps playing
-  as it would without v2t. **Connected headset** uses AirPods or a wired headset; with AirPods, music
-  drops to call quality while the session is on. The app and the recording view show the
-  microphone's name. None of this has been checked on a phone yet.
+- **Switch microphone from the keyboard, even while recording:** tap the microphone's name in the
+  recording strip, the ready strip or the recent dictations drawer to switch between **This iPhone**
+  (or iPad) and a **Connected headset** without opening v2t. Switching mid-dictation keeps everything
+  you have already said. You can also set the default in **Settings** › **Advanced** › **Microphone**:
+  **This iPhone** (default) uses the built-in mic even with AirPods connected so music keeps playing
+  at full quality; **Connected headset** uses AirPods or a wired headset (with AirPods, music drops
+  to call quality while the session is on).
 - The session turns off 15 minutes after your last dictation. Change that with **Keep the mic
   ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
   yourself, as below. A dictation still being transcribed by then is stopped with it.
@@ -173,9 +170,20 @@ flowchart LR
 
 - **Cleanup** runs only on a device that can run Apple Intelligence, with Apple Intelligence turned
   on. It adds punctuation and capitals, drops "um" and repeated words, writes numbers as digits and
-  uses your dictionary's spellings. Any other word it changes reverts to what you said. Cleanup adds
-  about a second. Turn it off with **Tidy punctuation**; the switch is greyed out
+  uses your dictionary's spellings. Any other word it changes reverts to what you said. Across 330
+  real iPhone 16 Pro dictations up to 17.8 minutes
+  ([#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816)), speech
+  transcription stays at **0.16–0.20 s** after Done while cleanup takes **1.65–2.82 s** median
+  (about 90% of the wait). Turn it off with **Tidy punctuation**; the switch is greyed out
   when Apple Intelligence is off or not ready, or when the device can't run it.
+- **Faster cleanup**, in **Advanced** › **Cleanup model**, is a second choice beside Apple
+  Intelligence, which stays the default: a small open model (Qwen2.5 0.5B, 584 MB download) that
+  cleans on the Neural Engine. On the same iPhone 16 Pro over 188 real dictations it took **1.13 s**
+  per dictation against **2.53 s** for Apple Intelligence, faster on every one, but left 55% of "um"s
+  and repeats in against 23%
+  ([#343](https://github.com/lucharo/voice2text/issues/343#issuecomment-7694793109)). On a device
+  without Apple Intelligence it is the only cleanup there is. The keyboard's own dictation (**Dictate
+  in the keyboard**) can't hold it, so there you get the words as heard plus your replacements.
 - **Dictionary** has two lists. **Spell exactly** holds names and jargon: cleanup spells them as
   written, and the keyboard never autocorrects them. **Replace** turns what v2t heard into what you
   want written (whole words, any capitalisation); it runs after cleanup, whether cleanup is on or
@@ -308,11 +316,16 @@ in apps that refuse other keyboards. v2t cannot change it.
 Each part was measured separately, and the gaps are listed too. Details and sources:
 [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
 
-- **Transcription:** speech models timed and scored on one iPhone 16 Pro, in a benchmark app.
-- **Cleanup:** Apple Intelligence scored on the same iPhone 16 Pro, also in a benchmark app.
-- **Keyboard:** swipe accuracy comes from simulated touches, autocorrect from checks against Apple's
-  keyboard and lists of real misspellings, and the typing rules from tests in the iPhone Simulator.
-  Nobody has measured accuracy with real fingers, or anything on an iPad.
+- **Transcription:** speech models timed and scored on one iPhone 16 Pro in a benchmark app, plus
+  330 real dictations up to 17.8 minutes where speech wait stayed at 0.16–0.20 s
+  ([#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816)).
+- **Cleanup:** Apple Intelligence scored on the same iPhone 16 Pro in a benchmark app, and timed
+  across those 330 real dictations at 1.65–2.82 s median (~90% of the Done-to-text wait).
+- **Keyboard:** typing rules and autocorrect are covered by unit and Simulator tests; on real
+  iPhone 16 Pro typing logs (12 December 2026, 300 sessions,
+  [#75](https://github.com/lucharo/voice2text/issues/75#issuecomment-7680761222)), 70% of real-finger
+  swipes were kept (44 of 63), 0.03% of taps were read as swipes (2 of 6,426), and median
+  key-to-suggestions-bar time was 5.0 ms. Nothing has been measured on a physical iPad yet.
 
 ## Build it yourself
 

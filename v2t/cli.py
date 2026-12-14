@@ -41,7 +41,7 @@ def cmd_run(argv: list[str]) -> int:
     )
     p.add_argument("--model", help="override STT model")
     p.add_argument(
-        "--cleanup-engine", choices=["mlx", "ollama"], help="override cleanup engine"
+        "--cleanup-engine", choices=["mlx", "ollama", "apple"], help="override cleanup engine"
     )
     p.add_argument("--cleanup-model", help="override cleanup model")
     p.add_argument(
@@ -185,7 +185,7 @@ def _transcribe_files(cfg, paths: list[Path], clean: bool) -> int:
         cfg.stt_model or backends.STT[cfg.backend].default_model
     )
     cleanup_label = backends.short_model(
-        cfg.cleanup_model or backends.CLEANUP[cfg.cleanup_engine].default_model
+        backends.cleanup_model_id(cfg.cleanup_engine, cfg.cleanup_model)
     )
     banner = f"v2t transcribe · {stt_label}"
     if clean:
@@ -719,7 +719,7 @@ def cmd_status(argv: list[str]) -> int:
         )
         cleanup = (
             backends.short_model(
-                cfg.cleanup_model or backends.CLEANUP[cfg.cleanup_engine].default_model
+                backends.cleanup_model_id(cfg.cleanup_engine, cfg.cleanup_model)
             )
             if cfg.cleanup_enabled
             else "off"

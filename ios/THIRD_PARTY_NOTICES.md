@@ -100,3 +100,12 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
+
+## Qwen2.5-0.5B-Instruct (Apache-2.0), downloaded on request
+
+The cleanup model the app downloads when picked in Advanced (#343) is Qwen2.5-0.5B-Instruct
+(https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct), Copyright 2024 Alibaba Cloud, licensed under the Apache
+License, Version 2.0, converted to Core ML with ANEMLL 0.3.5 (https://github.com/Anemll/Anemll, MIT). It is not
+shipped in the app: it is a release asset of this repository, packed by `tools/local_cleanup/make_archive.sh` with
+the licence (`tools/local_cleanup/LICENSE-Qwen2.5`) inside. The app reads its tokenizer with swift-transformers
+(https://github.com/huggingface/swift-transformers, Apache-2.0).

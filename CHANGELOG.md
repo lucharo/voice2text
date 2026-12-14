@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **The default cleanup model is now v2t's own, fine-tuned for its cleanup.** It is Qwen3.5 0.8B trained on 192 made-up dictations for the casual cleanup prompt, never on the test clips or anyone's real dictations, and it downloads 0.44 GB on first use (`lucharo/v2t-cleanup-0.8B-4bit`). On Voice Arena's 151 public dictation clips, 53.6% of its drafts need no edit, against 47.7% for the raw transcript (+6.0 points, 95% interval +2.0 to +10.6), 49.7% for Qwen3.5 0.8B and 52.3% for Qwen3.5 2B, all with the cleanup guard as of #295. Over 60 real dictations its cleanup took 0.21 s at the median and 0.57 s for the slowest one in ten, against 0.13 / 0.39 s for Qwen3.5 0.8B and 0.27 / 1.00 s for the 2B. If you chose a cleanup model yourself, v2t keeps it; Qwen3.5 0.8B stays in the Cleanup Model menu (#253).
+- **Bark 3.0 Pro answers in about half the time.** On its one-time setup, v2t now makes a half-size 8-bit copy of Bark 3.0 Pro's speech encoder (1.2 GB to 600 MB) and runs dictations up to 8 s through its 8 s window instead of the 15 s one, on macOS 15 and later. On 120 English clips on a 16 GB M1 Pro, the wait after you let go fell from 187 to 93 ms, faster on every clip, with the same word error rate (#92). The setup runs in the background helper, so the slower first compile never holds up the hotkey.
+- **Nemotron's live preview uses about 1.2 GB less memory.** It now runs the 8-bit encoder on the Neural Engine instead of the 16-bit one, which halves its size on disk (1,186 to 595 MB), shortens its first compile from 22.7 to 17.0 s and makes it slightly faster (0.89 of the time, faster on 117 of 120 clips), with the same English accuracy (#92).
+- **Benchmarks: a 16 GB M1 Pro run and Apple's model as a Mac cleanup.** `benchmarks/results/` gains the 16 GB M1 Pro results (the defaults fit comfortably, #208), and `utils/mac_afm` runs Apple's on-device model over the cleanup benchmark the way the iPhone app does (#129).
 
 ## 0.8.0
 

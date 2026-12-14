@@ -47,6 +47,11 @@ import V2TSpeech
 
   /// Re-read whenever the app comes forward, so turning Apple Intelligence on or off in Settings shows here.
   @Published private(set) var recommendation: Recommendation
+  /// The cleanup model the user can download in Advanced (#343).
+  let localCleanup: LocalCleanupService
+  /// What tidies each dictation: Apple's model, or the downloaded one when the user picked it (or the device has no
+  /// Apple Intelligence), or none.
+  var cleanup: Recommendation.Cleanup { localCleanup.cleanup(for: recommendation) }
   /// The speech model dictation runs on: the recommended one, or one already on the device while the recommended
   /// one is not (an update brought a better model). The old one keeps working until the user switches (#283).
   @Published private(set) var speech: SpeechEngine.Model
@@ -105,9 +110,11 @@ import V2TSpeech
   init(recommendation: Recommendation, history: History, dictionary: PersonalDictionary, recorder: AudioSource? = nil, store: ModelStore? = nil,
        engine: (any SpeechModel)? = nil, speech: SpeechEngine.Model? = nil,
        makeModel: ((SpeechEngine.Model) -> (any SpeechModel, ModelStore))? = nil,
-       defaults: UserDefaults = Settings.shared.defaults, now: @escaping () -> Date = Date.init) {
+       defaults: UserDefaults = Settings.shared.defaults, now: @escaping () -> Date = Date.init,
+       localCleanup: LocalCleanupService? = nil) {
     self.recorder = recorder ?? Self.defaultRecorder()
     self.recommendation = recommendation
+    self.localCleanup = localCleanup ?? .shared
     self.history = history
     self.dictionary = dictionary
     let make = makeModel ?? { model in
@@ -351,6 +358,7 @@ import V2TSpeech
       publishMicrophone()
       extendWarmth()
       publish(.idle)
+      localCleanup.prewarm(for: recommendation)  // a dictation is coming: its cleanup should not wait for the load
       heartbeat?.invalidate()
       heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated { self?.beat() }
@@ -485,9 +493,9 @@ import V2TSpeech
       try await engine.transcribe($0, language: language)
     }
     liveCleanup = nil
-    if Settings.shared.cleanupEnabled, recommendation.cleanup == .appleIntelligence {
+    if Settings.shared.cleanupEnabled, cleanup != .dictionaryOnly {
       dictionary.reload()  // the keyboard may have added words since
-      let cleaner = Cleaner(kind: recommendation.cleanup)
+      let cleaner = Cleaner(kind: cleanup)
       let cleanup = LiveCleanup(terms: dictionary.terms) { await cleaner.cleanReporting($0, terms: $1) }
       liveCleanup = cleanup
       live?.onPieces = { cleanup.offer(pieces: $0) }
@@ -698,7 +706,7 @@ import V2TSpeech
       dictionary.reload()  // the keyboard may have added words since
       var cleanup: Duration?
       var cleanedWhileRecording: Int?
-      if Settings.shared.cleanupEnabled, recommendation.cleanup == .appleIntelligence {
+      if Settings.shared.cleanupEnabled, self.cleanup != .dictionaryOnly {
         // only from .transcribing: a session cooled down meanwhile (.needsApp) or a newer recording keeps its state
         if id == recording, state == .transcribing { publish(.cleaningUp) }
         let t0 = ContinuousClock.now
@@ -708,7 +716,7 @@ import V2TSpeech
           text = result.text
           cleanedWhileRecording = result.cleanedWhileRecording
         } else {
-          text = await Cleaner(kind: recommendation.cleanup).clean(text, terms: dictionary.terms)
+          text = await Cleaner(kind: self.cleanup).clean(text, terms: dictionary.terms)
         }
         cleanup = ContinuousClock.now - t0
       }
@@ -786,9 +794,9 @@ import V2TSpeech
         let heard = text
         dictionary.reload()
         var cleanup: Duration?
-        if Settings.shared.cleanupEnabled, recommendation.cleanup == .appleIntelligence {
+        if Settings.shared.cleanupEnabled, self.cleanup != .dictionaryOnly {
           let t0 = ContinuousClock.now
-          text = await Cleaner(kind: recommendation.cleanup).clean(text, terms: dictionary.terms)
+          text = await Cleaner(kind: self.cleanup).clean(text, terms: dictionary.terms)
           cleanup = ContinuousClock.now - t0
         }
         text = dictionary.applyReplacements(SpelledAcronyms.join(text))

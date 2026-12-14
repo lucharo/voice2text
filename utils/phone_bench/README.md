@@ -10,6 +10,7 @@ Runtimes ("arms") one app can alternate:
 | --- | --- | --- | --- |
 | `mlx` | cleanup | an LLM through mlx-swift-lm (`options.prompt: <file>` for a chat prompt in `prompts/`, `options.device: cpu` for the CPU, `options.speech: "true"` to keep Parakeet loaded too so `mb` covers both) | folder in Documents/models |
 | `anemll` | cleanup | an ANEMLL Core ML LLM on the Neural Engine | folder in Documents/models |
+| `anemll-prefix` | cleanup | an ANEMLL Core ML LLM on the Neural Engine, keeping the prompt's KV cache between chunks (#343; `options`: `prompt: <file>` as for `mlx`, `chunk_words` to clean the item's `chunks_by` at that size, `reuse: "false"` to prefill the whole prompt every time, `speech: "true"` to keep Parakeet loaded too, `keepalive: audio` to play silence so iOS keeps the app running in the background) | folder in Documents/models: a chunked ANEMLL conversion whose LM head returns logits |
 | `afm` | cleanup | Apple Foundation Models (`options.wrap: "true"` for the wrapped prompt, `options.prompt: <file>` for a prompt file in `prompts/` next to the job) | built in |
 | `parakeet-coreml` | speech | Parakeet TDT v3 through FluidAudio on Core ML | bundled in Res/models |
 | `mlx-stt` | speech | a speech model through mlx-audio-swift (`options.model_type`, default parakeet) | folder in Documents/models |
@@ -83,6 +84,29 @@ mv /tmp/cohere-nano/q8 ~/.v2t/eval/phone-models/FluidInference__cohere-transcrib
 ```
 
 Stream with the int8 encoder (`"precision": "int8"`): on the iPhone it took 31 ms per 0.56 s step against 347 ms for fp16, with the same text (`jobs/nemotron-stream-int8.json`, #85). Leave out whichever encoders a job does not use to keep the push small.
+
+**Core ML cleanup with #92's levers (`anemll-prefix`, #343):** Qwen2.5-0.5B-Instruct converted by ANEMLL
+(the revision `setup.sh` pins) with a 768-token context, two 12-layer chunks, 6-bit per-tensor palettes and
+128-token prefill. The arm keeps the prompt's KV cache from one chunk to the next, so only the dictation is
+prefilled. Convert on a Linux machine (`OMP_NUM_THREADS=1`, or the k-means workers hang after the fork, and
+`numpy<2`), then compile the `.mlpackage` files on the Mac:
+
+```sh
+bash anemll/utils/convert_model.sh --model Qwen2.5-0.5B-Instruct --output out --context 768 --batch 128 \
+  --chunk 2 --lut2 6,0 --lut3 6 --prefix qwen25 --skip-check --only <step>   # steps 1 2 3 4 5 7, one at a time
+xcrun coremlcompiler compile out/<name>.mlpackage <model folder>            # each package, on the Mac
+cp out/meta.yaml out/*.json out/merges.txt <model folder>/
+sed -i '' 's/lut_lmhead: none/lut_lmhead: 6/; s/lm_head: qwen25_lm_head.mlmodelc/lm_head: qwen25_lm_head_lut6.mlmodelc/' <model folder>/meta.yaml
+```
+
+Step 7 writes `meta.yaml` before anything is compiled, and at this revision it looks only for a compiled
+`.mlmodelc` LM head, so it names `qwen25_lm_head.mlmodelc` and no LUT; the `sed` points it at the 6-bit head
+step 2 made. Prefill batch size is baked into the embeddings model too, so a second batch size needs its own
+embeddings, not a copy.
+
+`tools/coreml_cleanup_job.py` writes the three jobs (Apple's model against it on real dictations, the
+levers on their own, and a background run), `run_coreml_cleanup.sh` runs them on a plugged-in phone and
+`tools/score_cleanup_job.py` scores them.
 
 ## Run a job
 

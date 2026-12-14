@@ -2261,15 +2261,24 @@ class V2TSmokeTests(unittest.TestCase):
 
     def _bark_pro_hub(self, compiled: list[tuple[str, str]], fail_on: str = ""):
         """Stand-ins for huggingface_hub (snapshot_download fills its local_dir with
-        Bark Pro's packages and vocab) and coremltools (compile_model makes a
-        compiled folder, or raises for the package named `fail_on`)."""
+        Bark Pro's packages and vocab), coreml_windows.quantize_multifunction_int8, and
+        coremltools (compile_model makes a compiled folder, or raises for `fail_on`)."""
+        from v2t import coreml_windows
 
         def snapshot_download(repo, revision, allow_patterns, local_dir):
             folder = Path(local_dir)
             for package in coreml.BARK_PRO_PACKAGES.values():
-                (folder / package).mkdir(parents=True)
+                (folder / package).mkdir(parents=True, exist_ok=True)
             (folder / coreml.BARK_PRO_VOCAB).write_text('{"0": "x"}')
             return str(folder)
+
+        def quantize_int8(src_pkg, dst_pkg, *, work_dir=None, **kwargs):
+            if fail_on == "quantize":
+                raise RuntimeError("quantize failed")
+            if work_dir is not None:
+                Path(work_dir).mkdir(parents=True, exist_ok=True)
+            Path(dst_pkg).mkdir(parents=True, exist_ok=True)
+            return Path(dst_pkg)
 
         def compile_model(source, destination):
             if fail_on and source.endswith(fail_on):
@@ -2280,18 +2289,20 @@ class V2TSmokeTests(unittest.TestCase):
             return destination
 
         download = mock.Mock(side_effect=snapshot_download)
+        quantize = mock.Mock(side_effect=quantize_int8)
         ct = mock.Mock()
         ct.utils.compile_model = compile_model
-        return download, ct
+        return download, ct, quantize, coreml_windows
 
     def test_bark_pro_downloads_its_packages_and_compiles_them_once(self):
         compiled: list[tuple[str, str]] = []
-        download, ct = self._bark_pro_hub(compiled)
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
         home = Path(self.tempdir.name)
 
         with (
             mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
             mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
         ):
             first = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
             second = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
@@ -2310,16 +2321,23 @@ class V2TSmokeTests(unittest.TestCase):
             ],
             local_dir=home / "models/underdog-bark-3.0-pro-coreml-download",
         )
+        quantize.assert_called_once()
+        self.assertEqual(
+            quantize.call_args.args[0],
+            home / "models/underdog-bark-3.0-pro-coreml-download/coreml/Encoder.mlpackage",
+        )
+        int8_pkg_name = quantize.call_args.args[1].name
+        self.assertTrue(int8_pkg_name.endswith("-encoder-int8.mlpackage"))
         self.assertEqual(
             compiled,
             [
                 ("Preprocessor.mlpackage", "Preprocessor.mlmodelc"),
-                ("Encoder.mlpackage", "Encoder_v2.mlmodelc"),
+                (int8_pkg_name, "Encoder_v2.mlmodelc"),
                 ("Decoder.mlpackage", "Decoder.mlmodelc"),
                 ("JointDecisionv3.mlpackage", "JointDecisionv3.mlmodelc"),
             ],
         )
-        # the compiled copy and its lock file are left: no download, no partial folder
+        # the compiled copy and its lock file are left: no download, no partial folder, no int8 staging
         self.assertEqual(
             sorted(p.name for p in (home / "models").iterdir()),
             ["underdog-bark-3.0-pro-coreml", "underdog-bark-3.0-pro-coreml.lock"],
@@ -2331,54 +2349,201 @@ class V2TSmokeTests(unittest.TestCase):
                 "Encoder_v2.mlmodelc",
                 "JointDecisionv3.mlmodelc",
                 "Preprocessor.mlmodelc",
+                "encoder_format",
                 "parakeet_v3_vocab.json",
                 "revision",
             ],
         )
+        self.assertEqual((first / "encoder_format").read_text(), coreml.BARK_PRO_ENCODER_FORMAT + "\n")
         self.assertTrue(coreml.bark_pro_ready())
 
     def test_bark_pro_compiled_from_another_revision_is_compiled_again(self):
         compiled: list[tuple[str, str]] = []
-        download, ct = self._bark_pro_hub(compiled)
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
         old = coreml.bark_pro_folder()
         old.mkdir(parents=True)
         for name in coreml.FILES:
             (old / name).mkdir()
+        (old / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
         (old / "revision").write_text("an older revision\n")
         self.assertFalse(coreml.bark_pro_ready())
 
         with (
             mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
             mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
         ):
             folder = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
 
         self.assertEqual(len(compiled), 4)
         self.assertEqual((folder / "revision").read_text(), coreml.BARK_PRO_REVISION + "\n")
+        self.assertEqual((folder / "encoder_format").read_text(), coreml.BARK_PRO_ENCODER_FORMAT + "\n")
         self.assertTrue((folder / "Encoder_v2.mlmodelc/coremldata.bin").exists())
 
-    def test_bark_pro_compile_failure_leaves_no_compiled_copy_and_keeps_the_download(self):
+    def test_bark_pro_legacy_fp16_folder_upgrades_online_and_falls_back_offline(self):
         compiled: list[tuple[str, str]] = []
-        download, ct = self._bark_pro_hub(compiled, fail_on="Decoder.mlpackage")
-        home = Path(self.tempdir.name)
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
+        legacy = coreml.bark_pro_folder()
+        legacy.mkdir(parents=True)
+        for name in coreml.FILES:
+            (legacy / name).mkdir()
+        (legacy / "revision").write_text(coreml.BARK_PRO_REVISION + "\n")
+        # Stale scratch left by a killed startup helper must also be cleaned under the lock.
+        stale_partial = legacy.with_name(f"{legacy.name}-partial-999999")
+        stale_partial.mkdir()
+        stale_old = legacy.with_name(f"{legacy.name}-old-999999")
+        stale_old.mkdir()
+        self.assertFalse(coreml.bark_pro_ready())
+
+        offline = mock.Mock(side_effect=OSError("offline"))
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=offline)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            fallback = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(fallback, legacy)
+        self.assertEqual(compiled, [])
+        self.assertFalse(stale_partial.exists())
+        self.assertFalse(stale_old.exists())
 
         with (
             mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
             mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(
+                coreml_windows, "quantize_multifunction_int8", side_effect=RuntimeError("boom")
+            ),
             self.assertRaises(RuntimeError),
         ):
             coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        # Failed upgrade leaves the existing fp16 copy intact and removes partial scratch.
+        self.assertTrue(coreml._bark_pro_has_revision(legacy))
+        self.assertEqual(
+            sorted(p.name for p in legacy.parent.iterdir()),
+            [
+                "underdog-bark-3.0-pro-coreml",
+                "underdog-bark-3.0-pro-coreml-download",
+                "underdog-bark-3.0-pro-coreml.lock",
+            ],
+        )
 
-        # the download stays for the next try (Hugging Face resumes it); nothing half-compiled
+        compiled.clear()
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            upgraded = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(upgraded, legacy)
+        self.assertEqual(len(compiled), 4)
+        self.assertTrue(coreml.bark_pro_ready())
+        self.assertEqual((upgraded / "encoder_format").read_text(), coreml.BARK_PRO_ENCODER_FORMAT + "\n")
+
+    def test_bark_pro_recovers_completed_partial_or_backup_after_interrupted_swap(self):
+        import shutil
+
+        home = Path(self.tempdir.name)
+        target = coreml.bark_pro_folder()
+
+        # Case 1: killed between target.rename(backup) and partial.rename(target) with a
+        # completed int8 partial -> promotes partial without re-downloading or recompiling.
+        partial = target.with_name(f"{target.name}-partial-111")
+        backup = target.with_name(f"{target.name}-old-111")
+        for folder in (partial, backup):
+            for name in coreml.FILES:
+                (folder / name).mkdir(parents=True)
+            (folder / "revision").write_text(coreml.BARK_PRO_REVISION + "\n")
+        (partial / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
+        (partial / "marker").write_text("from-partial")
+
+        compiled: list[tuple[str, str]] = []
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            recovered = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(recovered, target)
+        self.assertEqual((target / "marker").read_text(), "from-partial")
+        self.assertTrue(coreml.bark_pro_ready())
+        download.assert_not_called()
+        quantize.assert_not_called()
         self.assertEqual(
             sorted(p.name for p in (home / "models").iterdir()),
-            ["underdog-bark-3.0-pro-coreml-download", "underdog-bark-3.0-pro-coreml.lock"],
+            ["underdog-bark-3.0-pro-coreml", "underdog-bark-3.0-pro-coreml.lock"],
         )
-        self.assertFalse(coreml.bark_pro_ready())
+
+        # Case 2: target absent, partial incomplete, valid legacy backup present, offline ->
+        # restores backup and returns it cleanly.
+        shutil.rmtree(target)
+        bad_partial = target.with_name(f"{target.name}-partial-222")
+        bad_partial.mkdir(parents=True)
+        old_backup = target.with_name(f"{target.name}-old-222")
+        for name in coreml.FILES:
+            (old_backup / name).mkdir(parents=True)
+        (old_backup / "revision").write_text(coreml.BARK_PRO_REVISION + "\n")
+        (old_backup / "marker").write_text("from-backup")
+
+        offline = mock.Mock(side_effect=OSError("offline"))
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=offline)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            restored = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(restored, target)
+        self.assertEqual((target / "marker").read_text(), "from-backup")
+        self.assertFalse(bad_partial.exists())
+        self.assertFalse(old_backup.exists())
+
+        # Case 3: killed after partial.rename(target) while target is already ready,
+        # leaving a backup and download folder behind -> acquires lock and cleans both.
+        (target / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
+        leftover_old = target.with_name(f"{target.name}-old-333")
+        leftover_old.mkdir()
+        leftover_dl = target.with_name(f"{target.name}-download")
+        leftover_dl.mkdir()
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
+            mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+        ):
+            cleaned = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+        self.assertEqual(cleaned, target)
+        self.assertFalse(leftover_old.exists())
+        self.assertFalse(leftover_dl.exists())
+        download.assert_not_called()
+        quantize.assert_not_called()
+
+    def test_bark_pro_compile_failure_leaves_no_compiled_copy_and_keeps_the_download(self):
+        import shutil
+
+        for fail_on in ("Decoder.mlpackage", "quantize"):
+            with self.subTest(fail_on=fail_on):
+                home = Path(self.tempdir.name)
+                shutil.rmtree(home / "models", ignore_errors=True)
+                compiled: list[tuple[str, str]] = []
+                download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled, fail_on=fail_on)
+
+                with (
+                    mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
+                    mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+                    mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
+                    self.assertRaises(RuntimeError),
+                ):
+                    coreml.model_folder(repo=coreml.BARK_PRO_REPO)
+
+                # the download stays for the next try (Hugging Face resumes it); nothing half-compiled
+                self.assertEqual(
+                    sorted(p.name for p in (home / "models").iterdir()),
+                    ["underdog-bark-3.0-pro-coreml-download", "underdog-bark-3.0-pro-coreml.lock"],
+                )
+                self.assertFalse(coreml.bark_pro_ready())
 
     def test_bark_pro_compiled_by_another_process_while_waiting_is_not_compiled_again(self):
         compiled: list[tuple[str, str]] = []
-        download, ct = self._bark_pro_hub(compiled)
+        download, ct, quantize, coreml_windows = self._bark_pro_hub(compiled)
         locks: list[int] = []
 
         def other_process_finishes(handle, operation):  # the lock is granted once it is done
@@ -2386,11 +2551,13 @@ class V2TSmokeTests(unittest.TestCase):
             folder = coreml.bark_pro_folder()
             for name in coreml.FILES:
                 (folder / name).mkdir(parents=True)
+            (folder / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
             (folder / "revision").write_text(coreml.BARK_PRO_REVISION + "\n")
 
         with (
             mock.patch.dict(sys.modules, {"huggingface_hub": mock.Mock(snapshot_download=download)}),
             mock.patch.object(coreml, "_import_coremltools", return_value=ct),
+            mock.patch.object(coreml_windows, "quantize_multifunction_int8", quantize),
             mock.patch("fcntl.flock", side_effect=other_process_finishes),
         ):
             folder = coreml.model_folder(repo=coreml.BARK_PRO_REPO)
@@ -2398,6 +2565,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(folder, coreml.bark_pro_folder())
         self.assertEqual(locks, [fcntl.LOCK_EX])
         download.assert_not_called()
+        quantize.assert_not_called()
         self.assertEqual(compiled, [])
 
     def test_config_accepts_the_parakeet_coreml_backend(self):
@@ -2812,6 +2980,40 @@ class V2TSmokeTests(unittest.TestCase):
         stream.enc = "timed out"
         with self.assertRaises(RuntimeError):  # twice in a row: the app turns the preview off
             stream._encode(np.zeros(1), np.zeros(1))
+
+    def test_nemotron_loads_the_int8_encoder_on_cpu_and_ne_and_decoder_joint_on_cpu(self):
+        loaded: list[tuple[str, str]] = []
+
+        class _FakeCompiled:
+            def __init__(self, path, compute_units=None):
+                loaded.append((Path(path).name, compute_units))
+
+        fake_ct = types.SimpleNamespace(
+            ComputeUnit=types.SimpleNamespace(ALL="ALL", CPU_AND_NE="CPU_AND_NE", CPU_ONLY="CPU_ONLY"),
+            models=types.SimpleNamespace(CompiledMLModel=_FakeCompiled),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            for name in nemotron.FILES:
+                p = folder / name
+                if name.endswith(".mlmodelc"):
+                    p.mkdir()
+                else:
+                    p.write_text("{}")
+            with mock.patch("v2t.coreml._import_coreml_runtime", return_value=(fake_ct, False)):
+                stream = nemotron.NemotronStream(folder=folder, language="auto")
+                stream._load_encoder()
+
+        self.assertEqual(nemotron.ENCODER, "nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc")
+        self.assertEqual(
+            loaded,
+            [
+                ("nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc", "CPU_AND_NE"),
+                ("nemotron_unified_decoder.mlmodelc", "CPU_ONLY"),
+                ("nemotron_unified_joint_decision_single_step.mlmodelc", "CPU_ONLY"),
+                ("nemotron_unified_encoder_streaming_70_7_7_int8.mlmodelc", "CPU_AND_NE"),
+            ],
+        )
 
     def test_a_nemotron_step_stops_running_windows_once_the_recording_ends(self):
         stream = object.__new__(nemotron.NemotronStream)  # no model files
@@ -5342,6 +5544,7 @@ class V2TSmokeTests(unittest.TestCase):
         compiled = coreml.bark_pro_folder()  # under this test's V2T_HOME
         for name in coreml.FILES:
             (compiled / name).mkdir(parents=True)
+        (compiled / "encoder_format").write_text(coreml.BARK_PRO_ENCODER_FORMAT + "\n")
 
         states = []
         for revision in ("", coreml.BARK_PRO_REVISION):  # the revision file comes last
@@ -5358,7 +5561,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual([r["current"] for r in self._pickers(cfg)["transcription"]], [False] * 5 + [True])
 
     def test_pickers_survive_an_ollama_url_that_does_not_parse(self):
-        row = self._pickers(config.Config(ollama_url="http://[::1"))["cleanup"][-1]
+        row = next(r for r in self._pickers(config.Config(ollama_url="http://[::1"))["cleanup"] if r["id"] == "ollama")
 
         self.assertEqual((row["downloaded"], row["available"], row["note"]), (None, True, "on http://[::1"))
 
@@ -5376,10 +5579,9 @@ class V2TSmokeTests(unittest.TestCase):
     def test_cleanup_picker_leaves_a_remote_ollama_selectable_as_it_cannot_see_its_models(self):
         cfg = config.Config(ollama_url="http://gpu-box:11434")
 
-        row = self._pickers(cfg)["cleanup"][-1]
+        row = next(r for r in self._pickers(cfg)["cleanup"] if r["id"] == "ollama")
 
-        self.assertEqual((row["id"], row["downloaded"], row["available"], row["note"]),
-                         ("ollama", None, True, "on gpu-box"))
+        self.assertEqual((row["downloaded"], row["available"], row["note"]), (None, True, "on gpu-box"))
 
     def test_transcription_picker_adds_a_hand_set_model_as_a_ticked_row_that_cannot_be_picked(self):
         cfg = config.Config(backend="whisper", stt_model="mlx-community/whisper-small")
@@ -5426,7 +5628,12 @@ class V2TSmokeTests(unittest.TestCase):
                     (f"mlx:{backends.MLX_CLEANUP_QUALITY}", "Qwen3.5 4B", False, True, False,
                      "downloads 3.1 GB on first use"),
                     ("ollama", "Ollama · qwen3:4b", bool(pulled), bool(pulled), False, note),
+                    ("apple", "Apple Intelligence (on this Mac)", None, True, False, "built into macOS"),
                 ])
+                # only Apple's row needs a check the menu app makes (#129)
+                self.assertEqual([(r["id"], r["requires"]) for r in rows if r["requires"]],
+                                 [("apple", "apple-intelligence")])
+                self.assertIsNone(rows[-1]["size_gb"])  # no "0 GB" in the window's phrase
 
     def test_cleanup_picker_ticks_off_and_each_row_writes_its_engine_and_model(self):
         rows = self._pickers(config.Config(cleanup_enabled=False, cleanup_engine="ollama"))["cleanup"]
@@ -7483,6 +7690,7 @@ class V2TSmokeTests(unittest.TestCase):
 
         app.time.perf_counter.return_value = 100.0
         voice.key_down("HOTKEY")  # its recording does not exist yet
+        app.time.perf_counter.return_value = 100.6  # held past HOLD_S: a dictation
         voice.key_down(escape)
 
         self.assertTrue(voice.escape_consumed, "kept from the app without waiting")
@@ -7499,6 +7707,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice.delivered = True  # the last dictation was pasted
         app.time.perf_counter.return_value = 100.0
         voice.key_down("HOTKEY")
+        app.time.perf_counter.return_value = 100.6  # held past HOLD_S: a dictation
         voice.key_down(escape)
         self.assertTrue(voice.escape_consumed, "a queued press is starting a new one")
         self._drain(voice)
@@ -7530,6 +7739,93 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(voice.escape_consumed)
         self.assertTrue(voice.cancel_requested)
         self.assertTrue(voice.key_events.empty())
+
+    def _with_an_undo_offered(self, voice):
+        """A dictation cancelled with Esc, its Undo window open; the cancelled audio."""
+        voice.start_recording()
+        voice.frames = [np.ones((16, 1), dtype=np.float32)]
+        voice.cancel_dictation()
+        voice.consume_escape(True)
+        return voice.cancelled_audio
+
+    def test_escape_during_a_press_not_shown_yet_is_a_shortcut_for_the_app(self):
+        # 6 Dec audit: Fn+Esc, Option+Esc or Fn brushed before Esc swallowed Esc, flashed
+        # "Cancelled", replaced the last Undo with a split second, and took Cmd+Z for 5 s
+        voice, tap = self._tapper()
+        escape = types.SimpleNamespace(name="esc")
+        saved = self._with_an_undo_offered(voice)
+        app.time.perf_counter.return_value = 200.0
+        voice.key_down("HOTKEY")
+        self._drain(voice)  # the press is handled: its microphone is open, not shown
+        self.assertTrue(voice.recording)
+        app.time.perf_counter.return_value = 200.2
+
+        voice.key_down(escape)
+
+        self.assertFalse(voice.escape_consumed, "Esc goes to the app")
+        self.assertFalse(voice.recording, "the press is dropped as a chord")
+        self.assertIs(voice.cancelled_audio, saved, "the last dictation's Undo survives")
+        self.assertEqual(config.read_status()["state"], "cancelled")
+        voice.consume_escape(True)
+        app.time.perf_counter.return_value = 200.3
+        voice.key_up("HOTKEY")
+        self._drain(voice)
+        tap(at=200.5, held=0.1)
+        self.assertFalse(voice.latched, "the chorded press is not a first tap")
+        voice.undo_cancelled()
+        np.testing.assert_array_equal(voice.frames[0], saved[0][0])
+
+    def test_escape_during_a_queued_press_not_shown_yet_is_a_shortcut_for_the_app(self):
+        voice, _tap = self._tapper()
+        escape = types.SimpleNamespace(name="esc")
+        app.time.perf_counter.return_value = 100.0
+        voice.key_down("HOTKEY")  # its microphone is slow to open
+        app.time.perf_counter.return_value = 100.2
+
+        voice.key_down(escape)
+
+        self.assertFalse(voice.escape_consumed, "decided on the tap: Esc goes to the app")
+        self.assertFalse(voice.take_undo_shortcut(False), "and Cmd+Z too")
+        self._drain(voice)
+        self.assertFalse(voice.recording)
+        self.assertIsNone(voice.cancelled_audio)
+        self.assertIsNone(voice.undo_timer)
+        self.assertEqual(config.read_status()["state"], "idle")
+        self.assertEqual(voice.hotkey_pending, 0)
+
+    def test_escape_after_a_hold_whose_timer_has_not_run_cancels_it_as_a_dictation(self):
+        voice, _tap = self._tapper()
+        old = self._with_an_undo_offered(voice)
+        app.time.perf_counter.return_value = 200.0
+        voice.key_down("HOTKEY")
+        self._drain(voice)
+        audio = np.full((16, 1), 0.5, dtype=np.float32)
+        voice.frames = [audio]
+        app.time.perf_counter.return_value = 200.7  # held past HOLD_S, the timer late
+
+        voice.key_down(types.SimpleNamespace(name="esc"))
+
+        self.assertTrue(voice.escape_consumed)
+        self.assertFalse(voice.recording)
+        self.assertIsNot(voice.cancelled_audio, old, "shown first: the old Undo gave way")
+        np.testing.assert_array_equal(voice.cancelled_audio[0][0], audio)
+        self.assertEqual(config.read_status()["state"], "cancelled")
+
+    def test_escape_after_a_brushed_hotkey_still_cancels_the_dictation_in_flight(self):
+        voice, _tap = self._tapper()
+        voice.start_recording()
+        voice.frames = [np.ones((16, 1), dtype=np.float32)]
+        voice.stop_recording()  # transcribing: a press now opens no microphone
+        app.time.perf_counter.return_value = 200.0
+        voice.key_down("HOTKEY")
+        app.time.perf_counter.return_value = 200.1
+
+        voice.key_down(types.SimpleNamespace(name="esc"))
+
+        self.assertTrue(voice.escape_consumed, "the Esc is for the dictation in flight")
+        self._drain(voice)
+        self.assertTrue(voice.cancel_requested)
+        self.assertEqual(config.read_status()["state"], "cancelled")
 
     def test_cmd_z_undoes_while_command_as_the_hotkey_is_down(self):
         voice, _tap = self._tapper()
@@ -7660,6 +7956,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice, _tap = self._tapper()
         app.time.perf_counter.return_value = 100.0
         voice.key_down("HOTKEY")  # its microphone has not opened yet
+        app.time.perf_counter.return_value = 100.6  # held past HOLD_S: a dictation
         voice.key_down(types.SimpleNamespace(name="esc"))
         self.assertTrue(voice.escape_consumed)
 
@@ -7807,6 +8104,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice.key_up("CMD")
         app.time.perf_counter.return_value = 101.0
         voice.key_down("CMD")  # a new hold
+        app.time.perf_counter.return_value = 101.6
         voice.key_down(types.SimpleNamespace(name="esc"))
 
         self.assertTrue(voice.escape_consumed, "the earlier shortcut does not doom the new press")
@@ -8285,9 +8583,31 @@ class V2TSmokeTests(unittest.TestCase):
                 "model": "m",
                 "messages": backends.cleanup_messages("hello there", "casual"),
                 "stream": True,
+                "think": False,
                 "options": {"temperature": 0, "num_predict": 68, "num_ctx": 4096},
             },
         )
+
+    def test_ollama_cleanup_budgets_scripts_written_without_spaces_by_their_characters(self):
+        """A Chinese, Japanese or Thai sentence is one whitespace word: its budget was 66
+        tokens whatever its length, so a long one stopped at the limit and came back raw."""
+        stream = mock.MagicMock()
+        stream.__enter__.return_value = iter(
+            [json.dumps({"message": {"content": "x"}, "done": True}).encode()]
+        )
+        sentence = "我觉得我们应该在星期五发布迁移，然后整个周末都要密切关注错误率。"  # 32 characters
+        cases = [
+            ("hello there", 68),  # English as before: two tokens a word
+            (sentence * 10, 2 * 160 + 64),  # 320 characters, half of them as words
+            ("Я думаю, что нам стоит выпустить миграцию", 2 * 17 + 64),  # 7 words, 34 letters
+        ]
+        for text, budget in cases:
+            with self.subTest(text=text[:12]), mock.patch.object(
+                backends.urllib.request, "urlopen", return_value=stream
+            ) as urlopen:
+                backends.OllamaCleanup("m", "http://o")._generate(text, "casual")
+                body = json.loads(urlopen.call_args.args[0].data)
+                self.assertEqual(body["options"]["num_predict"], budget)
 
     def _history_output(self, argv: list[str]) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
@@ -8617,6 +8937,7 @@ class V2TSmokeTests(unittest.TestCase):
             sys.modules, {"mlx_whisper": whisper, "huggingface_hub": hub}
         ):
             stt = backends.WhisperSTT()
+            self._patch_release_cache()
             text = stt.transcribe("a.wav")
 
         self.assertEqual(text, "hi there")
@@ -8638,10 +8959,29 @@ class V2TSmokeTests(unittest.TestCase):
             sys.modules, {"mlx_whisper": whisper, "huggingface_hub": hub}
         ):
             stt = backends.WhisperSTT(str(local))
+            self._patch_release_cache()
             stt.transcribe("a.wav")
 
         hub.snapshot_download.assert_not_called()
         whisper.transcribe.assert_called_once_with("a.wav", path_or_hf_repo=str(local))
+
+    def test_whisper_hands_back_mlx_freed_buffers_after_each_file(self):
+        """Parakeet and Qwen3-ASR empty MLX's buffer cache after each piece; Whisper did not,
+        so with Ollama or no cleanup the cache grew from dictation to dictation."""
+        import types
+
+        local = Path(self.tempdir.name) / "whisper-local"
+        local.mkdir()
+        whisper = types.SimpleNamespace(transcribe=mock.Mock(return_value={"text": "ok"}))
+        with mock.patch.dict(sys.modules, {"mlx_whisper": whisper, "huggingface_hub": types.SimpleNamespace(snapshot_download=mock.Mock())}):
+            stt = backends.WhisperSTT(str(local))
+        release = self._patch_release_cache()
+        self.assertEqual(stt.transcribe("a.wav"), "ok")
+        release.assert_called_once_with()
+        whisper.transcribe.side_effect = RuntimeError("Metal ran out")
+        with self.assertRaises(RuntimeError):
+            stt.transcribe("a.wav")
+        self.assertEqual(release.call_count, 2, "a failed decode lets go of its buffers too")
 
     def test_whisper_snapshot_without_weights_is_retried_online(self):
         import types
@@ -9126,6 +9466,32 @@ class V2TSmokeTests(unittest.TestCase):
 
         sleep.assert_called_once()
         self.assertEqual(open_at_load, [("stt", False), ("preview", False)])
+
+    def test_escape_during_the_speech_model_load_does_not_wait_for_its_lock(self):
+        """The load holds lifecycle_lock throughout; Esc on the event tap waited
+        ESC_LOCK_WAIT_S for it each time, holding up every key."""
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.stt_pending, voice.stt_primer = True, self._Helper()
+        waited = []
+
+        def make_stt(*args):
+            def press():
+                began = time.perf_counter()
+                voice.key_down(types.SimpleNamespace(name="esc"))
+                waited.append((time.perf_counter() - began, voice.escape_consumed))
+
+            tap = threading.Thread(target=press)
+            tap.start()
+            tap.join(5)
+            return mock.Mock(sample_rate=16000, decode=mock.Mock(return_value=""), streaming=False)
+
+        with mock.patch.object(backends, "make_stt", side_effect=make_stt):
+            voice._load_deferred_stt()
+
+        (seconds, consumed), = waited
+        self.assertLess(seconds, app.ESC_LOCK_WAIT_S / 2)
+        self.assertFalse(consumed, "nothing to cancel: the app gets it")
+        self.assertFalse(voice.models_loading)
 
     def test_a_failed_speech_model_load_keeps_a_waiting_dictation_and_its_audio(self):
         voice = app.VoiceToText(config.Config(save_history=True))
@@ -9820,7 +10186,10 @@ class V2TSmokeTests(unittest.TestCase):
             predict=lambda _in: {"mel": mel_full, "mel_length": np.array([mel_len_box[0]], np.int32)}
         )
         model.enc = make_enc("w15")
-        model._short_encs = ((501, make_enc("w5")), (801, make_enc("w8")))
+        model._short_encs = (
+            coreml._ShortEncoder(501, make_enc("w5"), 501),
+            coreml._ShortEncoder(801, make_enc("w8"), 801),
+        )
         model.dec = types.SimpleNamespace(
             predict=lambda _in: {
                 "decoder": np.zeros((1, 1, 1), np.float32),
@@ -10221,7 +10590,7 @@ class V2TSmokeTests(unittest.TestCase):
                 mock.patch.object(coreml_windows, "ensure_short_encoder", return_value=path_a),
             ):
                 parakeet = coreml.CoreMLParakeet(folder)
-                self.assertEqual([mf for mf, _ in parakeet._short_encs], [501, 801])
+                self.assertEqual([e.max_frames for e in parakeet._short_encs], [501, 801])
                 self.assertEqual(loaded_fns, ["w5", "w8"])
                 parakeet.close()
                 self.assertEqual(parakeet._short_encs, ())
@@ -10238,6 +10607,249 @@ class V2TSmokeTests(unittest.TestCase):
                 fallback = coreml.CoreMLParakeet(folder)
                 self.assertEqual(fallback._short_encs, ())
                 fallback.close()
+
+    def test_bark_pro_startup_helper_primes_bark_model_without_blocking_hotkey(self):
+        voice = app.VoiceToText(
+            config.Config(backend="parakeet-coreml", stt_model=coreml.BARK_PRO_REPO, cleanup_enabled=False)
+        )
+        with (
+            mock.patch.object(app.VoiceToText, "_prime_stt", self.real_prime_stt),
+            mock.patch.object(app.subprocess, "Popen") as popen,
+        ):
+            self.assertTrue(voice._prime_stt())
+
+        self.assertEqual(
+            popen.call_args.args[0],
+            [sys.executable, "-c", app.STT_PRIMER, coreml.BARK_PRO_REPO, ""],
+        )
+
+    def test_bark_pro_builtin_short8_detection_and_window_dispatch(self):
+        from v2t import coreml_windows
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name in coreml.FILES:
+                p = folder / name
+                if name.endswith(".mlmodelc"):
+                    p.mkdir(parents=True)
+                else:
+                    p.write_text('{"0": "\\u2581ok"}', encoding="utf-8")
+            mil_path = folder / "Encoder_v2.mlmodelc" / "model.mil"
+
+            # Parakeet v3 single-function MIL has no built-in short8.
+            mil_path.write_text(coreml_windows._HEADER_SIG + "\n", encoding="utf-8")
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=15):
+                self.assertEqual(coreml_windows.builtin_short_windows(folder), ())
+
+            # Bark 3.0 Pro multifunction MIL declares short8 taking the full 1501-frame mel.
+            mil_path.write_text(
+                "program(1.3) {\n"
+                "    func full15<ios18>(tensor<fp32, [1, 128, 1501]> mel, tensor<int32, [1]> mel_length) {}\n"
+                "    func short8<ios18>(tensor<fp32, [1, 128, 1501]> mel, tensor<int32, [1]> mel_length) {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=14):
+                self.assertEqual(coreml_windows.builtin_short_windows(folder), ())
+            with mock.patch.object(coreml_windows, "_macos_major", return_value=15):
+                self.assertEqual(
+                    coreml_windows.builtin_short_windows(folder),
+                    (("short8", 801, 1501),),
+                )
+
+            # CoreMLParakeet loads short8 from Encoder_v2.mlmodelc and dispatches <= 801 without slicing mel.
+            seen: list[tuple[str, tuple[int, ...], int]] = []
+            mel_full = np.zeros((1, 128, 1501), dtype=np.float32)
+            mel_len_box = [400]
+
+            def make_enc(tag: str):
+                def predict(inputs):
+                    seen.append((tag, tuple(inputs["mel"].shape), int(inputs["mel_length"].item())))
+                    return {
+                        "encoder": np.zeros((1, 4, 1), np.float32),
+                        "encoder_length": np.array([1], np.int32),
+                    }
+
+                return types.SimpleNamespace(predict=predict)
+
+            loaded_calls: list[tuple[str, object, str | None]] = []
+
+            def fake_compiled(path: str, compute_units=None, function_name=None):
+                loaded_calls.append((Path(path).name, compute_units, function_name))
+                name = Path(path).name
+                if name == "Preprocessor.mlmodelc":
+                    return types.SimpleNamespace(
+                        predict=lambda _in: {
+                            "mel": mel_full,
+                            "mel_length": np.array([mel_len_box[0]], np.int32),
+                        }
+                    )
+                if name == "Encoder_v2.mlmodelc":
+                    return make_enc(function_name or "full15")
+                if name == "Decoder.mlmodelc":
+                    return types.SimpleNamespace(
+                        predict=lambda _in: {
+                            "decoder": np.zeros((1, 1, 1), np.float32),
+                            "h_out": np.zeros(coreml.DECODER_STATE, np.float32),
+                            "c_out": np.zeros(coreml.DECODER_STATE, np.float32),
+                        }
+                    )
+                return types.SimpleNamespace(
+                    predict=lambda _in: {
+                        "token_id": np.array([0], np.int32),
+                        "duration": np.array([1], np.int32),
+                    }
+                )
+
+            fake_ct = types.SimpleNamespace(
+                ComputeUnit=coreml._ComputeUnit,
+                models=types.SimpleNamespace(CompiledMLModel=fake_compiled),
+            )
+            with (
+                mock.patch.object(
+                    coreml, "_import_coreml_runtime", return_value=(fake_ct, "libcoremlpython")
+                ),
+                mock.patch.object(coreml_windows, "_macos_major", return_value=15),
+            ):
+                bark = coreml.CoreMLParakeet(folder, lead_silence_s=0.25)
+                self.assertEqual(
+                    [(e.max_frames, e.input_frames) for e in bark._short_encs],
+                    [(801, 1501)],
+                )
+                self.assertIn(("Encoder_v2.mlmodelc", coreml._ComputeUnit.CPU_AND_NE, None), loaded_calls)
+                self.assertIn(("Encoder_v2.mlmodelc", coreml._ComputeUnit.CPU_AND_NE, "short8"), loaded_calls)
+
+                for mlen, expected_tag in ((400, "short8"), (801, "short8"), (802, "full15"), (1501, "full15")):
+                    mel_len_box[0] = mlen
+                    self.assertEqual(bark.window(np.zeros(1600, np.float32)), "ok")
+                    # Full 1501-frame mel is passed to Bark's short8 (never truncated to 801)
+                    self.assertEqual(seen[-1], (expected_tag, (1, 128, 1501), mlen))
+                bark.close()
+
+                no_short = coreml.CoreMLParakeet(folder, short_windows=False)
+                self.assertEqual(no_short._short_encs, ())
+                no_short.close()
+
+    def test_bark_pro_quantize_multifunction_int8_and_compiled_execution(self):
+        """Real synthetic Bark-shaped fp16 multifunction Encoder.mlpackage -> int8
+        quantisation (weight-shared full15 + short8, default full15) and compiled
+        Core ML execution on macOS 15+ (CPU_ONLY, <1 MB scratch, zero e5bundlecache)."""
+        import coremltools as ct
+        from coremltools.converters.mil import Builder as mb
+        from coremltools.converters.mil.mil import types
+        from coremltools.proto import Model_pb2
+        from v2t import coreml_windows
+
+        rng = np.random.default_rng(13)
+        weight = (rng.standard_normal((64, 128)) * 0.1).astype(np.float16)
+
+        @mb.program(
+            input_specs=[
+                mb.TensorSpec(shape=(1, 128, 1501), dtype=types.fp32),
+                mb.TensorSpec(shape=(1,), dtype=types.int32),
+            ],
+            opset_version=ct.target.iOS18,
+        )
+        def prog_full(mel, mel_length):
+            x = mb.cast(x=mel, dtype="fp16")
+            x = mb.slice_by_index(x=x, begin=[0, 0, 0], end=[1, 128, 1501], stride=[1, 1, 8])
+            x = mb.transpose(x=x, perm=[0, 2, 1])
+            y = mb.linear(x=x, weight=weight)
+            y = mb.transpose(x=y, perm=[0, 2, 1])
+            enc = mb.cast(x=y, dtype="fp32", name="encoder")
+            el = mb.add(x=mb.floor_div(x=mel_length, y=np.int32(8)), y=np.int32(1))
+            el = mb.minimum(x=el, y=np.int32(188), name="encoder_length")
+            return enc, el
+
+        @mb.program(
+            input_specs=[
+                mb.TensorSpec(shape=(1, 128, 1501), dtype=types.fp32),
+                mb.TensorSpec(shape=(1,), dtype=types.int32),
+            ],
+            opset_version=ct.target.iOS18,
+        )
+        def prog_short(mel, mel_length):
+            x = mb.slice_by_index(x=mel, begin=[0, 0, 0], end=[1, 128, 801])
+            x = mb.cast(x=x, dtype="fp16")
+            x = mb.slice_by_index(x=x, begin=[0, 0, 0], end=[1, 128, 801], stride=[1, 1, 8])
+            x = mb.transpose(x=x, perm=[0, 2, 1])
+            y = mb.linear(x=x, weight=weight)
+            y = mb.transpose(x=y, perm=[0, 2, 1])
+            enc = mb.cast(x=y, dtype="fp32", name="encoder")
+            el = mb.add(x=mb.floor_div(x=mel_length, y=np.int32(8)), y=np.int32(1))
+            el = mb.minimum(x=el, y=np.int32(101), name="encoder_length")
+            return enc, el
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            p_full, p_short = root / "full15.mlpackage", root / "short8.mlpackage"
+            ct.convert(prog_full, minimum_deployment_target=ct.target.iOS18, skip_model_load=True).save(str(p_full))
+            ct.convert(prog_short, minimum_deployment_target=ct.target.iOS18, skip_model_load=True).save(str(p_short))
+
+            desc = ct.utils.MultiFunctionDescriptor()
+            desc.add_function(str(p_full), src_function_name="main", target_function_name="full15")
+            desc.add_function(str(p_short), src_function_name="main", target_function_name="short8")
+            desc.default_function_name = "full15"
+            fp16_pkg = root / "Encoder.mlpackage"
+            ct.utils.save_multifunction(desc, str(fp16_pkg))
+
+            int8_pkg = root / "Encoder_int8.mlpackage"
+            work_dir = root / "work"
+            # Verify quantize_multifunction_int8 works without coremltools.libcoremlpython (Linux CI).
+            with mock.patch.dict(sys.modules, {"coremltools.libcoremlpython": None}):
+                coreml_windows.quantize_multifunction_int8(fp16_pkg, int8_pkg, work_dir=work_dir)
+            self.assertFalse(work_dir.exists())
+            # No stray hidden staging directory left in root beside int8_pkg.
+            self.assertEqual(
+                sorted(p.name for p in root.iterdir()),
+                ["Encoder.mlpackage", "Encoder_int8.mlpackage", "full15.mlpackage", "short8.mlpackage"],
+            )
+
+            spec = Model_pb2.Model()
+            spec.ParseFromString((int8_pkg / "Data/com.apple.CoreML/model.mlmodel").read_bytes())
+            self.assertEqual(spec.description.defaultFunctionName, "full15")
+            self.assertEqual([f.name for f in spec.description.functions], ["full15", "short8"])
+
+            fp16_w = (fp16_pkg / "Data/com.apple.CoreML/weights/weight.bin").stat().st_size
+            int8_w = (int8_pkg / "Data/com.apple.CoreML/weights/weight.bin").stat().st_size
+            # Weight-shared int8 must shrink the fp16 weight blob substantially (~0.5x).
+            self.assertLess(int8_w, int(fp16_w * 0.7))
+
+            if coreml_windows._macos_major() < 15:
+                return
+
+            fp16_comp = root / "fp16.mlmodelc"
+            int8_comp = root / "Encoder_v2.mlmodelc"
+            ct.utils.compile_model(str(fp16_pkg), str(fp16_comp))
+            ct.utils.compile_model(str(int8_pkg), str(int8_comp))
+
+            self.assertEqual(coreml_windows.builtin_short_windows(root), (("short8", 801, 1501),))
+
+            rt, _ = coreml._import_coreml_runtime()
+            m_fp16 = rt.models.CompiledMLModel(str(fp16_comp), compute_units=rt.ComputeUnit.CPU_ONLY)
+            m_full = rt.models.CompiledMLModel(str(int8_comp), compute_units=rt.ComputeUnit.CPU_ONLY)
+            m_short = rt.models.CompiledMLModel(
+                str(int8_comp), compute_units=rt.ComputeUnit.CPU_ONLY, function_name="short8"
+            )
+            owner = self._bare_coreml()
+            self.addCleanup(owner._release_held)
+
+            mel = np.zeros((1, 128, 1501), dtype=np.float32)
+            mel[:, :, :1000] = rng.standard_normal((1, 128, 1000)).astype(np.float32)
+
+            # Default function is full15 (188 frames, not truncated to 101).
+            o_long = owner._predict(m_full, {"mel": mel, "mel_length": np.array([1000], dtype=np.int32)})
+            self.assertEqual(o_long["encoder"].shape, (1, 64, 188))
+            self.assertEqual(int(o_long["encoder_length"].item()), 126)
+
+            # short8 accepts the full [1, 128, 1501] mel, returns 101 frames, and matches fp16 closely.
+            o_fp16 = owner._predict(m_fp16, {"mel": mel, "mel_length": np.array([400], dtype=np.int32)})
+            o_short = owner._predict(m_short, {"mel": mel, "mel_length": np.array([400], dtype=np.int32)})
+            self.assertEqual(o_short["encoder"].shape, (1, 64, 101))
+            self.assertEqual(int(o_short["encoder_length"].item()), 51)
+            np.testing.assert_allclose(
+                o_short["encoder"][:, :, :51], o_fp16["encoder"][:, :, :51], atol=0.05, rtol=0.0
+            )
 
 
 if __name__ == "__main__":

@@ -87,7 +87,7 @@ class Config:
     preview: str = "backend"  # backend | nemotron: where the words while speaking come from
     preview_language: str = "auto"  # nemotron's language prompt (nemotron.LANGUAGES)
     cleanup_enabled: bool = True
-    cleanup_engine: str = "mlx"  # mlx (in-process via mlx-lm) | ollama
+    cleanup_engine: str = "mlx"  # mlx (in-process via mlx-lm) | ollama | apple (Apple Intelligence)
     cleanup_model: str = ""  # blank = the engine's own default
     mode: str = "casual"  # casual (default) | strict
     cleanup_per_app: bool = True  # choose processing mode (`none` | `cleanup`) by frontmost app
@@ -459,7 +459,7 @@ def load(overrides: dict | None = None) -> Config:
 def _validate(cfg: Config) -> None:
     choices = {
         "backend": {"parakeet", "parakeet-coreml", "whisper", "qwen3-asr"},
-        "cleanup_engine": {"mlx", "ollama"},
+        "cleanup_engine": {"mlx", "ollama", "apple"},
         "mode": {"strict", "casual"},
         "hotkey": {"fn", "cmd_r", "cmd_l", "alt_r", "alt_l", "ctrl_r", "ctrl_l"},
         "preview": {"backend", "nemotron"},
@@ -528,7 +528,8 @@ preview_language = "auto"  # nemotron's language: auto | en | es | fr | de | ...
 
 [cleanup]
 enabled = true
-engine = "mlx"         # mlx (in-process via mlx-lm, default) | ollama
+engine = "mlx"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,
+                       # macOS 26 with it turned on; runs through the menu app)
 model = ""             # blank = engine default (lucharo/v2t-cleanup-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)
 mode = "casual"        # casual (punctuation + fillers only, default) | strict (restructures)
 per_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)

@@ -1,11 +1,16 @@
+---
+title: config.toml
+description: "Configuration file layout, keys, per-app cleanup rules, transcription backends and cleanup models."
+---
+
 # config.toml
 
-## Where things live
+## Where things live { #where-things-live }
 
 The data directory is `$V2T_HOME`, `$XDG_CONFIG_HOME/v2t` or `~/.v2t`, in that order. `V2T_CONFIG` or `v2t --config PATH` selects another configuration file.
 
 | Path, relative to the data directory | Contents |
-|---|---|
+| --- | --- |
 | `config.toml` | Settings; `v2t config --init` writes a commented default |
 | `dictionary.txt` | Terms and [replacements](../guide.md#dictionary) |
 | `history/history.sqlite` | Raw and cleaned text with timings |
@@ -13,7 +18,7 @@ The data directory is `$V2T_HOME`, `$XDG_CONFIG_HOME/v2t` or `~/.v2t`, in that o
 | `run/last-recording.wav` | Latest kept recording, replaced each time |
 | `run/recordings/` | Last `behavior.keep_audio_count` recordings (default 10), named `<UTC timestamp>-<history id>.wav` |
 
-## Keys
+## Keys { #keys }
 
 All keys are optional. File settings override the defaults below; command-line options override the file.
 
@@ -30,6 +35,12 @@ enabled = true
 engine = "mlx"
 model = ""
 mode = "casual"
+per_app = true
+
+# Optional per-app overrides ("none" | "cleanup"), keyed by app name or bundle ID:
+# [cleanup.apps]
+# Ghostty = "cleanup"
+# Slack = "none"
 
 [hotkey]
 key = "fn"
@@ -48,16 +59,18 @@ url = "http://localhost:11434"
 ```
 
 | Key | Values | Effect |
-|---|---|---|
+| --- | --- | --- |
 | `transcription.backend` | See [backends](#transcription-backends) | Choose the speech engine |
 | `transcription.model` | Model ID; Core ML also accepts a folder | Blank uses the backend's default |
 | `transcription.live_transcript` | Boolean | Experimental live words in the dictation bubble |
 | `transcription.preview` | `backend`, `nemotron` | Source of preview words; does not change final text |
 | `transcription.preview_language` | `auto` or a code listed below | Language hint for the Nemotron preview |
-| `cleanup.enabled` | Boolean | Enable the cleanup model |
-| `cleanup.engine` | `mlx`, `ollama` | Local in-process MLX or an Ollama server |
+| `cleanup.enabled` | Boolean | Enable the cleanup model (new menu-app setups start with `false`) |
+| `cleanup.engine` | `mlx`, `ollama`, `apple` | Local in-process MLX, an Ollama server, or Apple Intelligence on this Mac |
 | `cleanup.model` | Model ID or Ollama tag | Blank uses the engine's default |
 | `cleanup.mode` | `casual`, `strict` | [Cleanup behaviour](../guide.md#casual-or-strict-cleanup) |
+| `cleanup.per_app` | Boolean | Pick raw (`none`) vs `cleanup` by frontmost app when cleanup is enabled (default `true`) |
+| `cleanup.apps.<app>` | `none`, `cleanup` (or `default` in `v2t config set` to clear) | Override processing mode for an app name or bundle ID (case-insensitive) |
 | `hotkey.key` | `fn`, `cmd_r`, `cmd_l`, `alt_r`, `alt_l`, `ctrl_r`, `ctrl_l` | Dictation key |
 | `audio.sample_rate` | Positive integer in Hz | Recording sample rate |
 | `behavior.pause_music` | Boolean | Pause media; requires `nowplaying-cli` |
@@ -66,31 +79,47 @@ url = "http://localhost:11434"
 | `behavior.keep_audio_count` | Non-negative integer | How many recent recordings to keep (default `10`; `0` keeps none) |
 | `ollama.url` | URL | Ollama endpoint |
 
-The menu's **Transcription** and **Cleanup** pickers and **More › Settings** update their corresponding settings, and the running engine applies them in place once the dictation in hand is done: a new model replaces only that model, and every other setting takes effect without reloading anything. A new `audio.sample_rate` restarts the engine. For other changes, use `v2t config set SECTION.KEY VALUE` and restart the engine, or send it SIGHUP (`kill -HUP <pid>`, with the `pid` from `~/.v2t/run/status.json`) to apply them the same way.
+### Per-app defaults
+
+When `cleanup.enabled = true` and `cleanup.per_app = true`, these terminals, code editors and coding-agent desktop apps default to raw (`none`): Terminal, iTerm2, Ghostty, Warp, WezTerm, kitty, Alacritty, Hyper, Rio, Tabby, Visual Studio Code, Cursor, Zed, Xcode, Windsurf, Sublime Text, Claude, Codex and fluide. Every other app defaults to `cleanup`.
+
+Set or clear an override from the menu's **For \<App\>** control or with:
+
+```bash
+v2t config set cleanup.apps.Ghostty cleanup
+v2t config set cleanup.apps.Slack none
+v2t config set cleanup.apps.Slack default
+```
+
+### Live reload
+
+The menu's **Transcription**, **Cleanup**, **For \<App\>** and **More › Settings** controls apply in place once any active dictation finishes: a new model replaces only that model, and other settings apply with no reload. A new `audio.sample_rate` restarts the engine. After editing `config.toml` by hand (or via `v2t config set`), restart the engine or send `SIGHUP` (`kill -HUP <pid>`, using `pid` from `~/.v2t/run/status.json`).
 
 ??? note "Preview language codes"
 
     `auto`, `en`, `es`, `fr`, `de`, `ru`, `pt`, `it`, `nl`, `pl`, `uk`, `ro`, `el`, `cs`, `hu`, `sv`, `da`, `fi`, `sk`, `hr`, `bg`, `lt`, `et`, `lv`, `sl`, `mt`.
 
-## Transcription backends
+## Transcription backends { #transcription-backends }
 
 | Backend | Default model | Install |
-|---|---|---|
+| --- | --- | --- |
 | `parakeet-coreml` | `FluidInference/parakeet-tdt-0.6b-v3-coreml`, Neural Engine | Included |
 | `parakeet` | `mlx-community/parakeet-tdt-0.6b-v3`, MLX on the GPU | Included |
 | `whisper` | `mlx-community/whisper-large-v3-turbo` | `uv tool install --python 3.13 --compile-bytecode 'voice2text[whisper]'` |
 | `qwen3-asr` | `mlx-community/Qwen3-ASR-1.7B-8bit` | `uv tool install --python 3.13 --compile-bytecode 'voice2text[qwen]'` |
 
-Core ML also supports the English-only `ConwayResearch/Underdog-Bark-3.0-Pro` model. See [benchmarks](../benchmarks.md) before switching models.
+Core ML also supports the English-only `ConwayResearch/Underdog-Bark-3.0-Pro` model, and MLX `parakeet` supports `littlebearlabs/parakeet-unified-en-0.6b-mlx` (English-only). See [Benchmarks](../benchmarks.md) before switching models.
 
-## Cleanup models
+## Cleanup models { #cleanup-models }
 
-The MLX default is `lucharo/v2t-cleanup-0.8B-4bit`, Qwen3.5 0.8B fine-tuned for v2t's casual cleanup; `mlx-community/Qwen3.5-0.8B-4bit` was the default before it. The Ollama default is `qwen3:4b-instruct-2507-q4_K_M`; download it with `ollama pull qwen3:4b-instruct-2507-q4_K_M` before use.
+The MLX default is `lucharo/v2t-cleanup-0.8B-4bit`, Qwen3.5 0.8B fine-tuned for v2t's casual cleanup; `mlx-community/Qwen3.5-0.8B-4bit` was the default before it. The Ollama default is `qwen3:4b-instruct-2507-q4_K_M`; pull it with `ollama pull qwen3:4b-instruct-2507-q4_K_M` before use.
 
-The default MLX pipeline runs locally. Choosing Ollama sends transcript text to the configured `ollama.url`.
+`apple` uses Apple's on-device model (Apple Intelligence) through the menu app; it needs macOS 26 with Apple Intelligence turned on, and the menu's **Cleanup** list shows **Apple Intelligence (on this Mac)** only on such a Mac. It ignores `cleanup.model`, downloads nothing, and gets the same prompt and word guards as the other models. On an M1 Pro over 600 clips it kept 99.21% of words with the lowest formatted WER of the cleanup models (25.65% on Earnings22), but took 1.19 s per clip at the median against 0.17 s for the default ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)). If Apple Intelligence is unavailable, a dictation keeps the words as heard and `v2t.log` says why.
+
+The default MLX pipeline runs locally. Choosing Ollama sends transcript text (and dictionary terms) to the configured `ollama.url`.
 
 [Benchmarks](../benchmarks.md) keeps cleanup-model results separate from transcription results.
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-11-11 · commit `641c3a0` · verified against code._
+_Last reviewed: 2026-12-13 · verified against code._

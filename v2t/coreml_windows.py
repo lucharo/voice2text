@@ -24,6 +24,7 @@ import os
 import platform
 import re
 import shutil
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -38,8 +39,20 @@ BASE_MEL_FRAMES = 1501
 BASE_ENC_FRAMES = 188
 BASE_REL_POS_LEN = 2 * BASE_ENC_FRAMES - 1  # 375 (center index 187 = distance 0)
 
+# Bark 3.0 Pro ships a multifunction fp16 encoder (`full15` + `short8`), where `short8`
+# declares a 1501-frame mel input and slices to 801 frames (8.0 s) inside MIL. v2t
+# quantises both functions to weight-shared per-channel symmetric int8 during its
+# one-time local compile, keeping `full15` as the default function (#92).
+BARK_PRO_FUNCTIONS: tuple[str, ...] = ("full15", "short8")
+BARK_PRO_DEFAULT_FUNCTION = "full15"
+BARK_PRO_SHORT_MAX_FRAMES = 801
+
 _HEADER_SIG = (
     "func main<ios17>(tensor<fp32, [1, 128, 1501]> mel, tensor<int32, [1]> mel_length)"
+)
+_BARK_SHORT8_RE = re.compile(
+    r"func\s+short8<ios\d+>\(\s*tensor<fp32,\s*\[1,\s*128,\s*(\d+)\]>\s+mel\s*,"
+    r"\s*tensor<int32,\s*\[1\]>\s+mel_length\s*\)"
 )
 _TYPED_VAL_RE = re.compile(r"tensor<([a-z0-9]+),\s*\[([^\]]*)\]>\((.*)\)$", re.DOTALL)
 _BLOB_RE = re.compile(
@@ -75,6 +88,160 @@ def short_encoder_dir(fingerprint: str) -> Path:
 
 def _source_encoder(folder: Path) -> Path:
     return folder / "Encoder_v2.mlmodelc"
+
+
+def builtin_short_windows(folder: Path) -> tuple[tuple[str, int, int], ...]:
+    """Built-in multifunction short windows already present in `folder/Encoder_v2.mlmodelc`.
+
+    Returns `((func_name, max_mel_frames, input_mel_frames), ...)` ordered shortest-first.
+    Bark 3.0 Pro ships `short8` inside `Encoder_v2.mlmodelc` declaring `[1, 128, 1501]` mel
+    input (slicing to 801 frames inside MIL); returning `input_mel_frames` lets
+    `CoreMLParakeet.window()` pass the exact tensor width the function expects.
+    """
+    if _macos_major() < 15:
+        return ()
+    mil_path = _source_encoder(folder) / "model.mil"
+    if not mil_path.is_file():
+        return ()
+    try:
+        with mil_path.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if "func short8" not in line:
+                    continue
+                m = _BARK_SHORT8_RE.search(line)
+                if m:
+                    input_frames = int(m.group(1))
+                    if input_frames >= BARK_PRO_SHORT_MAX_FRAMES:
+                        return (("short8", BARK_PRO_SHORT_MAX_FRAMES, input_frames),)
+    except OSError:
+        return ()
+    return ()
+
+
+def _replace_dir(staged: Path, target: Path) -> None:
+    """Atomically replace directory `target` with `staged`, restoring on failure."""
+    backup = None
+    if target.exists():
+        backup = target.parent / f".{target.name}.old-{os.getpid()}"
+        if backup.exists():
+            shutil.rmtree(backup)
+        target.rename(backup)
+    try:
+        staged.rename(target)
+    except Exception:
+        if backup is not None and backup.exists() and not target.exists():
+            backup.rename(target)
+        raise
+    if backup is not None and backup.exists():
+        shutil.rmtree(backup)
+
+
+def quantize_multifunction_int8(
+    src_pkg: Path,
+    dst_pkg: Path,
+    *,
+    functions: tuple[str, ...] = BARK_PRO_FUNCTIONS,
+    default_function: str = BARK_PRO_DEFAULT_FUNCTION,
+    work_dir: Path | None = None,
+) -> Path:
+    """Re-save a multifunction `.mlpackage` (e.g. Bark 3.0 Pro's `Encoder.mlpackage`)
+    with weight-shared per-channel symmetric int8 weights.
+
+    coremltools 9's `linear_quantize_weights` refuses multifunction models directly, so
+    each function is split out as `main`, quantised to per-channel symmetric int8, and
+    recombined with `save_multifunction` (which deduplicates shared weights across
+    `full15` and `short8`, cutting Bark 3.0 Pro's encoder from 1,197 MB to 600 MB).
+    """
+    if default_function not in functions:
+        raise ValueError(f"default_function {default_function!r} must be in {functions!r}")
+    src_pkg, dst_pkg = Path(src_pkg), Path(dst_pkg)
+    if not src_pkg.exists():
+        raise FileNotFoundError(f"encoder package missing: {src_pkg}")
+    if dst_pkg.suffix != ".mlpackage":
+        raise ValueError(f"destination path must end in .mlpackage: {dst_pkg}")
+
+    from .coreml import _import_coremltools
+
+    ct = _import_coremltools(require_native=False)
+    import coremltools.optimize.coreml as cto
+    from coremltools.converters.mil.converter import mil_convert
+    from coremltools.models.utils import _apply_graph_pass
+    from coremltools.optimize.coreml._quantization_passes import WeightDecompressor
+
+    model = ct.models.MLModel(str(src_pkg), skip_model_load=True)
+    spec_version = model.get_spec().specificationVersion
+
+    dst_pkg.parent.mkdir(parents=True, exist_ok=True)
+    if work_dir is not None:
+        work_dir = Path(work_dir)
+        shutil.rmtree(work_dir, ignore_errors=True)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        owned_tmp = None
+        tmp_dir = work_dir
+    else:
+        owned_tmp = tempfile.TemporaryDirectory(
+            prefix=f".{dst_pkg.stem}-work-", dir=dst_pkg.parent
+        )
+        tmp_dir = Path(owned_tmp.name)
+
+    try:
+        parts: dict[str, Path] = {}
+        for fn in functions:
+            prog = _apply_graph_pass(
+                model,
+                WeightDecompressor(op_selector=lambda op: True),
+                skip_model_load=True,
+                return_pymil_prog=True,
+            )
+            if fn not in prog.functions:
+                raise ValueError(
+                    f"{src_pkg} has no function {fn!r} (found: {sorted(prog.functions)})"
+                )
+            for other in [k for k in prog.functions if k != fn]:
+                del prog.functions[other]
+            prog.functions["main"] = prog.functions.pop(fn)
+            prog.default_function_name = "main"
+            single = mil_convert(
+                prog,
+                convert_to="mlprogram",
+                convert_from="milinternal",
+                specification_version=spec_version,
+                compute_units=ct.ComputeUnit.ALL,
+                skip_model_load=True,
+            )
+            single = cto.linear_quantize_weights(
+                single,
+                cto.OptimizationConfig(
+                    global_config=cto.OpLinearQuantizerConfig(
+                        mode="linear_symmetric",
+                        dtype="int8",
+                        granularity="per_channel",
+                    )
+                ),
+            )
+            part_path = tmp_dir / f"single-int8-{fn}.mlpackage"
+            single.save(str(part_path))
+            parts[fn] = part_path
+            del prog, single
+
+        desc = ct.utils.MultiFunctionDescriptor()
+        for fn, part_path in parts.items():
+            desc.add_function(str(part_path), src_function_name="main", target_function_name=fn)
+        desc.default_function_name = default_function
+
+        # Stage inside tmp_dir (same filesystem as dst_pkg, covered by caller's work_dir
+        # cleanup on SIGKILL) while keeping the .mlpackage suffix save_multifunction checks.
+        staged = tmp_dir / f"{dst_pkg.stem}.staged.mlpackage"
+        if staged.exists():
+            shutil.rmtree(staged)
+        ct.utils.save_multifunction(desc, str(staged))
+        _replace_dir(staged, dst_pkg)
+    finally:
+        if owned_tmp is not None:
+            owned_tmp.cleanup()
+        else:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    return dst_pkg
 
 
 def can_build_short_windows(folder: Path) -> bool:

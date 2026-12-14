@@ -1,0 +1,84 @@
+"""`grid.py race` with `<system>@<git ref>`: a system through v2t's code at an older commit."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "utils/asr_grid"))
+import grid  # noqa: E402
+
+
+def head_sha() -> str:
+    return subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+class AtRefTest(unittest.TestCase):
+    def test_a_ref_needs_a_throwaway_v2t_home(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("V2T_HOME", None)
+
+            with self.assertRaises(SystemExit):
+                grid.v2t_at("HEAD")
+
+    def test_a_ref_imports_that_commits_v2t_as_its_own_package(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"V2T_HOME": home}):
+            name = grid.v2t_at("HEAD")
+            again = grid.v2t_at("HEAD")
+
+            coreml = __import__(f"{name}.coreml", fromlist=["CoreMLParakeet"])
+            self.assertEqual(name, f"v2t_{head_sha()[:12]}")
+            self.assertEqual(again, name)
+            self.assertEqual(Path(coreml.__file__).parent, Path(home) / "v2t-at" / name)
+            self.assertTrue(hasattr(coreml, "CoreMLParakeet"))
+            self.assertFalse((Path(home) / "v2t-at" / f"{name}.partial").exists())
+
+    def test_both_versions_read_array_memory_once_both_are_loaded(self):
+        import numpy as np
+
+        sys.path.insert(0, str(ROOT))
+        from v2t import backends
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"V2T_HOME": home}):
+            old = __import__(f"{grid.v2t_at('HEAD')}.backends", fromlist=["buffer_spans"])
+            array = np.zeros(8, dtype=np.float32)
+
+            spans = (backends.buffer_spans([array]), old.buffer_spans([array]))
+
+        self.assertEqual(spans[0], [(array.ctypes.data, 32)])
+        self.assertEqual(spans[1], spans[0])
+
+    def test_a_ref_with_a_slash_is_pinned_to_its_commit_for_file_names(self):
+        sha = "a" * 40
+        with mock.patch.object(grid, "commit_of", return_value=sha) as commit_of:
+            pinned = grid.pinned_system("parakeet-v3-coreml@origin/main")
+
+        commit_of.assert_called_once_with("origin/main")
+        self.assertEqual(pinned, f"parakeet-v3-coreml@{sha}")
+        self.assertEqual(grid.pinned_system("parakeet-v3-coreml"), "parakeet-v3-coreml")
+
+    def test_a_ref_keeps_its_systems_mode(self):
+        self.assertEqual(grid.mode_of("parakeet-v3-coreml@668fb2f"), "offline")
+        self.assertEqual(grid.split_system("bark-3.0-pro-coreml@abc"), ("bark-3.0-pro-coreml", "abc"))
+        self.assertEqual(grid.split_system("parakeet-v3"), ("parakeet-v3", ""))
+
+    def test_race_refuses_a_ref_on_a_system_v2t_does_not_run_through_coreml(self):
+        clip = {"id": "a", "path": "a.flac", "duration_s": 1.0, "lang": "en"}
+        with (
+            mock.patch.object(grid, "read_jsonl", return_value=[clip]),
+            mock.patch.object(grid, "_bench_mod"),
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                grid.race(["parakeet-v3@HEAD"], "ls-clean", None, "t")
+
+        self.assertIn("only parakeet-coreml", str(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
