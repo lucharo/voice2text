@@ -813,6 +813,715 @@ func runTests() {
         check(PillAccessibility.appKind(bundleURL: nil) == .other, "nil bundle")
         print("ok   appKind classifies Electron, browsers, and native apps")
     }
+
+    // 18. Persistence across Quit / crash: restores hung browser on next launch, skips dead/reused PIDs & VoiceOver.
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-persist-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("run/pill-ax-owned.json")
+        let store = PillAccessibility.fileStore(at: storeURL)
+
+        var startTimes: [pid_t: UInt64] = [101: 111_000, 102: 222_000, 103: 333_000]
+        let ax1 = FakeAX()
+        ax1.running = [101, 102, 103]
+        ax1.readHandler = { _, _ in .value(false) }
+        // Browser 101 & Electron 102 hang during Quit; Electron 103 releases cleanly.
+        ax1.writeHandler = { pid, _, val in
+            if !val && (pid == 101 || pid == 102) { return .cannotComplete }
+            return .ok
+        }
+        let tracker1 = PillAccessibility(
+            readBool: { pid, attr in ax1.reads.append(ReadCall(pid: pid, attribute: attr)); return ax1.readHandler(pid, attr) },
+            writeBool: { pid, attr, val in ax1.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return ax1.writeHandler(pid, attr, val) },
+            isRunning: { ax1.running.contains($0) },
+            isVoiceOverEnabled: { ax1.voiceOver },
+            now: { ax1.time },
+            scheduleRetry: { delay, work in ax1.scheduled.append((fireAt: ax1.time + delay, delay: delay, work: work)) },
+            processStartTime: { startTimes[$0] },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+
+        tracker1.request(pid: 101, kind: .browser)
+        tracker1.request(pid: 102, kind: .electron)
+        tracker1.request(pid: 103, kind: .electron)
+        check(fm.fileExists(atPath: storeURL.path), "owned switches persisted while active")
+        let attrs = try! fm.attributesOfItem(atPath: storeURL.path)
+        let posixMode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        check(posixMode == 0o600, "persisted file permissions are 0600, got \(String(posixMode, radix: 8))")
+
+        // Quit while 101 & 102 are hung: 103 clears, 101 & 102 remain persisted on disk.
+        tracker1.release(immediate: true, synchronous: true)
+        let savedAfterQuit = store.load()
+        check(savedAfterQuit == [
+            PillAccessibility.PersistedSwitch(pid: 101, attribute: "AXEnhancedUserInterface", startTimeMicros: 111_000),
+            PillAccessibility.PersistedSwitch(pid: 102, attribute: "AXManualAccessibility", startTimeMicros: 222_000),
+        ], "only timed-out switches remain persisted after Quit, got \(savedAfterQuit)")
+
+        // Before next launch: PID 102 was reused by a newer process (different startTimeMicros);
+        // PID 101 is the same browser process and has recovered.
+        startTimes[102] = 999_999
+        let ax2 = FakeAX()
+        ax2.running = [101, 102]
+        ax2.writeHandler = { _, _, _ in .ok }
+        let tracker2 = PillAccessibility(
+            readBool: { pid, attr in ax2.reads.append(ReadCall(pid: pid, attribute: attr)); return ax2.readHandler(pid, attr) },
+            writeBool: { pid, attr, val in ax2.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return ax2.writeHandler(pid, attr, val) },
+            isRunning: { ax2.running.contains($0) },
+            isVoiceOverEnabled: { ax2.voiceOver },
+            now: { ax2.time },
+            scheduleRetry: { delay, work in ax2.scheduled.append((fireAt: ax2.time + delay, delay: delay, work: work)) },
+            processStartTime: { startTimes[$0] },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+        tracker2.restorePersisted()
+        check(ax2.writes == [WriteCall(pid: 101, attribute: "AXEnhancedUserInterface", value: false)],
+              "next launch restores surviving PID 101 and skips reused PID 102, got \(ax2.writes)")
+        check(!fm.fileExists(atPath: storeURL.path), "persisted file deleted once all switches restored")
+
+        // 18b: Relaunch with VoiceOver enabled skips writes and deletes the persisted file.
+        store.save([
+            PillAccessibility.PersistedSwitch(pid: 101, attribute: "AXEnhancedUserInterface", startTimeMicros: 111_000),
+        ])
+        let ax3 = FakeAX()
+        ax3.running = [101]
+        ax3.voiceOver = true
+        let tracker3 = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in ax3.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return .ok },
+            isRunning: { ax3.running.contains($0) },
+            isVoiceOverEnabled: { ax3.voiceOver },
+            now: { ax3.time },
+            scheduleRetry: { _, _ in },
+            processStartTime: { startTimes[$0] },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+        tracker3.restorePersisted()
+        check(ax3.writes.isEmpty && !fm.fileExists(atPath: storeURL.path),
+              "VoiceOver on relaunch skips restoring persisted switches and clears the file")
+
+        // 18c: Entry with startTimeMicros == 0 (unverifiable identity) is never restored.
+        store.save([
+            PillAccessibility.PersistedSwitch(pid: 101, attribute: "AXEnhancedUserInterface", startTimeMicros: 0),
+        ])
+        let ax4 = FakeAX()
+        ax4.running = [101]
+        let tracker4 = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in ax4.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return .ok },
+            isRunning: { ax4.running.contains($0) },
+            isVoiceOverEnabled: { false },
+            now: { ax4.time },
+            scheduleRetry: { _, _ in },
+            processStartTime: { startTimes[$0] },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+        tracker4.restorePersisted()
+        check(ax4.writes.isEmpty && !fm.fileExists(atPath: storeURL.path),
+              "unverifiable startTimeMicros == 0 entry is ignored and pruned")
+        print("ok   persisted AX ownership restores across Quit/crash, guards PID reuse, and respects VoiceOver")
+    }
+
+    // 19. Non-blocking dictation start behind a hung browser's off-write on releaseQueue + same-PID race safety.
+    do {
+        let releaseQueue = DispatchQueue(label: "v2t.test.release")
+        let followQueue = DispatchQueue(label: "v2t.test.follow")
+        let writeLock = NSLock()
+        var recordedWrites: [WriteCall] = []
+        let hungEntered = DispatchSemaphore(value: 0)
+        let unblockHung = DispatchSemaphore(value: 0)
+        let hungFinished = DispatchSemaphore(value: 0)
+
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in
+                if pid == 201 && !val {
+                    hungEntered.signal()
+                    _ = unblockHung.wait(timeout: .now() + 5)
+                    writeLock.lock()
+                    recordedWrites.append(WriteCall(pid: pid, attribute: attr, value: val))
+                    writeLock.unlock()
+                    hungFinished.signal()
+                    return .ok
+                }
+                writeLock.lock()
+                recordedWrites.append(WriteCall(pid: pid, attribute: attr, value: val))
+                writeLock.unlock()
+                return .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            now: { ProcessInfo.processInfo.systemUptime },
+            scheduleRetry: { delay, work in releaseQueue.asyncAfter(deadline: .now() + delay, execute: work) },
+            runRelease: { work in releaseQueue.async(execute: work) }
+        )
+
+        // Dictation 1 enables browser 201 and ends -> off-write blocks on releaseQueue.
+        tracker.request(pid: 201, kind: .browser)
+        tracker.release()
+        check(hungEntered.wait(timeout: .now() + 2) == .success, "browser 201 off-write entered releaseQueue")
+
+        // While 201 is blocked on releaseQueue:
+        // (a) A new dictation in Electron 202 on followQueue finishes immediately without waiting for 201.
+        let otherDone = DispatchSemaphore(value: 0)
+        let startTime = ProcessInfo.processInfo.systemUptime
+        followQueue.async {
+            tracker.request(pid: 202, kind: .electron)
+            otherDone.signal()
+        }
+        check(otherDone.wait(timeout: .now() + 0.5) == .success,
+              "Electron 202 request did not block behind hung browser 201 release")
+        let elapsed = ProcessInfo.processInfo.systemUptime - startTime
+        check(elapsed < 0.25, "other-app request completed quickly (\(elapsed)s)")
+
+        // (b) A request for the SAME PID 201 while its off-write is in flight yields instead of racing true vs false.
+        tracker.request(pid: 201, kind: .browser)
+        writeLock.lock()
+        let writesWhileBlocked = recordedWrites
+        writeLock.unlock()
+        check(writesWhileBlocked == [
+            WriteCall(pid: 201, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 202, attribute: "AXManualAccessibility", value: true),
+        ], "same-PID request yielded while off-write was in flight, got \(writesWhileBlocked)")
+
+        // Unblock 201's off-write, then the next poll for 201 cleanly re-enables it.
+        unblockHung.signal()
+        check(hungFinished.wait(timeout: .now() + 2) == .success, "browser 201 off-write drained")
+        releaseQueue.sync {}  // wait for post-write unlock
+        tracker.request(pid: 201, kind: .browser)
+        writeLock.lock()
+        let finalWrites = recordedWrites
+        writeLock.unlock()
+        check(finalWrites.last == WriteCall(pid: 201, attribute: "AXEnhancedUserInterface", value: true),
+              "next poll cleanly re-enables PID 201 after in-flight off-write finishes, got \(finalWrites)")
+        print("ok   hung browser release on releaseQueue never blocks other apps and prevents same-PID race")
+    }
+
+    // 20. Pill switched Off mid-dictation / during idle hold flushes active & held switches immediately via runRelease.
+    do {
+        var dispatchedToReleaseQueue = 0
+        let ax = FakeAX()
+        ax.running = [301, 302]
+        ax.readHandler = { _, _ in .value(false) }
+        ax.writeHandler = { _, _, _ in .ok }
+        let tracker = PillAccessibility(
+            readBool: { pid, attr in ax.reads.append(ReadCall(pid: pid, attribute: attr)); return ax.readHandler(pid, attr) },
+            writeBool: { pid, attr, val in ax.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return ax.writeHandler(pid, attr, val) },
+            isRunning: { ax.running.contains($0) },
+            isVoiceOverEnabled: { ax.voiceOver },
+            now: { ax.time },
+            scheduleRetry: { delay, work in ax.scheduled.append((fireAt: ax.time + delay, delay: delay, work: work)) },
+            runRelease: { work in dispatchedToReleaseQueue += 1; work() }
+        )
+
+        // Electron 301 is in its 60 s idle hold; browser 302 is active in a dictation.
+        tracker.request(pid: 301, kind: .electron)
+        tracker.release()
+        ax.time = 10
+        tracker.request(pid: 302, kind: .browser)
+        check(ax.writes == [
+            WriteCall(pid: 301, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 302, attribute: "AXEnhancedUserInterface", value: true),
+        ], "Electron 301 held and browser 302 active before Pill switched Off")
+
+        // Switching Pill Off invokes release(immediate: true) asynchronously (synchronous: false).
+        let beforeDispatches = dispatchedToReleaseQueue
+        tracker.release(immediate: true)
+        check(dispatchedToReleaseQueue == beforeDispatches + 1, "Pill-Off release dispatches through runRelease off main thread")
+        check(ax.writes == [
+            WriteCall(pid: 301, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 302, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 301, attribute: "AXManualAccessibility", value: false),
+            WriteCall(pid: 302, attribute: "AXEnhancedUserInterface", value: false),
+        ], "Pill-Off immediately releases both held Electron and active browser switches")
+
+        // 20b: If a browser is hung when Pill is switched Off, a 5 s retry is scheduled and recovers cleanly.
+        var offFails = true
+        ax.writeHandler = { pid, _, val in
+            if pid == 302 && !val && offFails { return .cannotComplete }
+            return .ok
+        }
+        let before20b = ax.scheduled.count
+        tracker.request(pid: 302, kind: .browser)
+        tracker.release(immediate: true)
+        check(ax.scheduled.count == before20b + 1 && ax.scheduled.last?.delay == 5,
+              "hung browser during Pill-Off schedules 5 s retry")
+        offFails = false
+        ax.advance(to: ax.time + 5)
+        check(ax.writes.last == WriteCall(pid: 302, attribute: "AXEnhancedUserInterface", value: false),
+              "hung browser during Pill-Off recovers on idle retry")
+        let countAfterRecover = ax.writes.count
+        ax.advance(to: ax.time + 100)
+        check(ax.scheduled.isEmpty && ax.writes.count == countAfterRecover,
+              "no further writes after Pill-Off retry recovers")
+        print("ok   switching Pill Off releases active and held switches off-thread and retries if hung")
+    }
+
+    // 21. Stale session requests are ignored and a true-write racing with release() cleans itself up (#48).
+    do {
+        // 21a: Delayed request carrying a pre-release session token performs zero AX reads or writes.
+        let ax = FakeAX()
+        ax.running = [401]
+        ax.readHandler = { _, _ in .value(false) }
+        ax.writeHandler = { _, _, _ in .ok }
+        let tracker = ax.makeTracker()
+
+        let staleSession = tracker.beginSession()
+        tracker.release(immediate: true)
+        tracker.handleFocus(pid: 401, caretMeasured: false, kind: .browser, session: staleSession)
+        check(ax.reads.isEmpty && ax.writes.isEmpty,
+              "stale session focus read after release performs zero AX calls, got reads=\(ax.reads) writes=\(ax.writes)")
+
+        // 21b: If release() fires while writeBool(..., true) is already in flight, the late enable is immediately undone.
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-race-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let store = PillAccessibility.fileStore(at: dir.appendingPathComponent("pill-ax-owned.json"))
+
+        var raceWrites: [WriteCall] = []
+        var lateTracker: PillAccessibility?
+        var releasedDuringWrite = false
+        lateTracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in
+                raceWrites.append(WriteCall(pid: pid, attribute: attr, value: val))
+                if val && !releasedDuringWrite {
+                    releasedDuringWrite = true
+                    // Simulate dictation ending / Pill switched Off while the true-write was in flight.
+                    lateTracker?.release(immediate: true)
+                }
+                return .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { _ in 402_000 },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+        let s2 = lateTracker!.beginSession()
+        lateTracker!.request(pid: 402, kind: .electron, session: s2)
+        check(raceWrites == [
+            WriteCall(pid: 402, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 402, attribute: "AXManualAccessibility", value: false),
+        ], "late true-write that raced with release() is automatically cleaned up, got \(raceWrites)")
+        check(store.load().isEmpty, "persisted file cleared after late-write cleanup")
+        print("ok   stale session reads are dropped and late in-flight true-writes self-clean after release")
+    }
+
+    // 22. Exceeding the 60 s idle retry cap stops timers while retaining durable ownership for Quit and next launch (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-cap-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("run/pill-ax-owned.json")
+        let store = PillAccessibility.fileStore(at: storeURL)
+
+        let ax1 = FakeAX()
+        ax1.running = [403]
+        ax1.readHandler = { _, _ in .value(false) }
+        ax1.writeHandler = { _, _, val in val ? .ok : .cannotComplete }
+        let tracker1 = PillAccessibility(
+            readBool: { pid, attr in ax1.reads.append(ReadCall(pid: pid, attribute: attr)); return ax1.readHandler(pid, attr) },
+            writeBool: { pid, attr, val in ax1.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return ax1.writeHandler(pid, attr, val) },
+            isRunning: { ax1.running.contains($0) },
+            isVoiceOverEnabled: { ax1.voiceOver },
+            now: { ax1.time },
+            scheduleRetry: { delay, work in ax1.scheduled.append((fireAt: ax1.time + delay, delay: delay, work: work)) },
+            processStartTime: { _ in 403_000 },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+
+        tracker1.request(pid: 403, kind: .browser)
+        tracker1.release()
+        ax1.advance(to: 120)
+        let offWrites = ax1.writes.filter { !$0.value }.count
+        check(offWrites == PillAccessibility.maxReleaseRetries + 1 && ax1.scheduled.isEmpty,
+              "idle retries stop at 13 off-writes, got \(offWrites)")
+        check(store.load() == [
+            PillAccessibility.PersistedSwitch(pid: 403, attribute: "AXEnhancedUserInterface", startTimeMicros: 403_000),
+        ], "durable recovery entry is retained on disk past the idle retry cap, got \(store.load())")
+
+        // Quit retries the retained entry once; still hung -> stays persisted.
+        tracker1.release(immediate: true, synchronous: true)
+        check(ax1.writes.filter { !$0.value }.count == PillAccessibility.maxReleaseRetries + 2,
+              "Quit attempts one more release on retained target")
+        check(store.load().count == 1, "retained entry still persisted after timed-out Quit")
+
+        // Next launch after browser recovers restores it and deletes the file.
+        let ax2 = FakeAX()
+        ax2.running = [403]
+        ax2.writeHandler = { _, _, _ in .ok }
+        let tracker2 = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in ax2.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return ax2.writeHandler(pid, attr, val) },
+            isRunning: { ax2.running.contains($0) },
+            isVoiceOverEnabled: { false },
+            now: { ax2.time },
+            scheduleRetry: { _, _ in },
+            processStartTime: { _ in 403_000 },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+        tracker2.restorePersisted()
+        check(ax2.writes == [WriteCall(pid: 403, attribute: "AXEnhancedUserInterface", value: false)],
+              "next launch restores retained entry after browser recovers, got \(ax2.writes)")
+        check(!fm.fileExists(atPath: storeURL.path), "recovery file deleted after restore")
+        print("ok   idle retry cap retains durable ownership for Quit and next-launch recovery")
+    }
+
+    // 23. noteReadable while same-PID off-write is in flight allows re-enabling once off-write completes (#48).
+    do {
+        let releaseQueue = DispatchQueue(label: "v2t.test.release.23")
+        let writeLock = NSLock()
+        var writes: [WriteCall] = []
+        let offEntered = DispatchSemaphore(value: 0)
+        let unblockOff = DispatchSemaphore(value: 0)
+        let offDone = DispatchSemaphore(value: 0)
+
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in
+                if pid == 404 && !val {
+                    offEntered.signal()
+                    _ = unblockOff.wait(timeout: .now() + 5)
+                    writeLock.lock(); writes.append(WriteCall(pid: pid, attribute: attr, value: val)); writeLock.unlock()
+                    offDone.signal()
+                    return .ok
+                }
+                writeLock.lock(); writes.append(WriteCall(pid: pid, attribute: attr, value: val)); writeLock.unlock()
+                return .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { delay, work in releaseQueue.asyncAfter(deadline: .now() + delay, execute: work) },
+            runRelease: { work in releaseQueue.async(execute: work) }
+        )
+
+        tracker.request(pid: 404, kind: .browser)
+        tracker.release()
+        check(offEntered.wait(timeout: .now() + 2) == .success, "PID 404 off-write started on releaseQueue")
+
+        // New dictation starts and measures a caret before the off-write finishes.
+        let s = tracker.beginSession()
+        tracker.noteReadable(pid: 404, session: s)
+
+        // Off-write completes and turns the switch off.
+        unblockOff.signal()
+        check(offDone.wait(timeout: .now() + 2) == .success, "PID 404 off-write finished")
+        releaseQueue.sync {}
+
+        // Next poll loses caret and requests accessibility again: must NOT be blocked by stale asked[404].
+        tracker.request(pid: 404, kind: .browser, session: s)
+        writeLock.lock(); let snapshot = writes; writeLock.unlock()
+        check(snapshot == [
+            WriteCall(pid: 404, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 404, attribute: "AXEnhancedUserInterface", value: false),
+            WriteCall(pid: 404, attribute: "AXEnhancedUserInterface", value: true),
+        ], "next poll after in-flight off-write cleanly re-enables PID 404, got \(snapshot)")
+        print("ok   noteReadable during in-flight off-write does not lock out later re-enable")
+    }
+
+    // 24. Provisional persistence before manual true-write (both getter=false and write-only Electron) + rollback on rejection (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-prov-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let store = PillAccessibility.fileStore(at: dir.appendingPathComponent("pill-ax-owned.json"))
+
+        var persistedDuringWrite: [pid_t: [PillAccessibility.PersistedSwitch]] = [:]
+        let tracker = PillAccessibility(
+            readBool: { pid, _ in pid == 405 ? .value(false) : .unsupported },
+            writeBool: { pid, _, val in
+                if val { persistedDuringWrite[pid] = store.load() }
+                return pid == 407 ? .unsupported : .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { UInt64($0) * 1_000 },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+
+        tracker.request(pid: 405, kind: .electron)  // getter == false
+        tracker.request(pid: 406, kind: .electron)  // write-only getter == unsupported
+        tracker.request(pid: 407, kind: .electron)  // definitively rejected write == unsupported
+        check(persistedDuringWrite[405]?.contains(where: { $0.pid == 405 && $0.startTimeMicros == 405_000 }) == true,
+              "getter=false Electron persisted before writeBool returns")
+        check(persistedDuringWrite[406]?.contains(where: { $0.pid == 406 && $0.startTimeMicros == 406_000 }) == true,
+              "write-only Electron persisted before writeBool returns")
+        check(persistedDuringWrite[407]?.contains(where: { $0.pid == 407 && $0.startTimeMicros == 407_000 }) == true,
+              "provisional entry written before rejected writeBool")
+        check(!store.load().contains(where: { $0.pid == 407 }),
+              "definitively rejected write rolls back provisional persisted entry, got \(store.load())")
+        check(store.load().map(\.pid) == [405, 406],
+              "accepted Electron entries stay persisted, got \(store.load())")
+        print("ok   manual AX ownership is persisted provisionally before writeBool and rolled back on rejection")
+    }
+
+    // 25. Off-write completing right before noteReadable does not lock out re-enabling (#48).
+    do {
+        let releaseQueue = DispatchQueue(label: "v2t.test.release.25")
+        let writeLock = NSLock()
+        var writes: [WriteCall] = []
+        let offEntered = DispatchSemaphore(value: 0)
+        let unblockOff = DispatchSemaphore(value: 0)
+        let offDone = DispatchSemaphore(value: 0)
+
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in
+                if pid == 501 && !val {
+                    offEntered.signal()
+                    _ = unblockOff.wait(timeout: .now() + 5)
+                    writeLock.lock(); writes.append(WriteCall(pid: pid, attribute: attr, value: val)); writeLock.unlock()
+                    offDone.signal()
+                    return .ok
+                }
+                writeLock.lock(); writes.append(WriteCall(pid: pid, attribute: attr, value: val)); writeLock.unlock()
+                return .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { delay, work in releaseQueue.asyncAfter(deadline: .now() + delay, execute: work) },
+            runRelease: { work in releaseQueue.async(execute: work) }
+        )
+
+        tracker.request(pid: 501, kind: .browser)
+        tracker.release()
+        check(offEntered.wait(timeout: .now() + 2) == .success, "PID 501 off-write entered releaseQueue")
+
+        // New dictation begins while off-write is running; off-write completes BEFORE noteReadable runs.
+        let s = tracker.beginSession()
+        unblockOff.signal()
+        check(offDone.wait(timeout: .now() + 2) == .success, "PID 501 off-write completed")
+        releaseQueue.sync {}
+
+        // Pre-disable caret measurement arrives at noteReadable -> must not lock asked[501] = [].
+        tracker.noteReadable(pid: 501, session: s)
+        tracker.request(pid: 501, kind: .browser, session: s)
+        writeLock.lock(); let snapshot = writes; writeLock.unlock()
+        check(snapshot == [
+            WriteCall(pid: 501, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 501, attribute: "AXEnhancedUserInterface", value: false),
+            WriteCall(pid: 501, attribute: "AXEnhancedUserInterface", value: true),
+        ], "noteReadable after in-session off-write leaves PID 501 re-requestable, got \(snapshot)")
+        print("ok   in-session off-write completion before noteReadable does not lock out re-enable")
+    }
+
+    // 26. Retained capped target whose PID is reused in-process is pruned without writing to the replacement app (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-reuse-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("run/pill-ax-owned.json")
+        let store = PillAccessibility.fileStore(at: storeURL)
+
+        var currentStart: UInt64 = 502_000
+        let ax = FakeAX()
+        ax.running = [502]
+        ax.readHandler = { _, _ in .value(false) }
+        ax.writeHandler = { _, _, val in val ? .ok : .cannotComplete }
+        let tracker = PillAccessibility(
+            readBool: { pid, attr in ax.reads.append(ReadCall(pid: pid, attribute: attr)); return ax.readHandler(pid, attr) },
+            writeBool: { pid, attr, val in ax.writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return ax.writeHandler(pid, attr, val) },
+            isRunning: { ax.running.contains($0) },
+            isVoiceOverEnabled: { false },
+            now: { ax.time },
+            scheduleRetry: { delay, work in ax.scheduled.append((fireAt: ax.time + delay, delay: delay, work: work)) },
+            processStartTime: { _ in currentStart },
+            loadPersisted: store.load,
+            savePersisted: store.save
+        )
+
+        tracker.request(pid: 502, kind: .browser)
+        tracker.release()
+        ax.advance(to: 120)
+        check(store.load().count == 1, "retained entry still persisted at retry cap")
+
+        // PID 502 exits and is reused by a different process before Quit.
+        currentStart = 999_999
+        let writesBeforeQuit = ax.writes.count
+        tracker.release(immediate: true, synchronous: true)
+        check(ax.writes.count == writesBeforeQuit,
+              "in-process Quit cleanup never writes false to a reused PID")
+        check(!fm.fileExists(atPath: storeURL.path),
+              "reused PID entry is pruned from disk on Quit")
+        print("ok   in-process cleanup checks processStartTime and prunes reused PIDs without AX writes")
+    }
+
+    // 27. configureStore merges previous-launch recovery entries so an early recording cannot overwrite them (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-merge-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("run/pill-ax-owned.json")
+        let store = PillAccessibility.fileStore(at: storeURL)
+        store.save([
+            PillAccessibility.PersistedSwitch(pid: 601, attribute: "AXEnhancedUserInterface", startTimeMicros: 601_000),
+        ])
+
+        var writes: [WriteCall] = []
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return .ok },
+            isRunning: { $0 == 601 || $0 == 602 },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { UInt64($0) * 1_000 }
+        )
+        tracker.configureStore(url: storeURL)
+
+        // New recording starts BEFORE restorePersisted() runs on releaseQueue.
+        let s = tracker.beginSession()
+        tracker.request(pid: 602, kind: .browser, session: s)
+        let savedMidDictation = store.load()
+        check(savedMidDictation.map(\.pid) == [601, 602],
+              "early recording merges with previous-launch recovery entries instead of overwriting, got \(savedMidDictation)")
+
+        // restorePersisted() runs while dictation is active (stages 601), then dictation ends -> both 601 and 602 release!
+        tracker.restorePersisted()
+        tracker.release()
+        check(writes.contains(WriteCall(pid: 601, attribute: "AXEnhancedUserInterface", value: false))
+              && writes.contains(WriteCall(pid: 602, attribute: "AXEnhancedUserInterface", value: false)),
+              "both previous-launch PID 601 and new PID 602 are restored cleanly, got \(writes)")
+        check(!fm.fileExists(atPath: storeURL.path), "store file removed after both targets restored")
+        print("ok   configureStore preserves previous-launch recovery entries across early recordings")
+    }
+
+    // 28. PID reused during Electron 60 s idle hold does not skip classification/negotiation (#48).
+    do {
+        var currentStart: UInt64 = 701_000
+        var writes: [WriteCall] = []
+        var kindCalls = 0
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },
+            writeBool: { pid, attr, val in writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return .ok },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { _ in currentStart }
+        )
+
+        tracker.request(pid: 701, kind: { kindCalls += 1; return .electron }())
+        tracker.release()  // enters 60 s idle hold
+        check(kindCalls == 1 && writes == [WriteCall(pid: 701, attribute: "AXManualAccessibility", value: true)],
+              "original Electron PID enabled and held")
+
+        // Original Electron exits and PID 701 is reused by a browser before the 60 s hold expires.
+        currentStart = 888_000
+        tracker.request(pid: 701, kind: { kindCalls += 1; return .browser }())
+        check(kindCalls == 2 && writes == [
+            WriteCall(pid: 701, attribute: "AXManualAccessibility", value: true),
+            WriteCall(pid: 701, attribute: "AXEnhancedUserInterface", value: true),
+        ], "reused PID during idle hold is re-classified and negotiated freshly, got \(writes)")
+        print("ok   PID reuse during Electron idle hold prunes stale hold and negotiates replacement app")
+    }
+
+    // 29. Early recording in a previously owned Electron app flushes false before true before restorePersisted runs (#48).
+    do {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("v2t-ax-early-el-\(UUID().uuidString)")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("run/pill-ax-owned.json")
+        let store = PillAccessibility.fileStore(at: storeURL)
+        store.save([
+            PillAccessibility.PersistedSwitch(pid: 702, attribute: "AXManualAccessibility", startTimeMicros: 702_000),
+        ])
+
+        var writes: [WriteCall] = []
+        let tracker = PillAccessibility(
+            readBool: { _, _ in .value(false) },  // Electron 44 getter returns false while scoped mode active
+            writeBool: { pid, attr, val in writes.append(WriteCall(pid: pid, attribute: attr, value: val)); return .ok },
+            isRunning: { $0 == 702 },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { _, _ in },
+            processStartTime: { _ in 702_000 }
+        )
+        tracker.configureStore(url: storeURL)
+
+        // Recording starts in PID 702 BEFORE restorePersisted() runs on releaseQueue.
+        let s = tracker.beginSession()
+        tracker.request(pid: 702, kind: .electron, session: s)
+        check(writes == [
+            WriteCall(pid: 702, attribute: "AXManualAccessibility", value: false),
+            WriteCall(pid: 702, attribute: "AXManualAccessibility", value: true),
+        ], "staged previous-launch Electron ownership triggers false-before-true flush, got \(writes)")
+        print("ok   early recording in previously owned Electron app flushes false before true")
+    }
+
+    // 30. Timed-out off-write (.cannotComplete) during a new session prevents noteReadable from promoting uncertain ownership (#48).
+    do {
+        let releaseQueue = DispatchQueue(label: "v2t.test.release.30")
+        let writeLock = NSLock()
+        var writes: [WriteCall] = []
+        let offEntered = DispatchSemaphore(value: 0)
+        let unblockOff = DispatchSemaphore(value: 0)
+        let offDone = DispatchSemaphore(value: 0)
+        var browserOn = false
+
+        let tracker = PillAccessibility(
+            readBool: { _, _ in
+                writeLock.lock(); defer { writeLock.unlock() }
+                return .value(browserOn)
+            },
+            writeBool: { pid, attr, val in
+                if pid == 703 && !val {
+                    offEntered.signal()
+                    _ = unblockOff.wait(timeout: .now() + 5)
+                    writeLock.lock()
+                    browserOn = false  // applied in browser even though IPC reply timed out!
+                    writes.append(WriteCall(pid: pid, attribute: attr, value: val))
+                    writeLock.unlock()
+                    offDone.signal()
+                    return .cannotComplete
+                }
+                writeLock.lock()
+                browserOn = val
+                writes.append(WriteCall(pid: pid, attribute: attr, value: val))
+                writeLock.unlock()
+                return .ok
+            },
+            isRunning: { _ in true },
+            isVoiceOverEnabled: { false },
+            scheduleRetry: { delay, work in releaseQueue.asyncAfter(deadline: .now() + delay, execute: work) },
+            runRelease: { work in releaseQueue.async(execute: work) }
+        )
+
+        tracker.request(pid: 703, kind: .browser)
+        tracker.release()
+        check(offEntered.wait(timeout: .now() + 2) == .success, "PID 703 off-write entered releaseQueue")
+
+        let s = tracker.beginSession()
+        unblockOff.signal()
+        check(offDone.wait(timeout: .now() + 2) == .success, "PID 703 timed-out off-write finished")
+        releaseQueue.sync {}
+
+        // Pre-disable caret arrives at noteReadable: must NOT promote uncertain unreleased target into asked.
+        tracker.noteReadable(pid: 703, session: s)
+        // Next poll sees caret gone and requests accessibility -> reads browserOn == false and re-enables!
+        tracker.request(pid: 703, kind: .browser, session: s)
+        writeLock.lock(); let snapshot = writes; writeLock.unlock()
+        check(snapshot == [
+            WriteCall(pid: 703, attribute: "AXEnhancedUserInterface", value: true),
+            WriteCall(pid: 703, attribute: "AXEnhancedUserInterface", value: false),
+            WriteCall(pid: 703, attribute: "AXEnhancedUserInterface", value: true),
+        ], "timed-out off-write does not let noteReadable lock out re-enable, got \(snapshot)")
+        print("ok   timed-out off-write prevents stale noteReadable promotion and allows re-enable")
+    }
 }
 
 @main
@@ -823,6 +1532,6 @@ struct PillAccessibilityTestRunner {
             print("\(failures) failed")
             exit(1)
         }
-        print("all 17 pill accessibility cases passed")
+        print("all 30 pill accessibility cases passed")
     }
 }

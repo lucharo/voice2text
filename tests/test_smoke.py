@@ -3895,6 +3895,115 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual(board.text(), "copied after")
 
+    def test_engine_paste_waits_for_shared_clipboard_lock_from_recent_menu(self):
+        # #225: if the Mac menu app holds run/clipboard.lock while pasting a recent
+        # dictation, the engine waits until it restores the original clipboard and
+        # releases the lock before snapshotting, so neither paste loses the clipboard.
+        import fcntl
+
+        voice, board = self._clipboard("recent temporary paste")
+        lock_path = config.run_dir() / "clipboard.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        holder = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def finish_native_restore():
+            time.sleep(0.08)
+            board.copy("user original clipboard")
+            os.close(holder)
+
+        t = threading.Thread(target=finish_native_restore)
+        t.start()
+        try:
+            voice._paste(board, "engine dictation", lambda: None)
+        finally:
+            t.join(5)
+
+        self.assertEqual(board.text(), "engine dictation")
+        voice.restore_clipboard()
+        self.assertEqual(board.text(), "user original clipboard")
+
+    def test_engine_paste_waits_for_clipboard_lock_even_when_stopping_and_fails_on_timeout(self):
+        import fcntl
+
+        voice, board = self._clipboard("recent temporary paste")
+        lock_path = config.run_dir() / "clipboard.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # (a) Graceful stop must still wait for the native lease to finish restoring.
+        holder = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        voice.stopping = True
+
+        def finish_native_restore():
+            time.sleep(0.08)
+            board.copy("user original clipboard")
+            os.close(holder)
+
+        t = threading.Thread(target=finish_native_restore)
+        t.start()
+        try:
+            voice._paste(board, "final dictation", lambda: None)
+        finally:
+            t.join(5)
+        self.assertEqual(board.text(), "final dictation")
+        voice.restore_clipboard()
+        self.assertEqual(board.text(), "user original clipboard")
+
+        # (b) Contention timeout raises without modifying the clipboard.
+        stuck = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(stuck, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        board.copy("untouched temp clipboard")
+        try:
+            with mock.patch.object(app, "CLIPBOARD_RESTORE_S", -0.95):
+                with self.assertRaises(RuntimeError):
+                    voice._paste(board, "should not overwrite", lambda: None)
+        finally:
+            os.close(stuck)
+        self.assertEqual(board.text(), "untouched temp clipboard")
+
+    def test_deliver_skips_paste_and_saves_history_if_app_changes_during_clipboard_wait(self):
+        import fcntl
+
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False, save_history=True))
+        voice.stt = mock.Mock(transcribe=lambda path: "dictated words")
+        voice.processing = True
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+
+        lock_path = config.run_dir() / "clipboard.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        holder = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        front_pid = [100]
+
+        def switch_and_release():
+            time.sleep(0.08)
+            front_pid[0] = 200  # user switched apps during clipboard lease wait
+            os.close(holder)
+
+        sent = []
+        pasted = []
+        t = threading.Thread(target=switch_and_release)
+        t.start()
+        try:
+            with (
+                mock.patch.object(voice, "_frontmost_pid", side_effect=lambda: front_pid[0]),
+                mock.patch.object(voice, "_send_live", side_effect=lambda e: sent.append(e["state"])),
+                mock.patch.object(voice, "paste_to_cursor", side_effect=pasted.append),
+            ):
+                voice.process_audio([np.ones((8, 1), dtype=np.float32)], 1.0)
+        finally:
+            t.join(5)
+
+        self.assertEqual(pasted, [])
+        self.assertNotIn("delivering", sent)
+        rows = config.read_history()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[-1]["clean"], "dictated words")
+        self.assertIn("destination app changed", rows[-1]["outcome"])
+
     def test_paste_aborts_before_clear_if_clipboard_snapshot_keeps_changing(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
         pasteboard = mock.Mock()

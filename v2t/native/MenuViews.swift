@@ -10,7 +10,7 @@ final class MenuHeaderView: NSView {
     private let tint: NSColor
 
     init(title: String, subtitle: String, glyph: String, tint: NSColor?, on: Bool, switchEnabled: Bool,
-         target: AnyObject, action: Selector) {
+         showSwitch: Bool = true, target: AnyObject, action: Selector) {
         self.tint = tint ?? .controlAccentColor
         super.init(frame: NSRect(x: 0, y: 0, width: 280, height: 52))
         autoresizingMask = [.width]
@@ -40,7 +40,7 @@ final class MenuHeaderView: NSView {
         badge.translatesAutoresizingMaskIntoConstraints = false
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let stack = NSStackView(views: [badge, labels, spacer, toggle])
+        let stack = NSStackView(views: showSwitch ? [badge, labels, spacer, toggle] : [badge, labels, spacer])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 10
@@ -357,4 +357,153 @@ func badgedForUpdate(_ base: NSImage) -> NSImage {
     image.isTemplate = true
     image.accessibilityDescription = "Update available"
     return image
+}
+
+/// Clickable near-silent microphone warning card under the menu header (#26).
+/// Carries a ⚠︎ symbol and plain words inside a bordered card (never colour alone)
+/// and opens System Settings → Sound → Input when clicked.
+final class MenuWarningView: NSView {
+    private let card = NSView()
+    private let titleLabel: NSTextField
+    private let detailLabel: NSTextField?
+    private weak var target: AnyObject?
+    private let action: Selector
+    private var hovered = false { didSet { updateFill() } }
+
+    init(message: String, detail: String, target: AnyObject, action: Selector, width: CGFloat = 280) {
+        self.target = target
+        self.action = action
+        let horizontalInset: CGFloat = 14
+        let cardPaddingX: CGFloat = 10
+        let cardPaddingY: CGFloat = 8
+        let textWidth = max(120, width - horizontalInset * 2 - cardPaddingX * 2)
+        let headlineFont = NSFont.menuFont(ofSize: 12)
+        let detailFont = NSFont.menuFont(ofSize: 11)
+        let headlineText = "⚠︎ \(message)"
+
+        let title = NSTextField(wrappingLabelWithString: headlineText)
+        title.font = headlineFont
+        title.textColor = .labelColor
+        title.preferredMaxLayoutWidth = textWidth
+        title.maximumNumberOfLines = 0
+        title.setContentCompressionResistancePriority(.required, for: .vertical)
+        self.titleLabel = title
+
+        let sub: NSTextField?
+        if !detail.isEmpty {
+            let field = NSTextField(wrappingLabelWithString: detail)
+            field.font = detailFont
+            field.textColor = .secondaryLabelColor
+            field.preferredMaxLayoutWidth = textWidth
+            field.maximumNumberOfLines = 0
+            field.setContentCompressionResistancePriority(.required, for: .vertical)
+            sub = field
+        } else {
+            sub = nil
+        }
+        self.detailLabel = sub
+
+        let titleSize = title.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude))
+        let detailSize = sub?.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude)) ?? .zero
+        let contentHeight = ceil(titleSize.height) + (sub == nil ? 0 : 4 + ceil(detailSize.height))
+        let totalHeight = 4 + cardPaddingY * 2 + contentHeight + 4
+
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: max(54, totalHeight)))
+        autoresizingMask = [.width]
+
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 8
+        card.layer?.borderWidth = 1
+        card.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(card)
+
+        var stackViews: [NSView] = [title]
+        if let sub { stackViews.append(sub) }
+        let stack = NSStackView(views: stackViews)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: horizontalInset),
+            card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -horizontalInset),
+            card.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: cardPaddingX),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -cardPaddingX),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: cardPaddingY),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -cardPaddingY),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(detail.isEmpty ? headlineText : "\(headlineText). \(detail)")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityPerformPress() -> Bool {
+        fireAction()
+        return true
+    }
+
+    override func layout() {
+        super.layout()
+        let contentWidth = max(120, bounds.width - 48)
+        if titleLabel.preferredMaxLayoutWidth != contentWidth {
+            titleLabel.preferredMaxLayoutWidth = contentWidth
+            detailLabel?.preferredMaxLayoutWidth = contentWidth
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(point) else { return }
+        fireAction()
+    }
+
+    func triggerClickForTesting() {
+        fireAction()
+    }
+
+    private func fireAction() {
+        enclosingMenuItem?.menu?.cancelTracking()
+        let action = self.action
+        DispatchQueue.main.async { [weak target] in _ = target?.perform(action) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateFill()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateFill()
+    }
+
+    private func updateFill() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            card.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(hovered ? 0.24 : 0.14).cgColor
+            card.layer?.borderColor = NSColor.systemOrange.withAlphaComponent(0.40).cgColor
+        }
+    }
 }
