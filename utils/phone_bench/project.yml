@@ -65,6 +65,7 @@ targets:
         product: AnemllCore
     settings:
       GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_FILE: Support/Info.plist  # only UIBackgroundModes, which has no INFOPLIST_KEY_ setting
       CODE_SIGN_STYLE: Automatic
       DEVELOPMENT_TEAM: ${V2T_TEAM}
       PRODUCT_BUNDLE_IDENTIFIER: es.luischav.v2t.phonebench
