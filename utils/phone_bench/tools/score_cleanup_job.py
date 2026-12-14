@@ -77,11 +77,14 @@ def score_arm(rows: dict, inputs: dict, refs: dict, vocab, replacements) -> dict
         hyp = config.apply_replacements(hyp, replacements)
         c += ce.leftovers(raw, hyp)
         e, n = word_edits(raw, hyp)
-        chg[0] += e; chg[1] += n
+        chg[0] += e
+        chg[1] += n
         if iid in refs:
             c += ce.compare(refs[iid], hyp)
             e, n = word_edits(refs[iid], hyp)
-            ref_err[0] += e; ref_err[1] += n; ref_err[2] += 1
+            ref_err[0] += e
+            ref_err[1] += n
+            ref_err[2] += 1
     s = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in ce.summary(c).items()}
     stats["failed"] += 0  # present when nothing failed
     t = [secs(r) for r in done(rows).values()]

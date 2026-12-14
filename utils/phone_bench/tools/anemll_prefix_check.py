@@ -33,7 +33,10 @@ class Model:
         p = meta(folder)
         self.ctx, self.batch = int(p["context_length"]), int(p["batch_size"])
         cu = getattr(ct.ComputeUnit, UNITS[units])
-        load = lambda name, fn=None: ct.models.CompiledMLModel(str(folder / name), cu, function_name=fn)
+
+        def load(name, fn=None):
+            return ct.models.CompiledMLModel(str(folder / name), cu, function_name=fn)
+
         self.embed = load(p["embeddings"])
         self.head = load(p["lm_head"])
         n = int(p["num_chunks"])

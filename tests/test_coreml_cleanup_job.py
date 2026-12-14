@@ -41,7 +41,9 @@ class ChatPrompt(unittest.TestCase):
 
 class Paired(unittest.TestCase):
     def test_ratio_and_wins_count_only_dictations_both_arms_finished(self):
-        row = lambda *s: {"chunk_in": ["t"] * len(s), "chunk_s": list(s)}
+        def row(*s):
+            return {"chunk_in": ["t"] * len(s), "chunk_s": list(s)}
+
         a = {"x": row(1.0, 1.0), "y": row(4.0), "z": row(9.0)}
         b = {"x": row(0.5, 0.5), "y": row(6.0)}
 
