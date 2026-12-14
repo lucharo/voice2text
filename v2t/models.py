@@ -61,7 +61,7 @@ def _whole_whisper(repo: str) -> bool:
 def _downloaded(choice: backends.ModelChoice, cfg: config.Config) -> bool | None:
     """True or False for a model v2t loads; None for Off, or for an Ollama on
     another machine, whose models this Mac cannot see."""
-    if choice.backend == "off":
+    if choice.backend in ("off", "apple"):  # Apple's model comes with macOS
         return None
     model = choice.model or _default_model(choice.backend)
     if choice.backend == "ollama":
@@ -81,7 +81,7 @@ def _download_dir(choice: backends.ModelChoice) -> str | None:
     show how far a download has got by its size; None when v2t does not download
     the model there (Off, Ollama, Bark's compiled copy, a local folder)."""
     model = choice.model or _default_model(choice.backend)
-    if choice.backend in ("off", "ollama") or "/" not in model or Path(model).expanduser().is_dir():
+    if choice.backend in ("off", "ollama", "apple") or "/" not in model or Path(model).expanduser().is_dir():
         return None
     if choice.backend == "parakeet-coreml" and choice.model:  # Bark: compiled into the v2t home
         return None
@@ -102,6 +102,8 @@ def _row(choice: backends.ModelChoice, cfg: config.Config, current: bool, defaul
     available, note = True, ""
     if not _extra_installed(choice.extra):
         available, note = False, f"needs voice2text[{choice.extra}]"
+    elif choice.backend == "apple":
+        note = "built into macOS"
     elif choice.backend == "ollama" and downloaded is None:
         note = f"on {_ollama_host(cfg.ollama_url)}"
     elif choice.backend == "ollama" and not downloaded:
@@ -114,7 +116,7 @@ def _row(choice: backends.ModelChoice, cfg: config.Config, current: bool, defaul
     return {
         "id": choice.backend + (f":{choice.model}" if choice.model else ""),
         "label": choice.label + (" (default)" if default else ""),
-        "size_gb": choice.size_gb,
+        "size_gb": None if choice.backend == "apple" else choice.size_gb,  # macOS holds Apple's model
         "downloaded": downloaded,
         "available": available,
         "current": current,
@@ -124,6 +126,9 @@ def _row(choice: backends.ModelChoice, cfg: config.Config, current: bool, defaul
         "note": note,
         "download_dir": _download_dir(choice) if downloaded is False else None,
         "set": settings,
+        # what this Mac must have for the menu app to list the row: "apple-intelligence",
+        # which only the app can check (CleanupRows in v2t/native/AppleCleanup.swift)
+        "requires": choice.requires,
     }
 
 
@@ -158,9 +163,9 @@ def cleanup(cfg: config.Config) -> list[dict]:
     default = config.Config()
     in_use = (
         ("off", "") if not cfg.cleanup_enabled
-        else (cfg.cleanup_engine, cfg.cleanup_model or _default_model(cfg.cleanup_engine))
+        else (cfg.cleanup_engine, backends.cleanup_model_id(cfg.cleanup_engine, cfg.cleanup_model))
     )
-    chosen = (cfg.cleanup_engine, cfg.cleanup_model or _default_model(cfg.cleanup_engine))
+    chosen = (cfg.cleanup_engine, backends.cleanup_model_id(cfg.cleanup_engine, cfg.cleanup_model))
     rows = []
     for choice in backends.CLEANUP_CHOICES:
         if choice.backend == "off":

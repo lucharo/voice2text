@@ -72,7 +72,9 @@ Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which coul
 
 Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when getting your own terms right matters more than a wait of 2 to 3 s, and Bark 3.0 Pro if you only dictate in English. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, with [every speech model on one Mac](benchmarks.md#frontier) on one chart, and [Configuration](reference/config.md) lists the available backends.
 
-<!-- FAQ dates: Created 2026-12-13; Updated 2026-12-13; Verified 2026-12-13 against utils/asr_grid/README.md (PR #289). -->
+On a Mac with Apple Intelligence on, the **Cleanup** menu also offers **Apple Intelligence (on this Mac)**: on an M1 Pro it formatted best of the cleanup models (25.65% formatted WER against 28.24% for the default) and kept 99.21% of words, but took 1.19 s per clip against 0.17 s, and downloads nothing ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
+
+<!-- FAQ dates: Created 2026-12-13; Updated 2026-12-14; Verified 2026-12-14 against utils/asr_grid/README.md (PR #289) and #129's M1 Pro results (issuecomment-7680067130). -->
 
 ## How well does it work on the Tube or in the street?
 

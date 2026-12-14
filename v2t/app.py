@@ -1008,7 +1008,7 @@ class VoiceToText:
         """The models and mode the status file names, for the menu."""
         stt_model = cfg.stt_model or backends.STT[cfg.backend].default_model
         cleanup_model = (
-            cfg.cleanup_model or backends.CLEANUP[cfg.cleanup_engine].default_model
+            backends.cleanup_model_id(cfg.cleanup_engine, cfg.cleanup_model)
         )
         return {
             "stt": backends.short_model(stt_model),
@@ -1271,6 +1271,7 @@ class VoiceToText:
             if preview or (speech and not getattr(backends.STT[new.backend], "streaming", False)):
                 self.preview = None  # its settings changed, or the new speech model cannot stream
             if cleanup:
+                getattr(self.cleaner, "close", lambda: None)()  # a helper process (Apple Intelligence)
                 self.cleaner = None
             if speech or preview or cleanup:
                 self._free_models()  # before any load: the old and new never share memory

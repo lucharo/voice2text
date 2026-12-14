@@ -346,7 +346,9 @@ struct ModelStatus: View {
         } else if row.downloaded == false {
             StatusLabel(text: "\(row.size) to download", symbol: "arrow.down.circle")
         } else if !row.note.isEmpty {
-            StatusLabel(text: row.note.prefix(1).uppercased() + row.note.dropFirst(), symbol: "network")
+            // Ollama on another Mac, or Apple's model, which macOS holds (#129)
+            StatusLabel(text: row.note.prefix(1).uppercased() + row.note.dropFirst(),
+                        symbol: row.id == "apple" ? "laptopcomputer" : "network")
         }
     }
 }

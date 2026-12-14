@@ -973,7 +973,9 @@ def apple_instructions(variant: Variant) -> str:
 
 
 def _apple_frame(chunk: str) -> str:
-    return f'Dictation:\n"""\n{chunk}\n"""\nCleaned:'  # CleanupPrompt.appleFrame (ios/)
+    from v2t import backends
+
+    return backends.apple_frame(chunk)  # as the Mac's Apple cleanup and the iPhone's CleanupPrompt.appleFrame
 
 
 def cmd_apple_export(a) -> None:

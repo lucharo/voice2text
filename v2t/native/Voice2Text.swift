@@ -14,6 +14,13 @@ struct Voice2TextApp {
             print(entitled ? "CloudKit: entitled" : "CloudKit: not entitled")
             exit(entitled ? 0 : 1)
         }
+        // The engine's helper for the Apple Intelligence cleanup (#129, AppleCleanup.swift), and its availability.
+        if CommandLine.arguments.dropFirst().first == "--apple-cleanup" { AppleCleanupServer.runMain() }
+        if CommandLine.arguments.dropFirst().first == "--apple-intelligence" {
+            let availability = AppleIntelligence.availability
+            print("Apple Intelligence: \(availability)")
+            exit(availability == "available" ? 0 : 1)
+        }
         let app = NSApplication.shared
         let delegate = Voice2TextMenu()
         app.delegate = delegate
@@ -490,6 +497,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var environment = ProcessInfo.processInfo.environment
         environment["V2T_HOME"] = home.path
         environment["V2T_LAUNCH_CONTEXT"] = "menubar"
+        // the Apple Intelligence cleanup runs this executable as its helper (#129)
+        if let executable = Bundle.main.executablePath { environment["V2T_APP_EXECUTABLE"] = executable }
         let toolBin = URL(fileURLWithPath: python).deletingLastPathComponent().path
         let inheritedPath = environment["PATH"] ?? "/usr/bin:/bin"
         environment["PATH"] = "\(toolBin):/opt/homebrew/bin:/usr/local/bin:\(inheritedPath)"
@@ -527,7 +536,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return false
         }
         settings = read
-        models = value["models"] as? [String: Any] ?? [:]
+        models = CleanupRows.filtered(value["models"] as? [String: Any] ?? [:]) { AppleIntelligence.availability }
         processingConfig = value["processing"] as? [String: Any] ?? [:]
         modelsReadAt = Date()
         configFile = URL(fileURLWithPath: path)
@@ -1499,22 +1508,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         submenu.autoenablesItems = false
         submenu.delegate = self
         for row in rows {
-            let label = row["label"] as? String ?? "?"
-            let note = row["note"] as? String ?? ""
-            let pairs = (row["set"] as? [[String]] ?? []).flatMap { $0 }
-            let enabled = row["available"] as? Bool == true && !pairs.isEmpty
-            let item = NSMenuItem(title: label, action: #selector(chooseSetting(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = pairs
-            item.state = row["current"] as? Bool == true ? .on : .off
-            item.isEnabled = enabled
-            // No colour on an enabled label, so the highlighted row draws it in white
-            var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: 0)]
-            if !enabled { attributes[.foregroundColor] = NSColor.disabledControlTextColor }
-            let title = NSMutableAttributedString(string: label, attributes: attributes)
-            if !note.isEmpty { title.append(NSAttributedString(string: "  ")); title.append(secondary(note)) }
-            item.attributedTitle = title
-            submenu.addItem(item)
+            submenu.addItem(ModelMenu.item(row, action: #selector(chooseSetting(_:)), target: self))
         }
     }
 
