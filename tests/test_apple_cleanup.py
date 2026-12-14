@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from v2t import backends, config, menubar
+from v2t import app, backends, config, menubar, models
 
 # argv: <mode> <log>. Modes: echo (answers the prompt's dictation, with the first "um" dropped),
 # unavailable, error (fails every chunk), short (answers one word), die (exits on the first
@@ -176,6 +176,16 @@ class AppleCleanupTests(unittest.TestCase):
         self.assertEqual(cfg.cleanup_engine, "apple")
         self.assertIsInstance(backends.make_cleanup("apple"), backends.AppleCleanup)
         self.assertEqual(backends.short_model(backends.AppleCleanup.default_model), "Apple Intelligence")
+
+
+    def test_apple_ticks_its_row_and_names_itself_whatever_a_leftover_cleanup_model_says(self):
+        cfg = config.Config(cleanup_engine="apple", cleanup_model="mlx-community/Qwen3.5-2B-4bit")
+
+        pickers = models.pickers(cfg)
+
+        self.assertEqual([r["id"] for r in pickers["cleanup"] if r["current"]], ["apple"])
+        self.assertEqual(pickers["cleanup_custom"], "")
+        self.assertEqual(app.VoiceToText._details(cfg)["cleanup"], "Apple Intelligence")
 
 
 if __name__ == "__main__":

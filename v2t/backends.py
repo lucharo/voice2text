@@ -3002,6 +3002,14 @@ CLEANUP_CHOICES = (
 )
 
 
+def cleanup_model_id(engine: str, model: str = "") -> str:
+    """The model `engine` runs for `cleanup.model`: blank means the engine's default, and Apple's
+    engine runs Apple's model whatever a leftover `cleanup.model` names."""
+    if engine == "apple" or not model:
+        return CLEANUP[engine].default_model
+    return model
+
+
 def make_cleanup(engine: str, model: str = "", url: str = "http://localhost:11434"):
     if engine not in CLEANUP:
         raise SystemExit(

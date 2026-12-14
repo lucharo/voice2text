@@ -163,9 +163,9 @@ def cleanup(cfg: config.Config) -> list[dict]:
     default = config.Config()
     in_use = (
         ("off", "") if not cfg.cleanup_enabled
-        else (cfg.cleanup_engine, cfg.cleanup_model or _default_model(cfg.cleanup_engine))
+        else (cfg.cleanup_engine, backends.cleanup_model_id(cfg.cleanup_engine, cfg.cleanup_model))
     )
-    chosen = (cfg.cleanup_engine, cfg.cleanup_model or _default_model(cfg.cleanup_engine))
+    chosen = (cfg.cleanup_engine, backends.cleanup_model_id(cfg.cleanup_engine, cfg.cleanup_model))
     rows = []
     for choice in backends.CLEANUP_CHOICES:
         if choice.backend == "off":
