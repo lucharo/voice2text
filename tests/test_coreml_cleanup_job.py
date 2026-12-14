@@ -41,13 +41,55 @@ class ChatPrompt(unittest.TestCase):
 
 class Paired(unittest.TestCase):
     def test_ratio_and_wins_count_only_dictations_both_arms_finished(self):
-        a = {"x": {"chunk_s": [1.0, 1.0]}, "y": {"chunk_s": [4.0]}, "z": {"chunk_s": [9.0]}}
-        b = {"x": {"chunk_s": [0.5, 0.5]}, "y": {"chunk_s": [6.0]}}
+        row = lambda *s: {"chunk_in": ["t"] * len(s), "chunk_s": list(s)}
+        a = {"x": row(1.0, 1.0), "y": row(4.0), "z": row(9.0)}
+        b = {"x": row(0.5, 0.5), "y": row(6.0)}
 
         self.assertEqual(score.paired(a, b), {"n": 2, "ratio_p50": 1.0, "faster": 1})
 
     def test_a_row_without_chunk_times_counts_its_whole_time(self):
         self.assertEqual(score.secs({"s": 2.5}), 2.5)
+
+    def test_a_dictation_the_arm_failed_on_is_not_compared(self):
+        a = {"x": {"chunk_in": ["a"], "chunk_s": [1.0]}, "y": {"chunk_in": ["b"], "chunk_s": [1.0]}}
+        b = {"x": {"chunk_in": ["a"], "chunk_s": [0.5]}, "y": {"errors": ["boom"], "s": 0.01}}
+
+        self.assertEqual(score.paired(a, b), {"n": 1, "ratio_p50": 0.5, "faster": 1})
+
+
+class Percentiles(unittest.TestCase):
+    def test_median_averages_the_middle_pair_and_p90_is_nearest_rank(self):
+        self.assertEqual(score.pct([1, 100], 0.5), 50.5)
+        self.assertEqual(score.pct(list(range(1, 11)), 0.9), 9)
+        self.assertIsNone(score.pct([], 0.9))
+
+
+class ScoreArm(unittest.TestCase):
+    INPUTS = {"x": {"chunks": ["so um we ship it"]}, "y": {"chunks": ["call me at noon"]}}
+
+    def test_a_failed_dictation_keeps_its_words_and_counts_as_failed(self):
+        rows = {"x": {"chunk_in": ["so um we ship it"], "chunk_out": ["So we ship it."], "chunk_s": [1.0]},
+                "y": {"errors": ["model failed"], "s": 0.01}}
+
+        s = score.score_arm(rows, self.INPUTS, {}, [], [])
+
+        self.assertEqual((s["n"], s["failed"], s["errors"], s["s_p50"]), (2, 1, 1, 1.0))
+
+    def test_with_no_reference_the_reference_score_is_unmeasured_not_zero(self):
+        rows = {"x": {"chunk_in": ["so um we ship it"], "chunk_out": ["So we ship it."], "chunk_s": [1.0]}}
+
+        s = score.score_arm(rows, self.INPUTS, {}, [], [])
+
+        self.assertEqual((s["vs_ref_wer"], s["ref_n"]), (None, 0))
+
+    def test_dictionary_replacements_apply_after_the_guards(self):
+        rows = {"y": {"chunk_in": ["call me at noon"], "chunk_out": ["Call me at noon."], "chunk_s": [1.0]}}
+        refs = {"y": "Call me at 12:00."}
+
+        with_rule = score.score_arm(rows, self.INPUTS, refs, [], [("noon", "12:00")])
+        without = score.score_arm(rows, self.INPUTS, refs, [], [])
+
+        self.assertLess(with_rule["vs_ref_wer"], without["vs_ref_wer"])
 
 
 class Builder(unittest.TestCase):

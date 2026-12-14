@@ -78,8 +78,11 @@ class Model:
                                "current_pos": np.array([s], np.int32)}, state=self.state)["output_hidden_states"]
             pos = s + self.batch
 
-    def clean(self, toks: list[int], cap: int, eos: set[int], reuse: bool) -> tuple[list[int], int, float, float]:
+    def clean(self, toks: list[int], cap: int, eos: set[int], reuse: bool) -> tuple[list[int], int, float, float] | None:
+        """None when the prompt fills the context, which the phone arm keeps as heard (limited)."""
         L = len(toks)
+        if L >= self.ctx - 1:
+            return None
         t0 = time.perf_counter()
         p = 0
         if reuse:
@@ -136,12 +139,17 @@ def main(argv: list[str] | None = None) -> int:
         res[reuse] = []
         for c in chunks:
             toks = prompt(c)
-            gen, pre, ttft, total = m.clean(toks, max(64, 3 * len(c.split())), eos, reuse)
+            r = m.clean(toks, max(64, 3 * len(c.split())), eos, reuse)
+            if r is None:
+                print(f"  limited: a {len(toks)}-token prompt fills the {m.ctx}-token context, kept as heard")
+                res[reuse].append({"in": c, "out": c, "prefilled": 0, "ttft": 0.0, "s": 0.0, "tokens": 0, "prompt": len(toks), "limited": True})
+                continue
+            gen, pre, ttft, total = r
             res[reuse].append({"in": c, "out": tok.decode(gen, skip_special_tokens=True).strip(), "prefilled": pre,
                                "ttft": ttft, "s": total, "tokens": len(gen), "prompt": len(toks)})
     agree = sum(x["out"] == y["out"] for x, y in zip(res[True], res[False]))
     for reuse in (True, False):
-        r = res[reuse]
+        r = [x for x in res[reuse] if not x.get("limited")]
         print(f"{'kept cache' if reuse else 'no cache  '}: {len(r)} chunks, s/chunk p50 {statistics.median(x['s'] for x in r):.3f}, "
               f"first token p50 {statistics.median(x['ttft'] for x in r) * 1000:.0f} ms, prefilled p50 "
               f"{statistics.median(x['prefilled'] for x in r):.0f} tokens, decode {sum(x['tokens'] for x in r) / sum(x['s'] - x['ttft'] for x in r):.1f} tok/s")

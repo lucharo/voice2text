@@ -46,19 +46,26 @@ for stage in $STAGES; do
   say "$stage: pushing $name"
   $PY phone_push.py "$job" --device "$UDID" --models "$MODELS" $install
   if [ "$stage" = background ]; then
-    # wait for the model to load and the first rows, then send the bench to the background for 4 minutes
-    # (Settings comes to the front), then bring it back to finish
+    # Wait for the model to load and the first rows, then, while at least 5 dictations remain, send the bench to
+    # the background for 4 minutes (Settings comes to the front) and bring it back to finish.
+    total=$($PY -c 'import sys,json; from pathlib import Path; sys.path.insert(0,"."); import phone_common as pc; p=Path(sys.argv[1]); print(pc.item_count(json.loads(p.read_text()), job_path=p) or 0)' "$job")
+    n=0; ended=0
     for _ in $(seq 40); do
       $PY phone_sync.py "$job" --device "$UDID" --out "$res" > /dev/null 2>&1 || true
-      n=$(grep -c '"event":"clean"' "$res/$name.coreml.jsonl" 2> /dev/null || true)
-      [ "${n:-0}" -ge 3 ] && break
+      n=$(grep -c '"event":"clean"' "$res/$name.coreml.jsonl" 2> /dev/null || true); n=${n:-0}
+      grep -Eq '"event":"(end|stopped)"' "$res/$name.log.jsonl" 2> /dev/null && ended=1
+      [ "$ended" = 1 ] || [ "$n" -ge 3 ] && break
       sleep 30
     done
-    say "background: opening Settings for 4 minutes"
-    xcrun devicectl device process launch --device "$UDID" com.apple.Preferences > /dev/null
-    sleep 240
-    say "background: bringing the bench back"
-    xcrun devicectl device process launch --device "$UDID" "$BUNDLE" > /dev/null
+    if [ "$ended" = 1 ] || [ $((total - n)) -lt 5 ]; then
+      say "background: skipped, $n of $total dictations already done (job ended: $ended), nothing left to run in the background"
+    else
+      say "background: opening Settings for 4 minutes ($n of $total done)"
+      xcrun devicectl device process launch --device "$UDID" com.apple.Preferences > /dev/null
+      sleep 240
+      say "background: bringing the bench back"
+      xcrun devicectl device process launch --device "$UDID" "$BUNDLE" > /dev/null
+    fi
   fi
   $PY phone_sync.py "$job" --device "$UDID" --out "$res" --watch 60 --relaunch-after 10
 done
