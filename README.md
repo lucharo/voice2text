@@ -24,6 +24,12 @@ Or run `v2t` directly in a terminal, grant Microphone and Accessibility permissi
 
 [Documentation](https://v2t.luischav.es/) · [Getting started](https://v2t.luischav.es/getting-started/) · [Mac app](https://v2t.luischav.es/guide/) · [iPhone & iPad](https://v2t.luischav.es/iphone/) · [CLI & API](https://v2t.luischav.es/reference/cli/) · [Benchmarks](https://v2t.luischav.es/benchmarks/) · [Help](https://v2t.luischav.es/faq/)
 
+## Built with voice2text
+
+A voice note inbox lets you find a recording by searching for a word you said. Your app converts the saved audio to an array of 16 kHz mono `Float` samples. [V2TSpeech](https://github.com/lucharo/voice2text/blob/main/ios/README.md#the-speech-engine-in-another-app) transcribes them on the iPhone, and your app saves and searches the transcript.
+
+## Contributing
+
 Contributors: `uv sync`, then `just check`. See the [maintainer docs](https://v2t.luischav.es/maintainers/).
 
 ---
