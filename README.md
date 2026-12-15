@@ -13,14 +13,10 @@
 - **CLI & Local API:** `v2t transcribe` for audio/video files, `v2t serve` OpenAI-compatible server on `127.0.0.1:8178` and coding-agent skills (`v2t agents`).
 
 ```bash
-uv tool install --python 3.13 --compile-bytecode voice2text
-brew trust --tap lucharo/voice2text
-brew trust --cask lucharo/voice2text/voice2text
-brew tap lucharo/voice2text https://github.com/lucharo/voice2text.git
-brew install --cask voice2text
+curl -fsSL https://v2t.luischav.es/install.sh | sh
 ```
 
-Or run `v2t` directly in a terminal, grant Microphone and Accessibility permissions, and hold **Fn**.
+Or download `Voice2Text.dmg` from the [latest release](https://github.com/lucharo/voice2text/releases/latest), drag **Voice2Text** to Applications, and open it — setup installs the local engine automatically. For terminal-only use, run `uv tool install --python 3.13 --compile-bytecode voice2text && v2t` and hold **Fn**.
 
 [Documentation](https://v2t.luischav.es/) · [Getting started](https://v2t.luischav.es/getting-started/) · [Mac app](https://v2t.luischav.es/guide/) · [iPhone & iPad](https://v2t.luischav.es/iphone/) · [CLI & API](https://v2t.luischav.es/reference/cli/) · [Benchmarks](https://v2t.luischav.es/benchmarks/) · [Help](https://v2t.luischav.es/faq/)
 

@@ -5740,8 +5740,21 @@ class V2TSmokeTests(unittest.TestCase):
             (system / "Contents/MacOS/Voice2Text").touch()
             beside_the_cask = update.app_route(home / "Applications/Voice2Text.app", (caskroom,))
 
-        self.assertEqual(routes, ["cask", "other", "local", "other", None])
+        self.assertEqual(routes, ["cask", "direct", "local", "other", None])
         self.assertEqual(beside_the_cask, "other")  # menubar install would refuse the rebuild
+
+        # A release bundle installed into ~/Applications (Info.plist with no baked V2TPythonExecutable)
+        # is a direct install when no /Applications copy exists beside it.
+        import plistlib
+
+        user_app = home / "Applications/Voice2Text.app"
+        (user_app / "Contents").mkdir(parents=True, exist_ok=True)
+        (user_app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.8.0"}))
+        (system / "Contents/MacOS/Voice2Text").unlink()
+        with mock.patch.object(update, "SYSTEM_APP", system), mock.patch.object(Path, "home", return_value=home):
+            self.assertEqual(update.app_route(user_app, (caskroom,)), "direct")
+            (user_app / "Contents/Info.plist").write_bytes(plistlib.dumps({"V2TPythonExecutable": "/bin/python3"}))
+            self.assertEqual(update.app_route(user_app, (caskroom,)), "local")
 
     UV_UPGRADE = ["/usr/bin/env", "UV_TOOL_DIR=/tools", "/bin/uv", "tool", "upgrade", "--compile-bytecode", "voice2text"]
 
@@ -5886,6 +5899,118 @@ class V2TSmokeTests(unittest.TestCase):
              "engine_route": "uv-source", "app_route": "other", "update": False},
         )
 
+    def test_update_stages_and_swaps_a_direct_release_app(self):
+        result = self._update_check(engine_route="uv", app_route="direct", engine_version="0.5.17")
+
+        self.assertEqual((result["update"], result["restart"]), (True, "app"))
+        self.assertEqual(result["commands"], [[sys.executable, "-m", "v2t", "update", "--stage-app", "0.5.17"]])
+        self.assertEqual(
+            result["relaunch"],
+            [
+                "/bin/sh",
+                "-c",
+                '"$1" -m v2t update --swap-app "$2" --bundle "$3" || /usr/bin/open "$3"',
+                "sh",
+                sys.executable,
+                "0.5.17",
+                "/Some.app",
+            ],
+        )
+
+    def test_stage_and_swap_app_verifies_signature_and_replaces_bundle_atomically(self):
+        import zipfile
+
+        root = Path(self.tempdir.name)
+        bundle = root / "Applications/Voice2Text.app"
+        (bundle / "Contents/MacOS").mkdir(parents=True)
+        (bundle / "Contents/MacOS/Voice2Text").write_text("old")
+
+        def fake_download(url: str, dest: Path) -> None:
+            self.assertTrue(url.endswith("/v0.8.1/Voice2Text-0.8.1.zip"), url)
+            with zipfile.ZipFile(dest, "w") as zf:
+                zf.writestr("Voice2Text.app/Contents/MacOS/Voice2Text", "new")
+
+        verified: list[Path] = []
+        launched: list[Path] = []
+        with mock.patch.object(update.config, "run_dir", return_value=root / "run"):
+            staged = update.stage_app("0.8.1", download=fake_download, verify=verified.append)
+            self.assertTrue(staged.is_dir())
+            self.assertEqual(len(verified), 1)
+            update.swap_app("0.8.1", bundle, verify=verified.append, launch=launched.append)
+
+        self.assertEqual((bundle / "Contents/MacOS/Voice2Text").read_text(), "new")
+        self.assertEqual(len(verified), 2)
+        self.assertEqual(launched, [bundle.resolve()])
+        self.assertFalse(staged.exists())
+
+    def test_stage_app_refuses_failed_signature_and_leaves_no_staged_copy(self):
+        import zipfile
+
+        root = Path(self.tempdir.name)
+
+        def fake_download(_url: str, dest: Path) -> None:
+            with zipfile.ZipFile(dest, "w") as zf:
+                zf.writestr("Voice2Text.app/Contents/MacOS/Voice2Text", "tampered")
+
+        def bad_sig(_bundle: Path) -> None:
+            raise RuntimeError("unexpected signing team")
+
+        with (
+            mock.patch.object(update.config, "run_dir", return_value=root / "run"),
+            self.assertRaisesRegex(RuntimeError, "unexpected signing team"),
+        ):
+            update.stage_app("0.8.1", download=fake_download, verify=bad_sig)
+        self.assertFalse((root / "run/staged-app/Voice2Text-0.8.1.app").exists())
+
+    def test_swap_app_refuses_non_voice2text_bundle_and_restores_backup_on_replace_error(self):
+        root = Path(self.tempdir.name)
+        bundle = root / "Applications/Voice2Text.app"
+        (bundle / "Contents/MacOS").mkdir(parents=True)
+        (bundle / "Contents/MacOS/Voice2Text").write_text("original")
+        staged = root / "run/staged-app/Voice2Text-0.8.1.app"
+        (staged / "Contents/MacOS").mkdir(parents=True)
+        (staged / "Contents/MacOS/Voice2Text").write_text("replacement")
+
+        with mock.patch.object(update.config, "run_dir", return_value=root / "run"):
+            with self.assertRaises(ValueError):
+                update.swap_app("0.8.1", root / "Applications/Other.app", verify=lambda _: None)
+
+            real_replace = os.replace
+            calls = {"n": 0}
+
+            def fail_second_replace(src, dst):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise OSError("simulated swap failure")
+                return real_replace(src, dst)
+
+            with (
+                mock.patch.object(update.os, "replace", side_effect=fail_second_replace),
+                self.assertRaises(OSError),
+            ):
+                update.swap_app("0.8.1", bundle, verify=lambda _: None, launch=lambda _: None)
+
+        self.assertEqual((bundle / "Contents/MacOS/Voice2Text").read_text(), "original")
+
+    def test_update_in_a_terminal_prints_stage_and_swap_for_direct_app(self):
+        output = io.StringIO()
+        with (
+            mock.patch.object(update, "fetch_pypi", return_value="0.8.1"),
+            mock.patch.object(update, "installed_app", return_value=(update.SYSTEM_APP, "0.8.0")),
+            mock.patch.object(update, "engine_route", return_value="uv-source"),
+            mock.patch.object(update, "app_route", return_value="direct"),
+            mock.patch.object(update, "__version__", "0.8.1"),
+            contextlib.redirect_stdout(output),
+        ):
+            cli.main(["update"])
+
+        self.assertEqual(output.getvalue().splitlines(), [
+            "v2t 0.8.1 is out (you have engine 0.8.1, menu app 0.8.0). Run:",
+            "  " + shlex.join([sys.executable, "-m", "v2t", "update", "--stage-app", "0.8.1"]),
+            "then quit Voice2Text and run: "
+            + shlex.join([sys.executable, "-m", "v2t", "update", "--swap-app", "0.8.1", "--bundle", str(update.SYSTEM_APP)]),
+        ])
+
     def test_setup_help_prints_usage_and_asks_nothing(self):
         output = io.StringIO()
         with (
@@ -6017,7 +6142,7 @@ class V2TSmokeTests(unittest.TestCase):
             mock.patch.object(menubar.sys, "platform", "darwin"),
             mock.patch.object(menubar.subprocess, "run") as run,
             mock.patch.dict(os.environ, {"V2T_HOME": self.tempdir.name}, clear=True),
-            self.assertRaisesRegex(SystemExit, "brew upgrade --cask voice2text"),
+            self.assertRaisesRegex(SystemExit, "v2t update"),
         ):
             menubar.install()
 

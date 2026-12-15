@@ -126,6 +126,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var checkingForUpdate = false
     private var updating = false
     private var updateFailed = false
+    private var installingEngine = false
+    private var engineInstallStatus = ""
+    private var engineInstallError: String?
     /// The app's version on disk when brew replaced the bundle under the running app, read as the menu opens.
     private var appliedUpdate: String?
     private var appliedCheckedAt: Date?
@@ -1104,7 +1107,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "permission-error": ("exclamationmark.triangle", "Permissions required", .systemOrange)
         case "awaiting-accessibility": ("hand.raised", "Turn on Voice2Text under Accessibility", .systemOrange)
         case "error": ("exclamationmark.triangle", "Could not start — open Log", .systemOrange)
-        case "no-engine": ("exclamationmark.triangle", "v2t is not installed", .systemOrange)
+        case "no-engine": ("exclamationmark.triangle", installingEngine ? "Installing engine…" : "Engine not installed", .systemOrange)
         case "stale-engine": ("exclamationmark.triangle", "Stale engine holding lock", .systemOrange)
         default: ("waveform.slash", "Off", nil)
         }
@@ -1234,10 +1237,17 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             menu.addItem(row)
         }
-        if phase == "no-engine" {
-            // A prebuilt shell (brew cask) with no engine to run: name the one command.
-            let hint = "Run: uv tool install --python 3.13 --compile-bytecode voice2text"
-            add(hint, enabled: false).attributedTitle = secondary(hint)
+        if pythonExecutable == nil || phase == "no-engine" {
+            if installingEngine {
+                let title = engineInstallStatus.isEmpty ? "Installing voice2text engine…" : engineInstallStatus
+                add(title, enabled: false).attributedTitle = twoLine(title, "One-time setup")
+            } else {
+                let row = add("Install Engine", action: #selector(installEngineFromMenu))
+                row.attributedTitle = twoLine(
+                    "Install voice2text engine",
+                    engineInstallError == nil ? "One-time setup (installs uv + Python 3.13)" : "Last install failed · Click to retry"
+                )
+            }
         }
         if let other {
             let folder = (other.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
@@ -1731,6 +1741,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         submenu.addItem(.separator())
         toggle("Save History", "behavior.save_history")
         toggle("Keep Recent Recordings", "behavior.keep_last_audio")
+        submenu.addItem(.separator())
+        let loginRow = NSMenuItem(title: "Start at Login", action: #selector(toggleStartAtLogin), keyEquivalent: "")
+        loginRow.target = self
+        loginRow.state = LoginItem.isEnabled() ? .on : .off
+        submenu.addItem(loginRow)
         if needsRestart {
             let running = status["config"] as? String
             let note = status["reload"] as? Bool == false ? "This v2t's launch flags override these settings"
@@ -1830,6 +1845,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self.externalEngine.isStale { self.takeOverExternalEngine() }
             else { self.start() }
         }
+        appState.installEngine = { [weak self] in self?.runEngineInstall() }
+        appState.setStartAtLogin = { [weak self] enabled in
+            guard let self else { return }
+            _ = LoginItem.setEnabled(enabled) { self.appendLog($0) }
+            self.rendered = ""
+            self.render()
+        }
+        appState.openLog = { [weak self] in self?.openLog() }
         appState.requestMicrophone = { [weak self] in self?.openMicrophone() }
         appState.requestAccessibility = { [weak self] in self?.openAccessibility() }
         appState.openKeyboardSettings = { [weak self] in self?.openKeyboardSettings() }
@@ -1928,6 +1951,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let windowPhase = phase == "idle" && status["stt_loading"] as? Bool == true ? "loading-stt" : phase
         assign(\.phase, windowPhase)
         assign(\.engineInstalled, pythonExecutable != nil)
+        assign(\.installingEngine, installingEngine)
+        assign(\.engineInstallStatus, engineInstallStatus)
+        assign(\.engineInstallError, engineInstallError)
+        assign(\.startAtLogin, LoginItem.isEnabled())
         assign(\.microphone, microphoneGranted)
         assign(\.accessibility, AXIsProcessTrusted())
         assign(\.cleanupEnabled, settings["cleanup.enabled"] as? Bool ?? false)
@@ -1986,6 +2013,67 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.open(url)
     }
     @objc private func openLog() { NSWorkspace.shared.open(home.appendingPathComponent("run/v2t.log")) }
+
+    @objc private func toggleStartAtLogin() {
+        let next = !LoginItem.isEnabled()
+        _ = LoginItem.setEnabled(next) { appendLog($0) }
+        rendered = ""
+        render()
+    }
+
+    @objc private func installEngineFromMenu() { runEngineInstall() }
+
+    private func runEngineInstall() {
+        guard !installingEngine else { return }
+        if pythonExecutable != nil {
+            engineInstallError = nil
+            rendered = ""
+            render()
+            return
+        }
+        installingEngine = true
+        engineInstallError = nil
+        engineInstallStatus = "Preparing engine install…"
+        rendered = ""
+        render()
+        appendLog("installing voice2text engine from menu app")
+        let logPath = home.appendingPathComponent("run/v2t.log").path
+        EngineInstaller.run(
+            logPath: logPath,
+            onProgress: { [weak self] status in
+                guard let self else { return }
+                self.engineInstallStatus = status
+                self.rendered = ""
+                self.render()
+            },
+            onComplete: { [weak self] error in
+                guard let self else { return }
+                self.installingEngine = false
+                if let error {
+                    self.engineInstallError = error
+                    self.appendLog("engine install failed: \(error)")
+                } else if self.pythonExecutable == nil {
+                    let message = "Install finished, but v2t was not found in ~/.local/share/uv/tools/voice2text."
+                    self.engineInstallError = message
+                    self.appendLog(message)
+                } else {
+                    self.engineInstallError = nil
+                    self.engineInstallStatus = ""
+                    self.appendLog("voice2text engine installed")
+                    if self.phase == "no-engine" { self.phase = "off" }
+                    self.configDate = nil
+                    self.writeCleanupOffIfPending()
+                    self.runConfig([])
+                    let granted = self.microphoneGranted && AXIsProcessTrusted()
+                    if granted && self.externalEngine == .none && self.engine == nil {
+                        self.start()
+                    }
+                }
+                self.rendered = ""
+                self.render()
+            }
+        )
+    }
     @objc private func openFeedback() {
         if let url = URL(string: "https://github.com/lucharo/voice2text/issues/new") { NSWorkspace.shared.open(url) }
     }

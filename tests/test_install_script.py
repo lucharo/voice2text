@@ -1,0 +1,234 @@
+"""Tests for docs/public/install.sh (one-line Mac installer).
+
+Every test runs the real POSIX script against stand-in tools on a private PATH
+inside a temp directory so it works identically on macOS and Linux CI without
+touching /Applications, ~/.local or the network.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "docs" / "public" / "install.sh"
+
+BASE_TOOLS = ("sh", "mkdir", "rm", "mv", "grep", "mktemp", "sleep", "chmod", "cp", "printf", "cat")
+
+
+def _link_base_tools(bin_dir: Path) -> None:
+    """Expose only the minimal POSIX utilities the script needs, never the host's uv/brew."""
+    search = ("/bin", "/usr/bin")
+    for name in BASE_TOOLS:
+        for folder in search:
+            src = Path(folder) / name
+            if src.is_file() and os.access(src, os.X_OK):
+                dst = bin_dir / name
+                if not dst.exists():
+                    dst.symlink_to(src)
+                break
+
+
+def _write_exe(path: Path, body: str) -> None:
+    path.write_text(body)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _make_app_zip(path: Path, marker: str = "new-build") -> None:
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("Voice2Text.app/Contents/MacOS/Voice2Text", marker)
+        zf.writestr("Voice2Text.app/Contents/Info.plist", f"<plist>{marker}</plist>")
+
+
+class TestInstallScript(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.bin_dir = self.root / "bin"
+        self.bin_dir.mkdir()
+        _link_base_tools(self.bin_dir)
+        self.app_dir = self.root / "Applications"
+        self.app_dir.mkdir()
+        self.log = self.root / "calls.log"
+        self.zip_file = self.root / "Voice2Text-0.8.1.zip"
+        _make_app_zip(self.zip_file)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _install_fakes(
+        self,
+        *,
+        os_name: str = "Darwin",
+        arch_name: str = "arm64",
+        with_uv: bool = True,
+        team_id: str = "7V3HZUL435",
+        codesign_ok: bool = True,
+        latest_url: str = "https://github.com/lucharo/voice2text/releases/tag/v0.8.1",
+    ) -> None:
+        log = str(self.log)
+        zip_src = str(self.zip_file)
+        uv_script = f"""#!/bin/sh
+echo "uv $*" >> {log!r}
+"""
+        if with_uv:
+            _write_exe(self.bin_dir / "uv", uv_script)
+
+        _write_exe(
+            self.bin_dir / "uname",
+            f"""#!/bin/sh
+if [ "$1" = "-s" ]; then echo {os_name!r}; else echo {arch_name!r}; fi
+""",
+        )
+        # Fake curl handles: (1) latest redirect probe, (2) astral uv installer, (3) zip download.
+        uv_installer_body = f"""#!/bin/sh
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/uv" <<'EOF'
+{uv_script}EOF
+chmod +x "$HOME/.local/bin/uv"
+echo "installed-uv" >> {log!r}
+"""
+        uv_installer_file = self.root / "uv-install.sh"
+        uv_installer_file.write_text(uv_installer_body)
+
+        _write_exe(
+            self.bin_dir / "curl",
+            f"""#!/bin/sh
+echo "curl $*" >> {log!r}
+case " $* " in
+  *" -w "*)
+    printf '%s' {latest_url!r}
+    exit 0
+    ;;
+  *"astral.sh/uv/install.sh"*)
+    cat {str(uv_installer_file)!r}
+    exit 0
+    ;;
+esac
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; shift 2; continue; fi
+  shift
+done
+cp {zip_src!r} "$out"
+""",
+        )
+        py = os.path.realpath(os.sys.executable)
+        _write_exe(
+            self.bin_dir / "ditto",
+            f"""#!/bin/sh
+if [ "$1" = "-x" ] && [ "$2" = "-k" ]; then
+  {py!r} -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$3" "$4"
+else
+  {py!r} -c "import shutil, sys; shutil.copytree(sys.argv[1], sys.argv[2], symlinks=True)" "$1" "$2"
+fi
+""",
+        )
+        verify_rc = 0 if codesign_ok else 1
+        _write_exe(
+            self.bin_dir / "codesign",
+            f"""#!/bin/sh
+echo "codesign $*" >> {log!r}
+if [ "$1" = "--verify" ]; then exit {verify_rc}; fi
+echo "Authority=Developer ID Application: Luis Chaves Rodriguez ({team_id})" >&2
+echo "TeamIdentifier={team_id}" >&2
+""",
+        )
+        _write_exe(
+            self.bin_dir / "open",
+            f"""#!/bin/sh
+echo "open $*" >> {log!r}
+""",
+        )
+
+    def _run(self, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        env = {
+            "HOME": str(self.home),
+            "PATH": str(self.bin_dir),
+            "V2T_UV_SEARCH_DIRS": str(self.home / ".local/bin"),
+            "V2T_INSTALL_APP_DIR": str(self.app_dir),
+            "V2T_INSTALL_NO_QUIT": "1",
+        }
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            ["/bin/sh", str(SCRIPT)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_script_has_valid_posix_sh_syntax(self) -> None:
+        result = subprocess.run(["/bin/sh", "-n", str(SCRIPT)], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_installs_engine_and_signed_app_with_existing_uv(self) -> None:
+        self._install_fakes(with_uv=True)
+        res = self._run()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = self.log.read_text().splitlines()
+        self.assertIn("uv tool install --upgrade --python 3.13 --compile-bytecode voice2text", calls)
+        self.assertTrue(any(c == f"open {self.app_dir / 'Voice2Text.app'}" for c in calls))
+        installed = self.app_dir / "Voice2Text.app/Contents/MacOS/Voice2Text"
+        self.assertEqual(installed.read_text(), "new-build")
+
+    def test_installs_uv_when_missing_then_installs_engine(self) -> None:
+        self._install_fakes(with_uv=False)
+        res = self._run({"V2T_INSTALL_NO_OPEN": "1"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = self.log.read_text().splitlines()
+        self.assertIn("installed-uv", calls)
+        self.assertIn("uv tool install --upgrade --python 3.13 --compile-bytecode voice2text", calls)
+        self.assertFalse(any(c.startswith("open ") for c in calls))
+
+    def test_replaces_existing_bundle_atomically(self) -> None:
+        self._install_fakes(with_uv=True)
+        old = self.app_dir / "Voice2Text.app/Contents/MacOS"
+        old.mkdir(parents=True)
+        (old / "Voice2Text").write_text("old-build")
+        res = self._run({"V2T_INSTALL_NO_OPEN": "1"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual((old / "Voice2Text").read_text(), "new-build")
+        leftovers = [p.name for p in self.app_dir.iterdir() if p.name.startswith(".Voice2Text")]
+        self.assertEqual(leftovers, [])
+
+    def test_refuses_wrong_team_id_and_preserves_existing_app(self) -> None:
+        self._install_fakes(with_uv=True, team_id="WRONGTEAM9")
+        old = self.app_dir / "Voice2Text.app/Contents/MacOS"
+        old.mkdir(parents=True)
+        (old / "Voice2Text").write_text("keep-me")
+        res = self._run({"V2T_INSTALL_NO_OPEN": "1"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("unexpected signing team", res.stderr)
+        self.assertEqual((old / "Voice2Text").read_text(), "keep-me")
+
+    def test_refuses_non_macos_and_intel_mac(self) -> None:
+        self._install_fakes(os_name="Linux", arch_name="arm64")
+        res = self._run()
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("for macOS", res.stderr)
+
+        self._install_fakes(os_name="Darwin", arch_name="x86_64")
+        res = self._run()
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("Apple Silicon", res.stderr)
+
+    def test_rejects_malformed_version_override(self) -> None:
+        self._install_fakes(with_uv=True)
+        for bad in ("../0.8.1", "0.8..1", "0.8.1/bad"):
+            with self.subTest(bad=bad):
+                res = self._run({"V2T_INSTALL_VERSION": bad, "V2T_INSTALL_NO_OPEN": "1"})
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("invalid release version", res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

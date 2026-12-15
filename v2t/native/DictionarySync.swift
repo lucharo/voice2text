@@ -310,7 +310,7 @@ import Security
   /// The menu's line for `status`.
   func describe(now: Date = Date()) -> String {
     switch status {
-    case .unavailable: return "iCloud sync needs the Voice2Text release (brew install --cask voice2text)"
+    case .unavailable: return "iCloud sync needs the signed Voice2Text release"
     case .off: return "iCloud sync is off"
     case .syncing: return "Syncing with iCloud…"
     case .synced(let at):
