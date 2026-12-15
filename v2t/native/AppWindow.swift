@@ -135,6 +135,10 @@ final class AppState: ObservableObject {
     @Published var microphone = false
     @Published var accessibility = false
     @Published var engineInstalled = true
+    @Published var installingEngine = false
+    @Published var engineInstallStatus = ""
+    @Published var engineInstallError: String?
+    @Published var startAtLogin = false
     /// Bytes in the recommended model's download folder while it downloads.
     @Published var downloadedBytes: Int64?
     @Published var section = WindowSection.models
@@ -147,6 +151,9 @@ final class AppState: ObservableObject {
     var historyFile = URL(fileURLWithPath: "/dev/null")
     var choose: ([String]) -> Void = { _ in }
     var start: () -> Void = {}
+    var installEngine: () -> Void = {}
+    var setStartAtLogin: (Bool) -> Void = { _ in }
+    var openLog: () -> Void = {}
     var requestMicrophone: () -> Void = {}
     var requestAccessibility: () -> Void = {}
     var openKeyboardSettings: () -> Void = {}
@@ -182,6 +189,9 @@ final class AppState: ObservableObject {
     /// Cleanup on or off, changing only `cleanup.enabled`, so a chosen engine and model stay.
     var cleanupSwitch: Binding<Bool> {
         Binding(get: { self.cleanupEnabled }, set: { self.choose(["cleanup.enabled", $0 ? "true" : "false"]) })
+    }
+    var startAtLoginSwitch: Binding<Bool> {
+        Binding(get: { self.startAtLogin }, set: { self.setStartAtLogin($0) })
     }
     /// The keys `hotkey.key` takes, as the menu's Hotkey submenu lists them.
     static let hotkeys = [
@@ -414,8 +424,10 @@ struct ModelsSection: View {
             if let recommended = state.recommendedSpeech {
                 ModelRowView(state: state, row: recommended)
                 RecommendationNote()
+            } else if !state.engineInstalled {
+                EngineInstallSection(state: state)
             } else {
-                Text(state.engineInstalled ? "Reading models…" : "v2t is not installed. Run: uv tool install --python 3.13 --compile-bytecode voice2text")
+                Text("Reading models…")
                     .foregroundStyle(.secondary)
             }
             let others = state.speech.filter { $0.id != state.recommendedSpeech?.id }
@@ -752,8 +764,12 @@ struct StepBody: View {
                     RecommendationNote()
                     DownloadProgress(state: state, model: model)
                 } else if !state.engineInstalled {
-                    Text("Install v2t first, in Terminal: uv tool install --python 3.13 --compile-bytecode voice2text")
-                        .textSelection(.enabled)
+                    EngineInstallSection(state: state)
+                        .onAppear {
+                            if !state.installingEngine && state.engineInstallError == nil {
+                                state.installEngine()
+                            }
+                        }
                 } else {
                     Text("Reading models…").foregroundStyle(.secondary)
                 }
@@ -797,6 +813,40 @@ struct StepBody: View {
                 TextField("Click here, then hold \(state.hotkeyName) and speak", text: $tryText, axis: .vertical)
                     .lineLimit(3...5)
                     .textFieldStyle(.roundedBorder)
+                Toggle("Start Voice2Text at login", isOn: state.startAtLoginSwitch)
+                    .toggleStyle(.checkbox)
+            }
+        }
+    }
+}
+
+/// Installs the `v2t` engine (and `uv` if needed) right inside the app, with progress and retry.
+struct EngineInstallSection: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if state.installingEngine {
+                ProgressView {
+                    Text(state.engineInstallStatus.isEmpty ? "Installing the voice2text engine…" : state.engineInstallStatus)
+                        .font(.callout)
+                }
+                Text("One-time setup (downloads Python 3.13 and the local engine).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let error = state.engineInstallError {
+                StatusLabel(text: error, symbol: "exclamationmark.triangle", tint: .primary)
+                HStack(spacing: 10) {
+                    Button("Try Again") { state.installEngine() }
+                        .buttonStyle(.borderedProminent)
+                    Button("Open Log") { state.openLog() }
+                }
+            } else {
+                Text("Voice2Text needs its local engine installed once (Python 3.13, via uv).")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Install Engine") { state.installEngine() }
+                    .buttonStyle(.borderedProminent)
             }
         }
     }
@@ -856,7 +906,7 @@ struct DownloadProgress: View {
         switch state.phase {
         case "error", "no-engine", "permission-error":
             StatusLabel(text: state.phase == "permission-error" ? "A permission is missing: allow it, then Start v2t in the menu"
-                        : state.phase == "no-engine" ? "v2t is not installed: run uv tool install --python 3.13 --compile-bytecode voice2text"
+                        : state.phase == "no-engine" ? "The local engine is not installed yet: click Install Engine in Voice2Text"
                         : "Could not start: open Log in the menu, then Start v2t again",
                         symbol: "exclamationmark.triangle", tint: .primary)
         case "idle", "recording", "transcribing", "cleaning", "delivering", "cancelled", "loading-cleanup":

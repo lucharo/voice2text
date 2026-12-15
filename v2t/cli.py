@@ -912,7 +912,20 @@ def cmd_update(argv: list[str]) -> int:
     parser.add_argument("--json", action="store_true", help="as JSON (the menu app reads this)")
     parser.add_argument("--app", help="the menu app bundle asking, to find how it was installed")
     parser.add_argument("--app-version", help="that bundle's version")
+    parser.add_argument("--stage-app", metavar="VERSION", help="download and verify Voice2Text-<VERSION>.zip for a direct install")
+    parser.add_argument("--swap-app", metavar="VERSION", help="replace --bundle with the staged Voice2Text-<VERSION>.app and reopen it")
+    parser.add_argument("--bundle", help="target Voice2Text.app path for --swap-app")
     args = parser.parse_args(argv)
+    if args.stage_app:
+        staged = update.stage_app(args.stage_app)
+        print(staged)
+        return 0
+    if args.swap_app:
+        if not args.bundle:
+            raise SystemExit("--swap-app requires --bundle <path/to/Voice2Text.app>")
+        replaced = update.swap_app(args.swap_app, Path(args.bundle))
+        print(replaced)
+        return 0
     app, app_version = (Path(args.app) if args.app else None), args.app_version
     if app is None:  # from a terminal: the installed menu app, if any
         app, app_version = update.installed_app()
@@ -949,8 +962,13 @@ def cmd_update(argv: list[str]) -> int:
     for command in result["commands"]:
         print("  " + shlex.join(command))
     if result["restart"] == "app":
-        print("then quit Voice2Text and run: "
-              + (rebuild if result["app_route"] == "local" else "open -a Voice2Text"))
+        if result["app_route"] == "local":
+            after = rebuild
+        elif result["app_route"] == "direct" and app is not None:
+            after = shlex.join([sys.executable, "-m", "v2t", "update", "--swap-app", result["latest"], "--bundle", str(app)])
+        else:
+            after = "open -a Voice2Text"
+        print("then quit Voice2Text and run: " + after)
     return 0
 
 

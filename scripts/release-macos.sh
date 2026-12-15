@@ -109,7 +109,7 @@ notarize() {
 #    audio-input and iCloud entitlements, embedded provisioning profile, secure
 #    timestamp (`v2t menubar build`).
 mkdir -p "$release_dir"
-/bin/rm -f -- "$release_dir/$app_name-$version".zip "$release_dir"/*.notary.json
+/bin/rm -f -- "$release_dir/$app_name-$version".zip "$release_dir/$app_name-$version".dmg "$release_dir"/*.notary.json
 uv run v2t menubar build "$app_dir" --identity "$app_identity" --provisioning-profile "$profile"
 built_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_dir/Contents/Info.plist")"
 if [[ "$built_version" != "$version" ]]; then
@@ -131,6 +131,16 @@ notarize "$submission" "$app_dir"
 /bin/rm -f -- "$submission"
 final_zip="$release_dir/$app_name-$version.zip"
 ditto -c -k --keepParent "$app_dir" "$final_zip"
+
+# 2b. Drag-to-Applications DMG for zero-Terminal installs, signed, notarised and stapled.
+dmg_stage="$(mktemp -d)"
+ditto "$app_dir" "$dmg_stage/$app_name.app"
+ln -s /Applications "$dmg_stage/Applications"
+final_dmg="$release_dir/$app_name-$version.dmg"
+hdiutil create -volname "$app_name" -srcfolder "$dmg_stage" -ov -format UDZO "$final_dmg"
+/bin/rm -rf -- "$dmg_stage"
+codesign --force --sign "$app_identity" --timestamp "$final_dmg"
+notarize "$final_dmg" "$final_dmg"
 
 # 3. Verification: every check prints its verdict; a failure stops the release.
 echo "--- verification"
@@ -156,6 +166,7 @@ echo "$icloud_check"
 if [[ "$skip_notarize" == false ]]; then
   spctl -a -vv -t exec "$app_dir"
   xcrun stapler validate "$app_dir"
+  xcrun stapler validate "$final_dmg"
 else
   echo "spctl assessment skipped: unnotarised builds are rejected by Gatekeeper on other Macs."
 fi
@@ -212,11 +223,11 @@ if [[ "$publish" == true ]]; then
     if [[ ! -s "$notes" ]]; then
       echo "Release $version of voice2text." > "$notes"
     fi
-    printf '\n---\n\nNotarised Developer ID build of %s. Install the menu app with `brew install --cask %s` (see README) and the engine with `uv tool install --compile-bytecode voice2text==%s`.\n' "$head_sha" "$cask_token" "$version" >> "$notes"
+    printf '\n---\n\nNotarised Developer ID build of %s.\n\n- **One-line Mac install:** `curl -fsSL https://v2t.luischav.es/install.sh | sh`\n- **Direct download:** open `Voice2Text-%s.dmg`, drag **Voice2Text** to Applications, and open it (setup installs the local engine automatically).\n- **Homebrew:** `brew install --cask %s` + `uv tool install --python 3.13 --compile-bytecode voice2text==%s`\n' "$head_sha" "$version" "$cask_token" "$version" >> "$notes"
     gh release create "$tag" --repo "$gh_repo" --verify-tag --title "voice2text $version" --notes-file "$notes"
   fi
   # The tag is proven to be HEAD, so replacing the asset only ever rebuilds the same source.
-  gh release upload "$tag" "$final_zip" --repo "$gh_repo" --clobber
+  gh release upload "$tag" "$final_zip" "$final_dmg" --repo "$gh_repo" --clobber
   zip_sha="$(shasum -a 256 "$final_zip" | awk '{ print $1 }')"
   update_cask "Casks/$cask_token.rb" "$version" "$zip_sha"
   echo "Published $tag; Casks/$cask_token.rb now points at it. Commit it, then:"

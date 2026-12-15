@@ -75,7 +75,7 @@ template: home.html
       <div class="sp-right" data-v2t-tabs>
         <div class="sp-card-bar">
           <div class="sp-tabs" role="tablist" aria-label="Choose a surface preview">
-            <button type="button" class="sp-tab is-active" data-v2t-tab="mac" data-v2t-copy-payload="uv tool install --python 3.13 --compile-bytecode voice2text && brew trust --tap lucharo/voice2text && brew trust --cask lucharo/voice2text/voice2text && brew tap lucharo/voice2text https://github.com/lucharo/voice2text.git && brew install --cask voice2text" role="tab" aria-selected="true">
+            <button type="button" class="sp-tab is-active" data-v2t-tab="mac" data-v2t-copy-payload="curl -fsSL https://v2t.luischav.es/install.sh | sh" role="tab" aria-selected="true">
               <svg class="v2t-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>
               <span>Mac app</span>
             </button>
@@ -145,12 +145,9 @@ template: home.html
 
           <div class="sp-code-box">
             <span class="sp-code-lang" aria-hidden="true">sh</span>
-            <pre class="sp-code"><code><span class="sp-cmd">uv</span> tool install --python 3.13 --compile-bytecode voice2text
-<span class="sp-cmd">brew</span> trust --tap lucharo/voice2text
-<span class="sp-cmd">brew</span> trust --cask lucharo/voice2text/voice2text
-<span class="sp-cmd">brew</span> tap lucharo/voice2text https://github.com/lucharo/voice2text.git
-<span class="sp-cmd">brew</span> install --cask voice2text</code></pre>
+            <pre class="sp-code"><code><span class="sp-cmd">curl</span> -fsSL https://v2t.luischav.es/install.sh | sh</code></pre>
           </div>
+          <p class="sp-pane-note">Or <a href="https://github.com/lucharo/voice2text/releases/latest">download Voice2Text.dmg</a>, drag to Applications and open — setup installs the engine automatically.</p>
         </div>
 
         <div class="sp-pane" data-v2t-panel="ios" hidden>
