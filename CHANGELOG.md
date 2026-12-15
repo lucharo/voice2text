@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.1
 
 - **Simpler Mac install and setup: one-line installer, drag-to-Applications `.dmg`, in-app engine install, Start at Login, and direct in-app updates.** Install both the engine and signed menu app in one line with `curl -fsSL https://v2t.luischav.es/install.sh | sh`, or download `Voice2Text-<version>.dmg`, drag it to Applications, and open it. Opening **Voice2Text** without the engine now installs `uv` (if needed) and `voice2text` on Python 3.13 inside onboarding or from the menu bar, **Start at Login** is a built-in toggle in setup and **More › Settings** (`SMAppService`), and direct-downloaded copies update in one click from the menu bar alongside Homebrew installs.
 - **Apple Intelligence as a Mac cleanup choice.** On a Mac with Apple Intelligence turned on, the **Cleanup** menu now offers **Apple Intelligence (on this Mac)** (config and CLI: `apple`), with the default model unchanged (#129, #344). On a 16 GB M1 Pro it formatted best of the cleanup models (25.65% formatted WER against 28.24% for the default) and kept 99.21% of words, at 1.19 s per clip against 0.17 s, with no download.
