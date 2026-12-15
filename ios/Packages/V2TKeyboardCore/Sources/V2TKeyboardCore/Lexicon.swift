@@ -150,7 +150,12 @@ public final class Lexicon: @unchecked Sendable {
   }
 
   @inline(__always) private func offset(_ table: Int, _ i: Int) -> Int {
-    Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: table + 4 * i, as: UInt32.self).littleEndian })
+    data.withUnsafeBytes { at(table, i, $0) }
+  }
+
+  /// `offset` in bytes already open.
+  @inline(__always) private func at(_ table: Int, _ i: Int, _ bytes: UnsafeRawBufferPointer) -> Int {
+    Int(bytes.loadUnaligned(fromByteOffset: table + 4 * i, as: UInt32.self).littleEndian)
   }
 
   /// The folded key of entry `i` as raw bytes (a-z).
@@ -186,11 +191,16 @@ public final class Lexicon: @unchecked Sendable {
     var lo = range.lowerBound
     while lo < range.upperBound, keyLength(lo) == depth { lo += 1 }  // the prefix itself sorts first
     var out: [(letter: UInt8, range: Range<Int>)] = []
-    while lo < range.upperBound {
-      let b = withKey(lo) { $0[depth] }
-      let r = prefixRange(prefix + [b], in: lo..<range.upperBound)
-      out.append((b, r))
-      lo = r.upperBound
+    data.withUnsafeBytes { bytes in
+      // every key from here on starts with the prefix and goes on past it, so its next letter alone orders them
+      func letter(_ i: Int) -> UInt8 { bytes[keyBlob + at(keyOffsets, i, bytes) + depth] }
+      while lo < range.upperBound {
+        let b = letter(lo)
+        var next = lo + 1, hi = range.upperBound
+        while next < hi { let mid = (next + hi) / 2; if letter(mid) == b { next = mid + 1 } else { hi = mid } }
+        out.append((b, lo..<next))
+        lo = next
+      }
     }
     return out
   }
@@ -203,11 +213,21 @@ public final class Lexicon: @unchecked Sendable {
   /// ranges run to thousands of entries, too many to scan at every key.
   public func commonest(after prefix: [UInt8]) -> [(Int, Int)] {
     guard (1...2).contains(prefix.count), prefix.allSatisfy({ (97...122).contains($0) }) else { return [] }
+    let a = Int(prefix[0]) - 97
+    return commonestTable()[prefix.count == 1 ? a : 26 + a * 26 + Int(prefix[1]) - 97]
+  }
+
+  /// Makes the table `commonest(after:)` reads. It takes the whole list, so a keyboard calls this off the main
+  /// thread when it opens: left to the first word typed, it held up that word's second letter by about 20 ms.
+  public func prepare() { _ = commonestTable() }
+
+  private func commonestTable() -> [[(Int, Int)]] {
     tableLock.lock()
     defer { tableLock.unlock() }
-    if prefixTable == nil { prefixTable = makePrefixTable() }
-    let a = Int(prefix[0]) - 97
-    return prefixTable![prefix.count == 1 ? a : 26 + a * 26 + Int(prefix[1]) - 97]
+    if let table = prefixTable { return table }
+    let table = makePrefixTable()
+    prefixTable = table
+    return table
   }
 
   /// The commonest words of two letters or more (entry, frequency), commonest first: the best of each first letter.
@@ -225,13 +245,17 @@ public final class Lexicon: @unchecked Sendable {
       table[bucket].insert((i, f), at: at)
       if table[bucket].count > 3 { table[bucket].removeLast() }
     }
-    for i in 0..<count {
-      let f = frequency(i)
-      guard f > 0 else { continue }
-      let (n, a, b) = withKey(i) { k in (k.count, k.count > 0 ? Int(k[0]) - 97 : -1, k.count > 1 ? Int(k[1]) - 97 : -1) }
-      guard (0..<26).contains(a) else { continue }
-      if n > 1 { add(a, i, f) }
-      if n > 2, (0..<26).contains(b) { add(26 + a * 26 + b, i, f) }
+    data.withUnsafeBytes { bytes in
+      for i in 0..<count {
+        let f = Int(bytes[freqs + i])
+        guard f > 0 else { continue }
+        let start = at(keyOffsets, i, bytes), n = at(keyOffsets, i + 1, bytes) - start
+        guard n > 1 else { continue }
+        let a = Int(bytes[keyBlob + start]) - 97, b = Int(bytes[keyBlob + start + 1]) - 97
+        guard (0..<26).contains(a) else { continue }
+        add(a, i, f)
+        if n > 2, (0..<26).contains(b) { add(26 + a * 26 + b, i, f) }
+      }
     }
     return table
   }
@@ -248,10 +272,14 @@ public final class Lexicon: @unchecked Sendable {
   /// start with `prefix` and compares greater).
   private func lowerBound(_ prefix: [UInt8], in range: Range<Int>, inclusiveOfPrefix: Bool) -> Int {
     var lo = range.lowerBound, hi = range.upperBound
-    while lo < hi {
-      let mid = (lo + hi) / 2
-      let c = withKey(mid) { compare($0, prefix) }
-      if c < 0 || (inclusiveOfPrefix && c == 0) { lo = mid + 1 } else { hi = mid }
+    // the file's bytes are opened once for the whole search: a key typed runs thousands of these
+    data.withUnsafeBytes { bytes in
+      while lo < hi {
+        let mid = (lo + hi) / 2
+        let a = at(keyOffsets, mid, bytes), b = at(keyOffsets, mid + 1, bytes)
+        let c = compare(UnsafeRawBufferPointer(rebasing: bytes[(keyBlob + a)..<(keyBlob + b)]), prefix)
+        if c < 0 || (inclusiveOfPrefix && c == 0) { lo = mid + 1 } else { hi = mid }
+      }
     }
     return lo
   }
@@ -261,6 +289,26 @@ public final class Lexicon: @unchecked Sendable {
     let n = min(key.count, prefix.count)
     for j in 0..<n where key[j] != prefix[j] { return key[j] < prefix[j] ? -1 : 1 }
     return key.count < prefix.count ? -1 : 0
+  }
+
+  /// Whether `s` is letters a-z alone: already in lower case, folded and normalised.
+  static func isPlain(_ s: String) -> Bool { !s.isEmpty && s.utf8.allSatisfy { (0x61...0x7A).contains($0) } }
+
+  /// Whether `fold(s)` is longer than `prefix` and starts with it, without making the folded form of plain ASCII.
+  static func foldExtends(_ s: String, _ prefix: [UInt8]) -> Bool {
+    var n = 0
+    for b in s.utf8 {
+      guard b < 0x80 else {
+        let folded = fold(s)
+        return folded.count > prefix.count && folded.starts(with: prefix)
+      }
+      let c = b | 0x20
+      guard (0x61...0x7A).contains(c) else { continue }
+      if n == prefix.count { return true }
+      if c != prefix[n] { return false }
+      n += 1
+    }
+    return false
   }
 
   /// The typist's folded form of any text.

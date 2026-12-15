@@ -242,7 +242,7 @@ public final class Suggester: @unchecked Sendable {
     let allLexicons = lexicons + (personalLex.map { [$0] } ?? [])
     let states = search(typed, allLexicons: allLexicons, personalLex: personalLex, personalKnownVersion: personalSnap?.version ?? 0)
     var scored: [String: Suggestion] = [:], lastLetter: [String: Suggestion] = [:], corrections: [String: Suggestion] = [:]
-    let typedLower = literal == literal.lowercased()
+    let literalLower = literal.lowercased(), typedLower = literal == literalLower
     let priors = languagePrior.priors(lexicons, primary: layout.language.rawValue, context: context)
     let followed = followerLanguages(context)
     let bonuses = lexicons.indices.map { bigramWeight > 0 && followed[$0] ? context.followerBonus(in: lexicons[$0], weight: bigramWeight) : [:] }
@@ -257,17 +257,17 @@ public final class Suggester: @unchecked Sendable {
         case .acronym: score -= properNounPenalty + acronymPenalty
         }
       }
-      let w = Self.applyCase(of: literal, to: word)
+      let w = Self.applyCase(of: literal, to: word), key = w.lowercased()
       if missed {
-        if let old = lastLetter[w.lowercased()], old.score >= score { return }
-        lastLetter[w.lowercased()] = Suggestion(word: w, kind: kind, score: score)
+        if let old = lastLetter[key], old.score >= score { return }
+        lastLetter[key] = Suggestion(word: w, kind: kind, score: score)
         return
       }
-      if kind == .correction, (corrections[w.lowercased()]?.score ?? -.infinity) < score {
-        corrections[w.lowercased()] = Suggestion(word: w, kind: kind, score: score)
+      if kind == .correction, (corrections[key]?.score ?? -.infinity) < score {
+        corrections[key] = Suggestion(word: w, kind: kind, score: score)
       }
-      if let old = scored[w.lowercased()], old.score >= score { return }
-      scored[w.lowercased()] = Suggestion(word: w, kind: kind, score: score)
+      if let old = scored[key], old.score >= score { return }
+      scored[key] = Suggestion(word: w, kind: kind, score: score)
     }
     for s in states {
       let isPersonal = s.lex >= lexicons.count
@@ -278,8 +278,8 @@ public final class Suggester: @unchecked Sendable {
       var i = s.range.lowerBound
       while i < s.range.upperBound, lex.keyLength(i) == s.prefix.count {
         let f = lex.frequency(i)
-        if f > 0 || lex.word(i).lowercased() == literal.lowercased() {
-          let w = lex.word(i)
+        let w = lex.word(i)
+        if f > 0 || w.lowercased() == literalLower {
           // the word as typed only when the bar would write it exactly so ("i'm" is not "I'm")
           let kind: Suggestion.Kind = Self.applyCase(of: literal, to: w) == literal ? .typed : .correction
           let wordPrior = isPersonal ? personalOnlyPrior(w) : blendedPrior(f, word: w)
@@ -902,6 +902,7 @@ public final class Suggester: @unchecked Sendable {
 
   /// "Helo" -> "Hello", "HELO" -> "HELLO"; a proper noun or acronym in the lexicon keeps its own capitals.
   public static func applyCase(of typed: String, to word: String) -> String {
+    if Lexicon.isPlain(typed) { return word }
     guard let first = typed.first else { return word }
     if typed.count >= 2, typed == typed.uppercased(), typed != typed.lowercased() { return word.uppercased() }
     if first.isUppercase, let w = word.first { return String(w).uppercased() + word.dropFirst() }

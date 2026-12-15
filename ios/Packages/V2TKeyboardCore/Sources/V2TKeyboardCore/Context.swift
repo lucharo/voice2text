@@ -122,6 +122,7 @@ enum EntryCase {
   case lower, name, acronym
 
   init(_ word: String) {
+    if let b = word.utf8.first, (0x61...0x7A).contains(b) { self = .lower; return }
     guard let first = word.first, first.isUppercase, word != "I", !word.hasPrefix("I'") else { self = .lower; return }
     self = word.count >= 2 && word.allSatisfy { !$0.isLowercase } ? .acronym : .name
   }
