@@ -2,7 +2,9 @@
 import json
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parents[1] / "utils/phone_bench/tools"
@@ -109,17 +111,12 @@ class Builder(unittest.TestCase):
             root = Path(d)
             (root / "in.jsonl").write_text(json.dumps({"id": "a", "chunks": ["one two three. four five six."]}) + "\n")
             (root / "afm.json").write_text("{}")
-            orig = job.chat_prompt
-            job.chat_prompt = lambda tok, budget: ({"system": "s", "examples": []}, 1)
-            import transformers
-            real = transformers.AutoTokenizer.from_pretrained
-            transformers.AutoTokenizer.from_pretrained = staticmethod(lambda name: WordTokenizer())
-            try:
+            fake = types.ModuleType("transformers")
+            fake.AutoTokenizer = types.SimpleNamespace(from_pretrained=lambda name: WordTokenizer())
+            with mock.patch.dict(sys.modules, {"transformers": fake}), \
+                    mock.patch.object(job, "chat_prompt", lambda tok, budget: ({"system": "s", "examples": []}, 1)):
                 job.main(["--inputs", str(root / "in.jsonl"), "--afm-prompt", str(root / "afm.json"),
                           "--out", str(root / "jobs"), "--chunk-words", "3"])
-            finally:
-                job.chat_prompt = orig
-                transformers.AutoTokenizer.from_pretrained = real
 
             main = json.loads((root / "jobs/main/job.json").read_text())
             row = json.loads((root / "jobs/main/dictations.jsonl").read_text())
