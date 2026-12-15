@@ -65,6 +65,14 @@ struct EngineInstallTests {
         let url = LoginItem.legacyAgentURL(bundleID: "com.lucharo.voice2text", home: "/Users/test")
         check(url.path == "/Users/test/Library/LaunchAgents/com.lucharo.voice2text.plist", "unexpected legacy URL: \(url.path)")
 
+        // 4. Never bootout the legacy LaunchAgent if it owns the currently running process or is unloaded.
+        check(LoginItem.parseLaunchctlPID("state = running\n\tpid = 4242\n") == 4242, "should parse pid line")
+        check(LoginItem.parseLaunchctlPID("state = not running\n") == nil, "should return nil when no pid line")
+        check(!LoginItem.shouldBootoutLegacyAgent(loaded: true, jobPID: 4242, currentPID: 4242), "must not bootout own process")
+        check(!LoginItem.shouldBootoutLegacyAgent(loaded: false, jobPID: nil, currentPID: 4242), "skip bootout when not loaded")
+        check(LoginItem.shouldBootoutLegacyAgent(loaded: true, jobPID: 9999, currentPID: 4242), "may bootout a different pid")
+        check(LoginItem.shouldBootoutLegacyAgent(loaded: true, jobPID: nil, currentPID: 4242), "may bootout an idle loaded registration")
+
         print("EngineInstallTests: all passed")
     }
 }
