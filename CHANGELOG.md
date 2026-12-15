@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **iPhone keyboard: the suggestion bar takes about half the time per key, with the same suggestions.** With **Learn from typing** on, the keyboard prepared every candidate word again on each letter, and it built a table over the whole word list on the first word you typed, so letters could show a frame late, most often a word's second. It now prepares plain words once and builds that table in the background when the keyboard opens. On a Mac with English and Spanish on, the bar's mean time per key fell from 2.05 to 0.93 ms and its slowest key from 23.7 to 3.3 ms.
+- **iPhone keyboard: the suggestion bar takes about half the time per key, with the same suggestions.** With **Learn from typing** on, the keyboard prepared every candidate word again on each letter, and it built a table over the whole word list on the first word you typed, so letters could show a frame late, most often a word's second. It now prepares plain words once and builds that table in the background when the keyboard opens. On a Mac with English and Spanish on, the bar's mean time per key fell from 1.9 to 0.9 ms, and a word's second letter from 3.3 to 1.7 ms.
 
 ## 0.8.1
 

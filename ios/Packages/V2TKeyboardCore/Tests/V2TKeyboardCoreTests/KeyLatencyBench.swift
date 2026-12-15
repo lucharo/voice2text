@@ -105,9 +105,11 @@ struct KeyLatencyBenchTests {
     let all = try RealTypoEval.sentences("en"), sentences = Array(all.prefix(400))
     let configure: (Suggester) -> Void = RealTypoTuning.spec.flatMap { RealTypoTuning.settings($0).first?.apply } ?? { _ in }
     // with the user's own words counted too, as on a phone: they are looked up for every word a key could mean
-    let own = KeyLatencyBench.personal(Array(all.dropFirst(400).prefix(1200)))
-    print("latency | own words \(own.stats.uniqueWords), pairs \(own.stats.uniquePairs)")
-    for (name, lexicons, personal) in [("EN", [en], nil), ("EN+ES", [en, es], nil), ("EN+own", [en], own), ("EN+ES+own", [en, es], own)] {
+    // made afresh for each case, since typing the sentences adds to the counts
+    let typed = Array(all.dropFirst(400).prefix(1200)), own = { KeyLatencyBench.personal(typed) }
+    let stats = own().stats
+    print("latency | own words \(stats.uniqueWords), pairs \(stats.uniquePairs)")
+    for (name, lexicons, personal) in [("EN", [en], nil), ("EN+ES", [en, es], nil), ("EN+own", [en], own()), ("EN+ES+own", [en, es], own())] {
       var t = KeyLatencyBench.Times()
       KeyLatencyBench.type(sentences, lexicons: lexicons, layout: layout, emoji: emoji, spread: 0.25, into: &t) {
         configure($0)
