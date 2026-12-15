@@ -19,6 +19,24 @@ enum KeyLatencyBench {
 
   struct Times {
     var key: [Double] = [], bar: [Double] = [], bold: [Double] = [], total: [Double] = []
+    /// How many letters into its word each key was (0 for a space).
+    var letters: [Int] = []
+    /// What the bar and the bold slot held after each key, scores included: two builds that print the same
+    /// fingerprint of it suggest the same words.
+    var shown: [String] = []
+  }
+
+  /// A phone's own words (#191) after `sentences` were typed and kept.
+  static func personal(_ sentences: [String]) -> PersonalLanguageModel {
+    let model = PersonalLanguageModel()
+    for s in sentences {
+      var previous: String?
+      for w in s.split(separator: " ").map({ $0.trimmingCharacters(in: .punctuationCharacters) }) where !w.isEmpty {
+        model.record(word: w, previous: previous, sentenceStart: previous == nil)
+        previous = w
+      }
+    }
+    return model
   }
 
   /// Types each sentence, a key at a time, with taps scattered `spread` key widths around the key centres.
@@ -38,6 +56,7 @@ enum KeyLatencyBench {
     for sentence in sentences {
       p.text = ""
       e.resync()
+      var letters = 0
       for ch in sentence {
         now += 0.2
         let c0 = ContinuousClock.now
@@ -50,10 +69,13 @@ enum KeyLatencyBench {
           e.character(String(ch), at: point, now: now)
         }
         let c1 = ContinuousClock.now
-        _ = e.suggestions()
+        let bar = e.suggestions()
         let c2 = ContinuousClock.now
-        _ = e.pendingAutocorrection
+        let bold = e.pendingAutocorrection
         let c3 = ContinuousClock.now
+        letters = ch == " " ? 0 : letters + 1
+        t.letters.append(letters)
+        t.shown.append(bar.map { "\($0.word) \($0.kind) \($0.score)" }.joined(separator: ",") + "|" + (bold ?? ""))
         t.key.append(ms(c1 - c0))
         t.bar.append(ms(c2 - c1))
         t.bold.append(ms(c3 - c2))
@@ -73,13 +95,29 @@ struct KeyLatencyBenchTests {
   @Test(.enabled(if: RealTypoEval.optimised, "timings mean nothing in a debug build: swift test -c release -Xswiftc -enable-testing --filter KeyLatencyBench"))
   func perKeyAndSwipe() throws {
     let en = try Fixtures.english.get(), es = try Fixtures.spanish.get()
+    for lex in [en, es] {
+      let made = ContinuousClock.now
+      lex.prepare()  // as the keyboard does, off the main thread, when it opens
+      print(String(format: "latency | %@ | table of common words %.1f ms", lex.language, KeyLatencyBench.ms(ContinuousClock.now - made)))
+    }
     let emoji = ["en": try KeyLatencyBench.emojiIndex("en"), "es": try KeyLatencyBench.emojiIndex("es")]
     let layout = KeyboardLayout(width: 402, language: .english)
-    let sentences = Array(try RealTypoEval.sentences("en").prefix(400))
+    let all = try RealTypoEval.sentences("en"), sentences = Array(all.prefix(400))
     let configure: (Suggester) -> Void = RealTypoTuning.spec.flatMap { RealTypoTuning.settings($0).first?.apply } ?? { _ in }
-    for (name, lexicons) in [("EN", [en]), ("EN+ES", [en, es])] {
+    // with the user's own words counted too, as on a phone: they are looked up for every word a key could mean
+    let own = KeyLatencyBench.personal(Array(all.dropFirst(400).prefix(1200)))
+    print("latency | own words \(own.stats.uniqueWords), pairs \(own.stats.uniquePairs)")
+    for (name, lexicons, personal) in [("EN", [en], nil), ("EN+ES", [en, es], nil), ("EN+own", [en], own), ("EN+ES+own", [en, es], own)] {
       var t = KeyLatencyBench.Times()
-      KeyLatencyBench.type(sentences, lexicons: lexicons, layout: layout, emoji: emoji, spread: 0.25, into: &t, configure: configure)
+      KeyLatencyBench.type(sentences, lexicons: lexicons, layout: layout, emoji: emoji, spread: 0.25, into: &t) {
+        configure($0)
+        $0.personal = personal
+      }
+      for n in 1...6 {
+        let v = zip(t.letters, t.bar).filter { $0.0 == n }.map(\.1)
+        print("latency | \(name) | bar at letter \(n) \(KeyLatencyBench.stats(v)) ms")
+      }
+      print("bar-words | \(name) | \(t.shown.joined(separator: ";").hashValueStable)")
       print("latency | \(name) | key \(KeyLatencyBench.stats(t.key)) ms over \(t.key.count) keys")
       print("latency | \(name) | bar \(KeyLatencyBench.stats(t.bar)) ms")
       print("latency | \(name) | bold \(KeyLatencyBench.stats(t.bold)) ms")

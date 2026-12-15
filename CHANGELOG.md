@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **iPhone keyboard: the suggestion bar takes about half the time per key, with the same suggestions.** With **Learn from typing** on, the keyboard prepared every candidate word again on each letter, and it built a table over the whole word list on the first word you typed, so letters could show a frame late, most often a word's second. It now prepares plain words once and builds that table in the background when the keyboard opens. On a Mac with English and Spanish on, the bar's mean time per key fell from 2.05 to 0.93 ms and its slowest key from 23.7 to 3.3 ms.
+
 ## 0.8.1
 
 - **Simpler Mac install and setup: one-line installer, drag-to-Applications `.dmg`, in-app engine install, Start at Login, and direct in-app updates.** Install both the engine and signed menu app in one line with `curl -fsSL https://v2t.luischav.es/install.sh | sh`, or download `Voice2Text-<version>.dmg`, drag it to Applications, and open it. Opening **Voice2Text** without the engine now installs `uv` (if needed) and `voice2text` on Python 3.13 inside onboarding or from the menu bar, **Start at Login** is a built-in toggle in setup and **More › Settings** (`SMAppService`), and direct-downloaded copies update in one click from the menu bar alongside Homebrew installs.

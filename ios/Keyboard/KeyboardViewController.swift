@@ -1251,10 +1251,17 @@ final class ProxyAdapter: TextProxy {
   }
 }
 
-/// Loads the bundled lexicons, memory-mapped.
-enum LexiconStore {
+/// Loads the bundled lexicons, memory-mapped, once per process: iOS makes a new view controller each time the
+/// keyboard opens, and a lexicon's table of common words takes the whole list to make.
+@MainActor enum LexiconStore {
+  private static var loaded: [KeyboardLanguage: Lexicon] = [:]
+
   static func load(_ lang: KeyboardLanguage) -> Lexicon? {
+    if let lexicon = loaded[lang] { return lexicon }
     guard let url = Bundle.main.url(forResource: lang.rawValue, withExtension: "v2tlex", subdirectory: "lexicons") else { return nil }
-    return try? Lexicon(contentsOf: url, language: lang.rawValue)
+    guard let lexicon = try? Lexicon(contentsOf: url, language: lang.rawValue) else { return nil }
+    loaded[lang] = lexicon
+    DispatchQueue.global(qos: .userInitiated).async { lexicon.prepare() }
+    return lexicon
   }
 }
