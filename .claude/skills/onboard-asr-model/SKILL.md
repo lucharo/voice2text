@@ -57,10 +57,19 @@ Where a model sits for dictation, raw and cleaned, comes from Voice Arena's 151 
   ASR, clean mode included, gets an ASR + cleanup arm. Run cleanup after the ASR runs, never beside them: its
   seconds go into the setup's wait.
 - Free first: `leaderboard.py board --proxy` scores every arm against the intended text after normalisation.
-- The judge costs money. Count the new drafts (the judge's cache already holds every prompt it has answered),
-  price them at $0.03 to $0.06 a call, and ask Luis in a questionnaire before
-  `voicearena.py judge --data data-asr-<s>+casual@0.8b.csv` (`--provider openrouter` where no Vertex project is
-  set). Then `voicearena.py report --scored scored-asr-<s>+casual@0.8b.csv` and `leaderboard.py board`.
+- Get Luis's agreement in a questionnaire before **every judge run**, including subscription runs. Include the
+  expected number of new prompts and, for paid routes, the estimated API cost. On a Mac signed in to Claude
+  Code, recommend `voicearena.py judge --provider subscription --data data-asr-<s>+casual@0.8b.csv`.
+  Check that `claude -p` uses the subscription: it consumes plan quota, and the dollars printed for new calls
+  are a list-price comparison, not an API bill. Omitting the flag selects paid Vertex AI (`--provider vertex`),
+  not the subscription. `--provider openrouter` and `--provider anthropic` are also paid API routes.
+- Stage the `data-asr-*.csv` files from Max, including ASR-alone drafts, in `~/.v2t/eval/voicearena` (or
+  `$V2T_VOICEARENA`) on the judging Mac. If Max has `judge_cache.jsonl`, copy it only if the destination has
+  none. Keep any existing cache. Subscription, Vertex and OpenRouter can start without one and reuse successful
+  entries for the same model, effort and prompt. The direct Anthropic route is uncached.
+- After approval and judging, run `voicearena.py report --scored scored-asr-<s>+casual@0.8b.csv` and
+  `leaderboard.py board` there, or copy the new `scored-asr-*.csv` files and their `.csv.judge.json` sidecars
+  back to Max alongside the matching drafts first. Leave the cache on the judging Mac for reruns.
 - Write up: the table and figure in `utils/asr_grid/README.md`'s "Dictation leaderboard" section, and the FAQ.
 
 ## 6. Port it to the app runtime

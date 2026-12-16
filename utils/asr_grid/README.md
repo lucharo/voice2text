@@ -237,10 +237,28 @@ model facts from [`models.toml`](../model_intake/models.toml), where a new model
 [`voicearena.py`](voicearena.py) scores the shipped transcription and cleanup on Voice Arena's 151
 public Dictation Bench clips with their AMEND judge (#220): the share of drafts that need no edit
 (ZER) and the character edit rate (AMEND), raw and cleaned, with bootstrap intervals. The clips are
-CC BY-NC and stay under `~/.v2t/eval/voicearena`. The judge is Claude Opus 5.5 at max effort, on
-Vertex AI by default (`--provider openrouter` for the same model through OpenRouter); calls are cached by prompt,
-so a rerun after a cleanup change pays only for the drafts that changed (about $9 for a full run,
-2 Dec 2026). The steps are in the script's docstring.
+CC BY-NC and stay under `~/.v2t/eval/voicearena` (or `$V2T_VOICEARENA`). The default judge is
+Claude Opus 5.5 at max effort.
+
+**Get the maintainer's agreement before every judge run.** On a Mac signed in to Claude Code,
+prefer `voicearena.py judge --provider subscription` and check that `claude -p` uses the Claude
+subscription. This uses plan quota. The dollar figure for new calls is a list-price equivalent,
+not an API charge. Without the flag the CLI uses paid Vertex AI (`--provider vertex`), which needs
+`ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION`. Without a Vertex project, `--provider openrouter`
+is a paid alternative, not an automatic fallback. The direct API (`--provider anthropic`) is also paid.
+
+For the dictation leaderboard, use the Voice Arena folder on the Mac that runs the judge:
+
+1. Copy the relevant `data-asr-*.csv` drafts there, including the speech model's own CSV if available.
+   If the source has `judge_cache.jsonl` and the destination does not, copy it too. Never overwrite
+   an existing cache. Subscription, Vertex and OpenRouter share successful results by model, effort
+   and prompt. They can start without a cache. The direct Anthropic API skips it.
+2. Pass the draft filename with `--data`, for example `--data data-asr-parakeet-v3-coreml+casual@0.8b.csv`.
+   The judge writes `scored-asr-parakeet-v3-coreml+casual@0.8b.csv` and its `.csv.judge.json` sidecar.
+3. Run `voicearena.py report --scored scored-asr-parakeet-v3-coreml+casual@0.8b.csv` and
+   `leaderboard.py board` there, or copy the scored CSV and sidecar back beside the matching drafts
+   first. The board checks scores against the drafts and writes `board.json`. Neither command needs
+   the cache, so leave it on the judging Mac for reruns.
 
 ### Dictation leaderboard
 
@@ -291,7 +309,7 @@ examples come from, and a dev set. `run` cleans a set as v2t would, with a varia
 examples and guard; `score` compares every run on a set with the intended text after the Open ASR
 Leaderboard's normalisation, a free stand-in for the judge; `reguard` redoes the guards from the
 kept model text after a change to them. Only a variant worth it goes to Voice Arena: `run --set
-va`, `va-csv`, then `voicearena.py judge --data data-<run>.csv`. `apple-export` and
+va`, `va-csv`, then [the judge](#voice-arena-dictation-edits) with `--data data-<run>.csv`. `apple-export` and
 `apple-import` run a variant through Apple's on-device model with
 [`apple_cleanup.swift`](apple_cleanup.swift) on a Mac with Apple Intelligence on.
 
