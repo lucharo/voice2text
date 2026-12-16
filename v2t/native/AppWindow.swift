@@ -104,15 +104,34 @@ enum WindowSection: String, CaseIterable, Identifiable {
 }
 
 enum OnboardingStep: Int, CaseIterable {
-    case welcome, microphone, accessibility, model, cleanup, tryIt
+    case permissions, speechAndCleanup, tryIt
+    var number: Int { rawValue + 1 }
     var title: String {
         switch self {
-        case .welcome: "Welcome"
-        case .microphone: "Microphone"
-        case .accessibility: "Accessibility"
-        case .model: "Speech model"
-        case .cleanup: "Cleanup"
+        case .permissions: "Permissions"
+        case .speechAndCleanup: "Speech & cleanup"
         case .tryIt: "Try it"
+        }
+    }
+}
+
+/// How cleanup runs across apps: dynamic by frontmost app (recommended), off, or every app.
+enum CleanupMode: String, CaseIterable, Identifiable {
+    case perApp, off, always
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .perApp: "By app"
+        case .off: "Off"
+        case .always: "Every app"
+        }
+    }
+
+    var configPairs: [String] {
+        switch self {
+        case .perApp: ["cleanup.enabled", "true", "cleanup.per_app", "true"]
+        case .off: ["cleanup.enabled", "false"]
+        case .always: ["cleanup.enabled", "true", "cleanup.per_app", "false"]
         }
     }
 }
@@ -123,7 +142,8 @@ final class AppState: ObservableObject {
     @Published var phase = "off"
     @Published var speech: [ModelRow] = []
     @Published var cleanup: [ModelRow] = []
-    @Published var cleanupEnabled = false
+    @Published var cleanupEnabled = true
+    @Published var cleanupPerApp = true
     /// cleanup.engine and cleanup.model, kept while cleanup is off.
     @Published var cleanupEngine = ""
     @Published var cleanupModel = ""
@@ -189,6 +209,16 @@ final class AppState: ObservableObject {
     /// Cleanup on or off, changing only `cleanup.enabled`, so a chosen engine and model stay.
     var cleanupSwitch: Binding<Bool> {
         Binding(get: { self.cleanupEnabled }, set: { self.choose(["cleanup.enabled", $0 ? "true" : "false"]) })
+    }
+    var cleanupMode: CleanupMode {
+        if !cleanupEnabled { return .off }
+        return cleanupPerApp ? .perApp : .always
+    }
+    var cleanupModeBinding: Binding<CleanupMode> {
+        Binding(
+            get: { self.cleanupMode },
+            set: { mode in self.choose(mode.configPairs) }
+        )
     }
     var startAtLoginSwitch: Binding<Bool> {
         Binding(get: { self.startAtLogin }, set: { self.setStartAtLogin($0) })
@@ -308,19 +338,37 @@ final class AppWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    func resizeForMain() {
+        guard let window else { return }
+        window.styleMask.insert(.resizable)
+        window.contentMinSize = NSSize(width: 560, height: 420)
+        var frame = window.frame
+        let target = NSSize(width: max(frame.width, 720), height: max(frame.height, 520))
+        frame.origin.x -= (target.width - frame.width) / 2
+        frame.origin.y -= (target.height - frame.height) / 2
+        frame.size = target
+        window.setFrame(frame, display: true, animate: true)
+        window.setFrameAutosaveName("Voice2Text.window")
+    }
+
     private func makeWindow() -> NSWindow {
+        let onboarding = state.onboarding != nil
+        let size = onboarding ? NSSize(width: 480, height: 540) : NSSize(width: 720, height: 520)
+        let style: NSWindow.StyleMask = onboarding
+            ? [.titled, .closable, .miniaturizable, .fullSizeContentView]
+            : [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 520),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: style,
             backing: .buffered, defer: false)
         window.title = "Voice2Text"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 560, height: 420)
+        window.contentMinSize = onboarding ? NSSize(width: 480, height: 540) : NSSize(width: 560, height: 420)
         window.contentView = NSHostingView(rootView: AppRoot(state: state))
         window.center()
-        window.setFrameAutosaveName("Voice2Text.window")
+        if !onboarding { window.setFrameAutosaveName("Voice2Text.window") }
         window.delegate = self
         return window
     }
@@ -448,16 +496,23 @@ struct CleanupSection: View {
 
     var body: some View {
         Section {
-            Toggle(isOn: state.cleanupSwitch) {
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
                     Text("Clean up text")
-                    Text(state.cleanupEnabled
-                         ? "A small local model adds punctuation and drops ums before pasting."
-                         : "Off: you get the raw text, plus your dictionary's replacements. On, it cleans up with \(state.chosenCleanupPhrase(", downloaded once")).")
-                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("Cleanup mode", selection: state.cleanupModeBinding) {
+                        ForEach(CleanupMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 220)
                 }
+                Text(cleanupSummary(for: state))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .toggleStyle(.switch)
             CleanupExample()
             if state.cleanupEnabled {
                 ForEach(state.cleanup.filter { $0.id != "off" }) { ModelRowView(state: state, row: $0) }
@@ -465,6 +520,17 @@ struct CleanupSection: View {
         } header: {
             Text("Cleanup")
         }
+    }
+}
+
+private func cleanupSummary(for state: AppState) -> String {
+    switch state.cleanupMode {
+    case .perApp:
+        return "Recommended: cleans up email, chat and browsers; skips terminals and code editors for speed. Uses \(state.chosenCleanupPhrase(", downloaded once"))."
+    case .off:
+        return "Fastest: pastes your words as heard, plus your dictionary's replacements. No extra download."
+    case .always:
+        return "Cleans up every app, including terminals and code editors. Uses \(state.chosenCleanupPhrase(", downloaded once"))."
     }
 }
 
@@ -658,11 +724,12 @@ struct AppRoot: View {
         Group {
             if let step = state.onboarding {
                 OnboardingView(state: state, step: step)
+                    .frame(width: 480, height: 540)
             } else {
                 SidebarLook(state: state)
+                    .frame(minWidth: 560, minHeight: 420)
             }
         }
-        .frame(minWidth: 560, minHeight: 420)
     }
 }
 
@@ -708,9 +775,18 @@ struct StatusFooter: View {
 
 // MARK: - Onboarding
 
+/// Spacing scale (4, 8, 12, 16, 20, 24, 32) shared across onboarding views.
+private enum OnboardingSpace {
+    static let xs: CGFloat = 4
+    static let sm: CGFloat = 8
+    static let md: CGFloat = 12
+    static let lg: CGFloat = 16
+    static let xl: CGFloat = 20
+    static let xxl: CGFloat = 24
+    static let hero: CGFloat = 32
+}
 
-/// Advances on its own once a permission is granted, so nobody has to click Continue
-/// after flipping a switch in System Settings.
+/// Advances automatically once permissions are granted, and starts the engine when entering step 2.
 struct OnboardingFlow {
     let state: AppState
 
@@ -721,101 +797,65 @@ struct OnboardingFlow {
         }
         state.onboarding = following
         // Starting asks for any permission still missing, so a skipped step waits for the menu's Start.
-        if following == .model && state.microphone && state.accessibility { state.start() }
+        if following == .speechAndCleanup && state.microphone && state.accessibility { state.start() }
     }
 
     func canContinue(_ step: OnboardingStep) -> Bool {
         switch step {
-        case .microphone: state.microphone
-        case .accessibility: state.accessibility
-        default: true
+        case .permissions:
+            return state.microphone && state.accessibility
+        case .speechAndCleanup:
+            return state.engineInstalled || !state.installingEngine
+        case .tryIt:
+            return true
+        }
+    }
+
+    /// The label of the single bottom primary button on each step.
+    func primaryActionTitle(_ step: OnboardingStep) -> String {
+        switch step {
+        case .permissions:
+            if !state.microphone { return "Allow Microphone" }
+            if !state.accessibility { return "Open Accessibility Settings" }
+            return "Continue"
+        case .speechAndCleanup:
+            if !state.engineInstalled && state.engineInstallError != nil { return "Try Again" }
+            if !state.engineInstalled && !state.installingEngine { return "Install Engine" }
+            return "Continue"
+        case .tryIt:
+            return "Done"
+        }
+    }
+
+    func performPrimaryAction(_ step: OnboardingStep) {
+        switch step {
+        case .permissions:
+            if !state.microphone {
+                state.requestMicrophone()
+            } else if !state.accessibility {
+                state.requestAccessibility()
+            } else {
+                next(after: step)
+            }
+        case .speechAndCleanup:
+            if !state.engineInstalled && !state.installingEngine {
+                state.installEngine()
+            } else {
+                next(after: step)
+            }
+        case .tryIt:
+            next(after: step)
         }
     }
 }
 
-/// The content of each setup step.
-struct StepBody: View {
-    @ObservedObject var state: AppState
-    let step: OnboardingStep
-    @State private var tryText = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            switch step {
-            case .welcome:
-                Text("Speak, and your words appear where you're typing. Offline, on this Mac.")
-                Text("Setting up takes a minute: two permissions and one model download.")
-                    .foregroundStyle(.secondary)
-            case .microphone:
-                Text("v2t listens only while you hold the hotkey. Audio never leaves this Mac.")
-                PermissionRow(granted: state.microphone, grantedText: "Microphone allowed", missingText: "Not allowed yet")
-                if !state.microphone { Button("Allow Microphone") { state.requestMicrophone() } }
-            case .accessibility:
-                Text("So v2t can hear the hotkey and paste into the app you're in. Turn Voice2Text on in the list, and this continues by itself.")
-                    .fixedSize(horizontal: false, vertical: true)
-                PermissionRow(granted: state.accessibility, grantedText: "Accessibility allowed", missingText: "Not allowed yet")
-                if !state.accessibility { Button("Open Accessibility Settings") { state.requestAccessibility() } }
-            case .model:
-                if let model = state.recommendedSpeech {
-                    HStack(spacing: 6) {
-                        Text(model.name).font(.headline)
-                        RecommendedBadge()
-                    }
-                    RecommendationNote()
-                    DownloadProgress(state: state, model: model)
-                } else if !state.engineInstalled {
-                    EngineInstallSection(state: state)
-                        .onAppear {
-                            if !state.installingEngine && state.engineInstallError == nil {
-                                state.installEngine()
-                            }
-                        }
-                } else {
-                    Text("Reading models…").foregroundStyle(.secondary)
-                }
-            case .cleanup:
-                Toggle(isOn: state.cleanupSwitch) {
-                    Text("Clean up my text")
-                }
-                .toggleStyle(.switch)
-                CleanupExample()
-                Text(state.cleanupEnabled
-                     ? "On, with \(state.chosenCleanupPhrase()). It takes a moment more per dictation."
-                     : "Off: you get the raw text, plus your dictionary's replacements. Turn it on to use \(state.chosenCleanupPhrase(", downloaded once")), now or later under Models.")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .tryIt:
-                // the key, one line on how, the box to try it in; the key picker and the
-                // Globe warning only take room when they are needed
-                HStack(alignment: .center, spacing: 16) {
-                    VStack(spacing: 6) {
-                        KeyCap(name: state.hotkeyName)
-                        Menu("Change key") {
-                            ForEach(AppState.hotkeys, id: \.0) { key in
-                                Button(key.1) { state.choose(["hotkey.key", key.0]) }
-                            }
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        .font(.caption)
-                    }
-                    Text("Hold \(state.hotkeyName), speak, let go.\nDouble-tap for hands-free.")
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if state.globeKeyConflict {
-                    HStack(alignment: .firstTextBaseline) {
-                        StatusLabel(text: "Set Keyboard → \"Press 🌐 key to\" to Do Nothing first.",
-                                    symbol: "exclamationmark.triangle", tint: .primary)
-                        Spacer()
-                        Button("Open Keyboard Settings") { state.openKeyboardSettings() }
-                    }
-                }
-                TextField("Click here, then hold \(state.hotkeyName) and speak", text: $tryText, axis: .vertical)
-                    .lineLimit(3...5)
-                    .textFieldStyle(.roundedBorder)
-                Toggle("Start Voice2Text at login", isOn: state.startAtLoginSwitch)
-                    .toggleStyle(.checkbox)
-            }
+private extension View {
+    @ViewBuilder
+    func capsuleButtonShape() -> some View {
+        if #available(macOS 14.0, *) {
+            buttonBorderShape(.capsule)
+        } else {
+            self
         }
     }
 }
@@ -825,189 +865,436 @@ struct EngineInstallSection: View {
     @ObservedObject var state: AppState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: OnboardingSpace.md) {
             if state.installingEngine {
                 ProgressView {
-                    Text(state.engineInstallStatus.isEmpty ? "Installing the voice2text engine…" : state.engineInstallStatus)
-                        .font(.callout)
+                    Text(state.engineInstallStatus.isEmpty ? "Installing Voice2Text…" : state.engineInstallStatus)
+                        .font(.subheadline)
                 }
-                Text("One-time setup (downloads Python 3.13 and the local engine).")
-                    .font(.caption)
+                Text("One-time local setup so speech runs offline on this Mac.")
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             } else if let error = state.engineInstallError {
                 StatusLabel(text: error, symbol: "exclamationmark.triangle", tint: .primary)
-                HStack(spacing: 10) {
+                HStack(spacing: OnboardingSpace.sm) {
                     Button("Try Again") { state.installEngine() }
                         .buttonStyle(.borderedProminent)
+                        .capsuleButtonShape()
                     Button("Open Log") { state.openLog() }
+                        .buttonStyle(.bordered)
+                        .capsuleButtonShape()
                 }
             } else {
-                Text("Voice2Text needs its local engine installed once (Python 3.13, via uv).")
+                Text("Voice2Text installs its local speech engine once so dictation stays on this Mac.")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Install Engine") { state.installEngine() }
                     .buttonStyle(.borderedProminent)
+                    .capsuleButtonShape()
             }
         }
     }
 }
 
-/// What cleanup does, on one sentence: the raw text above, the cleaned text below.
+/// What cleanup does, on one sentence: raw above, cleaned below.
 struct CleanupExample: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label {
-                Text("so um I think we should uh ship it on friday and and tell alice")
-            } icon: { Text("Raw").font(.caption.weight(.semibold)).frame(width: 52, alignment: .leading) }
-            Label {
-                Text("So I think we should ship it on Friday and tell Alice.")
-            } icon: { Text("Cleaned").font(.caption.weight(.semibold)).frame(width: 52, alignment: .leading) }
+        VStack(alignment: .leading, spacing: OnboardingSpace.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: OnboardingSpace.sm) {
+                Text("Raw")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 48, alignment: .leading)
+                Text("so um ship it on friday and and tell alice")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: OnboardingSpace.sm) {
+                Text("Clean")
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 48, alignment: .leading)
+                Text("Ship it on Friday and tell Alice.")
+                    .font(.footnote)
+            }
         }
-        .font(.callout)
-        .padding(10)
+        .padding(OnboardingSpace.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
         .accessibilityElement(children: .combine)
     }
 }
 
-/// The dictation key drawn as a key, so the try-it step shows what to press.
+/// The dictation key drawn as a tactile keycap.
 struct KeyCap: View {
     let name: String
 
     var body: some View {
-        Text(name == "fn" ? "fn  🌐" : name)
-            .font(.system(size: 20, weight: .medium, design: .rounded))
-            .padding(.horizontal, 16)
-            .frame(minWidth: 64, minHeight: 52)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color(nsColor: .controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.secondary.opacity(0.5)))
-            .shadow(color: .black.opacity(0.18), radius: 0, x: 0, y: 2)
-            .accessibilityLabel("Dictation key: \(name)")
+        HStack(spacing: OnboardingSpace.xs) {
+            Text(name)
+                .font(.title3.weight(.semibold))
+            if name == "fn" {
+                Image(systemName: "globe")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, OnboardingSpace.lg)
+        .frame(minWidth: 72, minHeight: 48)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 0, x: 0, y: 2)
+        .accessibilityLabel("Dictation key: \(name)")
     }
 }
 
-struct PermissionRow: View {
+private struct OnboardingCard<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: OnboardingSpace.md) {
+            content()
+        }
+        .padding(OnboardingSpace.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+    }
+}
+
+private struct OnboardingPermissionRow: View {
+    let symbol: String
+    let title: String
+    let detail: String
     let granted: Bool
-    let grantedText: String
-    let missingText: String
+    let isNext: Bool
 
     var body: some View {
-        StatusLabel(text: granted ? grantedText : missingText, symbol: granted ? "checkmark.circle.fill" : "circle.dashed",
-                    tint: granted ? .primary : .secondary)
+        HStack(spacing: OnboardingSpace.md) {
+            Image(systemName: granted ? "checkmark.circle.fill" : symbol)
+                .font(.title3)
+                .foregroundStyle(granted || isNext ? Color.primary : Color.secondary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: OnboardingSpace.sm)
+            Text(granted ? "Allowed" : isNext ? "Next" : "Waiting")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(granted ? Color.secondary : isNext ? Color.accentColor : Color.secondary)
+        }
+        .padding(.horizontal, OnboardingSpace.lg)
+        .padding(.vertical, OnboardingSpace.md)
     }
 }
 
-struct DownloadProgress: View {
+private struct OnboardingSpeechCard: View {
     @ObservedObject var state: AppState
-    let model: ModelRow
 
     var body: some View {
+        OnboardingCard {
+            if !state.engineInstalled {
+                HStack(spacing: OnboardingSpace.sm) {
+                    Label("Setting up Voice2Text", systemImage: "cpu")
+                        .font(.headline)
+                    Spacer()
+                }
+                if state.installingEngine {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                    Text(state.engineInstallStatus.isEmpty ? "Installing local speech engine…" : state.engineInstallStatus)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else if let error = state.engineInstallError {
+                    StatusLabel(text: error, symbol: "exclamationmark.triangle", tint: .primary)
+                    Button("Open Log") { state.openLog() }
+                        .buttonStyle(.link)
+                        .font(.footnote)
+                } else {
+                    Text("Installs once so dictation runs offline on this Mac.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let model = state.recommendedSpeech {
+                HStack(spacing: OnboardingSpace.sm) {
+                    Label(model.name, systemImage: "waveform")
+                        .font(.headline)
+                    Spacer()
+                    Text("Recommended")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, OnboardingSpace.sm)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
+                speechStatus(model: model)
+            } else {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                Text("Checking local models…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onAppear {
+            if !state.engineInstalled && !state.installingEngine && state.engineInstallError == nil {
+                state.installEngine()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func speechStatus(model: ModelRow) -> some View {
         switch state.phase {
         case "error", "no-engine", "permission-error":
-            StatusLabel(text: state.phase == "permission-error" ? "A permission is missing: allow it, then Start v2t in the menu"
-                        : state.phase == "no-engine" ? "The local engine is not installed yet: click Install Engine in Voice2Text"
-                        : "Could not start: open Log in the menu, then Start v2t again",
-                        symbol: "exclamationmark.triangle", tint: .primary)
+            StatusLabel(
+                text: state.phase == "permission-error"
+                    ? "Allow Microphone and Accessibility, then start Voice2Text in the menu."
+                    : "Could not start the engine. Open Log in the menu to inspect.",
+                symbol: "exclamationmark.triangle",
+                tint: .primary
+            )
         case "idle", "recording", "transcribing", "cleaning", "delivering", "cancelled", "loading-cleanup":
-            StatusLabel(text: model.downloaded == true ? "Already on this Mac, ready" : "Downloaded and ready",
-                        symbol: "checkmark.circle.fill", tint: .primary)
+            StatusLabel(
+                text: model.downloaded == true ? "Ready on this Mac · runs offline" : "Downloaded and ready",
+                symbol: "checkmark.circle.fill",
+                tint: .primary
+            )
         case _ where model.downloaded == true:
-            StatusLabel(text: "Already on this Mac, nothing to download · loading…", symbol: "checkmark.circle", tint: .primary)
+            StatusLabel(
+                text: "On this Mac · loading…",
+                symbol: "checkmark.circle",
+                tint: .primary
+            )
         case "starting", "permissions", "loading-stt":
             if let bytes = state.downloadedBytes, let total = model.sizeGB, model.downloaded == false {
                 let fraction = min(0.99, Double(bytes) / (total * 1e9))
-                ProgressView(value: fraction) {
-                    Text(String(format: "Downloading %.2f of %.2f GB", Double(bytes) / 1e9, total)).font(.callout)
-                }
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                Text(String(format: "Downloading %.2f of %.2f GB · runs offline on Apple Silicon", Double(bytes) / 1e9, total))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             } else {
-                ProgressView {
-                    Text(model.downloaded == false ? "Downloading \(model.size), once…" : "Loading…").font(.callout)
-                }
+                ProgressView()
+                    .progressViewStyle(.linear)
+                Text(model.downloaded == false ? "Downloading \(model.size) once · runs offline" : "Loading…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         default:
-            StatusLabel(text: "Waiting for the permissions", symbol: "hourglass")
+            StatusLabel(text: "Starts once permissions are granted", symbol: "hourglass")
         }
     }
 }
 
-struct OnboardingButtons: View {
+private struct OnboardingCleanupCard: View {
     @ObservedObject var state: AppState
-    let step: OnboardingStep
 
     var body: some View {
-        let flow = OnboardingFlow(state: state)
-        HStack {
-            if step != .welcome && step != .tryIt {
-                Button("Skip") { flow.next(after: step) }.buttonStyle(.borderless)
+        OnboardingCard {
+            HStack(alignment: .center, spacing: OnboardingSpace.sm) {
+                Text("Clean up text")
+                    .font(.headline)
+                Spacer(minLength: OnboardingSpace.sm)
+                Picker("Cleanup mode", selection: state.cleanupModeBinding) {
+                    ForEach(CleanupMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(!state.engineInstalled)
             }
-            Spacer()
-            Button(step == .welcome ? "Get Started" : step == .tryIt ? "Done" : "Continue") { flow.next(after: step) }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!flow.canContinue(step))
-        }
-        // A permission step moves on once granted, and at once when it already was
-        .onChange(of: flow.canContinue(step)) { granted in
-            if granted && (step == .microphone || step == .accessibility) { flow.next(after: step) }
-        }
-        .onAppear {
-            if flow.canContinue(step) && (step == .microphone || step == .accessibility) { flow.next(after: step) }
-        }
-        // v2t installed in Terminal while setup waited on the model step: start it now
-        .onChange(of: state.engineInstalled) { installed in
-            if installed && step == .model && state.microphone && state.accessibility { state.start() }
+
+            Text(cleanupSummary(for: state))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            CleanupExample()
+                .opacity(state.cleanupEnabled ? 1.0 : 0.55)
         }
     }
 }
 
-private func stepHeading(_ step: OnboardingStep) -> String {
-    switch step {
-    case .welcome: "Voice2Text"
-    case .microphone: "Allow the microphone"
-    case .accessibility: "Allow Accessibility"
-    case .model: "We picked the best model for this Mac"
-    case .cleanup: "Clean up your text?"
-    case .tryIt: "Try it"
-    }
-}
-
-/// The setup: its steps listed on the left like the window's sidebar, ticked as they are done.
+/// Compact 3-step Apple-style setup card: Permissions -> Speech & cleanup -> Try it.
 struct OnboardingView: View {
     @ObservedObject var state: AppState
     let step: OnboardingStep
+    @State private var tryText = ""
+
+    private var flow: OnboardingFlow { OnboardingFlow(state: state) }
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 28, height: 28)
-                    Text("Set up").font(.headline)
-                }
-                .padding(.bottom, 6)
-                ForEach(OnboardingStep.allCases, id: \.self) { s in
-                    Label(s.title, systemImage: s.rawValue < step.rawValue ? "checkmark.circle.fill"
-                          : s == step ? "arrow.right.circle" : "circle")
-                        .fontWeight(s == step ? .semibold : .regular)
-                        .foregroundStyle(s.rawValue > step.rawValue ? .secondary : .primary)
+        VStack(spacing: 0) {
+            // Top bar: 3-step pill indicator + Step X of 3 + quiet Skip on steps 1–2
+            HStack(spacing: OnboardingSpace.sm) {
+                HStack(spacing: OnboardingSpace.sm) {
+                    ForEach(OnboardingStep.allCases, id: \.self) { item in
+                        Capsule()
+                            .fill(item.rawValue <= step.rawValue ? Color.primary : Color.primary.opacity(0.16))
+                            .frame(width: item == step ? 24 : 8, height: 5)
+                    }
                 }
                 Spacer()
+                Text("Step \(step.number) of \(OnboardingStep.allCases.count)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if step != .tryIt {
+                    Button("Skip") { flow.next(after: step) }
+                        .buttonStyle(.plain)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, OnboardingSpace.sm)
+                }
             }
-            .padding(.top, 40)
-            .padding(20)
-            .frame(width: 190, alignment: .leading)
-            .background(Color.secondary.opacity(0.06))
-            Divider()
-            VStack(alignment: .leading, spacing: 16) {
-                Text(stepHeading(step)).font(.title.weight(.semibold))
-                StepBody(state: state, step: step)
-                Spacer()
-                OnboardingButtons(state: state, step: step).id(step)  // new per step, so onAppear runs on each
+            .padding(.top, OnboardingSpace.hero + OnboardingSpace.sm)
+            .padding(.horizontal, OnboardingSpace.xxl)
+
+            Spacer(minLength: OnboardingSpace.lg)
+
+            VStack(alignment: .center, spacing: OnboardingSpace.lg) {
+                switch step {
+                case .permissions:
+                    permissionsBody
+                case .speechAndCleanup:
+                    speechAndCleanupBody
+                case .tryIt:
+                    tryItBody
+                }
             }
-            .padding(.top, 40)
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, OnboardingSpace.xxl)
+
+            Spacer(minLength: OnboardingSpace.lg)
+
+            // Single full-width primary capsule CTA
+            Button {
+                flow.performPrimaryAction(step)
+            } label: {
+                Text(flow.primaryActionTitle(step))
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 28)
+            }
+            .buttonStyle(.borderedProminent)
+            .capsuleButtonShape()
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .disabled(step == .speechAndCleanup && !state.engineInstalled && state.installingEngine)
+            .padding(.horizontal, OnboardingSpace.xxl)
+            .padding(.bottom, OnboardingSpace.xxl)
         }
+        .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea(edges: .top)
+        .onChange(of: state.microphone && state.accessibility) { granted in
+            if granted && step == .permissions { flow.next(after: step) }
+        }
+        .onAppear {
+            if step == .permissions && state.microphone && state.accessibility { flow.next(after: step) }
+        }
+        .onChange(of: state.engineInstalled) { installed in
+            if installed && step == .speechAndCleanup && state.microphone && state.accessibility { state.start() }
+        }
+    }
+
+    @ViewBuilder
+    private var permissionsBody: some View {
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .frame(width: 60, height: 60)
+        VStack(spacing: OnboardingSpace.xs) {
+            Text("Allow Voice2Text")
+                .font(.title2.bold())
+            Text("Two macOS permissions so it can hear your hotkey and paste where you're typing. Everything stays offline.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        VStack(spacing: 0) {
+            OnboardingPermissionRow(
+                symbol: "mic.fill",
+                title: "Microphone",
+                detail: "Active only while you hold \(state.hotkeyName)",
+                granted: state.microphone,
+                isNext: !state.microphone
+            )
+            Divider().padding(.leading, 48)
+            OnboardingPermissionRow(
+                symbol: "accessibility",
+                title: "Accessibility",
+                detail: "Hears \(state.hotkeyName) and pastes at your cursor",
+                granted: state.accessibility,
+                isNext: state.microphone && !state.accessibility
+            )
+        }
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var speechAndCleanupBody: some View {
+        VStack(spacing: OnboardingSpace.xs) {
+            Text(!state.engineInstalled ? "Installing Voice2Text" : "Speech & cleanup")
+                .font(.title2.bold())
+            Text("Downloaded once to this Mac so dictation works offline.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        OnboardingSpeechCard(state: state)
+        OnboardingCleanupCard(state: state)
+    }
+
+    @ViewBuilder
+    private var tryItBody: some View {
+        KeyCap(name: state.hotkeyName)
+        VStack(spacing: OnboardingSpace.xs) {
+            Text("Try dictating")
+                .font(.title2.bold())
+            Text("Hold \(state.hotkeyName), speak, let go. Double-tap for hands-free.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        if state.globeKeyConflict {
+            HStack(spacing: OnboardingSpace.sm) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.footnote)
+                Text("Set Keyboard → \"Press 🌐 key to\" to Do Nothing.")
+                    .font(.footnote)
+                Spacer()
+                Button("Open Settings") { state.openKeyboardSettings() }
+                    .buttonStyle(.link)
+                    .font(.footnote.weight(.medium))
+            }
+            .padding(.horizontal, OnboardingSpace.md)
+            .padding(.vertical, OnboardingSpace.sm)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+        }
+        VStack(alignment: .leading, spacing: OnboardingSpace.md) {
+            TextField("Click here, hold \(state.hotkeyName) and speak…", text: $tryText, axis: .vertical)
+                .lineLimit(3...4)
+                .textFieldStyle(.plain)
+                .padding(OnboardingSpace.md)
+                .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+
+            HStack(alignment: .center) {
+                Menu("Hotkey: \(state.hotkeyName)") {
+                    ForEach(AppState.hotkeys, id: \.0) { key in
+                        Button(key.1) { state.choose(["hotkey.key", key.0]) }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .font(.subheadline)
+                Spacer()
+                Toggle("Start at login", isOn: state.startAtLoginSwitch)
+                    .toggleStyle(.checkbox)
+                    .font(.subheadline)
+            }
+        }
     }
 }

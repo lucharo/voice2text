@@ -584,7 +584,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func launchEngine() {
         guard engine == nil else { return }
-        writeCleanupOffIfPending()
         guard let python = pythonExecutable else {
             phase = "no-engine"
             render()
@@ -1825,20 +1824,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appState.historyFile = home.appendingPathComponent("history/history.sqlite")
         appState.choose = { [weak self] pairs in
             guard let self else { return }
-            // An explicit cleanup choice settles a new install's pending Off: cleared before the
-            // write (whose render would otherwise retry the Off over it), restored if it failed.
-            let defaults = UserDefaults.standard
-            let wasPending = defaults.bool(forKey: "cleanupOffPending")
-            let index = pairs.firstIndex(of: "cleanup.enabled")
-            if index != nil { defaults.set(false, forKey: "cleanupOffPending") }
             // the same path as a menu row: chooseSetting reads the pairs from the item
             let row = NSMenuItem()
             row.representedObject = pairs
             self.chooseSetting(row)
-            if wasPending, let index, index + 1 < pairs.count,
-               (self.settings["cleanup.enabled"] as? Bool).map(String.init) != pairs[index + 1] {
-                defaults.set(true, forKey: "cleanupOffPending")
-            }
         }
         appState.start = { [weak self] in
             guard let self else { return }
@@ -1860,6 +1849,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             UserDefaults.standard.set(true, forKey: "onboardingDone")
             self?.appState.onboarding = nil
             self?.appState.section = .models
+            self?.appWindow.resizeForMain()
             self?.rendered = ""
             self?.render()
         }
@@ -1887,7 +1877,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// A first launch (no config.toml and no history yet), or one that quit mid-setup,
-    /// opens the onboarding. New installs start with cleanup off; the onboarding offers it.
+    /// opens the onboarding. New installs use Python's default per-app cleanup (skipping
+    /// terminals, code editors and coding agents for speed); onboarding lets users switch.
     private func beginOnboardingIfNew() {
         let defaults = UserDefaults.standard
         let fresh = !FileManager.default.fileExists(atPath: editableConfigFile.path)
@@ -1896,31 +1887,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         guard fresh || (defaults.bool(forKey: "onboardingStarted") && !defaults.bool(forKey: "onboardingDone")) else { return }
         if fresh {
-            defaults.set(true, forKey: "cleanupOffPending")
-            writeCleanupOffIfPending()
             defaults.set(false, forKey: "onboardingDone")
         }
         defaults.set(true, forKey: "onboardingStarted")
-        appState.onboarding = .welcome
+        appState.onboarding = .permissions
         // After launch has finished, when an app opened from Finder is active: it comes
         // to the front then, and one started in the background opens behind.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             self?.showWindow(nil, activate: false)
-        }
-    }
-
-    /// A new install starts with cleanup off. Written as soon as an engine can write it:
-    /// with no engine installed yet the write waits, retried before each start and while
-    /// the window shows, and a choice made in the window (either way) settles it.
-    private func writeCleanupOffIfPending() {
-        guard UserDefaults.standard.bool(forKey: "cleanupOffPending"), pythonExecutable != nil else { return }
-        guard runConfig(["set", "cleanup.enabled", "false"]) else { return }
-        UserDefaults.standard.set(false, forKey: "cleanupOffPending")
-        // an engine already running (one from Terminal, or ours) reloads it, as chooseSetting asks
-        if let pid = status["pid"] as? Int, engineOwnsLock(pid) {
-            if engineCanReload { kill(pid_t(pid), SIGHUP) } else { staleEnginePID = pid }
-        } else if engine != nil {
-            reloadWhenReady = true
         }
     }
 
@@ -1941,7 +1915,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The window shows whether each model is downloaded or pulled: re-read when config.toml
         // changed (at most every 3 s) and every 15 s anyway, since a download changes no file of ours.
         let sinceRead = Date().timeIntervalSince(settingsReadForWindowAt ?? .distantPast)
-        if shown && sinceRead > 3 { writeCleanupOffIfPending() }
         if shown, sinceRead > 15 || (sinceRead > 3 && (settings.isEmpty || modified(configFile) != configDate)) {
             settingsReadForWindowAt = Date()
             runConfig([])
@@ -1957,7 +1930,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.startAtLogin, LoginItem.isEnabled())
         assign(\.microphone, microphoneGranted)
         assign(\.accessibility, AXIsProcessTrusted())
-        assign(\.cleanupEnabled, settings["cleanup.enabled"] as? Bool ?? false)
+        assign(\.cleanupEnabled, settings["cleanup.enabled"] as? Bool ?? true)
+        assign(\.cleanupPerApp, settings["cleanup.per_app"] as? Bool ?? true)
         assign(\.cleanupEngine, settings["cleanup.engine"] as? String ?? "")
         assign(\.cleanupModel, settings["cleanup.model"] as? String ?? "")
         assign(\.hotkey, settings["hotkey.key"] as? String ?? "fn")
@@ -2062,7 +2036,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.appendLog("voice2text engine installed")
                     if self.phase == "no-engine" { self.phase = "off" }
                     self.configDate = nil
-                    self.writeCleanupOffIfPending()
                     self.runConfig([])
                     let granted = self.microphoneGranted && AXIsProcessTrusted()
                     if granted && self.externalEngine == .none && self.engine == nil {

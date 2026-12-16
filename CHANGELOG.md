@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Redesigned 3-step Mac onboarding with dynamic per-app cleanup.** Replaced the 6-step sidebar wizard with a compact 3-step setup card (**Permissions → Speech & cleanup → Try it**) with a single full-width primary action per step, automatic permission advance, clean `.dmg` engine-install gating, and a 3-way cleanup picker (**By app (Recommended)**, **Off**, **Every app**) surfaced in both onboarding and **Models › Cleanup** so new installs skip cleanup in terminals, code editors and coding agents for speed while cleaning up chat, email and browsers.
 - **iPhone keyboard: the suggestion bar takes about half the time per key, with the same suggestions.** With **Learn from typing** on, the keyboard prepared every candidate word again on each letter, and it built a table over the whole word list on the first word you typed, so letters could show a frame late, most often a word's second. It now prepares plain words once and builds that table in the background when the keyboard opens. On a Mac with English and Spanish on, the bar's mean time per key fell from 1.9 to 0.9 ms, and a word's second letter from 3.3 to 1.7 ms.
 
 ## 0.8.1
