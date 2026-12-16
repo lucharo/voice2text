@@ -36,7 +36,7 @@ Press **⌃⌥V** in any app — browsers and Electron apps included — or choo
 | **Strict** | Also restructure sentences more heavily |
 | **Off** | Skip the cleanup model (dictionary replacements and acronym joining still run) |
 
-Turn cleanup on or off and choose its model under **Models** in the Voice2Text window. New installs start with cleanup off; choose **Casual** or **Strict** under **More › Settings**, or override for one terminal run:
+Choose **By app**, **Off** or **Every app**, and the cleanup model, under **Models › Cleanup** in the Voice2Text window. New installs start with **By app** (see [Per-app cleanup](#per-app-cleanup)). Choose **Casual** or **Strict** under **More › Settings**, or override for one terminal run:
 
 ```bash
 v2t --strict
@@ -45,9 +45,9 @@ v2t --no-cleanup
 
 ### Per-app cleanup { #per-app-cleanup }
 
-With cleanup turned on, **Choose Mode by App** (`cleanup.per_app = true`, on by default) picks raw vs cleaned text by the app in front when you start speaking:
+With cleanup turned on, **By app** in the window's cleanup picker (**Choose Mode by App** under **More › Settings**, `cleanup.per_app = true`, on by default) picks raw vs cleaned text by the app in front when you start speaking; **Every app** cleans up everywhere:
 
-- **Terminals, code editors and coding agents** (Terminal, iTerm2, Ghostty, Warp, WezTerm, kitty, Alacritty, VS Code, Cursor, Zed, Xcode, Windsurf, Sublime Text, Claude, Codex, fluide) default to **Raw** (`none`), so shell commands and prompts stay verbatim.
+- **Terminals, code editors and coding agents** (Terminal, iTerm2, Ghostty, Warp, WezTerm, kitty, Alacritty, Hyper, Rio, Tabby, VS Code, Cursor, Zed, Xcode, Windsurf, Sublime Text, Claude, Codex, fluide) default to **Raw** (`none`), so shell commands and prompts stay verbatim.
 - **Messaging, email, browsers and other apps** default to **Cleanup** (`cleanup`).
 - With global cleanup off, every app gets raw text regardless of its per-app setting.
 
