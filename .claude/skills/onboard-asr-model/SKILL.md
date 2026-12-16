@@ -57,10 +57,18 @@ Where a model sits for dictation, raw and cleaned, comes from Voice Arena's 151 
   ASR, clean mode included, gets an ASR + cleanup arm. Run cleanup after the ASR runs, never beside them: its
   seconds go into the setup's wait.
 - Free first: `leaderboard.py board --proxy` scores every arm against the intended text after normalisation.
-- The judge costs money. Count the new drafts (the judge's cache already holds every prompt it has answered),
-  price them at $0.03 to $0.06 a call, and ask Luis in a questionnaire before
-  `voicearena.py judge --data data-asr-<s>+casual@0.8b.csv` (`--provider openrouter` where no Vertex project is
-  set). Then `voicearena.py report --scored scored-asr-<s>+casual@0.8b.csv` and `leaderboard.py board`.
+- The judge needs Luis's yes on every route. Count the new drafts (the judge's cache already holds every prompt it
+  has answered), price them at $0.03 to $0.06 a call, and ask Luis in a questionnaire before any judge run.
+  Recommend `voicearena.py judge --provider subscription --data data-asr-<s>+casual@0.8b.csv` on a Mac signed in
+  to Claude Code: it runs the same judge through `claude -p`, costs no API money and still uses up the plan's
+  limits, so it needs the same yes. Pass `--provider subscription` explicitly; the default is still
+  `--provider vertex` (paid, needs a Vertex project), and `--provider openrouter` is the paid route where none is
+  set. The judge reads and writes only `~/.v2t/eval/voicearena` (or `$V2T_VOICEARENA`) on the Mac it runs on,
+  so if that is not Max, first copy the `data-asr-*.csv` files (the ASR-alone ones too, which the board checks
+  against) and `judge_cache.jsonl` from Max's folder into the same folder there. The scores land beside them
+  (`scored-asr-*.csv` with a `.judge.json` sidecar, and the grown `judge_cache.jsonl`): run
+  `voicearena.py report --scored scored-asr-<s>+casual@0.8b.csv` and `leaderboard.py board` on that Mac, or copy
+  those files back to Max's folder first.
 - Write up: the table and figure in `utils/asr_grid/README.md`'s "Dictation leaderboard" section, and the FAQ.
 
 ## 6. Port it to the app runtime

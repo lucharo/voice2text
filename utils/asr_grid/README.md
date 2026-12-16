@@ -237,10 +237,21 @@ model facts from [`models.toml`](../model_intake/models.toml), where a new model
 [`voicearena.py`](voicearena.py) scores the shipped transcription and cleanup on Voice Arena's 151
 public Dictation Bench clips with their AMEND judge (#220): the share of drafts that need no edit
 (ZER) and the character edit rate (AMEND), raw and cleaned, with bootstrap intervals. The clips are
-CC BY-NC and stay under `~/.v2t/eval/voicearena`. The judge is Claude Opus 5.5 at max effort, on
-Vertex AI by default (`--provider openrouter` for the same model through OpenRouter); calls are cached by prompt,
-so a rerun after a cleanup change pays only for the drafts that changed (about $9 for a full run,
-2 Dec 2026). The steps are in the script's docstring.
+CC BY-NC and stay under `~/.v2t/eval/voicearena`. The judge is Claude Opus 5.5 at max effort. On a
+Mac signed in to Claude Code, run it with `--provider subscription`, which sends the same judge
+through `claude -p` on the Claude subscription: no API money, but it uses up the plan's limits. The
+flag must be given: the default is `--provider vertex` (Vertex AI, paid), and `--provider
+openrouter` is the paid route for the same model where no Vertex project is set. Every route needs
+the maintainer's yes before it starts, the subscription included. Calls are cached by prompt, so a
+rerun after a cleanup change judges only the drafts that changed (about $9 at list price for a full
+run, 2 Dec 2026). The steps are in the script's docstring.
+
+The judge reads its drafts and `judge_cache.jsonl` from `~/.v2t/eval/voicearena` (or
+`$V2T_VOICEARENA`) on the Mac it runs on, and writes `scored-*.csv`, each with a `.judge.json`
+sidecar, beside them. To judge on a Mac other than the one that made the drafts, copy the
+`data-asr-*.csv` files and `judge_cache.jsonl` into that folder there first; then run `report` and
+`leaderboard.py board` on the judging Mac, or copy the scored files, their sidecars and the grown
+cache back.
 
 ### Dictation leaderboard
 
