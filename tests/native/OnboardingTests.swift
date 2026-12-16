@@ -102,6 +102,16 @@ struct OnboardingTests {
         check(skipped.onboarding == .speechAndCleanup && skippedStarts == 0,
               "skipping permissions does not auto-start the engine")
 
+        // 6. Relaunch rules: honor onboardingDone even with default-only installs (no config/history).
+        check(OnboardingFlow.shouldBegin(hasConfigOrHistory: false, started: false, done: false),
+              "fresh install opens onboarding")
+        check(OnboardingFlow.shouldBegin(hasConfigOrHistory: true, started: true, done: false),
+              "unfinished onboarding resumes even if a setting created config.toml")
+        check(!OnboardingFlow.shouldBegin(hasConfigOrHistory: false, started: true, done: true),
+              "completed default-only install does not reopen onboarding on relaunch")
+        check(!OnboardingFlow.shouldBegin(hasConfigOrHistory: true, started: false, done: false),
+              "existing user upgrading skips onboarding")
+
         print("OnboardingTests: all passed")
     }
 }

@@ -1881,14 +1881,15 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// terminals, code editors and coding agents for speed); onboarding lets users switch.
     private func beginOnboardingIfNew() {
         let defaults = UserDefaults.standard
-        let fresh = !FileManager.default.fileExists(atPath: editableConfigFile.path)
-            && !["history/history.sqlite", "history/transcriptions.jsonl"].contains {
+        let hasConfigOrHistory = FileManager.default.fileExists(atPath: editableConfigFile.path)
+            || ["history/history.sqlite", "history/transcriptions.jsonl"].contains {
                 FileManager.default.fileExists(atPath: home.appendingPathComponent($0).path)
             }
-        guard fresh || (defaults.bool(forKey: "onboardingStarted") && !defaults.bool(forKey: "onboardingDone")) else { return }
-        if fresh {
-            defaults.set(false, forKey: "onboardingDone")
-        }
+        guard OnboardingFlow.shouldBegin(
+            hasConfigOrHistory: hasConfigOrHistory,
+            started: defaults.bool(forKey: "onboardingStarted"),
+            done: defaults.bool(forKey: "onboardingDone")
+        ) else { return }
         defaults.set(true, forKey: "onboardingStarted")
         appState.onboarding = .permissions
         // After launch has finished, when an app opened from Finder is active: it comes

@@ -790,6 +790,16 @@ private enum OnboardingSpace {
 struct OnboardingFlow {
     let state: AppState
 
+    /// Whether a launch should open onboarding:
+    /// - Already finished (`done == true`): never reopen, even if defaults left no `config.toml` or history yet.
+    /// - Quit mid-setup (`started == true && !done`): resume onboarding.
+    /// - Fresh install (`!hasConfigOrHistory`): open onboarding.
+    /// - Upgrading existing user (`hasConfigOrHistory && !started`): skip onboarding.
+    static func shouldBegin(hasConfigOrHistory: Bool, started: Bool, done: Bool) -> Bool {
+        if done { return false }
+        return !hasConfigOrHistory || started
+    }
+
     func next(after step: OnboardingStep) {
         guard let following = OnboardingStep(rawValue: step.rawValue + 1) else {
             state.finishOnboarding()
