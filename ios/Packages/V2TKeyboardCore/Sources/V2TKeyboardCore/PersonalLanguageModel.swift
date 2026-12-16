@@ -133,6 +133,8 @@ public final class PersonalLanguageModel: @unchecked Sendable {
   /// Normalises a word for counting: lowercase with straight apostrophes. Returns nil for anything that should
   /// not enter the count store (digits, punctuation, empty, overly long tokens).
   public static func normalize(_ word: String) -> String? {
+    // a plain lowercase word is its own normal form: every word a key could mean is looked up here, hundreds a key
+    if word.utf8.count <= maxWordLength, Lexicon.isPlain(word) { return word }
     let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, trimmed.count <= maxWordLength else { return nil }
     var out = ""
@@ -314,8 +316,7 @@ public final class PersonalLanguageModel: @unchecked Sendable {
         let last = best[best.count - 1]
         if c < last.count || (c == last.count && k >= last.key) { continue }
       }
-      let folded = Lexicon.fold(k)
-      guard folded.count > prefix.count, folded.starts(with: prefix) else { continue }
+      guard Lexicon.foldExtends(k, prefix) else { continue }
       best.append((k, c))
       best.sort { $0.count != $1.count ? $0.count > $1.count : $0.key < $1.key }
       if best.count > limit { best.removeLast() }

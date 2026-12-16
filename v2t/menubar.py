@@ -95,7 +95,7 @@ def signing_flags(identity: str) -> list[str]:
 # (AppWindow.swift), and the dictionary's iCloud sync (DictionarySync.swift, over the
 # merge and CloudKit records in dictionary/, which the iPhone app compiles too).
 SWIFT_FRAMEWORKS = [
-    flag for name in ("AppKit", "AVFoundation", "ApplicationServices", "Carbon", "CloudKit", "CoreAudio", "Security", "SwiftUI")
+    flag for name in ("AppKit", "AVFoundation", "ApplicationServices", "Carbon", "CloudKit", "CoreAudio", "Security", "ServiceManagement", "SwiftUI")
     for flag in ("-framework", name)
 ]
 MINIMUM_MACOS = "13.0"  # LSMinimumSystemVersion; the target makes swiftc refuse newer APIs
@@ -269,9 +269,9 @@ def install() -> Path:
     # one signature, so a second copy revokes the cask's grants whenever it runs.
     if (SYSTEM_APPLICATIONS / APP_NAME / "Contents" / "MacOS" / "Voice2Text").is_file():
         raise SystemExit(
-            f"Voice2Text is already installed in {SYSTEM_APPLICATIONS} (Homebrew cask); a second copy "
-            "would take its Microphone and Accessibility permissions. Update it with "
-            "`brew upgrade --cask voice2text`, or `brew uninstall --cask voice2text` first."
+            f"Voice2Text is already installed in {SYSTEM_APPLICATIONS}; a second copy "
+            "would take its Microphone and Accessibility permissions. Update it from the menu bar "
+            "or with `v2t update`, or remove the /Applications copy first."
         )
     return build(user_app_path(), bake_paths=True)
 

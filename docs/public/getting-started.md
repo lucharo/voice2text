@@ -9,38 +9,35 @@ Pick your surface below. Every surface transcribes speech on your own device and
 
 | Surface | Best for | Install |
 | --- | --- | --- |
-| **Mac app** | Menu bar, floating dictation pill, per-app cleanup, <kbd class="v2t-kbd">⌃⌥V</kbd> history | `uv tool install` + Homebrew cask |
+| **Mac app** | Menu bar, floating dictation pill, per-app cleanup, <kbd class="v2t-kbd">⌃⌥V</kbd> history | One-line installer or `.dmg` download |
 | **iPhone & iPad** | On-device keyboard, Action button voice notes, offline history | Free on the [App Store](https://apps.apple.com/app/id6831059370) |
 | **CLI & API** | `v2t transcribe` for audio/video files, `v2t serve` OpenAI API, coding agents | `uv tool install` |
 
 ## What you need on a Mac
 
-- An Apple Silicon Mac.
-- [uv](https://docs.astral.sh/uv/) and Python 3.11 to 3.13 (`uv` downloads Python if needed).
+- An Apple Silicon Mac (macOS 13 or later).
 - About 1.3 GB of free disk space for the default models (more if you add other models).
 
-## Mac: install the engine and menu app { #the-menu-app-optional }
+## Mac: install Voice2Text { #the-menu-app-optional }
 
-Install the local engine, then add the signed **Voice2Text** menu app:
+Run the one-line installer in Terminal:
 
 ```bash
-uv tool install --python 3.13 --compile-bytecode voice2text
-brew trust --tap lucharo/voice2text
-brew trust --cask lucharo/voice2text/voice2text
-brew tap lucharo/voice2text https://github.com/lucharo/voice2text.git
-brew install --cask voice2text
+curl -fsSL https://v2t.luischav.es/install.sh | sh
 ```
 
-Keep `--python 3.13`: the default Core ML backend has no native library for Python 3.14.
+It installs `uv` if needed, installs the local engine on Python 3.13, verifies and installs the signed **Voice2Text** app into `/Applications`, and opens it.
 
-Open **Voice2Text** in `/Applications`. On a new install, it walks you through setup one step at a time:
+**Prefer no Terminal?** Download `Voice2Text.dmg` from the [latest release](https://github.com/lucharo/voice2text/releases/latest), drag **Voice2Text** to **Applications**, and open it. First-time setup installs the local engine automatically.
+
+On a new install, **Voice2Text** walks you through setup one step at a time:
 
 1. **Microphone** and **Accessibility** permissions (the screen moves on by itself once granted).
-2. **Globe key**: in System Settings → Keyboard, set **Press 🌐 key to** to **Do Nothing**, or pick Right Command under **More › Settings › Hotkey**.
-3. **Speech model**: downloads Parakeet v3 for the Neural Engine once (~630 MB), with progress shown.
-4. **Cleanup**: off unless you turn it on. When enabled, per-app rules keep terminals and code editors raw while tidying email, chat and browsers.
+2. **Speech model**: installs the local engine if needed and downloads Parakeet v3 for the Neural Engine once (~630 MB), with progress shown.
+3. **Cleanup**: off unless you turn it on. When enabled, per-app rules keep terminals and code editors raw while tidying email, chat and browsers.
+4. **Try it & Start at login**: test **Fn** right in the setup box, change your hotkey (or set **Press 🌐 key to** to **Do Nothing** in Keyboard Settings), and tick **Start Voice2Text at login**.
 
-Once loaded, the menu header shows **Ready** and the hotkey works within a second of future restarts.
+Once loaded, the menu header shows **Ready** and the hotkey works within a second of future restarts. You can also toggle **Start at Login** anytime under **More › Settings**.
 
 ### Everyday shortcuts
 
@@ -53,11 +50,17 @@ Once loaded, the menu header shows **Ready** and the hotkey works within a secon
 | Open the Voice2Text window | **More › Open Voice2Text…** (**⌘,**) |
 | Stop a terminal engine | **Ctrl+C** |
 
-To start the menu app automatically at login, quit **Voice2Text**, then run:
+??? note "Install with Homebrew instead"
 
-```bash
-v2t service install
-```
+    ```bash
+    uv tool install --python 3.13 --compile-bytecode voice2text
+    brew trust --tap lucharo/voice2text
+    brew trust --cask lucharo/voice2text/voice2text
+    brew tap lucharo/voice2text https://github.com/lucharo/voice2text.git
+    brew install --cask voice2text
+    ```
+
+    Keep `--python 3.13`: the default Core ML backend has no native library for Python 3.14.
 
 ### Terminal-only Mac setup { #install-and-dictate }
 
@@ -95,14 +98,18 @@ See [CLI and Local API](reference/cli.md) for every command, flag and coding-age
 
 ## Update
 
+Click the menu's update banner (**Version X available · Click to update and restart**) when the menu-bar icon shows an up-arrow badge — that updates both the engine and the app automatically (whether installed via the `.dmg`, the one-line installer, or Homebrew) and restarts.
+
+From a terminal, run `v2t update` to see the exact upgrade commands, or:
+
 ```bash
 uv tool upgrade --compile-bytecode voice2text
 ```
 
-If you installed the menu app, also run `brew upgrade --cask voice2text`, then relaunch **Voice2Text** (or choose **More › Restart v2t** after an engine-only upgrade). If you run `v2t` in a terminal, stop and rerun it. Alternatively, click the menu's update banner (**Version X available · Click to update and restart**) when the menu-bar icon shows an up-arrow badge — that updates and restarts automatically.
+If you installed the menu app via Homebrew, also run `brew upgrade --cask voice2text`, then relaunch **Voice2Text** (or choose **More › Restart v2t** after an engine-only upgrade). If you run `v2t` in a terminal, stop and rerun it.
 
 For another hotkey, model or per-app rule, see [Configuration](reference/config.md). Keep the defaults for a first dictation.
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-12-13 · verified against code._
+_Last reviewed: 2026-12-15 · verified against code._

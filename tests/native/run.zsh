@@ -10,6 +10,7 @@
 #   PillTimerTests.swift         the Mac pill's recording elapsed-time counter
 #   RecentDictationsTests.swift  the Mac Recent dictations menu (#225)
 #   AppleCleanupTests.swift      the Apple Intelligence cleanup's picker rows and helper protocol (#129)
+#   EngineInstallTests.swift     the Mac app's in-app engine installer and Start at login state
 set -euo pipefail
 repo="${0:A:h:h:h}"
 out="$(mktemp -d)"
@@ -52,6 +53,9 @@ xcrun swiftc -parse-as-library -target "$target" \
 xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/AppleCleanup.swift" "$repo/v2t/native/ModelMenu.swift" "$repo/tests/native/AppleCleanupTests.swift" \
   -framework AppKit -o "$out/apple-cleanup-tests"
+xcrun swiftc -parse-as-library -target "$target" \
+  "$repo/v2t/native/EngineInstall.swift" "$repo/tests/native/EngineInstallTests.swift" \
+  -framework ServiceManagement -o "$out/engine-install-tests"
 "$out/dictionary-sync-tests"
 "$out/external-engine-tests"
 "$out/input-audio-tests"
@@ -62,3 +66,4 @@ xcrun swiftc -parse-as-library -target "$target" \
 "$out/pill-timer-tests"
 "$out/recent-dictations-tests"
 "$out/apple-cleanup-tests"
+"$out/engine-install-tests"
