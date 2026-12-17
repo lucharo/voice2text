@@ -2,7 +2,8 @@
 
     python3 note_server.py <cert.pem> <key.pem> [port]
 
-/notes answers 200, /once-503 fails the first time, /slow takes 8 s and refuses a note it has, /moved redirects to /notes.
+/notes answers 200, /once-503 fails each note's first time, /slow takes 8 s and refuses a note it has. /moved redirects
+to /notes without the note (302), /moved-with-note with it (307).
 """
 import json
 import ssl
@@ -22,30 +23,30 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def note(self, status):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+    def read(self):
+        return json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "null")
+
+    def log(self, status, note=None):
         print(json.dumps({"at": time.strftime("%H:%M:%S"), "method": self.command, "path": self.path, "status": status,
-                          "authorization": self.headers.get("Authorization"), "body": body}), flush=True)
-        return json.loads(body) if body else {}
+                          "authorization": self.headers.get("Authorization"), "note": note}), flush=True)
 
     def do_GET(self):
-        self.note(200)
+        self.log(200)
         self.answer(200)
 
     def do_POST(self):
-        status = 200
-        if self.path == "/moved":
-            status = 302
-        elif self.path == "/once-503" and self.path not in failed:
-            failed.add(self.path)
+        status = {"/moved": 302, "/moved-with-note": 307}.get(self.path, 200)
+        note = self.read()
+        if self.path == "/once-503" and note["id"] not in failed:
+            failed.add(note["id"])
             status = 503
-        note = self.note(status)
-        if self.path == "/slow":
+        elif self.path == "/slow":
             if note["id"] in slow:
                 status = 409
             slow.add(note["id"])
             time.sleep(8)
-        self.answer(status, **({"Location": "/notes"} if status == 302 else {}))
+        self.log(status, note)
+        self.answer(status, **({"Location": "/notes"} if status in (302, 307) else {}))
 
     def log_message(self, *args):
         pass

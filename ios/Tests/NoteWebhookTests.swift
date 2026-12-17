@@ -167,18 +167,25 @@ import Testing
   }
 
   @Test(arguments: [
-    (200, "https://a.example/n", nil), (204, "https://a.example/n", nil),
-    (200, "https://a.example/login", "The address redirects to https://a.example/login. Use that one."),
-    (401, "https://a.example/n", "The address refused it (401). Check the secret."),
-    (500, "https://a.example/n", "The address answered 500."),
-  ] as [(Int, String, String?)]) func anAnswerCountsOnlyFromTheAddressItself(status: Int, from: String, problem: String?) throws {
-    let response = HTTPURLResponse(url: try #require(URL(string: from)), statusCode: status, httpVersion: nil, headerFields: nil)
-    #expect(NoteWebhook.problem(response: response, sentTo: URL(string: "https://a.example/n"), error: nil) == problem)
+    (200, "POST", nil), (204, "POST", nil),
+    (200, "GET", "The address redirects to https://a.example/n. Use that one."),
+    (401, "POST", "The address refused it (401). Check the secret."),
+    (500, "POST", "The address answered 500."),
+  ] as [(Int, String, String?)]) func aNoteArrivedOnlyIfThePostWasAnswered(status: Int, method: String, problem: String?) throws {
+    let response = HTTPURLResponse(url: try #require(URL(string: "https://a.example/n")), statusCode: status, httpVersion: nil, headerFields: nil)
+    #expect(NoteWebhook.problem(response: response, method: method, error: nil) == problem)
   }
 
-  @Test func aBareHostIsNotARedirectToItself() {
-    let response = HTTPURLResponse(url: URL(string: "https://a.example/")!, statusCode: 200, httpVersion: nil, headerFields: nil)
-    #expect(NoteWebhook.problem(response: response, sentTo: URL(string: "https://A.example"), error: nil) == nil)
+  @Test func aLateAnswerFromAnOldAddressChangesNothing() throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = NoteStore(directory: folder), webhook = try webhook(store), note = note()
+    defer { webhook.set(address: "", secret: "") }
+    try store.save(note)
+    let upload = NoteWebhook.Upload(note: note.id, attempt: 0)
+    webhook.finished(upload, from: URL(string: "https://old.example/notes"), problem: nil)
+    #expect(store.notes.first?.sending == .waiting)
+    webhook.finished(upload, from: URL(string: address), problem: nil)
+    #expect(store.notes.first?.sending == .sent)
   }
 
   @Test func triesSpreadOutToAnHour() {

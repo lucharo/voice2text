@@ -165,14 +165,13 @@ import Security
 
   // MARK: Answers
 
-  /// What an answer says about the note, nil when it arrived. A redirect is a problem: following one turns the POST into
-  /// a GET that carries no note, and its page answers 200 all the same.
-  nonisolated static func problem(response: URLResponse?, sentTo url: URL?, error: (any Error)?) -> String? {
+  /// What an answer says about the note, nil when it arrived. `method` is that of the request the answer is to. iOS
+  /// always follows redirects in a background upload: a 307 or 308 carries the note on, which is the address's own
+  /// doing, but a 301, 302 or 303 makes it a GET without the note, and the page behind that answers 200 all the same.
+  nonisolated static func problem(response: URLResponse?, method: String?, error: (any Error)?) -> String? {
     if let error { return error.localizedDescription }
     guard let http = response as? HTTPURLResponse else { return "No answer." }
-    if let url, let answered = http.url, !samePlace(answered, url) {
-      return "The address redirects to \(answered.absoluteString). Use that one."
-    }
+    if method != "POST" { return "The address redirects to \(http.url?.absoluteString ?? "another"). Use that one." }
     switch http.statusCode {
     case 200..<300: return nil
     case 300..<400: return "The address redirects (\(http.statusCode))."
@@ -182,15 +181,9 @@ import Security
     }
   }
 
-  /// iOS writes "https://example.com" back as "https://example.com/", which is no redirect.
-  nonisolated private static func samePlace(_ a: URL, _ b: URL) -> Bool {
-    func place(_ url: URL) -> [String] {
-      [url.scheme?.lowercased() ?? "", url.host()?.lowercased() ?? "", String(url.port ?? 443), url.path().isEmpty ? "/" : url.path(), url.query() ?? ""]
-    }
-    return place(a) == place(b)
-  }
-
-  private func finished(_ upload: Upload, problem: String?) {
+  /// An answer from an address the person has since changed says nothing about the note's way to the new one.
+  func finished(_ upload: Upload, from address: URL?, problem: String?) {
+    guard address == url else { return }
     guard let problem else {
       problems[upload.note] = nil
       removeBody(upload.note)
@@ -213,9 +206,16 @@ import Security
     defer { session.finishTasksAndInvalidate() }
     do {
       let body = try Payload(id: UUID(), date: .now, text: "A test note from v2t.", test: true).json()
-      let (_, response) = try await session.upload(for: request, from: body)
-      return Self.problem(response: response, sentTo: url, error: nil)
-    } catch { return Self.problem(response: nil, sentTo: url, error: error) }
+      let sent = SentTask()
+      let (_, response) = try await session.upload(for: request, from: body, delegate: sent)
+      return Self.problem(response: response, method: sent.task?.currentRequest?.httpMethod, error: nil)
+    } catch { return Self.problem(response: nil, method: nil, error: error) }
+  }
+
+  /// The async upload's task, for the request it ended on.
+  private final class SentTask: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private(set) var task: URLSessionTask?
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) { self.task = task }
   }
 
   /// Which note an upload carries and how often it has failed, kept in its task so it outlives the app's process.
@@ -237,8 +237,9 @@ extension NoteWebhook: URLSessionTaskDelegate {
     // replaced, deleted, or stopped by a force-quit: `sendWaiting` starts a new one if the note still waits
     if (error as? URLError)?.code == .cancelled { return }
     guard let upload = Upload(task) else { return }
-    let problem = Self.problem(response: task.response, sentTo: task.originalRequest?.url, error: error)
-    MainActor.assumeIsolated { finished(upload, problem: problem) }
+    let problem = Self.problem(response: task.response, method: task.currentRequest?.httpMethod, error: error)
+    let address = task.originalRequest?.url
+    MainActor.assumeIsolated { finished(upload, from: address, problem: problem) }
   }
 
   nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

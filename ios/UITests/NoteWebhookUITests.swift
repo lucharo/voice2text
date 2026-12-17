@@ -5,12 +5,12 @@ import XCTest
 /// whose certificate the Simulator must trust; without it they are skipped.
 @MainActor final class NoteWebhookUITests: XCTestCase {
   let app = XCUIApplication.v2t()
-  private static let id = "6F9619FF-8B86-4D01-B42D-00CF4FC964FF"
+  private let id = UUID().uuidString  // the server remembers the notes it has had
   private var status: XCUIElement { app.descendants(matching: .any)["v2t.note.sending"].firstMatch }
 
   private func launch(keepNotes: Bool = false) {
     continueAfterFailure = false
-    let seed = #"[{"id":"\#(Self.id)","date":\#(Date().timeIntervalSinceReferenceDate),"text":"Ask Sam about the train on Friday."}]"#
+    let seed = #"[{"id":"\#(id)","date":\#(Date().timeIntervalSinceReferenceDate),"text":"Ask Sam about the train on Friday."}]"#
     app.launchEnvironment["V2T_NOTES"] = keepNotes ? nil : seed
     app.launch()
   }
@@ -23,6 +23,7 @@ import XCTest
 
   private func openPage() {
     app.tabBars.buttons["Settings"].tap()
+    if app.textFields["v2t.webhook.address"].waitForExistence(timeout: 1) { return }  // the tab kept the page open
     let row = app.descendants(matching: .any)["v2t.webhook.open"].firstMatch
     reveal(row, in: app)
     row.tap()
@@ -44,6 +45,7 @@ import XCTest
 
   private func openNote() {
     app.tabBars.buttons["Notes"].tap()
+    if app.navigationBars["Note"].waitForExistence(timeout: 1) { return }
     let note = app.staticTexts["Ask Sam about the train on Friday."].firstMatch
     XCTAssertTrue(note.waitForExistence(timeout: 5))
     note.tap()
@@ -103,6 +105,24 @@ import XCTest
     waitForStatus("answered 503")
     shot("webhook-note-waiting")
     app.buttons["v2t.note.send"].tap()
+    waitForStatus("Sent")
+  }
+
+  /// Only a redirect that carries the note on counts; the other kind ends on a page that answers 200 without it.
+  func testARedirectThatDropsTheNoteIsNoDelivery() throws {
+    let server = try server()
+    launch()
+    openPage()
+    turnOn()
+    type(address: server + "/moved")
+    openNote()
+    app.buttons["v2t.note.send"].tap()
+    waitForStatus("redirects")
+    openPage()
+    type(address: server + "/moved-with-note")
+    app.buttons["v2t.webhook.test"].tap()
+    waitForStatus("The test arrived")
+    openNote()
     waitForStatus("Sent")
   }
 

@@ -155,7 +155,7 @@ The address must start with `https://`. v2t sends a `POST` with this JSON, and c
 ```
 
 If you enter a secret, it goes along as `Authorization: Bearer <secret>`. **Send a test** posts a made-up note with
-`"test": true` and shows how the address answered. Redirects are not accepted: enter the final address.
+`"test": true` and shows how the address answered. If the address redirects, enter the one it redirects to: only a `307` or `308` carries the note on.
 
 v2t saves the note first and sends it second, also with the phone locked or v2t closed. With no signal or no
 answer it tries again, after a minute at first and then up to an hour apart. A note can arrive twice, always with
