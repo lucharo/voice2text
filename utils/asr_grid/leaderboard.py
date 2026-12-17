@@ -12,7 +12,10 @@ Maintainer-only. Three kinds of setup, each drawn with its own marker shape:
 - Built-in clean mode: a model that cleans while it transcribes (Cohere Transcribe 2's
   `transcript_mode="clean"`, Underdog Bark 3.0 Clean).
 
-Each setup is scored by Voice Arena's AMEND judge (voicearena.py): ZER, the share of drafts that
+Beside them stand the scores Voice Arena publishes for dictation apps such as Wispr Flow on the same
+public clips (voicearena_apps.csv, refreshed by `apps`): read from its site, not run here.
+
+Each setup of ours is scored by Voice Arena's AMEND judge (voicearena.py): ZER, the share of drafts that
 need no edit, and AMEND, character edits over characters, with bootstrap intervals; and placed
 on two Pareto fronts, against the wait after release (the ASR's decode plus the cleanup) and
 against the weights on disk.
@@ -24,19 +27,28 @@ against the weights on disk.
     uv run voicearena.py judge --data data-asr-<s>+casual@0.8b.csv      # paid: ask first
     uv run leaderboard.py board                               # table and figure, judged arms only
     uv run leaderboard.py board --proxy                       # free stand-in score for every arm
+    uv run leaderboard.py apps                                # refresh the apps' published scores
 
 `--proxy` scores a draft as needing no edit when it matches the intended text after the Open ASR
 Leaderboard's normalisation (case, punctuation, numbers as digits), as `cleanup_hillclimb.py
-score` does: free, stricter than the judge, and it cannot credit a correction kept whole.
+score` does: free, stricter than the judge, and it cannot credit a correction kept whole. The apps
+have no stand-in score, so they are only on the judged board.
+
+The apps' ZER and ours are close but not identical measures: Voice Arena counts a draft as needing no
+edit when 3 of its 5 judges say so, ours when Claude Opus 5.5 alone does. AMEND has the same judge on
+both sides. The apps were driven on a Mac through a virtual microphone; ours read the clips as files.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
+import re
 import statistics
 import sys
+import urllib.request
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -78,7 +90,10 @@ KINDS = {  # kind -> (legend, marker)
     "asr": ("ASR alone", "o"),
     "hybrid": ("ASR + cleanup", "s"),
     "clean": ("ASR with built-in clean mode", "^"),
+    "app": ("Dictation app, published score", "D"),
 }
+SITE = "https://voicearena.com"
+APPS = Path(__file__).resolve().parent / "voicearena_apps.csv"
 
 
 def read_csv(path: Path) -> list[dict]:
@@ -256,6 +271,51 @@ def arms(proxy: bool) -> list[dict]:
     return out
 
 
+def parse_apps(script: str) -> list[dict]:
+    """The apps' overall scores on the public clips, from the leaderboard table that Voice Arena's
+    page script carries as csv text."""
+    found = re.search(r"`(split,domain,length,difficulty,[^`]+)`", script)
+    rows = [r for r in csv.DictReader(io.StringIO(found.group(1)))
+            if (r["split"], r["domain"], r["length"], r["difficulty"]) == ("public", "All", "All", "All")
+            ] if found else []
+    if not rows:
+        sys.exit(f"no public-clip table in {SITE}'s page script; its layout has changed")
+    return [{"app": r["harness"], "maker": r["creator"], "clips": r["n_clips"],
+             "clean_drafts": r["clean_drafts"], "amend_pct": r["amend_pct"]} for r in rows]
+
+
+def cmd_apps(a) -> None:
+    """Rewrite voicearena_apps.csv from the site: page -> its index script -> the bench's script."""
+    def get(path: str) -> str:
+        req = urllib.request.Request(SITE + path, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read().decode()
+
+    def name(pattern: str, text: str) -> str:
+        m = re.search(pattern, text)
+        return m.group(0) if m else sys.exit(f"no {pattern} on {SITE}; its layout has changed")
+
+    index = name(r"/assets/index-[\w-]+\.js", get("/dictation-bench"))
+    rows = parse_apps(get("/assets/" + name(r"DictationBench-[\w-]+\.js", get(index))))
+    with open(APPS, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=[*rows[0], "read"], lineterminator="\n")
+        w.writeheader()
+        w.writerows(r | {"read": date.today().isoformat()} for r in rows)
+    print(f"wrote {APPS} ({len(rows)} apps)")
+
+
+def apps() -> list[dict]:
+    """The published apps as board rows. Only counts are published, so ZER's interval resamples
+    the app's yes/no drafts as ours does, and AMEND has none."""
+    out = []
+    for r in read_csv(APPS):
+        n, clean = int(r["clips"]), int(r["clean_drafts"])
+        ci = va.bootstrap(lambda idx: sum(i < clean for i in idx) / len(idx), n)
+        out.append(dict(label=r["app"], kind="app", run=None, ZER=clean / n, ZER_ci=ci,
+                        AMEND=float(r["amend_pct"]) / 100, clips=n, read=r["read"]))
+    return out
+
+
 def front(pts: list[dict], key: str) -> list[dict]:
     """Upper-left Pareto front on (key, ZER): no other setup is both cheaper and better."""
     best, out = -1.0, []
@@ -272,14 +332,19 @@ def table(pts: list[dict], proxy: bool) -> str:
     lines = [f"| Setup | Kind | {score} | {edit} | Wait, median | Weights |", "|---|---|--:|--:|--:|--:|"]
     for p in sorted(pts, key=lambda p: (-p["ZER"], p["AMEND"])):
         z, (zl, zh) = 100 * p["ZER"], (100 * x for x in p["ZER_ci"])
-        e, (el, eh) = 100 * p["AMEND"], (100 * x for x in p["AMEND_ci"])
-        lines.append(f"| {p['label']} | {KINDS[p['kind']][0]} | {z:.1f}% ({zl:.1f} to {zh:.1f}) | "
-                     f"{e:.2f}% ({el:.2f} to {eh:.2f}) | {p['wait']:.2f} s | {p['gb']:.2f} GB |")
+        e = f"{100 * p['AMEND']:.2f}%"
+        if p["kind"] == "app":  # nothing published on its interval, wait or weights
+            rest = f"{e} | – | –"
+        else:
+            el, eh = (100 * x for x in p["AMEND_ci"])
+            rest = f"{e} ({el:.2f} to {eh:.2f}) | {p['wait']:.2f} s | {p['gb']:.2f} GB"
+        lines.append(f"| {p['label']} | {KINDS[p['kind']][0]} | {z:.1f}% ({zl:.1f} to {zh:.1f}) | {rest} |")
     return "\n".join(lines)
 
 
-def draw(pts: list[dict], out: Path, proxy: bool) -> None:
-    """The ranked board with 95% intervals, then quality against wait and against disk. On the two
+def draw(pts: list[dict], published: list[dict], out: Path, proxy: bool) -> None:
+    """The ranked board with 95% intervals, the published apps among our setups, then our setups'
+    quality against wait and against disk. Every quality axis runs from 0 to 100. On the two
     Pareto panels each speech model is named once, at its own point, with an arrow to each of its
     cleanup runs: the marker's shape is the kind of setup, its fill the cleanup model."""
     import matplotlib
@@ -289,15 +354,16 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
 
     ink, grey = "#1d2026", "#6b7280"
     plt.rcParams.update({"font.size": 10, "text.color": ink, "axes.labelcolor": ink})
-    ranked = sorted(pts, key=lambda p: (-p["ZER"], p["AMEND"]))  # a tie in ZER goes to fewer edits
-    fig = plt.figure(figsize=(22, 9), dpi=200)
-    gs = fig.add_gridspec(1, 3, width_ratios=[1.05, 1, 1], wspace=0.22)
-    axes = [fig.add_subplot(gs[0, i]) for i in range(3)]
-    fig.subplots_adjust(left=0.15, right=0.99, top=0.91, bottom=0.2)  # before any label is placed
+    ranked = sorted(pts + published, key=lambda p: (-p["ZER"], p["AMEND"]))  # a tie in ZER goes to fewer edits
+    fig = plt.figure(figsize=(20, 14), dpi=200)
+    gs = fig.add_gridspec(2, 2, width_ratios=[1.1, 1], wspace=0.22, hspace=0.24)
+    axes = [fig.add_subplot(gs[:, 0]), fig.add_subplot(gs[0, 1]), fig.add_subplot(gs[1, 1])]
+    fig.subplots_adjust(left=0.205, right=0.985, top=0.9, bottom=0.125)  # before any label is placed
     ylabel = "Drafts matching the intended text (stand-in), %" if proxy else "Drafts needing no edit (ZER), %"
 
     def mark(ax, x, y, p, size):
-        ax.scatter(x, y, marker=KINDS[p["kind"]][1], s=size, color=FILL.get(p["run"], ink), edgecolor=ink,
+        fill = "white" if p["kind"] == "app" else FILL.get(p["run"], ink)
+        ax.scatter(x, y, marker=KINDS[p["kind"]][1], s=size, color=fill, edgecolor=ink,
                    linewidth=1.4, zorder=3)
 
     ax = axes[0]
@@ -306,12 +372,23 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
         ax.plot([lo, hi], [y, y], color=grey, lw=1.4, marker="|", ms=6)
         mark(ax, 100 * p["ZER"], y, p, 55)
         ax.annotate(f"{100 * p['ZER']:.1f}", (hi, y), xytext=(5, 0), textcoords="offset points", va="center",
-                    fontsize=8.5, color=grey)
-    names = [SHORT.get(p["system"], p["label"]) + (f" + {CLEANUP[p['run']][0]}" if p["run"] else "")
+                    fontsize=9, color=ink)
+        ax.annotate(f"{100 * p['AMEND']:.2f}%", (1.07, y), xycoords=("axes fraction", "data"), va="center",
+                    ha="right", fontsize=9, color=ink, annotation_clip=False)
+    names = [SHORT.get(p.get("system"), p["label"]) + (f" + {CLEANUP[p['run']][0]}" if p["run"] else "")
              for p in reversed(ranked)]
-    ax.set_yticks(range(len(ranked)), names, fontsize=8.5)
+    ax.set_yticks(range(len(ranked)), names, fontsize=9.5)
+    for tick, p in zip(ax.get_yticklabels(), reversed(ranked)):
+        tick.set_fontweight("normal" if p["kind"] == "app" else "bold")
+    ax.set_xlim(0, 100)
+    ax.set_xticks(range(0, 101, 10))
+    ax.set_ylim(-0.8, len(ranked) - 0.2)
+    ax.grid(axis="x", color="#e8eaed")
+    ax.set_axisbelow(True)
+    ax.annotate("Words edited" if proxy else "Characters\nedited (AMEND)", (1.07, 1.0), xycoords="axes fraction",
+                xytext=(0, 4), textcoords="offset points", ha="right", va="bottom", fontsize=9, color=grey)
     ax.set_xlabel(f"{ylabel}, with its 95% interval\n(a tie goes to the setup with fewer edits)")
-    ax.set_title("Leaderboard", loc="left", fontweight="bold")
+    ax.set_title("Leaderboard" + (" (bold: run by us)" if published else ""), loc="left", fontweight="bold")
     runs = [run for run in CLEANUP if any(p["run"] == run for p in pts)]
     for ax, key, xlabel in ((axes[1], "wait", "Wait after release, median (s, log scale):\nspeech model, plus cleanup"),
                             (axes[2], "gb", "Weights on disk (GB, log scale):\nspeech model, plus cleanup model")):
@@ -336,7 +413,15 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
         ax.set_xscale("log")
         lo_x, hi_x = min(p[key] for p in pts), max(p[key] for p in pts)
         ax.set_xlim(lo_x / 3.2, hi_x * 1.4)  # room on the left for the names
-        ax.set_ylim(min(100 * p["ZER_ci"][0] for p in pts) - 2, max(100 * p["ZER_ci"][1] for p in pts) + 2)
+        ax.set_ylim(0, 100)
+        ax.set_yticks(range(0, 101, 10))
+        if published:  # where the published apps start and end, for scale
+            order = sorted(published, key=lambda p: p["ZER"])
+            for p, word, dy in ((order[-1], "best", 3), (order[0], "lowest", -3)):
+                ax.axhline(100 * p["ZER"], color=grey, lw=1, ls=(0, (1, 2)), zorder=1)
+                ax.annotate(f"{word} published app: {p['label']}, {100 * p['ZER']:.1f}",
+                            (0.01, 100 * p["ZER"]), xycoords=("axes fraction", "data"), xytext=(0, dy),
+                            textcoords="offset points", va="bottom" if dy > 0 else "top", fontsize=9, color=grey)
         ticks = [t for t in (0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 3, 5, 10) if lo_x / 3.2 <= t <= hi_x * 1.4]
         ax.set_xticks(ticks)
         ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:g}"))
@@ -344,6 +429,7 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
         ax.set_xlabel(xlabel)
         ax.set_ylabel(ylabel + ", higher is better")
         ax.grid(axis="y", color="#e8eaed")
+        ax.set_axisbelow(True)
         # each name goes beside its own point where its box clears every marker and earlier name
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
@@ -355,24 +441,27 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
                                                                   if p["run"] and p["system"] in alone]
         for p in pts:  # each interval as a segment too
             segs.append((dict(p, ZER=p["ZER_ci"][0]), dict(p, ZER=p["ZER_ci"][1])))
-        lines = []  # each line as its sampled points
-        for a, b in segs:
-            (x0, y0), (x1, y1) = (ax.transData.transform((q[key], 100 * q["ZER"])) for q in (a, b))
+        def along(a, b):
+            (x0, y0), (x1, y1) = a, b
             n = max(2, int(((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5 / 3))
-            lines.append([(x0 + (x1 - x0) * t / n, y0 + (y1 - y0) * t / n) for t in range(n + 1)])
+            return [(x0 + (x1 - x0) * t / n, y0 + (y1 - y0) * t / n) for t in range(n + 1)]
 
-        def clash(bb, own, ambiguous_ok=False):
-            """How badly a name's box collides: leaving the axes, then other names and markers, then lines,
-            then sitting nearer another marker than its own."""
+        lines = [along(*(ax.transData.transform((q[key], 100 * q["ZER"])) for q in seg)) for seg in segs]
+
+        def clash(bb, own, leader=False):
+            """How badly a name's box collides: leaving the axes, then other names (its hairline over one
+            included) and markers, then lines, then sitting nearer another marker than its own."""
+            hair = along(own, ((bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2)) if leader else []
+
             def gap(x, y):  # from the box's nearest edge to a point
                 return ((max(bb.x0 - x, 0, x - bb.x1)) ** 2 + (max(bb.y0 - y, 0, y - bb.y1)) ** 2) ** 0.5
             mine = gap(*own)
             out = not (ax.bbox.x0 + r < bb.x0 and bb.x1 < ax.bbox.x1 - r and ax.bbox.y0 < bb.y0 and bb.y1 < ax.bbox.y1)
-            return (1000 * out + 100 * sum(bb.overlaps(b) for b in boxes)
+            return (1000 * out + 100 * sum(bb.overlaps(b) or any(b.contains(x, y) for x, y in hair) for b in boxes)
                     + 40 * sum(bb.x0 - r < x < bb.x1 + r and bb.y0 - r < y < bb.y1 + r for x, y in dots)
                     + 30 * sum(any(bb.x0 - 3 < x < bb.x1 + 3 and bb.y0 - 3 < y < bb.y1 + 3 for x, y in line)
                                for line in lines)
-                    + 20 * (not ambiguous_ok and any(gap(x, y) < mine for x, y in dots)))
+                    + 20 * (not leader and any(gap(x, y) < mine for x, y in dots)))
 
         near = [(dx * k, dy) for k in (1, 2) for dx, dy in ((-9, 0), (9, 0), (-9, -11), (-9, 11), (9, -11), (9, 11),
                                                             (-9, -22), (-9, 22), (9, -22), (9, 22))]
@@ -390,7 +479,7 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
                 # the text's own box: an Annotation's extent also spans its hairline
                 t.update_positions(renderer)
                 bb = matplotlib.text.Text.get_window_extent(t, renderer).expanded(1.05, 1.15)
-                c = clash(bb, ax.transData.transform(xy), ambiguous_ok=leader) + 5 * leader
+                c = clash(bb, ax.transData.transform(xy), leader=leader) + 5 * leader
                 if best is None or c < best[0]:
                     if best:
                         best[1].remove()
@@ -400,22 +489,33 @@ def draw(pts: list[dict], out: Path, proxy: bool) -> None:
                 if c == 0:
                     break
             boxes.append(best[2])
-    axes[1].set_title("Quality against speed", loc="left", fontweight="bold")
-    axes[2].set_title("Quality against storage", loc="left", fontweight="bold")
+    axes[1].set_title("Quality against speed, our setups", loc="left", fontweight="bold")
+    axes[2].set_title("Quality against storage, our setups", loc="left", fontweight="bold")
     for ax in axes:
         ax.spines[["top", "right"]].set_visible(False)
     handles = [plt.Line2D([], [], ls="", marker="o", ms=9, color=ink, label="ASR alone"),
                plt.Line2D([], [], ls="", marker="^", ms=9, color=ink, label="ASR with built-in clean mode")]
     handles += [plt.Line2D([], [], ls="", marker="s", ms=9, color=FILL[run], mec=ink,
                            label=f"ASR + {CLEANUP[run][0]}") for run in runs]
+    if published:
+        handles.append(plt.Line2D([], [], ls="", marker="D", ms=8, color="white", mec=ink, label=KINDS["app"][0]))
     handles += [plt.Line2D([], [], ls="--", color=ink, label="Pareto front (larger markers lie on it)"),
                 plt.Line2D([], [], color=grey, marker=">", ms=5, label="speech model alone → with cleanup"),
                 plt.Line2D([], [], color=grey, ls=":", marker=">", ms=5, label="clean mode → with cleanup"),
                 plt.Line2D([], [], color=grey, alpha=0.6, lw=1, marker="_", ms=6, label="95% interval (capped line)")]
-    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False)
+    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 0.03))
+    if published:
+        fig.text(0.01, 0.012, f"Apps: scores on {published[0]['clips']} of the same clips from {SITE.removeprefix('https://')}/dictation-bench, read "
+                 f"{published[0]['read']}; there a draft needs no edit when 3 of 5 judges say so, here when Claude Opus 5.5 "
+                 "does. Characters edited has the same judge on both sides.", fontsize=9, color=grey)
     judge = "free stand-in: normalised match with the intended text" if proxy else judge_label(pts)
     fig.suptitle(f"Dictation setups on Voice Arena's 151 public Dictation Bench clips · {judge} · "
-                 f"Max (M1 Max, 64 GB) · {date.today().isoformat()}", x=0.01, ha="left", fontsize=11, color=grey)
+                 f"Max (M1 Max, 64 GB) · drawn {date.today().isoformat()}", x=0.01, y=0.957, ha="left", fontsize=11, color=grey)
+    if published:
+        ours = max(pts, key=lambda p: (p["ZER"], -p["AMEND"]))
+        above = sum(p["ZER"] > ours["ZER"] for p in published)
+        fig.text(0.01, 0.97, f"Our best setup leaves {100 * ours['ZER']:.0f}% of drafts needing no edit; {above} of "
+                 f"{len(published)} published dictation apps score higher", fontsize=16, fontweight="bold")
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out)
     print(f"wrote {out}")
@@ -425,10 +525,11 @@ def cmd_board(a) -> None:
     pts = arms(a.proxy)
     if not pts:
         sys.exit("no setups scored yet" + ("" if a.proxy else "; --proxy scores without the judge"))
-    print(table(pts, a.proxy))
+    published = [] if a.proxy else apps()
+    print(table(pts + published, a.proxy))
     (va.ROOT / ("board-proxy.json" if a.proxy else "board.json")).write_text(json.dumps(pts, indent=2))
     default = va.ROOT / "fig" / f"{date.today().isoformat()}-leaderboard{'-proxy' if a.proxy else ''}.png"
-    draw(pts, Path(a.out) if a.out else default, a.proxy)
+    draw(pts, published, Path(a.out) if a.out else default, a.proxy)
 
 
 def main() -> None:
@@ -437,6 +538,7 @@ def main() -> None:
     c = sub.add_parser("csv")
     c.add_argument("--system", required=True)
     c.set_defaults(fn=cmd_csv)
+    sub.add_parser("apps").set_defaults(fn=cmd_apps)
     b = sub.add_parser("board")
     b.add_argument("--proxy", action="store_true", help="the free stand-in score, no judge")
     b.add_argument("--out")
