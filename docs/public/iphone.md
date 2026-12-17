@@ -136,7 +136,8 @@ In **Notes**, tap the microphone to record and **Stop and save** to keep the tex
 On an iPhone with an Action button, open iOS **Settings** › **Action Button** › **Shortcut** › **Choose a Shortcut**.
 Under **v2t**, choose **Record a Voice Note**. Press and hold the button to start. Press and hold again, or tap
 **Save** on the recording Live Activity, to stop and save. The shortcut needs microphone access, a prepared speech
-model and Live Activities enabled for v2t. iOS may ask you to unlock or bring v2t forward.
+model and Live Activities enabled for v2t. iOS may ask you to unlock or bring v2t forward. v2t's **Settings** ›
+**Notes** › **Action button** shows the same steps on the iPhone.
 
 v2t transcribes on the device and keeps notes there, separate from History. Open a note to copy or share its text.
 If saving is interrupted, **Finish saving note** in Notes retries the stopped recording.

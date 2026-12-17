@@ -84,6 +84,9 @@ struct SettingsPage: View {
         LayoutRows()
         PersonalLearningRows()
       }
+      if ActionButton.isOnThisDevice {
+        Section("Notes") { ActionButtonRow() }
+      }
       Section {
         let permissions = PermissionsPage.summary(keyboardSeen: keyboardSeen, microphone: AVAudioApplication.shared.recordPermission)
         NavigationLink { PermissionsPage(keyboardSeen: keyboardSeen) } label: {

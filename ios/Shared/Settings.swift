@@ -193,6 +193,14 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: Self.localCleanupUsableKey) }
   }
 
+  /// When Record a Voice Note last started a note from outside the app (the Action button, Siri or Shortcuts; iOS does
+  /// not say which). Set, it has been set up at least once, so the hint in an empty Notes goes (#365).
+  static let noteShortcutRanKey = "noteShortcutRan"
+  var noteShortcutRan: Date? {
+    get { (defaults.object(forKey: Self.noteShortcutRanKey) as? Double).map(Date.init(timeIntervalSince1970:)) }
+    set { defaults.set(newValue?.timeIntervalSince1970, forKey: Self.noteShortcutRanKey) }
+  }
+
   /// Learn personal word and next-word counts on this device from what the user types (#191).
   static let personalLearningKey = "personalLearning"
   var personalLearningEnabled: Bool {

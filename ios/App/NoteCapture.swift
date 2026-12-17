@@ -78,6 +78,7 @@ import V2TSpeech
     starting = true
     defer { starting = false }
     try await start(requireActivity: true)
+    Settings.shared.noteShortcutRan = .now  // set up, so the empty Notes page stops saying how (#365)
     return .recording
   }
 
