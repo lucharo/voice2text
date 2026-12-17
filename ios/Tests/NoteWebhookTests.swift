@@ -15,10 +15,10 @@ import Testing
     settings.defaults.removePersistentDomain(forName: name)
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [FakeAddress.self]
-    let webhook = NoteWebhook(store: store, settings: settings, keychain: KeychainItem(service: name),
+    let webhook = NoteWebhook(store: store, settings: settings,
                               outgoing: folder.appending(path: "Outgoing"), configuration: configuration)
     webhook.turn(on: on)
-    webhook.set(address: address, secret: "sesame")
+    webhook.set(address: address)
     return webhook
   }
 
@@ -31,17 +31,17 @@ import Testing
     try #require(done())
   }
 
-  @Test func aSavedNoteIsPostedWithTheSecretAndMarkedSent() async throws {
+  @Test func aSavedNoteIsPostedToTheLinkAndMarkedSent() async throws {
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = NoteStore(directory: folder), webhook = try webhook(store), note = note()
-    defer { webhook.set(address: "", secret: "") }
+    defer { webhook.set(address: "") }
     try store.save(note)
     webhook.send(note)
     try await wait { store.notes.first?.sending == .sent }
 
     let request = try #require(FakeAddress.requests(to: host).first)
     #expect(request.method == "POST")
-    #expect(request.authorization == "Bearer sesame")
+    #expect(request.authorization == nil)  // a key travels inside the link
     #expect(request.contentType == "application/json")
     let reopened = NoteStore(directory: folder)
     reopened.load()
@@ -58,12 +58,12 @@ import Testing
   @Test func aNoteThatFailsWaitsWithTheReasonAndIsSentOnATryLater() async throws {
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = NoteStore(directory: folder), webhook = try webhook(store), note = note()
-    defer { webhook.set(address: "", secret: "") }
+    defer { webhook.set(address: "") }
     FakeAddress.answer(host, with: 503)
     try store.save(note)
     webhook.send(note)
     try await wait { webhook.problems[note.id] != nil }
-    #expect(webhook.problems[note.id] == "The address answered 503.")
+    #expect(webhook.problems[note.id] == "The link answered 503.")
     #expect(store.notes.first?.sending == .waiting)
 
     FakeAddress.answer(host, with: 200)
@@ -76,7 +76,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: folder) }
     try NoteStore(directory: folder).save(note())
     let store = NoteStore(directory: folder), webhook = try webhook(store)
-    defer { webhook.set(address: "", secret: "") }
+    defer { webhook.set(address: "") }
     await webhook.sendWaiting()
     try await wait { store.notes.first?.sending == .sent }
     #expect(FakeAddress.requests(to: host).count == 1)
@@ -88,7 +88,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: fixture.dir) }
     let dictation = try fixture.service(StubSpeech(), loadedBefore: true, recorder: StoppedAudio())
     let store = NoteStore(directory: folder), webhook = try webhook(store, on: false)
-    defer { webhook.set(address: "", secret: "") }
+    defer { webhook.set(address: "") }
     let capture = NoteCapture(dictation: dictation, store: store, webhook: webhook)
     try await capture.start(requireActivity: false)
     await capture.stopInApp()
@@ -107,7 +107,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: fixture.dir) }
     let dictation = try fixture.service(StubSpeech(), loadedBefore: true, recorder: StoppedAudio())
     let store = NoteStore(directory: folder), webhook = try webhook(store)
-    defer { webhook.set(address: "", secret: "") }
+    defer { webhook.set(address: "") }
     FakeAddress.answer(host, with: 503)
     let capture = NoteCapture(dictation: dictation, store: store, webhook: webhook)
     try await capture.start(requireActivity: false)
@@ -123,7 +123,7 @@ import Testing
   @Test func turningItOffKeepsWaitingNotesHere() async throws {
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = NoteStore(directory: folder), webhook = try webhook(store), note = note()
-    defer { webhook.set(address: "", secret: "") }
+    defer { webhook.set(address: "") }
     FakeAddress.answer(host, with: 503)
     try store.save(note)
     webhook.send(note)
@@ -137,7 +137,7 @@ import Testing
   @Test func aDeletedNoteStaysDeleted() async throws {
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = NoteStore(directory: folder), webhook = try webhook(store), note = note()
-    defer { webhook.set(address: "", secret: "") }
+    defer { webhook.set(address: "") }
     try store.save(note)
     webhook.send(note)
     try store.delete(note.id)
@@ -152,11 +152,13 @@ import Testing
     #expect(notes.first?.sending == nil)
   }
 
-  @Test func theSecretIsInTheKeychainAndNotInTheSettings() throws {
-    let store = NoteStore(directory: folder), webhook = try webhook(store)
-    #expect(webhook.secret == "sesame")
-    webhook.set(address: address, secret: "")
-    #expect(webhook.secret.isEmpty)
+  @Test(arguments: [
+    ("v2t://send-notes?link=https%3A%2F%2Fexample.com%2Fring%2Fv2t%2Fk3y", "https://example.com/ring/v2t/k3y"),
+    ("v2t://send-notes?link=https://example.com/ring/v2t/k3y", "https://example.com/ring/v2t/k3y"),
+    ("v2t://send-notes?link=http%3A%2F%2Fexample.com", nil), ("v2t://send-notes", nil),
+    ("v2t://notes?link=https%3A%2F%2Fexample.com", nil), ("https://send-notes?link=https%3A%2F%2Fexample.com", nil),
+  ] as [(String, String?)]) func aSetupLinkGivesAnHttpsLinkOnly(url: String, link: String?) throws {
+    #expect(NoteWebhook.setupLink(from: try #require(URL(string: url)))?.absoluteString == link)
   }
 
   @Test(arguments: [
@@ -168,9 +170,9 @@ import Testing
 
   @Test(arguments: [
     (200, "POST", nil), (204, "POST", nil),
-    (200, "GET", "The address redirects to https://a.example/n. Use that one."),
-    (401, "POST", "The address refused it (401). Check the secret."),
-    (500, "POST", "The address answered 500."),
+    (200, "GET", "The link redirects to https://a.example/n. Use that one."),
+    (401, "POST", "The link was refused (401). Copy it again in full."),
+    (500, "POST", "The link answered 500."),
   ] as [(Int, String, String?)]) func aNoteArrivedOnlyIfThePostWasAnswered(status: Int, method: String, problem: String?) throws {
     let response = HTTPURLResponse(url: try #require(URL(string: "https://a.example/n")), statusCode: status, httpVersion: nil, headerFields: nil)
     #expect(NoteWebhook.problem(response: response, method: method, error: nil) == problem)
@@ -179,7 +181,7 @@ import Testing
   @Test func aLateAnswerFromAnOldAddressChangesNothing() throws {
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = NoteStore(directory: folder), webhook = try webhook(store), note = note()
-    defer { webhook.set(address: "", secret: "") }
+    defer { webhook.set(address: "") }
     try store.save(note)
     let upload = NoteWebhook.Upload(note: note.id, attempt: 0)
     webhook.finished(upload, from: URL(string: "https://old.example/notes"), problem: nil)

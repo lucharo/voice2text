@@ -41,6 +41,7 @@ struct HomeTabs: View {
     .onOpenURL { url in
       if url.scheme == "v2t", url.host == "notes" { selectedTab = .notes }
     }
+    .modifier(NoteSetupLinkModifier())
   }
 }
 
