@@ -1,0 +1,146 @@
+import XCTest
+
+/// Sending saved notes to an address (#364): off at first, https only, and what a note says about its sending. The
+/// parts that need an address to answer run against tools/note_server.py (V2T_NOTE_SERVER, "https://localhost:8443"),
+/// whose certificate the Simulator must trust; without it they are skipped.
+@MainActor final class NoteWebhookUITests: XCTestCase {
+  let app = XCUIApplication.v2t()
+  private let id = UUID().uuidString  // the server remembers the notes it has had
+  private var status: XCUIElement { app.descendants(matching: .any)["v2t.note.sending"].firstMatch }
+
+  private func launch(keepNotes: Bool = false) {
+    continueAfterFailure = false
+    let seed = #"[{"id":"\#(id)","date":\#(Date().timeIntervalSinceReferenceDate),"text":"Ask Sam about the train on Friday."}]"#
+    app.launchEnvironment["V2T_NOTES"] = keepNotes ? nil : seed
+    app.launch()
+  }
+
+  private func server() throws -> String {
+    let server = ProcessInfo.processInfo.environment["V2T_NOTE_SERVER"] ?? ""
+    try XCTSkipIf(server.isEmpty, "no address to answer (V2T_NOTE_SERVER)")
+    return server
+  }
+
+  private func openPage() {
+    app.tabBars.buttons["Settings"].tap()
+    if app.textFields["v2t.webhook.address"].waitForExistence(timeout: 1) { return }  // the tab kept the page open
+    let row = app.descendants(matching: .any)["v2t.webhook.open"].firstMatch
+    reveal(row, in: app)
+    row.tap()
+  }
+
+  private func turnOn() {
+    app.switches["v2t.webhook.on"].firstMatch.switches.firstMatch.tap()
+    XCTAssertTrue(app.textFields["v2t.webhook.address"].waitForExistence(timeout: 5))
+  }
+
+  private func type(address: String) {
+    let field = app.textFields["v2t.webhook.address"]
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()  // the cursor after the old address
+    if let old = field.value as? String, old.hasPrefix("http"), old != field.placeholderValue {
+      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+    }
+    field.typeText(address + "\n")
+  }
+
+  private func openNote() {
+    app.tabBars.buttons["Notes"].tap()
+    if app.navigationBars["Note"].waitForExistence(timeout: 1) { return }
+    let note = app.staticTexts["Ask Sam about the train on Friday."].firstMatch
+    XCTAssertTrue(note.waitForExistence(timeout: 5))
+    note.tap()
+    if !app.navigationBars["Note"].waitForExistence(timeout: 3) { note.tap() }  // a tap while the tab changes is lost
+  }
+
+  private func waitForStatus(_ text: String, timeout: TimeInterval = 15) {
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: timeout), text)
+  }
+
+  func testItIsOffUntilTurnedOnAndTakesOnlyHttps() {
+    launch()
+    openNote()
+    XCTAssertFalse(app.buttons["v2t.note.send"].exists)
+    openPage()
+    XCTAssertFalse(app.textFields["v2t.webhook.address"].exists)
+    shot("webhook-off")
+    turnOn()
+    type(address: "http://example.com")
+    waitForStatus("must start with https")
+    XCTAssertFalse(app.buttons["v2t.webhook.test"].isEnabled)
+    shot("webhook-not-https")
+    type(address: "https://example.com/notes")
+    XCTAssertTrue(app.buttons["v2t.webhook.test"].isEnabled)
+  }
+
+  func testATestAndANoteArrive() throws {
+    let server = try server()
+    launch()
+    openPage()
+    turnOn()
+    type(address: server + "/moved")
+    app.buttons["v2t.webhook.test"].tap()
+    waitForStatus("redirects")
+    type(address: server + "/notes")
+    app.secureTextFields["v2t.webhook.secret"].tap()
+    app.secureTextFields["v2t.webhook.secret"].typeText("sesame\n")
+    app.buttons["v2t.webhook.test"].tap()
+    waitForStatus("The test arrived")
+    shot("webhook-test-arrived")
+
+    openNote()
+    waitForStatus("Not sent")
+    app.buttons["v2t.note.send"].tap()
+    waitForStatus("Sent")
+    shot("webhook-note-sent")
+  }
+
+  func testAFailedNoteSaysWhyAndGoesOnTryNow() throws {
+    let server = try server()
+    launch()
+    openPage()
+    turnOn()
+    type(address: server + "/once-503")
+    openNote()
+    app.buttons["v2t.note.send"].tap()
+    waitForStatus("answered 503")
+    shot("webhook-note-waiting")
+    app.buttons["v2t.note.send"].tap()
+    waitForStatus("Sent")
+  }
+
+  /// Only a redirect that carries the note on counts; the other kind ends on a page that answers 200 without it.
+  func testARedirectThatDropsTheNoteIsNoDelivery() throws {
+    let server = try server()
+    launch()
+    openPage()
+    turnOn()
+    type(address: server + "/moved")
+    openNote()
+    app.buttons["v2t.note.send"].tap()
+    waitForStatus("redirects")
+    openPage()
+    type(address: server + "/moved-with-note")
+    app.buttons["v2t.webhook.test"].tap()
+    waitForStatus("The test arrived")
+    openNote()
+    waitForStatus("Sent")
+  }
+
+  /// The upload is iOS's, so it goes on when v2t is gone, and iOS wakes v2t to hear how it went. /slow refuses a note
+  /// it already has, so one sent twice would still be waiting.
+  func testANoteGoesWithTheAppClosed() throws {
+    let server = try server()
+    launch()
+    openPage()
+    turnOn()
+    type(address: server + "/slow")
+    openNote()
+    app.buttons["v2t.note.send"].tap()
+    waitForStatus("Waiting to send")
+    app.terminate()
+    sleep(12)  // /slow answers after 8 s
+    launch(keepNotes: true)
+    openNote()
+    waitForStatus("Sent")
+  }
+}

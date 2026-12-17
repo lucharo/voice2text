@@ -12,6 +12,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 - The first launch walks you through adding the keyboard and downloading speech, one step a screen, once.
 - A fifth tab, **Notes**, keeps voice notes on this device. Add **Record a Voice Note** to the iPhone's Action button for quick capture, and stop to save from the same button or the recording Live Activity.
 - On an iPhone with an Action button, **Settings › Notes › Action button** shows how to put **Record a Voice Note** on it, and an empty Notes tab links there until the shortcut has recorded its first note.
+- **Settings › Notes › Send notes** can post each note you save to an `https` address of yours. Off by default: turned on, the note's text, date and id leave the device, never the recording. A note with no signal is sent later, and an open note says whether it was sent.
 - When a better speech model comes out, one line on the Try tab offers it: tap Switch and keep dictating on the old one until the new one is ready.
 - Your recent dictations are in the keyboard: tap the clock in the suggestion bar, or hold the mic key, to see them; tap one to type it again or hold it to copy it, and ✕ to go back.
 - After a dictation the keyboard stays ready for the next one, with the mic and a clock for your recent dictations; the keyboard key brings the letters back.

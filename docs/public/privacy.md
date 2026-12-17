@@ -5,7 +5,13 @@ receives nothing about you or your use of it.
 
 ## On iPhone and iPad
 
-- **Your speech** is transcribed on the device. The recording and the text stay on it.
+- **Your speech** is transcribed on the device. The recording stays on it, and so does the text, unless you
+  send your notes somewhere (below).
+- **Voice notes** are kept on the device until you delete them. If you turn on **Send saved notes** in
+  **Settings › Notes**, off by default, v2t sends the text, date and id of each note you save to the one
+  `https` address you enter. Recordings are never sent. What happens to a note there, or where the address
+  passes it on to, is up to whoever runs it; v2t's maintainer never sees it. If you set a secret for the address, it is kept in the
+  device's keychain.
 - **What you type** with the v2t keyboard stays on the device, apart from the words you keep
   (below). When **Learn from typing** is on, the keyboard keeps local counts of words and word pairs
   you type and keep so next-word suggestions and autocorrect adapt to your writing; it stores counts
@@ -21,7 +27,7 @@ receives nothing about you or your use of it.
   maintainer cannot see it, and it counts toward your iCloud storage. The words are encrypted on
   the device before they go; with Advanced Data Protection on, only your devices hold the keys.
   Nothing else goes to iCloud: never audio.
-- **The speech model download** is the one time v2t itself uses the network. When you tap Download, the
+- **The speech model download** is the only other time v2t itself uses the network. When you tap Download, the
   app fetches the model's files from [Hugging Face](https://huggingface.co/privacy), which, like any
   website, sees your device's IP address. v2t sends nothing else with the request.
 

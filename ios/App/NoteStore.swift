@@ -5,6 +5,10 @@ struct VoiceNote: Codable, Identifiable, Equatable {
   let id: UUID
   let date: Date
   var text: String
+  /// Where the note stands with the address it goes to (NoteWebhook); nil for one that stays on this device.
+  var sending: Sending?
+
+  enum Sending: String, Codable { case waiting, sent }
 }
 
 /// Notes stay in the app container. The Action button can save while the phone is locked after its first unlock.
@@ -29,6 +33,15 @@ struct VoiceNote: Codable, Identifiable, Equatable {
     var updated = notes.filter { $0.id != note.id }
     updated.append(note)
     try write(updated.sorted { $0.date > $1.date })
+  }
+
+  /// Does nothing for a note deleted meanwhile.
+  func setSending(_ sending: VoiceNote.Sending?, for id: VoiceNote.ID) throws {
+    try loadIfNeeded()
+    guard let index = notes.firstIndex(where: { $0.id == id }), notes[index].sending != sending else { return }
+    var updated = notes
+    updated[index].sending = sending
+    try write(updated)
   }
 
   func delete(_ id: VoiceNote.ID) throws {
@@ -57,6 +70,13 @@ struct VoiceNote: Codable, Identifiable, Equatable {
       if let name = recording.audio { UnfinishedAudio.remove(name, in: pendingDirectory) }
     }
   }
+
+  #if targetEnvironment(simulator)
+  func replaceFile(with data: Data) {
+    try? prepareDirectory()
+    try? data.write(to: file)
+  }
+  #endif
 
   private func loadIfNeeded() throws {
     guard !loaded else { return }

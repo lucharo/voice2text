@@ -201,6 +201,16 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue?.timeIntervalSince1970, forKey: Self.noteShortcutRanKey) }
   }
 
+  /// Post each saved note to `noteWebhookAddress` (#364). Off until turned on; its secret is in the keychain, not here.
+  var noteWebhookOn: Bool {
+    get { defaults.bool(forKey: "noteWebhookOn") }
+    set { defaults.set(newValue, forKey: "noteWebhookOn") }
+  }
+  var noteWebhookAddress: String {
+    get { defaults.string(forKey: "noteWebhookAddress") ?? "" }
+    set { defaults.set(newValue, forKey: "noteWebhookAddress") }
+  }
+
   /// Learn personal word and next-word counts on this device from what the user types (#191).
   static let personalLearningKey = "personalLearning"
   var personalLearningEnabled: Bool {

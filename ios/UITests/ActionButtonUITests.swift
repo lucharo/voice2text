@@ -17,9 +17,10 @@ import XCTest
     try skipWithoutTheButton()
     continueAfterFailure = false
     app.launchEnvironment["V2T_NOTE_SHORTCUT_RAN"] = shortcutRan ? "1" : "0"
+    app.launchEnvironment["V2T_NOTES"] = "[]"
     app.launch()
     app.tabBars.buttons["Notes"].tap()
-    try XCTSkipUnless(app.staticTexts["No notes yet"].waitForExistence(timeout: 5), "this Simulator already has notes")
+    XCTAssertTrue(app.staticTexts["No notes yet"].waitForExistence(timeout: 5))
   }
 
   func testAnEmptyNotesTabShowsTheStepsUntilTheShortcutHasRun() throws {

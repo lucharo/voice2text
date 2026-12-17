@@ -84,8 +84,9 @@ struct SettingsPage: View {
         LayoutRows()
         PersonalLearningRows()
       }
-      if ActionButton.isOnThisDevice {
-        Section("Notes") { ActionButtonRow() }
+      Section("Notes") {
+        if ActionButton.isOnThisDevice { ActionButtonRow() }
+        NoteWebhookRow()
       }
       Section {
         let permissions = PermissionsPage.summary(keyboardSeen: keyboardSeen, microphone: AVAudioApplication.shared.recordPermission)
@@ -403,6 +404,7 @@ struct PersonalLearningRows: View {
 /// What iOS lets the keyboard and the app do, asked for during onboarding and kept here afterwards.
 struct PermissionsPage: View {
   @EnvironmentObject var dictation: DictationService
+  @Environment(NoteCapture.self) private var notes
   let keyboardSeen: Date?
 
   /// The home screen row's value: "Needs you" while the keyboard has not opened with Full Access or the microphone
@@ -422,7 +424,9 @@ struct PermissionsPage: View {
         VStack(alignment: .leading, spacing: 6) {
           Text(keyboardSeen == nil
             ? "iOS tells v2t the keyboard is on only once it opens: switch to it in Try it with the globe key."
-            : "Nothing you type or say leaves this \(dictation.recommendation.deviceName).")
+            : notes.webhook?.isSending == true
+              ? "Saved notes go to the address you chose. Nothing else you type or say leaves this \(dictation.recommendation.deviceName)."
+              : "Nothing you type or say leaves this \(dictation.recommendation.deviceName).")
           Text("To hide Apple's own mic button below the keyboard, turn off Enable Dictation in Settings › General › Keyboard.")
             .accessibilityIdentifier("v2t.permissions.dictationTip")
         }

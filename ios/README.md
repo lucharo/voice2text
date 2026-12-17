@@ -21,6 +21,11 @@ xcrun simctl spawn <udid> defaults write com.apple.Preferences DidShowContinuous
 (cd Packages/V2TSpeech && swift test)         # the speech engine's model choice, files and progress, on the Mac
 ```
 
+The UI tests that send notes to an address ([#364](https://github.com/lucharo/voice2text/issues/364)) are skipped unless
+one answers. Make a certificate authority and a certificate for `localhost`, trust the authority on the Simulator
+(`xcrun simctl keychain <udid> add-root-cert ca.pem`), run `python3 tools/note_server.py leaf.pem leaf.key 8443`, and
+pass `TEST_RUNNER_V2T_NOTE_SERVER=https://localhost:8443` to `xcodebuild test`.
+
 Set `V2T_TEAM` to your Apple development team if it is not the default. `tools/ExportOptions.plist` exports an
 archive to App Store Connect for TestFlight (`xcodebuild -exportArchive … -exportOptionsPlist tools/ExportOptions.plist`);
 with another team, change its `teamID` too.
