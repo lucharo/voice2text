@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- The keyboard switches back to letters after numbers or punctuation without rebuilding the swipe dictionary each time.
 - **Settings › Advanced › Cleanup model** adds **Faster cleanup** (Qwen2.5 0.5B on the Neural Engine, 584 MB download) beside Apple Intelligence, which stays the default. On an iPhone 16 Pro over 188 dictations it took 1.13 s against 2.53 s for Apple Intelligence, and also runs on supported iPhones without Apple Intelligence, though it leaves more filler words in (55% against 23%).
 - Debugging's keyboard log now records taps hit-tested into the keys that a gesture recogniser cancelled before they reached them, so dropped letters name the recogniser that took them.
 - With Nemotron, turn on **Settings › Advanced › Dictate in the keyboard** to stay in your app when **Keep the mic ready** is off. Leaving your app or locking the screen ends an in-keyboard recording.
