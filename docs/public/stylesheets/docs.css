@@ -673,16 +673,21 @@ body:has(.finder[open]) { overflow: hidden }
 
 /* Home: the four pillars */
 .pillars { padding-block: 104px 8px }
-.pillars h2 { max-width: 22ch }
-.pillars-intro { max-width: 62ch; margin-top: 16px; font-size: 17px; line-height: 1.6; color: var(--muted); text-wrap: pretty }
-.pillars ol { list-style: none; padding: 0; margin: 48px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 4% }
-.pillars li { display: flex; flex-direction: column; padding-top: 18px; border-top: 1px solid var(--line) }
-.pillars li > span { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums }
-.pillars li > span::before { counter-increment: pillar; content: counter(pillar, decimal-leading-zero) "  "; white-space: pre }
-.pillars ol { counter-reset: pillar }
-.pillars h3 { font-size: 17px; font-weight: 500; letter-spacing: -.012em; margin: 8px 0 8px; color: var(--ink) }
-.pillars p { font-size: 14px; line-height: 1.58; color: var(--muted); text-wrap: pretty; flex: 1 }
-.pillars li > a { margin-top: 14px; font-size: 14px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line) }
-.pillars li > a:hover { text-decoration-color: currentColor }
+.pillars h2 { max-width: 24ch }
+.pillars-intro { max-width: 60ch; margin-top: 14px; font-size: 17px; line-height: 1.6; color: var(--muted); text-wrap: pretty }
+.pillars ol { list-style: none; padding: 0; margin: 44px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 36px 3.2%; counter-reset: pillar }
+.pillars li > a { display: flex; flex-direction: column; height: 100%; color: inherit; text-decoration: none }
+.pillar-shot { aspect-ratio: 1398 / 930; margin: 0 0 16px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--surface) }
+.pillar-shot img { display: block; width: 100%; height: 100%; object-fit: cover }
+.pillar-diagram { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; padding: 12px; text-align: center }
+.pillar-diagram .word { font-size: 22px; font-weight: 500; color: var(--ink); padding: 6px 14px; border: 1.5px dashed var(--wire); border-radius: 9px }
+.pillar-diagram .stat { font-size: 40px; font-weight: 500; letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; line-height: 1 }
+.pillar-diagram .uses { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted) }
+.pillars li > a > span { font-size: 13px; color: var(--muted) }
+.pillars li > a > span::before { counter-increment: pillar; content: counter(pillar, decimal-leading-zero) "  "; white-space: pre }
+.pillars h3 { font-size: 17px; font-weight: 500; letter-spacing: -.012em; margin: 6px 0 6px; color: var(--ink) }
+.pillars li p { font-size: 14px; line-height: 1.55; color: var(--muted); text-wrap: pretty }
+.pillars li > a:hover h3 { text-decoration: underline; text-underline-offset: 3px }
+.pillars li > a:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 14px }
 @media (max-width: 1000px) { .pillars ol { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
-@media (max-width: 700px) { .pillars { padding-block: 72px 0 } .pillars ol { grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 34px } .pillars p { font-size: 15px } .pillars-intro { font-size: 16px } }
+@media (max-width: 700px) { .pillars { padding-block: 72px 0 } .pillars ol { gap: 30px 16px; margin-top: 30px } .pillars li p { font-size: 14px } .pillars-intro { font-size: 16px } .pillars h3 { font-size: 16px } .pillar-diagram .stat { font-size: 30px } .pillar-diagram .word { font-size: 17px } .pillar-diagram .uses { font-size: 11.5px } }
