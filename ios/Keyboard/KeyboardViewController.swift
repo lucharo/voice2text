@@ -153,6 +153,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     bar.onDismiss = { [weak self] in self?.dismissKeyboard() }
     bar.onHistory = { [weak self] in self?.showHistory(true) }
     bar.showsHistory = true
+    bar.onStrip = { [weak self] in self?.showHistory(true, ready: true) }
     bar.showsDismiss = !layout.form.isPad
     panel.onStop = { [weak self] in
       guard let self else { return }
@@ -242,6 +243,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     emojiSearch?.refresh()
     dictation.attach()
     panel.canChooseMicrophone = hasFullAccess || Settings.shared.previewRecording != nil
+    bar.showsStrip = Settings.shared.keyboardPrototype == "B"  // PROTOTYPE (#375)
+    if Settings.shared.previewRecording == nil, opensAsDictation, !fieldNumeric {  // a number field keeps its digits
+      showHistory(true, ready: true)
+      historyPanel?.status = "Ready to dictate"
+    }
     if let p = Settings.shared.previewRecording {
       if p == "ready" {
         showHistory(true, ready: true)  // UI tests: the keyboard as it stays after a dictation (#282)
@@ -808,10 +814,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// Shows the recent dictations over the bar and the keys (the bar's clock, or a held mic key), or the ready strip
   /// after a dictation (`ready`), or takes them away.
+  /// The keyboard opens as it was left (#375): the ready strip once it has shown, the letters once its keyboard
+  /// key brings them back. Kept in the keyboard's own defaults, which need no Full Access.
+  private var opensAsDictation: Bool {
+    get { UserDefaults.standard.bool(forKey: "opensAsDictation") }
+    set { UserDefaults.standard.set(newValue, forKey: "opensAsDictation") }
+  }
+
   private func showHistory(_ on: Bool, ready: Bool = false) {
     historyPanel?.removeFromSuperview()
     historyPanel = nil
     if !on || ready { listFromReady = nil }
+    if on, ready { opensAsDictation = true }
     if on {
       if emojiPanel != nil { showEmoji(false) }
       if emojiSearch != nil { endEmojiSearch(); showEmoji(false) }
@@ -832,6 +846,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       p.onClose = { [weak self] in self?.closeList() }
       p.onLetters = { [weak self] in
         guard let self else { return }
+        opensAsDictation = false
         showHistory(false)
         if keyboardView.layout.page != .letters { refresh(page: .letters) }  // the keyboard key means letters, from any page
       }

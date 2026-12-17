@@ -121,6 +121,12 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: Self.keyboardRecordsItselfKey) }
   }
 
+  /// PROTOTYPE (#375), wipe me: which keyboard-mode version to show.
+  var keyboardPrototype: String? {
+    get { defaults.string(forKey: "keyboardPrototype") }
+    set { defaults.set(newValue, forKey: "keyboardPrototype") }
+  }
+
   var previewRecording: String? {
     get { defaults.string(forKey: "previewRecording") }
     set { defaults.set(newValue, forKey: "previewRecording") }

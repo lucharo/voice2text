@@ -67,6 +67,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     #endif
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
     Settings.shared.keyboardFixtureAudio = env["V2T_KEYBOARD_FIXTURE_AUDIO"]
+    Settings.shared.keyboardPrototype = env["V2T_KB_PROTO"]  // PROTOTYPE (#375)
     if let recordsItself = env["V2T_KEYBOARD_RECORDS_ITSELF"] {
       Settings.shared.keyboardRecordsItself = recordsItself == "1"
     }
