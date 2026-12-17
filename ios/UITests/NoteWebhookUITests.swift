@@ -1,6 +1,6 @@
 import XCTest
 
-/// Sending saved notes to an address (#364): off at first, https only, and what a note says about its sending. The
+/// Sending saved notes to a link (#364): off at first, https only, set up by a setup link, and what a note says about its sending. The
 /// parts that need an address to answer run against tools/note_server.py (V2T_NOTE_SERVER, "https://localhost:8443"),
 /// whose certificate the Simulator must trust; without it they are skipped.
 @MainActor final class NoteWebhookUITests: XCTestCase {
@@ -65,11 +65,51 @@ import XCTest
     shot("webhook-off")
     turnOn()
     type(address: "http://example.com")
-    waitForStatus("must start with https")
-    XCTAssertFalse(app.buttons["v2t.webhook.test"].isEnabled)
+    waitForStatus("starts with https")
     shot("webhook-not-https")
     type(address: "https://example.com/notes")
-    XCTAssertTrue(app.buttons["v2t.webhook.test"].isEnabled)
+    XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "starts with https")).firstMatch.exists)
+  }
+
+  /// A server's setup link fills the link in, after asking, and checks it at once.
+  func testASetupLinkAsksThenChecks() throws {
+    let server = ProcessInfo.processInfo.environment["V2T_NOTE_SERVER"] ?? ""
+    let link = server.isEmpty ? "https://example.com/notes" : server + "/notes"
+    launch()
+    var setup = try XCTUnwrap(URLComponents(string: "v2t://send-notes"))
+    setup.queryItems = [URLQueryItem(name: "link", value: link)]
+    app.open(try XCTUnwrap(setup.url))
+    let send = app.alerts.buttons["Send notes"]
+    XCTAssertTrue(send.waitForExistence(timeout: 10))
+    shot("webhook-setup-link")
+    send.tap()
+    XCTAssertTrue(app.textFields["v2t.webhook.address"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.textFields["v2t.webhook.address"].value as? String, link)
+    if !server.isEmpty { waitForStatus("Connected") }
+    shot("webhook-setup-checked")
+  }
+
+  /// A setup link opened while Send notes is open replaces the link there, and leaving that page keeps it.
+  func testASetupLinkWinsOverAnOpenEditor() throws {
+    launch()
+    openPage()
+    turnOn()
+    type(address: "https://old.example/notes")
+    var setup = try XCTUnwrap(URLComponents(string: "v2t://send-notes"))
+    setup.queryItems = [URLQueryItem(name: "link", value: "https://new.example/notes")]
+    // as a scanned code does; app.open would start v2t again and lose the open page
+    XCUIDevice.shared.system.open(try XCTUnwrap(setup.url))
+    let open = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+    if open.waitForExistence(timeout: 3) { open.tap() }
+    let send = app.alerts.buttons["Send notes"]
+    XCTAssertTrue(send.waitForExistence(timeout: 10))
+    send.tap()
+    app.buttons["Done"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Send notes"].waitForExistence(timeout: 5), "the page under the sheet is still open")
+    XCTAssertEqual(app.textFields["v2t.webhook.address"].firstMatch.value as? String, "https://new.example/notes")
+    app.navigationBars.buttons.element(boundBy: 0).tap()  // leave the page that showed the old link
+    openPage()
+    XCTAssertEqual(app.textFields["v2t.webhook.address"].value as? String, "https://new.example/notes")
   }
 
   func testATestAndANoteArrive() throws {
@@ -78,13 +118,9 @@ import XCTest
     openPage()
     turnOn()
     type(address: server + "/moved")
-    app.buttons["v2t.webhook.test"].tap()
     waitForStatus("redirects")
     type(address: server + "/notes")
-    app.secureTextFields["v2t.webhook.secret"].tap()
-    app.secureTextFields["v2t.webhook.secret"].typeText("sesame\n")
-    app.buttons["v2t.webhook.test"].tap()
-    waitForStatus("The test arrived")
+    waitForStatus("Connected")
     shot("webhook-test-arrived")
 
     openNote()
@@ -120,8 +156,7 @@ import XCTest
     waitForStatus("redirects")
     openPage()
     type(address: server + "/moved-with-note")
-    app.buttons["v2t.webhook.test"].tap()
-    waitForStatus("The test arrived")
+    waitForStatus("Connected")
     openNote()
     waitForStatus("Sent")
   }

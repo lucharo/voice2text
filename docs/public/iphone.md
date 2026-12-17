@@ -144,20 +144,27 @@ model and Live Activities enabled for v2t. iOS may ask you to unlock or bring v2
 v2t transcribes on the device and keeps notes there, separate from History. Open a note to copy or share its text.
 If saving is interrupted, **Finish saving note** in Notes retries the stopped recording.
 
-#### Send notes to an address
+#### Send notes to a link
 
-**Settings** › **Notes** › **Send notes** posts each note you save to an address of yours, such as a small server
-an agent reads from. It is off until you turn it on, and then each saved note's text, date and id leave the
-device. Recordings are never sent.
+**Settings** › **Notes** › **Send notes** posts each note you save to a link of yours: a Zapier, Make or n8n webhook,
+Home Assistant, or a small server an agent reads from. It is off until you turn it on, and then each saved note's
+text, date and id leave the device. Recordings are never sent.
 
-The address must start with `https://`. v2t sends a `POST` with this JSON, and counts any `2xx` answer as received:
+Paste the link and v2t checks it at once with a test note, then shows **Connected** or what went wrong. A link that
+needs a key carries it inside, as webhook links from those services already do; v2t sends nothing else. A server
+can skip the pasting: a QR code or button that opens `v2t://send-notes?link=<link>` (the link percent-encoded)
+fills it in, after v2t asks you. To have notes reach an agent on your computer, give it the
+`v2t-notes-receiver` skill (`v2t agents install skills claude`, or `codex` or `pi`): it sets up a small receiver,
+puts it online and shows the QR code.
+
+The link must start with `https://`. v2t sends a `POST` with this JSON, and counts any `2xx` answer as received:
 
 ```json
 {"date": "2026-12-17T08:13:09Z", "id": "6F9619FF-8B86-4D01-B42D-00CF4FC964FF", "text": "Ask Sam about the train on Friday."}
 ```
 
-If you enter a secret, it goes along as `Authorization: Bearer <secret>`. **Send a test** posts a made-up note with
-`"test": true` and shows how the address answered. If the address redirects, enter the one it redirects to: only a `307` or `308` carries the note on.
+The test note has `"test": true`. If the link redirects, use the one it redirects to: only a `307` or `308` carries
+the note on.
 
 v2t saves the note first and sends it second, also with the phone locked or v2t closed. With no signal or no
 answer it tries again, after a minute at first and then up to an hour apart. A note can arrive twice, always with
