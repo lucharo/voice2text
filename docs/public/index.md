@@ -29,6 +29,16 @@ template: home.html
 <figcaption>GPL-2.0 open source · Apple Silicon Mac · Free iOS app</figcaption>
 </figure>
 </section>
+<section class="pillars" aria-labelledby="pillars-title">
+<h2 id="pillars-title">Voice on top of a keyboard that already works</h2>
+<p class="pillars-intro">Adding voice should not make typing worse. v2t raises the floor: the keyboard is as good as the one it replaces, dictation sits on top, and the two learn from each other.</p>
+<ol>
+<li><span>Keyboard</span><h3>Typing as good as Apple's</h3><p>Swipe to type, autocorrect and suggestions in English and Spanish, drawn at 120 Hz with about 5 ms of work per tap. It learns the words you keep.</p><a href="iphone/#typing">Typing on iPhone →</a></li>
+<li><span>Dictation</span><h3>A panel that gets out of the way</h3><p>While you talk, the keyboard shrinks to a strip with a timer, a waveform, Cancel and Done, so more of your app stays in view. Afterwards it stays ready for the next dictation, with your recent ones a tap away.</p><a href="iphone/#dictate">Dictating on iPhone →</a></li>
+<li><span>Both together</span><h3>One dictionary for typing and voice</h3><p>A word you keep while typing stops being autocorrected, and cleanup spells it too. Names you add on the Mac reach the keyboard through your private iCloud.</p><a href="iphone/#what-happens-to-your-words">Your dictionary →</a></li>
+<li><span>Speed</span><h3>Neural Engine and GPU, measured</h3><p>Speech runs on the Neural Engine through Core ML, cleanup on the GPU through MLX. Long dictations are transcribed in pieces while you talk, so little is left when you stop. Each new on-device model is tested the same way and charted against the rest.</p><a href="benchmarks/#frontier">Benchmarks →</a></li>
+</ol>
+</section>
 <section class="try-it" aria-label="Dictation and installation">
 <ul class="benefits">
 <li><strong>Transcription stays offline:</strong> runs on device after a one-time model download.</li>
@@ -112,7 +122,6 @@ template: home.html
 </div>
 <div class="feature-list">
 <div><h3>Local first, with the right model</h3><p>Small, fast speech models tailored to speaking to an agent, where a small slip matters less than speed.</p></div>
-<div><h3>A keyboard as good as Apple's</h3><p>Swipe to type, autocorrect and suggestions in English and Spanish on iPhone and iPad, with no compromise.</p></div>
 <div><h3>Per-app cleanup with a word guard</h3><p>Keep terminals and code editors raw while tidying email and chat. The word guard checks edited words and numbers against what you said.</p></div>
 <div><h3>Measured on real hardware</h3><p>Clean speech, meetings, earnings calls and real Tube noise — every result published with its dataset and scorer.</p></div>
 </div>

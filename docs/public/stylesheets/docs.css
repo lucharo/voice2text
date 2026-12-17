@@ -670,3 +670,19 @@ body:has(.finder[open]) { overflow: hidden }
   .bench-badge { display: inline; margin-left: 8px }
   .bench-tab { flex: 1 1 42% }
 }
+
+/* Home: the four pillars */
+.pillars { padding-block: 104px 8px }
+.pillars h2 { max-width: 22ch }
+.pillars-intro { max-width: 62ch; margin-top: 16px; font-size: 17px; line-height: 1.6; color: var(--muted); text-wrap: pretty }
+.pillars ol { list-style: none; padding: 0; margin: 48px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 4% }
+.pillars li { display: flex; flex-direction: column; padding-top: 18px; border-top: 1px solid var(--line) }
+.pillars li > span { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums }
+.pillars li > span::before { counter-increment: pillar; content: counter(pillar, decimal-leading-zero) "  "; white-space: pre }
+.pillars ol { counter-reset: pillar }
+.pillars h3 { font-size: 17px; font-weight: 500; letter-spacing: -.012em; margin: 8px 0 8px; color: var(--ink) }
+.pillars p { font-size: 14px; line-height: 1.58; color: var(--muted); text-wrap: pretty; flex: 1 }
+.pillars li > a { margin-top: 14px; font-size: 14px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line) }
+.pillars li > a:hover { text-decoration-color: currentColor }
+@media (max-width: 1000px) { .pillars ol { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (max-width: 700px) { .pillars { padding-block: 72px 0 } .pillars ol { grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 34px } .pillars p { font-size: 15px } .pillars-intro { font-size: 16px } }
