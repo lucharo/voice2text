@@ -30,12 +30,11 @@ It installs `uv` if needed, installs the local engine on Python 3.13, verifies a
 
 **Prefer no Terminal?** Download `Voice2Text.dmg` from the [latest release](https://github.com/lucharo/voice2text/releases/latest), drag **Voice2Text** to **Applications**, and open it. First-time setup installs the local engine automatically.
 
-On a new install, **Voice2Text** walks you through setup one step at a time:
+On a new install, **Voice2Text** walks you through three steps:
 
-1. **Microphone** and **Accessibility** permissions (the screen moves on by itself once granted).
-2. **Speech model**: installs the local engine if needed and downloads Parakeet v3 for the Neural Engine once (~630 MB), with progress shown.
-3. **Cleanup**: off unless you turn it on. When enabled, per-app rules keep terminals and code editors raw while tidying email, chat and browsers.
-4. **Try it & Start at login**: test **Fn** right in the setup box, change your hotkey (or set **Press 🌐 key to** to **Do Nothing** in Keyboard Settings), and tick **Start Voice2Text at login**.
+1. **Permissions**: **Microphone** and **Accessibility** (the screen moves on by itself once both are granted).
+2. **Speech & cleanup**: installs the local engine if needed and downloads Parakeet v3 for the Neural Engine once (~630 MB), with progress shown. Cleanup starts **By app** (recommended): email, chat and browsers are tidied, while terminals, code editors and coding agents get your words as heard, for speed. Choose **Off** or **Every app** instead.
+3. **Try it**: test **Fn** right in the setup box, change your hotkey (or set **Press 🌐 key to** to **Do Nothing** in Keyboard Settings), and tick **Start at login**.
 
 Once loaded, the menu header shows **Ready** and the hotkey works within a second of future restarts. You can also toggle **Start at Login** anytime under **More › Settings**.
 
@@ -112,4 +111,4 @@ For another hotkey, model or per-app rule, see [Configuration](reference/config.
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-12-15 · verified against code._
+_Last reviewed: 2026-12-16 · verified against code._

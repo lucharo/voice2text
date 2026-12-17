@@ -44,9 +44,11 @@ v2t transcribe ~/.v2t/run/last-recording.wav
 
 If a terminal `v2t` process is running alongside the menu app, or left `~/.v2t/run/v2t.lock` behind after its terminal closed, click **Take over** in the menu bar. Voice2Text stops the old engine and starts its own.
 
+<!-- FAQ dates: Created 2026-12-14; Updated 2026-12-16; Verified 2026-12-16 against v2t/config.py, v2t/native/AppWindow.swift and v2t/native/Voice2Text.swift at bcab23c (0.8.2). -->
+
 ## Cleanup did not run in my terminal or editor
 
-With cleanup turned on, **Choose Mode by App** (`cleanup.per_app = true`) defaults terminals, code editors and coding-agent desktop apps to raw text so commands and prompts stay verbatim. Switch it for the app in front using the **For \<App\>** control in the menu, or override it with `v2t config set cleanup.apps.<app> cleanup`. See [Per-app cleanup](guide.md#per-app-cleanup).
+That is the default. With cleanup on, **By app** (`cleanup.per_app = true`) gives terminals, code editors and coding-agent desktop apps your words as heard, so commands and prompts stay verbatim and skip cleanup's wait, while chat, email and browsers are cleaned; new installs start this way from 0.8.2. To change it for the app in front, use the **For \<App\>** control in the menu or `v2t config set cleanup.apps.<app> cleanup`. To clean up everywhere, choose **Every app** under **Models › Cleanup** in the Voice2Text window, or turn off **Choose Mode by App** under **More › Settings**. See [Per-app cleanup](guide.md#per-app-cleanup).
 
 ## Cleanup changed what I said
 
@@ -82,7 +84,13 @@ Well down to moderate noise, and worse on a loud Underground platform. [Benchmar
 
 ## What models does v2t use on an iPhone? { #what-would-v2t-on-an-iphone-use }
 
-iPhones that can run Apple Intelligence use **NVIDIA Nemotron Unified ASR 0.6B** on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3**, with dictionary replacements. Either can download **Faster cleanup** (Qwen2.5 0.5B, 584 MB) in **Settings › Advanced › Cleanup model**: about twice as fast as Apple Intelligence, but it leaves more filler words in. Liquid AI's LFM2.5-350M was tried too and rewrote 21.5% of what was said, against 3.4% for Qwen2.5 0.5B ([#67](https://github.com/lucharo/voice2text/issues/67)). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
+iPhones that can run Apple Intelligence use **NVIDIA Nemotron Unified ASR 0.6B** on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3**, with dictionary replacements. From app 1.3, either can download **Faster cleanup** (Qwen2.5 0.5B, 584 MB) in **Settings › Advanced › Cleanup model**: about twice as fast as Apple Intelligence, but it leaves more filler words in. Liquid AI's LFM2.5-350M was tried too and rewrote 21.5% of what was said, against 3.4% for Qwen2.5 0.5B ([#67](https://github.com/lucharo/voice2text/issues/67)). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
+
+<!-- FAQ dates: Created 2026-12-16; Updated 2026-12-16; Verified 2026-12-16 against #92 Stage 4 (M4 Pro 666-846 ms vs 59-129 ms MLX) and #343/#350. -->
+
+## Can cleanup run on the Neural Engine, like speech? { #cleanup-on-the-neural-engine }
+
+On an iPhone, yes (app 1.3 and later): **Faster cleanup** runs Qwen2.5 0.5B on the Neural Engine so cleanup stays fast and works in the background where iOS gives apps no GPU (see [What models does v2t use on an iPhone?](#what-would-v2t-on-an-iphone-use)). On a Mac, no: Core ML builds of the same cleanup model ran 6.5 to 14.3 times slower than the MLX 4-bit version v2t uses (666–846 ms against 59–129 ms on an M4 Pro), so Mac cleanup stays on MLX ([#92](https://github.com/lucharo/voice2text/issues/92)).
 
 ## Are there separate iPhone transcription and cleanup results?
 

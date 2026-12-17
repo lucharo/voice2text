@@ -3,6 +3,10 @@
 ## Unreleased
 
 - **The default cleanup model is now v2t's own, fine-tuned for its cleanup.** It is Qwen3.5 0.8B trained on 192 made-up dictations for the casual cleanup prompt, never on the test clips or anyone's real dictations, and it downloads 0.44 GB on first use (`lucharo/v2t-cleanup-0.8B-4bit`). On Voice Arena's 151 public dictation clips, 53.6% of its drafts need no edit, against 47.7% for the raw transcript (+6.0 points, 95% interval +2.0 to +10.6), 49.7% for Qwen3.5 0.8B and 52.3% for Qwen3.5 2B, all with the cleanup guard as of #295. Over 60 real dictations its cleanup took 0.21 s at the median and 0.57 s for the slowest one in ten, against 0.13 / 0.39 s for Qwen3.5 0.8B and 0.27 / 1.00 s for the 2B. If you chose a cleanup model yourself, v2t keeps it; Qwen3.5 0.8B stays in the Cleanup Model menu (#253).
+
+## 0.8.2
+
+- **Redesigned 3-step Mac onboarding with dynamic per-app cleanup.** Replaced the 6-step sidebar wizard with a compact 3-step setup card (**Permissions → Speech & cleanup → Try it**) with a single full-width primary action per step, automatic permission advance, clean `.dmg` engine-install gating, and a 3-way cleanup picker (**By app (Recommended)**, **Off**, **Every app**) surfaced in both onboarding and **Models › Cleanup** so new installs skip cleanup in terminals, code editors and coding agents for speed while cleaning up chat, email and browsers.
 - **iPhone keyboard: the suggestion bar takes about half the time per key, with the same suggestions.** With **Learn from typing** on, the keyboard prepared every candidate word again on each letter, and it built a table over the whole word list on the first word you typed, so letters could show a frame late, most often a word's second. It now prepares plain words once and builds that table in the background when the keyboard opens. On a Mac with English and Spanish on, the bar's mean time per key fell from 1.9 to 0.9 ms, and a word's second letter from 3.3 to 1.7 ms.
 
 ## 0.8.1
