@@ -131,7 +131,9 @@ the clock in the strip opens the same list. The keyboard shows the newest 20 and
 
 ### Voice notes
 
-In **Notes**, tap the microphone to record and **Stop and save** to keep the text. Notes work without adding the keyboard.
+In **Notes**, tap the microphone to record. The whole screen shows the time and your voice coming in until you tap
+**Stop and save**, or **Cancel** to keep nothing; opening v2t while a note records shows it too. The saved note is
+then at the top of the list, with the shape of its sound and its length. Notes work without adding the keyboard.
 
 On an iPhone with an Action button, open iOS **Settings** › **Action Button** › **Shortcut** › **Choose a Shortcut**.
 Under **v2t**, choose **Record a Voice Note**. Press and hold the button to start. Press and hold again, or tap

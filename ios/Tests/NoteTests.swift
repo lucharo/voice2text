@@ -43,6 +43,7 @@ import Testing
     await capture.discard()
     #expect(!recorder.running)
     #expect(capture.startedAt == nil)
+    #expect(!capture.showsRecorder)
     #expect(capture.store.notes.isEmpty)
     #expect(!capture.hasUnfinishedNote)
 
@@ -63,6 +64,51 @@ import Testing
     let count = capture.levels.count
     try await Task.sleep(for: .milliseconds(300))
     #expect(capture.levels.count == count)
+  }
+
+  @Test func theRecordingScreenIsUpFromTheStartUntilTheNoteIsSaved() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let dictation = try fixture.service(StubSpeech(), loadedBefore: true, recorder: StoppedAudio())
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: fixture.dir.appending(path: "notes")))
+    #expect(!capture.showsRecorder)
+    try await capture.start(requireActivity: false)
+    #expect(capture.showsRecorder)
+    #expect(capture.take?.length == nil)
+    capture.closeRecorder()  // only a note being saved can be left to it
+    #expect(capture.showsRecorder)
+    await capture.stopInApp()
+    #expect(!capture.showsRecorder)
+    #expect(capture.take?.length != nil)  // for the screen while it closes
+  }
+
+  @Test func aNoteThatCouldNotBeSavedClosesTheScreenAndKeepsItsReason() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let dictation = try fixture.service(StubSpeech(), loadedBefore: true)
+    let folder = fixture.dir.appending(path: "Voice Notes")
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: folder))
+    try await capture.start(requireActivity: false)
+    try FileManager.default.createDirectory(at: folder.appending(path: "notes.json"), withIntermediateDirectories: true)
+    await capture.stopInApp()
+    #expect(!capture.showsRecorder)
+    capture.clearMessage()
+    #expect(capture.message == NoteCapture.Error.saveFailed.localizedDescription)
+  }
+
+  @Test func aShapeKeepsItsLoudPartInFewerBarsAndASilentRoomStaysFlat() {
+    let half = [Float](repeating: 0, count: 50) + [Float](repeating: 0.5, count: 50)
+    #expect(NoteSound.condensed(half, to: 10) == [0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
+    #expect(NoteSound.condensed([0.4, 0.4], to: 6) == [1, 1, 1, 1, 1, 1])  // a take shorter than the bars
+    #expect(NoteSound.condensed([0.02, 0.02], to: 2).allSatisfy { $0 < 0.11 })
+    #expect(NoteSound.condensed([], to: 3) == [0, 0, 0])
+  }
+
+  @Test func aLengthReadsAsAClock() {
+    #expect(NoteSound.clock(0.9) == "0:00")
+    #expect(NoteSound.clock(42.7) == "0:42")
+    #expect(NoteSound.clock(64) == "1:04")
+    #expect(NoteSound.clock(3725) == "1:02:05")
   }
 
   @Test func aRecordingsShapeIsLoudWhereItWasLoud() {

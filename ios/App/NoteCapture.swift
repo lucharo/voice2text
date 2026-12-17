@@ -41,6 +41,12 @@ import V2TSpeech
     var text: String?
   }
 
+  /// What the recording screen shows: when the note began and, once it has stopped, how long it is.
+  struct Take {
+    let began: Date
+    var length: TimeInterval?
+  }
+
   let store: NoteStore
   let webhook: NoteWebhook?
   private let dictation: DictationService
@@ -53,7 +59,14 @@ import V2TSpeech
   /// The microphone's level since the note began, 0...1, ten a second, so the screen can show the whole take however
   /// late v2t is opened on it.
   private(set) var levels: [Float] = []
+  /// When the last of `levels` came in.
+  private(set) var newestLevel = Date.distantPast
+  static let levelInterval: TimeInterval = 0.1
   @ObservationIgnored private var meter: Timer?
+  /// Kept while the recording screen closes.
+  private(set) var take: Take?
+  /// From the note's start until it is saved, cancelled or couldn't be saved.
+  private(set) var showsRecorder = false
   var showNotes = false
   var startedAt: Date? { recording?.date }
   var hasUnfinishedNote: Bool { unfinished != nil || store.pendingRecording() != nil }
@@ -122,10 +135,13 @@ import V2TSpeech
     recording = Recording(id: id, date: date, language: language, live: live, activity: activity)
     message = nil
     levels = []
-    meter = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+    take = Take(began: date)
+    showsRecorder = true
+    meter = Timer.scheduledTimer(withTimeInterval: Self.levelInterval, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self else { return }
         self.levels.append(self.dictation.noteLevel)
+        self.newestLevel = .now
       }
     }
     if let activity {
@@ -172,6 +188,7 @@ import V2TSpeech
   func discard() async {
     guard let current = recording else { return }
     let observer = endRecording()
+    showsRecorder = false
     current.live.stopFeeding()
     current.live.abandon()
     _ = dictation.endNoteAudio()
@@ -189,6 +206,17 @@ import V2TSpeech
     return watchActivity
   }
 
+  /// Leaves the recording screen while the note goes on saving; the list says so.
+  func closeRecorder() {
+    guard saving else { return }
+    showsRecorder = false
+  }
+
+  /// What it said has been seen. A note still to be saved keeps its reason.
+  func clearMessage() {
+    if !hasUnfinishedNote { message = nil }
+  }
+
   func delete(_ id: VoiceNote.ID) throws {
     try store.delete(id)
     webhook?.forget(id)
@@ -199,6 +227,7 @@ import V2TSpeech
   func stop(id: UUID) async throws -> Bool {
     guard let current = recording, current.id == id else { return false }
     saving = true
+    take?.length = Date().timeIntervalSince(current.date)
     let observer = endRecording()
     var backgroundTask = UIBackgroundTaskIdentifier.invalid
     var expired = false
@@ -211,6 +240,7 @@ import V2TSpeech
       current.live.abandon()
       dictation.releaseNoteModel()
       saving = false
+      showsRecorder = false
       if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) }
     }
     let stoppedAt = ContinuousClock.now

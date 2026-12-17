@@ -199,8 +199,12 @@ struct HomeView: View {
                                                settings: .shared)
     }
     .fullScreenCover(isPresented: $dictation.cameFromKeyboard) { KeyboardHandoffView() }
+    .fullScreenCover(isPresented: Binding(get: { notes.showsRecorder && !dictation.cameFromKeyboard }, set: { _ in })) {
+      NoteRecorderView()
+    }
     // the keyboard's mic opened v2t before it was ever opened: recording comes first, onboarding waits for a later launch
-    .fullScreenCover(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard }, set: { showAbout = $0 })) {
+    .fullScreenCover(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard && !notes.showsRecorder },
+                                          set: { showAbout = $0 })) {
       OnboardingView(start: onboardingStart) {
         Settings.shared.aboutShown = true
         keyboardSeen = Settings.shared.keyboardFullAccessSeen

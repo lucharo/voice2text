@@ -7,6 +7,7 @@ import V2TKeyboardCore
 /// Permissions, Advanced (everything rarely changed) and About.
 struct HomeTabs: View {
   @Environment(NoteCapture.self) private var notes
+  @Environment(\.scenePhase) private var scenePhase
   let keyboardSeen: Date?
   @Binding var tryText: String
   let build: DebuggingVisibility.Build
@@ -28,6 +29,10 @@ struct HomeTabs: View {
       guard show else { return }
       selectedTab = .notes
       notes.showNotes = false
+    }
+    // the recording screen closes on the list, where the note lands; one recorded with v2t shut leaves the tab alone
+    .onChange(of: notes.showsRecorder && scenePhase == .active, initial: true) { _, seen in
+      if seen { selectedTab = .notes }
     }
     .onOpenURL { url in
       if url.scheme == "v2t", url.host == "notes" { selectedTab = .notes }

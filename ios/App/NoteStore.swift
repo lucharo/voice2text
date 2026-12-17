@@ -7,7 +7,6 @@ struct VoiceNote: Codable, Identifiable, Equatable {
   var text: String
   /// Where the note stands with the address it goes to (NoteWebhook); nil for one that stays on this device.
   var sending: Sending?
-
   /// How long the recording was and what it sounded like; nil for a note from before v2t kept them. The recording itself
   /// is deleted once it is text.
   var sound: NoteSound?
@@ -29,6 +28,29 @@ struct NoteSound: Codable, Equatable {
       let rms = (part.reduce(Float(0)) { $0 + $1 * $1 } / Float(part.count)).squareRoot()
       return UInt8((DictationChannel.meterLevel(rms: rms) * 100).rounded())
     }
+  }
+
+  /// The loudness in `count` steps of 0...1, each the average of its stretch. The loudest is 1, unless all of it was
+  /// quiet, so a soft voice shows its shape and a silent room stays flat.
+  static func condensed(_ levels: [Float], to count: Int) -> [Float] {
+    guard !levels.isEmpty else { return Array(repeating: 0, count: count) }
+    let means = (0..<count).map { step in
+      let start = step * levels.count / count
+      let part = levels[start..<max(start + 1, (step + 1) * levels.count / count)]
+      return part.reduce(0, +) / Float(part.count)
+    }
+    let loudest = max(means.max() ?? 0, 0.2)
+    return means.map { $0 / loudest }
+  }
+
+  /// "0:42", and "1:02:05" from an hour on.
+  static func clock(_ length: TimeInterval) -> String {
+    Duration.seconds(length.rounded(.down)).formatted(.time(pattern: length < 3600 ? .minuteSecond : .hourMinuteSecond))
+  }
+
+  /// "42 seconds", for VoiceOver.
+  static func spoken(_ length: TimeInterval) -> String {
+    Duration.seconds(length.rounded(.down)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
   }
 }
 
