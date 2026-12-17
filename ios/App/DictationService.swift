@@ -519,6 +519,7 @@ import V2TSpeech
       releaseNoteModel()
       throw NoteCapture.Error.microphoneUnavailable
     }
+    cameFromKeyboard = false  // the keyboard's dictation is over, and its screen would hide the note's
     noteInterrupted = interrupted
     stopHeartbeat()
     recorder.begin()

@@ -82,6 +82,18 @@ import Testing
     #expect(capture.take?.length != nil)  // for the screen while it closes
   }
 
+  @Test func aNoteClosesTheScreenLeftByTheKeyboardsDictation() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let dictation = try fixture.service(StubSpeech(), loadedBefore: true, recorder: StoppedAudio())
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: fixture.dir.appending(path: "notes")))
+    dictation.cameFromKeyboard = true
+    try await capture.start(requireActivity: false)
+    #expect(capture.showsRecorder)
+    #expect(!dictation.cameFromKeyboard)
+    await capture.stopInApp()
+  }
+
   @Test func aNoteThatCouldNotBeSavedClosesTheScreenAndKeepsItsReason() async throws {
     let fixture = DictationEndTests()
     defer { try? FileManager.default.removeItem(at: fixture.dir) }
