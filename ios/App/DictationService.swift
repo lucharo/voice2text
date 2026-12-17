@@ -519,6 +519,7 @@ import V2TSpeech
       releaseNoteModel()
       throw NoteCapture.Error.microphoneUnavailable
     }
+    cameFromKeyboard = false  // the keyboard's dictation is over, and its screen would hide the note's
     noteInterrupted = interrupted
     stopHeartbeat()
     recorder.begin()
@@ -541,6 +542,8 @@ import V2TSpeech
     guard await noteModelIsReady() else { throw NoteCapture.Error.modelUnavailable }
     return try await PieceTranscriber { [engine] in try await engine.transcribe($0, language: language) }.finish(samples).text
   }
+
+  var noteLevel: Float { DictationChannel.meterLevel(rms: recorder.level) }
 
   func endNoteAudio() -> [Float] {
     let samples = recorder.end()

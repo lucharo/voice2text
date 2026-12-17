@@ -7,7 +7,8 @@ receives nothing about you or your use of it.
 
 - **Your speech** is transcribed on the device. The recording stays on it, and so does the text, unless you
   send your notes somewhere (below).
-- **Voice notes** are kept on the device until you delete them. If you turn on **Send saved notes** in
+- **Voice notes** are kept on the device until you delete them: the text, the length and a small outline of how loud
+  the recording was. The recording itself is deleted once it is text. If you turn on **Send saved notes** in
   **Settings › Notes**, off by default, v2t sends the text, date and id of each note you save to the one
   `https` address you enter. Recordings are never sent. What happens to a note there, or where the address
   passes it on to, is up to whoever runs it; v2t's maintainer never sees it. If you set a secret for the address, it is kept in the
