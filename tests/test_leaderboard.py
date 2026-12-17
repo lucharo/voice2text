@@ -201,6 +201,14 @@ class Board(unittest.TestCase):
                          ["| Wispr Flow", "| Whisper large-v3 turbo"])
         self.assertIn("| Dictation app, published score | 75.0% (25.0 to 100.0) | 0.25% | – | – |", out)
 
+    def test_the_footer_says_when_the_apps_had_another_judge(self):
+        apps = [{"clips": 150, "read": "2026-12-17"}]
+        same = lb.apps_note([{"judge": ("claude-opus-5-5", "max")}], apps)
+        other = lb.apps_note([{"judge": ("claude-other", "low")}], apps)
+        self.assertIn("here when Claude Opus 5.5 does. Characters edited has the same judge on both sides.", same)
+        self.assertIn("here when claude-other does. Characters edited was judged by Claude Opus 5.5 there and by "
+                      "claude-other here", other)
+
     def test_the_stand_in_board_leaves_the_published_apps_out(self):
         out, drawn = self.board(proxy=True)
         self.assertEqual(drawn, [])

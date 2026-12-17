@@ -35,8 +35,8 @@ score` does: free, stricter than the judge, and it cannot credit a correction ke
 have no stand-in score, so they are only on the judged board.
 
 The apps' ZER and ours are close but not identical measures: Voice Arena counts a draft as needing no
-edit when 3 of its 5 judges say so, ours when Claude Opus 5.5 alone does. AMEND has the same judge on
-both sides. The apps were driven on a Mac through a virtual microphone; ours read the clips as files.
+edit when 3 of its 5 judges say so, ours when our one judge does. AMEND has the same judge on both
+sides while ours is Claude Opus 5.5, the default. The apps were driven on a Mac through a virtual microphone; ours read the clips as files.
 """
 
 from __future__ import annotations
@@ -94,6 +94,8 @@ KINDS = {  # kind -> (legend, marker)
 }
 SITE = "https://voicearena.com"
 APPS = Path(__file__).resolve().parent / "voicearena_apps.csv"
+JUDGES = {"claude-opus-5-5": "Claude Opus 5.5"}
+APPS_AMEND_JUDGE = "claude-opus-5-5"  # who scores the published AMEND, per the site (read 17 Dec 2026)
 
 
 def read_csv(path: Path) -> list[dict]:
@@ -179,11 +181,26 @@ def judge_of(scored: Path) -> tuple[str, str]:
     return j["model"], j["effort"]
 
 
+def board_judge(pts: list[dict]) -> tuple[str, str]:
+    """(model, effort) of the one judge whose scores the board shows."""
+    return next((p["judge"] for p in pts if p.get("judge")), (va.MODEL, "max"))
+
+
 def judge_label(pts: list[dict]) -> str:
     """The figure's judge line, from the scores it shows."""
-    model, effort = next((p["judge"] for p in pts if p.get("judge")), (va.MODEL, "max"))
-    name = {"claude-opus-5-5": "Claude Opus 5.5"}.get(model, model)
-    return f"Voice Arena's AMEND judge ({name}, {effort} effort)"
+    model, effort = board_judge(pts)
+    return f"Voice Arena's AMEND judge ({JUDGES.get(model, model)}, {effort} effort)"
+
+
+def apps_note(pts: list[dict], published: list[dict]) -> str:
+    """The figure's footer on where the apps' scores come from and how their judging differs from ours."""
+    model, _ = board_judge(pts)
+    name = JUDGES.get(model, model)
+    amend = ("Characters edited has the same judge on both sides." if model == APPS_AMEND_JUDGE else
+             f"Characters edited was judged by {JUDGES[APPS_AMEND_JUDGE]} there and by {name} here, so compare it with care.")
+    return (f"Apps: scores on {published[0]['clips']} of the same clips from {SITE.removeprefix('https://')}"
+            f"/dictation-bench, read {published[0]['read']}; there a draft needs no edit when 3 of 5 judges say so, "
+            f"here when {name} does. {amend}")
 
 
 def arms(proxy: bool) -> list[dict]:
@@ -505,9 +522,7 @@ def draw(pts: list[dict], published: list[dict], out: Path, proxy: bool) -> None
                 plt.Line2D([], [], color=grey, alpha=0.6, lw=1, marker="_", ms=6, label="95% interval (capped line)")]
     fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 0.03))
     if published:
-        fig.text(0.01, 0.012, f"Apps: scores on {published[0]['clips']} of the same clips from {SITE.removeprefix('https://')}/dictation-bench, read "
-                 f"{published[0]['read']}; there a draft needs no edit when 3 of 5 judges say so, here when Claude Opus 5.5 "
-                 "does. Characters edited has the same judge on both sides.", fontsize=9, color=grey)
+        fig.text(0.01, 0.012, apps_note(pts, published), fontsize=9, color=grey)
     judge = "free stand-in: normalised match with the intended text" if proxy else judge_label(pts)
     fig.suptitle(f"Dictation setups on Voice Arena's 151 public Dictation Bench clips · {judge} · "
                  f"Max (M1 Max, 64 GB) · drawn {date.today().isoformat()}", x=0.01, y=0.957, ha="left", fontsize=11, color=grey)
