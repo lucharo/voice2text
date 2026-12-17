@@ -1,0 +1,2 @@
+<footer class="site-footer"><div class="wrap"><span>{{ config.copyright }}</span><a href="{{ config.repo_url }}">GitHub</a></div></footer>
+<script type="application/json" id="v2t-pages">[{% for item in nav.items %}{"title": {{ item.title | tojson }}, "url": {{ item.url | url | tojson }}}{% if not loop.last %},{% endif %}{% endfor %}]</script>
