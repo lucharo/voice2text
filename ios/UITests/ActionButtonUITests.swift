@@ -6,7 +6,15 @@ import XCTest
   let app = XCUIApplication.v2t()
   private var hint: XCUIElement { app.descendants(matching: .any)["v2t.notes.actionButton"].firstMatch }
 
+  /// From the Simulator's own model (iPhone16,x on), not from the rows under test, so a row that goes missing fails.
+  private func skipWithoutTheButton() throws {
+    let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
+    let family = model.hasPrefix("iPhone") ? Int(model.dropFirst("iPhone".count).prefix { $0 != "," }) ?? 0 : 0
+    try XCTSkipUnless(family >= 16, "no Action button on \(model)")
+  }
+
   private func openNotes(shortcutRan: Bool) throws {
+    try skipWithoutTheButton()
     continueAfterFailure = false
     app.launchEnvironment["V2T_NOTE_SHORTCUT_RAN"] = shortcutRan ? "1" : "0"
     app.launch()
@@ -16,7 +24,7 @@ import XCTest
 
   func testAnEmptyNotesTabShowsTheStepsUntilTheShortcutHasRun() throws {
     try openNotes(shortcutRan: false)
-    try XCTSkipUnless(hint.waitForExistence(timeout: 3), "no Action button on this device")
+    XCTAssertTrue(hint.waitForExistence(timeout: 3))
     shot("action-button-notes-hint")
     hint.tap()
     XCTAssertTrue(app.buttons["v2t.actionButton.settings"].waitForExistence(timeout: 5))
@@ -31,7 +39,7 @@ import XCTest
     app.tabBars.buttons["Settings"].tap()
     let row = app.descendants(matching: .any)["v2t.actionButton.open"].firstMatch
     reveal(row, in: app)
-    try XCTSkipUnless(row.exists, "no Action button on this device")
+    XCTAssertTrue(row.exists)
     shot("action-button-settings-row")
     row.tap()
     app.buttons["v2t.actionButton.settings"].tap()
