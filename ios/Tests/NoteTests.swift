@@ -174,6 +174,24 @@ import Testing
     #expect(!capture.hasUnfinishedNote)
   }
 
+  @Test func aVeryShortNoteKeepsItsLengthThroughARetry() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let speech = StubSpeech()
+    let dictation = try fixture.service(speech, loadedBefore: true, recorder: StoppedAudio(samples: [Float](repeating: 0.1, count: 4_100)))
+    let folder = fixture.dir.appending(path: "Voice Notes"), noteFile = folder.appending(path: "notes.json")
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: folder))
+    try await capture.start(requireActivity: false)
+    try FileManager.default.createDirectory(at: noteFile, withIntermediateDirectories: true)
+    await capture.stopInApp()
+    try FileManager.default.removeItem(at: noteFile)
+
+    let reopened = NoteCapture(dictation: dictation, store: NoteStore(directory: folder))
+    await reopened.retryUnfinishedNote()
+    #expect(await speech.decodes.last == 4_800)
+    #expect(reopened.store.notes.first?.sound?.length == 4_100.0 / 16_000)
+  }
+
   @Test func aMicrophoneChangeCannotInterruptANoteInAWarmSession() throws {
     let fixture = DictationEndTests()
     defer { try? FileManager.default.removeItem(at: fixture.dir) }

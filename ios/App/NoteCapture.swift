@@ -177,7 +177,7 @@ import V2TSpeech
       if take.text == nil {
         try dictation.reserveNoteModel()
         defer { dictation.releaseNoteModel() }
-        let raw = try await dictation.transcribeNoteRecording(take.samples, language: take.language)
+        let raw = try await dictation.transcribeNoteRecording(Self.padded(take.samples), language: take.language)
         setUnfinishedText(raw)
       }
       _ = try saveUnfinishedNote()
@@ -247,18 +247,16 @@ import V2TSpeech
     current.live.stopFeeding()
     let captured = dictation.endNoteAudio()
     if captured.count > DictationService.minimumSamples {
-      let padding = max(0, SpeechEngine.minimumInputSamples - captured.count)
-      let samples = padding == 0 ? captured : captured + [Float](repeating: 0, count: padding)
-      unfinished = Unfinished(id: id, date: current.date, language: current.language, samples: samples,
+      unfinished = Unfinished(id: id, date: current.date, language: current.language, samples: captured,
                               sound: NoteSound(samples: captured))
       // If storage is full, keep the take in memory and still attempt to save the smaller transcript.
-      try? store.keepRecording(samples, id: id, date: current.date, language: current.language)
+      try? store.keepRecording(captured, id: id, date: current.date, language: current.language)
     }
     await current.activity?.update(ActivityContent(state: .init(saving: true), staleDate: nil))
     do {
       if let take = unfinished {
         guard await dictation.noteModelIsReady() else { throw Error.modelUnavailable }
-        let raw = try await current.live.finish(take.samples, stoppedAt: stoppedAt).text
+        let raw = try await current.live.finish(Self.padded(take.samples), stoppedAt: stoppedAt).text
         setUnfinishedText(raw)
       }
       guard !expired else { throw Error.saveFailed }
@@ -270,6 +268,11 @@ import V2TSpeech
       await current.activity?.end(nil, dismissalPolicy: .immediate)
       throw Error.saveFailed
     }
+  }
+
+  /// Silence after a take too short for the model. The take itself is kept as it was, for its length and shape.
+  private static func padded(_ samples: [Float]) -> [Float] {
+    samples + [Float](repeating: 0, count: max(0, SpeechEngine.minimumInputSamples - samples.count))
   }
 
   private func setUnfinishedText(_ raw: String) {

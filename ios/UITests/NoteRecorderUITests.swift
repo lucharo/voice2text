@@ -38,10 +38,14 @@ import XCTest
     _ = modelReady(app)
     app.tabBars.buttons["Notes"].tap()
     app.buttons["Record a note"].tap()
-    // a Simulator v2t has not recorded on yet asks for the microphone first
+    allowMicrophone()
+    XCTAssertTrue(stop.waitForExistence(timeout: 10), app.debugDescription)
+  }
+
+  /// A Simulator v2t has not recorded on yet asks for the microphone first.
+  private func allowMicrophone() {
     let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
     if !stop.waitForExistence(timeout: 3), allow.exists { allow.tap() }
-    XCTAssertTrue(stop.waitForExistence(timeout: 10), app.debugDescription)
   }
 
   func testANoteRecordsOnTheWholeScreenAndLandsInTheList() {

@@ -15,12 +15,14 @@ struct HomeTabs: View {
   let setUp: () -> Void
   private enum Page { case tryIt, notes, history, dictionary, settings }
   @State private var selectedTab = Page.tryIt
+  /// A new one brings Notes back to its list, from a note left open.
+  @State private var notesVisit = 0
 
   var body: some View {
     TabView(selection: $selectedTab) {
       // Luis: the mic, with the keyboard it dictates into, as one icon
       Tab("Try", image: "MicKeyboard", value: Page.tryIt) { NavigationStack { TryPage(keyboardSeen: keyboardSeen, tryText: $tryText, setUp: setUp) } }
-      Tab("Notes", systemImage: "note.text", value: Page.notes) { NavigationStack { NotesView() } }
+      Tab("Notes", systemImage: "note.text", value: Page.notes) { NavigationStack { NotesView() }.id(notesVisit) }
       Tab("History", systemImage: "clock", value: Page.history) { NavigationStack { HistoryView() } }
       Tab("Dictionary", systemImage: "character.book.closed", value: Page.dictionary) { NavigationStack { DictionaryView() } }
       Tab("Settings", systemImage: "gearshape", value: Page.settings) { NavigationStack { SettingsPage(keyboardSeen: keyboardSeen, build: build) } }
@@ -32,7 +34,9 @@ struct HomeTabs: View {
     }
     // the recording screen closes on the list, where the note lands; one recorded with v2t shut leaves the tab alone
     .onChange(of: notes.showsRecorder && scenePhase == .active, initial: true) { _, seen in
-      if seen { selectedTab = .notes }
+      guard seen else { return }
+      selectedTab = .notes
+      notesVisit += 1
     }
     .onOpenURL { url in
       if url.scheme == "v2t", url.host == "notes" { selectedTab = .notes }
