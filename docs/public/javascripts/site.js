@@ -74,8 +74,7 @@
         .then(data => (data.items || []).map(item => {
           const text = new DOMParser().parseFromString(`<body>${item.text || ''}`, 'text/html').body.textContent.replace(/\s+/g, ' ').trim()
           const title = new DOMParser().parseFromString(`<body>${item.title || ''}`, 'text/html').body.textContent
-          let page = ''
-          try { page = JSON.parse(String(item.path).replace(/'/g, '"')).join(' › ') } catch {}
+          const page = Array.isArray(item.path) ? item.path.join(' › ') : ''
           return { location: item.location, title, page, text, low: (title + ' ' + text).toLowerCase(), lowTitle: title.toLowerCase() }
         }))
         .catch(() => [])
@@ -91,6 +90,8 @@
 
     let query = 0
     async function filter() {
+      // Every call invalidates searches still waiting on the index, including a cleared box.
+      const mine = ++query
       const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
       for (const hit of hits) hit.remove()
       hits = []
@@ -100,7 +101,6 @@
         empty.hidden = true
         return
       }
-      const mine = ++query
       const items = await loadIndex()
       if (mine !== query) return
       const found = items
