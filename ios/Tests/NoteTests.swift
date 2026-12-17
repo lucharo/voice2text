@@ -27,8 +27,51 @@ import Testing
     #expect(chunks.count > 1)
     #expect(note.text == chunks.map { "<\($0)>" }.joined(separator: " "))
     #expect(!recorder.running)
+    #expect(note.sound?.length == 39.5)
+    #expect(capture.message == nil)
     #expect(dictation.history.items.isEmpty)
     #expect(fixture.defaults.string(forKey: DictationChannel.resultKey) == nil)
+  }
+
+  @Test func cancellingKeepsNothingAndTheNextNoteCanStart() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let recorder = StoppedAudio()
+    let dictation = try fixture.service(StubSpeech(), loadedBefore: true, recorder: recorder)
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: fixture.dir.appending(path: "notes")))
+    try await capture.start(requireActivity: false)
+    await capture.discard()
+    #expect(!recorder.running)
+    #expect(capture.startedAt == nil)
+    #expect(capture.store.notes.isEmpty)
+    #expect(!capture.hasUnfinishedNote)
+
+    try await capture.start(requireActivity: false)
+    await capture.stopInApp()
+    #expect(capture.store.notes.count == 1)
+  }
+
+  @Test func theLevelsGrowWhileRecordingAndStopWithIt() async throws {
+    let fixture = DictationEndTests()
+    defer { try? FileManager.default.removeItem(at: fixture.dir) }
+    let dictation = try fixture.service(StubSpeech(), loadedBefore: true, recorder: StoppedAudio())
+    let capture = NoteCapture(dictation: dictation, store: NoteStore(directory: fixture.dir.appending(path: "notes")))
+    try await capture.start(requireActivity: false)
+    for _ in 0..<40 where capture.levels.count < 3 { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(capture.levels.count >= 3)
+    await capture.stopInApp()
+    let count = capture.levels.count
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(capture.levels.count == count)
+  }
+
+  @Test func aRecordingsShapeIsLoudWhereItWasLoud() {
+    let quiet = [Float](repeating: 0, count: 16_000), loud = [Float](repeating: 0.5, count: 16_000)
+    let sound = NoteSound(samples: quiet + loud)
+    #expect(sound.length == 2)
+    #expect(sound.levels.count == NoteSound.bars)
+    #expect(sound.levels.prefix(23).allSatisfy { $0 == 0 })
+    #expect(sound.levels.suffix(24).allSatisfy { $0 == 100 })
   }
 
   @Test func preservesAnUnreadableStore() throws {

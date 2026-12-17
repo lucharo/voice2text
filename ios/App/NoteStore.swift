@@ -8,7 +8,28 @@ struct VoiceNote: Codable, Identifiable, Equatable {
   /// Where the note stands with the address it goes to (NoteWebhook); nil for one that stays on this device.
   var sending: Sending?
 
+  /// How long the recording was and what it sounded like; nil for a note from before v2t kept them. The recording itself
+  /// is deleted once it is text.
+  var sound: NoteSound?
+
   enum Sending: String, Codable { case waiting, sent }
+}
+
+/// A recording's length in seconds and its loudness from start to end, in `NoteSound.bars` steps of 0...100.
+struct NoteSound: Codable, Equatable {
+  static let bars = 48
+  let length: TimeInterval
+  let levels: [UInt8]
+
+  init(samples: [Float]) {
+    length = Double(samples.count) / Double(UnfinishedAudio.rate)
+    let width = max(1, Int((Double(samples.count) / Double(Self.bars)).rounded(.up)))
+    levels = stride(from: 0, to: samples.count, by: width).map { start in
+      let part = samples[start..<min(start + width, samples.count)]
+      let rms = (part.reduce(Float(0)) { $0 + $1 * $1 } / Float(part.count)).squareRoot()
+      return UInt8((DictationChannel.meterLevel(rms: rms) * 100).rounded())
+    }
+  }
 }
 
 /// Notes stay in the app container. The Action button can save while the phone is locked after its first unlock.

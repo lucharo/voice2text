@@ -542,6 +542,8 @@ import V2TSpeech
     return try await PieceTranscriber { [engine] in try await engine.transcribe($0, language: language) }.finish(samples).text
   }
 
+  var noteLevel: Float { DictationChannel.meterLevel(rms: recorder.level) }
+
   func endNoteAudio() -> [Float] {
     let samples = recorder.end()
     noteInterrupted = nil

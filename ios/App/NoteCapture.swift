@@ -37,6 +37,7 @@ import V2TSpeech
     let date: Date
     let language: String
     var samples: [Float]
+    let sound: NoteSound
     var text: String?
   }
 
@@ -49,6 +50,10 @@ import V2TSpeech
   private var starting = false
   private(set) var saving = false
   private(set) var message: String?
+  /// The microphone's level since the note began, 0...1, ten a second, so the screen can show the whole take however
+  /// late v2t is opened on it.
+  private(set) var levels: [Float] = []
+  @ObservationIgnored private var meter: Timer?
   var showNotes = false
   var startedAt: Date? { recording?.date }
   var hasUnfinishedNote: Bool { unfinished != nil || store.pendingRecording() != nil }
@@ -116,6 +121,13 @@ import V2TSpeech
     }
     recording = Recording(id: id, date: date, language: language, live: live, activity: activity)
     message = nil
+    levels = []
+    meter = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.levels.append(self.dictation.noteLevel)
+      }
+    }
     if let activity {
       watchActivity = Task { [weak self] in
         for await state in activity.activityStateUpdates where state == .dismissed || state == .ended {
@@ -139,7 +151,8 @@ import V2TSpeech
     store.load()
     if unfinished == nil, let pending = store.pendingRecording(), let name = pending.audio,
        let samples = store.readRecording(name) {
-      unfinished = Unfinished(id: pending.id, date: pending.date, language: pending.language, samples: samples)
+      unfinished = Unfinished(id: pending.id, date: pending.date, language: pending.language, samples: samples,
+                              sound: NoteSound(samples: samples))
     }
     guard let take = unfinished else { message = Error.saveFailed.localizedDescription; return }
     saving = true
@@ -155,6 +168,27 @@ import V2TSpeech
     } catch { message = error.localizedDescription }
   }
 
+  /// Stops and keeps nothing: no audio, no text.
+  func discard() async {
+    guard let current = recording else { return }
+    let observer = endRecording()
+    current.live.stopFeeding()
+    current.live.abandon()
+    _ = dictation.endNoteAudio()
+    dictation.releaseNoteModel()
+    await current.activity?.end(nil, dismissalPolicy: .immediate)
+    observer?.cancel()
+  }
+
+  /// Returns the task watching the Live Activity rather than cancelling it: its own dismissal may be what stops the note.
+  private func endRecording() -> Task<Void, Never>? {
+    recording = nil
+    meter?.invalidate()
+    meter = nil
+    defer { watchActivity = nil }
+    return watchActivity
+  }
+
   func delete(_ id: VoiceNote.ID) throws {
     try store.delete(id)
     webhook?.forget(id)
@@ -164,11 +198,8 @@ import V2TSpeech
   @discardableResult
   func stop(id: UUID) async throws -> Bool {
     guard let current = recording, current.id == id else { return false }
-    recording = nil
     saving = true
-    // Don't cancel the task that called Stop from the activity's own dismissal observer.
-    let observer = watchActivity
-    watchActivity = nil
+    let observer = endRecording()
     var backgroundTask = UIBackgroundTaskIdentifier.invalid
     var expired = false
     backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save voice note") {
@@ -188,7 +219,8 @@ import V2TSpeech
     if captured.count > DictationService.minimumSamples {
       let padding = max(0, SpeechEngine.minimumInputSamples - captured.count)
       let samples = padding == 0 ? captured : captured + [Float](repeating: 0, count: padding)
-      unfinished = Unfinished(id: id, date: current.date, language: current.language, samples: samples)
+      unfinished = Unfinished(id: id, date: current.date, language: current.language, samples: samples,
+                              sound: NoteSound(samples: captured))
       // If storage is full, keep the take in memory and still attempt to save the smaller transcript.
       try? store.keepRecording(samples, id: id, date: current.date, language: current.language)
     }
@@ -218,13 +250,14 @@ import V2TSpeech
   private func saveUnfinishedNote() throws -> Bool {
     guard let take = unfinished, let text = take.text else { message = "No speech detected."; return false }
     if !text.isEmpty {
-      let note = VoiceNote(id: take.id, date: take.date, text: text, sending: webhook?.isSending == true ? .waiting : nil)
+      let note = VoiceNote(id: take.id, date: take.date, text: text, sending: webhook?.isSending == true ? .waiting : nil,
+                           sound: take.sound)
       try store.save(note)
       if note.sending == .waiting { webhook?.send(note) }
     }
     store.removeRecording(take.id)
     unfinished = nil
-    message = text.isEmpty ? "No speech detected." : "Note saved."
+    message = text.isEmpty ? "No speech detected." : nil  // a saved note says so by being in the list
     return !text.isEmpty
   }
 }
