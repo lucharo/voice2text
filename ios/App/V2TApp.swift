@@ -80,6 +80,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
       Settings.shared.aboutShown = first != "1"
       if first == "1" { Settings.shared.keyboardFullAccessSeen = nil }  // as just installed: the keyboard never opened
     }
+    // UI tests see Notes and Settings before the Action button's shortcut has run ("0"), or after ("1")
+    if let ran = env["V2T_NOTE_SHORTCUT_RAN"] { Settings.shared.noteShortcutRan = ran == "1" ? .now : nil }
     if let sentence = env["V2T_SPEAK_LOOP"] { SpokenClip.shared = SpokenClip(sentence: sentence) }
     // tools/fetch_kb_log.sh: devicectl may not read the App Group on a phone ("outside the directories the container
     // access policy allows"), only the app's own container, so the app copies the log there first, marked with the

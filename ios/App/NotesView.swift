@@ -4,6 +4,7 @@ struct NotesView: View {
   @Environment(NoteCapture.self) private var capture
   @Environment(\.calendar) private var calendar
   @State private var deletionError = false
+  @AppStorage(Settings.noteShortcutRanKey, store: Settings.shared.defaults) private var shortcutRan: Double?
 
   var body: some View {
     List {
@@ -15,6 +16,10 @@ struct NotesView: View {
         ContentUnavailableView("No notes yet", systemImage: "note.text",
                                description: Text("Tap the microphone to record a note."))
           .listRowSeparator(.hidden)
+        if ActionButton.isOnThisDevice, shortcutRan == nil {
+          NavigationLink("Record with the Action button") { ActionButtonSetupView() }
+            .accessibilityIdentifier("v2t.notes.actionButton")
+        }
       }
       ForEach(days, id: \.date) { day in
         Section(dayTitle(day.date)) {

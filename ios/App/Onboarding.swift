@@ -147,7 +147,7 @@ struct OnboardingView: View {
 
 /// A numbered instruction: the number in a circle, then the words.
 struct StepLine: View {
-  let number: Int, text: String
+  let number: Int, text: LocalizedStringKey
   var body: some View {
     Label { Text(text) } icon: { Image(systemName: "\(number).circle") }
       .font(.body)
