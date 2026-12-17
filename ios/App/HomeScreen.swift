@@ -13,13 +13,13 @@ struct HomeTabs: View {
   /// Opens onboarding again from the keyboard row, for a step left undone.
   let setUp: () -> Void
   private enum Page { case tryIt, notes, history, dictionary, settings }
-  @State private var selectedTab = Page.tryIt
+  @State private var selectedTab = NotesPrototype.requested == nil ? Page.tryIt : .notes
 
   var body: some View {
     TabView(selection: $selectedTab) {
       // Luis: the mic, with the keyboard it dictates into, as one icon
       Tab("Try", image: "MicKeyboard", value: Page.tryIt) { NavigationStack { TryPage(keyboardSeen: keyboardSeen, tryText: $tryText, setUp: setUp) } }
-      Tab("Notes", systemImage: "note.text", value: Page.notes) { NavigationStack { NotesView() } }
+      Tab("Notes", systemImage: "note.text", value: Page.notes) { NavigationStack { if let v = NotesPrototype.requested { NotesPrototype(variant: v) } else { NotesView() } } }
       Tab("History", systemImage: "clock", value: Page.history) { NavigationStack { HistoryView() } }
       Tab("Dictionary", systemImage: "character.book.closed", value: Page.dictionary) { NavigationStack { DictionaryView() } }
       Tab("Settings", systemImage: "gearshape", value: Page.settings) { NavigationStack { SettingsPage(keyboardSeen: keyboardSeen, build: build) } }
