@@ -33,16 +33,30 @@ def log(text):
 
 
 def key_of(folder: Path) -> str:
-    """The key in <folder>/.key, made the first time, readable by this user only."""
-    folder.mkdir(parents=True, exist_ok=True)
+    """The key in <folder>/.key, made the first time. The folder, the key and every note are this user's only."""
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.chmod(0o700)
     path = folder / ".key"
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        return path.read_text().strip()
-    with os.fdopen(fd, "w") as f:
-        f.write(secrets.token_urlsafe(32) + "\n")
-    return path.read_text().strip()
+    if not path.exists():
+        # written whole beside it, then linked into place: an interrupted or second first run never sees an empty key
+        tmp = folder / f".key.{os.getpid()}"
+        write_private(tmp, secrets.token_urlsafe(32) + "\n")
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            pass
+        finally:
+            tmp.unlink()
+    key = path.read_text().strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,}", key):
+        raise SystemExit(f"{path} does not hold a key: delete it and start again")
+    return key
+
+
+def write_private(path: Path, text: str):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 def parse(body: bytes):
@@ -68,9 +82,10 @@ def keep(folder: Path, note_id, date, text) -> bool:
     if path.exists():
         return False
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(
+    write_private(
+        tmp,
         json.dumps({"id": note_id, "date": date, "text": text}, ensure_ascii=False)
-        + "\n"
+        + "\n",
     )
     os.replace(tmp, path)
     return True

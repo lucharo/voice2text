@@ -22,6 +22,9 @@ struct NoteWebhookView: View {
   /// What is being typed. It counts once it is submitted, has passed a check, or the page is left, so no note goes to
   /// half a link.
   @State private var link: String
+  /// The link as last read from the setting. An editor left without an edit commits nothing, so it never undoes a link
+  /// a setup link set meanwhile.
+  @State private var loaded: String
   @State private var check: Check?
 
   private enum Check { case checking, arrived, problem(String) }
@@ -30,9 +33,11 @@ struct NoteWebhookView: View {
     self.webhook = webhook
     self.checkNow = checkNow
     _link = State(initialValue: webhook.address)
+    _loaded = State(initialValue: webhook.address)
   }
 
   private var valid: Bool { NoteWebhook.url(from: link) != nil }
+  private var checking: Bool { if case .checking = check { true } else { false } }
 
   var body: some View {
     List {
@@ -48,7 +53,10 @@ struct NoteWebhookView: View {
             .keyboardType(.URL).textContentType(.URL)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .accessibilityLabel("Link").accessibilityIdentifier("v2t.webhook.address")
-            .onSubmit { Task { await checkLink() } }
+            .onSubmit {
+              commit()
+              Task { await checkLink() }
+            }
           if !link.isEmpty, !valid {
             Label("A link starts with https://.", systemImage: "exclamationmark.triangle")
               .foregroundStyle(.secondary).accessibilityIdentifier("v2t.webhook.result")
@@ -66,11 +74,10 @@ struct NoteWebhookView: View {
           }
         }
         .onChange(of: link) { check = nil }
-        // a pasted link is checked a moment after it lands; typing pushes the check back
+        // a pasted link is checked a moment after it lands; typing pushes the check back, and Return checks at once
         .task(id: link) {
-          guard valid, link.trimmingCharacters(in: .whitespacesAndNewlines) != webhook.address else { return }
           try? await Task.sleep(for: .seconds(1.5))
-          guard !Task.isCancelled else { return }
+          guard !Task.isCancelled, link.trimmingCharacters(in: .whitespacesAndNewlines) != webhook.address else { return }
           await checkLink()
         }
       }
@@ -81,21 +88,31 @@ struct NoteWebhookView: View {
     .frame(maxWidth: 720)
     .frame(maxWidth: .infinity)
     .background(Color(.systemGroupedBackground))
+    .onChange(of: webhook.address) { _, new in
+      if link == loaded { link = new }
+      loaded = new
+    }
     .onDisappear(perform: commit)
     .onChange(of: scenePhase) { if scenePhase == .background { commit() } }
   }
 
-  private func commit() { webhook.set(address: link) }
+  /// Waiting notes follow the link from here.
+  private func commit() {
+    guard link != loaded else { return }
+    webhook.set(address: link)
+    loaded = webhook.address
+  }
 
-  /// Sends a test note; the link counts from here, so waiting notes follow it.
+  /// Sends a test note to what is typed. A link that passes counts at once; one that fails counts only once submitted
+  /// or the page is left, so a half-typed link never gets a waiting note.
   private func checkLink() async {
-    guard valid else { return }
-    commit()
+    guard valid, !checking else { return }
     let checked = link
     check = .checking
     let problem = await webhook.test(address: checked)
     guard checked == link else { return }  // edited meanwhile: the answer is about the old link
     check = problem.map(Check.problem) ?? .arrived
+    if problem == nil { commit() }
   }
 }
 

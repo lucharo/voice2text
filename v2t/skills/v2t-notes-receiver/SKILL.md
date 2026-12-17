@@ -30,7 +30,7 @@ The script is `scripts/receive_notes.py` next to this file, standard-library Pyt
 as `~/.v2t/notes/<date>-<id>.json` and makes its key in `~/.v2t/notes/.key` the first time.
 
 1. **Start it**, in the background so it outlives the session:
-   `nohup python3 <skill>/scripts/receive_notes.py serve > ~/.v2t/notes-receiver.log 2>&1 &`
+   `mkdir -p ~/.v2t && nohup python3 <skill>/scripts/receive_notes.py serve > ~/.v2t/notes-receiver.log 2>&1 &`
    It listens on `127.0.0.1:8879` (`--port` to change). For a receiver that survives a restart, make it a LaunchAgent
    (macOS) or a systemd user service with the same command. Done when the log says `listening`.
 2. **Put it online.** The phone is often off the home network, so the address must be public and `https`:

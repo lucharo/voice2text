@@ -89,6 +89,25 @@ import XCTest
     shot("webhook-setup-checked")
   }
 
+  /// A setup link opened while Send notes is open replaces the link there, and leaving that page keeps it.
+  func testASetupLinkWinsOverAnOpenEditor() throws {
+    launch()
+    openPage()
+    turnOn()
+    type(address: "https://old.example/notes")
+    var setup = try XCTUnwrap(URLComponents(string: "v2t://send-notes"))
+    setup.queryItems = [URLQueryItem(name: "link", value: "https://new.example/notes")]
+    app.open(try XCTUnwrap(setup.url))
+    let send = app.alerts.buttons["Send notes"]
+    XCTAssertTrue(send.waitForExistence(timeout: 10))
+    send.tap()
+    app.buttons["Done"].firstMatch.tap()
+    XCTAssertEqual(app.textFields["v2t.webhook.address"].firstMatch.value as? String, "https://new.example/notes")
+    app.navigationBars.buttons.element(boundBy: 0).tap()  // leave the page that showed the old link
+    openPage()
+    XCTAssertEqual(app.textFields["v2t.webhook.address"].value as? String, "https://new.example/notes")
+  }
+
   func testATestAndANoteArrive() throws {
     let server = try server()
     launch()

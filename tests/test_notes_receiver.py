@@ -93,6 +93,18 @@ class NotesReceiverTests(unittest.TestCase):
         self.assertEqual(receive_notes.key_of(self.folder), self.key)
         self.assertGreaterEqual(len(self.key), 40)
         self.assertEqual((self.folder / ".key").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
+
+    def test_notes_are_this_users_only(self):
+        self.assertEqual(self.post(), 200)
+        (name,) = self.kept()
+        self.assertEqual((self.folder / name).stat().st_mode & 0o777, 0o600)
+
+    def test_an_empty_or_cut_key_stops_the_receiver(self):
+        for text in ("", "\n", "short"):
+            (self.folder / ".key").write_text(text)
+            with self.assertRaises(SystemExit):
+                receive_notes.key_of(self.folder)
 
     def test_the_setup_link_opens_v2t_with_the_link_inside(self):
         link, setup = receive_notes.links(
