@@ -1,7 +1,10 @@
 import SwiftUI
 
 struct SavedNoteView: View {
-  let note: VoiceNote
+  @Environment(NoteCapture.self) private var capture
+  let saved: VoiceNote
+  /// As the store has it now: its sending goes on while the page is open.
+  private var note: VoiceNote { capture.store.notes.first { $0.id == saved.id } ?? saved }
 
   var body: some View {
     ScrollView {
@@ -9,6 +12,7 @@ struct SavedNoteView: View {
         Text(note.date.formatted(date: .abbreviated, time: .shortened))
           .font(.subheadline).foregroundStyle(.secondary)
         Text(note.text).textSelection(.enabled)
+        if let webhook = capture.webhook { NoteSendingStatus(note: note, webhook: webhook) }
       }
       .padding(20).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
     }

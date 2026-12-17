@@ -41,6 +41,7 @@ import V2TSpeech
   }
 
   let store: NoteStore
+  let webhook: NoteWebhook?
   private let dictation: DictationService
   private var recording: Recording?
   private var unfinished: Unfinished?
@@ -52,8 +53,9 @@ import V2TSpeech
   var startedAt: Date? { recording?.date }
   var hasUnfinishedNote: Bool { unfinished != nil || store.pendingRecording() != nil }
 
-  init(dictation: DictationService, store: NoteStore = NoteStore()) {
+  init(dictation: DictationService, store: NoteStore = NoteStore(), webhook: NoteWebhook? = nil) {
     self.dictation = dictation
+    self.webhook = webhook
     self.store = store
   }
 
@@ -153,6 +155,11 @@ import V2TSpeech
     } catch { message = error.localizedDescription }
   }
 
+  func delete(_ id: VoiceNote.ID) throws {
+    try store.delete(id)
+    webhook?.forget(id)
+  }
+
   /// Checks the ID so a late press on a previous Live Activity can't stop a new note.
   @discardableResult
   func stop(id: UUID) async throws -> Bool {
@@ -210,7 +217,11 @@ import V2TSpeech
 
   private func saveUnfinishedNote() throws -> Bool {
     guard let take = unfinished, let text = take.text else { message = "No speech detected."; return false }
-    if !text.isEmpty { try store.save(VoiceNote(id: take.id, date: take.date, text: text)) }
+    if !text.isEmpty {
+      let note = VoiceNote(id: take.id, date: take.date, text: text, sending: webhook?.isSending == true ? .waiting : nil)
+      try store.save(note)
+      if note.sending == .waiting { webhook?.send(note) }
+    }
     store.removeRecording(take.id)
     unfinished = nil
     message = text.isEmpty ? "No speech detected." : "Note saved."

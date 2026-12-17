@@ -142,6 +142,26 @@ model and Live Activities enabled for v2t. iOS may ask you to unlock or bring v2
 v2t transcribes on the device and keeps notes there, separate from History. Open a note to copy or share its text.
 If saving is interrupted, **Finish saving note** in Notes retries the stopped recording.
 
+#### Send notes to an address
+
+**Settings** › **Notes** › **Send notes** posts each note you save to an address of yours, such as a small server
+an agent reads from. It is off until you turn it on, and then each saved note's text, date and id leave the
+device. Recordings are never sent.
+
+The address must start with `https://`. v2t sends a `POST` with this JSON, and counts any `2xx` answer as received:
+
+```json
+{"date": "2026-12-17T08:13:09Z", "id": "6F9619FF-8B86-4D01-B42D-00CF4FC964FF", "text": "Ask Sam about the train on Friday."}
+```
+
+If you enter a secret, it goes along as `Authorization: Bearer <secret>`. **Send a test** posts a made-up note with
+`"test": true` and shows how the address answered. Redirects are not accepted: enter the final address.
+
+v2t saves the note first and sends it second, also with the phone locked or v2t closed. With no signal or no
+answer it tries again, after a minute at first and then up to an hour apart. A note can arrive twice, always with
+the same `id`, so drop the ones you already have. An open note says whether it was sent, with **Try now** while it
+waits. Turning the setting off keeps waiting notes on the device.
+
 ### The microphone session
 
 The keyboard dictates through it. The mic key turns it on when it is off (it opens v2t once), or

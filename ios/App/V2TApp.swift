@@ -11,6 +11,7 @@ import V2TKeyboardCore
 final class AppDelegate: NSObject, UIApplicationDelegate {
   /// The sync a push runs, set at launch; nil in the UI tests that run without iCloud.
   static var iCloud: ICloudSync?
+  static var noteWebhook: NoteWebhook?
 
   func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
     application.registerForRemoteNotifications()  // at every launch: CloudKit sends the pushes, so the token goes nowhere else
@@ -20,6 +21,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
   func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
     let id = CKNotification(fromRemoteNotificationDictionary: userInfo)?.subscriptionID
     return await Self.iCloud?.handlePush(subscriptionID: id) ?? .noData
+  }
+
+  /// iOS finished sending notes while v2t was not running and woke it to hear how they went.
+  func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                   completionHandler: @escaping () -> Void) {
+    guard identifier == NoteWebhook.sessionID, let webhook = Self.noteWebhook else { return completionHandler() }
+    webhook.eventsDelivered = completionHandler
   }
 }
 
@@ -111,7 +119,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     _dictionary = StateObject(wrappedValue: d)
     let service = DictationService(recommendation: .current, history: h, dictionary: d)
     _dictation = StateObject(wrappedValue: service)
-    let capture = NoteCapture(dictation: service)
+    let store = NoteStore()
+    #if targetEnvironment(simulator)
+    // UI tests start with notes of their own (V2T_NOTES: a JSON array as NoteStore keeps it) and sending off. In the
+    // Simulator's real file, so a launch iOS makes by itself, when an upload ends, opens them too
+    if let seed = env["V2T_NOTES"] {
+      store.replaceFile(with: Data(seed.utf8))
+      Settings.shared.noteWebhookOn = false
+      Settings.shared.noteWebhookAddress = ""
+    }
+    #endif
+    let webhook = NoteWebhook(store: store)
+    AppDelegate.noteWebhook = webhook
+    let capture = NoteCapture(dictation: service, store: store, webhook: webhook)
     _notes = State(initialValue: capture)
     AppDependencyManager.shared.add(dependency: capture)
     let sync = ICloudSync(dictionary: d)
@@ -147,6 +167,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 struct HomeView: View {
   @EnvironmentObject var dictation: DictationService
   @EnvironmentObject var history: History
+  @Environment(NoteCapture.self) private var notes
   @Environment(\.scenePhase) private var scenePhase
   @State private var tryText = ""
   @State private var keyboardSeen = Settings.shared.keyboardFullAccessSeen
@@ -170,6 +191,7 @@ struct HomeView: View {
       dictation.refreshModelStorage()
       history.takeKeyboardDictations()
       dictation.transcribeUnfinished()  // a dictation the keyboard kept but could not finish (#273)
+      Task { await notes.webhook?.sendWaiting() }
     }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
     .task {

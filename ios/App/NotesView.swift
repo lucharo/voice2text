@@ -24,12 +24,18 @@ struct NotesView: View {
       ForEach(days, id: \.date) { day in
         Section(dayTitle(day.date)) {
           ForEach(day.notes) { note in
-            NavigationLink { SavedNoteView(note: note) } label: {
-              Text(note.text).lineLimit(2).padding(.vertical, 4)
+            NavigationLink { SavedNoteView(saved: note) } label: {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(note.text).lineLimit(2)
+                if note.sending == .waiting {
+                  Label("Waiting to send", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
+                }
+              }
+              .padding(.vertical, 4)
             }
             .swipeActions(allowsFullSwipe: false) {
               Button("Delete", systemImage: "trash", role: .destructive) {
-                do { try capture.store.delete(note.id) } catch { deletionError = true }
+                do { try capture.delete(note.id) } catch { deletionError = true }
               }
             }
           }
