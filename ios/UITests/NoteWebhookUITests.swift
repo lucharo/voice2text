@@ -97,11 +97,15 @@ import XCTest
     type(address: "https://old.example/notes")
     var setup = try XCTUnwrap(URLComponents(string: "v2t://send-notes"))
     setup.queryItems = [URLQueryItem(name: "link", value: "https://new.example/notes")]
-    app.open(try XCTUnwrap(setup.url))
+    // as a scanned code does; app.open would start v2t again and lose the open page
+    XCUIDevice.shared.system.open(try XCTUnwrap(setup.url))
+    let open = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+    if open.waitForExistence(timeout: 3) { open.tap() }
     let send = app.alerts.buttons["Send notes"]
     XCTAssertTrue(send.waitForExistence(timeout: 10))
     send.tap()
     app.buttons["Done"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Send notes"].waitForExistence(timeout: 5), "the page under the sheet is still open")
     XCTAssertEqual(app.textFields["v2t.webhook.address"].firstMatch.value as? String, "https://new.example/notes")
     app.navigationBars.buttons.element(boundBy: 0).tap()  // leave the page that showed the old link
     openPage()
