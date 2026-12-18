@@ -683,6 +683,9 @@ body:has(.finder[open]) { overflow: hidden }
 .pillar-diagram .word { font-size: 22px; font-weight: 500; color: var(--ink); padding: 6px 14px; border: 1.5px dashed var(--wire); border-radius: 9px }
 .pillar-diagram .stat { font-size: 40px; font-weight: 500; letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; line-height: 1 }
 .pillar-diagram .uses { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted) }
+.pillar-diagram .stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto auto; gap: 8px 10px; align-items: baseline; text-align: left; font-size: 13px; color: var(--muted); white-space: nowrap }
+.pillar-diagram .stats li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline }
+.pillar-diagram .stats b { font-size: 24px; font-weight: 500; letter-spacing: -.02em; color: var(--ink); font-variant-numeric: tabular-nums }
 .pillars li > a > span { font-size: 13px; color: var(--muted) }
 .pillars li > a > span::before { counter-increment: pillar; content: counter(pillar, decimal-leading-zero) "  "; white-space: pre }
 .pillars h3 { font-size: 17px; font-weight: 500; letter-spacing: -.012em; margin: 6px 0 6px; color: var(--ink) }
@@ -690,4 +693,5 @@ body:has(.finder[open]) { overflow: hidden }
 .pillars li > a:hover h3 { text-decoration: underline; text-underline-offset: 3px }
 .pillars li > a:focus-visible { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 14px }
 @media (max-width: 1000px) { .pillars ol { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
-@media (max-width: 700px) { .pillars { padding-block: 72px 0 } .pillars ol { gap: 30px 16px; margin-top: 30px } .pillars li p { font-size: 14px } .pillars-intro { font-size: 16px } .pillars h3 { font-size: 16px } .pillar-diagram .stat { font-size: 30px } .pillar-diagram .word { font-size: 17px } .pillar-diagram .uses { font-size: 11.5px } }
+@media (max-width: 700px) { .pillars { padding-block: 72px 0 } .pillars ol { gap: 30px 16px; margin-top: 30px } .pillars li p { font-size: 14px } .pillars-intro { font-size: 16px } .pillars h3 { font-size: 16px } .pillar-diagram .stat { font-size: 30px } .pillar-diagram .word { font-size: 17px } .pillar-diagram .uses { font-size: 11.5px } .pillar-diagram .stats { gap: 3px 6px; font-size: 11px } .pillar-diagram .stats b { font-size: 17px } }
+@media (max-width: 400px) { .pillar-diagram:has(.stats) { padding: 4px } .pillar-diagram .stats { font-size: 10px; column-gap: 5px } .pillar-diagram .stats b { font-size: 14px } }
