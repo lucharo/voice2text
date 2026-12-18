@@ -105,6 +105,7 @@ import XCTest
     XCTAssertTrue(entry.waitForExistence(timeout: 5), app.debugDescription)
     typeWithAppleKeyboard("sam@example.org", into: entry, app: app)
     shot("settings-my-details")
+    openSettings(app)  // back to Settings first: with the entry still focused, a tap on the Try tab only ends editing
     backHome(app)
     showKeyboard()
     XCTAssertTrue(detail(0).waitForExistence(timeout: 5), app.debugDescription)
