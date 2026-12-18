@@ -30,7 +30,8 @@ the 22 dictation apps [Voice Arena publishes](https://voicearena.com/dictation-b
 ### Quality against wait { #dictation-pareto }
 
 Every setup with a known wait: v2t's setups and the seven apps whose published wait matches the version
-scored above. Circles are open source, diamonds closed source; each line joins its group's best trade-offs.
+scored above. Circles are open source (filled for v2t's setups, hollow for apps), solid squares closed source; the solid
+line joins the open-source best trade-offs and the dashed line the closed-source ones.
 
 <div class="v2t-lb" data-v2t-leaderboard data-view="pareto" data-source="../assets/dictation-leaderboard.json" markdown="0"><p class="bench-loading" role="status">Loading the charts…</p></div>
 

@@ -699,7 +699,7 @@ body:has(.finder[open]) { overflow: hidden }
 .lb-mark { stroke: var(--ink); stroke-width: 1.4 }
 .lb-mark--ours { fill: var(--accent) }
 .lb-mark--open { fill: var(--surface) }
-.lb-mark--closed { fill: var(--surface) }
+.lb-mark--closed { fill: var(--ink) }
 .lb-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 14px; font-size: 13.5px; color: var(--muted) }
 .lb-legend-item { display: inline-flex; align-items: center; gap: 6px }
 .lb-charts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px }

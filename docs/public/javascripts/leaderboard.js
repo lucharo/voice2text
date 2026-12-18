@@ -22,11 +22,12 @@
   const short = (name) => name.replace("Parakeet v3 Core ML (v2t default)", "Parakeet v3 (v2t default)")
     .replace("Cohere Transcribe 2", "Cohere 2").replace(" + Qwen3.5 0.8B cleanup", " + cleanup").replace(", clean mode", ", clean");
 
-  // marker shapes: a circle for open source, a diamond for closed, filled for v2t's own setups
+  // marker shapes: a circle for open source, a solid square for closed; v2t's own circles are filled, open apps' hollow
   function marker(row, x, y, r = 5.5) {
     const closed = group(row) === "closed";
+    const side = r * 1.7;
     const shape = closed
-      ? svg("path", { d: `M${x} ${y - r * 1.25}L${x + r * 1.25} ${y}L${x} ${y + r * 1.25}L${x - r * 1.25} ${y}Z` })
+      ? svg("rect", { x: x - side / 2, y: y - side / 2, width: side, height: side })
       : svg("circle", { cx: x, cy: y, r });
     shape.setAttribute("class", `lb-mark lb-mark--${group(row)}`);
     return shape;
