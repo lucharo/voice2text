@@ -597,7 +597,10 @@ import V2TSpeech
         publishMicrophone()
       }
     }
-    publish(.transcribing)
+    // the keyboard's Cancel while recording moves the request on before Stop: that dictation is only kept in History,
+    // so the keyboard is free for the next one at once, not after its transcription and cleanup (#378)
+    let cancelled = (defaults.string(forKey: DictationChannel.requestIdKey) ?? "") != requestId
+    publish(!cancelled ? .transcribing : recorder.running ? .idle : .needsApp)
     extendWarmth()
     let id = recording, request = requestId, live = live, language = language, liveCleanup = liveCleanup
     self.live = nil
@@ -674,7 +677,8 @@ import V2TSpeech
           publishMicrophone()
         }
         if !recorder.running { stopHeartbeat() }
-        if state == .transcribing || state == .cleaningUp {
+        // a cancelled dictation left the state idle at Stop; the session cooled down since says so too
+        if state == .transcribing || state == .cleaningUp || (state == .idle && !recorder.running) {
           publish(recorder.running ? .idle : .needsApp)
           if state == .idle { applyMicrophoneChoice() }
         }

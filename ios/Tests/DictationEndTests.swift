@@ -324,6 +324,63 @@ final class TestClock: @unchecked Sendable {
     #expect(defaults.double(forKey: DictationChannel.heartbeatKey) == 0)
     expectNothingDelivered(dictation)
   }
+
+  /// Stops a recording as the keyboard's Cancel does: the request moves on first, so its text is never typed (#378).
+  func cancelWhileRecording(_ dictation: DictationService, _ speech: StubSpeech) async {
+    defaults.set("dictated", forKey: DictationChannel.requestIdKey)
+    dictation.start()
+    await speech.holdTheNextDecode()
+    defaults.set("cancelled", forKey: DictationChannel.requestIdKey)
+    dictation.stop()
+    await speech.waitUntilHeld()
+  }
+
+  /// #378: Cancel while recording frees the keyboard at once. The cancelled dictation is still transcribed and kept
+  /// in History, but the mic key can start the next one meanwhile, and the cancelled one ending leaves it alone.
+  @Test func cancelWhileRecordingFreesTheKeyboardAtOnceAndKeepsTheDictationInHistory() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    await cancelWhileRecording(dictation, speech)
+
+    #expect(dictation.state == .idle)
+    #expect(defaults.string(forKey: DictationChannel.stateKey) == DictationState.idle.rawValue)
+    defaults.set("next", forKey: DictationChannel.requestIdKey)
+    dictation.start()
+    #expect(dictation.state == .listening)
+
+    try await releaseAndWaitForTheWork(dictation, speech)
+
+    #expect(dictation.state == .listening)
+    #expect(defaults.string(forKey: DictationChannel.resultKey) == nil)
+    #expect(dictation.history.items.map(\.text) == ["<208800> <192000> <231200>"])
+    dictation.coolDown()
+  }
+
+  /// With "Stop after each recording", Cancel while recording turns the microphone off at once and says so, and the
+  /// cancelled dictation still ends in History.
+  @Test func cancelWhileRecordingWithStopAfterEachRecordingEndsTheSession() async throws {
+    defaults.set(-1, forKey: "warmMinutes")
+    let speech = StubSpeech()
+    let audio = StoppedAudio()
+    let dictation = try service(speech, recorder: audio)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    await cancelWhileRecording(dictation, speech)
+
+    #expect(audio.running == false)
+    #expect(dictation.state == .needsApp)
+
+    try await releaseAndWaitForTheWork(dictation, speech)
+
+    #expect(dictation.state == .needsApp)
+    #expect(defaults.double(forKey: DictationChannel.heartbeatKey) == 0)
+    // its text answers the cancelled request, which the keyboard never types
+    #expect(defaults.string(forKey: DictationChannel.resultIdKey) == "dictated")
+    #expect(defaults.string(forKey: DictationChannel.requestIdKey) == "cancelled")
+    #expect(dictation.history.items.count == 1)
+  }
 }
 
 /// While the speech model loads for the first time, the keyboard's mic opens v2t instead of recording.
