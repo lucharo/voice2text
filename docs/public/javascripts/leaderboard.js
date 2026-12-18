@@ -40,7 +40,7 @@
     controls.setAttribute("aria-label", "Show");
     const filters = [["all", "All"], ["ours", "v2t setups"], ["apps", "Apps"]];
     const scroll = el("div", "lb-scroll");
-    const render = () => {
+    const render = (focus) => {
       for (const b of controls.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.value === state.show));
       const rows = data.rows.filter((r) => state.show === "all" || (state.show === "ours") === (r.who === "ours"));
       const key = { zer: (r) => -r.zer, edits: (r) => r.edits, wait: (r) => (r.wait_s ?? Infinity) }[state.sort];
@@ -55,7 +55,8 @@
         if (sortKey) {
           const b = el("button", "lb-sort", label + (state.sort === sortKey ? (sortKey === "zer" ? " ↓" : " ↑") : ""));
           b.type = "button";
-          b.addEventListener("click", () => { state.sort = sortKey; render(); });
+          b.dataset.sort = sortKey;
+          b.addEventListener("click", () => { state.sort = sortKey; render(sortKey); });
           th.setAttribute("aria-sort", state.sort === sortKey ? (sortKey === "zer" ? "descending" : "ascending") : "none");
           th.append(b);
         } else th.textContent = label;
@@ -102,6 +103,7 @@
       });
       t.append(el("caption", "bench-sr-only", "Dictation leaderboard"), thead, body);
       scroll.replaceChildren(t);
+      if (focus) scroll.querySelector(`[data-sort="${focus}"]`)?.focus({ preventScroll: true });
     };
     for (const [value, label] of filters) {
       const b = el("button", "bench-tab", label);
@@ -111,7 +113,9 @@
       controls.append(b);
     }
     render();
-    wrap.append(controls, scroll);
+    const meta = el("p", "lb-meta", `Judges: for v2t's setups, ${data.judge}; for the apps, ${data.apps_judge}. ` +
+      (data.same_edits_judge ? "Characters edited has the same judge on both sides." : "Characters edited was judged differently on the two sides."));
+    wrap.append(controls, scroll, meta);
     root.append(wrap);
   }
 
@@ -174,7 +178,9 @@
         }
       }
     }
-    figure.append(el("h3", "lb-chart-title", opts.title), el("p", "bench-direction", opts.direction), s);
+    const scrollBox = el("div", "lb-chart-scroll");
+    scrollBox.append(s);
+    figure.append(el("h3", "lb-chart-title", opts.title), el("p", "bench-direction", opts.direction), scrollBox);
     return figure;
   }
 

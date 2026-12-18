@@ -663,7 +663,14 @@ body:has(.finder[open]) { overflow: hidden }
 .bench-select { font-size: 16px }
 
 /* Dictation leaderboard: a table with bars, then two Pareto charts (javascripts/leaderboard.js) */
-.v2t-lb { margin: 24px 0 32px; font-variant-numeric: tabular-nums }
+.v2t-lb {
+  --bench-accent: var(--accent);
+  --bench-line: var(--line);
+  --bench-muted: var(--muted);
+  margin: 24px 0 32px;
+  font-variant-numeric: tabular-nums;
+}
+.lb-meta { margin: 10px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.5 }
 .lb-controls { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px }
 .lb-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--surface) }
 .article .lb-table { display: table; width: 100%; margin: 0; border: 0; border-collapse: collapse; font-size: 14px }
@@ -698,7 +705,8 @@ body:has(.finder[open]) { overflow: hidden }
 .lb-charts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px }
 .article .lb-chart { margin: 0; padding: 14px 16px 6px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface) }
 .article .lb-chart-title { margin: 0 0 2px; font-size: 16px; font-weight: 700 }
-.lb-chart svg { display: block; width: 100%; height: auto; overflow: visible }
+.lb-chart svg { display: block; width: 100%; min-width: 760px; height: auto; overflow: visible }
+.lb-chart-scroll { overflow-x: auto }
 .lb-grid { stroke: var(--line) }
 .lb-tick { stroke: var(--wire) }
 .lb-axis { fill: var(--muted); font-size: 13px }

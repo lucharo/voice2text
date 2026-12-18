@@ -3,8 +3,9 @@
  "clips": 151,
  "app_clips": 150,
  "apps_read": "2026-12-18",
- "judge": "Claude Opus 5.5, max effort",
- "apps_judge": "3 of 5 judges agree (no edit); Claude Opus 5.5 (characters edited)",
+ "judge": "Claude Opus 5.5 at max effort",
+ "apps_judge": "a majority of 5 judges for no edit and Claude Opus 5.5 for characters edited",
+ "same_edits_judge": true,
  "machine": "M1 Max, 64 GB",
  "source": "https://voicearena.com/dictation-bench",
  "rows": [

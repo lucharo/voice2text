@@ -203,6 +203,22 @@ class Board(unittest.TestCase):
         self.assertEqual([(r["name"], r["who"], r["open"], r["zer"], r["edits"], r["wait_s"]) for r in rows],
                          [("Wispr Flow", "app", True, 87.33, 0.225, None), ("Parakeet", "ours", True, 45.7, 1.86, 0.15)])
 
+    def test_the_site_data_says_when_our_judge_is_not_the_apps_one(self):
+        pt = {"label": "Parakeet", "kind": "asr", "ZER": 0.5, "ZER_ci": [0.4, 0.6], "AMEND": 0.01,
+              "AMEND_ci": [0.008, 0.012], "wait": 0.15, "gb": 0.63}
+        (self.root / "apps.csv").write_text("app,maker,clips,clean_drafts,amend_pct,latency_s,read\nWispr Flow,Wispr,4,3,0.25,,2026-12-18\n")
+        seen = {}
+        for judge in (["claude-opus-5-5", "max"], ["claude-other", "low"]):
+            (self.root / "board.json").write_text(json.dumps([pt | {"judge": judge}]))
+            with (unittest.mock.patch.object(lb, "APPS", self.root / "apps.csv"),
+                  unittest.mock.patch.object(lb, "SITE_JSON", self.root / "site.json"),
+                  unittest.mock.patch("sys.stdout", new_callable=io.StringIO)):
+                lb.cmd_site(argparse.Namespace())
+            data = json.loads((self.root / "site.json").read_text())
+            seen[judge[0]] = (data["judge"], data["same_edits_judge"])
+        self.assertEqual(seen, {"claude-opus-5-5": ("Claude Opus 5.5 at max effort", True),
+                                "claude-other": ("claude-other at low effort", False)})
+
     def test_a_site_without_the_table_stops_the_refresh(self):
         with self.assertRaisesRegex(SystemExit, "layout has changed"):
             lb.parse_apps("const a=`dimension,tool\nOverall,Apple`")

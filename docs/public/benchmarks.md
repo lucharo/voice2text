@@ -11,7 +11,7 @@ are separate tests.
 
 How many dictated drafts need no edit before you send them, on Voice Arena's 151 public Dictation Bench
 clips: emails, chat messages, notes, code requests and AI prompts read aloud by 71 people, with
-self-corrections ("seven thousand, wait no, four thousand"), restarts and fillers. A judge (Claude Opus 5.5)
+self-corrections ("seven thousand, wait no, four thousand"), restarts and fillers. A judge model
 compares each draft with what the speaker meant and makes the fewest edits it needs. v2t's setups beside
 the 22 dictation apps [Voice Arena publishes](https://voicearena.com/dictation-bench), on 150 of the same clips.
 
@@ -20,8 +20,8 @@ the 22 dictation apps [Voice Arena publishes](https://voicearena.com/dictation-b
 - **v2t's default (Parakeet v3) leaves 46% of drafts needing no edit, 48% with its cleanup.** The most
   accurate model we measured, Cohere Transcribe 2 (2B, not a v2t option), reaches 65% with its own clean mode.
 - **17 of the 22 apps score higher on drafts needing no edit**; Superwhisper (S2) leads at 90%, Wispr
-  Flow (Canto-2) has 87% and Apple Dictation 35%. On characters edited, which the same judge scores for
-  both, 10 of the 22 need fewer edits than our best setup.
+  Flow (Canto-2) has 87% and Apple Dictation 35%. On characters edited, 10 of the 22 need fewer edits
+  than our best setup.
 - **The two sources are not measured identically.** Voice Arena counts a draft as needing no edit when 3 of
   its 5 judges agree, where we use one judge; it drove each app on a Mac through a virtual microphone,
   where we read the clips as files; and its waits are each app's own, measured on its Mac over its network,

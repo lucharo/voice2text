@@ -608,8 +608,9 @@ def cmd_site(a) -> None:
     published = apps()
     model, effort = board_judge(pts)
     data = {"schema": 1, "clips": 151, "app_clips": published[0]["clips"], "apps_read": published[0]["read"],
-            "judge": f"{JUDGES.get(model, model)}, {effort} effort", "apps_judge": "3 of 5 judges agree (no edit); "
-            f"{JUDGES[APPS_AMEND_JUDGE]} (characters edited)", "machine": "M1 Max, 64 GB",
+            "judge": f"{JUDGES.get(model, model)} at {effort} effort",
+            "apps_judge": f"a majority of 5 judges for no edit and {JUDGES[APPS_AMEND_JUDGE]} for characters edited", "same_edits_judge": model == APPS_AMEND_JUDGE,
+            "machine": "M1 Max, 64 GB",
             "source": f"{SITE}/dictation-bench", "rows": site_rows(pts, published)}
     SITE_JSON.write_text(json.dumps(data, indent=1) + "\n")
     print(f"wrote {SITE_JSON} ({len(data['rows'])} rows)")
