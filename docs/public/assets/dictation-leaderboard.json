@@ -92,8 +92,8 @@
    "name": "Blurt",
    "who": "app",
    "kind": "app",
-   "open": false,
-   "code": null,
+   "open": true,
+   "code": "https://github.com/AssemblyAI/blurt",
    "zer": 80.0,
    "zer_ci": [
     73.33,
@@ -322,8 +322,8 @@
    "name": "Elchi",
    "who": "app",
    "kind": "app",
-   "open": false,
-   "code": null,
+   "open": true,
+   "code": "https://github.com/Patientdesk-AI/elchi",
    "zer": 64.0,
    "zer_ci": [
     56.0,
@@ -484,8 +484,8 @@
    "name": "FluidVoice (Fluid Speech Pro)",
    "who": "app",
    "kind": "app",
-   "open": false,
-   "code": null,
+   "open": true,
+   "code": "https://github.com/altic-dev/FluidVoice",
    "zer": 50.0,
    "zer_ci": [
     42.0,

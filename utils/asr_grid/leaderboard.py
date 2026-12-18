@@ -572,8 +572,12 @@ def cmd_board(a) -> None:
 
 
 # Published apps whose code is public (`site` marks the rest closed). Checked by hand: add one only
-# with its repository.
-OPEN_APPS: dict[str, str] = {}
+# with its repository. Open code is not on-device speech: Blurt sends audio to AssemblyAI's cloud.
+OPEN_APPS: dict[str, str] = {  # read 18 Dec 2026
+    "Blurt": "https://github.com/AssemblyAI/blurt",  # MIT
+    "Elchi": "https://github.com/Patientdesk-AI/elchi",  # MIT
+    "FluidVoice (Fluid Speech Pro)": "https://github.com/altic-dev/FluidVoice",  # GPL-3.0
+}
 SITE_JSON = Path(__file__).resolve().parents[2] / "docs/public/assets/dictation-leaderboard.json"
 
 
