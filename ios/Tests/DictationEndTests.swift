@@ -381,6 +381,46 @@ final class TestClock: @unchecked Sendable {
     #expect(defaults.string(forKey: DictationChannel.requestIdKey) == "cancelled")
     #expect(dictation.history.items.count == 1)
   }
+
+  /// iOS taking the microphone while a dictation cancelled mid-recording is still transcribed frees it and ends the
+  /// session, but the dictation is still kept in History (#378).
+  @Test func losingTheMicrophoneAfterCancelWhileRecordingStillKeepsTheDictation() async throws {
+    let speech = StubSpeech()
+    let audio = StoppedAudio()
+    let dictation = try service(speech, recorder: audio)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    await cancelWhileRecording(dictation, speech)
+
+    dictation.audioLost()
+    #expect(audio.running == false)
+    #expect(dictation.state == .needsApp)
+    try await releaseAndWaitForTheWork(dictation, speech)
+
+    #expect(dictation.state == .needsApp)
+    #expect(defaults.double(forKey: DictationChannel.heartbeatKey) == 0)
+    #expect(dictation.history.items.count == 1)
+  }
+
+  /// Turning the session off stops every dictation still transcribing: one cancelled while recording too, after a
+  /// newer one has stopped (#378).
+  @Test func turningTheSessionOffStopsADictationCancelledBeforeTheLatest() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    await cancelWhileRecording(dictation, speech)
+    defaults.set("next", forKey: DictationChannel.requestIdKey)
+    dictation.start()
+    dictation.stop()
+
+    dictation.coolDown()
+    try await releaseAndWaitForTheWork(dictation, speech)
+
+    #expect(await speech.decodes == [208_800])  // the cancelled one's other pieces, and the latest, never decode
+    #expect(dictation.pendingTranscriptions == 0)
+    expectNothingDelivered(dictation)
+  }
 }
 
 /// While the speech model loads for the first time, the keyboard's mic opens v2t instead of recording.
