@@ -121,10 +121,11 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: Self.keyboardRecordsItselfKey) }
   }
 
-  /// PROTOTYPE (#375), wipe me: which keyboard-mode version to show.
-  var keyboardPrototype: String? {
-    get { defaults.string(forKey: "keyboardPrototype") }
-    set { defaults.set(newValue, forKey: "keyboardPrototype") }
+  /// UI tests: the keyboard opens on the letters whatever it was left on (#375), so one test's strip does not open
+  /// the next test's keyboard.
+  var keyboardOpensOnLetters: Bool {
+    get { defaults.bool(forKey: "keyboardOpensOnLetters") }
+    set { defaults.set(newValue, forKey: "keyboardOpensOnLetters") }
   }
 
   var previewRecording: String? {

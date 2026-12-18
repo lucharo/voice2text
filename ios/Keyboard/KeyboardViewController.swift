@@ -243,7 +243,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     emojiSearch?.refresh()
     dictation.attach()
     panel.canChooseMicrophone = hasFullAccess || Settings.shared.previewRecording != nil
-    bar.showsStrip = Settings.shared.keyboardPrototype == "B"  // PROTOTYPE (#375)
+    if Settings.shared.keyboardOpensOnLetters { opensAsDictation = false }
     if Settings.shared.previewRecording == nil, opensAsDictation, !fieldNumeric {  // a number field keeps its digits
       showHistory(true, ready: true)
       historyPanel?.status = "Ready to dictate"
@@ -812,8 +812,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// The ready strip's status while its clock has the list open, so ✕ goes back to the strip as it was.
   private var listFromReady: String??
 
-  /// Shows the recent dictations over the bar and the keys (the bar's clock, or a held mic key), or the ready strip
-  /// after a dictation (`ready`), or takes them away.
   /// The keyboard opens as it was left (#375): the ready strip once it has shown, the letters once its keyboard
   /// key brings them back. Kept in the keyboard's own defaults, which need no Full Access.
   private var opensAsDictation: Bool {
@@ -821,6 +819,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     set { UserDefaults.standard.set(newValue, forKey: "opensAsDictation") }
   }
 
+  /// Shows the recent dictations over the bar and the keys (the bar's clock, or a held mic key), or the ready strip
+  /// after a dictation (`ready`), or takes them away.
   private func showHistory(_ on: Bool, ready: Bool = false) {
     historyPanel?.removeFromSuperview()
     historyPanel = nil

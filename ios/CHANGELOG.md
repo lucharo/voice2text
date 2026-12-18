@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- The keyboard opens the way you left it: on the small dictation strip after you dictate, on the letters once you bring them back. The waveform at the left of the suggestion bar shrinks the letters to the strip.
 - The keyboard reads the text around the cursor less often, updates suggestions just once when switching back to letters, and skips touch checks when the debug log is off.
 - The keyboard switches back to letters after numbers or punctuation without rebuilding the swipe dictionary each time.
 - **Settings › Advanced › Cleanup model** adds **Faster cleanup** (Qwen2.5 0.5B on the Neural Engine, 584 MB download) beside Apple Intelligence, which stays the default. On an iPhone 16 Pro over 188 dictations it took 1.13 s against 2.53 s for Apple Intelligence, and also runs on supported iPhones without Apple Intelligence, though it leaves more filler words in (55% against 23%).
