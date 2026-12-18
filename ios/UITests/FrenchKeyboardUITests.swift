@@ -10,6 +10,7 @@ import XCTest
   func showKeyboard(_ language: String) {
     continueAfterFailure = false
     app.launchEnvironment["V2T_LAYOUT"] = language
+    app.launchEnvironment["V2T_LANGUAGES"] = language
     app.launch()
     // a fresh Simulator clone has not added the keyboard yet: add it once, as KeyboardUITests does
     if !keyboardIsOn(app, timeout: 5) {
@@ -31,12 +32,18 @@ import XCTest
     sleep(1)  // the end of the slide-in
   }
 
-  /// French is QWERTY like every language, with its own key names.
+  func suggestion(_ word: String) -> XCUIElement {
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'v2t.suggestion.' AND label ==[c] %@", word)).firstMatch
+  }
+
+  /// French is QWERTY like every language, with its own key names, and suggests French words.
   func testFrenchIsQwertyWithItsOwnNames() {
     showKeyboard("fr")
-    shot("keyboard-fr")
     XCTAssertEqual(key("letters-q").frame.minY, key("letters-w").frame.minY, "q and w share the top row")
     XCTAssertGreaterThan(key("letters-a").frame.minY, key("letters-q").frame.minY, "a is on the middle row")
     XCTAssertEqual(key("return").label, "retour", "the return key in French")
+    for ch in "bonj" { key("letters-\(ch)").tap() }
+    XCTAssertTrue(suggestion("bonjour").waitForExistence(timeout: 5), "French suggestions (Bonjour at the start of the field)")
+    shot("keyboard-fr")
   }
 }
