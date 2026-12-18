@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 import urllib.parse
 import uuid
@@ -76,18 +77,22 @@ def parse(body: bytes):
     return note_id, date, text, note.get("test") is True
 
 
+KEEPING = threading.Lock()  # a resend can arrive while the first delivery of the same note is still being written
+
+
 def keep(folder: Path, note_id, date, text) -> bool:
     """Writes <date>-<id>.json once; False when it was already there."""
     path = folder / f"{date.replace(':', '')}-{note_id}.json"
-    if path.exists():
-        return False
-    tmp = path.with_suffix(".tmp")
-    write_private(
-        tmp,
-        json.dumps({"id": note_id, "date": date, "text": text}, ensure_ascii=False)
-        + "\n",
-    )
-    os.replace(tmp, path)
+    with KEEPING:
+        if path.exists():
+            return False
+        tmp = path.with_suffix(".tmp")
+        write_private(
+            tmp,
+            json.dumps({"id": note_id, "date": date, "text": text}, ensure_ascii=False)
+            + "\n",
+        )
+        os.replace(tmp, path)
     return True
 
 
