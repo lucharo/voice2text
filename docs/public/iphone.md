@@ -67,7 +67,7 @@ Access and the microphone are on. iOS asks for the microphone the first time you
 
 **Settings** is a few rows, each opening one page with nothing under it: **Dictation** (**Keep the mic ready** and
 **Tidy punctuation**), **Keyboard** (**Languages** and the emoji skin tone), **Notes** (the Action button and **Send
-notes**), **Advanced** (permissions, the microphone, the models and storage) and **About**. TestFlight builds add
+notes**), **My details** (your name, emails, phone numbers and address, for forms), **Advanced** (permissions, the microphone, the models and storage) and **About**. TestFlight builds add
 **Developer**.
 
 <figure markdown>
@@ -279,6 +279,12 @@ when you hold the space bar and slide. Their settings are in the app's **Setting
   new word you type and keep three times stops being corrected and appears in suggestions. Counts
   stay on this device and never sync to iCloud; turn the switch off to pause learning while keeping
   existing counts, or tap **Reset learned suggestions** at any time to delete them.
+- **My details:** in the app's **Settings** › **My details**, keep your name, email addresses, phone
+  numbers and address. When a form's field asks for one of them (an email field, a name field, an address
+  field), the suggestion bar shows the matching entries as chips in place of the words; letters you type
+  narrow them, and a tap fills the field. An address field gets the whole address as one entry. They stay
+  on this device and never sync to iCloud. iOS keeps its AutoFill and saved passwords to Apple's
+  keyboard, which also takes over in password fields, so v2t never sees those.
 - **Hide the keyboard** with the chevron at the right end of the suggestion bar (on the iPad, the
   hide key in the bottom row).
 - **Keyboard debug log:** off unless you turn it on, in the app's **Settings** › **Developer** (TestFlight builds

@@ -27,8 +27,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var debugSkip: String?
   /// The bar as last logged, so only changes are written.
   private var loggedBar: [String] = []
-  /// The fields a dictation went into: from then on the log keeps no text read back from them (the text before the
-  /// cursor, the bar's words, picked words), since that text holds the dictated words.
+  /// The fields a dictation or an entry of My details went into: from then on the log keeps no text read back from
+  /// them (the text before the cursor, the bar's words, picked words), since that text holds those words.
   private var dictatedFields = Set<UUID>()
   /// A key was typed since the keyboard opened or the host app changed the text or moved the cursor. Until then
   /// the bar's words come from text the keyboard did not type (a dictation before the keyboard reopened, a paste),
@@ -36,8 +36,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var typedSinceHost = false
   /// True while nothing read back from the current field may be logged.
   private var fieldRedacted: Bool {
-    !typedSinceHost || engine.holdsReadBackText || documentID.map(dictatedFields.contains) ?? false
+    !typedSinceHost || engine.holdsReadBackText || documentID.map(dictatedFields.contains) ?? false || fillingDetail
   }
+  /// An entry of My details is going in: the log records its length only, even in a field with no identifier.
+  private var fillingDetail = false
   /// The field's identifier, nil while the keyboard closes. Swift declares `documentIdentifier` non-optional, but
   /// iOS hands back nil then, and reading it straight crashes the keyboard (as the debug log UI test found).
   private var documentID: UUID? { (textDocumentProxy as? NSObject)?.value(forKey: "documentIdentifier") as? UUID }
@@ -154,6 +156,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     bar.onHistory = { [weak self] in self?.showHistory(true) }
     bar.showsHistory = true
     bar.onStrip = { [weak self] in self?.showHistory(true, ready: true) }
+    bar.onDetail = { [weak self] i in self?.fillDetail(i) }
     bar.showsDismiss = !layout.form.isPad
     panel.onStop = { [weak self] in
       guard let self else { return }
@@ -352,6 +355,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private func reloadSettings() {
     loadSystemLexicon()
     let settings = Settings.shared
+    myDetails = MyDetails.load(from: settings.defaults)
     engine.learned = userWords()
     applyPersonalLearning(reload: true)
     let wanted = settings.suggestionLanguages.map(\.rawValue)
@@ -593,6 +597,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // Never count words typed in password, one-time-code, payment or secure fields (#191).
     let allowPersonal = hasFullAccess && Settings.shared.personalLearningEnabled && Self.unloggedReason(p) == nil
     engine.recordPersonal = allowPersonal
+    detailsKind = MyDetails.kind(for: p.textContentType ?? nil)
     if !allowPersonal { engine.discardPendingPersonal() }
     applyDebugSkip()
     if let log = debugLog, log.isOn, let id = documentID, id != loggedField {
@@ -658,6 +663,40 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// Whether the field held text at the last refresh, and whether its keyboard type is a numeric one: what
   /// `KeyboardPage.afterHostEdit` needs when the host changes the text.
   private var hostText = HostTextWatch()
+
+  // MARK: My details (#382)
+
+  /// Your name, emails, phones and address, as the app keeps them; read again each time the keyboard shows.
+  private var myDetails = MyDetails()
+  /// What the field asks for, from its content type; nil for a field that asks for none of them.
+  private var detailsKind: MyDetails.Kind?
+  /// The entries the bar offers now, in the order its taps report them.
+  private var detailsOffered: [String] = []
+
+  /// The text before the cursor on its line: what a filled entry replaces.
+  private var typedLine: String {
+    String((textDocumentProxy.documentContextBeforeInput ?? "").split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
+  }
+
+  /// None while text follows the cursor on its line or is selected: a tap would replace only what comes before.
+  private func offeredDetails() -> [String] {
+    let after = textDocumentProxy.documentContextAfterInput ?? ""
+    guard let kind = detailsKind, emojiSearch == nil, after.prefix(while: { !$0.isNewline }).isEmpty,
+          (textDocumentProxy.selectedText ?? "").isEmpty else { return [] }
+    return myDetails.offers(for: kind, typed: typedLine)
+  }
+
+  /// Puts entry `i` in the field, in place of what was typed of it on this line.
+  private func fillDetail(_ i: Int) {
+    guard detailsOffered.indices.contains(i) else { return }
+    let value = detailsOffered[i], typed = typedLine
+    dlog("detail", [.init("slot", .i(i))])  // which slot only: never the entry
+    if let id = documentID { dictatedFields.insert(id) }
+    fillingDetail = true
+    edit("detail") { $0.replaceTyped(typed.count, with: value) }
+    fillingDetail = false
+  }
+
   private var fieldNumeric = false
 
   /// The app emptied a field that had text (a sent message, a typing exercise's next sentence): back to
@@ -681,7 +720,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let r1 = CACurrentMediaTime()
     let pending = engine.pendingAutocorrection
     refreshTimes = ((r1 - r0) * 1000, (CACurrentMediaTime() - r1) * 1000)
-    bar.show(suggestions, pending: pending)
+    detailsOffered = offeredDetails()
+    if detailsOffered.isEmpty { bar.show(suggestions, pending: pending) } else { bar.showDetails(detailsOffered) }
     bar.showsDebugDot = debugLog?.isOn == true  // off once the 24 hours are up, and in fields it skips
     if let log = debugLog, log.isOn {
       let words = suggestions.map(\.word) + [pending ?? ""]

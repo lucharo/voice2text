@@ -549,6 +549,23 @@ public final class TypingEngine {
     refreshShift()
   }
 
+  /// Puts `text` in place of the last `count` characters before the cursor, finished (an entry of My details, #382):
+  /// what was typed of it is dropped unlearned, and the entry is never autocorrected, expanded or learned.
+  public func replaceTyped(_ count: Int, with text: String) {
+    revertOffer = nil
+    composingPersonal = nil
+    lastCorrection = nil
+    lastCorrectionContext = nil
+    for _ in 0..<count { proxy.deleteBackward() }
+    proxy.insertText(text)
+    composing = []
+    lastSwipe = nil
+    lastSwipeContext = nil
+    autoSpace = false
+    pendingAfterAddressMark = false
+    refreshShift()
+  }
+
   /// The keyboard's geometry changed (rotation, resize, layout language): score with `suggester` from now on,
   /// and forget where the keys of the word in progress were touched, since those points belong to the old
   /// layout. The word itself, shift and the pending autocorrect state stay. A page switch that comes back to

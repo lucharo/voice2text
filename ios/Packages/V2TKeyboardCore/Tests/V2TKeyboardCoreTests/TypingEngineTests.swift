@@ -205,6 +205,19 @@ struct TypingEngineTests {
     #expect(p.text == "Note: buy milk")
   }
 
+  /// A filled entry of My details (#382) replaces the letters typed of it and is finished: Return leaves it as it is,
+  /// even where a text replacement would expand it.
+  @Test func aFilledDetailIsNeverCorrected() throws {
+    let (e, p) = try engine("Name: ")
+    e.replacements = ["sam": "Samuel"]
+    type("sa", e)
+    e.replaceTyped(2, with: "sam")
+    #expect(p.text == "Name: sam")
+    #expect(e.composing.isEmpty && e.pendingAutocorrection == nil)
+    e.returnKey()
+    #expect(p.text == "Name: sam\n")
+  }
+
   /// ß uppercases to two letters: with shift on it types "SS" and keeps both in the word (it used to crash).
   @Test func shiftedEszettTypesTwoLetters() throws {
     let (e, p) = try engine("x ")

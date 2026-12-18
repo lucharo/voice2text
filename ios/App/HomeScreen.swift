@@ -102,6 +102,7 @@ struct SettingsPage: View {
         row("Dictation", symbol: "waveform", value: tidies ? "Tidy" : "As heard", id: "v2t.dictation.open") { DictationPage() }
         row("Keyboard", symbol: "keyboard", value: languages.name, id: "v2t.keyboard.open") { KeyboardPage() }
         row("Notes", symbol: "note.text", id: "v2t.notes.open") { NotesSettingsPage() }
+        row("My details", symbol: "person.crop.circle", id: "v2t.details.open") { MyDetailsPage() }
       }
       Section {
         row("Advanced", symbol: "gearshape.2", id: "v2t.advanced.open") { AdvancedPage(keyboardSeen: keyboardSeen) }
@@ -343,6 +344,8 @@ struct TryField: View {
       // UI tests try the keyboard in a numbers-and-punctuation field (V2T_TRY_KEYBOARD=numbers) whose app
       // rewrites the text after each change, as a field that formats its input does: it adds a "#"
       .keyboardType(ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers" ? .numbersAndPunctuation : .default)
+      // UI tests try My details in a field that asks for an email, a phone number, a name or an address (#382)
+      .textContentType(Self.contentType)
       .onChange(of: text) {
         // after the edit's own update, which a change made inside it would be lost to
         if ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers", !text.isEmpty, !text.hasSuffix("#") {
@@ -350,6 +353,14 @@ struct TryField: View {
         }
       }
       .accessibilityIdentifier("v2t.try")
+  }
+
+  private static let contentType: UITextContentType? = switch ProcessInfo.processInfo.environment["V2T_TRY_FIELD"] {
+  case "email": .emailAddress
+  case "phone": .telephoneNumber
+  case "name": .name
+  case "address": .fullStreetAddress
+  default: nil
   }
 }
 
