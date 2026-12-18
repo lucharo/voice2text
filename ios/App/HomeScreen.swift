@@ -84,6 +84,10 @@ struct SettingsPage: View {
   let build: DebuggingVisibility.Build
 
   var body: some View {
+    if let v = Settings.shared.settingsPrototype { SettingsPrototype(variant: v, keyboardSeen: keyboardSeen, build: build) } else { current }
+  }
+
+  private var current: some View {
     List {
       Section("Dictation") {
         MicReadyToggle()

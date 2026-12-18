@@ -4,6 +4,7 @@ struct NotesView: View {
   @Environment(NoteCapture.self) private var capture
   @Environment(\.calendar) private var calendar
   @State private var deletionError = false
+  @State private var notesSettings = false  // PROTOTYPE
   @AppStorage(Settings.noteShortcutRanKey, store: Settings.shared.defaults) private var shortcutRan: Double?
 
   var body: some View {
@@ -39,11 +40,17 @@ struct NotesView: View {
     .listStyle(.plain)
     .navigationTitle("Notes")
     .toolbar {
+      if Settings.shared.settingsPrototype == "C" {  // PROTOTYPE
+        ToolbarItem(placement: .topBarLeading) {
+          Button("Notes settings", systemImage: "gearshape") { notesSettings = true }.accessibilityIdentifier("v2t.notes.settings")
+        }
+      }
       ToolbarItem(placement: .topBarTrailing) {
         Button("Record a note", systemImage: "mic.fill") { Task { await capture.startInApp() } }
           .disabled(capture.startedAt != nil || capture.saving || capture.hasUnfinishedNote)
       }
     }
+    .sheet(isPresented: $notesSettings) { NotesSettingsSheet() }
     .task { capture.store.load() }
     .onDisappear { capture.clearMessage() }
     .alert("Couldn't delete the note", isPresented: $deletionError) { Button("OK", role: .cancel) {} }

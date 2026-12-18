@@ -121,6 +121,12 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: Self.keyboardRecordsItselfKey) }
   }
 
+  /// PROTOTYPE, wipe me: which simpler Settings tab to show.
+  var settingsPrototype: String? {
+    get { defaults.string(forKey: "settingsPrototype") }
+    set { defaults.set(newValue, forKey: "settingsPrototype") }
+  }
+
   var previewRecording: String? {
     get { defaults.string(forKey: "previewRecording") }
     set { defaults.set(newValue, forKey: "previewRecording") }
