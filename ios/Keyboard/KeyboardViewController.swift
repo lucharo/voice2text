@@ -27,8 +27,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var debugSkip: String?
   /// The bar as last logged, so only changes are written.
   private var loggedBar: [String] = []
-  /// The fields a dictation went into: from then on the log keeps no text read back from them (the text before the
-  /// cursor, the bar's words, picked words), since that text holds the dictated words.
+  /// The fields a dictation or an entry of My details went into: from then on the log keeps no text read back from
+  /// them (the text before the cursor, the bar's words, picked words), since that text holds those words.
   private var dictatedFields = Set<UUID>()
   /// A key was typed since the keyboard opened or the host app changed the text or moved the cursor. Until then
   /// the bar's words come from text the keyboard did not type (a dictation before the keyboard reopened, a paste),
@@ -36,8 +36,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var typedSinceHost = false
   /// True while nothing read back from the current field may be logged.
   private var fieldRedacted: Bool {
-    !typedSinceHost || engine.holdsReadBackText || documentID.map(dictatedFields.contains) ?? false
+    !typedSinceHost || engine.holdsReadBackText || documentID.map(dictatedFields.contains) ?? false || fillingDetail
   }
+  /// An entry of My details is going in: the log records its length only, even in a field with no identifier.
+  private var fillingDetail = false
   /// The field's identifier, nil while the keyboard closes. Swift declares `documentIdentifier` non-optional, but
   /// iOS hands back nil then, and reading it straight crashes the keyboard (as the debug log UI test found).
   private var documentID: UUID? { (textDocumentProxy as? NSObject)?.value(forKey: "documentIdentifier") as? UUID }
@@ -689,7 +691,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     guard detailsOffered.indices.contains(i) else { return }
     let value = detailsOffered[i], typed = typedLine
     dlog("detail", [.init("slot", .i(i))])  // which slot only: never the entry
+    if let id = documentID { dictatedFields.insert(id) }
+    fillingDetail = true
     edit("detail") { $0.replaceTyped(typed.count, with: value) }
+    fillingDetail = false
   }
 
   private var fieldNumeric = false
