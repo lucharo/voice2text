@@ -43,13 +43,11 @@ struct ActionButtonSections: View {
   @AppStorage(Settings.noteShortcutRanKey, store: Settings.shared.defaults) private var ran: Double?
 
   var body: some View {
-    if microphone != .granted {
-      Section {
+    Section {
+      if microphone != .granted {
         Button("Allow the microphone") { Task { await allowMicrophone() } }
           .accessibilityIdentifier("v2t.actionButton.microphone")
       }
-    }
-    Section {
       StepLine(number: 1, text: "Open Settings. If it shows v2t's page, go back to the first one.")
       StepLine(number: 2, text: "Tap **Action Button**, then swipe to **Shortcut**.")
       StepLine(number: 3, text: "Tap **Choose a Shortcut**.")
