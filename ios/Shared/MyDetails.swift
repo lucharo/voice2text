@@ -76,9 +76,5 @@ struct MyDetails: Codable, Equatable, Sendable {
     }.prefix(3).map { $0 }
   }
 
-  var isEmpty: Bool { self == MyDetails() || Kind.allCases.allSatisfy { values(for: $0).isEmpty } }
-
   private static func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
-
-extension MyDetails.Kind: CaseIterable {}
