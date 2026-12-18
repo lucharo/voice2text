@@ -1,0 +1,554 @@
+{
+ "schema": 1,
+ "clips": 151,
+ "app_clips": 150,
+ "apps_read": "2026-12-18",
+ "judge": "Claude Opus 5.5, max effort",
+ "apps_judge": "3 of 5 judges agree (no edit); Claude Opus 5.5 (characters edited)",
+ "machine": "M1 Max, 64 GB",
+ "source": "https://voicearena.com/dictation-bench",
+ "rows": [
+  {
+   "name": "Superwhisper (S2)",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 90.0,
+   "zer_ci": [
+    84.67,
+    94.67
+   ],
+   "edits": 0.26,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "SpeechifyAI (Homer v1.0)",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 88.0,
+   "zer_ci": [
+    82.67,
+    92.67
+   ],
+   "edits": 0.148,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Wispr Flow (Canto-2)",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 87.33,
+   "zer_ci": [
+    82.0,
+    92.67
+   ],
+   "edits": 0.225,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Aqua Voice",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 84.0,
+   "zer_ci": [
+    78.0,
+    89.33
+   ],
+   "edits": 0.365,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Function Voice 1",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 84.0,
+   "zer_ci": [
+    78.0,
+    89.33
+   ],
+   "edits": 0.666,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Blurt",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 80.0,
+   "zer_ci": [
+    73.33,
+    86.0
+   ],
+   "edits": 0.38,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Willow Voice",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 78.0,
+   "zer_ci": [
+    71.33,
+    84.67
+   ],
+   "edits": 0.468,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Fireflies Talk",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 78.0,
+   "zer_ci": [
+    71.33,
+    84.67
+   ],
+   "edits": 1.392,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Soniox",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 78.0,
+   "zer_ci": [
+    71.33,
+    84.67
+   ],
+   "edits": 4.787,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Gemini 3.5 Transcribe",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 76.67,
+   "zer_ci": [
+    70.0,
+    83.33
+   ],
+   "edits": 1.322,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Spokenly",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 76.0,
+   "zer_ci": [
+    68.67,
+    82.67
+   ],
+   "edits": 0.562,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Granola",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 74.0,
+   "zer_ci": [
+    66.67,
+    80.67
+   ],
+   "edits": 0.763,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Kivi",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 70.0,
+   "zer_ci": [
+    62.67,
+    77.33
+   ],
+   "edits": 1.422,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Meta AI",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 70.0,
+   "zer_ci": [
+    62.67,
+    77.33
+   ],
+   "edits": 2.3,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Claude Dictation",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 66.0,
+   "zer_ci": [
+    58.67,
+    73.33
+   ],
+   "edits": 0.822,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Monologue",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 66.0,
+   "zer_ci": [
+    58.67,
+    73.33
+   ],
+   "edits": 0.964,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "ChatGPT Dictation",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 65.33,
+   "zer_ci": [
+    58.0,
+    72.67
+   ],
+   "edits": 1.158,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Cohere Transcribe 2, clean mode + Qwen3.5 0.8B cleanup",
+   "who": "ours",
+   "kind": "hybrid",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 64.9,
+   "zer_ci": [
+    56.95,
+    72.19
+   ],
+   "edits": 0.915,
+   "edits_ci": [
+    0.669,
+    1.203
+   ],
+   "wait_s": 0.741,
+   "weights_gb": 4.92
+  },
+  {
+   "name": "Cohere Transcribe 2, clean mode",
+   "who": "ours",
+   "kind": "clean",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 64.9,
+   "zer_ci": [
+    56.95,
+    72.19
+   ],
+   "edits": 1.014,
+   "edits_ci": [
+    0.741,
+    1.338
+   ],
+   "wait_s": 0.603,
+   "weights_gb": 4.29
+  },
+  {
+   "name": "Elchi",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 64.0,
+   "zer_ci": [
+    56.0,
+    71.33
+   ],
+   "edits": 1.634,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Cohere Transcribe 2 + Qwen3.5 0.8B cleanup",
+   "who": "ours",
+   "kind": "hybrid",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 62.25,
+   "zer_ci": [
+    54.3,
+    69.54
+   ],
+   "edits": 1.077,
+   "edits_ci": [
+    0.801,
+    1.398
+   ],
+   "wait_s": 0.735,
+   "weights_gb": 4.92
+  },
+  {
+   "name": "Cohere Transcribe 2",
+   "who": "ours",
+   "kind": "asr",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 60.93,
+   "zer_ci": [
+    52.98,
+    68.21
+   ],
+   "edits": 1.224,
+   "edits_ci": [
+    0.916,
+    1.581
+   ],
+   "wait_s": 0.604,
+   "weights_gb": 4.29
+  },
+  {
+   "name": "Cursor Dictation",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 56.0,
+   "zer_ci": [
+    48.0,
+    64.0
+   ],
+   "edits": 1.464,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Cohere Transcribe 2 Nano, clean mode + Qwen3.5 0.8B cleanup",
+   "who": "ours",
+   "kind": "hybrid",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 55.63,
+   "zer_ci": [
+    47.68,
+    63.58
+   ],
+   "edits": 1.108,
+   "edits_ci": [
+    0.849,
+    1.418
+   ],
+   "wait_s": 0.433,
+   "weights_gb": 1.54
+  },
+  {
+   "name": "Cohere Transcribe 2 Nano + Qwen3.5 0.8B cleanup",
+   "who": "ours",
+   "kind": "hybrid",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 54.97,
+   "zer_ci": [
+    47.02,
+    62.91
+   ],
+   "edits": 1.252,
+   "edits_ci": [
+    0.956,
+    1.596
+   ],
+   "wait_s": 0.425,
+   "weights_gb": 1.54
+  },
+  {
+   "name": "Cohere Transcribe 2 Nano, clean mode",
+   "who": "ours",
+   "kind": "clean",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 54.3,
+   "zer_ci": [
+    46.36,
+    62.25
+   ],
+   "edits": 1.2,
+   "edits_ci": [
+    0.928,
+    1.522
+   ],
+   "wait_s": 0.305,
+   "weights_gb": 0.91
+  },
+  {
+   "name": "Perplexity Dictation",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 53.33,
+   "zer_ci": [
+    45.33,
+    61.33
+   ],
+   "edits": 1.835,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Cohere Transcribe 2 Nano",
+   "who": "ours",
+   "kind": "asr",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 52.98,
+   "zer_ci": [
+    45.03,
+    60.93
+   ],
+   "edits": 1.355,
+   "edits_ci": [
+    1.053,
+    1.709
+   ],
+   "wait_s": 0.303,
+   "weights_gb": 0.91
+  },
+  {
+   "name": "FluidVoice (Fluid Speech Pro)",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 50.0,
+   "zer_ci": [
+    42.0,
+    58.0
+   ],
+   "edits": 1.684,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  },
+  {
+   "name": "Parakeet v3 Core ML (v2t default) + Qwen3.5 0.8B cleanup",
+   "who": "ours",
+   "kind": "hybrid",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 47.68,
+   "zer_ci": [
+    39.74,
+    55.63
+   ],
+   "edits": 1.607,
+   "edits_ci": [
+    1.259,
+    1.99
+   ],
+   "wait_s": 0.273,
+   "weights_gb": 1.26
+  },
+  {
+   "name": "Parakeet v3 Core ML (v2t default)",
+   "who": "ours",
+   "kind": "asr",
+   "open": true,
+   "code": "https://github.com/lucharo/voice2text",
+   "zer": 45.7,
+   "zer_ci": [
+    37.75,
+    53.64
+   ],
+   "edits": 1.855,
+   "edits_ci": [
+    1.47,
+    2.289
+   ],
+   "wait_s": 0.145,
+   "weights_gb": 0.63
+  },
+  {
+   "name": "Apple Dictation",
+   "who": "app",
+   "kind": "app",
+   "open": false,
+   "code": null,
+   "zer": 35.33,
+   "zer_ci": [
+    28.0,
+    43.33
+   ],
+   "edits": 2.647,
+   "edits_ci": null,
+   "wait_s": null,
+   "weights_gb": null
+  }
+ ]
+}

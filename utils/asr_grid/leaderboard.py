@@ -290,15 +290,37 @@ def arms(proxy: bool) -> list[dict]:
 
 def parse_apps(script: str) -> list[dict]:
     """The apps' overall scores on the public clips, from the leaderboard table that Voice Arena's
-    page script carries as csv text."""
+    page script carries as csv text, with each app's median wait where the site has one for the same
+    version (`latency_s`, else empty)."""
     found = re.search(r"`(split,domain,length,difficulty,[^`]+)`", script)
-    rows = [r for r in csv.DictReader(io.StringIO(found.group(1)))
-            if (r["split"], r["domain"], r["length"], r["difficulty"]) == ("public", "All", "All", "All")
-            ] if found else []
+    table = list(csv.DictReader(io.StringIO(found.group(1)))) if found else []
+    rows = [r for r in table if (r["split"], r["domain"], r["length"], r["difficulty"]) == ("public", "All", "All", "All")]
     if not rows:
         sys.exit(f"no public-clip table in {SITE}'s page script; its layout has changed")
+    overall = {r["harness"]: float(r["amend_pct"]) for r in table
+               if (r["split"], r["domain"], r["length"], r["difficulty"]) == ("overall", "All", "All", "All")}
+    waits = parse_waits(script, overall)
     return [{"app": r["harness"], "maker": r["creator"], "clips": r["n_clips"],
-             "clean_drafts": r["clean_drafts"], "amend_pct": r["amend_pct"]} for r in rows]
+             "clean_drafts": r["clean_drafts"], "amend_pct": r["amend_pct"],
+             "latency_s": waits.get(r["harness"], "")} for r in rows]
+
+
+def parse_waits(script: str, overall: dict[str, float]) -> dict[str, str]:
+    """Median seconds from release to final text, by app, from the site's older latency table (ten
+    apps on all clips). That table names apps by their short name and predates some apps' new
+    versions, so a wait is kept only when its app's characters edited there is within 0.05 points of
+    the current table's: the same version, as far as the published numbers can tell."""
+    # the table opens with a byte-order mark, written as the escape `\uFEFF` in the script
+    found = re.search(r"`(?:\\uFEFF|\ufeff)?(dimension,segment,clips,minutes,tool,[^`]+)`", script)
+    out = {}
+    for r in csv.DictReader(io.StringIO(found.group(1))) if found else []:
+        if (r["dimension"], r["segment"]) != ("Overall", "All clips") or not r["p50_latency_ms"]:
+            continue
+        same = [h for h, amend in overall.items()
+                if h.split()[0] == r["tool"].split()[0] and abs(amend - float(r["amend_pct"])) <= 0.05]
+        if len(same) == 1:
+            out[same[0]] = f"{float(r['p50_latency_ms']) / 1000:.3f}"
+    return out
 
 
 def cmd_apps(a) -> None:
@@ -329,7 +351,8 @@ def apps() -> list[dict]:
         n, clean = int(r["clips"]), int(r["clean_drafts"])
         ci = va.bootstrap(lambda idx: sum(i < clean for i in idx) / len(idx), n)
         out.append(dict(label=r["app"], kind="app", run=None, ZER=clean / n, ZER_ci=ci,
-                        AMEND=float(r["amend_pct"]) / 100, clips=n, read=r["read"]))
+                        AMEND=float(r["amend_pct"]) / 100, clips=n, read=r["read"],
+                        wait=float(r["latency_s"]) if r.get("latency_s") else None))
     return out
 
 
@@ -547,6 +570,46 @@ def cmd_board(a) -> None:
     draw(pts, published, Path(a.out) if a.out else default, a.proxy)
 
 
+# Published apps whose code is public (`site` marks the rest closed). Checked by hand: add one only
+# with its repository.
+OPEN_APPS: dict[str, str] = {}
+SITE_JSON = Path(__file__).resolve().parents[2] / "docs/public/assets/dictation-leaderboard.json"
+
+
+def site_rows(pts: list[dict], published: list[dict]) -> list[dict]:
+    """One row per setup for the docs site's leaderboard, best first, every share out of 100."""
+    def pct(x: float) -> float:
+        return round(100 * x, 2)
+
+    rows = []
+    for p in pts:
+        rows.append({"name": p["label"], "who": "ours", "kind": p["kind"], "open": True, "code": "https://github.com/lucharo/voice2text",
+                     "zer": pct(p["ZER"]), "zer_ci": [pct(x) for x in p["ZER_ci"]],
+                     "edits": round(100 * p["AMEND"], 3), "edits_ci": [round(100 * x, 3) for x in p["AMEND_ci"]],
+                     "wait_s": round(p["wait"], 3), "weights_gb": round(p["gb"], 2)})
+    for p in published:
+        code = OPEN_APPS.get(p["label"])
+        rows.append({"name": p["label"], "who": "app", "kind": "app", "open": bool(code), "code": code,
+                     "zer": pct(p["ZER"]), "zer_ci": [pct(x) for x in p["ZER_ci"]],
+                     "edits": round(100 * p["AMEND"], 3), "edits_ci": None,
+                     "wait_s": p["wait"], "weights_gb": None})
+    return sorted(rows, key=lambda r: (-r["zer"], r["edits"]))
+
+
+def cmd_site(a) -> None:
+    """docs/public/assets/dictation-leaderboard.json from the judged board (board.json, which `board`
+    writes) and the published apps."""
+    pts = json.loads((va.ROOT / "board.json").read_text())
+    published = apps()
+    model, effort = board_judge(pts)
+    data = {"schema": 1, "clips": 151, "app_clips": published[0]["clips"], "apps_read": published[0]["read"],
+            "judge": f"{JUDGES.get(model, model)}, {effort} effort", "apps_judge": "3 of 5 judges agree (no edit); "
+            f"{JUDGES[APPS_AMEND_JUDGE]} (characters edited)", "machine": "M1 Max, 64 GB",
+            "source": f"{SITE}/dictation-bench", "rows": site_rows(pts, published)}
+    SITE_JSON.write_text(json.dumps(data, indent=1) + "\n")
+    print(f"wrote {SITE_JSON} ({len(data['rows'])} rows)")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -554,6 +617,7 @@ def main() -> None:
     c.add_argument("--system", required=True)
     c.set_defaults(fn=cmd_csv)
     sub.add_parser("apps").set_defaults(fn=cmd_apps)
+    sub.add_parser("site").set_defaults(fn=cmd_site)
     b = sub.add_parser("board")
     b.add_argument("--proxy", action="store_true", help="the free stand-in score, no judge")
     b.add_argument("--out")
