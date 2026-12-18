@@ -327,7 +327,9 @@ import XCTest
     XCTAssertTrue(panel.waitForExistence(timeout: 3))
     waitForPanelTop({ $0 < stripTop - 100 }, "search did not come back to the browser")
 
-    app.buttons["emoji.search.open"].swipeDown()
+    // a drag of 120 pt down from the search row (swipeDown on the 36 pt row moves too little to count)
+    let row = app.buttons["emoji.search.open"].coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+    row.press(forDuration: 0.05, thenDragTo: row.withOffset(CGVector(dx: 0, dy: 120)), withVelocity: .fast, thenHoldForDuration: 0)
     waitForPanelTop({ abs($0 - stripTop) < 2 }, "the swipe down did not collapse the browser")
     XCTAssertEqual(expand.label, "Show all emoji")
     XCTAssertEqual(grid.frame.height, stripHeight, accuracy: 1)
