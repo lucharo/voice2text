@@ -330,9 +330,17 @@ public final class Lexicon: @unchecked Sendable {
     return false
   }
 
+  /// Letters Unicode does not decompose to a base letter, as a typist without their key spells them; the same as
+  /// SPELLED_OUT in ios/tools/build_lexicons.py.
+  static let spelledOut: [(String, String)] = [("ß", "ss"), ("æ", "ae"), ("œ", "oe"), ("ø", "o"), ("ł", "l"), ("đ", "d")]
+
   /// The typist's folded form of any text.
   public static func fold(_ s: String) -> [UInt8] {
-    s.lowercased().decomposedStringWithCanonicalMapping.unicodeScalars.compactMap { u in
+    var t = s.lowercased()
+    if t.utf8.contains(where: { $0 >= 0x80 }) {
+      for (letter, spelled) in spelledOut where t.contains(letter) { t = t.replacingOccurrences(of: letter, with: spelled) }
+    }
+    return t.decomposedStringWithCanonicalMapping.unicodeScalars.compactMap { u in
       (0x61...0x7A).contains(u.value) ? UInt8(u.value) : nil
     }
   }

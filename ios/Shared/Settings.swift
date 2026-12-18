@@ -43,6 +43,22 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue.map(\.rawValue), forKey: "suggestionLanguages") }
   }
 
+  /// The languages ticked in Settings › Keyboard; nil before the first tick, when `pickedLanguages` reads them
+  /// from the speech language as earlier versions saved it.
+  var keyboardLanguages: [KeyboardLanguage]? {
+    get {
+      let saved = defaults.stringArray(forKey: "keyboardLanguages")?.compactMap(KeyboardLanguage.init(rawValue:)) ?? []
+      return saved.isEmpty ? nil : saved
+    }
+    set { defaults.set(newValue?.map(\.rawValue), forKey: "keyboardLanguages") }
+  }
+
+  /// The languages you speak and type in: those ticked, or before the first tick what earlier versions saved
+  /// (detecting speech meant English and Español; otherwise the one speech language).
+  var pickedLanguages: [KeyboardLanguage] {
+    keyboardLanguages ?? (speechLanguage == "auto" ? [.english, .spanish] : [KeyboardLanguage(rawValue: speechLanguage) ?? .english])
+  }
+
   var learnedWords: Set<String> { Set(defaults.stringArray(forKey: "learnedWords") ?? []) }
 
   func learn(_ word: String) { _ = try? learn([word]) }
@@ -90,7 +106,7 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue.rawValue, forKey: "microphoneChoice") }
   }
 
-  /// Speech language for transcription: "en", "es" or "auto".
+  /// Speech language for transcription: a language's code ("en", "fr") or "auto" to detect it.
   var speechLanguage: String {
     get { defaults.string(forKey: "speechLanguage") ?? "en" }
     set { defaults.set(newValue, forKey: "speechLanguage") }

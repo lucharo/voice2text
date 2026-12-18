@@ -219,16 +219,21 @@ public final class SwipeDecoder: @unchecked Sendable {
   }
 
   /// The ideal trace through a word's keys, with repeated letters collapsed. Letters with no key of their own
-  /// (é on the English layout) use their base letter's key.
+  /// use the keys of their folded spelling: é the e key on the English layout, œ the o key then the e key.
   func idealPoints(_ word: String) -> [CGPoint]? {
     var pts: [CGPoint] = []
+    func add(_ p: CGPoint) { if pts.last != p { pts.append(p) } }
     for ch in word.lowercased() {
-      let p = centers[ch] ?? String(ch).decomposedStringWithCanonicalMapping.unicodeScalars.first.flatMap { centers[Character($0)] }
-      guard let p else {
+      if let p = centers[ch] { add(p); continue }
+      let spelled = Lexicon.fold(String(ch))
+      if spelled.isEmpty {
         if ch == "'" || ch == "-" { continue }
         return nil
       }
-      if pts.last != p { pts.append(p) }
+      for b in spelled {
+        guard let p = centers[Character(UnicodeScalar(b))] else { return nil }
+        add(p)
+      }
     }
     return pts.count >= 1 ? pts : nil
   }

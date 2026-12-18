@@ -35,6 +35,21 @@ struct KeyboardLanguagesTests {
     #expect(KeyboardLanguages.current(in: settings).name == "English, Español")
   }
 
+  /// Two of three ticked: only those two are read back, though speech detects among every language (#381).
+  @Test func twoOfThreeReadBackAsThoseTwo() {
+    KeyboardLanguages(picked: [.english, .french], layout: .french).apply(to: settings)
+
+    #expect(settings.speechLanguage == "auto")
+    #expect(settings.suggestionLanguages == [.french, .english])
+    #expect(KeyboardLanguages.current(in: settings) == KeyboardLanguages(picked: [.english, .french], layout: .french))
+    #expect(KeyboardLanguages.current(in: settings).name == "English, Français")
+  }
+
+  /// Every language is QWERTY; the Keys choice says so, and names a language's own letter.
+  @Test func theKeysChoiceSaysQwerty() {
+    #expect(KeyboardLanguage.allCases.map(KeyboardLanguages.keys) == ["English (QWERTY)", "Español (QWERTY with ñ)", "Français (QWERTY)"])
+  }
+
   @Test func addingThenRemovingALanguageMovesTheLayoutOnlyWhenItsLanguageGoes() {
     let english = KeyboardLanguages(picked: [.english], layout: .english)
 

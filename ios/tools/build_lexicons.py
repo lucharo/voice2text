@@ -3,8 +3,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyarrow==26.0.1"]
 # ///
-"""Fetch AOSP LatinIME's English and Spanish word lists at a pinned commit, and Tatoeba's English and Spanish
-sentences at a pinned revision, and compile them into the keyboard's compact lexicon format (.v2tlex). The
+"""Fetch AOSP LatinIME's English, Spanish and French word lists at a pinned commit, and Tatoeba's sentences in
+those languages at a pinned revision, and compile them into the keyboard's compact lexicon format (.v2tlex). The
 word lists are Apache-2.0 (LatinIME NOTICE), the sentences CC BY 2.0 FR; see ios/THIRD_PARTY_NOTICES.md.
 Outputs are not committed: ios/setup.sh runs this before building.
 
@@ -17,7 +17,8 @@ Format (little-endian), sorted by folded key bytes, then frequency descending:
     "CTXT" u32 contexts, u32 c_pairs, u32 c_prev[contexts], u32 c_offsets[contexts+1], u8 c_backoff[contexts],
            u32 c_next[c_pairs], i8 c_pmi[c_pairs]
 The folded key is what a typist can produce on the letter keys: lowercase, accents and ñ folded to their
-base letter, apostrophes and hyphens dropped ("don't" -> "dont", "año" -> "ano").
+base letter, the letters with none spelled out (ß as ss, œ as oe), apostrophes and hyphens dropped ("don't" ->
+"dont", "año" -> "ano", "Straße" -> "strasse").
 
 The bigram section lists, for each word (an entry index; 0xFFFFFFFF for the start of a sentence), the words
 that most often follow it in the sentences, sorted by `prev` then by `cost`. `cost` is -ln P(next | prev) and
@@ -37,19 +38,24 @@ import unicodedata
 import urllib.request
 from pathlib import Path
 
-BUILD = 5  # bump when the output changes for the same inputs, so setup.sh rebuilds
+BUILD = 6  # bump when the output changes for the same inputs, so setup.sh rebuilds
 COMMIT = "127336e9f29d69607eab55982324b210279ae8c5"  # LatinIME main, 2025-02-26
 URL = "https://android.googlesource.com/platform/packages/inputmethods/LatinIME/+/{commit}/dictionaries/{name}?format=TEXT"
 LISTS = {
     "en": ("en_US_wordlist.combined.gz", "0f78dd455b532be169a23f233227b811fabced4b5bd7fc9c40cc05839793bcbd"),
     "es": ("es_wordlist.combined.gz", "889ad52bce2933e2a30a0560b8d5a76f5334500e776a7db7c7cb3e9e79fc2652"),
+    "fr": ("fr_wordlist.combined.gz", "cc917a0a81acab0ea12089c2fb06b5c6be98c75f23a7605bfdbbeb698abfd65e"),
 }
-# Tatoeba's English-Spanish sentence pairs as re-wrapped by sentence-transformers (2024-06-18 revision).
+# Tatoeba's sentence pairs with English as re-wrapped by sentence-transformers (2024-06-18 revision): each language's
+# sentences from its pair's other column, English's from the English-Spanish pairs.
 TATOEBA_REV = "cec1343ab5a7a8befe99af4a2d0ca847b6c84743"
 TATOEBA_URL = ("https://huggingface.co/datasets/sentence-transformers/parallel-sentences-tatoeba/resolve/"
-               f"{TATOEBA_REV}/en-es/train-00000-of-00001.parquet")
-TATOEBA_SHA = "b62747cc931b16ec95f265b37e3328c0ea9f211c2e0eb3ceb309d5932af37448"
-TATOEBA_COLUMN = {"en": "english", "es": "non_english"}
+               f"{TATOEBA_REV}/{{pair}}/train-00000-of-00001.parquet")
+TATOEBA = {  # language -> (pair, sha256 of its file, column)
+    "en": ("en-es", "b62747cc931b16ec95f265b37e3328c0ea9f211c2e0eb3ceb309d5932af37448", "english"),
+    "es": ("en-es", "b62747cc931b16ec95f265b37e3328c0ea9f211c2e0eb3ceb309d5932af37448", "non_english"),
+    "fr": ("en-fr", "4dd3c9781dcc8de5a59f15630cad0592b6fcb8628e275e186f964eca6e709e7c", "non_english"),
+}
 # Matches fetch_misspellings.py: hold out every 200th sentence so RealTypoEval's correct-text rows stay out-of-sample.
 EVAL_SENTENCE_STRIDE = 200
 # Context scoring table (CTXT section): absolute-discounting signed PMI across all seen pairs (no top-24 cap).
@@ -78,8 +84,16 @@ CHAT_FREQUENCY = 60
 TOKEN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
 
 
+# Letters Unicode does not decompose to a base letter, as a typist without their key spells them. Lexicon.fold in
+# V2TKeyboardCore spells them the same way.
+SPELLED_OUT = {"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d"}
+
+
 def fold(word: str) -> str:
-    decomposed = unicodedata.normalize("NFD", word.lower())
+    word = word.lower()
+    for letter, spelled in SPELLED_OUT.items():
+        word = word.replace(letter, spelled)
+    decomposed = unicodedata.normalize("NFD", word)
     return "".join(c for c in decomposed if "a" <= c <= "z")
 
 
@@ -243,37 +257,33 @@ def fetch(name: str, sha: str) -> bytes:
     return data
 
 
-def tatoeba() -> dict[str, list[str]]:
+def tatoeba(lang: str) -> list[str]:
     import pyarrow.parquet as pq
 
-    table = pq.read_table(io.BytesIO(download(TATOEBA_URL, TATOEBA_SHA, "tatoeba en-es")))
+    pair, sha, col = TATOEBA[lang]
+    table = pq.read_table(io.BytesIO(download(TATOEBA_URL.format(pair=pair), sha, f"tatoeba {pair}")))
     # hold out the every-200th sentences fetch_misspellings.py uses for RealTypoEval, then count each unique sentence once
-    out: dict[str, list[str]] = {}
-    for lang, col in TATOEBA_COLUMN.items():
-        raw = table.column(col).to_pylist()
-        held_out = {s.strip() for s in raw[::EVAL_SENTENCE_STRIDE] if s and "\n" not in s}
-        out[lang] = sorted({s for s in raw if s and s.strip() not in held_out})
-    return out
+    raw = table.column(col).to_pylist()
+    held_out = {s.strip() for s in raw[::EVAL_SENTENCE_STRIDE] if s and "\n" not in s}
+    return sorted({s for s in raw if s and s.strip() not in held_out})
 
 
 def main() -> None:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    sentences = None
     for lang, (name, sha) in LISTS.items():
         target = out / f"{lang}.v2tlex"
         stamp = out / f"{lang}.v2tlex.src"
         chat = CHAT_WORDS.get(lang)
         chat_sha = hashlib.sha256(chat.read_bytes()).hexdigest() if chat else "-"
-        source = f"{BUILD} {COMMIT} {sha} {TATOEBA_REV} {TATOEBA_SHA} {chat_sha}\n"
+        source = f"{BUILD} {COMMIT} {sha} {TATOEBA_REV} {TATOEBA[lang][1]} {chat_sha}\n"
         if target.exists() and stamp.exists() and stamp.read_text() == source:
             continue
-        sentences = sentences or tatoeba()
         entries = parse(gzip.decompress(fetch(name, sha)).decode())
         if chat:
             add_chat_words(entries, chat)
         rows = sort_rows(entries)
-        pairs, contexts = bigrams(rows, sentences[lang])
+        pairs, contexts = bigrams(rows, tatoeba(lang))
         target.write_bytes(compile_lexicon(rows, pairs, contexts))
         stamp.write_text(source)
         c_pairs = sum(len(c[2]) for c in contexts)

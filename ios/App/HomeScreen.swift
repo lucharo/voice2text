@@ -411,24 +411,20 @@ struct KeyboardLanguages: Equatable {
   /// One of `picked`.
   var layout: KeyboardLanguage
 
-  static func name(_ language: KeyboardLanguage) -> String {
-    switch language {
-    case .english: "English"
-    case .spanish: "Español"
-    }
+  var name: String { picked.map(\.info.name).joined(separator: ", ") }
+
+  /// The ticked languages; before the first tick, what dictation listens for decides it. A new install listens for
+  /// English while the keyboard suggests in English and Español, so it reads English until another is added.
+  static func current(in settings: Settings) -> KeyboardLanguages {
+    let saved = settings.pickedLanguages
+    let picked = KeyboardLanguage.allCases.filter(saved.contains)
+    return KeyboardLanguages(picked: picked, layout: picked.contains(settings.layoutLanguage) ? settings.layoutLanguage : picked[0])
   }
 
-  var name: String { picked.map(Self.name).joined(separator: ", ") }
-
-  /// What dictation listens for decides it: detecting is every language, otherwise its one language. A new install
-  /// listens for English while the keyboard suggests in both, so it reads English until Español is added.
-  static func current(in settings: Settings) -> KeyboardLanguages {
-    let picked: [KeyboardLanguage] = switch settings.speechLanguage {
-    case "auto": KeyboardLanguage.allCases
-    case "es": [.spanish]
-    default: [.english]
-    }
-    return KeyboardLanguages(picked: picked, layout: picked.contains(settings.layoutLanguage) ? settings.layoutLanguage : picked[0])
+  /// What the Keys choice shows for a language: every one is QWERTY, some with letters of their own.
+  static func keys(_ language: KeyboardLanguage) -> String {
+    let extra = language.info.extraLetters
+    return language.info.name + " (QWERTY" + (extra.isEmpty ? "" : " with " + extra) + ")"
   }
 
   /// Turns one language on or off. The last one stays on, and the layout moves to a language still picked.
@@ -440,6 +436,7 @@ struct KeyboardLanguages: Equatable {
   }
 
   func apply(to settings: Settings) {
+    settings.keyboardLanguages = picked
     settings.speechLanguage = picked.count > 1 ? "auto" : picked[0].rawValue
     settings.layoutLanguage = layout
     settings.suggestionLanguages = [layout] + picked.filter { $0 != layout }
@@ -455,7 +452,7 @@ struct LanguagesSection: View {
         let on = languages.picked.contains(language)
         Button { set(languages.toggling(language)) } label: {
           HStack {
-            Text(KeyboardLanguages.name(language))
+            Text(language.info.name)
             Spacer()
             if on { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
           }
@@ -468,10 +465,12 @@ struct LanguagesSection: View {
     if languages.picked.count > 1 {
       Section {
         // applied on every pick, the one already shown included, so a pick always sets speech, layout and suggestions
-        Picker("Layout", selection: Binding(get: { languages.layout }, set: { set(KeyboardLanguages(picked: languages.picked, layout: $0)) })) {
-          ForEach(languages.picked, id: \.self) { Text(KeyboardLanguages.name($0)).tag($0) }
+        Picker("Keys", selection: Binding(get: { languages.layout }, set: { set(KeyboardLanguages(picked: languages.picked, layout: $0)) })) {
+          ForEach(languages.picked, id: \.self) { Text(KeyboardLanguages.keys($0)).tag($0) }
         }
         .accessibilityIdentifier("v2t.layout")
+      } footer: {
+        Text("Hold a letter for its accents. Suggestions come in every language ticked.")
       }
     }
   }
