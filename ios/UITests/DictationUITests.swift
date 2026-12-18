@@ -33,7 +33,7 @@ import XCTest
     app.launch()
     XCTAssertTrue(ready.waitForExistence(timeout: 120))
 
-    openSettings(app)
+    openDictation(app)
 
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
@@ -154,7 +154,7 @@ import XCTest
     app.terminate()
     app.launch()  // no mic session: the switch stays off
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
-    openSettings(app)
+    openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is on; this test is for the keyboard on its own")
@@ -301,7 +301,7 @@ import XCTest
     app.terminate()
     app.launch()  // no mic session
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
-    openSettings(app)
+    openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is on; this test is for the mic key with it off")
@@ -333,7 +333,7 @@ import XCTest
     app.launch()
     downloadModelIfNeeded(app)
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
-    openSettings(app)
+    openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     func isOn() -> Bool { "\(warm.value ?? "")" == "1" }

@@ -36,41 +36,41 @@ import XCTest
     XCTAssertFalse(app.staticTexts[term].waitForExistence(timeout: 2), "deleted term came back")
   }
 
-  /// The Settings tab keeps what most people change; the rarely changed settings and, in a test build, Debugging
-  /// are under Advanced (#283).
+  /// Advanced holds the rarely changed settings on one page; the skin tone is on Keyboard and, in a test build, the
+  /// debug log and typing exercise are on Developer (#283).
   func testRarelyChangedSettingsAreUnderAdvanced() {
     continueAfterFailure = false
     app.launch()
     XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: 10), app.debugDescription)
     shot("24-home-try")
     openSettings(app)
-    let layout = app.buttons["Layout"].firstMatch
-    reveal(layout, in: app)  // below the fold at the largest text sizes
-    XCTAssertTrue(layout.exists || app.staticTexts["Layout"].exists, app.debugDescription)
-    XCTAssertFalse(app.buttons["settings.skinTone"].firstMatch.exists, "the skin tone is on the home screen")
     shot("25-settings")
     openAdvanced(app)
     let microphone = app.descendants(matching: .any)["v2t.microphoneChoice"].firstMatch
     XCTAssertTrue(microphone.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["v2t.permissions.settings"].exists, app.debugDescription)
+    XCTAssertFalse(app.switches["settings.debugLog"].firstMatch.exists, "the debug log is on Developer")
+    shot("26-advanced")
+    openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
     let skinTone = app.buttons["settings.skinTone"].firstMatch
     reveal(skinTone, in: app)  // below the fold at the largest text sizes
     XCTAssertTrue(skinTone.exists, app.debugDescription)
+    openDeveloper(app)
     let log = app.switches["settings.debugLog"].firstMatch
-    for _ in 0..<20 where !(log.exists && log.isHittable) { app.swipeUp(velocity: .slow) }  // a long page at the largest text sizes
-    XCTAssertTrue(log.exists, "no Debugging section under Advanced in a test build")
+    reveal(log, in: app)
+    XCTAssertTrue(log.exists, "no debug log under Developer in a test build")
     XCTAssertTrue(app.buttons["settings.debugLogExport"].exists)
     let exercise = app.buttons["settings.typingExercise"]
     for _ in 0..<20 where !(exercise.exists && exercise.isHittable) { app.swipeUp(velocity: .slow) }  // a long page at the largest text sizes
     XCTAssertTrue(exercise.exists)
-    shot("26-advanced")
   }
 
-  /// The home screen's cleanup switch, and the model card under Advanced that says what cleanup this device gets.
+  /// The cleanup switch on Dictation, and the model card under Advanced that says what cleanup this device gets.
   func testCleanupSwitchDrivesTheModelCard() {
     continueAfterFailure = false
     app.launch()
     shot("21-home-top")
-    openSettings(app)
+    openDictation(app)
     let cleanup = app.switches["v2t.cleanup"].firstMatch
     reveal(cleanup, in: app)
     guard cleanup.isEnabled else {
@@ -85,7 +85,7 @@ import XCTest
     reveal(card, in: app)
     XCTAssertTrue(card.exists, app.debugDescription)
     shot("22-cleanup-on")
-    openSettings(app)
+    openDictation(app)
 
     flip(cleanup)
     openAdvanced(app)
@@ -93,16 +93,16 @@ import XCTest
     reveal(off, in: app)
     XCTAssertTrue(off.waitForExistence(timeout: 3))
     shot("23-cleanup-off")
-    openSettings(app)
+    openDictation(app)
     flip(cleanup)
   }
 
-  /// On-device personal learning switch and Reset control in Settings (#191).
-  func testPersonalLearningSwitchAndResetInSettings() {
+  /// On-device personal learning switch and Reset control, at the foot of the Dictionary tab (#191).
+  func testPersonalLearningSwitchAndResetInTheDictionary() {
     continueAfterFailure = false
     app.launchEnvironment["V2T_SEED_PERSONAL"] = "1"
     app.launch()
-    openSettings(app)
+    openTab(app, "Dictionary")
 
     let toggle = app.switches["v2t.personalLearning"].firstMatch
     reveal(toggle, in: app)
@@ -122,7 +122,7 @@ import XCTest
     app.terminate()
     app.launchEnvironment.removeValue(forKey: "V2T_SEED_PERSONAL")
     app.launch()
-    openSettings(app)
+    openTab(app, "Dictionary")
     let toggleAfter = app.switches["v2t.personalLearning"].firstMatch
     reveal(toggleAfter, in: app)
     XCTAssertEqual(toggleAfter.value as? String, "0", "switch did not persist off across relaunch")

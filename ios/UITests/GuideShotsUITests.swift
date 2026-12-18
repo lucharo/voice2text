@@ -20,7 +20,7 @@ import XCTest
     shot("30-keyboard-handoff")
     app.buttons["Stop and stay here"].tap()
     XCTAssertTrue(app.staticTexts["Listening"].waitForNonExistence(timeout: 5))
-    openSettings(app)
+    openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     revealAbove(warm, in: app)
     if "\(warm.value ?? "")" == "1" { warm.switches.firstMatch.tap() }  // leave no microphone session on for the next test
@@ -57,7 +57,7 @@ import XCTest
     continueAfterFailure = false
     app.launch()
     openAdvanced(app)
-    // the card's reason line, under Advanced › Speech model
+    // the card's reason line, under Settings › Advanced › Speech model
     let card = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Measured on an iPhone 16 Pro' OR label BEGINSWITH 'FluidAudio reports'")).firstMatch
     reveal(card, in: app)
     XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)

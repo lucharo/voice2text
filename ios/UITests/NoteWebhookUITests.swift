@@ -21,12 +21,10 @@ import XCTest
     return server
   }
 
+  /// Settings › Notes, with Send notes in view under the Action button's steps.
   private func openPage() {
-    app.tabBars.buttons["Settings"].tap()
-    if app.textFields["v2t.webhook.address"].waitForExistence(timeout: 1) { return }  // the tab kept the page open
-    let row = app.descendants(matching: .any)["v2t.webhook.open"].firstMatch
-    reveal(row, in: app)
-    row.tap()
+    openSettingsPage(app, "v2t.notes.open", title: "Notes")
+    reveal(app.switches["v2t.webhook.on"].firstMatch, in: app)
   }
 
   private func turnOn() {
@@ -105,7 +103,7 @@ import XCTest
     XCTAssertTrue(send.waitForExistence(timeout: 10))
     send.tap()
     app.buttons["Done"].firstMatch.tap()
-    XCTAssertTrue(app.navigationBars["Send notes"].waitForExistence(timeout: 5), "the page under the sheet is still open")
+    XCTAssertTrue(app.navigationBars["Notes"].waitForExistence(timeout: 5), "the page under the sheet is still open")
     XCTAssertEqual(app.textFields["v2t.webhook.address"].firstMatch.value as? String, "https://new.example/notes")
     app.navigationBars.buttons.element(boundBy: 0).tap()  // leave the page that showed the old link
     openPage()
