@@ -114,7 +114,7 @@ While you talk on iPhone, the keyboard shrinks to a strip with a timer, the micr
 types the text and stays ready for the next dictation: a strip with how long it took, a clock for your recent
 dictations and the mic. Tap the keyboard key at its left for the letters. A dictation over about
 15 seconds is transcribed in pieces while you talk, so only the last piece is left after Done.
-**Cancel** stops without typing anything; v2t still saves the dictation in History. Cancel stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
+**Cancel** stops without typing anything, and the mic is ready for the next dictation at once; v2t still saves the cancelled one in History. Cancel stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
 nothing of the dictation.
 
 <figure markdown>
