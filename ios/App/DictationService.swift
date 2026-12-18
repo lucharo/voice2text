@@ -107,7 +107,7 @@ import V2TSpeech
   private var earlierFinishes: [Finish] = []
   private typealias Finish = (id: Int, task: Task<Void, Never>, live: LiveTranscription?, cleanup: LiveCleanup?)
   /// Keeps background execution alive while `finish()` completes after "Stop after each recording" cools down audio.
-  private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+  private(set) var backgroundTask: UIBackgroundTaskIdentifier = .invalid  // read by tests
 
   /// `recorder`, `store`, `engine`, `defaults` and `now` are for unit tests; the app records from the
   /// microphone (or the UI tests' fixture clip) and transcribes with FluidAudio.
@@ -400,7 +400,7 @@ import V2TSpeech
     if state == .listening { stop() }
     let busy = state == .transcribing || state == .cleaningUp
     // a dictation cancelled while recording leaves the keyboard idle but is still transcribed for History (#378)
-    guard busy || finishing != nil else { coolDown(); return }
+    guard busy || pendingTranscriptions > 0 else { coolDown(); return }
     // the active audio session was what kept v2t running in the background: hold on until the text is typed
     if backgroundTask == .invalid { beginFinishBackgroundTask() }
     recorder.coolDown()
@@ -620,6 +620,7 @@ import V2TSpeech
       pendingTranscriptions -= 1
       if finishing?.id == id { finishing = nil }
       earlierFinishes.removeAll { $0.id == id }
+      if pendingTranscriptions == 0 { endFinishBackgroundTask() }  // the last of several to finish
     }
     if let earlier = finishing { earlierFinishes.append(earlier) }
     finishing = (id, task, live, liveCleanup)
@@ -645,7 +646,7 @@ import V2TSpeech
         publishMicrophone()
       }
       if !recorder.running { stopHeartbeat() }
-      endFinishBackgroundTask()
+      if earlierFinishes.isEmpty { endFinishBackgroundTask() }  // one cancelled while recording still needs the time
       if state == .transcribing || state == .cleaningUp {
         publish(recorder.running ? .idle : .needsApp)
         if state == .idle { applyMicrophoneChoice() }
@@ -697,7 +698,7 @@ import V2TSpeech
           publish(recorder.running ? .idle : .needsApp)
           if state == .idle { applyMicrophoneChoice() }
         }
-        endFinishBackgroundTask()
+        if earlierFinishes.isEmpty { endFinishBackgroundTask() }
       }
     }
     guard samples.count > Self.minimumSamples else { return }

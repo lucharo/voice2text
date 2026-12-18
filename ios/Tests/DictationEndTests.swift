@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import V2T
 import V2TSpeech
 
@@ -420,6 +421,31 @@ final class TestClock: @unchecked Sendable {
     #expect(await speech.decodes == [208_800])  // the cancelled one's other pieces, and the latest, never decode
     #expect(dictation.pendingTranscriptions == 0)
     expectNothingDelivered(dictation)
+  }
+
+  /// A dictation cancelled while recording keeps its place when a newer one is cancelled after Done and iOS then
+  /// takes the microphone: it is still transcribed into History, and the app keeps its background time until then.
+  @Test func aDictationCancelledWhileRecordingOutlivesANewerCancelAndALostMicrophone() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    await cancelWhileRecording(dictation, speech)
+    defaults.set("next", forKey: DictationChannel.requestIdKey)
+    dictation.start()
+    dictation.stop()
+    dictation.cancelTranscription()  // Cancel after Done, on the newer one
+
+    dictation.audioLost()
+    let deadline = Date().addingTimeInterval(5)
+    while dictation.pendingTranscriptions > 1, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(dictation.pendingTranscriptions == 1)  // the newer one has ended; the cancelled one is still in the model
+    #expect(dictation.backgroundTask != .invalid)
+    try await releaseAndWaitForTheWork(dictation, speech)
+
+    #expect(dictation.history.items.count == 1)
+    #expect(dictation.backgroundTask == .invalid)
+    #expect(dictation.state == .needsApp)
   }
 }
 
