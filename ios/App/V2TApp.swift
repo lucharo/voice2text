@@ -68,6 +68,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     #endif
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
+    // UI tests start with details of their own (V2T_MY_DETAILS: JSON as MyDetails keeps it; "" for none)
+    if let seed = env["V2T_MY_DETAILS"] {
+      (seed.isEmpty ? MyDetails() : (try? JSONDecoder().decode(MyDetails.self, from: Data(seed.utf8))) ?? MyDetails()).save()
+    }
+    Settings.shared.detailsBarStyle = env["V2T_DETAILS_BAR"]  // the bar's options for #382, until one is picked
     Settings.shared.keyboardFixtureAudio = env["V2T_KEYBOARD_FIXTURE_AUDIO"]
     Settings.shared.keyboardOpensOnLetters = env["V2T_KEYBOARD_OPENS_ON_LETTERS"] == "1"
     if let recordsItself = env["V2T_KEYBOARD_RECORDS_ITSELF"] {

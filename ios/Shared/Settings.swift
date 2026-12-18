@@ -113,6 +113,13 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "keyboardFixtureAudio") }
   }
 
+  /// While Luis picks how the bar offers My details (#382): "a" in the word slots, "b" as chips, "c" behind a button.
+  /// Set from V2T_DETAILS_BAR at every launch.
+  var detailsBarStyle: String? {
+    get { defaults.string(forKey: "detailsBarStyle") }
+    set { defaults.set(newValue, forKey: "detailsBarStyle") }
+  }
+
   /// Opt in to the keyboard's own recorder when v2t's mic session is off (#243).
   /// With the default off, v2t's session keeps recording through a lock, Control Centre and app switches (#280).
   static let keyboardRecordsItselfKey = "keyboardRecordsItself"

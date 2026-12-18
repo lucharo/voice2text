@@ -33,15 +33,17 @@ import XCTest
   func testEveryPageIsOneLevelDeep() {
     openSettings(app)
     shot("settings-tab")
-    // Dictation, Keyboard, Notes, Advanced, Developer (a test build) and About, with Finish setting up while it shows
+    // Dictation, Keyboard, Notes, My details, Advanced, Developer (a test build) and About, with Finish setting up
+    // while it shows
     let finishSetup = app.buttons["v2t.permissions.open"].exists
     XCTAssertTrue(app.buttons["v2t.developer.open"].exists, app.debugDescription)
-    XCTAssertEqual(linksOnPage(), finishSetup ? 7 : 6, app.debugDescription)
+    XCTAssertEqual(linksOnPage(), finishSetup ? 8 : 7, app.debugDescription)
 
     let pages: [(id: String, title: String, shot: String)] = [
       ("v2t.dictation.open", "Dictation", "settings-dictation"),
       ("v2t.keyboard.open", "Keyboard", "settings-keyboard"),
       ("v2t.notes.open", "Notes", "settings-notes"),
+      ("v2t.details.open", "My details", "settings-my-details"),
       ("v2t.advanced.open", "Advanced", "settings-advanced"),
     ]
     for page in pages {
