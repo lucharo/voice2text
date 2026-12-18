@@ -79,7 +79,7 @@ final class Clock {
     try dictionary.save(text)
     for w in learned { settings.learn(w) }
     var told: (() -> Void)?
-    sync = ICloudSync(dictionary: dictionary, settings: settings, cloud: cloud, device: model, wrote: { told?() })
+    sync = ICloudSync(dictionary: dictionary, settings: settings, cloud: cloud, device: model, wrote: { told?() }, now: { clock.now })
     told = { [weak self] in self?.keyboardTold += 1 }
   }
 
@@ -96,6 +96,36 @@ final class Clock {
 
   func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
   func by(_ device: String, _ app: String = "app") -> DictionaryMerge.Source { .init(device: device, app: app) }
+
+  /// The Dictionary tab says when the last sync finished; a failed one keeps the earlier time, and a relaunch
+  /// remembers it.
+  @Test func theLastSyncTimeIsKeptAndAFailureLeavesIt() async throws {
+    let phone = try Device("Claude\n", cloud: cloud, clock: clock)
+    #expect(phone.sync.lastSynced == nil)
+
+    clock.at(10); await phone.sync.start().value
+    #expect(phone.sync.lastSynced == at(10))
+    #expect(!phone.sync.syncing)
+
+    cloud.fetchError = CKError(.networkUnavailable)
+    clock.at(20); await phone.sync.sync().value
+    guard case .failed = phone.sync.status else { Issue.record("did not fail: \(phone.sync.status)"); return }
+    #expect(phone.sync.lastSynced == at(10))
+    #expect(ICloudSync(dictionary: phone.dictionary, settings: phone.settings, cloud: cloud).lastSynced == at(10))
+  }
+
+  @Test(arguments: [
+    (ICloudSync.Status.synced, false, 30.0, ICloudSummary(symbol: "checkmark.icloud", title: "Synced with iCloud", detail: "Mac, iPhone and iPad · just now", action: nil)),
+    (.synced, false, 600, .init(symbol: "checkmark.icloud", title: "Synced with iCloud", detail: "Mac, iPhone and iPad · 10 min ago", action: nil)),
+    (.synced, false, 7300, .init(symbol: "checkmark.icloud", title: "Synced with iCloud", detail: "Mac, iPhone and iPad · 2 h ago", action: nil)),
+    (.synced, true, 30, .init(symbol: "arrow.triangle.2.circlepath.icloud", title: "Syncing…", detail: "With your Mac, iPhone and iPad", action: nil)),
+    (.off, false, 30, .init(symbol: "icloud.slash", title: "iCloud sync off", detail: "Only on this iPhone", action: .turnOn)),
+    (.failed("Offline"), false, 30, .init(symbol: "exclamationmark.icloud", title: "Not synced", detail: "Offline", action: .retry)),
+  ])
+  func theICloudLineSaysWhereTheDictionaryIs(status: ICloudSync.Status, syncing: Bool, ago: TimeInterval, expected: ICloudSummary) {
+    let now = at(100_000)
+    #expect(ICloudSummary.of(status, syncing: syncing, lastSynced: now.addingTimeInterval(-ago), device: "iPhone", now: now) == expected)
+  }
 
   @Test func twoDevicesWithDifferentEntriesConvergeToTheUnion() async throws {
     let phone = try Device("Claude\n", cloud: cloud, clock: clock)
@@ -473,7 +503,9 @@ final class Clock {
     #expect(phone.settings.learnedWords == ["marimo"])
     #expect(!FileManager.default.fileExists(atPath: phone.sync.stateFile.path()))
     #expect(phone.sync.status == .tooLarge(bytes: CloudKitDictionary.recordLimit + "term:".count + 8))
-    #expect(ICloudSyncRow.subtitle(phone.sync.status, device: "iPhone").hasSuffix(", over the 1 MB iCloud allows in one record. Shorten it to sync again."))
+    let line = ICloudSummary.of(phone.sync.status, syncing: false, lastSynced: nil, device: "iPhone")
+    #expect(line.title == "Not synced")
+    #expect(line.detail.hasPrefix("An entry takes ") && line.detail.hasSuffix(", over iCloud's 1 MB"))
   }
 
   @Test func withNoICloudAccountItSaysItIsWaitingAndTouchesNothing() async throws {
@@ -486,7 +518,8 @@ final class Clock {
     #expect(cloud.contents == CloudContents())
     #expect(cloud.subscriptions == 0)
     #expect(!FileManager.default.fileExists(atPath: phone.sync.stateFile.path()))
-    #expect(ICloudSyncRow.subtitle(phone.sync.status, device: "iPhone") == "Waiting for iCloud: sign in to iCloud in Settings and your dictionary and kept words sync then.")
+    #expect(ICloudSummary.of(phone.sync.status, syncing: false, lastSynced: nil, device: "iPhone")
+      == .init(symbol: "icloud", title: "Waiting for iCloud", detail: "Sign in to iCloud in Settings", action: nil))
   }
 
   /// No push arrived from iCloud (the app was force-quit, or iOS held it back): a change made on another device is

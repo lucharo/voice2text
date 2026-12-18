@@ -177,6 +177,12 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "iCloudSync") }
   }
 
+  /// When the app's last iCloud sync of the dictionary finished without an error; nil before the first.
+  var iCloudLastSynced: Date? {
+    get { defaults.object(forKey: "iCloudLastSynced") as? Date }
+    set { defaults.set(newValue, forKey: "iCloudLastSynced") }
+  }
+
   /// A timing run's typing exercise turned the debug log on (it was off); the app's switch clears it. The run turns
   /// the log off afterwards only then, so a log that was already on stays on with its deadline.
   var keyboardDebugLogByTimingRun: Bool {
