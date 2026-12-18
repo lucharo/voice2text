@@ -121,6 +121,13 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: Self.keyboardRecordsItselfKey) }
   }
 
+  /// UI tests: the keyboard opens on the letters whatever it was left on (#375), so one test's strip does not open
+  /// the next test's keyboard.
+  var keyboardOpensOnLetters: Bool {
+    get { defaults.bool(forKey: "keyboardOpensOnLetters") }
+    set { defaults.set(newValue, forKey: "keyboardOpensOnLetters") }
+  }
+
   var previewRecording: String? {
     get { defaults.string(forKey: "previewRecording") }
     set { defaults.set(newValue, forKey: "previewRecording") }

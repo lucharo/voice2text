@@ -15,9 +15,14 @@ final class SuggestionBar: UIView {
   var showsDismiss = true { didSet { dismiss.isHidden = !showsDismiss; dismissDivider.isHidden = !showsDismiss; setNeedsLayout() } }
   /// Opens the recent dictations (#278).
   var onHistory: (() -> Void)?
-  /// A clock at the bar's leading end that opens the recent dictations.
-  var showsHistory = false { didSet { history.isHidden = !showsHistory; historyDivider.isHidden = !showsHistory; setNeedsLayout() } }
+  /// At the bar's leading end, a waveform that shrinks the keyboard to the dictation strip (#375), then a clock that
+  /// opens the recent dictations.
+  var showsHistory = false {
+    didSet { strip.isHidden = !showsHistory; history.isHidden = !showsHistory; historyDivider.isHidden = !showsHistory; setNeedsLayout() }
+  }
   private let history = UIButton(type: .system)
+  var onStrip: (() -> Void)?
+  private let strip = UIButton(type: .system)
   private let historyDivider = UIView()
 
   private let slots = (0..<3).map { _ in UIButton(type: .system) }
@@ -55,6 +60,13 @@ final class SuggestionBar: UIView {
     historyDivider.isHidden = true
     history.addAction(UIAction { [weak self] _ in self?.onHistory?() }, for: .touchUpInside)
     addSubview(history)
+    strip.setImage(UIImage(systemName: "waveform", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
+    strip.tintColor = .secondaryLabel
+    strip.accessibilityIdentifier = "v2t.bar.strip"
+    strip.accessibilityLabel = "Dictation mode"
+    strip.isHidden = true
+    strip.addAction(UIAction { [weak self] _ in self?.onStrip?() }, for: .touchUpInside)
+    addSubview(strip)
     for d in dividers + [dismissDivider, historyDivider] {
       d.backgroundColor = .separator
       addSubview(d)
@@ -113,8 +125,9 @@ final class SuggestionBar: UIView {
     super.layoutSubviews()
     let inset: CGFloat = 4, hairline = 1 / UIScreen.main.scale
     let end = showsDismiss ? bounds.width - Self.dismissWidth : bounds.width - inset
-    let start = showsHistory ? Self.dismissWidth : inset
-    history.frame = CGRect(x: 0, y: 0, width: Self.dismissWidth, height: bounds.height)
+    let start = showsHistory ? 2 * Self.dismissWidth : inset
+    strip.frame = CGRect(x: 0, y: 0, width: Self.dismissWidth, height: bounds.height)
+    history.frame = CGRect(x: Self.dismissWidth, y: 0, width: Self.dismissWidth, height: bounds.height)
     historyDivider.frame = CGRect(x: start, y: 11, width: hairline, height: 22)
     let w = (end - start) / 3
     for (i, s) in slots.enumerated() { s.frame = CGRect(x: start + CGFloat(i) * w, y: 0, width: w, height: bounds.height) }
