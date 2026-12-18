@@ -93,8 +93,8 @@
    "name": "Blurt",
    "who": "app",
    "kind": "app",
-   "open": true,
-   "code": "https://github.com/AssemblyAI/blurt",
+   "open": false,
+   "code": null,
    "zer": 80.0,
    "zer_ci": [
     73.33,

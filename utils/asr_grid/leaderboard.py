@@ -571,10 +571,11 @@ def cmd_board(a) -> None:
     draw(pts, published, Path(a.out) if a.out else default, a.proxy)
 
 
-# Published apps whose code is public (`site` marks the rest closed). Checked by hand: add one only
-# with its repository. Open code is not on-device speech: Blurt sends audio to AssemblyAI's cloud.
+# Published apps that are open source in the sense that matters here: the app's code and the models it
+# can run are both public (`site` marks the rest closed). Checked by hand: add one only with its
+# repository. Blurt (github.com/AssemblyAI/blurt, MIT) is left out: its code is public, but every
+# dictation goes to AssemblyAI's closed cloud models, so in effect it is closed.
 OPEN_APPS: dict[str, str] = {  # read 18 Dec 2026
-    "Blurt": "https://github.com/AssemblyAI/blurt",  # MIT
     "Elchi": "https://github.com/Patientdesk-AI/elchi",  # MIT
     "FluidVoice (Fluid Speech Pro)": "https://github.com/altic-dev/FluidVoice",  # GPL-3.0
 }

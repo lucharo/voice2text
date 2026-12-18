@@ -27,6 +27,9 @@ the 22 dictation apps [Voice Arena publishes](https://voicearena.com/dictation-b
   where we read the clips as files; and its waits are each app's own, measured on its Mac over its network,
   where ours are the model's time on an M1 Max.
 
+- **Open source here means the app and the models it runs are both public**: Elchi and FluidVoice.
+  Blurt's code is public, but it sends every dictation to AssemblyAI's cloud models, so it counts as closed.
+
 ### Quality against wait { #dictation-pareto }
 
 Every setup with a known wait: v2t's setups and the seven apps whose published wait matches the version
