@@ -676,8 +676,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     String((textDocumentProxy.documentContextBeforeInput ?? "").split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
   }
 
+  /// None while text follows the cursor on its line or is selected: a tap would replace only what comes before.
   private func offeredDetails() -> [String] {
-    guard let kind = detailsKind, emojiSearch == nil else { return [] }
+    let after = textDocumentProxy.documentContextAfterInput ?? ""
+    guard let kind = detailsKind, emojiSearch == nil, after.prefix(while: { !$0.isNewline }).isEmpty,
+          (textDocumentProxy.selectedText ?? "").isEmpty else { return [] }
     return myDetails.offers(for: kind, typed: typedLine)
   }
 
@@ -686,11 +689,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     guard detailsOffered.indices.contains(i) else { return }
     let value = detailsOffered[i], typed = typedLine
     dlog("detail", [.init("slot", .i(i))])  // which slot only: never the entry
-    edit("detail") { engine in
-      for _ in 0..<typed.count { textDocumentProxy.deleteBackward() }
-      textDocumentProxy.insertText(value)
-      engine.resync()
-    }
+    edit("detail") { $0.replaceTyped(typed.count, with: value) }
   }
 
   private var fieldNumeric = false

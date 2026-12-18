@@ -31,6 +31,8 @@ final class SuggestionBar: UIView {
   private let chipsScroll = UIScrollView()
   private let chips = UIStackView()
   private var chipValues: [String] = []
+  /// Each chip at most as wide as the bar shows, so a long entry (a whole address) loses its middle, not its end.
+  private var chipWidths: [NSLayoutConstraint] = []
 
   private let slots = (0..<3).map { _ in UIButton(type: .system) }
   private let dividers = (0..<2).map { _ in UIView() }
@@ -150,6 +152,7 @@ final class SuggestionBar: UIView {
     dismissDivider.frame = CGRect(x: end, y: 11, width: hairline, height: 22)
     dismiss.frame = CGRect(x: end, y: 0, width: Self.dismissWidth, height: bounds.height)
     chipsScroll.frame = CGRect(x: start + 6, y: 0, width: end - start - 12, height: bounds.height)
+    for c in chipWidths { c.constant = max(0, chipsScroll.frame.width) }
     let size = chips.systemLayoutSizeFitting(CGSize(width: UIView.layoutFittingCompressedSize.width, height: bounds.height))
     chips.frame = CGRect(x: 0, y: 0, width: size.width, height: bounds.height)
     chipsScroll.contentSize = chips.frame.size
@@ -191,6 +194,7 @@ final class SuggestionBar: UIView {
     for v in slots as [UIView] + dividers { v.isHidden = true }
     chipsScroll.isHidden = false
     chips.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    chipWidths = []
     for (i, value) in values.enumerated() {
       var c = UIButton.Configuration.gray()
       c.cornerStyle = .capsule
@@ -204,6 +208,9 @@ final class SuggestionBar: UIView {
       c.titleLineBreakMode = .byTruncatingMiddle
       let b = UIButton(configuration: c)
       b.accessibilityIdentifier = "v2t.detail.\(i)"
+      let width = b.widthAnchor.constraint(lessThanOrEqualToConstant: max(0, chipsScroll.frame.width))
+      width.isActive = true
+      chipWidths.append(width)
       b.addAction(UIAction { [weak self] _ in self?.onDetail?(i) }, for: .touchUpInside)
       chips.addArrangedSubview(b)
     }

@@ -27,6 +27,12 @@ import XCTest
   var field: XCUIElement { app.textFields["v2t.try"] }
   func detail(_ i: Int) -> XCUIElement { app.buttons["v2t.detail.\(i)"] }
 
+  /// Holds the space bar and slides `dx` points: the cursor moves past every letter that way.
+  func slideCursor(_ dx: CGFloat) {
+    let space = key("space").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    space.press(forDuration: 0.7, thenDragTo: space.withOffset(CGVector(dx: dx, dy: 0)), withVelocity: 80, thenHoldForDuration: 0.2)
+  }
+
   func settledText(_ want: String) -> String {
     let deadline = Date().addingTimeInterval(3)
     while field.value as? String != want, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
@@ -55,6 +61,10 @@ import XCTest
     XCTAssertTrue(detail(0).waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertEqual(detail(0).label, "rivera@work.example", "only the address that starts with what was typed")
     XCTAssertFalse(detail(1).exists, app.debugDescription)
+    slideCursor(-60)  // to before "ri"
+    XCTAssertTrue(detail(0).waitForNonExistence(timeout: 3), "text after the cursor: a tap would leave it behind")
+    slideCursor(60)  // back after it
+    XCTAssertTrue(detail(0).waitForExistence(timeout: 3), app.debugDescription)
     detail(0).tap()
     XCTAssertEqual(settledText("rivera@work.example"), "rivera@work.example")
     XCTAssertFalse(detail(0).waitForExistence(timeout: 1), "the field holds the address: nothing left to offer")
@@ -66,6 +76,9 @@ import XCTest
     showKeyboard()
     XCTAssertTrue(detail(0).waitForExistence(timeout: 5), app.debugDescription)
     shot("details-address")
+    let chip = detail(0).frame, chevron = app.buttons["v2t.dismiss"].frame
+    XCTAssertLessThanOrEqual(chip.maxX, chevron.minX, "the long chip fits the bar, its middle cut, not its end")
+    XCTAssertLessThan(chip.height, 44, "on one line")
     detail(0).tap()
     let want = "12 Market Street, London N1 7AA, United Kingdom"
     XCTAssertEqual(settledText(want), want)
