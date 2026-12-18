@@ -31,12 +31,12 @@ template: home.html
 </section>
 <section class="pillars" aria-labelledby="pillars-title">
 <h2 id="pillars-title">Voice on top of a keyboard that already works</h2>
-<p class="pillars-intro">Adding voice shouldn't make typing worse. The keyboard stays as good as Apple's, and dictation sits on top.</p>
+<p class="pillars-intro">Adding voice shouldn't make typing worse. The keyboard stays as good as the native one, and dictation sits on top.</p>
 <ol>
-<li><a href="iphone/#typing"><figure class="pillar-shot"><img src="images/iphone/keyboard.png" width="1398" height="930" alt="The v2t keyboard: suggestions, letter keys and the red mic key" loading="lazy"></figure><span>Keyboard</span><h3>Typing as good as Apple's</h3><p>Swipe, autocorrect and suggestions in English and Spanish, at 120&nbsp;Hz.</p></a></li>
+<li><a href="iphone/#typing"><figure class="pillar-shot"><img src="images/iphone/keyboard.png" width="1398" height="930" alt="The v2t keyboard: suggestions, letter keys and the red mic key" loading="lazy"></figure><span>Keyboard</span><h3>Typing as good as the native keyboard</h3><p>Swipe, autocorrect and suggestions in English and Spanish, at 120&nbsp;Hz.</p></a></li>
 <li><a href="iphone/#dictate"><figure class="pillar-shot"><img src="images/iphone/recording.png" width="1398" height="930" alt="The keyboard while you talk: a slim strip with a timer, a waveform, Cancel and Done" loading="lazy"></figure><span>Dictation</span><h3>A panel that gets out of the way</h3><p>A slim strip while you talk, ready again when you finish.</p></a></li>
 <li><a href="iphone/#what-happens-to-your-words"><figure class="pillar-shot pillar-diagram"><div class="word">Parakeet</div><div class="uses"><span>✓ autocorrect leaves it</span><span>✓ cleanup spells it</span></div></figure><span>Both together</span><h3>One dictionary for typing and voice</h3><p>Keep a word once and both the keyboard and dictation use it.</p></a></li>
-<li><a href="benchmarks/#frontier"><figure class="pillar-shot pillar-diagram"><div class="stat">31&nbsp;ms</div><div class="uses"><span>wait after you let go</span><span>Neural Engine · M4&nbsp;Pro</span></div></figure><span>Speed</span><h3>Fast, and measured</h3><p>Transcribed in pieces while you talk; every new model benchmarked.</p></a></li>
+<li><a href="benchmarks/#frontier"><figure class="pillar-shot pillar-diagram"><div class="stat">1.68%</div><div class="uses"><span>word errors on Mac and iPhone</span><span>Neural Engine · Core&nbsp;ML</span></div></figure><span>Speed</span><h3>Fast on Apple hardware</h3><p>Transcribed in pieces while you talk, and every new model benchmarked for accuracy.</p></a></li>
 </ol>
 </section>
 <section class="try-it" aria-label="Dictation and installation">
