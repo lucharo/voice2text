@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     if let layout = ProcessInfo.processInfo.environment["V2T_LAYOUT"], let l = KeyboardLanguage(rawValue: layout) {
       Settings.shared.layoutLanguage = l
       Settings.shared.defaults.removeObject(forKey: "learnedWords")  // each UI test starts with nothing learned
+      // and with a new install's suggestions and speech language, whatever a Languages pick before it left
+      for key in ["suggestionLanguages", "speechLanguage"] { Settings.shared.defaults.removeObject(forKey: key) }
     }
     let env = ProcessInfo.processInfo.environment
     // the keyboard UI tests start with an empty dictionary and personal counts: a word an earlier test kept ("Teh")
@@ -300,18 +302,12 @@ struct MicrophoneRow: View {
       get: { dictation.microphoneChoice },
       set: { dictation.chooseMicrophone($0) }
     )
-    VStack(alignment: .leading, spacing: 2) {
-      Picker("Microphone", selection: choice) {
-        Text("This \(dictation.recommendation.deviceName)").tag(MicrophoneChoice.iPhone)
-        Text("Connected headset").tag(MicrophoneChoice.connected)
-      }
-      .accessibilityIdentifier("v2t.microphoneChoice")
-      .disabled(!dictation.canChangeMicrophone)
-      Text(dictation.microphoneChoice == .iPhone
-        ? "Speak towards your \(dictation.recommendation.deviceName). AirPods and other headphones keep playing music in full quality."
-        : "Uses AirPods or a wired headset when one is connected. With AirPods, music drops to call quality while the mic is ready.")
-        .font(.footnote).foregroundStyle(.secondary)
+    Picker("Microphone", selection: choice) {
+      Text("This \(dictation.recommendation.deviceName)").tag(MicrophoneChoice.iPhone)
+      Text("Connected headset").tag(MicrophoneChoice.connected)
     }
+    .accessibilityIdentifier("v2t.microphoneChoice")
+    .disabled(!dictation.canChangeMicrophone)
     .onAppear { dictation.refreshMicrophoneChoice() }
   }
 }
@@ -457,7 +453,7 @@ struct KeyboardHandoffView: View {
 }
 
 /// Words to spell exactly, and replacements, as two lists with an add row each. Same file and format as the
-/// Mac app; "Edit as text" opens the file itself.
+/// Mac app; "Edit as text" opens the file itself. Last, what the keyboard learns from typing.
 struct DictionaryView: View {
   @EnvironmentObject var dictionary: PersonalDictionary
   @EnvironmentObject var iCloud: ICloudSync
@@ -511,6 +507,7 @@ struct DictionaryView: View {
 
       Section { NavigationLink("Edit as text") { DictionaryTextView() } }
       Section { ICloudSyncRow() }
+      Section("Suggestions") { PersonalLearningRows() }
     }
     .navigationTitle("Dictionary")
     .onAppear { dictionary.reload() }
@@ -571,8 +568,8 @@ struct WarmLengthRow: View {
 }
 
 
-/// The opt-in keyboard debug log (#162): the switch, when it turns itself off, Export and Clear log. A section of
-/// the home page, shown only where `DebuggingVisibility` says.
+/// The opt-in keyboard debug log (#162): the switch, when it turns itself off, Export and Clear log, then the typing
+/// exercise. Settings › Developer, shown only where `DebuggingVisibility` says.
 struct KeyboardLogSection: View {
   @State private var until = KeyboardLogSection.activeUntil
   @State private var keptOn = Settings.shared.keyboardDebugLogKeptOn

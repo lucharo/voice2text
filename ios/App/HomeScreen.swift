@@ -3,8 +3,7 @@ import SwiftUI
 import V2TKeyboardCore
 
 /// Try is the field to dictate or type into, with any step left above it. Notes, History and Dictionary
-/// are a tap away; Settings holds what most people change, then rows for
-/// Permissions, Advanced (everything rarely changed) and About.
+/// are a tap away; Settings is a few rows, each opening one page.
 struct HomeTabs: View {
   @Environment(NoteCapture.self) private var notes
   @Environment(\.scenePhase) private var scenePhase
@@ -78,46 +77,120 @@ struct TryPage: View {
   }
 }
 
-/// The Settings tab: dictation and keyboard settings, then Permissions, Advanced and About.
+/// The Settings tab: a few rows, each opening one page with no page under it (Luis, 18 Dec 2026: "at maximum one
+/// level deep"). Finish setting up shows only while iOS still needs a step; Developer only in a test build.
 struct SettingsPage: View {
   let keyboardSeen: Date?
   let build: DebuggingVisibility.Build
+  @EnvironmentObject var dictation: DictationService
+  @EnvironmentObject var localCleanup: LocalCleanupService
+  @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
+  /// Read again each time the tab's first page shows, as the Keyboard page writes it.
+  @State private var languages = KeyboardLanguages.current(in: .shared)
 
   var body: some View {
     List {
-      Section("Dictation") {
-        MicReadyToggle()
-        CleanupToggle()
-        LanguagePicker()
-      }
-      Section("Keyboard") {
-        LayoutRows()
-        PersonalLearningRows()
-      }
-      Section("Notes") {
-        if ActionButton.isOnThisDevice { ActionButtonRow() }
-        NoteWebhookRow()
+      if PermissionsPage.summary(keyboardSeen: keyboardSeen, microphone: AVAudioApplication.shared.recordPermission) == "Needs you" {
+        Section {
+          NavigationLink { PermissionsPage(keyboardSeen: keyboardSeen) } label: {
+            Label("Finish setting up", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
+          }
+          .accessibilityIdentifier("v2t.permissions.open")
+        }
       }
       Section {
-        let permissions = PermissionsPage.summary(keyboardSeen: keyboardSeen, microphone: AVAudioApplication.shared.recordPermission)
-        NavigationLink { PermissionsPage(keyboardSeen: keyboardSeen) } label: {
-          LabeledContent("Permissions", value: permissions)
-        }
-        .accessibilityLabel("Permissions").accessibilityValue(permissions)
-        .accessibilityIdentifier("v2t.permissions.open")
-        NavigationLink { AdvancedPage(build: build) } label: { Text("Advanced") }
-          .accessibilityIdentifier("v2t.advanced.open")
-        NavigationLink { AboutView() } label: { LabeledContent("About", value: HomeView.shortVersion) }
-          .accessibilityIdentifier("v2t.about.open")
+        row("Dictation", symbol: "waveform", value: tidies ? "Tidy" : "As heard", id: "v2t.dictation.open") { DictationPage() }
+        row("Keyboard", symbol: "keyboard", value: languages.name, id: "v2t.keyboard.open") { KeyboardPage() }
+        row("Notes", symbol: "note.text", id: "v2t.notes.open") { NotesSettingsPage() }
+      }
+      Section {
+        row("Advanced", symbol: "gearshape.2", id: "v2t.advanced.open") { AdvancedPage(keyboardSeen: keyboardSeen) }
+        if build.showsDebugging { row("Developer", symbol: "hammer", id: "v2t.developer.open") { DeveloperPage() } }
+        row("About", symbol: "info.circle", value: HomeView.shortVersion, id: "v2t.about.open") { AboutView() }
       } footer: {
         Text(HomeView.versionLine(build: build)).accessibilityIdentifier("v2t.version")
       }
     }
+    .onAppear { languages = KeyboardLanguages.current(in: .shared) }
     .navigationTitle("Settings")
     // a readable column on an iPad, as Settings keeps its rows; no effect at iPhone widths
     .frame(maxWidth: 720)
     .frame(maxWidth: .infinity)
     .background(Color(.systemGroupedBackground))
+  }
+
+  /// Tidy only when cleanup is on and can run here, as the Dictation page's switch shows it.
+  private var tidies: Bool { cleanup && localCleanup.cleanup(for: dictation.recommendation) != .dictionaryOnly }
+
+  private func row(_ title: String, symbol: String, value: String? = nil, id: String,
+                   @ViewBuilder page: @escaping () -> some View) -> some View {
+    NavigationLink(destination: page) {
+      if let value {
+        LabeledContent { Text(value) } label: { Label(title, systemImage: symbol) }
+      } else {
+        Label(title, systemImage: symbol)
+      }
+    }
+    .accessibilityIdentifier(id)
+  }
+}
+
+/// A page under Settings: one list, its own rows only.
+struct SettingsSubpage<Rows: View>: View {
+  let title: String
+  @ViewBuilder let rows: Rows
+  var body: some View {
+    List { rows }
+      .navigationTitle(title)
+      .navigationBarTitleDisplayMode(.inline)
+      .frame(maxWidth: 720)
+      .frame(maxWidth: .infinity)
+      .background(Color(.systemGroupedBackground))
+  }
+}
+
+/// The mic session and cleanup.
+struct DictationPage: View {
+  var body: some View {
+    SettingsSubpage(title: "Dictation") {
+      Section {
+        MicReadyToggle()
+        CleanupToggle()
+      }
+    }
+  }
+}
+
+/// The keyboard's languages, as one choice, and the emoji skin tone.
+struct KeyboardPage: View {
+  var body: some View {
+    SettingsSubpage(title: "Keyboard") {
+      Section { LanguagesPicker() }
+      SkinToneSection()
+    }
+  }
+}
+
+/// Recording with the Action button, where the iPhone has one, and sending saved notes to a link.
+struct NotesSettingsPage: View {
+  @Environment(NoteCapture.self) private var capture
+  var body: some View {
+    if let webhook = capture.webhook {
+      NoteWebhookView(webhook: webhook, title: "Notes") { actionButton }
+    } else {
+      SettingsSubpage(title: "Notes") { actionButton }
+    }
+  }
+
+  @ViewBuilder private var actionButton: some View {
+    if ActionButton.isOnThisDevice { ActionButtonSections() }
+  }
+}
+
+/// The keyboard debug log and the typing exercise, in TestFlight, debug and Simulator builds only.
+struct DeveloperPage: View {
+  var body: some View {
+    SettingsSubpage(title: "Developer") { KeyboardLogSection() }
   }
 }
 
@@ -284,24 +357,16 @@ struct TryField: View {
 struct MicReadyToggle: View {
   @EnvironmentObject var dictation: DictationService
   @AppStorage("warmMinutes", store: Settings.shared.defaults) private var warmMinutes = Settings.defaultWarmMinutes
-  @AppStorage(Settings.keyboardRecordsItselfKey, store: Settings.shared.defaults) private var keyboardRecordsItself = false
   var body: some View {
     Toggle(isOn: Binding(get: { dictation.state != .needsApp }, set: { $0 ? dictation.warmUp() : dictation.coolDown() })) {
       Text("Keep the mic ready")
-      Text(subtitle)
+      // while on: when it ends and the input it records from; no line explaining the switch
+      if dictation.state != .needsApp, let until = dictation.warmUntil, warmMinutes >= 0 {
+        Text("Until \(until.formatted(date: .omitted, time: .shortened))")
+      }
       if let mic = dictation.microphone, dictation.state != .needsApp { MicrophoneLabel(mic: mic) }
     }
     .accessibilityIdentifier("v2t.warm")
-  }
-
-  var subtitle: String {
-    guard dictation.state != .needsApp else {
-      return dictation.speech == .nemotron && keyboardRecordsItself
-        ? "Off: the keyboard tries to dictate in place." : "Off: the keyboard's mic opens v2t once to turn it on."
-    }
-    if warmMinutes < 0 { return "On: turns off after each recording." }
-    if let until = dictation.warmUntil { return "On until \(until.formatted(date: .omitted, time: .shortened)). The orange dot shows while it's on." }
-    return "On until you turn it off. The orange dot shows while it's on."
   }
 }
 
@@ -316,10 +381,9 @@ struct CleanupToggle: View {
     let kind = localCleanup.cleanup(for: rec)
     Toggle(isOn: $cleanup) {
       Text("Tidy punctuation")
-      switch kind {
-      case .appleIntelligence: Text("Apple Intelligence, on this \(rec.deviceName)")
-      case .localModel: Text("\(Recommendation.localCleanupName), on this \(rec.deviceName)")
-      case .dictionaryOnly: Text(rec.cleanupUnavailable + (rec.tier == .notSupported ? "" : " Advanced has a model to download instead."))
+      // why it is greyed out; no line explaining the switch otherwise
+      if kind == .dictionaryOnly {
+        Text(rec.cleanupUnavailable + (rec.tier == .notSupported ? "" : " Advanced has a model to download instead."))
       }
     }
     .disabled(kind == .dictionaryOnly)
@@ -327,37 +391,55 @@ struct CleanupToggle: View {
   }
 }
 
-struct LanguagePicker: View {
-  @State private var language = Settings.shared.speechLanguage
-  var body: some View {
-    Picker("Speech language", selection: $language) {
-      Text("English").tag("en")
-      Text("Español").tag("es")
-      Text("Detect").tag("auto")
+/// Speech, the layout and the suggestions' languages as one choice: English, Español or Both.
+enum KeyboardLanguages: String, CaseIterable {
+  case english, spanish, both
+
+  var name: String {
+    switch self {
+    case .english: "English"
+    case .spanish: "Español"
+    case .both: "Both"
     }
-    .onChange(of: language) { Settings.shared.speechLanguage = language }
+  }
+
+  /// What dictation listens for decides it: detecting is Both, otherwise its one language. A new install listens for
+  /// English while the keyboard suggests in both, so it reads English until Both is picked, and Both then means both.
+  static func current(in settings: Settings) -> KeyboardLanguages {
+    switch settings.speechLanguage {
+    case "auto": .both
+    case "es": .spanish
+    default: .english
+    }
+  }
+
+  /// One language: speech, layout and suggestions in it. Both: speech detects the language and the keyboard suggests in
+  /// both, keeping its layout.
+  func apply(to settings: Settings) {
+    switch self {
+    case .english:
+      settings.speechLanguage = "en"; settings.layoutLanguage = .english; settings.suggestionLanguages = [.english]
+    case .spanish:
+      settings.speechLanguage = "es"; settings.layoutLanguage = .spanish; settings.suggestionLanguages = [.spanish]
+    case .both:
+      let layout = settings.layoutLanguage
+      settings.speechLanguage = "auto"; settings.suggestionLanguages = [layout, layout == .english ? .spanish : .english]
+    }
   }
 }
 
-/// The keyboard's layout and whether it suggests in both languages.
-struct LayoutRows: View {
-  @State private var layout = Settings.shared.layoutLanguage
-  @State private var bilingual = Settings.shared.suggestionLanguages.count > 1
+struct LanguagesPicker: View {
+  @State private var languages = KeyboardLanguages.current(in: .shared)
   var body: some View {
-    Picker("Layout", selection: $layout) {
-      Text("English").tag(KeyboardLanguage.english)
-      Text("Español").tag(KeyboardLanguage.spanish)
+    // applied on every pick, the one already shown included, so a pick always sets speech, layout and suggestions
+    Picker("Languages", selection: Binding(get: { languages }, set: { languages = $0; $0.apply(to: .shared) })) {
+      ForEach(KeyboardLanguages.allCases, id: \.self) { Text($0.name).tag($0) }
     }
-    .onChange(of: layout) { Settings.shared.layoutLanguage = layout; save() }
-    Toggle("Suggest in both languages", isOn: $bilingual)
-      .onChange(of: bilingual) { save() }
-  }
-  private func save() {
-    Settings.shared.suggestionLanguages = bilingual ? [layout, layout == .english ? .spanish : .english] : [layout]
+    .accessibilityIdentifier("v2t.languages")
   }
 }
 
-/// On-device personal next-word and autocorrect learning switch and reset (#191).
+/// On-device personal next-word and autocorrect learning switch and reset (#191), at the foot of the Dictionary tab.
 struct PersonalLearningRows: View {
   @EnvironmentObject var dictation: DictationService
   @Environment(\.scenePhase) private var scenePhase
@@ -374,10 +456,7 @@ struct PersonalLearningRows: View {
   }
 
   var body: some View {
-    Toggle(isOn: $enabled) {
-      Text("Learn from typing")
-      Text("Adapts next-word suggestions and autocorrect on this \(dictation.recommendation.deviceName) using word counts only. Never reads passwords or card fields.")
-    }
+    Toggle("Learn from typing", isOn: $enabled)
     .onChange(of: enabled) { PersonalLanguageStore.notifyChanged() }
     .accessibilityIdentifier("v2t.personalLearning")
 
@@ -413,8 +492,6 @@ struct PersonalLearningRows: View {
 
 /// What iOS lets the keyboard and the app do, asked for during onboarding and kept here afterwards.
 struct PermissionsPage: View {
-  @EnvironmentObject var dictation: DictationService
-  @Environment(NoteCapture.self) private var notes
   let keyboardSeen: Date?
 
   /// The home screen row's value: "Needs you" while the keyboard has not opened with Full Access or the microphone
@@ -424,31 +501,24 @@ struct PermissionsPage: View {
     return microphone == .granted ? "All on" : "Keyboard on"
   }
   var body: some View {
-    List {
-      Section {
-        PermissionRow(title: "v2t keyboard", detail: "Settings › Keyboards › v2t", on: keyboardSeen != nil)
-        PermissionRow(title: "Full Access", detail: "Lets the keyboard ask v2t to dictate", on: keyboardSeen != nil)
-        PermissionRow(title: "Microphone", detail: "Asked the first time you dictate",
-                      on: AVAudioApplication.shared.recordPermission == .granted)
-      } footer: {
-        VStack(alignment: .leading, spacing: 6) {
-          Text(keyboardSeen == nil
-            ? "iOS tells v2t the keyboard is on only once it opens: switch to it in Try it with the globe key."
-            : notes.webhook?.isSending == true
-              ? "Saved notes go to the address you chose. Nothing else you type or say leaves this \(dictation.recommendation.deviceName)."
-              : "Nothing you type or say leaves this \(dictation.recommendation.deviceName).")
-          Text("To hide Apple's own mic button below the keyboard, turn off Enable Dictation in Settings › General › Keyboard.")
-            .accessibilityIdentifier("v2t.permissions.dictationTip")
-        }
+    SettingsSubpage(title: "Permissions") { PermissionsSections(keyboardSeen: keyboardSeen) }
+  }
+}
+
+/// The keyboard, Full Access and the microphone, each on or off, and the button to iOS Settings that turns them on.
+struct PermissionsSections: View {
+  let keyboardSeen: Date?
+  var body: some View {
+    Section("Permissions") {
+      PermissionRow(title: "v2t keyboard", detail: "Settings › Keyboards › v2t", on: keyboardSeen != nil)
+      PermissionRow(title: "Full Access", detail: "Lets the keyboard ask v2t to dictate", on: keyboardSeen != nil)
+      PermissionRow(title: "Microphone", detail: "Asked the first time you dictate",
+                    on: AVAudioApplication.shared.recordPermission == .granted)
+      Button("Open Settings") {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
       }
-      Section {
-        Button("Open Settings") {
-          if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-        }
-      }
+      .accessibilityIdentifier("v2t.permissions.settings")
     }
-    .navigationTitle("Permissions")
-    .navigationBarTitleDisplayMode(.inline)
   }
 }
 
@@ -464,32 +534,26 @@ struct PermissionRow: View {
   }
 }
 
-/// Everything most people never change, on one page.
+/// Everything most people never change, on one page with nothing under it.
 struct AdvancedPage: View {
   @EnvironmentObject var dictation: DictationService
   @AppStorage(Settings.keyboardRecordsItselfKey, store: Settings.shared.defaults) private var keyboardRecordsItself = false
-  let build: DebuggingVisibility.Build
+  let keyboardSeen: Date?
   var body: some View {
-    List {
+    SettingsSubpage(title: "Advanced") {
+      PermissionsSections(keyboardSeen: keyboardSeen)
       Section("Microphone") {
         WarmLengthRow()
         MicrophoneRow()
         if dictation.speech == .nemotron {
-          Toggle(isOn: $keyboardRecordsItself) {
-            Text("Dictate in the keyboard")
-            Text("When Keep the mic ready is off, try to record without opening v2t. Locking the screen or leaving the app ends the recording.")
-          }
-          .accessibilityIdentifier("v2t.keyboardRecordsItself")
+          Toggle("Dictate in the keyboard", isOn: $keyboardRecordsItself)
+            .accessibilityIdentifier("v2t.keyboardRecordsItself")
         }
       }
-      SkinToneSection()
       Section("Speech model") { ModelCard() }
       if dictation.recommendation.tier != .notSupported { CleanupModelSection() }
       Section("Storage") { StorageRows() }
-      if build.showsDebugging { KeyboardLogSection() }
     }
-    .navigationTitle("Advanced")
-    .navigationBarTitleDisplayMode(.inline)
   }
 }
 
@@ -552,13 +616,10 @@ struct CleanupModelSection: View {
     } header: {
       Text("Cleanup model")
     } footer: {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(apple ? "Apple Intelligence is used unless you pick another. Both run on this \(device); nothing leaves it."
-             : "Faster cleanup runs on this \(device); nothing leaves it.")
-        if dictation.speech == .nemotron {
-          Text("With faster cleanup picked, Dictate in the keyboard gives the words as heard, plus your dictionary's replacements: the keyboard can't run it.")
-            .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
-        }
+      // a limit, not an explanation: kept
+      if dictation.speech == .nemotron {
+        Text("With faster cleanup picked, Dictate in the keyboard gives the words as heard, plus your dictionary's replacements: the keyboard can't run it.")
+          .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
       }
     }
   }
@@ -638,10 +699,6 @@ struct SkinToneSection: View {
         ForEach(SkinTone.allCases, id: \.rawValue) { t in Text("👋" + t.modifier).tag(t.rawValue) }
       }
       .accessibilityIdentifier("settings.skinTone")
-    } header: {
-      Text("Keyboard")
-    } footer: {
-      Text("Touch and hold an emoji in the v2t keyboard to pick another tone for it. iOS keeps the Apple keyboard's skin tones to itself.")
     }
   }
 }

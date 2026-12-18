@@ -33,9 +33,9 @@ import XCTest
     for _ in 0..<8 where !(element.exists && element.isHittable && element.frame.maxY < bottom) { app.swipeUp(velocity: .slow) }
   }
 
-  /// Advanced › Debugging, scrolled into view.
+  /// Settings › Developer, the debug log scrolled into view.
   func scrollToDebugging() {
-    openAdvanced(app)
+    openDeveloper(app)
     scrollIntoView(logSwitch)
     XCTAssertTrue(logSwitch.waitForExistence(timeout: 5), app.debugDescription)
   }

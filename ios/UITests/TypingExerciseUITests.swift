@@ -1,6 +1,6 @@
 import XCTest
 
-/// The typing exercise (Debugging › Typing exercise): it turns the debug log on, shows a sentence, the v2t
+/// The typing exercise (Settings › Developer › Typing exercise): it turns the debug log on, shows a sentence, the v2t
 /// keyboard types it, and Next moves on. `testAWholeExercise` types all ten sentences with the aim a little off
 /// and some letters on the neighbouring key, and leaves the log and its exercise lines in the Simulator's App
 /// Group: that is what `ios/tools/kb_log_report.py` and `LogReplayEval` were tried on.
@@ -36,9 +36,9 @@ import XCTest
     }
   }
 
-  /// Debugging › Typing exercise on the home page, then the v2t keyboard in its field.
+  /// Settings › Developer › Typing exercise, then the v2t keyboard in its field.
   func openExercise() {
-    openAdvanced(app)
+    openDeveloper(app)
     let link = app.buttons["settings.typingExercise"]
     reveal(link, in: app)
     XCTAssertTrue(link.waitForExistence(timeout: 5), app.debugDescription)

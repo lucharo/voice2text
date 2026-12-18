@@ -211,7 +211,7 @@ TestFlight build's sync fails and says so on the Dictionary screen.
 ### Keyboard debug log
 
 An opt-in log of everything the keyboard does while you type, to find where it gets typing wrong (#162). Off by
-default; Settings › Advanced › Debugging turns it on for 24 hours, or until turned off with **Keep it on** (#281,
+default; Settings › Developer turns it on for 24 hours, or until turned off with **Keep it on** (#281,
 remembered for the next time; the deadline is then `Date.distantFuture`, so the keyboard needs no other case), and a red dot in the suggestion bar shows
 while it records. It is written by `KeyboardDebugLog` (V2TKeyboardCore) as JSON lines to `KeyboardLog/keyboard.jsonl`
 in the App Group, moving to `keyboard.1.jsonl` past 4 MB, so it never holds more than 8 MB. The app's Export

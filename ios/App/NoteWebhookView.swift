@@ -1,23 +1,13 @@
 import SwiftUI
 
-/// Settings' row for sending saved notes to a link: off, on, or on with no link yet.
-struct NoteWebhookRow: View {
-  @Environment(NoteCapture.self) private var capture
-  var body: some View {
-    if let webhook = capture.webhook {
-      NavigationLink { NoteWebhookView(webhook: webhook) } label: {
-        LabeledContent("Send notes", value: !webhook.isOn ? "Off" : webhook.url == nil ? "Needs a link" : "On")
-      }
-      .accessibilityIdentifier("v2t.webhook.open")
-    }
-  }
-}
-
 /// A switch and one link. A pasted link is checked by itself with a test note, so there is no button to find first.
-struct NoteWebhookView: View {
+/// Settings › Notes puts its Action button rows above them (`leading`); a setup link opens it on its own.
+struct NoteWebhookView<Leading: View>: View {
   let webhook: NoteWebhook
   /// Opened from a setup link: check the link at once.
   var checkNow = false
+  let title: String
+  let leading: Leading
   @Environment(\.scenePhase) private var scenePhase
   /// What is being typed. It counts once it is submitted, has passed a check, or the page is left, so no note goes to
   /// half a link.
@@ -29,9 +19,11 @@ struct NoteWebhookView: View {
 
   private enum Check { case checking, arrived, problem(String) }
 
-  init(webhook: NoteWebhook, checkNow: Bool = false) {
+  init(webhook: NoteWebhook, checkNow: Bool = false, title: String = "Send notes", @ViewBuilder leading: () -> Leading) {
     self.webhook = webhook
     self.checkNow = checkNow
+    self.title = title
+    self.leading = leading()
     _link = State(initialValue: webhook.address)
     _loaded = State(initialValue: webhook.address)
   }
@@ -41,11 +33,10 @@ struct NoteWebhookView: View {
 
   var body: some View {
     List {
-      Section {
+      leading
+      Section("Send notes") {
         Toggle("Send saved notes", isOn: Binding(get: { webhook.isOn }, set: { webhook.turn(on: $0) }))
           .accessibilityIdentifier("v2t.webhook.on")
-      } footer: {
-        Text("Each note you save goes to your link: its text, date and id, never the recording.")
       }
       if webhook.isOn {
         Section("Link") {
@@ -80,10 +71,11 @@ struct NoteWebhookView: View {
           guard !Task.isCancelled, link.trimmingCharacters(in: .whitespacesAndNewlines) != webhook.address else { return }
           await checkLink()
         }
+        if link.isEmpty { GetALinkSection() }
       }
     }
     .task { if checkNow { await checkLink() } }
-    .navigationTitle("Send notes")
+    .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
     .frame(maxWidth: 720)
     .frame(maxWidth: .infinity)
@@ -113,6 +105,12 @@ struct NoteWebhookView: View {
     guard checked == link else { return }  // edited meanwhile: the answer is about the old link
     check = problem.map(Check.problem) ?? .arrived
     if problem == nil { commit() }
+  }
+}
+
+extension NoteWebhookView where Leading == EmptyView {
+  init(webhook: NoteWebhook, checkNow: Bool = false) {
+    self.init(webhook: webhook, checkNow: checkNow) { EmptyView() }
   }
 }
 
@@ -172,5 +170,39 @@ struct NoteSendingStatus: View {
     }
     .font(.footnote).foregroundStyle(.secondary)
     .accessibilityElement(children: .contain).accessibilityIdentifier("v2t.note.sending")
+  }
+}
+
+/// Where a link comes from, while none is set: a prompt for the AI agent on your computer, which sets up a receiver
+/// and shows a code for this phone's camera, or the guide's steps for Zapier, Home Assistant and the like.
+struct GetALinkSection: View {
+  static let prompt = "Set up somewhere on this computer for the notes my v2t iPhone app sends, following "
+    + "https://github.com/lucharo/voice2text/blob/main/v2t/skills/v2t-notes-receiver/SKILL.md, "
+    + "then show me the QR code to scan with my iPhone."
+  static let guide = URL(string: "https://v2t.luischav.es/iphone/#send-notes-to-a-link")!
+  @State private var copied = false
+
+  var body: some View {
+    Section {
+      Button {
+        UIPasteboard.general.string = Self.prompt
+        copied = true
+      } label: {
+        HStack {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Copy a prompt for your computer's agent")
+            Text(copied ? "Copied. Paste it to Claude Code, Codex or Pi." : "It sets up a receiver and shows a code to scan.")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
+          Spacer(minLength: 8)
+          Image(systemName: copied ? "checkmark" : "doc.on.doc")
+        }
+      }
+      .accessibilityIdentifier("v2t.webhook.copyPrompt")
+      Link(destination: Self.guide) { Text("Zapier, Home Assistant and others") }
+        .accessibilityIdentifier("v2t.webhook.guide")
+    } header: {
+      Text("Get a link")
+    }
   }
 }

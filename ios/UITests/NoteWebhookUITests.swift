@@ -21,12 +21,10 @@ import XCTest
     return server
   }
 
+  /// Settings › Notes, with Send notes in view under the Action button's steps.
   private func openPage() {
-    app.tabBars.buttons["Settings"].tap()
-    if app.textFields["v2t.webhook.address"].waitForExistence(timeout: 1) { return }  // the tab kept the page open
-    let row = app.descendants(matching: .any)["v2t.webhook.open"].firstMatch
-    reveal(row, in: app)
-    row.tap()
+    openSettingsPage(app, "v2t.notes.open", title: "Notes")
+    reveal(app.switches["v2t.webhook.on"].firstMatch, in: app)
   }
 
   private func turnOn() {
@@ -64,7 +62,23 @@ import XCTest
     XCTAssertFalse(app.textFields["v2t.webhook.address"].exists)
     shot("webhook-off")
     turnOn()
+    // with no link, the page says where one comes from: a prompt for the computer's agent, or the guide
+    let field = app.textFields["v2t.webhook.address"]
+    if let old = field.value as? String, old.hasPrefix("http"), old != field.placeholderValue {
+      field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+    }
+    let copy = app.descendants(matching: .any)["v2t.webhook.copyPrompt"].firstMatch
+    let guide = app.descendants(matching: .any)["v2t.webhook.guide"].firstMatch
+    reveal(guide, in: app)  // below the Action button's steps
+    XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(guide.exists)
+    shot("webhook-get-a-link")
+    copy.tap()
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Copied")).firstMatch.waitForExistence(timeout: 3))
+    revealAbove(field, in: app)
     type(address: "http://example.com")
+    XCTAssertFalse(copy.exists, "the link's help stays once a link is typed")
     waitForStatus("starts with https")
     shot("webhook-not-https")
     type(address: "https://example.com/notes")
@@ -105,7 +119,7 @@ import XCTest
     XCTAssertTrue(send.waitForExistence(timeout: 10))
     send.tap()
     app.buttons["Done"].firstMatch.tap()
-    XCTAssertTrue(app.navigationBars["Send notes"].waitForExistence(timeout: 5), "the page under the sheet is still open")
+    XCTAssertTrue(app.navigationBars["Notes"].waitForExistence(timeout: 5), "the page under the sheet is still open")
     XCTAssertEqual(app.textFields["v2t.webhook.address"].firstMatch.value as? String, "https://new.example/notes")
     app.navigationBars.buttons.element(boundBy: 0).tap()  // leave the page that showed the old link
     openPage()

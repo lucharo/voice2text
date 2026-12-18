@@ -1,7 +1,7 @@
 import XCTest
 
 /// How to put Record a Voice Note on the Action button (#365): from an empty Notes tab until the shortcut has run, and
-/// from Settings always. Skipped on a device without the button.
+/// on Settings › Notes always. Skipped on a device without the button.
 @MainActor final class ActionButtonUITests: XCTestCase {
   let app = XCUIApplication.v2t()
   private var hint: XCUIElement { app.descendants(matching: .any)["v2t.notes.actionButton"].firstMatch }
@@ -37,13 +37,13 @@ import XCTest
 
   func testSettingsKeepsTheStepsAndOpenSettingsLeavesV2T() throws {
     try openNotes(shortcutRan: true)
-    app.tabBars.buttons["Settings"].tap()
-    let row = app.descendants(matching: .any)["v2t.actionButton.open"].firstMatch
-    reveal(row, in: app)
-    XCTAssertTrue(row.exists)
+    openSettingsPage(app, "v2t.notes.open", title: "Notes")
+    let open = app.buttons["v2t.actionButton.settings"]
+    reveal(open, in: app)
+    XCTAssertTrue(open.exists)
+    XCTAssertTrue(app.staticTexts["v2t.actionButton.lastRan"].exists, app.debugDescription)
     shot("action-button-settings-row")
-    row.tap()
-    app.buttons["v2t.actionButton.settings"].tap()
+    open.tap()
     let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
     XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
     sleep(2)
