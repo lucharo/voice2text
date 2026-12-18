@@ -615,15 +615,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   static func returnLabel(_ t: UIReturnKeyType, _ lang: KeyboardLanguage) -> String {
-    let es = lang == .spanish
+    let names = lang.info.returnActions  // go, search, send, next, done, join
     switch t {
-    case .go: return es ? "ir" : "go"
-    case .search, .google, .yahoo: return es ? "buscar" : "search"
-    case .send: return es ? "enviar" : "send"
-    case .next: return es ? "siguiente" : "next"
-    case .done: return es ? "OK" : "done"
-    case .join: return es ? "unirse" : "join"
-    default: return es ? "intro" : "return"
+    case .go: return names[0]
+    case .search, .google, .yahoo: return names[1]
+    case .send: return names[2]
+    case .next: return names[3]
+    case .done: return names[4]
+    case .join: return names[5]
+    default: return lang.info.returnKey
     }
   }
 

@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
       Settings.shared.layoutLanguage = l
       Settings.shared.defaults.removeObject(forKey: "learnedWords")  // each UI test starts with nothing learned
       // and with a new install's suggestions and speech language, whatever a Languages pick before it left
-      for key in ["suggestionLanguages", "speechLanguage"] { Settings.shared.defaults.removeObject(forKey: key) }
+      for key in ["suggestionLanguages", "speechLanguage", "keyboardLanguages"] { Settings.shared.defaults.removeObject(forKey: key) }
     }
     let env = ProcessInfo.processInfo.environment
     // the keyboard UI tests start with an empty dictionary and personal counts: a word an earlier test kept ("Teh")

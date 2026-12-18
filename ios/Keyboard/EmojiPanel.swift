@@ -39,7 +39,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
   }
 
   private func titleSearch() {
-    var t = AttributedString(language == .spanish ? "Buscar emoji" : "Search Emoji")
+    var t = AttributedString(language.info.emojiSearch)
     t.font = .systemFont(ofSize: 17)
     search.configuration?.attributedTitle = t
   }
@@ -359,20 +359,10 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
 
   /// Apple's names for its emoji categories.
   static func name(_ id: String, _ lang: KeyboardLanguage) -> String {
-    let es = lang == .spanish
-    switch id {
-    case "recents": return es ? "Usados con frecuencia" : "Frequently Used"
-    case "smileys": return es ? "Emoticonos y personas" : "Smileys & People"
-    case "animals": return es ? "Animales y naturaleza" : "Animals & Nature"
-    case "food": return es ? "Comida y bebida" : "Food & Drink"
-    case "activity": return es ? "Actividad" : "Activity"
-    case "travel": return es ? "Viajes y lugares" : "Travel & Places"
-    case "objects": return es ? "Objetos" : "Objects"
-    case "symbols": return es ? "Símbolos" : "Symbols"
-    case "flags": return es ? "Banderas" : "Flags"
-    default: return id
-    }
+    let ids = ["recents", "smileys", "animals", "food", "activity", "travel", "objects", "symbols", "flags"]
+    return ids.firstIndex(of: id).map { lang.info.emojiCategories[$0] } ?? id
   }
+
 
   // MARK: delete
 
