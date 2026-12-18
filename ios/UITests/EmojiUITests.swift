@@ -313,10 +313,13 @@ import XCTest
     XCTAssertTrue(expand.label == "Show fewer emoji", "a pull down in the middle of the list collapsed the browser")
     shot("68-emoji-browse-title")
 
-    grid.swipeUp()  // it scrolls up and down, and the name above follows
-    let deadline = Date().addingTimeInterval(3)
-    while header == "ANIMALS & NATURE", Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-    XCTAssertNotEqual(header, "ANIMALS & NATURE", "the grid did not scroll down the categories")
+    // it scrolls up and down, and the name above follows: animals and nature is 18 rows, more than one swipe
+    for _ in 0..<8 where ["SMILEYS & PEOPLE", "ANIMALS & NATURE"].contains(header) {
+      grid.swipeUp()
+      RunLoop.current.run(until: Date().addingTimeInterval(1))  // the fling settles
+    }
+    XCTAssertFalse(["SMILEYS & PEOPLE", "ANIMALS & NATURE"].contains(header), "the grid did not scroll down the categories")
+    XCTAssertEqual(expand.label, "Show fewer emoji", "scrolling up the list collapsed the browser")
 
     app.buttons["emoji.search.open"].tap()  // search from the browser, and back to it
     XCTAssertTrue(key("letters-p").waitForExistence(timeout: 3))
