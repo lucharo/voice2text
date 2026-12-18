@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- **Settings** › **My details** keeps your name, emails, phone numbers and address on the iPhone. In a form's email, phone, name or address field, the keyboard's suggestion bar offers them as chips; a tap fills the field.
 - **Send notes** says where a link comes from while none is set: copy a prompt for the AI agent on your computer, which sets up a receiver and shows a code to scan, or follow the guide for Zapier, Home Assistant and others.
 - Settings is now a few rows, each opening one page with nothing under it: Dictation, Keyboard, Notes, Advanced and About. One **Languages** choice (English, Español or Both) replaces speech language, layout and two-language suggestions; **Learn from typing** moves to the Dictionary tab; permissions move into Advanced, with **Finish setting up** at the top of Settings until setup is done; the debug log and typing exercise move to **Developer**, in TestFlight builds only.
 - The keyboard opens the way you left it: on the small dictation strip after you dictate, on the letters once you bring them back. The waveform at the left of the suggestion bar shrinks the letters to the strip.
