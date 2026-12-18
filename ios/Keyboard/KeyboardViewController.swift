@@ -155,7 +155,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     bar.showsHistory = true
     bar.onStrip = { [weak self] in self?.showHistory(true, ready: true) }
     bar.onDetail = { [weak self] i in self?.fillDetail(i) }
-    bar.onDetailsButton = { [weak self] in self.map { $0.showDetails($0.detailsPanel == nil) } }
     bar.showsDismiss = !layout.form.isPad
     panel.onStop = { [weak self] in
       guard let self else { return }
@@ -237,7 +236,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
     reloadSettings()
-    showDetails(false)
     applyDebugLog()
     applyTraits()
     engine.resync()
@@ -356,7 +354,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     loadSystemLexicon()
     let settings = Settings.shared
     myDetails = MyDetails.load(from: settings.defaults)
-    detailsStyle = settings.detailsBarStyle ?? "a"
     engine.learned = userWords()
     applyPersonalLearning(reload: true)
     let wanted = settings.suggestionLanguages.map(\.rawValue)
@@ -671,11 +668,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var myDetails = MyDetails()
   /// What the field asks for, from its content type; nil for a field that asks for none of them.
   private var detailsKind: MyDetails.Kind?
-  /// How the bar offers them while Luis picks (#382): "a" slots, "b" chips, "c" a button with a list.
-  private var detailsStyle = "a"
   /// The entries the bar offers now, in the order its taps report them.
   private var detailsOffered: [String] = []
-  private var detailsPanel: DetailsPanel?
 
   /// The text before the cursor on its line: what a filled entry replaces.
   private var typedLine: String {
@@ -692,7 +686,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     guard detailsOffered.indices.contains(i) else { return }
     let value = detailsOffered[i], typed = typedLine
     dlog("detail", [.init("slot", .i(i))])  // which slot only: never the entry
-    showDetails(false)
     edit("detail") { engine in
       for _ in 0..<typed.count { textDocumentProxy.deleteBackward() }
       textDocumentProxy.insertText(value)
@@ -700,29 +693,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
-  /// Option C: the entries that fit the field, listed over the keys, or the keys again.
-  private func showDetails(_ on: Bool) {
-    let wasOpen = detailsPanel != nil
-    detailsPanel?.removeFromSuperview()
-    detailsPanel = nil
-    if on, !detailsOffered.isEmpty {
-      let p = DetailsPanel(values: detailsOffered)
-      p.onPick = { [weak self] i in self?.fillDetail(i) }
-      p.onClose = { [weak self] in self?.showDetails(false) }
-      p.translatesAutoresizingMaskIntoConstraints = false
-      view.insertSubview(p, belowSubview: panel)
-      NSLayoutConstraint.activate([
-        p.topAnchor.constraint(equalTo: keyboardView.topAnchor),
-        p.bottomAnchor.constraint(equalTo: keyboardView.bottomAnchor),
-        p.leadingAnchor.constraint(equalTo: keyboardView.leadingAnchor),
-        p.trailingAnchor.constraint(equalTo: keyboardView.trailingAnchor),
-      ])
-      detailsPanel = p
-      keyboardView.isHidden = true
-    } else if wasOpen, historyPanel == nil, emojiPanel == nil, panel.isHidden {
-      keyboardView.isHidden = false
-    }
-  }
   private var fieldNumeric = false
 
   /// The app emptied a field that had text (a sent message, a typing exercise's next sentence): back to
@@ -747,14 +717,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let pending = engine.pendingAutocorrection
     refreshTimes = ((r1 - r0) * 1000, (CACurrentMediaTime() - r1) * 1000)
     detailsOffered = offeredDetails()
-    if detailsOffered.isEmpty || detailsStyle == "c" {
-      bar.show(suggestions, pending: pending)
-    } else if detailsStyle == "b" {
-      bar.showDetailsAsChips(detailsOffered)
-    } else {
-      bar.showDetailsInSlots(detailsOffered)
-    }
-    bar.showsDetailsButton = detailsStyle == "c" && !detailsOffered.isEmpty
+    if detailsOffered.isEmpty { bar.show(suggestions, pending: pending) } else { bar.showDetails(detailsOffered) }
     bar.showsDebugDot = debugLog?.isOn == true  // off once the 24 hours are up, and in fields it skips
     if let log = debugLog, log.isOn {
       let words = suggestions.map(\.word) + [pending ?? ""]
@@ -901,7 +864,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if !on || ready { listFromReady = nil }
     if on, ready { opensAsDictation = true }
     if on {
-      showDetails(false)
       if emojiPanel != nil { showEmoji(false) }
       if emojiSearch != nil { endEmojiSearch(); showEmoji(false) }
       let p = HistoryPanel(ready: ready)
@@ -984,7 +946,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// closes, with the emoji it has drawn: a keyboard's memory is tight.
   private func showEmoji(_ on: Bool) {
     if on, historyPanel != nil { showHistory(false) }
-    if on { showDetails(false) }
     if on {
       let p = emojiPanel ?? makeEmojiPanel()
       emojiPanel = p
