@@ -68,12 +68,15 @@ import XCTest
       field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
       field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
     }
-    let copy = app.buttons["v2t.webhook.copyPrompt"].firstMatch
+    let copy = app.descendants(matching: .any)["v2t.webhook.copyPrompt"].firstMatch
+    let guide = app.descendants(matching: .any)["v2t.webhook.guide"].firstMatch
+    reveal(guide, in: app)  // below the Action button's steps
     XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
-    XCTAssertTrue(app.buttons["v2t.webhook.guide"].firstMatch.exists)
+    XCTAssertTrue(guide.exists)
     shot("webhook-get-a-link")
     copy.tap()
     XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Copied")).firstMatch.waitForExistence(timeout: 3))
+    revealAbove(field, in: app)
     type(address: "http://example.com")
     XCTAssertFalse(copy.exists, "the link's help stays once a link is typed")
     waitForStatus("starts with https")
