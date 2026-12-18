@@ -304,14 +304,15 @@ final class KeyboardView: UIView {
     frameBoost.touch()
     if started.count > 32 { started.removeAll() }  // a touch the debug log's watcher never asked about
     for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
-      started.insert(ObjectIdentifier(touch))
+      let id = ObjectIdentifier(touch)
+      let log = debugLog.flatMap { $0.isOn ? $0 : nil }
+      if log != nil { started.insert(id) }  // arrival counts even if there is no key at this point
       let p = touch.location(in: self)
       guard let key = layout.key(at: p) else { continue }
-      let id = ObjectIdentifier(touch)
       let track = Track(key: key)
       tracks[id] = track
       arbiter.began(id, key: key, at: p, time: touch.timestamp, canSwipe: canSwipe(key))
-      if let log = debugLog, log.isOn {
+      if let log {
         touchCount += 1
         track.number = touchCount
         track.began = touch.timestamp

@@ -190,8 +190,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let stray = StrayTouchLog(target: nil, action: nil)
     stray.keys = keyboardView
     stray.onStray = { [weak self] p, hit in self?.dlog("stray", [.init("p", .pt(p)), .init("in", .s(hit))]) }
-    stray.keysTook = { [weak kv = keyboardView] in kv?.took($0) ?? true }
-    stray.logContext = { [weak self] in (self?.debugLog?.isOn == true, self?.debugLog?.generation.current) }
     stray.onLost = { [weak self] p, cancelled, holders, generation in
       self?.dlog("lost", [.init("p", .pt(p)), .init("cancelled", .b(cancelled)), .init("by", .s(holders.joined(separator: " ")))],
                  generation: generation)
@@ -299,7 +297,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let current = keyboardView.layout, wanted = makeLayout(width: view.bounds.width, page: current.page)
     if view.bounds.width > 0, abs(current.width - view.bounds.width) > 0.5 || current.form != wanted.form || current.metrics != wanted.metrics
       || current.nextKeyboardKey != wanted.nextKeyboardKey {
-      relayout(page: current.page)
+      refresh(page: current.page)
     }
   }
 
@@ -399,6 +397,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
+  /// Change the keys only. The caller refreshes suggestions once the edit and layout are both final.
   private func relayout(page: KeyboardPage) {
     let layout = makeLayout(width: view.bounds.width, page: page)
     dlog("page", [.init("page", .s("\(page)")), .init("form", .s("\(layout.form)")), .init("width", .d(Double(layout.width)))])
@@ -412,7 +411,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       engine.replaceLayout(with: Suggester(lexicons: engine.suggester.lexicons, layout: layout))
       decoders = engine.suggester.lexicons.map { SwipeDecoder(lexicon: $0, layout: layout) }
     }
-    refresh()
   }
 
   override func textDidChange(_ textInput: UITextInput?) {
@@ -619,7 +617,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// Runs an engine edit without treating the resulting text change as the host's. Logs how long our own
   /// handling took (engine, proxy calls, suggestion refresh): `log stream --predicate 'category == "latency"'`.
-  private func edit(_ name: String = "key", lift: TimeInterval? = nil, _ body: (TypingEngine) -> Void) {
+  private func edit(_ name: String = "key", lift: TimeInterval? = nil, returnToLetters: Bool = false,
+                    _ body: (TypingEngine) -> Void) {
     let t0 = CACurrentMediaTime()
     if name != "swipe-apply" { inputEpoch += 1 }  // a swipe's own word leaves the next queued swipe valid
     bar.clearNotice()  // typing again (by touch or VoiceOver): the suggestions come back
@@ -627,7 +626,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     body(engine)
     engineEditing = false
     let t1 = CACurrentMediaTime()
-    refresh()
+    // Don't compute the old page's bar only to throw it away. Include the page switch in the edit timing.
+    refresh(page: returnToLetters && keyboardView.layout.page != .letters ? .letters : nil)
     let t2 = CACurrentMediaTime()
     latencyLog.log("\(name, privacy: .public) \(String(format: "%.2f", (t2 - t0) * 1000), privacy: .public) ms")
     // the debug log's timing of this edit: the engine and the document, the bar's words, the bold slot, the whole
@@ -663,7 +663,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
-  private func refresh() {
+  private func refresh(page: KeyboardPage? = nil) {
+    if let page { relayout(page: page) }
     hostText.note(hasText: textDocumentProxy.hasText)
     // search has its own shift, off unless tapped, and types the shifted mark only (EmojiIndex folds case)
     keyboardView.shift = emojiSearch == nil ? engine.shift : (searchShift ? .on : .off)
@@ -699,13 +700,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     dlog("key", [.init("text", .s(text)), .init("p", point.map { .pt($0) } ?? .null), .init("search", .b(emojiSearch != nil))])
     if let s = emojiSearch {
       s.type(text)
-      if searchShift { searchShift = false; refresh() }
-      if v.layout.page != .letters, text == "'" { relayout(page: .letters) }  // as when typing the document
+      let back = v.layout.page != .letters && text == "'"
+      if searchShift || back {
+        searchShift = false
+        refresh(page: back ? .letters : nil)
+      }
       return
     }
-    edit { $0.character(text, at: point, now: CACurrentMediaTime()) }
-    // after a sentence-ending mark on the numbers page, go back to letters as Apple does
-    if v.layout.page != .letters, text == " " || text == "'" { relayout(page: .letters) }
+    edit(returnToLetters: text == " " || text == "'") { $0.character(text, at: point, now: CACurrentMediaTime()) }
   }
 
   func keyboardView(_ v: KeyboardView, action: KeyAction) {
@@ -715,7 +717,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       switch action {
       case .space:
         s.type(" ")
-        if v.layout.page != .letters { relayout(page: .letters) }  // as when typing the document
+        if v.layout.page != .letters { refresh(page: .letters) }  // as when typing the document
         return
       case .returnKey, .emoji: endEmojiSearch(); return
       case .shift: searchShift.toggle(); refresh(); return  // its own shift: "!" on the full iPad keyboard
@@ -725,13 +727,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     switch action {
     case .space:
-      edit { $0.space(now: CACurrentMediaTime()) }
-      if v.layout.page != .letters { relayout(page: .letters) }
+      edit(returnToLetters: true) { $0.space(now: CACurrentMediaTime()) }
     case .returnKey: edit { $0.returnKey() }
     case .shift: engine.shiftTap(now: CACurrentMediaTime()); refresh()
     case .capsLock: engine.capsLockTap(); refresh()
     case .tab: edit { $0.character("\t") }
-    case .page(let p): relayout(page: p)
+    case .page(let p): refresh(page: p)
     case .mic: startDictation()
     case .emoji: showEmoji(true)
     case .nextKeyboard: advanceToNextInputMode()
@@ -832,7 +833,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       p.onLetters = { [weak self] in
         guard let self else { return }
         showHistory(false)
-        if keyboardView.layout.page != .letters { relayout(page: .letters) }  // the keyboard key means letters, from any page
+        if keyboardView.layout.page != .letters { refresh(page: .letters) }  // the keyboard key means letters, from any page
       }
       p.onDictate = { [weak self] in self?.startDictation() }
       p.onOpenList = { [weak self] in
@@ -935,8 +936,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     p.onSearch = { [weak self] in self?.startEmojiSearch() }
     p.onLetters = { [weak self] in
       guard let self else { return }
-      showEmoji(false)
       if keyboardView.layout.page != .letters { relayout(page: .letters) }  // ABC means letters, from any page
+      showEmoji(false)  // resizing the bar refreshes suggestions
     }
     p.translatesAutoresizingMaskIntoConstraints = false
     view.insertSubview(p, belowSubview: panel)  // dictation's panel still covers everything
