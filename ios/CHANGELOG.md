@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- Settings is now a few rows, each opening one page with nothing under it: Dictation, Keyboard, Notes, Advanced and About. One **Languages** choice (English, Español or Both) replaces speech language, layout and two-language suggestions; **Learn from typing** moves to the Dictionary tab; permissions move into Advanced, with **Finish setting up** at the top of Settings until setup is done; the debug log and typing exercise move to **Developer**, in TestFlight builds only.
 - The keyboard reads the text around the cursor less often, updates suggestions just once when switching back to letters, and skips touch checks when the debug log is off.
 - The keyboard switches back to letters after numbers or punctuation without rebuilding the swipe dictionary each time.
 - **Settings › Advanced › Cleanup model** adds **Faster cleanup** (Qwen2.5 0.5B on the Neural Engine, 584 MB download) beside Apple Intelligence, which stays the default. On an iPhone 16 Pro over 188 dictations it took 1.13 s against 2.53 s for Apple Intelligence, and also runs on supported iPhones without Apple Intelligence, though it leaves more filler words in (55% against 23%).

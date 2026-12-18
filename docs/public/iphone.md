@@ -61,9 +61,14 @@ section shows what your device got and why, says so when your iPhone model is un
    transcription works offline.
 
 The app has **Try**, a field to type or dictate into; **Notes**; **History**; **Dictionary**; and **Settings**. A
-step you skip stays at the top of **Try** with the button that finishes it. Afterwards, **Settings** › **Permissions**
-shows whether the keyboard, Full Access and the microphone are on. iOS asks for the microphone the first time you
-dictate.
+step you skip stays at the top of **Try** with the button that finishes it, and **Settings** shows **Finish setting
+up** until it is done. Afterwards, **Settings** › **Advanced** › **Permissions** shows whether the keyboard, Full
+Access and the microphone are on. iOS asks for the microphone the first time you dictate.
+
+**Settings** is a few rows, each opening one page with nothing under it: **Dictation** (**Keep the mic ready** and
+**Tidy punctuation**), **Keyboard** (**Languages** and the emoji skin tone), **Notes** (the Action button and **Send
+notes**), **Advanced** (permissions, the microphone, the models and storage) and **About**. TestFlight builds add
+**Developer**.
 
 <figure markdown>
   ![The v2t app's Try tab: a card saying Speech is ready, speech stays on this iPhone, offline, then a large field reading Type, swipe or dictate here; at the bottom the tabs Try (a microphone beside a keyboard), History, Dictionary and Settings](images/iphone/setup.png){ width="300" }
@@ -139,7 +144,7 @@ On an iPhone with an Action button, open iOS **Settings** › **Action Button** 
 Under **v2t**, choose **Record a Voice Note**. Press and hold the button to start. Press and hold again, or tap
 **Save** on the recording Live Activity, to stop and save. The shortcut needs microphone access, a prepared speech
 model and Live Activities enabled for v2t. iOS may ask you to unlock or bring v2t forward. v2t's **Settings** ›
-**Notes** › **Action button** shows the same steps on the iPhone.
+**Notes** shows the same steps on the iPhone.
 
 v2t transcribes on the device and keeps notes there, separate from History. Open a note to copy or share its text.
 If saving is interrupted, **Finish saving note** in Notes retries the stopped recording.
@@ -174,7 +179,7 @@ waits. Turning the setting off keeps waiting notes on the device.
 ### The microphone session
 
 The keyboard dictates through it. The mic key turns it on when it is off (it opens v2t once), or
-turn it on yourself with **Keep the mic ready**, in v2t's **Settings**.
+turn it on yourself with **Keep the mic ready**, in v2t's **Settings** › **Dictation**.
 
 - iOS shows the orange microphone dot while the session is on. v2t keeps only what you say between
   tapping the mic and tapping Done or Cancel; it records and saves nothing else.
@@ -188,7 +193,7 @@ turn it on yourself with **Keep the mic ready**, in v2t's **Settings**.
 - The session turns off 15 minutes after your last dictation. Change that with **Keep the mic
   ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
   yourself, as below. A dictation still being transcribed by then is stopped with it.
-- To turn it off now, open v2t's **Settings** and turn off **Keep the mic ready**. This also stops a dictation
+- To turn it off now, open v2t's **Settings** › **Dictation** and turn off **Keep the mic ready**. This also stops a dictation
   still being transcribed, which is then lost. After that, the mic key opens v2t again.
 
 ### What happens to your words
@@ -231,7 +236,8 @@ flowchart LR
   cleanup and replacements changed them, where they did. Swipe left to delete. **Export** (the share
   button at the top) shares all of them as one file, one dictation per line; the stopwatch menu
   copies the timings and opens **Compare cleanup**.
-- **Speech language**: English, Español, or Detect.
+- **Languages**, in **Settings** › **Keyboard**: **English** or **Español** sets speech, the layout and suggestions to
+  that language; **Both** detects the spoken language and suggests in both, keeping the layout.
 - **Storage**, in **Advanced**, shows the space the speech model and your dictations take, with **Delete speech
   model** and **Clear History**. History keeps text only. A recording is kept only until it is
   transcribed: if you leave mid-dictation and iOS closes the keyboard before the text is ready, History
@@ -251,8 +257,8 @@ flowchart LR
 
 The keyboard does its own swiping, autocorrection and word suggestions, because iOS withholds
 Apple's from other keyboards. It has English (QWERTY) and Spanish (with ñ) layouts, suggests English
-and Spanish together unless you turn that off, offers accents on a long press, and moves the cursor
-when you hold the space bar and slide. Their settings are in the app's **Keyboard** section.
+and Spanish together when **Languages** is **Both**, offers accents on a long press, and moves the cursor
+when you hold the space bar and slide. Their settings are in the app's **Settings** › **Keyboard**.
 
 - **Emoji:** on Face ID iPhones the emoji key sits after 123, where Apple's keyboard has it, and
   opens v2t's emoji panel; long-press an emoji for skin tones and tap **ABC** to go back. iOS's own
@@ -262,7 +268,7 @@ when you hold the space bar and slide. Their settings are in the app's **Keyboar
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.
-- **Learn from typing:** on by default in **Settings › Keyboard**. The keyboard counts words and
+- **Learn from typing:** on by default, at the foot of the **Dictionary** tab. The keyboard counts words and
   word pairs you type and keep (counts only, never sentences, never in password, one-time-code, card
   or secure fields) to adapt next-word suggestions, completions and autocorrect to how you write. A
   new word you type and keep three times stops being corrected and appears in suggestions. Counts
@@ -270,8 +276,8 @@ when you hold the space bar and slide. Their settings are in the app's **Keyboar
   existing counts, or tap **Reset learned suggestions** at any time to delete them.
 - **Hide the keyboard** with the chevron at the right end of the suggestion bar (on the iPad, the
   hide key in the bottom row).
-- **Keyboard debug log:** off unless you turn it on, in the app's **Advanced** › **Debugging** section
-  (TestFlight builds only).
+- **Keyboard debug log:** off unless you turn it on, in the app's **Settings** › **Developer** (TestFlight builds
+  only).
   While it is on, a small red dot shows at the left of the suggestion bar and the keyboard records
   what you type with it (keys, swipes, suggestions, corrections, and the words themselves) to a file
   on your iPhone, so the keyboard's mistakes can be studied. Dictation is recorded by length only.
@@ -279,7 +285,7 @@ when you hold the space bar and slide. Their settings are in the app's **Keyboar
   off after 24 hours unless **Keep it on** is set, which keeps it on until you turn it off (keeping the
   newest 8 MB), so every glitch is there to export. It never records in password, one-time-code or card fields. It needs Full
   Access, like dictation.
-- **Typing exercise:** in **Debugging**, like a typing test: it shows ten
+- **Typing exercise:** in **Developer**, like a typing test: it shows ten
   short sentences one at a time to type with the v2t keyboard, then the words that came out
   different and your speed. It turns the debug log on if it is off (for 24 hours, unless **Keep it on** is set), and records each
   sentence and what you typed beside the keyboard's log, so the keyboard's mistakes can be told
