@@ -244,7 +244,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     dictation.attach()
     panel.canChooseMicrophone = hasFullAccess || Settings.shared.previewRecording != nil
     if Settings.shared.keyboardOpensOnLetters { opensAsDictation = false }
-    if Settings.shared.previewRecording == nil, opensAsDictation, !fieldNumeric {  // a number field keeps its digits
+    // a number field keeps its digits; a dictation on screen, or a strip already up after one, stays as it is
+    if Settings.shared.previewRecording == nil, opensAsDictation, !fieldNumeric, panel.isHidden, historyPanel == nil {
       showHistory(true, ready: true)
       historyPanel?.status = "Ready to dictate"
     }
