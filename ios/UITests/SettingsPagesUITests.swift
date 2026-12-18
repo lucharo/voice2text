@@ -80,8 +80,10 @@ import XCTest
     openSettings(app)
     XCTAssertEqual(app.buttons["v2t.keyboard.open"].label, "Keyboard, Español")
 
-    // put it back as a new install has it, for the tests after this one
+    // Both keeps the layout picked before it: English, as a new install has it
     openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
+    languages.tap()
+    app.buttons["English"].firstMatch.tap()
     languages.tap()
     app.buttons["Both"].firstMatch.tap()
     openSettings(app)

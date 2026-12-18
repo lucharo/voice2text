@@ -139,7 +139,7 @@ import XCTest
     let inKeyboard = app.switches["v2t.keyboardRecordsItself"].firstMatch
     reveal(inKeyboard, in: app)
     XCTAssertEqual(inKeyboard.value as? String, "0")
-    inKeyboard.tap()
+    inKeyboard.switches.firstMatch.tap()  // the switch itself: a tap on the row's middle lands on its title
     XCTAssertEqual(inKeyboard.value as? String, "1")
     // Use the preference set by the switch on subsequent launches, as a regular install would.
     app.launchEnvironment.removeValue(forKey: "V2T_KEYBOARD_RECORDS_ITSELF")
