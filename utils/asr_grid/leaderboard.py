@@ -28,6 +28,7 @@ against the weights on disk.
     uv run leaderboard.py board                               # table and figure, judged arms only
     uv run leaderboard.py board --proxy                       # free stand-in score for every arm
     uv run leaderboard.py apps                                # refresh the apps' published scores
+    uv run leaderboard.py site                                # the docs site's copy, from board.json
 
 `--proxy` scores a draft as needing no edit when it matches the intended text after the Open ASR
 Leaderboard's normalisation (case, punctuation, numbers as digits), as `cleanup_hillclimb.py
