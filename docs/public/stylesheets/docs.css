@@ -661,6 +661,53 @@ body:has(.finder[open]) { overflow: hidden }
 .intake-frame { display: block; width: 100%; height: 820px; border: 0; }
 
 .bench-select { font-size: 16px }
+
+/* Dictation leaderboard: a table with bars, then two Pareto charts (javascripts/leaderboard.js) */
+.v2t-lb { margin: 24px 0 32px; font-variant-numeric: tabular-nums }
+.lb-controls { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px }
+.lb-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--surface) }
+.article .lb-table { display: table; width: 100%; margin: 0; border: 0; border-collapse: collapse; font-size: 14px }
+.article .lb-table th, .article .lb-table td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; text-align: left }
+.article .lb-table td + td, .article .lb-table th + th { border-left: 0 }
+.article .lb-table th { font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; background: none }
+.lb-sort { min-height: 32px; font-weight: 600; color: var(--muted) }
+.lb-sort:hover { color: var(--ink) }
+.article .lb-table .lb-rank { width: 34px; min-width: 0; padding-right: 4px; color: var(--muted); text-align: right }
+.lb-name { min-width: 200px }
+.lb-name svg { vertical-align: -2px; margin-right: 7px }
+.lb-title { color: var(--ink) }
+.lb-row--ours .lb-title { font-weight: 600 }
+.lb-row--default { background: var(--hover) }
+.lb-tag { display: block; margin-left: 21px; font-size: 12px; color: var(--muted); white-space: nowrap }
+.lb-bar-cell { min-width: 170px; white-space: nowrap }
+.lb-bar-cell--edits { min-width: 130px }
+.lb-track { position: relative; display: inline-block; vertical-align: middle; width: calc(100% - 64px); height: 12px; background: var(--hover); border-radius: 3px }
+.lb-fill { position: absolute; inset: 0 auto 0 0; background: var(--wire); border-radius: 3px }
+.lb-row--ours .lb-fill { background: var(--accent) }
+.lb-fill--edits { background: repeating-linear-gradient(45deg, var(--wire) 0 3px, transparent 3px 6px) }
+.lb-row--ours .lb-fill--edits { background: repeating-linear-gradient(45deg, var(--accent) 0 3px, transparent 3px 6px) }
+.lb-ci { position: absolute; top: 5px; height: 2px; background: var(--ink); opacity: .55 }
+.lb-num { display: inline-block; width: 58px; text-align: right; font-family: var(--mono); font-size: 13px; color: var(--ink) }
+.lb-wait { width: 1%; white-space: nowrap }
+.lb-mark { stroke: var(--ink); stroke-width: 1.4 }
+.lb-mark--ours { fill: var(--accent) }
+.lb-mark--open { fill: var(--surface) }
+.lb-mark--closed { fill: var(--surface) }
+.lb-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 14px; font-size: 13.5px; color: var(--muted) }
+.lb-legend-item { display: inline-flex; align-items: center; gap: 6px }
+.lb-charts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px }
+.article .lb-chart { margin: 0; padding: 14px 16px 6px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface) }
+.article .lb-chart-title { margin: 0 0 2px; font-size: 16px; font-weight: 700 }
+.lb-chart svg { display: block; width: 100%; height: auto; overflow: visible }
+.lb-grid { stroke: var(--line) }
+.lb-tick { stroke: var(--wire) }
+.lb-axis { fill: var(--muted); font-size: 13px }
+.lb-axis--title { font-size: 13.5px }
+.lb-front { fill: none; stroke: var(--ink); stroke-width: 1.6 }
+.lb-front--closed { stroke-dasharray: 5 4 }
+.lb-label { fill: var(--muted); font-size: 12.5px }
+.lb-label--front { fill: var(--ink) }
+.lb-point:focus-visible { outline: 2px solid var(--focus) }
 @media (max-width: 700px) {
   .intake-frame { height: 680px }
   .bench-panel { padding: 17px }

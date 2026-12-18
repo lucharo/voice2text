@@ -15,9 +15,10 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const KIND = { asr: "Speech model alone", hybrid: "Speech model + cleanup", clean: "Speech model with a clean mode", app: "Dictation app" };
+  const KIND = { asr: "speech model alone", hybrid: "speech model + cleanup", clean: "speech model in its clean mode", app: "" };
   const group = (row) => (row.who === "ours" ? "ours" : row.open ? "open" : "closed");
   const GROUP = { ours: "v2t setup, open source", open: "App, open source", closed: "App, closed source" };
+  const TAG = { ours: "v2t", open: "App · open source", closed: "App · closed source" };
   const short = (name) => name.replace("Parakeet v3 Core ML (v2t default)", "Parakeet v3 (v2t default)")
     .replace("Cohere Transcribe 2", "Cohere 2").replace(" + Qwen3.5 0.8B cleanup", " + cleanup").replace(", clean mode", ", clean");
 
@@ -70,9 +71,9 @@
         const icon = svg("svg", { width: 14, height: 14, viewBox: "0 0 14 14", "aria-hidden": "true" });
         icon.append(marker(r, 7, 7, 4.6));
         const title = el("span", "lb-title", r.name);
-        const tag = el("span", "lb-tag", `${GROUP[group(r)]} · ${KIND[r.kind]}`);
+        const tag = el("span", "lb-tag", r.who === "ours" ? `${TAG.ours} · ${KIND[r.kind]}` : TAG[group(r)]);
         if (r.code && r.who !== "ours") {
-          const a = el("a", "lb-tag", `${GROUP[group(r)]} ↗`);
+          const a = el("a", "lb-tag", `${TAG[group(r)]} ↗`);
           a.href = r.code;
           a.rel = "noopener";
           tag.replaceWith(a);
@@ -94,7 +95,8 @@
         efill.style.width = `${(100 * r.edits) / maxEdits}%`;
         etrack.append(efill);
         edits.append(etrack, el("span", "lb-num", `${r.edits.toFixed(2)}%`));
-        const wait = el("td", "lb-num lb-wait", r.wait_s == null ? "–" : `${r.wait_s.toFixed(2)} s`);
+        const wait = el("td", "lb-wait");
+        wait.append(el("span", "lb-num", r.wait_s == null ? "–" : `${r.wait_s.toFixed(2)} s`));
         tr.append(name, zer, edits, wait);
         body.append(tr);
       });
@@ -124,7 +126,7 @@
   }
 
   function pareto(data, opts) {
-    const W = 640, H = 420, m = { l: 58, r: 18, t: 16, b: 52 };
+    const W = 980, H = 470, m = { l: 64, r: 24, t: 18, b: 56 };
     const rows = data.rows.filter((r) => r.wait_s != null).map((r) => ({ ...r, x: r.wait_s, y: r[opts.field] }));
     const xs = rows.map((r) => r.x);
     const lx0 = Math.log10(Math.min(...xs) / 1.4), lx1 = Math.log10(Math.max(...xs) * 1.4);
@@ -151,14 +153,15 @@
       if (f.length > 1) s.append(svg("polyline", { points: f.map((r) => `${X(r.x)},${Y(r.y)}`).join(" "), class: cls }));
       for (const r of f) r.onFront = true;
     }
-    const placed = [];
+    // every marker counts as taken, so no name covers a point
+    const placed = rows.map((r) => ({ x0: X(r.x) - 7, x1: X(r.x) + 7, y0: Y(r.y) - 7, y1: Y(r.y) + 7 }));
     for (const r of [...rows].sort((a, b) => Number(!!b.onFront) - Number(!!a.onFront))) {
       const g = svg("g", { class: "lb-point", tabindex: "0" });
       g.append(svg("title", {}, `${r.name}: ${opts.ytick(r.y)} at ${r.x.toFixed(2)} s`), marker(r, X(r.x), Y(r.y), r.onFront ? 6.5 : 5));
       s.append(g);
       // a name beside each point, wherever it clears the names already placed
       const label = short(r.name);
-      const w = label.length * 6.4, h = 14;
+      const w = label.length * 7, h = 16;
       for (const [dx, dy, anchor] of [[9, 4, "start"], [-9, 4, "end"], [9, -10, "start"], [-9, -10, "end"], [9, 17, "start"], [-9, 17, "end"]]) {
         const x0 = anchor === "start" ? X(r.x) + dx : X(r.x) + dx - w;
         const box = { x0, x1: x0 + w, y0: Y(r.y) + dy - 11, y1: Y(r.y) + dy - 11 + h };

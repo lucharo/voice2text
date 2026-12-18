@@ -585,8 +585,8 @@ def site_rows(pts: list[dict], published: list[dict]) -> list[dict]:
     for p in pts:
         rows.append({"name": p["label"], "who": "ours", "kind": p["kind"], "open": True, "code": "https://github.com/lucharo/voice2text",
                      "zer": pct(p["ZER"]), "zer_ci": [pct(x) for x in p["ZER_ci"]],
-                     "edits": round(100 * p["AMEND"], 3), "edits_ci": [round(100 * x, 3) for x in p["AMEND_ci"]],
-                     "wait_s": round(p["wait"], 3), "weights_gb": round(p["gb"], 2)})
+                     "edits": round(100 * p["AMEND"], 2), "edits_ci": [round(100 * x, 2) for x in p["AMEND_ci"]],
+                     "wait_s": round(p["wait"], 2), "weights_gb": round(p["gb"], 2)})
     for p in published:
         code = OPEN_APPS.get(p["label"])
         rows.append({"name": p["label"], "who": "app", "kind": "app", "open": bool(code), "code": code,
