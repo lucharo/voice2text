@@ -724,6 +724,7 @@ public final class TypingEngine {
   /// The word being typed is part of a web or email address, an @handle or a #hashtag: what is joined to it
   /// before it ("www.", "jhon@", "@", "#", "http://") holds one of these marks.
   var inAddress: Bool {
+    let before = self.before  // one document-proxy read, with all indices into that same string
     var i = before.index(before.endIndex, offsetBy: -composing.count, limitedBy: before.startIndex) ?? before.startIndex
     while i > before.startIndex {
       i = before.index(before: i)
