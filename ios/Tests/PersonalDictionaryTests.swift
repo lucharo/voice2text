@@ -196,10 +196,14 @@ struct PersonalDictionaryTests {
   /// edit is noted for iCloud like any other.
   @Test func editingChangesTheLineInPlace() throws {
     let d = try dictionary("# keep\nClaude\nai => AI\nFluide\n")
+    let before = d.changes
     try d.edit("Claude", to: .term("Claude Code"))
     try d.edit("ai => AI", to: .replacement(heard: "a i", written: "AI"))
     #expect(d.text == "# keep\nClaude Code\na i => AI\nFluide\n")
-    #expect(d.changes.keys.sorted() == ["replace:a i", "replace:ai", "term:claude", "term:claude code"])
+    #expect(d.changes["term:claude"]?.last?.line == nil)
+    #expect(d.changes["term:claude code"]?.last?.line == "Claude Code")
+    #expect(d.changes["replace:a i"]?.last?.line == "a i => AI")
+    #expect(d.changes["term:fluide"] == before["term:fluide"])
   }
 
   /// Moving an entry between "Spell exactly" and "Replace" is an edit of its kind.
