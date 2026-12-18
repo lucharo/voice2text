@@ -431,10 +431,10 @@ enum KeyboardLanguages: String, CaseIterable {
 struct LanguagesPicker: View {
   @State private var languages = KeyboardLanguages.current(in: .shared)
   var body: some View {
-    Picker("Languages", selection: $languages) {
+    // applied on every pick, the one already shown included, so a pick always sets speech, layout and suggestions
+    Picker("Languages", selection: Binding(get: { languages }, set: { languages = $0; $0.apply(to: .shared) })) {
       ForEach(KeyboardLanguages.allCases, id: \.self) { Text($0.name).tag($0) }
     }
-    .onChange(of: languages) { languages.apply(to: .shared) }
     .accessibilityIdentifier("v2t.languages")
   }
 }
