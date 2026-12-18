@@ -272,7 +272,8 @@ casual prompt, and the judge is the one above. Waits are medians on Max (M1 Max,
 
 The board also carries 22 dictation apps with the scores [Voice Arena publishes](https://voicearena.com/dictation-bench)
 for 150 of the same clips ([`voicearena_apps.csv`](voicearena_apps.csv), read 17 Dec 2026; `leaderboard.py apps`
-refreshes it). We did not run them, and two things differ: Voice Arena counts a draft as needing no edit when
+refreshes it, and `leaderboard.py site` writes the docs site's interactive copy,
+[`dictation-leaderboard.json`](../../docs/public/assets/dictation-leaderboard.json)). We did not run them, and two things differ: Voice Arena counts a draft as needing no edit when
 3 of its 5 judges say so, where ours needs Claude Opus 5.5 alone to say so, and it drove each app on a Mac
 through a virtual microphone, where ours read the clips as files. AMEND has the same judge on both sides, so
 it is the closer comparison.

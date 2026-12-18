@@ -176,7 +176,48 @@ class Board(unittest.TestCase):
                   "public,Email,All,All,22,1,1,Wispr,Wispr Flow,w,False,90.9,20,0.2\n"
                   "public,All,All,All,150,1,1,Wispr,Wispr Flow,w,False,87.333,131,0.225\n`;y=2")
         self.assertEqual(lb.parse_apps(script), [
-            {"app": "Wispr Flow", "maker": "Wispr", "clips": "150", "clean_drafts": "131", "amend_pct": "0.225"}])
+            {"app": "Wispr Flow", "maker": "Wispr", "clips": "150", "clean_drafts": "131", "amend_pct": "0.225",
+             "latency_s": ""}])
+
+    def test_an_app_keeps_a_published_wait_only_for_the_version_scored(self):
+        script = ("a=`split,domain,length,difficulty,n_clips,rank,rank_zer_tied,creator,harness,tool_id,new,zer_pct,"
+                  "clean_drafts,amend_pct\n"
+                  "overall,All,All,All,757,1,1,Wispr,Wispr Flow (Canto-2),w,False,83.4,632,0.313\n"
+                  "overall,All,All,All,757,2,2,Anthropic,Claude Dictation,c,False,64.2,486,0.925\n"
+                  "public,All,All,All,150,1,1,Wispr,Wispr Flow (Canto-2),w,False,87.3,131,0.225\n"
+                  "public,All,All,All,150,2,2,Anthropic,Claude Dictation,c,False,66.0,99,0.822\n`;"
+                  "b=`\\uFEFFdimension,segment,clips,minutes,tool,amend_pct,rank_amend,amend0_pct,rank_amend0,"
+                  "latency_clock,latency_clips,p50_latency_ms\n"
+                  "Overall,All clips,761,245.2,Wispr Flow,0.4,1,79.4,1,stop,100,592\n"
+                  "Overall,All clips,761,245.2,Claude,0.93,2,64.0,7,end,100,601\n"
+                  "Domain,AI prompt,119,34.5,Claude,1.17,3,65.5,6,end,21,608\n`")
+        self.assertEqual({r["app"]: r["latency_s"] for r in lb.parse_apps(script)},
+                         {"Wispr Flow (Canto-2)": "", "Claude Dictation": "0.601"})
+
+    def test_the_site_rows_rank_every_setup_with_shares_out_of_100(self):
+        ours = [{"label": "Parakeet", "kind": "asr", "ZER": 0.457, "ZER_ci": [0.377, 0.536], "AMEND": 0.018553,
+                 "AMEND_ci": [0.0147, 0.0229], "wait": 0.1454, "gb": 0.633}]
+        apps = [{"label": "Wispr Flow", "ZER": 0.8733, "ZER_ci": [0.82, 0.927], "AMEND": 0.00225, "wait": None}]
+        with unittest.mock.patch.dict(lb.OPEN_APPS, {"Wispr Flow": "https://example.test/wispr"}):
+            rows = lb.site_rows(ours, apps)
+        self.assertEqual([(r["name"], r["who"], r["open"], r["zer"], r["edits"], r["wait_s"]) for r in rows],
+                         [("Wispr Flow", "app", True, 87.33, 0.225, None), ("Parakeet", "ours", True, 45.7, 1.86, 0.15)])
+
+    def test_the_site_data_says_when_our_judge_is_not_the_apps_one(self):
+        pt = {"label": "Parakeet", "kind": "asr", "ZER": 0.5, "ZER_ci": [0.4, 0.6], "AMEND": 0.01,
+              "AMEND_ci": [0.008, 0.012], "wait": 0.15, "gb": 0.63}
+        (self.root / "apps.csv").write_text("app,maker,clips,clean_drafts,amend_pct,latency_s,read\nWispr Flow,Wispr,4,3,0.25,,2026-12-18\n")
+        seen = {}
+        for judge in (["claude-opus-5-5", "max"], ["claude-other", "low"]):
+            (self.root / "board.json").write_text(json.dumps([pt | {"judge": judge}]))
+            with (unittest.mock.patch.object(lb, "APPS", self.root / "apps.csv"),
+                  unittest.mock.patch.object(lb, "SITE_JSON", self.root / "site.json"),
+                  unittest.mock.patch("sys.stdout", new_callable=io.StringIO)):
+                lb.cmd_site(argparse.Namespace())
+            data = json.loads((self.root / "site.json").read_text())
+            seen[judge[0]] = (data["judge"], data["same_edits_judge"])
+        self.assertEqual(seen, {"claude-opus-5-5": ("Claude Opus 5.5 at max effort", True),
+                                "claude-other": ("claude-other at low effort", False)})
 
     def test_a_site_without_the_table_stops_the_refresh(self):
         with self.assertRaisesRegex(SystemExit, "layout has changed"):
