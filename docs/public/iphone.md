@@ -116,7 +116,7 @@ dictations and the mic. Tap the keyboard key at its left for the letters. The ke
 on the strip after a dictation, on the letters once you brought them back. The waveform at the left of the
 suggestion bar shrinks the letters to the strip at any time. A number field always opens on its digits. A dictation over about
 15 seconds is transcribed in pieces while you talk, so only the last piece is left after Done.
-**Cancel** stops without typing anything; v2t still saves the dictation in History. Cancel stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
+**Cancel** stops without typing anything, and the mic is ready for the next dictation at once; v2t still saves the cancelled one in History. Cancel stays on screen while v2t transcribes or cleans up; tapping it then stops that work, and v2t keeps
 nothing of the dictation.
 
 <figure markdown>
