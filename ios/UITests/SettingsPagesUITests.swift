@@ -7,6 +7,7 @@ import XCTest
 
   override func setUp() {
     continueAfterFailure = false
+    app.launchEnvironment["V2T_LAYOUT"] = "en"  // a new install's languages, whatever an earlier run left
     app.launch()
   }
 
@@ -93,12 +94,6 @@ import XCTest
     XCTAssertFalse(app.buttons["v2t.layout"].exists)
     openSettings(app)
     XCTAssertEqual(app.buttons["v2t.keyboard.open"].label, "Keyboard, Español")
-
-    // back to a new install's languages for the tests after this one
-    openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
-    english.tap()
-    spanish.tap()
-    XCTAssertTrue(english.isSelected && !spanish.isSelected)
   }
 
   /// Learn from typing is at the foot of the Dictionary tab, and no longer anywhere in Settings.
