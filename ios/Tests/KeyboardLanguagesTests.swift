@@ -36,8 +36,20 @@ struct KeyboardLanguagesTests {
     #expect(KeyboardLanguages.current(in: settings) == .both)
   }
 
-  /// A new install suggests in both languages, so it reads as Both.
-  @Test func aNewInstallReadsAsBoth() {
+  /// A new install listens for English, so it reads as English, though its keyboard suggests in both.
+  @Test func aNewInstallReadsAsItsSpeechLanguage() {
+    #expect(KeyboardLanguages.current(in: settings) == .english)
+  }
+
+  /// Settings changed one at a time before the one choice read as what dictation listens for.
+  @Test func mixedOlderSettingsReadAsTheSpeechLanguage() {
+    settings.speechLanguage = "es"
+    settings.layoutLanguage = .english
+    settings.suggestionLanguages = [.english, .spanish]
+    #expect(KeyboardLanguages.current(in: settings) == .spanish)
+
+    settings.speechLanguage = "auto"
+    settings.suggestionLanguages = [.english]
     #expect(KeyboardLanguages.current(in: settings) == .both)
   }
 }

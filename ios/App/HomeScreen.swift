@@ -82,6 +82,8 @@ struct TryPage: View {
 struct SettingsPage: View {
   let keyboardSeen: Date?
   let build: DebuggingVisibility.Build
+  @EnvironmentObject var dictation: DictationService
+  @EnvironmentObject var localCleanup: LocalCleanupService
   @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
   /// Read again each time the tab's first page shows, as the Keyboard page writes it.
   @State private var languages = KeyboardLanguages.current(in: .shared)
@@ -97,7 +99,7 @@ struct SettingsPage: View {
         }
       }
       Section {
-        row("Dictation", symbol: "waveform", value: cleanup ? "Tidy" : "As heard", id: "v2t.dictation.open") { DictationPage() }
+        row("Dictation", symbol: "waveform", value: tidies ? "Tidy" : "As heard", id: "v2t.dictation.open") { DictationPage() }
         row("Keyboard", symbol: "keyboard", value: languages.name, id: "v2t.keyboard.open") { KeyboardPage() }
         row("Notes", symbol: "note.text", id: "v2t.notes.open") { NotesSettingsPage() }
       }
@@ -116,6 +118,9 @@ struct SettingsPage: View {
     .frame(maxWidth: .infinity)
     .background(Color(.systemGroupedBackground))
   }
+
+  /// Tidy only when cleanup is on and can run here, as the Dictation page's switch shows it.
+  private var tidies: Bool { cleanup && localCleanup.cleanup(for: dictation.recommendation) != .dictionaryOnly }
 
   private func row(_ title: String, symbol: String, value: String? = nil, id: String,
                    @ViewBuilder page: @escaping () -> some View) -> some View {
@@ -398,9 +403,14 @@ enum KeyboardLanguages: String, CaseIterable {
     }
   }
 
-  /// Both once the keyboard suggests in two languages; otherwise the layout's language.
+  /// What dictation listens for decides it: detecting is Both, otherwise its one language. A new install listens for
+  /// English while the keyboard suggests in both, so it reads English until Both is picked, and Both then means both.
   static func current(in settings: Settings) -> KeyboardLanguages {
-    settings.suggestionLanguages.count > 1 ? .both : settings.layoutLanguage == .spanish ? .spanish : .english
+    switch settings.speechLanguage {
+    case "auto": .both
+    case "es": .spanish
+    default: .english
+    }
   }
 
   /// One language: speech, layout and suggestions in it. Both: speech detects the language and the keyboard suggests in
