@@ -188,11 +188,14 @@ struct GetALinkSection: View {
         UIPasteboard.general.string = Self.prompt
         copied = true
       } label: {
-        LabeledContent {
+        HStack {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Copy a prompt for your computer's agent")
+            Text(copied ? "Copied. Paste it to Claude Code, Codex or Pi." : "It sets up a receiver and shows a code to scan.")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
+          Spacer(minLength: 8)
           Image(systemName: copied ? "checkmark" : "doc.on.doc")
-        } label: {
-          Text("Copy a prompt for your computer's agent")
-          Text(copied ? "Copied. Paste it to Claude Code, Codex or Pi." : "It sets up a receiver and shows a code to scan.")
         }
       }
       .accessibilityIdentifier("v2t.webhook.copyPrompt")
