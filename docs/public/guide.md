@@ -122,7 +122,7 @@ The signed menu app from `brew install --cask voice2text` syncs `dictionary.txt`
 
 ## Coding agents { #coding-agents }
 
-Give Claude Code, Codex or Pi the `v2t-transcribe` and `v2t-dictionary` skills, plus a short note telling them you dictate so they can check raw transcripts with `v2t history` and offer to add misheard terms to your dictionary:
+Give Claude Code, Codex or Pi the `v2t-transcribe`, `v2t-dictionary` and `v2t-notes-receiver` skills, plus a short note telling them you dictate so they can check raw transcripts with `v2t history` and offer to add misheard terms to your dictionary:
 
 ```bash
 v2t agents

@@ -14,12 +14,11 @@ extension XCTestCase {
       XCTAssertTrue(open.waitForExistence(timeout: 5) && open.label == "Open Settings", app.debugDescription)
       open.tap()
     } else {
-      // the keyboard has opened with Full Access before: Permissions keeps Open Settings
-      openSettings(app)
-      let row = app.buttons["v2t.permissions.open"]
-      for _ in 0..<10 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
-      row.tap()
-      app.buttons["Open Settings"].tap()
+      // the keyboard has opened with Full Access before: Advanced keeps the permissions and Open Settings
+      openAdvanced(app)
+      let open = app.buttons["v2t.permissions.settings"]
+      reveal(open, in: app)
+      open.tap()
     }
     let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
     XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))  // Settings opens slowly on a busy Mac

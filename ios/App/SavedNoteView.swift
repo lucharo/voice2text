@@ -9,8 +9,14 @@ struct SavedNoteView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
-        Text(note.date.formatted(date: .abbreviated, time: .shortened))
-          .font(.subheadline).foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+          Text(note.date.formatted(date: .abbreviated, time: .shortened))
+          if let sound = note.sound {
+            Text(verbatim: "·").accessibilityHidden(true)
+            Text(NoteSound.clock(sound.length)).accessibilityLabel(NoteSound.spoken(sound.length))
+          }
+        }
+        .font(.subheadline).foregroundStyle(.secondary)
         Text(note.text).textSelection(.enabled)
         if let webhook = capture.webhook { NoteSendingStatus(note: note, webhook: webhook) }
       }

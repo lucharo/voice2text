@@ -1,8 +1,8 @@
 import Foundation
 import Observation
-import Security
 
-/// Posts each saved note to an address the person chose (#364). Off until they turn it on.
+/// Posts each saved note to a link the person chose (#364). Off until they turn it on. A link that needs a key carries
+/// it inside, as Slack's and Zapier's webhook links do, so there is one thing to paste and no secret of its own.
 ///
 /// A note is saved first, marked as waiting in the same write, and sent second through a background upload, which iOS
 /// carries on with the phone locked, with v2t closed, or once there is signal again. The mark goes only after the
@@ -28,7 +28,6 @@ import Security
 
   private let store: NoteStore
   private let settings: Settings
-  private let keychain: KeychainItem
   private let outgoing: URL
   @ObservationIgnored private var session: URLSession!
   /// Why the last try of a waiting note failed. Kept in memory only: every waiting note is tried again after a launch.
@@ -38,18 +37,15 @@ import Security
   /// iOS's handler to call once it has delivered what finished while v2t was not running.
   @ObservationIgnored var eventsDelivered: (() -> Void)?
 
-  init(store: NoteStore, settings: Settings = .shared, keychain: KeychainItem = .noteWebhookSecret,
+  init(store: NoteStore, settings: Settings = .shared,
        outgoing: URL = URL.applicationSupportDirectory.appending(path: "Outgoing Notes"),
        configuration: URLSessionConfiguration = .background(withIdentifier: NoteWebhook.sessionID)) {
     self.store = store
     self.settings = settings
-    self.keychain = keychain
     self.outgoing = outgoing
     isOn = settings.noteWebhookOn
     address = settings.noteWebhookAddress
     super.init()
-    // the keychain outlives a deleted app, the settings do not: a new install starts without the old secret
-    if address.isEmpty { keychain.value = nil }
     session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
   }
 
@@ -58,13 +54,21 @@ import Security
   var url: URL? { Self.url(from: address) }
   /// On, with somewhere to send to.
   var isSending: Bool { isOn && url != nil }
-  var secret: String { keychain.value ?? "" }
 
   /// `https` only, with a host.
   nonisolated static func url(from address: String) -> URL? {
     guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
           url.scheme?.lowercased() == "https", let host = url.host(), !host.isEmpty else { return nil }
     return url
+  }
+
+  /// The link in `v2t://send-notes?link=<https link>`, which a server can show as a QR code or a button so nobody types
+  /// it. Nil for any other URL or a link that is not https.
+  nonisolated static func setupLink(from url: URL) -> URL? {
+    guard url.scheme == "v2t", url.host() == "send-notes",
+          let link = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "link" })?.value
+    else { return nil }
+    return Self.url(from: link)
   }
 
   /// Off, the notes still waiting stay on the device for good, unless sent one by one after turning it on again.
@@ -74,13 +78,12 @@ import Security
     if !on { for note in waiting() { keepHere(note.id) } }
   }
 
-  /// Waiting notes go to the new address, with the new secret; with no address left they stay here.
-  func set(address: String, secret: String) {
+  /// Waiting notes go to the new link; with no link left they stay here.
+  func set(address: String) {
     let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard address != self.address || secret != self.secret else { return }
+    guard address != self.address else { return }
     self.address = address
     settings.noteWebhookAddress = address
-    keychain.value = secret.isEmpty ? nil : secret
     for note in waiting() { if url == nil { keepHere(note.id) } else { send(note) } }
   }
 
@@ -137,7 +140,6 @@ import Security
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    if !secret.isEmpty { request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization") }
     return request
   }
 
@@ -171,13 +173,13 @@ import Security
   nonisolated static func problem(response: URLResponse?, method: String?, error: (any Error)?) -> String? {
     if let error { return error.localizedDescription }
     guard let http = response as? HTTPURLResponse else { return "No answer." }
-    if method != "POST" { return "The address redirects to \(http.url?.absoluteString ?? "another"). Use that one." }
+    if method != "POST" { return "The link redirects to \(http.url?.absoluteString ?? "another"). Use that one." }
     switch http.statusCode {
     case 200..<300: return nil
-    case 300..<400: return "The address redirects (\(http.statusCode))."
-    case 401, 403: return "The address refused it (\(http.statusCode)). Check the secret."
-    case 404: return "Nothing at this address (404)."
-    default: return "The address answered \(http.statusCode)."
+    case 300..<400: return "The link redirects (\(http.statusCode))."
+    case 401, 403: return "The link was refused (\(http.statusCode)). Copy it again in full."
+    case 404: return "Nothing at this link (404)."
+    default: return "The link answered \(http.statusCode)."
     }
   }
 
@@ -197,10 +199,9 @@ import Security
   }
 
   /// Posts a made-up note and says how the address took it. In the foreground, so the answer is here in seconds.
-  func test(address: String, secret: String, configuration: URLSessionConfiguration = .ephemeral) async -> String? {
-    guard let url = Self.url(from: address) else { return "Enter an address that starts with https://." }
+  func test(address: String, configuration: URLSessionConfiguration = .ephemeral) async -> String? {
+    guard let url = Self.url(from: address) else { return "A link starts with https://." }
     var request = request(to: url)
-    request.setValue(secret.isEmpty ? nil : "Bearer \(secret)", forHTTPHeaderField: "Authorization")
     request.timeoutInterval = 15
     let session = URLSession(configuration: configuration)
     defer { session.finishTasksAndInvalidate() }
@@ -246,31 +247,6 @@ extension NoteWebhook: URLSessionTaskDelegate {
     MainActor.assumeIsolated {
       eventsDelivered?()
       eventsDelivered = nil
-    }
-  }
-}
-
-/// One secret string in this device's keychain, readable with the phone locked once it has been unlocked since a restart
-/// (a note recorded from the Action button is sent then), and never in a backup or iCloud Keychain.
-struct KeychainItem: Sendable {
-  static let noteWebhookSecret = KeychainItem(service: "es.luischav.v2t.note-webhook")
-  let service: String
-
-  private var query: [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "secret"] }
-
-  var value: String? {
-    get {
-      var found: CFTypeRef?
-      let status = SecItemCopyMatching(query.merging([kSecReturnData: true]) { $1 } as CFDictionary, &found)
-      guard status == errSecSuccess, let data = found as? Data else { return nil }
-      return String(data: data, encoding: .utf8)
-    }
-    nonmutating set {
-      SecItemDelete(query as CFDictionary)
-      guard let newValue else { return }
-      let item: [CFString: Any] = [kSecValueData: Data(newValue.utf8),
-                                   kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-      SecItemAdd(query.merging(item) { $1 } as CFDictionary, nil)
     }
   }
 }

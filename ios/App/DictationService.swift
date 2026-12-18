@@ -101,9 +101,13 @@ import V2TSpeech
   /// Cleans the current recording's settled sentences while it is recorded, when cleanup is on.
   private var liveCleanup: LiveCleanup?
   /// The stopped dictation being transcribed now, so Cancel or the end of the session can stop it.
-  private var finishing: (id: Int, task: Task<Void, Never>, live: LiveTranscription?, cleanup: LiveCleanup?)?
+  private var finishing: Finish?
+  /// Dictations cancelled while recording and still transcribed for History after a newer one stopped (#378): the
+  /// end of the session stops them too, but the keyboard's Cancel after Done only stops `finishing`.
+  private var earlierFinishes: [Finish] = []
+  private typealias Finish = (id: Int, task: Task<Void, Never>, live: LiveTranscription?, cleanup: LiveCleanup?)
   /// Keeps background execution alive while `finish()` completes after "Stop after each recording" cools down audio.
-  private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+  private(set) var backgroundTask: UIBackgroundTaskIdentifier = .invalid  // read by tests
 
   /// `recorder`, `store`, `engine`, `defaults` and `now` are for unit tests; the app records from the
   /// microphone (or the UI tests' fixture clip) and transcribes with FluidAudio.
@@ -373,6 +377,8 @@ import V2TSpeech
   func coolDown() {
     if let noteInterrupted { noteInterrupted(); return }
     cancelTranscription()  // a dictation still transcribing ends with the session: nothing keeps decoding
+    earlierFinishes.forEach(abandon)
+    earlierFinishes = []
     stopMeter()
     live?.abandon()
     live = nil
@@ -392,12 +398,15 @@ import V2TSpeech
   /// as off. With no dictation under way the session ends as coolDown does.
   func audioLost() {  // internal for tests: the notifications that call it are system-wide
     if state == .listening { stop() }
-    guard state == .transcribing || state == .cleaningUp else { coolDown(); return }
+    let busy = state == .transcribing || state == .cleaningUp
+    // a dictation cancelled while recording leaves the keyboard idle but is still transcribed for History (#378)
+    guard busy || pendingTranscriptions > 0 else { coolDown(); return }
     // the active audio session was what kept v2t running in the background: hold on until the text is typed
     if backgroundTask == .invalid { beginFinishBackgroundTask() }
     recorder.coolDown()
     appliedMicrophoneChoice = nil
     publishMicrophone()
+    if !busy { publish(.needsApp) }
   }
 
   private func handleAudioLoss() {
@@ -519,6 +528,7 @@ import V2TSpeech
       releaseNoteModel()
       throw NoteCapture.Error.microphoneUnavailable
     }
+    cameFromKeyboard = false  // the keyboard's dictation is over, and its screen would hide the note's
     noteInterrupted = interrupted
     stopHeartbeat()
     recorder.begin()
@@ -541,6 +551,8 @@ import V2TSpeech
     guard await noteModelIsReady() else { throw NoteCapture.Error.modelUnavailable }
     return try await PieceTranscriber { [engine] in try await engine.transcribe($0, language: language) }.finish(samples).text
   }
+
+  var noteLevel: Float { DictationChannel.meterLevel(rms: recorder.level) }
 
   func endNoteAudio() -> [Float] {
     let samples = recorder.end()
@@ -594,7 +606,10 @@ import V2TSpeech
         publishMicrophone()
       }
     }
-    publish(.transcribing)
+    // the keyboard's Cancel while recording moves the request on before Stop: that dictation is only kept in History,
+    // so the keyboard is free for the next one at once, not after its transcription and cleanup (#378)
+    let cancelled = (defaults.string(forKey: DictationChannel.requestIdKey) ?? "") != requestId
+    publish(!cancelled ? .transcribing : recorder.running ? .idle : .needsApp)
     extendWarmth()
     let id = recording, request = requestId, live = live, language = language, liveCleanup = liveCleanup
     self.live = nil
@@ -604,8 +619,17 @@ import V2TSpeech
       await finish(samples, id: id, request: request, language: language, live: live, liveCleanup: liveCleanup, stoppedAt: stoppedAt)
       pendingTranscriptions -= 1
       if finishing?.id == id { finishing = nil }
+      earlierFinishes.removeAll { $0.id == id }
+      if pendingTranscriptions == 0 { endFinishBackgroundTask() }  // the last of several to finish
     }
+    if let earlier = finishing { earlierFinishes.append(earlier) }
     finishing = (id, task, live, liveCleanup)
+  }
+
+  private func abandon(_ f: Finish) {
+    f.task.cancel()
+    f.live?.abandon()
+    f.cleanup?.abandon()
   }
 
   /// The keyboard's Cancel after Done, or the session ending: the dictation being transcribed stops after the
@@ -613,9 +637,7 @@ import V2TSpeech
   func cancelTranscription() {
     guard let f = finishing else { return }
     finishing = nil
-    f.task.cancel()
-    f.live?.abandon()
-    f.cleanup?.abandon()
+    abandon(f)
     dictationLog.log("transcription cancelled")
     if f.id == recording {
       if warmMinutes < 0, recorder.running {
@@ -624,7 +646,7 @@ import V2TSpeech
         publishMicrophone()
       }
       if !recorder.running { stopHeartbeat() }
-      endFinishBackgroundTask()
+      if earlierFinishes.isEmpty { endFinishBackgroundTask() }  // one cancelled while recording still needs the time
       if state == .transcribing || state == .cleaningUp {
         publish(recorder.running ? .idle : .needsApp)
         if state == .idle { applyMicrophoneChoice() }
@@ -671,11 +693,12 @@ import V2TSpeech
           publishMicrophone()
         }
         if !recorder.running { stopHeartbeat() }
-        if state == .transcribing || state == .cleaningUp {
+        // a cancelled dictation left the state idle at Stop; the session cooled down since says so too
+        if state == .transcribing || state == .cleaningUp || (state == .idle && !recorder.running) {
           publish(recorder.running ? .idle : .needsApp)
           if state == .idle { applyMicrophoneChoice() }
         }
-        endFinishBackgroundTask()
+        if earlierFinishes.isEmpty { endFinishBackgroundTask() }
       }
     }
     guard samples.count > Self.minimumSamples else { return }

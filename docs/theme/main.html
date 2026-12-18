@@ -1,0 +1,38 @@
+{#- Every page but the home page: page list, article, outline. Does not extend base.html. -#}
+{%- macro toc_list(items) -%}
+<ul>{% for t in items %}<li><a href="{{ t.url }}">{{ t.title }}</a>{% if t.children %}{{ toc_list(t.children) }}{% endif %}</li>{% endfor %}</ul>
+{%- endmacro -%}
+{%- set toc = page.toc if page and page.toc else [] -%}
+{%- if toc | length == 1 and toc[0].level == 1 -%}{%- set toc = toc[0].children -%}{%- endif -%}
+<!doctype html>
+<html lang="{{ config.theme.language | d('en') }}">
+<head>
+{% include "partials/v2t-head.html" %}
+</head>
+<body class="documentation" data-base="{{ base_url }}">
+{% include "partials/v2t-header.html" %}
+<div class="wrap docs-grid">
+<nav class="page-list" aria-label="Documentation">
+{% for item in nav.items %}<a href="{{ item.url | url }}"{% if page and item.url == page.url %} aria-current="page"{% endif %}>{{ item.title }}</a>
+{% endfor %}</nav>
+<aside class="outline">
+<div class="outline-head">
+<span>On this page</span>
+<button class="toc-toggle" aria-expanded="false" aria-controls="outline-links">On this page<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+{% if page and page.edit_url %}<a class="edit" href="{{ page.edit_url }}" aria-label="Edit this page">
+<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 4.5 3 3M4 13l-.7 3.7L7 16 17 6a1.5 1.5 0 0 0 0-2l-1-1a1.5 1.5 0 0 0-2 0Z"/></svg>
+Edit this page</a>{% endif %}
+</div>
+<nav id="outline-links" aria-label="On this page">{% if toc %}{{ toc_list(toc) }}{% endif %}</nav>
+</aside>
+<main id="main" class="reading">
+<article class="article">{% block content %}{{ page.content }}{% endblock %}</article>
+{% if page and (page.previous_page or page.next_page) %}<nav class="pager" aria-label="Page navigation">
+{% if page.previous_page %}<a href="{{ page.previous_page.url | url }}"><small>Previous</small><span><span aria-hidden="true">← </span>{{ page.previous_page.title }}</span></a>{% endif %}
+{% if page.next_page %}<a class="next" href="{{ page.next_page.url | url }}"><small>Next</small><span>{{ page.next_page.title }}<span aria-hidden="true"> →</span></span></a>{% endif %}
+</nav>{% endif %}
+</main>
+</div>
+{% include "partials/v2t-footer.html" %}
+</body>
+</html>

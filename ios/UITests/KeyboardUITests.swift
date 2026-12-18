@@ -75,6 +75,26 @@ import XCTest
     shot("03-after-suggestion-and-full-stop")
   }
 
+  func testSpaceAndApostropheReturnToLettersWithCurrentSuggestions() {
+    launch()
+    showKeyboard()
+    key("page").tap()
+    key("numbers-2").tap()
+    XCTAssertTrue(key("numbers-3").exists)
+    key("space").tap()
+    XCTAssertTrue(key("letters-d").waitForExistence(timeout: 3))
+    type("don")
+    key("page").tap()
+    key("symbols").tap()
+    key("symbols-'").tap()
+    XCTAssertTrue(key("letters-t").waitForExistence(timeout: 3))
+    XCTAssertEqual(settledText { $0 == "2 don'" }, "2 don'")
+    let completion = suggestion("don't")
+    XCTAssertTrue(completion.waitForExistence(timeout: 3))
+    completion.tap()
+    XCTAssertEqual(settledText { $0 == "2 don't " }, "2 don't ")
+  }
+
   func testDeleteAfterAutocorrectOffersTheOriginalBack() {
     launch()
     showKeyboard()

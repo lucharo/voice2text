@@ -205,6 +205,25 @@ public final class Lexicon: @unchecked Sendable {
     return out
   }
 
+  // Returning from numbers rebuilds the decoder for the current key positions, but the words grouped by
+  // first and last letter never change. Keep one index per lexicon, independent of background prefix prep.
+  private let swipeLock = NSLock()
+  private var swipeIndex: [[Int32]]?
+
+  func swipeBuckets() -> [[Int32]] {
+    swipeLock.lock()
+    defer { swipeLock.unlock() }
+    if let swipeIndex { return swipeIndex }
+    var buckets = [[Int32]](repeating: [], count: 26 * 26)
+    for i in 0..<count where frequency(i) > 0 {
+      let (f, l, n) = withKey(i) { k in (k.first ?? 0, k.last ?? 0, k.count) }
+      guard n >= 2, (97...122).contains(f), (97...122).contains(l) else { continue }
+      buckets[Int(f - 97) * 26 + Int(l - 97)].append(Int32(i))
+    }
+    swipeIndex = buckets
+    return buckets
+  }
+
   private let tableLock = NSLock()
   private var prefixTable: [[(Int, Int)]]?
 

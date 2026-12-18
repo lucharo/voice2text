@@ -18,7 +18,7 @@ import XCTest
     app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = "1"  // the in-keyboard recorder, off by default (#280)
     app.launch()
     // no warm session: the keyboard must do it by itself
-    openSettings(app)
+    openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     if warm.waitForExistence(timeout: 5), "\(warm.value ?? "")" == "1" {
@@ -27,7 +27,7 @@ import XCTest
     }
     XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is still on")
     // the typing exercise turns the keyboard's debug log on for the run
-    openAdvanced(app)
+    openDeveloper(app)
     let link = app.buttons["settings.typingExercise"]
     reveal(link, in: app)
     XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)

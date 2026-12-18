@@ -27,7 +27,7 @@ class AgentsTests(unittest.TestCase):
         result = agents.status()
 
         self.assertEqual(result["line"], agents.LINE)
-        self.assertEqual(result["skills"], ["v2t-dictionary", "v2t-transcribe"])
+        self.assertEqual(result["skills"], ["v2t-dictionary", "v2t-notes-receiver", "v2t-transcribe"])
         harnesses = {item["id"]: item for item in result["harnesses"]}
         self.assertEqual(set(harnesses), {"claude", "codex", "pi"})
         self.assertFalse(harnesses["claude"]["present"])
@@ -41,6 +41,7 @@ class AgentsTests(unittest.TestCase):
                 harness["skills"],
                 [
                     {"name": "v2t-dictionary", "state": "missing"},
+                    {"name": "v2t-notes-receiver", "state": "missing"},
                     {"name": "v2t-transcribe", "state": "missing"},
                 ],
             )
@@ -50,19 +51,19 @@ class AgentsTests(unittest.TestCase):
 
         agents.install_skills("codex")
         installed = {item["id"]: item for item in agents.status()["harnesses"]}["codex"]
-        self.assertEqual([skill["state"] for skill in installed["skills"]], ["installed", "installed"])
+        self.assertEqual([skill["state"] for skill in installed["skills"]], ["installed", "installed", "installed"])
 
         skill_file = home / ".agents" / "skills" / "v2t-dictionary" / "SKILL.md"
         skill_file.write_text(skill_file.read_text(encoding="utf-8") + "\nchanged\n", encoding="utf-8")
         outdated = {item["id"]: item for item in agents.status()["harnesses"]}["codex"]
         self.assertEqual(
             {skill["name"]: skill["state"] for skill in outdated["skills"]},
-            {"v2t-dictionary": "outdated", "v2t-transcribe": "installed"},
+            {"v2t-dictionary": "outdated", "v2t-notes-receiver": "installed", "v2t-transcribe": "installed"},
         )
 
         agents.install_skills("codex")
         reinstalled = {item["id"]: item for item in agents.status()["harnesses"]}["codex"]
-        self.assertEqual([skill["state"] for skill in reinstalled["skills"]], ["installed", "installed"])
+        self.assertEqual([skill["state"] for skill in reinstalled["skills"]], ["installed", "installed", "installed"])
 
     def test_remove_skills_leaves_other_skills_alone(self):
         home = self._home_case()

@@ -1,21 +1,17 @@
-{% extends "base.html" %}
-
-{% block extrahead %}
-  {{ super() }}
-  <style>
-    @media screen and (min-width: 76.25em) {
-      .md-sidebar--primary { display: none !important; }
-    }
-    .md-sidebar--secondary { display: none !important; }
-    .md-main__inner { margin-top: 0 !important; max-width: none !important; }
-    .md-content { max-width: none !important; margin: 0 !important; }
-    .md-content__inner { margin: 0 !important; padding: 0 !important; }
-    .md-content__inner::before { display: none !important; }
-  </style>
-{% endblock %}
-
-{% block content %}
-  <div class="v2t-landing">
-    {{ page.content }}
-  </div>
-{% endblock %}
+{#- The home page: index.md holds its sections. Does not extend base.html. -#}
+<!doctype html>
+<html lang="{{ config.theme.language | d('en') }}">
+<head>
+{% include "partials/v2t-head.html" %}
+</head>
+<body class="landing" data-base="{{ base_url }}">
+{% include "partials/v2t-header.html" %}
+<main class="wrap v2t-landing" id="main">
+{{ page.content }}
+{% if page.next_page %}<nav class="pager" aria-label="Page navigation">
+<a class="next" href="{{ page.next_page.url | url }}"><small>Next</small><span>{{ page.next_page.title }}<span aria-hidden="true"> →</span></span></a>
+</nav>{% endif %}
+</main>
+{% include "partials/v2t-footer.html" %}
+</body>
+</html>

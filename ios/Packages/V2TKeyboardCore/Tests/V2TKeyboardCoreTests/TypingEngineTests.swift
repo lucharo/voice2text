@@ -99,6 +99,26 @@ struct TypingEngineTests {
     #expect(p.text == "I said teh teh ")  // learned: no longer corrected
   }
 
+  @Test func anAddressCheckReadsTheDocumentOnceAndNeverReusesItAcrossChecks() {
+    final class CountingProxy: TextProxy {
+      var text = ""
+      var reads = 0
+      var documentContextBeforeInput: String? { reads += 1; return text }
+      func insertText(_ t: String) { text += t }
+      func deleteBackward() { text = String(text.dropLast()) }
+    }
+    let p = CountingProxy()
+    let e = TypingEngine(proxy: p, suggester: Suggester(lexicons: [], layout: layout))
+    p.text = "mail @long-name"
+    e.resync()
+    p.reads = 0
+    #expect(e.inAddress)
+    #expect(p.reads == 1)
+    p.text = "mail long-name"
+    #expect(!e.inAddress)
+    #expect(p.reads == 2)
+  }
+
   /// The bar bolds pendingAutocorrection: the word a space would put in, never one a learned word or a field
   /// without autocorrect keeps as typed.
   @Test func pendingAutocorrectionIsWhatSpaceWouldDo() throws {

@@ -62,9 +62,9 @@ import XCTest
     // UI tests run a debug build in the Simulator; either name is this build told apart from the App Store's
     XCTAssertTrue(label.hasSuffix(", debug build") || label.hasSuffix(", Simulator"), label)
     shot("08-home-version-line")
-    openAdvanced(app)
+    openDeveloper(app)
     let log = app.switches["settings.debugLog"]
     reveal(log, in: app)
-    XCTAssertTrue(log.exists, "such a build shows Debugging: \(app.debugDescription)")
+    XCTAssertTrue(log.exists, "such a build shows Developer: \(app.debugDescription)")
   }
 }

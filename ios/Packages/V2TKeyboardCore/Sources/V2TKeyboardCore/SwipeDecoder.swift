@@ -40,7 +40,7 @@ public final class SwipeDecoder: @unchecked Sendable {
   private let centers: [Character: CGPoint]
   private let radius: Double
   /// Lexicon entries bucketed by (first folded letter, last folded letter): 26 x 26 buckets.
-  private(set) var buckets: [[Int32]]
+  let buckets: [[Int32]]
   /// Key centres by folded letter (a-z), for the cheap checks made before a word is read.
   private let keyCentres: [CGPoint?]
   /// For each folded letter, how far a letter that folds to it but has a key of its own (ñ for n on the Spanish
@@ -68,13 +68,7 @@ public final class SwipeDecoder: @unchecked Sendable {
     self.keyCentres = keyCentres
     self.foldDrift = drift
     self.radius = Double(min(layout.unitWidth, layout.metrics.keyHeight))
-    var b = [[Int32]](repeating: [], count: 26 * 26)
-    for i in 0..<lexicon.count where lexicon.frequency(i) > 0 {
-      let (f, l, n) = lexicon.withKey(i) { k in (k.first ?? 0, k.last ?? 0, k.count) }
-      guard n >= 2, (97...122).contains(f), (97...122).contains(l) else { continue }
-      b[Int(f - 97) * 26 + Int(l - 97)].append(Int32(i))
-    }
-    self.buckets = b
+    self.buckets = lexicon.swipeBuckets()
   }
 
   public struct Candidate: Equatable, Sendable {
