@@ -17,6 +17,12 @@ import XCTest
     if let skinTone { app.launchEnvironment["V2T_SKIN_TONE"] = String(skinTone) }
     if let globe { app.launchEnvironment["V2T_PREVIEW_GLOBE"] = globe }
     app.launch()
+    // a fresh Simulator clone has not added the keyboard yet: add it once, as KeyboardUITests does
+    if !keyboardIsOn(app, timeout: 5) {
+      app.terminate()
+      allowFullAccess()
+      app.launch()
+    }
     _ = modelReady(app).waitForExistence(timeout: 120)
     XCTAssertTrue(field.waitForExistence(timeout: 10))
     field.tap()
@@ -254,6 +260,100 @@ import XCTest
     waitForText("🫱🏻\u{200D}🫲🏿")
     XCTAssertFalse(app.descendants(matching: .any)["emoji.pair"].exists)
     XCTAssertTrue(emoji("🫱🏻\u{200D}🫲🏿").waitForExistence(timeout: 3), "the grid still shows the yellow 🤝")
+  }
+
+  // MARK: browsing every emoji (#384)
+
+  var panel: XCUIElement { app.descendants(matching: .any)["v2t.emoji"] }
+  var header: String { app.staticTexts["emoji.header"].label }
+  var expand: XCUIElement { app.buttons["emoji.expand"] }
+
+  /// Waits for the panel's top edge to settle where `want` says, the keyboard's height being the host's to change.
+  func waitForPanelTop(_ want: (CGFloat) -> Bool, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+    let deadline = Date().addingTimeInterval(3)
+    while !want(panel.frame.minY), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+    XCTAssertTrue(want(panel.frame.minY), "\(message): the panel's top is at \(panel.frame.minY)", file: file, line: line)
+  }
+
+  /// A swipe up on the grid expands the panel into a taller browser that scrolls up and down, each category
+  /// under its name, on the category that was in view; the category buttons jump through it, an emoji types,
+  /// search opens and comes back to it, and a swipe down from the search row puts the strip back. The
+  /// chevron does the same as the swipes.
+  func testSwipingUpBrowsesEveryEmojiByCategory() {
+    launch(globe: "0")
+    key("emoji").tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 3))
+    app.buttons["emoji.category.smileys"].tap()
+    XCTAssertEqual(expand.label, "Show all emoji")
+    let stripTop = panel.frame.minY, stripHeight = app.descendants(matching: .any)["emoji.grid"].frame.height
+    shot("64-emoji-strip")
+
+    app.descendants(matching: .any)["emoji.grid"].swipeUp()
+    waitForPanelTop({ $0 < stripTop - 100 }, "the swipe up did not make the keyboard taller")
+    XCTAssertEqual(expand.label, "Show fewer emoji")
+    XCTAssertEqual(header, "SMILEYS & PEOPLE", "expanding left the category that was in view")
+    let grid = app.descendants(matching: .any)["emoji.grid"]
+    XCTAssertGreaterThan(grid.frame.height, stripHeight + 100)
+    XCTAssertTrue(emoji("😀").isHittable)
+    shot("65-emoji-browse")
+
+    app.buttons["emoji.category.animals"].tap()
+    XCTAssertEqual(header, "ANIMALS & NATURE")
+    XCTAssertTrue(emoji("🐵").isHittable, "the animals button did not bring the first animal into view")
+    XCTAssertEqual(emoji("🐵").frame.minY, grid.frame.minY, accuracy: 2, "the first animal is not at the grid's top")
+    let food = app.staticTexts["emoji.section.food"]
+    XCTAssertTrue(food.exists, "the next category has no title in the grid")
+    XCTAssertGreaterThan(food.frame.minY, emoji("🐵").frame.maxY)
+    shot("66-emoji-browse-animals")
+    emoji("🐵").tap()
+    waitForText("🐵")
+
+    grid.swipeUp()  // it scrolls up and down, and the name above follows
+    let deadline = Date().addingTimeInterval(3)
+    while header == "ANIMALS & NATURE", Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+    XCTAssertNotEqual(header, "ANIMALS & NATURE", "the grid did not scroll down the categories")
+
+    app.buttons["emoji.search.open"].tap()  // search from the browser, and back to it
+    XCTAssertTrue(key("letters-p").waitForExistence(timeout: 3))
+    app.buttons["emoji.search.back"].tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 3))
+    waitForPanelTop({ $0 < stripTop - 100 }, "search did not come back to the browser")
+
+    app.buttons["emoji.search.open"].swipeDown()
+    waitForPanelTop({ abs($0 - stripTop) < 2 }, "the swipe down did not collapse the browser")
+    XCTAssertEqual(expand.label, "Show all emoji")
+    XCTAssertEqual(grid.frame.height, stripHeight, accuracy: 1)
+
+    expand.tap()  // the swipes' visible twin
+    waitForPanelTop({ $0 < stripTop - 100 }, "the chevron did not expand the panel")
+    expand.tap()
+    waitForPanelTop({ abs($0 - stripTop) < 2 }, "the chevron did not collapse the panel")
+    app.buttons["emoji.abc"].tap()
+    XCTAssertTrue(key("letters-q").isHittable)
+  }
+
+  /// In the browser a long press on 👋 still offers its skin tones, and the one picked types.
+  func testSkinTonesWorkInTheBrowser() throws {
+    launch(globe: "0", skinTone: 0)
+    key("emoji").tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 3))
+    expand.tap()
+    app.buttons["emoji.category.smileys"].tap()
+    let grid = app.descendants(matching: .any)["emoji.grid"]
+    func wave() -> XCUIElement? {
+      let all = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", Self.waves.map { "emoji.\($0)" }))
+      return (0..<all.count).map { all.element(boundBy: $0) }.first { $0.isHittable && $0.frame.minY > grid.frame.minY + 60 }
+    }
+    let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+    for _ in 0..<30 where wave() == nil {  // drag up 120 pt at a time and hold, so it does not fling past
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+    let found = try XCTUnwrap(wave(), "👋 never scrolled into view; the header reads \(header)")
+    found.press(forDuration: 0.8)
+    XCTAssertTrue(app.descendants(matching: .any)["emoji.tones"].waitForExistence(timeout: 3))
+    shot("67-emoji-browse-tones")
+    app.descendants(matching: .any)["emoji.tone.3"].tap()  // 👋🏽
+    waitForText("👋🏽")
   }
 
   // MARK: emoji search in a numbers field (#138)

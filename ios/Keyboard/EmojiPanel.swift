@@ -11,21 +11,41 @@ import V2TKeyboardCore
 /// as Apple's has since iOS 13.2 to 15.4. Every emoji with tones shows the default skin tone from the app's
 /// keyboard settings until a tone is picked for it (Apple's keyboard has no default; the panel asks nothing).
 ///
+/// Swiping up on the panel, or the chevron at the right of the category's name, expands it to browse every emoji
+/// (#384): the keyboard grows taller (`browseExtra`) and the grid scrolls up and down instead, each category
+/// under its name, with the same bar of category buttons to jump between them. Swiping down (from the top of
+/// the grid, the search row or the bar) or the chevron again collapses it back to the strip.
+///
 /// Memory: one reused cell per visible emoji, each a UILabel; no images are kept. The emoji font keeps every
 /// emoji it has drawn decoded, so the panel draws with a private copy of it that it renews (`EmojiFont`).
 /// The data (about 37 KB of text) is read when the panel opens; the keyboard drops the panel when it closes.
+/// Expanded, the grid is the same lazy collection view (only the cells on screen exist), so it costs only the
+/// extra visible rows; the font's swap budget grows with them.
 final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
   /// The search field's row across the top. The keyboard grows by it while the panel shows, as Apple's emoji
   /// keyboard is taller than its letters (277 pt against 245 pt on the iOS 27.1 Simulator).
   static let searchHeight: CGFloat = 42
   static let headerHeight: CGFloat = 22
   static let barHeight: CGFloat = 44
+  /// The section titles inside the expanded grid.
+  static let sectionTitleHeight: CGFloat = 30
+
+  /// How much taller the keyboard grows while the panel browses every emoji: up to 60% of the screen's height,
+  /// at most 300 pt more than the panel (an iPad's screen is tall), and nothing where the panel is already that
+  /// tall (an iPhone in landscape), where expanding only turns the grid to scroll up and down.
+  static func browseExtra(panel: CGFloat, screenHeight: CGFloat) -> CGFloat {
+    max(0, min(panel + 300, (screenHeight * 0.6).rounded()) - panel)
+  }
 
   var onEmoji: ((String) -> Void)?
   var onDelete: (() -> Void)?
   var onLetters: (() -> Void)?
   /// Opens emoji search (EmojiSearchBar), from the field at the top right, as on Apple's emoji keyboard.
   var onSearch: (() -> Void)?
+  /// The panel expanded to browse every emoji, or collapsed back: the keyboard changes its height to match.
+  var onExpand: ((Bool) -> Void)?
+  /// Browsing every emoji in the taller grid that scrolls up and down.
+  private(set) var expanded = false
   /// iPad only, as Apple's iPad emoji keyboard: hides the keyboard.
   var onDismiss: (() -> Void)? { didSet { dismiss.isHidden = onDismiss == nil; setNeedsLayout() } }
   /// Where iOS draws no globe below the keyboard, the panel covers the keyboard's only globe, so it has one too,
@@ -35,6 +55,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     didSet {
       updateHeader(force: true)
       titleSearch()
+      styleExpand()
     }
   }
 
@@ -54,6 +75,13 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
   private lazy var families: [String: Emoji] = EmojiData.toned(categories)
 
   private let header = UILabel()
+  private let expand = UIButton(type: .system)
+  /// Swipe up to expand, down to collapse.
+  private let expandPan = UIPanGestureRecognizer()
+  /// The section to keep in view once the grid has its new size after expanding or collapsing.
+  private var pendingSection: Int?
+  /// The cells' height in the strip, which the expanded grid keeps, so the emoji do not change size.
+  private var stripSide: CGFloat?
   private let search = UIButton(type: .system)
   private let flow = UICollectionViewFlowLayout()
   private let grid: UICollectionView
@@ -120,12 +148,27 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     grid.dataSource = self
     grid.delegate = self
     grid.register(EmojiCell.self, forCellWithReuseIdentifier: EmojiCell.reuse)
+    grid.register(EmojiSectionTitle.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
+                  withReuseIdentifier: EmojiSectionTitle.reuse)
     grid.delaysContentTouches = false
     grid.isPrefetchingEnabled = false  // only the emoji on screen get drawn, and decoded
+    grid.accessibilityIdentifier = "emoji.grid"
     let hold = UILongPressGestureRecognizer(target: self, action: #selector(longPress(_:)))
     hold.minimumPressDuration = 0.4
     grid.addGestureRecognizer(hold)
     addSubview(grid)
+
+    expand.tintColor = .secondaryLabel
+    expand.accessibilityIdentifier = "emoji.expand"
+    expand.addAction(UIAction { [weak self] _ in
+      guard let self else { return }
+      setExpanded(!expanded)
+    }, for: .touchUpInside)
+    addSubview(expand)  // over the grid's top edge, so its taller tap area wins there
+    styleExpand()
+    expandPan.addTarget(self, action: #selector(pan(_:)))
+    expandPan.delegate = self
+    addGestureRecognizer(expandPan)
 
     letters.setTitle("ABC", for: .normal)
     letters.titleLabel?.font = .systemFont(ofSize: 16)
@@ -198,6 +241,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
   func show() {
     history = EmojiStore.load()  // emoji search or the app's settings may have changed it since the panel was made
     recents = history.recents
+    pendingSection = nil
     grid.reloadData()
     grid.layoutIfNeeded()
     grid.contentOffset = .zero
@@ -210,7 +254,9 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     super.layoutSubviews()
     let w = bounds.width, h = bounds.height
     search.frame = CGRect(x: 8, y: 6, width: w - 16, height: Self.searchHeight - 6)
-    header.frame = CGRect(x: 14, y: Self.searchHeight + 2, width: w - 28, height: Self.headerHeight - 2)
+    header.frame = CGRect(x: 14, y: Self.searchHeight + 2, width: w - 28 - 44, height: Self.headerHeight - 2)
+    // 44 wide, and 6 pt into the grid's top below the name's row (a 28 pt tall target where the row is 22)
+    expand.frame = CGRect(x: w - 52, y: Self.searchHeight, width: 44, height: Self.headerHeight + 6)
     catcher.frame = bounds
     let top = Self.searchHeight + Self.headerHeight
     let gridFrame = CGRect(x: 0, y: top, width: w, height: max(0, h - top - Self.barHeight))
@@ -218,7 +264,12 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
       grid.frame = gridFrame
       sizeCells()
       grid.layoutIfNeeded()
-      updateHeader(force: true)  // a panel shown before its first layout named the wrong section
+      if let s = pendingSection {
+        pendingSection = nil
+        scroll(to: s)  // the keyboard's new height after expanding: back to the category in view before
+      } else {
+        updateHeader(force: true)  // a panel shown before its first layout named the wrong section
+      }
     }
     let barY = h - Self.barHeight, side: CGFloat = 52
     letters.frame = CGRect(x: 4, y: barY, width: side, height: Self.barHeight)
@@ -233,16 +284,26 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     }
   }
 
-  /// Five rows on an iPhone, as Apple's; more on the taller iPad keyboard.
+  /// Five rows on an iPhone, as Apple's; more on the taller iPad keyboard. Expanded, the cells keep the strip's
+  /// height and the columns fill the width.
   private func sizeCells() {
-    let gh = grid.bounds.height
-    guard gh > 0 else { return }
+    let gh = grid.bounds.height, gw = grid.bounds.width
+    guard gh > 0, gw > 0 else { return }
     let isPad = bounds.width >= 600  // an iPad's floating keyboard is phone sized, and gets the phone's grid
-    let rows = max(3, Int(gh / (isPad ? 56 : 37)))
-    let side = floor(gh / CGFloat(rows))
-    flow.itemSize = CGSize(width: side + (isPad ? 10 : 5), height: side)
-    emojiSize = round(side * 0.76)
-    emojiFont.limit = EmojiFont.limit(viewport: grid.bounds.size, cell: flow.itemSize)
+    let pad: CGFloat = isPad ? 10 : 5
+    if expanded {
+      let side = stripSide ?? (isPad ? 56 : 37)
+      let columns = max(4, Int((gw - 12) / (side + pad)))
+      flow.itemSize = CGSize(width: floor((gw - 12) / CGFloat(columns)), height: side)
+      emojiSize = round(side * 0.76)
+    } else {
+      let rows = max(3, Int(gh / (isPad ? 56 : 37)))
+      let side = floor(gh / CGFloat(rows))
+      stripSide = side
+      flow.itemSize = CGSize(width: side + pad, height: side)
+      emojiSize = round(side * 0.76)
+    }
+    emojiFont.limit = EmojiFont.limit(viewport: grid.bounds.size, cell: flow.itemSize, vertical: expanded)
     flow.invalidateLayout()
     grid.reloadData()
   }
@@ -288,6 +349,22 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     self.collectionView(collectionView, numberOfItemsInSection: section) == 0 ? .zero : UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
   }
 
+  /// The first section with emoji: the recents, or the first category while there are none.
+  private var firstSection: Int { recents.isEmpty ? 1 : 0 }
+
+  /// Expanded, each category after the first is titled inside the grid; the name's row above the grid names
+  /// the one at the top, as in the strip.
+  func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout, referenceSizeForHeaderInSection section: Int) -> CGSize {
+    guard expanded, section != firstSection, self.collectionView(collectionView, numberOfItemsInSection: section) > 0 else { return .zero }
+    return CGSize(width: collectionView.bounds.width, height: Self.sectionTitleHeight)
+  }
+
+  func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at ip: IndexPath) -> UICollectionReusableView {
+    let v = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: EmojiSectionTitle.reuse, for: ip) as! EmojiSectionTitle
+    v.show(Self.name(sectionIDs[ip.section], language).uppercased(), id: "emoji.section.\(sectionIDs[ip.section])")
+    return v
+  }
+
   func collectionView(_ collectionView: UICollectionView, didSelectItemAt ip: IndexPath) {
     collectionView.deselectItem(at: ip, animated: false)
     insert(text(at: ip), from: item(at: ip))
@@ -301,13 +378,14 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
 
   // MARK: categories
 
-  /// The section at the left edge of the grid, as Apple's header names it.
+  /// The section at the left edge of the grid, as Apple's header names it; expanded, the one whose first row
+  /// has reached the top (its title above it has scrolled out by then, so the name never shows twice).
   private func visibleSection() -> Int {
-    let x = grid.contentOffset.x + 8
+    let x = grid.contentOffset.x + 8, y = grid.contentOffset.y + 8
     var best = 1
     for s in 0..<numberOfSections(in: grid) where collectionView(grid, numberOfItemsInSection: s) > 0 {
       guard let a = flow.layoutAttributesForItem(at: IndexPath(item: 0, section: s)) else { continue }
-      if a.frame.minX - 6 <= x { best = s }
+      if expanded ? a.frame.minY <= y : a.frame.minX - 6 <= x { best = s }
     }
     return best
   }
@@ -316,8 +394,13 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     if collectionView(grid, numberOfItemsInSection: section) == 0 {
       grid.contentOffset = .zero  // no recents yet: the first category starts there
     } else if let a = flow.layoutAttributesForItem(at: IndexPath(item: 0, section: section)) {
-      let maxX = max(0, grid.contentSize.width - grid.bounds.width)
-      grid.contentOffset = CGPoint(x: min(maxX, max(0, a.frame.minX - 6)), y: 0)
+      if expanded {  // the category's first row at the top, its title just above it, named by the row above the grid
+        let maxY = max(0, grid.contentSize.height - grid.bounds.height)
+        grid.contentOffset = CGPoint(x: 0, y: min(maxY, max(0, a.frame.minY)))
+      } else {
+        let maxX = max(0, grid.contentSize.width - grid.bounds.width)
+        grid.contentOffset = CGPoint(x: min(maxX, max(0, a.frame.minX - 6)), y: 0)
+      }
     }
     current = section  // the button tapped is the one lit, even for the last categories, which cannot scroll to the left edge
     updateHeader(force: true, section: section)
@@ -326,6 +409,57 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
     closePickers()
     updateHeader(force: false)
+  }
+
+  func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    pendingSection = nil  // the finger chose where the grid is now
+  }
+
+  // MARK: expand
+
+  /// Expands the panel to browse every emoji, or collapses it back to the strip, on the category in view.
+  func setExpanded(_ on: Bool) {
+    guard on != expanded else { return }
+    closePickers()
+    let section = current >= 0 ? current : firstSection
+    expanded = on
+    flow.scrollDirection = on ? .vertical : .horizontal
+    grid.alwaysBounceVertical = on  // a pull down from the top collapses it
+    grid.showsVerticalScrollIndicator = on
+    styleExpand()
+    sizeCells()
+    grid.layoutIfNeeded()
+    scroll(to: section)
+    pendingSection = section  // the keyboard's height changes next, which resizes the grid
+    onExpand?(on)
+    UIAccessibility.post(notification: .layoutChanged, argument: expand)
+  }
+
+  private func styleExpand() {
+    let es = language == .spanish
+    expand.setImage(UIImage(systemName: expanded ? "chevron.down" : "chevron.up",
+                            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)), for: .normal)
+    expand.accessibilityLabel = expanded ? (es ? "Ver menos emoji" : "Show fewer emoji") : (es ? "Ver todos los emoji" : "Show all emoji")
+  }
+
+  /// A vertical swipe: up expands the strip, down collapses the browser. Down from inside the grid only counts
+  /// once the grid is at its top, so it never takes a scroll back up the list.
+  override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+    guard g === expandPan else { return super.gestureRecognizerShouldBegin(g) }
+    guard picker.isHidden, pairPicker.isHidden, !pickerSticks else { return false }
+    let v = expandPan.velocity(in: self)
+    guard abs(v.y) > abs(v.x) * 1.5 else { return false }  // a sideways scroll of the strip, or a tone slide
+    if !expanded { return v.y < 0 }
+    guard v.y > 0 else { return false }
+    let p = expandPan.location(in: grid)
+    return !grid.bounds.contains(p) || grid.contentOffset.y <= 1
+  }
+
+  /// Lets go short of the distance and nothing changes.
+  @objc private func pan(_ g: UIPanGestureRecognizer) {
+    guard g.state == .ended else { return }
+    let t = g.translation(in: self).y
+    if !expanded, t < -24 { setExpanded(true) } else if expanded, t > 40 { setExpanded(false) }
   }
 
   private func updateHeader(force: Bool, section: Int? = nil) {
@@ -491,6 +625,39 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
   }
 }
 
+extension EmojiPanel: UIGestureRecognizerDelegate {
+  /// The swipe runs beside the grid's own scrolling: a pull down from the grid's top both bounces and collapses.
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+    other === grid.panGestureRecognizer
+  }
+}
+
+/// A category's name inside the expanded grid, in the name row's style.
+final class EmojiSectionTitle: UICollectionReusableView {
+  static let reuse = "emoji.section"
+  private let label = UILabel()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    label.font = .systemFont(ofSize: 12, weight: .semibold)
+    label.textColor = .secondaryLabel
+    label.accessibilityTraits = .header
+    addSubview(label)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    label.frame = CGRect(x: 14, y: 10, width: bounds.width - 28, height: bounds.height - 12)
+  }
+
+  func show(_ name: String, id: String) {
+    label.text = name
+    label.accessibilityIdentifier = id
+  }
+}
+
 /// One emoji in the grid.
 final class EmojiCell: UICollectionViewCell {
   static let reuse = "emoji"
@@ -541,9 +708,12 @@ final class EmojiFont {
   /// more than two screens of the grid, so the redraw after a swap can never trigger the next swap.
   var limit = 120
 
-  static func limit(viewport: CGSize, cell: CGSize) -> Int {
+  /// A strip scrolling sideways shows part of one more column at each edge; the expanded grid, scrolling up and
+  /// down (`vertical`), part of one more row.
+  static func limit(viewport: CGSize, cell: CGSize, vertical: Bool = false) -> Int {
     guard cell.width > 0, cell.height > 0 else { return 120 }
-    let rows = Int(viewport.height / cell.height), columns = Int((viewport.width / cell.width).rounded(.up)) + 1
+    let rows = vertical ? Int((viewport.height / cell.height).rounded(.up)) + 1 : Int(viewport.height / cell.height)
+    let columns = vertical ? Int(viewport.width / cell.width) : Int((viewport.width / cell.width).rounded(.up)) + 1
     return max(120, 2 * rows * columns + 6)  // + 6: an open skin-tone picker (the pair picker has its own font)
   }
   private var graphicsFont: CGFont?

@@ -81,10 +81,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private lazy var tonedEmoji: [String: Emoji] = EmojiData.toned(EmojiStore.categories())
   private var barHeightConstraint: NSLayoutConstraint?
   /// The suggestion bar's height, taller while emoji search uses its place, and by the search field's row while
-  /// the emoji panel covers it.
+  /// the emoji panel covers it (more while the panel browses every emoji).
   private var barHeight: CGFloat {
     if emojiSearch != nil { return EmojiSearchBar.height }
-    return emojiPanel == nil ? SuggestionBar.height : SuggestionBar.height + EmojiPanel.searchHeight
+    return emojiPanel == nil ? SuggestionBar.height : SuggestionBar.height + EmojiPanel.searchHeight + emojiBrowseHeight
+  }
+
+  /// What the expanded emoji panel adds to the keyboard's height (#384).
+  private var emojiBrowseHeight: CGFloat {
+    guard let p = emojiPanel, p.expanded else { return 0 }
+    let screen = view.window?.windowScene?.screen.bounds.height ?? 0
+    return EmojiPanel.browseExtra(panel: SuggestionBar.height + EmojiPanel.searchHeight + keyboardView.layout.height, screenHeight: screen)
   }
 
   override func viewDidLoad() {
@@ -950,6 +957,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     p.onDelete = { [weak self] in self?.edit("delete") { $0.delete() } }
     p.onSearch = { [weak self] in self?.startEmojiSearch() }
+    p.onExpand = { [weak self] _ in
+      guard let self else { return }
+      if hasFullAccess { haptics.impactOccurred(intensity: 0.6) }
+      resizeBar()
+      view.layoutIfNeeded()  // the panel gets its new size now and keeps its category in view
+    }
     p.onLetters = { [weak self] in
       guard let self else { return }
       if keyboardView.layout.page != .letters { relayout(page: .letters) }  // ABC means letters, from any page
