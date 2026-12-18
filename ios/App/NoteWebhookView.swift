@@ -71,6 +71,7 @@ struct NoteWebhookView<Leading: View>: View {
           guard !Task.isCancelled, link.trimmingCharacters(in: .whitespacesAndNewlines) != webhook.address else { return }
           await checkLink()
         }
+        if link.isEmpty { GetALinkSection() }
       }
     }
     .task { if checkNow { await checkLink() } }
@@ -169,5 +170,36 @@ struct NoteSendingStatus: View {
     }
     .font(.footnote).foregroundStyle(.secondary)
     .accessibilityElement(children: .contain).accessibilityIdentifier("v2t.note.sending")
+  }
+}
+
+/// Where a link comes from, while none is set: a prompt for the AI agent on your computer, which sets up a receiver
+/// and shows a code for this phone's camera, or the guide's steps for Zapier, Home Assistant and the like.
+struct GetALinkSection: View {
+  static let prompt = "Set up somewhere on this computer for the notes my v2t iPhone app sends, following "
+    + "https://github.com/lucharo/voice2text/blob/main/v2t/skills/v2t-notes-receiver/SKILL.md, "
+    + "then show me the QR code to scan with my iPhone."
+  static let guide = URL(string: "https://v2t.luischav.es/iphone/#send-notes-to-a-link")!
+  @State private var copied = false
+
+  var body: some View {
+    Section {
+      Button {
+        UIPasteboard.general.string = Self.prompt
+        copied = true
+      } label: {
+        LabeledContent {
+          Image(systemName: copied ? "checkmark" : "doc.on.doc")
+        } label: {
+          Text("Copy a prompt for your computer's agent")
+          Text(copied ? "Copied. Paste it to Claude Code, Codex or Pi." : "It sets up a receiver and shows a code to scan.")
+        }
+      }
+      .accessibilityIdentifier("v2t.webhook.copyPrompt")
+      Link(destination: Self.guide) { Text("Zapier, Home Assistant and others") }
+        .accessibilityIdentifier("v2t.webhook.guide")
+    } header: {
+      Text("Get a link")
+    }
   }
 }

@@ -62,7 +62,20 @@ import XCTest
     XCTAssertFalse(app.textFields["v2t.webhook.address"].exists)
     shot("webhook-off")
     turnOn()
+    // with no link, the page says where one comes from: a prompt for the computer's agent, or the guide
+    let field = app.textFields["v2t.webhook.address"]
+    if let old = field.value as? String, old.hasPrefix("http"), old != field.placeholderValue {
+      field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+    }
+    let copy = app.buttons["v2t.webhook.copyPrompt"].firstMatch
+    XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["v2t.webhook.guide"].firstMatch.exists)
+    shot("webhook-get-a-link")
+    copy.tap()
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Copied")).firstMatch.waitForExistence(timeout: 3))
     type(address: "http://example.com")
+    XCTAssertFalse(copy.exists, "the link's help stays once a link is typed")
     waitForStatus("starts with https")
     shot("webhook-not-https")
     type(address: "https://example.com/notes")

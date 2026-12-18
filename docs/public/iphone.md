@@ -158,9 +158,11 @@ text, date and id leave the device. Recordings are never sent.
 Paste the link and v2t checks it at once with a test note, then shows **Connected** or what went wrong. A link that
 needs a key carries it inside, as webhook links from those services already do; v2t sends nothing else. A server
 can skip the pasting: a QR code or button that opens `v2t://send-notes?link=<link>` (the link percent-encoded)
-fills it in, after v2t asks you. To have notes reach an agent on your computer, give it the
-`v2t-notes-receiver` skill (`v2t agents install skills claude`, or `codex` or `pi`): it sets up a small receiver,
-puts it online and shows the QR code.
+fills it in, after v2t asks you. To have notes reach an agent on your computer, tap **Copy a prompt for your
+computer's agent** under **Get a link** (shown while no link is set) and paste it to Claude Code, Codex or Pi there.
+The prompt points the agent at the `v2t-notes-receiver` skill (also installed by `v2t agents install skills claude`,
+or `codex` or `pi`): it sets up a small receiver, puts it online and shows a QR code on the computer's screen for
+the iPhone's camera.
 
 The link must start with `https://`. v2t sends a `POST` with this JSON, and counts any `2xx` answer as received:
 
