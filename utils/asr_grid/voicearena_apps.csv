@@ -1,0 +1,23 @@
+app,maker,clips,clean_drafts,amend_pct,read
+Superwhisper (S2),Superwhisper,150,135,0.26,2026-12-17
+SpeechifyAI (Homer v1.0),SpeechifyAI,150,132,0.148,2026-12-17
+Wispr Flow (Canto-2),Wispr,150,131,0.225,2026-12-17
+Aqua Voice,Aqua,150,126,0.365,2026-12-17
+Function Voice 1,Function,150,126,0.666,2026-12-17
+Blurt,Blurt (AssemblyAI),150,120,0.38,2026-12-17
+Willow Voice,Willow,150,117,0.468,2026-12-17
+Fireflies Talk,Fireflies,150,117,1.392,2026-12-17
+Soniox,Soniox,150,117,4.787,2026-12-17
+Gemini 3.5 Transcribe,Google,150,115,1.322,2026-12-17
+Spokenly,Spokenly,150,114,0.562,2026-12-17
+Granola,Granola,150,111,0.763,2026-12-17
+Kivi,Kivi,150,105,1.422,2026-12-17
+Meta AI,Meta,150,105,2.3,2026-12-17
+Claude Dictation,Anthropic,150,99,0.822,2026-12-17
+Monologue,Monologue,150,99,0.964,2026-12-17
+ChatGPT Dictation,OpenAI,150,98,1.158,2026-12-17
+Elchi,Elchi,150,96,1.634,2026-12-17
+Cursor Dictation,Cursor,150,84,1.464,2026-12-17
+Perplexity Dictation,Perplexity,150,80,1.835,2026-12-17
+FluidVoice (Fluid Speech Pro),FluidVoice,150,75,1.684,2026-12-17
+Apple Dictation,Apple,150,53,2.647,2026-12-17

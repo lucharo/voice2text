@@ -270,20 +270,53 @@ cleanup through `cleanup_hillclimb.py run --set va@<system> --variant casual` wi
 casual prompt, and the judge is the one above. Waits are medians on Max (M1 Max, 64 GB, 11 Dec
 2026); a cleanup setup's wait is the speech model's plus the cleanup's.
 
-![Dictation leaderboard on Voice Arena's 151 public clips](fig/2026-12-13-dictation-leaderboard.png)
+The board also carries 22 dictation apps with the scores [Voice Arena publishes](https://voicearena.com/dictation-bench)
+for 150 of the same clips ([`voicearena_apps.csv`](voicearena_apps.csv), read 17 Dec 2026; `leaderboard.py apps`
+refreshes it). We did not run them, and two things differ: Voice Arena counts a draft as needing no edit when
+3 of its 5 judges say so, where ours needs Claude Opus 5.5 alone to say so, and it drove each app on a Mac
+through a virtual microphone, where ours read the clips as files. AMEND has the same judge on both sides, so
+it is the closer comparison.
+
+![Dictation leaderboard on Voice Arena's 151 public clips](fig/2026-12-17-dictation-leaderboard.png)
 
 | Setup | Kind | ZER (95% CI) | AMEND (95% CI) | Wait, median | Weights |
 |---|---|--:|--:|--:|--:|
+| Superwhisper (S2) | Dictation app, published score | 90.0% (84.7 to 94.7) | 0.26% | – | – |
+| SpeechifyAI (Homer v1.0) | Dictation app, published score | 88.0% (82.7 to 92.7) | 0.15% | – | – |
+| Wispr Flow (Canto-2) | Dictation app, published score | 87.3% (82.0 to 92.7) | 0.23% | – | – |
+| Aqua Voice | Dictation app, published score | 84.0% (78.0 to 89.3) | 0.36% | – | – |
+| Function Voice 1 | Dictation app, published score | 84.0% (78.0 to 89.3) | 0.67% | – | – |
+| Blurt | Dictation app, published score | 80.0% (73.3 to 86.0) | 0.38% | – | – |
+| Willow Voice | Dictation app, published score | 78.0% (71.3 to 84.7) | 0.47% | – | – |
+| Fireflies Talk | Dictation app, published score | 78.0% (71.3 to 84.7) | 1.39% | – | – |
+| Soniox | Dictation app, published score | 78.0% (71.3 to 84.7) | 4.79% | – | – |
+| Gemini 3.5 Transcribe | Dictation app, published score | 76.7% (70.0 to 83.3) | 1.32% | – | – |
+| Spokenly | Dictation app, published score | 76.0% (68.7 to 82.7) | 0.56% | – | – |
+| Granola | Dictation app, published score | 74.0% (66.7 to 80.7) | 0.76% | – | – |
+| Kivi | Dictation app, published score | 70.0% (62.7 to 77.3) | 1.42% | – | – |
+| Meta AI | Dictation app, published score | 70.0% (62.7 to 77.3) | 2.30% | – | – |
+| Claude Dictation | Dictation app, published score | 66.0% (58.7 to 73.3) | 0.82% | – | – |
+| Monologue | Dictation app, published score | 66.0% (58.7 to 73.3) | 0.96% | – | – |
+| ChatGPT Dictation | Dictation app, published score | 65.3% (58.0 to 72.7) | 1.16% | – | – |
 | Cohere Transcribe 2, clean mode + Qwen3.5 0.8B cleanup | ASR + cleanup | 64.9% (57.0 to 72.2) | 0.92% (0.67 to 1.20) | 0.74 s | 4.92 GB |
 | Cohere Transcribe 2, clean mode | ASR with built-in clean mode | 64.9% (57.0 to 72.2) | 1.01% (0.74 to 1.34) | 0.60 s | 4.29 GB |
+| Elchi | Dictation app, published score | 64.0% (56.0 to 71.3) | 1.63% | – | – |
 | Cohere Transcribe 2 + Qwen3.5 0.8B cleanup | ASR + cleanup | 62.3% (54.3 to 69.5) | 1.08% (0.80 to 1.40) | 0.73 s | 4.92 GB |
 | Cohere Transcribe 2 | ASR alone | 60.9% (53.0 to 68.2) | 1.22% (0.92 to 1.58) | 0.60 s | 4.29 GB |
+| Cursor Dictation | Dictation app, published score | 56.0% (48.0 to 64.0) | 1.46% | – | – |
 | Cohere Transcribe 2 Nano, clean mode + Qwen3.5 0.8B cleanup | ASR + cleanup | 55.6% (47.7 to 63.6) | 1.11% (0.85 to 1.42) | 0.43 s | 1.54 GB |
 | Cohere Transcribe 2 Nano + Qwen3.5 0.8B cleanup | ASR + cleanup | 55.0% (47.0 to 62.9) | 1.25% (0.96 to 1.60) | 0.43 s | 1.54 GB |
 | Cohere Transcribe 2 Nano, clean mode | ASR with built-in clean mode | 54.3% (46.4 to 62.3) | 1.20% (0.93 to 1.52) | 0.31 s | 0.91 GB |
+| Perplexity Dictation | Dictation app, published score | 53.3% (45.3 to 61.3) | 1.83% | – | – |
 | Cohere Transcribe 2 Nano | ASR alone | 53.0% (45.0 to 60.9) | 1.36% (1.05 to 1.71) | 0.30 s | 0.91 GB |
+| FluidVoice (Fluid Speech Pro) | Dictation app, published score | 50.0% (42.0 to 58.0) | 1.68% | – | – |
 | Parakeet v3 Core ML (v2t default) + Qwen3.5 0.8B cleanup | ASR + cleanup | 47.7% (39.7 to 55.6) | 1.61% (1.26 to 1.99) | 0.27 s | 1.26 GB |
 | Parakeet v3 Core ML (v2t default) | ASR alone | 45.7% (37.7 to 53.6) | 1.86% (1.47 to 2.29) | 0.15 s | 0.63 GB |
+| Apple Dictation | Dictation app, published score | 35.3% (28.0 to 43.3) | 2.65% | – | – |
+
+On ZER, 17 of the 22 apps score above our best setup (Cohere Transcribe 2 in clean mode, 64.9%) and 21 above
+v2t's default (Parakeet v3, 45.7% alone and 47.7% with cleanup); only Apple Dictation (35.3%) is below it. On AMEND, 10 of the 22
+need fewer characters edited than our best (0.92%, with cleanup) and 19 fewer than Parakeet v3 alone (1.86%).
 
 Paired over the same clips, the speech model matters more than either cleanup: Cohere Transcribe 2
 Nano alone needs no edit on 7.3 points more drafts than Parakeet v3 (+2.0 to +12.6), and Cohere
