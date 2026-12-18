@@ -301,12 +301,17 @@ import XCTest
     XCTAssertEqual(header, "ANIMALS & NATURE")
     XCTAssertTrue(emoji("🐵").isHittable, "the animals button did not bring the first animal into view")
     XCTAssertEqual(emoji("🐵").frame.minY, grid.frame.minY, accuracy: 2, "the first animal is not at the grid's top")
-    let food = app.staticTexts["emoji.section.food"]
-    XCTAssertTrue(food.exists, "the next category has no title in the grid")
-    XCTAssertGreaterThan(food.frame.minY, emoji("🐵").frame.maxY)
     shot("66-emoji-browse-animals")
     emoji("🐵").tap()
     waitForText("🐵")
+    // the category's own title sits just above its first row: pulled down a little, it shows there
+    let top = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+    top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    let title = app.staticTexts["emoji.section.animals"]
+    XCTAssertTrue(title.waitForExistence(timeout: 3), "the category has no title in the grid")
+    XCTAssertLessThanOrEqual(title.frame.maxY, emoji("🐵").frame.minY + 1)
+    XCTAssertTrue(expand.label == "Show fewer emoji", "a pull down in the middle of the list collapsed the browser")
+    shot("68-emoji-browse-title")
 
     grid.swipeUp()  // it scrolls up and down, and the name above follows
     let deadline = Date().addingTimeInterval(3)
