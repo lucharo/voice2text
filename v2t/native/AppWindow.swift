@@ -775,12 +775,15 @@ struct AgentsSection: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let line = state.agents?.line {
-                    Text(line)
-                        .font(.system(.callout, design: .monospaced))
-                        .textSelection(.enabled)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+                    // folded: the line is long, and what matters first is each agent's state below
+                    DisclosureGroup("The line it adds") {
+                        Text(line)
+                            .font(.system(.callout, design: .monospaced))
+                            .textSelection(.enabled)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+                    }
                 }
             }
             if let agents = state.agents {
@@ -818,7 +821,7 @@ struct HarnessRows: View {
             switch harness.skillsState {
             case "installed": StatusLabel(text: "Skills installed", symbol: "checkmark.circle")
             case "outdated": StatusLabel(text: "Skills need an update", symbol: "arrow.triangle.2.circlepath")
-            default: StatusLabel(text: "Skills not installed", symbol: "circle")
+            default: StatusLabel(text: "Skills not installed", symbol: "circle.dashed")
             }
             Spacer()
             switch harness.skillsState {
@@ -832,7 +835,7 @@ struct HarnessRows: View {
         HStack {
             let file = (harness.instructions as NSString).lastPathComponent
             StatusLabel(text: harness.linePresent ? "Line in \(file)" : "Line not in \(file)",
-                        symbol: harness.linePresent ? "checkmark.circle" : "circle")
+                        symbol: harness.linePresent ? "checkmark.circle" : "circle.dashed")
             Spacer()
             Button(harness.linePresent ? "Remove line" : "Add line") {
                 state.runAgents([harness.linePresent ? "remove" : "install", "line", harness.id])
