@@ -168,10 +168,18 @@ class Resampler:
         return out
 
 
+# Scripts written without spaces between words: Chinese (CJK ideographs and their extensions), Japanese kana,
+# Thai, Lao, Khmer and Myanmar. Korean Hangul uses spaces, so it is matched word by word like Latin script.
+_UNSPACED = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\u2fdf\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
+    "\uf900-\ufaff\U00020000-\U0003134f]"
+)
+
+
 def _unspaced(phrase: str) -> bool:
-    """Whether the phrase is in a script written without spaces between words (Chinese, Japanese): there a
+    """Whether the phrase is in a script written without spaces between words (Chinese, Japanese, Thai): there a
     transcript's first "word" can run on into the dictation, so the phrase is matched letter by letter."""
-    return any(ord(c) >= 0x2E80 for c in phrase)
+    return bool(_UNSPACED.search(phrase))
 
 
 def _letters(text: str) -> str:

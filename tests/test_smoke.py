@@ -1499,6 +1499,10 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(wake.strip_phrase("开始听写记下", "开始听写"), "记下")
         self.assertEqual(wake.strip_phrase("开始听写，记下牛奶。", "开始听写"), "记下牛奶。")
         self.assertFalse(wake.matches("开始", "开始听写"))
+        # Korean writes spaces between words: a phrase is a whole word there, never the start of a longer one
+        self.assertFalse(wake.matches("시작하지 마세요", "시작"))
+        self.assertTrue(wake.matches("시작 메모해 줘", "시작"))
+        self.assertEqual(wake.strip_phrase("시작 메모해 줘", "시작"), "메모해 줘")
 
     def test_wake_segmenter_cuts_speech_out_of_room_noise(self):
         rng = np.random.default_rng(0)
