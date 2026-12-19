@@ -20,17 +20,14 @@ import XCTest
     XCTAssertTrue(app.staticTexts["v2t.dict.iCloudStatus"].exists, app.debugDescription)
     XCTAssertFalse(app.buttons["v2t.dict.iCloudOn"].exists, "iCloud sync is off")
 
-    // edit in place: tap past the end of the word, type, Return
+    // edit in place: tap past the end of the word and type; folding the section mid-edit, without Return, keeps it
     entry.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-    entry.typeText("x\n")
-    let edited = term + "x"
-    entry = dictionaryEntry(app, edited)
-    XCTAssertTrue(entry.waitForExistence(timeout: 5), app.debugDescription)
-
-    // folding a section hides its rows, and the fold is kept
+    entry.typeText("x")
     let section = app.buttons["v2t.dict.section.terms"]
     section.tap()
+    entry = dictionaryEntry(app, term + "x")
     XCTAssertTrue(entry.waitForNonExistence(timeout: 5), "folded section still shows its rows")
+    XCTAssertTrue(dictionaryEntry(app, term).waitForNonExistence(timeout: 2), "folded section still shows its rows")
     app.terminate()
     app.launch()
     openTab(app, "Dictionary")

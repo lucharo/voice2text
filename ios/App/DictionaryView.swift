@@ -123,6 +123,10 @@ struct ICloudSummary: Equatable {
   let action: Action?
 
   static func of(_ status: ICloudSync.Status, syncing: Bool, lastSynced: Date?, device: String, now: Date = .now) -> ICloudSummary {
+    // a sync running replaces whatever the last one said, a failure's Try again included
+    if syncing, status != .off {
+      return .init(symbol: "arrow.triangle.2.circlepath.icloud", title: "Syncing…", detail: "With your Mac, iPhone and iPad", action: nil)
+    }
     switch status {
     case .off:
       return .init(symbol: "icloud.slash", title: "iCloud sync off", detail: "Only on this \(device)", action: .turnOn)
@@ -130,12 +134,11 @@ struct ICloudSummary: Equatable {
       return .init(symbol: "icloud", title: "Waiting for iCloud", detail: "Sign in to iCloud in Settings", action: nil)
     case .tooLarge(let bytes):
       return .init(symbol: "exclamationmark.icloud", title: "Not synced",
-                   detail: "An entry takes \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)), over iCloud's 1 MB",
+                   detail: "An entry or your kept words take \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)), over iCloud's 1 MB",
                    action: nil)
     case .failed(let reason):
       return .init(symbol: "exclamationmark.icloud", title: "Not synced", detail: reason, action: .retry)
     case .synced:
-      if syncing { return .init(symbol: "arrow.triangle.2.circlepath.icloud", title: "Syncing…", detail: "With your Mac, iPhone and iPad", action: nil) }
       let when = lastSynced.map { " · " + ago($0, now: now) } ?? ""
       return .init(symbol: "checkmark.icloud", title: "Synced with iCloud", detail: "Mac, iPhone and iPad" + when, action: nil)
     }
@@ -359,6 +362,7 @@ struct InlineEntryRow: View {
     .onAppear(perform: load)
     .onChange(of: item.line) { load() }
     .onChange(of: focused) { _, now in if !now { commit() } }
+    .onDisappear(perform: commit)  // folding the section removes the row before its field loses focus
   }
 
   func field(_ text: Binding<String>) -> some View {

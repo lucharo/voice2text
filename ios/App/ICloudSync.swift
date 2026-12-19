@@ -143,12 +143,12 @@ import UIKit
     do {
       // a save that met a newer server record brings one more fetch and merge, so the record that won there (and
       // the learned words merged there) apply here now rather than at the next sync
-      for _ in 0..<2 {
+      for attempt in 0..<2 {
         guard let conflicted = try await pass() else { return }
         guard settings.iCloudSyncEnabled else { status = .off; return }  // turned off during the upload
         status = .synced
-        markSynced()
-        if !conflicted { return }
+        // the time is the whole sync's: a follow-up fetch that fails leaves the earlier one
+        if !conflicted || attempt == 1 { markSynced(); return }
       }
     } catch {
       // turned off mid-upload: the upload stopped on purpose, and the line says Off
