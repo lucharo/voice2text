@@ -1994,7 +1994,10 @@ class VoiceToText:
                         self._show_partial(pieces.text, pieces.decoded_samples)
                     if early is not None and not live.done.is_set():
                         try:
-                            early.clean(self.cleaner, pieces.texts, self.cfg.mode)
+                            texts = pieces.texts
+                            if wake_phrase and texts:  # as _deliver will see it, so its segments still prefix it
+                                texts = [wake.strip_phrase(texts[0], wake_phrase), *texts[1:]]
+                            early.clean(self.cleaner, texts, self.cfg.mode)
                         except Exception as error:
                             logger.warning(
                                 f"Cleanup while recording off for this recording: {error}"
@@ -3176,7 +3179,8 @@ class VoiceToText:
         with self.lifecycle_lock:
             if self.stopping or self.processing or not self.cancelled_audio:
                 return
-            self.trigger = "latched"
+            # a wake dictation brought back stays one (history's trigger), and keeps its phrase off the text
+            self.trigger = "wake" if getattr(self.cancelled_audio[0], "wake_phrase", None) else "latched"
             self.start_recording(resume=self.cancelled_audio)
             self.latched = self.recording
             if self.latched:  # the status start_recording wrote said hands_free false

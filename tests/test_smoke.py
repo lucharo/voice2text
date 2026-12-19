@@ -1601,6 +1601,36 @@ class V2TSmokeTests(unittest.TestCase):
             listener.feed(block)
         self.assertEqual(len(heard), 1)
 
+    def test_wake_listener_after_a_call_waits_for_real_quiet_however_long_the_talk(self):
+        heard, call = [], {"on": True}
+        listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0, in_call=lambda: call["on"],
+                                 open_stream=lambda callback: mock.Mock())
+        loud = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
+        louder = (0.3 * np.sin(np.arange(1600) / 3)).astype(np.float32)
+        quiet = np.full(1600, 0.001, dtype=np.float32)
+        for block in [loud] * 6:  # the listener starts during a call
+            listener.feed(block)
+        call["on"] = False
+        for block in [loud] * 60 + [louder] * 8 + [quiet] * 6:  # 6 s more talk, then a louder phrase, no pause
+            listener.feed(block)
+        self.assertEqual(heard, [], "speech that never paused after the call is never a phrase")
+
+    def test_a_recording_between_two_blocks_drops_a_half_heard_phrase(self):
+        heard, generation = [], {"n": 0}
+        listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0,
+                                 generation=lambda: generation["n"], open_stream=lambda callback: mock.Mock())
+        quiet = np.full(1600, 0.001, dtype=np.float32)
+        loud = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
+        for block in [quiet] * 20 + [loud] * 4:  # a phrase begins
+            listener.feed(block)
+        generation["n"] += 1  # fn pressed and released before the next block: busy() never saw it
+        for block in [loud] * 4 + [quiet] * 6:
+            listener.feed(block)
+        self.assertTrue(heard and all(h.generation == 1 for h in heard))
+        onset = 5 * wake.Segmenter.FRAME  # the 150 ms a piece keeps from before its first speech frame
+        self.assertTrue(all(h.ended - len(h.piece) >= 24 * 1600 - onset for h in heard),
+                        "a piece begins after the recording, never with what was heard before it")
+
     def test_wake_dictation_ends_after_the_set_silence_however_long_the_speech(self):
         now = {"t": 0.0}
         silent = []
@@ -1812,6 +1842,18 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(voice.processing)
         self.assertIsNone(voice.wake_meter)
         self.assertGreater(voice.current_audio[1], 0.4, "the phrase's piece and the words after it count")
+
+    def test_undo_of_a_wake_dictation_keeps_it_a_wake_dictation(self):
+        voice, _tap = self._tapper()
+        capture = app.Capture([np.ones((16, 1), dtype=np.float32)])
+        capture.wake_phrase = "dictate"
+        voice.cancelled_audio = (capture, 1.0)
+
+        voice.undo_cancelled()
+
+        self.assertEqual(voice.trigger, "wake", "history records it as wake-started")
+        self.assertTrue(voice.latched)
+        self.assertEqual(voice.frames.wake_phrase, "dictate")
 
     def test_a_wake_dictation_pastes_its_words_without_the_phrase_even_after_undo(self):
         lock = config.acquire_instance_lock()
@@ -3748,6 +3790,30 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(
             any("86 words cleaned while recording" in line for line in lines), lines
         )
+
+    def test_a_wake_dictation_cleans_while_recording_without_the_phrase_and_reuses_it(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        first, second, last = self._EARLY_PIECES
+        self._texts_stt(voice, ["Dictate, " + first, second, last])
+        calls: list = []
+        self._recording_cleaner(voice, calls)
+        start = voice.start_recording
+
+        def start_from_wake(*args, **kwargs):  # as _start_from_wake marks its recording
+            start(*args, **kwargs)
+            voice.frames.wake_phrase = "dictate"
+
+        with mock.patch.object(voice, "start_recording", side_effect=start_from_wake):
+            _statuses, paste, _lines = self._hold_long(
+                voice, [None, lambda _p, _l: len(calls) >= 1, lambda p, _l: bool(p and "done." in p)]
+            )
+
+        segment = "word " * 85 + "stop."
+        rest = "after " + "more " * 10 + "done. last bit."
+        self.assertEqual(calls, [(segment, True), (rest, False)], "the phrase never reaches cleanup; nothing is cleaned twice")
+        paste.assert_called_once_with(segment.replace("word", "Word") + " " + rest)
 
     def test_a_transcript_that_no_longer_starts_with_the_cleaned_sentences_is_cleaned_whole(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))

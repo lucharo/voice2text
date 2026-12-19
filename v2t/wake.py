@@ -298,6 +298,7 @@ class Listener:
         self.call_checked = -10**9  # sample position of the last call check
         self.call_until = -10**9  # sample position up to which a call may have been under way
         self.after_call = False  # a call just ended: no new piece until the room has been quiet a moment
+        self.last_generation = None  # the engine's recording count at the last block
         self.device, self.rate, self.name = device, RATE, name
         self.blocks: queue.Queue = queue.Queue()
         self.recent: collections.deque[tuple[int, np.ndarray]] = collections.deque()  # (first sample, block)
@@ -423,6 +424,13 @@ class Listener:
             if self.in_call():
                 self.call_until = self.position + int(self.CALL_CHECK_S * self.rate)  # until the next check says
                 self.after_call = True
+        generation = self.generation()
+        if generation != self.last_generation:
+            # a recording started since the last block, however briefly: a phrase half heard before it is stale
+            self.last_generation = generation
+            segmenter = self.segmenter
+            segmenter.piece, segmenter.loud, segmenter.quiet = [], 0, 0
+            segmenter.before.clear()
         if self.busy() or self.position <= self.call_until:
             # nothing said during a dictation or a call is a phrase; the segmenter starts again after it, in step
             segmenter = self.segmenter
@@ -434,11 +442,11 @@ class Listener:
         if self.after_call:
             # speech going on as the call ended began during it ("please ... start dictating"): wait for a pause
             # (a quiet block) before a new piece may start
+            # against the room as it was before: the speech going on is kept out of the level history, so a long
+            # stretch of it never becomes the floor and passes for quiet
             if Segmenter.level(block) > max(self.segmenter.floor() + self.segmenter.margin_db,
                                             self.segmenter.floor_dbfs):
-                segmenter = self.segmenter
-                segmenter.history.append(Segmenter.level(block))
-                segmenter.position = self.position
+                self.segmenter.position = self.position
                 return
             self.after_call = False
             self.segmenter.position = self.position
@@ -447,7 +455,7 @@ class Listener:
             # the segmenter counts the same samples from the same start, so its positions are ours
             with self.recent_lock:
                 self.pending.add(piece.end)
-            self.heard(Heard(piece.audio, piece.end, piece.floor_db, self.generation(), self))
+            self.heard(Heard(piece.audio, piece.end, piece.floor_db, generation, self))
 
 
 class SilenceMeter:
