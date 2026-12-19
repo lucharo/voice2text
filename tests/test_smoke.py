@@ -1494,6 +1494,11 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertFalse(wake.matches("hey everyone", "hey 你好"))
         self.assertTrue(wake.matches("Hey 你好。记一下", "hey 你好"))
         self.assertEqual(wake.strip_phrase("Hey 你好, buy milk", "hey 你好"), "buy milk")
+        # Chinese runs the phrase straight into the dictation, with no space: matched and taken off letter by letter
+        self.assertTrue(wake.matches("开始听写记下", "开始听写"))
+        self.assertEqual(wake.strip_phrase("开始听写记下", "开始听写"), "记下")
+        self.assertEqual(wake.strip_phrase("开始听写，记下牛奶。", "开始听写"), "记下牛奶。")
+        self.assertFalse(wake.matches("开始", "开始听写"))
 
     def test_wake_segmenter_cuts_speech_out_of_room_noise(self):
         rng = np.random.default_rng(0)
@@ -1852,6 +1857,15 @@ class V2TSmokeTests(unittest.TestCase):
                 voice.shutdown()
         hard_exit.assert_called_once_with(0)
         voice.wake.close_stream.assert_called_once_with(wait=app.MIC_STUCK_S)
+
+    def test_a_healthy_listener_still_closing_at_shutdown_is_waited_for(self):
+        closing = threading.Event()
+        listener = wake.Listener(heard=lambda h: None, busy=lambda: False, device=0,
+                                 open_stream=lambda callback: mock.Mock(stop=lambda: closing.wait(0.2)))
+        listener.start()
+        listener.stop()  # closing on its own thread, as shutdown starts it
+
+        self.assertTrue(listener.close_stream(wait=2), "a close that ends within the wait counts as closed")
 
     def test_a_replaced_listener_still_stopping_holds_back_reinit_and_shutdown(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False, wake_enabled=False))

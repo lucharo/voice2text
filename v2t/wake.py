@@ -168,24 +168,49 @@ class Resampler:
         return out
 
 
+def _unspaced(phrase: str) -> bool:
+    """Whether the phrase is in a script written without spaces between words (Chinese, Japanese): there a
+    transcript's first "word" can run on into the dictation, so the phrase is matched letter by letter."""
+    return any(ord(c) >= 0x2E80 for c in phrase)
+
+
+def _letters(text: str) -> str:
+    return "".join(words(text))
+
+
 def strip_phrase(text: str, phrase: str) -> str:
     """`text` without the phrase it opens with (and the punctuation after it), as typed: "Start dictating, buy
-    milk." → "buy milk."; unchanged when it does not open with the phrase."""
+    milk." → "buy milk.", "开始听写记下" → "记下"; unchanged when it does not open with the phrase."""
     if not matches(text, phrase):
         return text
-    spans = list(re.finditer(r"[^\W_]+", text))
-    count = len(words(phrase))
-    if len(spans) < count:
-        return text
-    return text[spans[count - 1].end():].lstrip(" \t,.;:!?-\u2013\u2014")
+    cut = 0
+    if _unspaced(phrase) and _letters(text).startswith(_letters(phrase)):
+        left = len(_letters(phrase))  # as many letters as the phrase has, punctuation and spaces skipped
+        for index, char in enumerate(text):
+            if re.match(r"[^\W_]", char):
+                left -= 1
+                if left == 0:
+                    cut = index + 1
+                    break
+    else:
+        spans = list(re.finditer(r"[^\W_]+", text))
+        count = len(words(phrase))
+        if len(spans) < count:
+            return text
+        cut = spans[count - 1].end()
+    return text[cut:].lstrip(" \t,.;:!?-\u2013\u2014\u3001\u3002\uff0c\uff1a\uff01\uff1f")
 
 
 def matches(text: str, phrase: str, *, close: float = 0.75) -> bool:
     """Whether `text` opens with `phrase`: word for word, or letter by letter at least `close` alike, which covers
     one sound misheard ("stop dictating" for "start dictating"). The measured false-start rate holds for 0.75."""
     want = words(phrase)
+    if not want:
+        return False
+    if _unspaced(phrase) and _letters(text).startswith(_letters(phrase)):
+        return True  # "开始听写记下": the phrase runs straight into the dictation, with no space to split on
     heard = words(text)[: len(want)]
-    if not want or len(heard) < len(want):
+    if len(heard) < len(want):
         return False
     return heard == want or difflib.SequenceMatcher(None, " ".join(heard), " ".join(want)).ratio() >= close
 
@@ -313,7 +338,9 @@ class Listener:
         import threading
 
         stream, self.stream = self.stream, None
-        if stream is None:
+        if stream is None:  # already closing (stop): wait for that close as for a new one
+            if self.closer is not None and wait:
+                self.closer.join(wait)
             return self.closer is None or not self.closer.is_alive()
 
         def close() -> None:
