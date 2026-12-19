@@ -1843,6 +1843,16 @@ class V2TSmokeTests(unittest.TestCase):
         terminate.assert_not_called()  # re-initialising now would hang the hotkey thread too
         self.assertTrue(voice.wake_reopen)
 
+    def test_a_stuck_wake_stream_at_shutdown_skips_the_portaudio_teardown(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False, wake_enabled=True))
+        config.ensure_dirs()
+        voice.wake = mock.Mock(stop=mock.Mock(return_value=False))  # its stop hangs (PortAudio#1174)
+        with mock.patch.object(app.os, "_exit", side_effect=SystemExit(0)) as hard_exit:
+            with self.assertRaises(SystemExit):
+                voice.shutdown()
+        hard_exit.assert_called_once_with(0)
+        voice.wake.stop.assert_called_once_with(wait=app.MIC_STUCK_S)
+
     def test_a_call_that_begins_while_the_phrase_is_checked_starts_nothing(self):
         voice = self._wake_voice("")
         calls = iter([False, True])  # no call when the check starts, one by the time the transcript is in

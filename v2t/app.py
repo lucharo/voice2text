@@ -3515,9 +3515,9 @@ class VoiceToText:
                 live, self.live = self.live, None
                 live.cancel()
         self._close_stream()
-        if self.wake is not None:
-            self.wake.stop()
-        mic_free = self._await_mic_closed(MIC_STUCK_S)
+        wake_free = self.wake.stop(wait=MIC_STUCK_S) if self.wake is not None else True
+        # either microphone stuck stopping (PortAudio#1174): exit without the teardown that would wait on it
+        mic_free = self._await_mic_closed(MIC_STUCK_S) and wake_free
         self._restore_media()
         self._clear_status()
         getattr(self.stt, "close", lambda: None)()

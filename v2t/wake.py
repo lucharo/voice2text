@@ -330,10 +330,12 @@ class Listener:
             closer.join(wait)
         return not closer.is_alive()
 
-    def stop(self) -> None:
+    def stop(self, wait: float = 0.0) -> bool:
+        """Stop the worker and close the microphone, waiting up to `wait` seconds; whether it has closed."""
         self.running = False
-        self.close_stream()
+        closed = self.close_stream(wait)
         self.blocks.put(None)
+        return closed
 
     def _callback(self, indata, frame_count, time_info, status) -> None:
         self.blocks.put(indata[:, 0].copy())  # the CoreAudio thread only queues
