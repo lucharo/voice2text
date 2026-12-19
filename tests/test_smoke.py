@@ -1757,6 +1757,8 @@ class V2TSmokeTests(unittest.TestCase):
         later = np.full(1600, 0.125, dtype=np.float32)
         voice.wake.feed(later)  # and every block after, with no gap
         np.testing.assert_array_equal(voice.frames[1][:, 0], later)
+        voice.audio_callback(np.ones((16, 1), dtype=np.float32), 16, object(), None)  # late, from a stream before
+        self.assertEqual(len(voice.frames), 2, "only the listener's blocks are this recording's")
         self.assertIsInstance(voice.wake_meter, wake.SilenceMeter)
         self.assertEqual(voice.wake_meter.threshold, -51.0, "against the room before the phrase, carried with it")
         status = config.read_status()
@@ -1891,6 +1893,27 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(voice.processing)
         self.assertIsNone(voice.wake_meter)
         self.assertGreater(voice.current_audio[1], 0.4, "the phrase's piece and the words after it count")
+
+    def test_the_hotkey_pressed_while_a_wake_dictation_starts_leaves_it_a_wake_dictation(self):
+        voice, _tap = self._tapper()
+        held, pressed = threading.Event(), threading.Event()
+
+        def wake_start():  # _start_from_wake holds the lock from the claim to latched
+            with voice.lifecycle_lock:
+                voice.trigger = "wake"
+                held.set()
+                pressed.wait(0.3)  # the press arrives meanwhile
+                voice.recording = voice.latched = True
+
+        starter = threading.Thread(target=wake_start)
+        starter.start()
+        held.wait(5)
+        presser = threading.Thread(target=lambda: voice.on_press("HOTKEY"))
+        presser.start()
+        pressed.set()
+        starter.join(5)
+        presser.join(5)
+        self.assertEqual(voice.trigger, "wake", "silence still ends it: the press saw it latched")
 
     def test_undo_of_a_wake_dictation_keeps_it_a_wake_dictation(self):
         voice, _tap = self._tapper()

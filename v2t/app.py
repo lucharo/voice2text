@@ -933,6 +933,7 @@ class VoiceToText:
         self.wake_candidate: wake.Heard | None = None
         self.wake_candidate_lock = threading.Lock()
         self.wake_meter: wake.SilenceMeter | None = None  # ends a dictation the phrase started
+        self.from_listener = False  # the recording takes the wake listener's blocks, none from a stream of its own
         self.input_device: str | None = None  # device the current recording uses
         self.open_phases: tuple[float, float, float] | None = None  # last open: devices, open, start
         self.devices_input_id: int | None = None  # CoreAudio's default input at PortAudio's last init
@@ -1351,6 +1352,12 @@ class VoiceToText:
     def audio_callback(self, indata, frame_count, time_info, status):
         if status:
             logger.warning(f"Audio input: {status}")
+        if self.from_listener:
+            return  # a late block from a stream before it (parked, or still closing): not this recording's audio
+        self._take_block(indata)
+
+    def _take_block(self, indata) -> None:
+        """One block of the recording: from its own stream (audio_callback) or the wake listener's (_record_from)."""
         with self.frames_lock:  # a stop waits for a block already being appended
             if not self.recording:
                 return
@@ -1455,6 +1462,7 @@ class VoiceToText:
             self.wake_meter = None  # only _start_from_wake attaches one, to its own recording
             if self.wake is not None and source is None:
                 self.wake.forward = None
+            self.from_listener = source is not None  # where this recording's blocks come from
             self.starting = True  # an Esc meanwhile is kept and queued (key_down)
             try:
                 self._open_microphone(show, resume, source)
@@ -2599,7 +2607,7 @@ class VoiceToText:
             self.shown = False
             self.record_start = time.perf_counter() - (resume[1] if resume else 0)
             self.open_phases = None
-            listener.forward = lambda block: self.audio_callback(resampler(block).reshape(-1, 1), len(block), None, None)
+            listener.forward = lambda block: self._take_block(resampler(block).reshape(-1, 1))
             with self.frames_lock:
                 self.recording = True
             self.input_device = listener.name
@@ -3019,13 +3027,14 @@ class VoiceToText:
                     self.chorded = True
                     self.cancel_recording()
             return
-        if self.latched:
-            return
-        self.press_at = time.perf_counter() if at is None else at
-        self.press_seq += 1
-        self.chorded = False
-        self.trigger = "hold"
-        self.start_recording(show=False)
+        with self.lifecycle_lock:  # a dictation the phrase is starting finishes first, and is latched by then
+            if self.latched:
+                return
+            self.press_at = time.perf_counter() if at is None else at
+            self.press_seq += 1
+            self.chorded = False
+            self.trigger = "hold"
+            self.start_recording(show=False)
         if self.recording:
             # from the press, not from when the microphone finished opening
             if at is None:
