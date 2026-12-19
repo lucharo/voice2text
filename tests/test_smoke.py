@@ -1932,20 +1932,6 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(config.read_status()["state"], "recording")
         self.assertFalse(config.read_status()["hands_free"])
 
-    def test_the_idle_status_after_a_paste_says_what_landed_once(self):
-        lock = config.acquire_instance_lock()
-        self.addCleanup(lock.close)
-        self._process_ones(config.Config(cleanup_enabled=False), 8)
-
-        status = config.read_status()
-        self.assertEqual(status["state"], "idle")
-        self.assertEqual(status["delivered"]["words"], 2, "raw words")
-        self.assertGreaterEqual(status["delivered"]["seconds"], 0)
-
-        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
-        voice._set_state("idle")  # any later idle, a setting applied, is no new paste
-        self.assertNotIn("delivered", config.read_status())
-
     def test_the_last_recording_is_kept_as_a_private_wav(self):
         lock = config.acquire_instance_lock()
         self.addCleanup(lock.close)

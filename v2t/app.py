@@ -920,8 +920,6 @@ class VoiceToText:
         self.cleanup_failed = ""  # why that load failed: dictations in hand are kept, not pasted
         self.state = ""  # the last state published by _set_state
         self.latched = False  # hands-free recording after a double-tap
-        # what the last paste was, for the pill's done state: sent once, with the idle status that follows it
-        self.delivered_summary: dict | None = None
         self.trigger = "hold"  # hold | latched | wake: how the current recording started
         # Listens for the wake phrase while idle (v2t/wake.py), when wake.enabled; its state for the menu:
         # "listening", or "unavailable" when this Mac has no microphone of its own
@@ -1065,10 +1063,7 @@ class VoiceToText:
                 "warning": self.warning,
             }
             if state == "recording":
-                status["hands_free"] = self.latched  # the pill says the next tap stops it
-            if state == "idle" and self.delivered_summary:
-                status["delivered"] = self.delivered_summary
-                self.delivered_summary = None
+                status["hands_free"] = self.latched  # the window says the next tap stops it
             if self.cfg.wake_enabled and self.wake_state:
                 # listening, or unavailable (no microphone of the Mac's own), which General says; nothing in the
                 # menu bar shows it listening beyond macOS's orange microphone dot (Luis, 19 Dec 2026)
@@ -1577,7 +1572,6 @@ class VoiceToText:
             self.warning = ""  # the last dictation's; a tap or chord keeps it
             self.notice, self.input_checked_at = "", time.perf_counter()
             self.partial = ""
-            self.delivered_summary = None  # a paste not yet shown is old news now
             if self.cfg.pause_music:
                 result = subprocess.run(
                     ["nowplaying-cli", "get", "playbackRate"],
@@ -2386,11 +2380,6 @@ class VoiceToText:
                     pass
         paste_s = time.perf_counter() - t0
         logger.success(f"Pasted ({paste_s:.2f}s)")
-        self.delivered_summary = {
-            "words": len(cleaned_text.split()),
-            # from letting go to the text landing: speech, cleanup and the paste
-            "seconds": round(stt_s + cleanup_s + paste_s, 2),
-        }
 
         warning = self._warn_about_level(levels, audio_s)
         self._record(
@@ -3066,7 +3055,7 @@ class VoiceToText:
             self.latched = self.recording
             if self.latched:
                 logger.info("Recording hands-free — tap the hotkey again to stop")
-                self._set_state("recording", partial=self.partial)  # the pill learns it is hands-free
+                self._set_state("recording", partial=self.partial)  # the window learns it is hands-free
         else:
             self.cancel_recording(park=True, at=at)
             self.last_tap_at = now

@@ -64,9 +64,8 @@ final class Shots {
         for step in OnboardingStep.allCases {
             list.append(Shot(name: "onboarding-\(step.number)") { self.window(onboarding: step, file: $0) })
         }
-        for (name, phase) in [("recording", "recording"), ("handsfree", "recording"), ("words", "recording"),
-                              ("transcribing", "transcribing"), ("cleaning", "cleaning"), ("done", "done"),
-                              ("cancelled", "cancelled"), ("ready", "status")] {
+        for (name, phase) in [("recording", "recording"), ("words", "recording"), ("transcribing", "transcribing"),
+                              ("cleaning", "cleaning"), ("cancelled", "cancelled"), ("ready", "status")] {
             list.append(Shot(name: "pill-\(name)") { self.pill(name: name, phase: phase, file: $0) })
         }
         return list
@@ -125,7 +124,9 @@ final class Shots {
         state.onboarding = onboarding
         // --docs: the docs site's 780 x 540 frame (docs/public/images/mac)
         let height: CGFloat = CommandLine.arguments.contains("--docs") ? 540 : 560
-        let size = onboarding != nil ? NSSize(width: 480, height: 540) : NSSize(width: 780, height: height)
+        // --narrow: the window's 560 pt minimum width
+        let width: CGFloat = CommandLine.arguments.contains("--narrow") ? 560 : 780
+        let size = onboarding != nil ? NSSize(width: 480, height: 540) : NSSize(width: width, height: height)
         let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         let window = OffscreenWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size),
                               styleMask: style, backing: .buffered, defer: false)
@@ -184,9 +185,7 @@ final class Shots {
             view.tick()
         }
         if name == "words" { view.partial = "so the plan is to ship the Mac polish first and then" }
-        if name == "handsfree" { view.handsFree = true }
         if phase == "cleaning" { view.now = { 1000.4 }; view.tick() }
-        if phase == "done" { view.doneText = "Pasted · 41 words" }
         if phase == "status" { view.statusText = "Ready"; view.statusIcon = .check }
         view.tailX = 30
         let size = phase == "cancelled" ? NSSize(width: 214, height: 34) : view.compactSize

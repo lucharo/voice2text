@@ -74,6 +74,7 @@ import XCTest
     let english = app.buttons["v2t.language.en"].firstMatch
     let spanish = app.buttons["v2t.language.es"].firstMatch
     XCTAssertTrue(english.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["v2t.language.fr"].exists, "no Français row: \(app.debugDescription)")
     for gone in ["Speech language", "Suggest in both languages", "Both"] {
       XCTAssertFalse(app.staticTexts[gone].exists || app.buttons[gone].exists, "\(gone) is still a row")
     }

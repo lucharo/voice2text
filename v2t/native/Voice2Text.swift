@@ -48,7 +48,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var phase = "off" {
         didSet {
             noteLifecycle(from: oldValue)
-            noteDelivery(from: oldValue)
             updateActivity()
         }
     }
@@ -1035,44 +1034,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updatePill() {
-        let done = doneFlash.flatMap { $0.until > Date() ? $0.text : nil }
         pill.update(phase: phase, partial: status["partial"] as? String ?? "",
                     notice: status["notice"] as? String ?? "",
-                    liveTranscript: status["live_transcript"] as? Bool ?? false, lifecycle: lifecycleStatus,
-                    handsFree: status["hands_free"] as? Bool ?? false, hotkeyName: hotkeyName, done: done)
-    }
-
-    /// "Pasted · 41 words", shown where the dictation was for a moment after the paste.
-    private var doneFlash: (text: String, until: Date)?
-    static let doneFlashSeconds: TimeInterval = 1.2
-
-    /// The engine's last paste, from the idle status that follows it (`delivered`, sent once).
-    private func noteDelivery(from before: String) {
-        guard let text = PillView.doneText(from: before, to: phase, status: status) else {
-            if phase == "recording" { doneFlash = nil }
-            return
-        }
-        let until = Date().addingTimeInterval(Self.doneFlashSeconds)
-        doneFlash = (text, until)
-        let timer = Timer(fire: until.addingTimeInterval(0.05), interval: 0, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            if let flash = self.doneFlash, flash.until <= Date() { self.doneFlash = nil }
-            self.updatePill()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    /// The key's name as the pill shows it: "fn", "Right ⌘".
-    private var hotkeyName: String {
-        switch settings["hotkey.key"] as? String {
-        case "cmd_r": "Right ⌘"
-        case "cmd_l": "Left ⌘"
-        case "alt_r": "Right ⌥"
-        case "alt_l": "Left ⌥"
-        case "ctrl_r": "Right ⌃"
-        case "ctrl_l": "Left ⌃"
-        default: "fn"
-        }
+                    liveTranscript: status["live_transcript"] as? Bool ?? false, lifecycle: lifecycleStatus)
     }
 
     /// Ends a start or a stop with a short "Ready" or "Stopped" on the pill.
@@ -3137,8 +3101,6 @@ final class Pill: NSObject {
     private let view = PillView()
     private var ticker: Timer?
     private var visible = false
-    /// From the paste to the pill hiding: the caret has moved, so the bubble stays where the dictation was.
-    private var frozen = false
     /// What the focused app reports: read when the recording starts, then again
     /// every `followInterval` while the pill shows, so it follows the caret.
     struct Focus: Equatable {
@@ -3297,28 +3259,8 @@ final class Pill: NSObject {
     /// Keep the recording waveform when placement or transcript visibility changes.
     /// Words show only with the experimental `live_transcript` config key on.
     func update(phase: String, partial: String, notice: String = "", liveTranscript: Bool,
-                lifecycle: (text: String, icon: PillView.StatusIcon)? = nil, handsFree: Bool = false,
-                hotkeyName: String = "fn", done: String? = nil) {
+                lifecycle: (text: String, icon: PillView.StatusIcon)? = nil) {
         let dictationPhases: Set = ["recording", "transcribing", "cleaning", "cancelled", "delivering"]
-        view.handsFree = phase == "recording" && handsFree
-        view.hotkeyName = hotkeyName
-        // The paste lands: the bubble stops following (the caret jumps) and stays put until the engine's next
-        // status says what landed, then says so for a moment where the dictation was.
-        if phase == "delivering" && visible && style != .off && view.phase != "status" {
-            frozen = true
-            view.needsDisplay = true
-            return
-        }
-        if phase == "idle", let done, style != .off, visible, view.phase != "status" {
-            frozen = true
-            view.phase = "done"
-            view.doneText = done
-            undoButton.isHidden = true
-            panel.ignoresMouseEvents = true
-            position()  // its own width, and no tail: it no longer points at the caret
-            view.needsDisplay = true
-            return
-        }
         if let lifecycle, !dictationPhases.contains(phase) {
             if dictating { dictating = false; axSession = nil; accessibilityTracker.release() }
             showStatus(lifecycle)
@@ -3330,7 +3272,6 @@ final class Pill: NSObject {
         }
         let recordingStarts = phase == "recording" && view.phase != "recording"
         if recordingStarts {
-            frozen = false
             followGeneration += 1
             following = false
             initialFocusFallback?.invalidate()
@@ -3368,7 +3309,6 @@ final class Pill: NSObject {
         }
         guard style != .off, active else {
             hide()
-            frozen = false
             // Release once when dictation ends or when Pill is switched Off.
             if (!active || style == .off) && dictating {
                 dictating = false
@@ -3523,8 +3463,7 @@ final class Pill: NSObject {
     private func follow() {
         guard visible else { return }
         keepOnActiveSpace()
-        guard !following, !frozen, view.phase != "cancelled", view.phase != "status", view.phase != "done",
-              style == .cursorBubble else { return }
+        guard !following, view.phase != "cancelled", view.phase != "status", style == .cursorBubble else { return }
         following = true
         let generation = followGeneration
         let session = axSession
@@ -3535,8 +3474,8 @@ final class Pill: NSObject {
                 guard let self, generation == self.followGeneration else { return }
                 self.following = false
                 // a stop that turned the bubble into a status pill meanwhile keeps it under the icon
-                guard let now = read, self.visible, !self.frozen, self.view.phase != "cancelled",
-                      self.view.phase != "status", now != self.focus
+                guard let now = read, self.visible, self.view.phase != "cancelled", self.view.phase != "status",
+                      now != self.focus
                 else { return }
                 self.focus = now
                 if self.place() { self.position() }
@@ -4003,25 +3942,17 @@ final class PillView: NSView {
     private var cleaningTenths = 0
     var partial = ""
     var notice = ""
-    /// A double-tap recording, which the next tap of the key stops: said at the pill's right end.
-    var handsFree = false
-    var hotkeyName = "fn"
-    /// What landed, for a moment after the paste ("Pasted · 41 words").
-    var doneText = ""
     private var bars = [CGFloat](repeating: 0, count: 64)
     private var loudest: Double?  // since the last tick
     var tailBelow = true
     var tailX: CGFloat = 0  // the middle of the tail's base, from the bubble's left edge
-    var hasTail: Bool { style == .cursorBubble && phase != "cancelled" && phase != "done" }
+    var hasTail: Bool { style == .cursorBubble && phase != "cancelled" }
     /// The tail tip's distance from the bubble's left edge with the base's middle
     /// at its leftmost (tail + 9 pt in): the tip runs tail + 3 pt left of it.
     static let tipInset: CGFloat = 6
+    static let timerGap: CGFloat = 6
+    static let timerHeight: CGFloat = 24
     static let timerFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-    static let chipFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-    /// The red recording dot's diameter: a shape as well as a colour.
-    static let dot: CGFloat = 8
-    /// The waveform's width when no words show.
-    static let recordingBars: CGFloat = 72
 
     var showsRecordingTimer: Bool { phase == "recording" }
     var recordingTimerText: String { Self.formatElapsed(recordingSeconds) }
@@ -4039,48 +3970,25 @@ final class PillView: NSView {
         return String(format: "%d:%02d", minutes, seconds)
     }
 
-    private static func width(_ text: String, _ font: NSFont) -> CGFloat {
-        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    var timerChipWidth: CGFloat {
+        let digits = ceil((recordingTimerText as NSString).size(withAttributes: [.font: Self.timerFont]).width)
+        return max(44, digits + 16)
     }
-
-    /// The recording's time, inside the pill at its right end.
-    var timerWidth: CGFloat { Self.width(recordingTimerText, Self.timerFont) }
-    var handsFreeText: String { "\(hotkeyName) to stop" }
-    /// The hands-free chip and the gap before it; none when holding the key.
-    var handsFreeWidth: CGFloat { handsFree ? 8 + Self.width(handsFreeText, Self.chipFont) + 12 : 0 }
-    static let transcribingText = "Transcribing"
-
-    /// "Pasted · 41 words" when the engine's status moves into idle carrying its last paste (`delivered`), else nil.
-    /// Any way into idle counts: a fast dictation's statuses coalesce into one read (recording, then idle), and a
-    /// second read of the same file is idle to idle, which never says it twice.
-    static func doneText(from before: String, to phase: String, status: [String: Any]) -> String? {
-        guard phase == "idle", before != "idle", let delivered = status["delivered"] as? [String: Any],
-              let words = delivered["words"] as? Int else { return nil }
-        return "Pasted · \(words) word\(words == 1 ? "" : "s")"
-    }
-    func cleaningText(_ tenths: Int) -> String { String(format: "Cleaning up %.1f s", Double(tenths) / 10) }
 
     var pillBodyWidth: CGFloat {
-        let lead = 14 + Self.dot + 8  // the dot, then the waveform
-        let trail = 8 + timerWidth + handsFreeWidth + 14
-        let textWidth = min(252, Self.width(partial, Self.font))
-        let noticeWidth = min(320, Self.width(notice, Self.font))
-        switch phase {
-        case "recording" where !notice.isEmpty: return lead + 44 + 12 + noticeWidth + trail
-        case "recording" where !partial.isEmpty: return lead + 44 + 12 + textWidth + trail
-        case "recording": return lead + Self.recordingBars + trail
-        case "status":
-            return 14 + (statusIcon == .spinner ? 28 : 16) + 8 + Self.width(statusText, Self.font) + 16
-        case "transcribing": return 14 + 28 + 8 + Self.width(Self.transcribingText, Self.font) + 16
-        // as wide as its widest count under a minute, so the count never moves the pill
-        case "cleaning": return 14 + 16 + 8 + Self.width(cleaningText(599), Self.font) + 16
-        case "done": return 14 + 16 + 8 + Self.width(doneText, Self.font) + 16
-        default: return 116
-        }
+        // Reuse the waveform-only pill width when there are no words to show.
+        let textWidth = min(252, ceil((partial as NSString).size(withAttributes: [.font: Self.font]).width))
+        let statusWidth = ceil((statusText as NSString).size(withAttributes: [.font: Self.font]).width)
+        let noticeWidth = min(320, ceil((notice as NSString).size(withAttributes: [.font: Self.font]).width))
+        return phase == "recording" && !notice.isEmpty ? 16 + 44 + 12 + noticeWidth + 16
+            : phase == "recording" && !partial.isEmpty ? 16 + 44 + 12 + textWidth + 16
+            : phase == "status" ? 14 + (statusIcon == .spinner ? 28 : 16) + 8 + statusWidth + 16
+            : phase == "cleaning" ? 132 : 116
     }
 
     var compactSize: NSSize {
-        NSSize(width: pillBodyWidth, height: 34 + (hasTail ? Self.tail : 0))
+        let timerExtra = showsRecordingTimer ? Self.timerGap + timerChipWidth : 0
+        return NSSize(width: pillBodyWidth + timerExtra, height: 34 + (style == .cursorBubble ? Self.tail : 0))
     }
 
     func begin() {
@@ -4102,9 +4010,9 @@ final class PillView: NSView {
             bars.removeFirst()
             bars.append(((bars.last ?? 0) + next) / 2)
             loudest = nil
-            let previousWidth = timerWidth
+            let previousWidth = timerChipWidth
             recordingSeconds = max(0, Int(now() - recordingSince))
-            if timerWidth != previousWidth { onSizeChange?() }
+            if timerChipWidth != previousWidth { onSizeChange?() }
         } else if phase == "cleaning" {
             cleaningTenths = Int((now() - cleaningSince) * 10)
         }
@@ -4119,6 +4027,11 @@ final class PillView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         var body = bounds
+        let timerReserved = showsRecordingTimer ? Self.timerGap + timerChipWidth : 0
+        let drawTimerChip = showsRecordingTimer && body.width > timerReserved + 44
+        if drawTimerChip {
+            body.size.width -= timerReserved
+        }
         let bubble = hasTail
         if bubble {
             body.size.height -= Self.tail
@@ -4189,67 +4102,42 @@ final class PillView: NSView {
                      color: NSColor(white: 1, alpha: 0.9))
             return
         }
-        if phase == "done" {
-            drawSymbol("checkmark", at: NSPoint(x: 14 + 8, y: body.midY))
-            drawText(doneText, in: NSRect(x: 14 + 16 + 8, y: body.minY, width: body.width - 54, height: body.height),
+        if phase == "recording" && !notice.isEmpty {
+            drawBars(in: NSRect(x: 16, y: body.minY + 10, width: 44, height: body.height - 20))
+            drawText(notice, in: NSRect(x: 72, y: body.minY, width: body.width - 88, height: body.height),
                      color: NSColor(white: 1, alpha: 0.92))
-            return
-        }
-        if phase == "recording" {
-            // a red dot (a shape, not the colour alone), the waveform or the words, the time, and when
-            // hands-free, which key stops it
-            NSColor.systemRed.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 14, y: body.midY - Self.dot / 2, width: Self.dot, height: Self.dot)).fill()
-            let start = 14 + Self.dot + 8
-            let right = body.maxX - 14
-            if handsFree {
-                let chipWidth = handsFreeWidth - 8
-                let chip = NSRect(x: right - chipWidth, y: body.midY - 9, width: chipWidth, height: 18)
-                NSColor(white: 1, alpha: 0.16).setFill()
-                NSBezierPath(roundedRect: chip, xRadius: 9, yRadius: 9).fill()
-                drawText(handsFreeText, in: chip, color: NSColor(white: 1, alpha: 0.92), font: Self.chipFont, alignment: .center)
-            }
-            let timerX = right - handsFreeWidth - timerWidth
-            drawText(recordingTimerText, in: NSRect(x: timerX, y: body.minY, width: timerWidth, height: body.height),
-                     color: NSColor(white: 1, alpha: 0.7), font: Self.timerFont, alignment: .right)
-            let end = timerX - 8
-            if !notice.isEmpty || !partial.isEmpty {
-                drawBars(in: NSRect(x: start, y: body.minY + 10, width: 44, height: body.height - 20))
-                let words = NSRect(x: start + 44 + 12, y: body.minY, width: max(0, end - start - 56), height: body.height)
-                if !notice.isEmpty {
-                    drawText(notice, in: words, color: NSColor(white: 1, alpha: 0.92))
-                } else {
-                    drawWords(in: words)
-                }
-            } else {
-                drawBars(in: NSRect(x: start, y: body.minY + 9, width: max(0, end - start), height: body.height - 18))
-            }
-        } else if phase == "transcribing" {
-            drawBars(in: NSRect(x: 14, y: body.minY + 10, width: 28, height: body.height - 20))
-            drawText(Self.transcribingText, in: NSRect(x: 14 + 28 + 8, y: body.minY, width: body.width - 66, height: body.height),
-                     color: NSColor(white: 1, alpha: 0.9))
+        } else if phase == "recording" && !partial.isEmpty {
+            drawBars(in: NSRect(x: 16, y: body.minY + 10, width: 44, height: body.height - 20))
+            drawWords(in: NSRect(x: 72, y: body.minY, width: body.width - 88, height: body.height))
         } else if phase == "cleaning" {
             // Count the cleanup up live, so its speed is visible every time.
-            drawSymbol("sparkles", at: NSPoint(x: 14 + 8, y: body.midY))
-            drawText(cleaningText(cleaningTenths), in: NSRect(x: 14 + 16 + 8, y: body.minY, width: body.width - 54, height: body.height),
-                     color: NSColor(white: 1, alpha: 0.9))
+            let elapsed = String(format: "%.1f s", Double(cleaningTenths) / 10)
+            drawBars(in: NSRect(x: 14, y: body.minY + 9, width: 44, height: body.height - 18))
+            drawText(elapsed, in: NSRect(x: 64, y: body.minY, width: body.width - 76, height: body.height),
+                     color: NSColor(white: 1, alpha: 0.85))
         } else {
             drawBars(in: body.insetBy(dx: 16, dy: 9))
         }
-    }
-
-    /// A white SF Symbol centred on `center`, as the status marks are.
-    private func drawSymbol(_ name: String, at center: NSPoint) {
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold)) else { return }
-        let tinted = NSImage(size: image.size, flipped: false) { rect in
-            image.draw(in: rect)
-            NSColor(white: 1, alpha: 0.9).set()
-            rect.fill(using: .sourceAtop)
-            return true
+        if drawTimerChip {
+            let chipWidth = bounds.width - body.maxX - Self.timerGap
+            let chipRect = NSRect(
+                x: body.maxX + Self.timerGap,
+                y: body.midY - Self.timerHeight / 2,
+                width: chipWidth,
+                height: Self.timerHeight
+            )
+            let chipPath = NSBezierPath(
+                roundedRect: chipRect.insetBy(dx: 0.5, dy: 0.5),
+                xRadius: Self.timerHeight / 2, yRadius: Self.timerHeight / 2
+            )
+            NSColor(white: 0.07, alpha: 0.92).setFill()
+            chipPath.fill()
+            NSColor(white: 1, alpha: 0.14).setStroke()
+            chipPath.stroke()
+            let recordingElapsed = recordingTimerText
+            drawText(recordingElapsed, in: chipRect, color: NSColor(white: 1, alpha: 0.88),
+                     font: Self.timerFont, alignment: .center)
         }
-        tinted.draw(in: NSRect(x: center.x - image.size.width / 2, y: center.y - image.size.height / 2,
-                               width: image.size.width, height: image.size.height))
     }
 
     /// Drop the oldest whole words when live text overflows the compact width.

@@ -83,10 +83,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private lazy var tonedEmoji: [String: Emoji] = EmojiData.toned(EmojiStore.categories())
   private var barHeightConstraint: NSLayoutConstraint?
   /// The suggestion bar's height, taller while emoji search uses its place, and by the search field's row while
-  /// the emoji panel covers it.
+  /// the emoji panel covers it (more while the panel browses every emoji).
   private var barHeight: CGFloat {
     if emojiSearch != nil { return EmojiSearchBar.height }
-    return emojiPanel == nil ? SuggestionBar.height : SuggestionBar.height + EmojiPanel.searchHeight
+    return emojiPanel == nil ? SuggestionBar.height : SuggestionBar.height + EmojiPanel.searchHeight + emojiBrowseHeight
+  }
+
+  /// What the expanded emoji panel adds to the keyboard's height (#384).
+  private var emojiBrowseHeight: CGFloat {
+    guard let p = emojiPanel, p.expanded else { return 0 }
+    let screen = view.window?.windowScene?.screen.bounds.height ?? 0
+    return EmojiPanel.browseExtra(panel: SuggestionBar.height + EmojiPanel.searchHeight + keyboardView.layout.height, screenHeight: screen)
   }
 
   override func viewDidLoad() {
@@ -615,15 +622,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   static func returnLabel(_ t: UIReturnKeyType, _ lang: KeyboardLanguage) -> String {
-    let es = lang == .spanish
+    let names = lang.info.returnActions  // go, search, send, next, done, join
     switch t {
-    case .go: return es ? "ir" : "go"
-    case .search, .google, .yahoo: return es ? "buscar" : "search"
-    case .send: return es ? "enviar" : "send"
-    case .next: return es ? "siguiente" : "next"
-    case .done: return es ? "OK" : "done"
-    case .join: return es ? "unirse" : "join"
-    default: return es ? "intro" : "return"
+    case .go: return names[0]
+    case .search, .google, .yahoo: return names[1]
+    case .send: return names[2]
+    case .next: return names[3]
+    case .done: return names[4]
+    case .join: return names[5]
+    default: return lang.info.returnKey
     }
   }
 
@@ -990,6 +997,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     p.onDelete = { [weak self] in self?.edit("delete") { $0.delete() } }
     p.onSearch = { [weak self] in self?.startEmojiSearch() }
+    p.onExpand = { [weak self] _ in
+      guard let self else { return }
+      if hasFullAccess { haptics.impactOccurred(intensity: 0.6) }
+      resizeBar()
+      view.layoutIfNeeded()  // the panel gets its new size now and keeps its category in view
+    }
     p.onLetters = { [weak self] in
       guard let self else { return }
       if keyboardView.layout.page != .letters { relayout(page: .letters) }  // ABC means letters, from any page
@@ -1051,12 +1064,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   private func resizeBar() {
-    barHeightConstraint?.constant = barHeight
     updateHeight()
     refresh()
   }
 
   private func updateHeight() {
+    // the bar's own height too: the expanded emoji panel's share of it follows the screen, which a rotation changes
+    barHeightConstraint?.constant = barHeight
     if panel.isCompact, !panel.isHidden {
       heightConstraint?.constant = panel.preferredCompactHeight
     } else if let h = historyPanel, h.ready {

@@ -759,8 +759,10 @@ struct HistoryCard: View {
 
     private var actions: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
+            // the one part that gives way in a narrow window: a long app name truncates, the buttons stay whole
             Text(entry.app.isEmpty ? when : "\(when) · \(entry.app)")
-                .foregroundStyle(.secondary).lineLimit(1)
+                .foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                .layoutPriority(-1)
             if raw != nil {
                 Button { heard.toggle() } label: {
                     HStack(spacing: 3) {
@@ -770,6 +772,7 @@ struct HistoryCard: View {
                 }
                 .buttonStyle(.link)
                 .help("The words before cleanup")
+                .fixedSize()
             }
             Button {
                 NSPasteboard.general.clearContents()
@@ -780,9 +783,9 @@ struct HistoryCard: View {
                 Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
             }
             .buttonStyle(.link)
+            .fixedSize()
         }
         .font(.callout)
-        .fixedSize()
     }
 }
 
