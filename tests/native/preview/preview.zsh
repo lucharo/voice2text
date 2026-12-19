@@ -1,5 +1,5 @@
 #!/bin/zsh
-# PROTOTYPE: renders the Mac app's window and pill offscreen to PNGs at 2x, light and dark, on real data.
+# Renders the Mac app's window and pill offscreen to PNGs at 2x, light and dark, on real data.
 #   tests/native/preview/preview.zsh OUT_DIR [--only NAME]
 # DATA (default: .preview in the repo, git-ignored) holds a copy, never the original:
 #   home/config.toml, home/history/history.sqlite   copied from ~/.v2t

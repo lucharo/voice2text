@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// PROTOTYPE preview harness (tests/native/preview, never shipped): renders the menu app's real window views
+// Preview harness (tests/native/preview, never shipped): renders the menu app's real window views
 // (AppWindow.swift) and the real dictation pill (PillView, from Voice2Text.swift) offscreen at 2x, fed with a
 // copy of a user's config and history, so the app's look can be checked without running a second copy of
 // Voice2Text (whose bundle ID would take the installed app's Microphone and Accessibility grants).
@@ -69,57 +69,7 @@ final class Shots {
                               ("cancelled", "cancelled"), ("ready", "status")] {
             list.append(Shot(name: "pill-\(name)") { self.pill(name: name, phase: phase, file: $0) })
         }
-        // the prototype's options (Variants.swift)
-        list.append(Shot(name: "optA-1") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowA(state: s, data: d, page: .models) } })
-        list.append(Shot(name: "optA-2") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowA(state: s, data: d, page: .history) } })
-        list.append(Shot(name: "optA-3") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowA(state: s, data: d, page: .general) } })
-        list.append(Shot(name: "optB-1") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowB(state: s, data: d, page: .home) } })
-        list.append(Shot(name: "optB-2") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowB(state: s, data: d, page: .settings) } })
-        list.append(Shot(name: "optC-1") { self.window(size: NSSize(width: 460, height: 600), file: $0) { s, d in WindowC(state: s, data: d, history: false) } })
-        list.append(Shot(name: "optC-2") { self.window(size: NSSize(width: 460, height: 600), file: $0) { s, d in WindowC(state: s, data: d, history: true) } })
-        for option in ["now", "A", "B", "C"] {
-            list.append(Shot(name: "pill-option\(option)") { self.pillSheet(option, file: $0) })
-        }
         return list
-    }
-
-    lazy var preview = PreviewData(history: data.appendingPathComponent("home/history/history.sqlite"),
-                                   dictionary: data.appendingPathComponent("home/dictionary.txt"))
-
-    /// A prototype option's window: any view on the real state and the copied history.
-    func window<V: View>(size: NSSize, file: String, @ViewBuilder _ make: (AppState, PreviewData) -> V) {
-        let window = OffscreenWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size),
-                                     styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                                     backing: .buffered, defer: false)
-        window.titleVisibility = file.hasPrefix("optC") ? .hidden : .visible  // A and B name the page in the title bar
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
-        window.appearance = appearance
-        window.contentView = NSHostingView(rootView: make(state(), preview).environment(\.controlActiveState, .key))
-        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-        window.orderFrontRegardless()
-        settle(window)
-        saveWindow(window, file)
-        window.close()
-    }
-
-    func pillSheet(_ option: String, file: String) {
-        let state = state()
-        var now: [PillMoment: NSImage] = [:]
-        if option == "now" {
-            for (moment, name, phase) in [(PillMoment.recording, "recording", "recording"), (.words, "words", "recording"),
-                                          (.transcribing, "transcribing", "transcribing"), (.cleaning, "cleaning", "cleaning")] {
-                now[moment] = pillImage(name: name, phase: phase)
-            }
-        }
-        let sheet = PillSheet(option: option, hotkey: state.hotkeyName, device: preview.device, now: now)
-            .environment(\.colorScheme, appearance.name == .aqua ? .light : .dark)
-        let renderer = ImageRenderer(content: sheet)
-        renderer.scale = 2
-        guard let image = renderer.cgImage else { return }
-        let url = out.appendingPathComponent(file + ".png")
-        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
-        print(url.path)
     }
 
     // MARK: Data
@@ -154,13 +104,18 @@ final class Shots {
 
     // MARK: Window
 
+    var json: [String: Any] {
+        (try? Data(contentsOf: data.appendingPathComponent("config.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    }
+
     func window(section: WindowSection? = nil, onboarding: OnboardingStep? = nil, file: String) {
-        let state = state(phase: onboarding == .speechAndCleanup ? "idle" : "idle")
+        let state = state()
         state.section = section ?? .general
         state.dictionary = PersonalDictionary(file: data.appendingPathComponent("home/dictionary.txt"), writer: "mac",
                                               recordsChanges: false)
-        state.inputDevice = preview.device
-        state.liveWords = preview.liveWords
+        state.inputDevice = "MacBook Pro Microphone"
+        state.liveWords = (json["settings"] as? [String: Any])?["transcription.live_transcript"] as? Bool ?? false
         state.dictionarySyncAvailable = true
         state.dictionarySyncOn = true
         state.dictionarySyncLine = "Synced with iCloud 2 min ago"
@@ -232,14 +187,6 @@ final class Shots {
         let size = phase == "cancelled" ? NSSize(width: 214, height: 34) : view.compactSize
         view.frame = NSRect(origin: .zero, size: size)
         return view
-    }
-
-    func pillImage(name: String, phase: String) -> NSImage {
-        let view = makePill(name: name, phase: phase)
-        let rep = bitmap(view)
-        let image = NSImage(size: view.bounds.size)
-        image.addRepresentation(rep)
-        return image
     }
 
     // MARK: Output
