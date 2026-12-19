@@ -227,10 +227,14 @@ flowchart LR
   written, and the keyboard never autocorrects them. **Replace** turns what v2t heard into what you
   want written (whole words, any capitalisation); it runs after cleanup, whether cleanup is on or
   off. Letters spelled out one by one are joined first ("C L I" becomes "CLI"), as on the Mac. The longest heard side applies first, and a second line for the same heard side is ignored.
-  The file format is the Mac app's, so you can paste your Mac dictionary into **Edit as text**.
-  **Sync with iCloud**, at the bottom, keeps the dictionary and the words you keep on the keyboard
+  One field at the top adds either: type a word, or `heard => written`. Tap an entry to change it where
+  it stands, swipe left to delete it, or swipe right to move it to the other list. Tap a list's title
+  to fold it away; the **…** menu sorts both lists newest first, oldest first or A to Z.
+  The file format is the Mac app's, so you can paste your Mac dictionary into **Edit as text**, in the **…** menu.
+  iCloud sync keeps the dictionary and the words you keep on the keyboard
   the same on your iPhones, iPads and the Mac menu app, through your private iCloud database,
-  encrypted; it is on unless you turn it off. Changes from another device reach this one in the background, usually
+  encrypted; it is on unless you turn it off. The line at the top of the tab says whether it is on and
+  when it last synced, with **Turn on** when it is off; **Sync with iCloud** in the **…** menu turns it off. Changes from another device reach this one in the background, usually
   within minutes, without opening v2t; after you force-quit v2t (swipe it away in the app switcher), they wait until you open it. A word you delete
   on one device goes from the others too. Comment lines in the file stay on each device, and
   nothing else syncs: not History, and never audio, which does not leave the device.
@@ -277,7 +281,7 @@ when you hold the space bar and slide. Their settings are in the app's **Setting
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.
-- **Learn from typing:** on by default, at the foot of the **Dictionary** tab. The keyboard counts words and
+- **Learn from typing:** on by default, under **Suggestions** at the foot of the **Dictionary** tab. The keyboard counts words and
   word pairs you type and keep (counts only, never sentences, never in password, one-time-code, card
   or secure fields) to adapt next-word suggestions, completions and autocorrect to how you write. A
   new word you type and keep three times stops being corrected and appears in suggestions. Counts

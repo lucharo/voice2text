@@ -22,13 +22,10 @@ import XCTest
 
     // a replacement the dictation must pass through: "simulator" is in the fixture clip
     openTab(app, "Dictionary")
-    if !app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 2) {
-      typeWithAppleKeyboard("simulator", into: app.textFields["v2t.dict.heard"], app: app)
-      app.textFields["v2t.dict.written"].tap()
-      app.textFields["v2t.dict.written"].typeText("iPhone Simulator")
-      app.buttons["v2t.dict.addReplacement"].tap()
+    if !dictionaryEntry(app, "iPhone Simulator").waitForExistence(timeout: 2) {
+      addToDictionary("simulator => iPhone Simulator", app: app)
     }
-    XCTAssertTrue(app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 5))
+    XCTAssertTrue(dictionaryEntry(app, "iPhone Simulator").waitForExistence(timeout: 5))
     app.terminate()
     app.launch()
     XCTAssertTrue(ready.waitForExistence(timeout: 120))
@@ -144,13 +141,10 @@ import XCTest
     // Use the preference set by the switch on subsequent launches, as a regular install would.
     app.launchEnvironment.removeValue(forKey: "V2T_KEYBOARD_RECORDS_ITSELF")
     openTab(app, "Dictionary")
-    if !app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 2) {
-      typeWithAppleKeyboard("simulator", into: app.textFields["v2t.dict.heard"], app: app)
-      app.textFields["v2t.dict.written"].tap()
-      app.textFields["v2t.dict.written"].typeText("iPhone Simulator")
-      app.buttons["v2t.dict.addReplacement"].tap()
+    if !dictionaryEntry(app, "iPhone Simulator").waitForExistence(timeout: 2) {
+      addToDictionary("simulator => iPhone Simulator", app: app)
     }
-    XCTAssertTrue(app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 5))
+    XCTAssertTrue(dictionaryEntry(app, "iPhone Simulator").waitForExistence(timeout: 5))
     app.terminate()
     app.launch()  // no mic session: the switch stays off
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))

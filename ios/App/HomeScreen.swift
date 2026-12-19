@@ -40,6 +40,9 @@ struct HomeTabs: View {
     .onOpenURL { url in
       if url.scheme == "v2t", url.host == "notes" { selectedTab = .notes }
     }
+    #if DEBUG
+    .onAppear { if ProcessInfo.processInfo.environment["V2T_TAB"] == "dictionary" { selectedTab = .dictionary } }
+    #endif
     .modifier(NoteSetupLinkModifier())
   }
 }

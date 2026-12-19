@@ -271,6 +271,36 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
     }
   }
 
+  /// Replaces the first line stored exactly as `line` (an `Item.line`) with `kind`, in place, so an edited entry
+  /// keeps its spot in the file. A term can become a replacement and back. Checked as `addTerm` and
+  /// `addReplacement` check, except against the entry being edited, so changing only its case is allowed.
+  func edit(_ line: String, to kind: Item.Kind) throws {
+    let new: String
+    let key: String
+    switch kind {
+    case .term(let term):
+      let t = term.trimmingCharacters(in: .whitespaces)
+      guard !t.isEmpty else { throw EntryError.empty }
+      guard !t.contains("=>"), !t.hasPrefix("#") else { throw EntryError.arrow }
+      new = t
+      key = "term:" + t.lowercased()
+    case .replacement(let heard, let written):
+      let h = heard.trimmingCharacters(in: .whitespaces), w = written.trimmingCharacters(in: .whitespaces)
+      guard !h.isEmpty, !w.isEmpty else { throw EntryError.empty }
+      guard !h.contains("=>"), !w.contains("=>"), !h.hasPrefix("#") else { throw EntryError.arrow }
+      new = "\(h) => \(w)"
+      key = "replace:" + h.lowercased()
+    }
+    try transaction {
+      var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+      guard let i = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == line }) else { return }
+      guard new != line else { return }
+      if items.contains(where: { $0.key == key && $0.line != line }) { throw EntryError.duplicate }
+      lines[i] = new
+      try write(lines.joined(separator: "\n"))
+    }
+  }
+
   /// Call inside `transaction`.
   private func append(_ line: String) throws {
     var t = text

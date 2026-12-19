@@ -150,6 +150,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     _iCloud = StateObject(wrappedValue: sync)
     // UI tests that start with nothing learned run without iCloud (below)
     if env["V2T_LAYOUT"] == nil { AppDelegate.iCloud = sync }
+    #if DEBUG
+    // screenshots of the Dictionary tab: a dictionary file to start from and an iCloud state to show
+    if let seed = env["V2T_SEED_DICTIONARY"], let text = try? String(contentsOfFile: seed, encoding: .utf8) { try? d.save(text) }
+    if let state = env["V2T_ICLOUD_PREVIEW"] {
+      sync.preview(state == "off" ? .off : state == "failed" ? .failed("The network connection was lost.") : .synced,
+                   lastSynced: Date().addingTimeInterval(-120))
+    }
+    #endif
   }
 
   var body: some Scene {
@@ -163,7 +171,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         .environmentObject(iCloud)
         // UI tests that start with nothing learned (V2T_LAYOUT) run without iCloud: the Simulator's store keeps
         // what an earlier test synced and would bring it back
-        .task { if ProcessInfo.processInfo.environment["V2T_LAYOUT"] == nil { iCloud.start() } }
+        .task {
+          let env = ProcessInfo.processInfo.environment
+          if env["V2T_LAYOUT"] == nil, env["V2T_ICLOUD_PREVIEW"] == nil { iCloud.start() }
+        }
         .onOpenURL { url in
           if url.scheme == "v2t", url.host == "dictate" { dictation.handleKeyboardLaunch() }
         }
@@ -458,102 +469,6 @@ struct KeyboardHandoffView: View {
     .onChange(of: dictation.state, initial: true) { _, state in
       if state == .needsApp, dictation.canDictate { dictation.cameFromKeyboard = false }
     }
-  }
-}
-
-/// Words to spell exactly, and replacements, as two lists with an add row each. Same file and format as the
-/// Mac app; "Edit as text" opens the file itself. Last, what the keyboard learns from typing.
-struct DictionaryView: View {
-  @EnvironmentObject var dictionary: PersonalDictionary
-  @EnvironmentObject var iCloud: ICloudSync
-  @Environment(\.scenePhase) private var scenePhase
-  @State private var term = ""
-  @State private var heard = ""
-  @State private var written = ""
-  @State private var error: String?
-
-  var body: some View {
-    let items = dictionary.items
-    List {
-      Section {
-        ForEach(items.filter { if case .term = $0.kind { true } else { false } }) { item in
-          Text(item.line)
-        }
-        .onDelete { remove($0, from: items.filter { if case .term = $0.kind { true } else { false } }) }
-        HStack {
-          TextField("Add a name or word", text: $term)
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .onSubmit(addTerm)
-            .accessibilityIdentifier("v2t.dict.term")
-          Button("Add", action: addTerm).disabled(term.trimmingCharacters(in: .whitespaces).isEmpty)
-            .accessibilityIdentifier("v2t.dict.addTerm")
-        }
-      } header: { Text("Spell exactly") } footer: {
-        Text("Names, products or jargon the recogniser gets wrong. Cleanup spells them as written here, and the keyboard never autocorrects them. A word you keep on the keyboard over its correction is added here.")
-      }
-
-      Section {
-        ForEach(items.filter { if case .replacement = $0.kind { true } else { false } }) { item in
-          if case .replacement(let h, let w) = item.kind {
-            HStack { Text(h); Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityLabel("becomes"); Text(w) }
-          }
-        }
-        .onDelete { remove($0, from: items.filter { if case .replacement = $0.kind { true } else { false } }) }
-        HStack {
-          TextField("Heard", text: $heard).textInputAutocapitalization(.never).autocorrectionDisabled()
-            .accessibilityIdentifier("v2t.dict.heard")
-          Image(systemName: "arrow.right").foregroundStyle(.secondary)
-          TextField("Written", text: $written).textInputAutocapitalization(.never).autocorrectionDisabled()
-            .onSubmit(addReplacement)
-            .accessibilityIdentifier("v2t.dict.written")
-          Button("Add", action: addReplacement)
-            .disabled(heard.trimmingCharacters(in: .whitespaces).isEmpty || written.trimmingCharacters(in: .whitespaces).isEmpty)
-            .accessibilityIdentifier("v2t.dict.addReplacement")
-        }
-      } header: { Text("Replace") } footer: {
-        Text("Applied to every dictation after cleanup, whole words, any capitalisation.")
-      }
-
-      Section { NavigationLink("Edit as text") { DictionaryTextView() } }
-      Section { ICloudSyncRow() }
-      Section("Suggestions") { PersonalLearningRows() }
-    }
-    .navigationTitle("Dictionary")
-    .onAppear { dictionary.reload() }
-    // back from another app, where the keyboard may have added a word (the text editor keeps its own draft)
-    .onChange(of: scenePhase) { _, phase in if phase == .active { dictionary.reload() } }
-    .alert("Couldn't add that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-      Button("OK", role: .cancel) {}
-    } message: { Text(error ?? "") }
-  }
-
-  func addTerm() {
-    do { try dictionary.addTerm(term); term = ""; iCloud.sync() } catch { self.error = error.localizedDescription }
-  }
-
-  func addReplacement() {
-    do { try dictionary.addReplacement(heard: heard, written: written); heard = ""; written = ""; iCloud.sync() } catch { self.error = error.localizedDescription }
-  }
-
-  func remove(_ offsets: IndexSet, from items: [PersonalDictionary.Item]) {
-    for i in offsets { try? dictionary.remove(items[i].line) }
-    iCloud.sync()
-  }
-}
-
-/// The dictionary file as text, for pasting a list from the Mac app.
-struct DictionaryTextView: View {
-  @EnvironmentObject var dictionary: PersonalDictionary
-  @EnvironmentObject var iCloud: ICloudSync
-  @State private var draft = ""
-  @State private var snapshot = ""
-  var body: some View {
-    TextEditor(text: $draft)
-      .font(.body.monospaced())
-      .padding(.horizontal, 8)
-      .navigationTitle("Dictionary file")
-      .onAppear { dictionary.reload(); draft = dictionary.text; snapshot = draft }
-      .onDisappear { try? dictionary.saveEdit(draft, from: snapshot); iCloud.sync() }
   }
 }
 
