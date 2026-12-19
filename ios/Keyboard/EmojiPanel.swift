@@ -424,6 +424,8 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
   func setExpanded(_ on: Bool) {
     guard on != expanded else { return }
     closePickers()
+    // stops a fling or a bounce: left running, it carried on in the new layout (a pull down collapsed to flags)
+    grid.setContentOffset(grid.contentOffset, animated: false)
     let section = current >= 0 ? current : firstSection
     expanded = on
     flow.scrollDirection = on ? .vertical : .horizontal
@@ -461,7 +463,10 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
   /// The expanded grid let go pulled more than 40 pt down past its top: back to the strip, as a sheet's pull down.
   func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
     guard expanded, scrollView.contentOffset.y + scrollView.adjustedContentInset.top < -40 else { return }
-    setExpanded(false)
+    // on the next turn, once the grid's bounce back has begun, so setExpanded can stop it
+    DispatchQueue.main.async { [weak self] in
+      self?.setExpanded(false)
+    }
   }
 
   /// Lets go short of the distance and nothing changes.
