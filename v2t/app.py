@@ -926,6 +926,9 @@ class VoiceToText:
         self.wake: wake.Listener | None = None
         self.wake_state = ""
         self.wake_reopen = False  # its stream closed for a PortAudio re-init: open it again once idle
+        self.wake_generation = 0  # counts recordings: a piece heard before one is never acted on after it
+        self.wake_meter: wake.SilenceMeter | None = None  # ends a dictation the phrase started
+        self._wake_phrases: dict[int, str] = {}  # recording (id of its frames) -> the phrase it opens with
         self.input_device: str | None = None  # device the current recording uses
         self.open_phases: tuple[float, float, float] | None = None  # last open: devices, open, start
         self.devices_input_id: int | None = None  # CoreAudio's default input at PortAudio's last init
@@ -1353,6 +1356,9 @@ class VoiceToText:
             meter = getattr(self.frames, "meter", None)
             if meter is not None:
                 meter.add(time.perf_counter(), len(indata))
+            silence = self.wake_meter
+        if silence is not None:  # a dictation the wake phrase started: its own audio says when it ends
+            silence.add(indata[:, 0])
         if self.shown:  # a tap or a chord stays invisible
             self._send_level(indata)
 
@@ -1361,6 +1367,7 @@ class VoiceToText:
         this is what guarantees the last block is in `frames` before they are read."""
         with self.frames_lock:
             self.recording = False
+            self.wake_meter = None
 
     def _send_level(self, block: np.ndarray) -> None:
         """Send the input level (RMS, full scale 1) to the pill's waveform.
@@ -1436,6 +1443,8 @@ class VoiceToText:
         with self.lifecycle_lock:
             if self.stopping or self.reloading or self.recording or self.processing:
                 return
+            self.wake_generation += 1  # a wake phrase heard before this start is stale from here on
+            self.wake_meter = None  # only _start_from_wake attaches one, to its own recording
             self.starting = True  # an Esc meanwhile is kept and queued (key_down)
             try:
                 self._open_microphone(show, resume)
@@ -1675,6 +1684,7 @@ class VoiceToText:
         target_app: tuple[str | None, str | None] | None = None,
     ):
         next_state, error_message, levels = "idle", "", None
+        wake_phrase = self._wake_phrases.pop(id(frames), None)
         if target_app is None:
             target_app = self._job_target_apps.pop(id(frames), None)
         else:
@@ -1713,6 +1723,7 @@ class VoiceToText:
                     streamed=False,
                     levels=levels,
                     target_app=target_app,
+                    wake_phrase=wake_phrase,
                 )
             except Exception as error:
                 next_state, error_message = "error", f"{type(error).__name__}: {error}"
@@ -1920,6 +1931,7 @@ class VoiceToText:
         0.56 s of audio; it never reaches the pieces or the pasted text.
         """
         next_state, error_message, pieces = "idle", "", None
+        wake_phrase = self._wake_phrases.pop(id(live.frames), None)  # a dictation the wake phrase started
         handed_back = False  # decoding broke while held: release decodes whole-file
         raw_text = None  # set once some decoder produced the text
         levels = None  # set once the recording's audio is in hand
@@ -2059,6 +2071,7 @@ class VoiceToText:
                 stt_s,
                 streamed=streamed,
                 levels=levels,
+                wake_phrase=wake_phrase,
                 early=early,
                 target_app=live.target_app,
             )
@@ -2097,6 +2110,7 @@ class VoiceToText:
                             streamed=False,
                             levels=levels,
                             target_app=live.target_app,
+                            wake_phrase=wake_phrase,
                         )
                     else:
                         self._no_speech(live.duration, levels, stt_s)
@@ -2234,14 +2248,21 @@ class VoiceToText:
         levels: dict | None = None,
         early: EarlyCleanup | None = None,
         target_app: tuple[str | None, str | None] | None = None,
+        wake_phrase: str | None = None,
     ) -> None:
         """Process, paste and record one transcription. Raises on failure.
 
         With `early`, the segments it cleaned while recording are kept and only the
         rest of `raw_text` is cleaned now, unless the text no longer begins with them.
+        With `wake_phrase`, the dictation that phrase started: the phrase is taken off the text first.
         """
         if self.cancel_requested:
             return
+        if wake_phrase:
+            raw_text = wake.strip_phrase(raw_text, wake_phrase)
+            if not raw_text.strip():
+                logger.info("Only the wake phrase was said: nothing to paste")
+                return
         levels = levels or {}
         processing_mode, _mode_source = self._processing_mode_for(target_app)
         app_label = (target_app[0] or target_app[1]) if target_app else None
@@ -2411,12 +2432,9 @@ class VoiceToText:
             logger.warning("Wake phrase: this Mac has no microphone of its own, so v2t is not listening for it")
             return
         listener = wake.Listener(
-            heard=lambda piece, ended_at: self.jobs.put(wake.Heard(piece, ended_at)),
-            silent=self._wake_silence,
-            dictating=lambda: self.recording and self.trigger == "wake",
+            heard=lambda piece, ended_at: self.jobs.put(wake.Heard(piece, ended_at, self.wake_generation)),
+            busy=lambda: self.recording or self.starting or self.processing,
             device=device,
-            rate=self.cfg.sample_rate,
-            silence_s=self.cfg.wake_silence_s,
         )
         try:
             listener.start()
@@ -2445,28 +2463,40 @@ class VoiceToText:
         opens with the phrase. Nothing it hears is logged or kept unless it is the phrase."""
         with self.lifecycle_lock:
             busy = (self.stopping or self.reloading or self.recording or self.starting or self.processing
-                    or self.stt is None or self.stt_pending or self.wake is None)
+                    or self.stt is None or self.stt_pending or self.wake is None
+                    or heard.generation != self.wake_generation)  # heard before a dictation since
         if busy or wake.others_recording({os.getpid(), os.getppid()}):
             return  # a dictation in hand, or a call: its speech is not for v2t
-        text = self._transcribe_whole(heard.piece)
+        rate = self.cfg.sample_rate
+        text = self._transcribe_whole(wake.resample(heard.piece, wake.RATE, rate))
         if not wake.matches(text, self.cfg.wake_phrase):
             return
         logger.info(f'Heard "{self.cfg.wake_phrase}": dictating hands-free until a {self.cfg.wake_silence_s} s pause')
-        self._start_from_wake(self.wake.since(heard.ended_at) if self.wake else np.zeros(0, dtype=np.float32))
+        listener = self.wake
+        if listener is None:
+            return
+        # the dictation starts with the piece that held the phrase ("start dictating, buy milk" said in one breath)
+        # and what came after it; the phrase itself is taken off its text (_deliver)
+        spoken = np.concatenate([heard.piece, listener.since(heard.ended_at)])
+        self._start_from_wake(wake.resample(spoken, wake.RATE, rate), listener.floor_db())
 
-    def _start_from_wake(self, after: np.ndarray) -> None:
-        """A hands-free dictation from the wake phrase, starting with what was said after it (`after`, the
-        listener's last seconds), so words said straight after the phrase are kept."""
-        resume = (Capture([after.reshape(-1, 1)]), len(after) / self.cfg.sample_rate) if len(after) else None
+    def _start_from_wake(self, spoken: np.ndarray, floor_db: float) -> None:
+        """A hands-free dictation from the wake phrase, starting from `spoken` (the phrase's piece and what
+        followed, at the capture rate), ended by `wake.silence_s` without speech over `floor_db` or by the hotkey."""
+        resume = (Capture([spoken.reshape(-1, 1)]), len(spoken) / self.cfg.sample_rate) if len(spoken) else None
         with self.lifecycle_lock:
             if self.recording or self.processing or self.stopping:
                 return
             self.trigger = "wake"
         self.start_recording(show=True, resume=resume)
         with self.lifecycle_lock:
-            if self.recording:
-                self.latched = True  # the hotkey stops it, as it stops a double-tap's dictation
-                self._set_state("recording", partial=self.partial)
+            if not self.recording:
+                return
+            self.latched = True  # the hotkey stops it, as it stops a double-tap's dictation
+            self._wake_phrases = {id(self.frames): self.cfg.wake_phrase}
+            silent = lambda: threading.Thread(target=self._wake_silence, name="v2t-wake-silence", daemon=True).start()  # noqa: E731
+            self.wake_meter = wake.SilenceMeter(floor_db, self.cfg.wake_silence_s, silent)
+            self._set_state("recording", partial=self.partial)
 
     def _wake_silence(self) -> None:
         """The listener heard nothing for wake.silence_s in a dictation the phrase started: end it."""
@@ -2474,6 +2504,7 @@ class VoiceToText:
             if not (self.recording and self.trigger == "wake" and self.latched):
                 return
             self.latched = False
+            self.wake_meter = None
         logger.info(f"{self.cfg.wake_silence_s} s of silence: stopping the dictation the wake phrase started")
         self.stop_recording()
 

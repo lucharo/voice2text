@@ -18,10 +18,21 @@ RATE = 16000
 
 
 class Heard(NamedTuple):
-    """A piece of speech the listener heard, for the engine's model thread, and when (listener clock) it ended."""
+    """A piece of speech the listener heard (16 kHz), for the engine's model thread: when it ended (listener clock),
+    and the engine's recording count then, so a piece heard before a dictation is never acted on after it."""
 
     piece: np.ndarray
     ended_at: float
+    generation: int = 0
+
+
+def resample(audio: np.ndarray, rate: int, to: int) -> np.ndarray:
+    """Linear resampling, enough for speech the model transcribes: the listener runs at 16 kHz whatever the
+    engine's capture rate (audio.sample_rate may be 48 kHz)."""
+    if rate == to or not len(audio):
+        return audio.astype(np.float32, copy=False)
+    count = int(round(len(audio) * to / rate))
+    return np.interp(np.arange(count) * rate / to, np.arange(len(audio)), audio).astype(np.float32)
 
 
 class Segmenter:
@@ -104,6 +115,18 @@ def words(text: str) -> list[str]:
     return re.sub(r"[^a-z0-9 ]", " ", text.lower()).split()
 
 
+def strip_phrase(text: str, phrase: str) -> str:
+    """`text` without the phrase it opens with (and the punctuation after it), as typed: "Start dictating, buy
+    milk." → "buy milk."; unchanged when it does not open with the phrase."""
+    if not matches(text, phrase):
+        return text
+    spans = list(re.finditer(r"[A-Za-z0-9]+", text))
+    count = len(words(phrase))
+    if len(spans) < count:
+        return text
+    return text[spans[count - 1].end():].lstrip(" \t,.;:!?-\u2013\u2014")
+
+
 def matches(text: str, phrase: str, *, close: float = 0.75) -> bool:
     """Whether `text` opens with `phrase`: word for word, or letter by letter at least `close` alike, which covers
     one sound misheard ("stop dictating" for "start dictating"). The measured false-start rate holds for 0.75."""
@@ -170,31 +193,29 @@ def others_recording(own_pids: set[int]) -> bool:
 
 
 class Listener:
-    """Keeps the Mac's own microphone open while the engine is idle, cuts what it hears into speech pieces and
-    hands each to `heard(piece, ended_at)`, which the engine transcribes on its model thread.
+    """Keeps the Mac's own microphone open (at 16 kHz) while the engine is idle, cuts what it hears into speech
+    pieces and hands each to `heard(piece, ended_at)`, which the engine transcribes on its model thread.
 
-    While a dictation the phrase started records (`dictating()` true), it watches for the end instead: after
-    `silence_s` without speech it calls `silent()`. It keeps the last few seconds, so the engine can start that
-    dictation from the words said right after the phrase (`since`). Its own stream, apart from the dictation's:
-    the dictation may record from another input, and closing this one on every key press would slow each start.
+    While any dictation records or is processed (`busy()`), it hands nothing on. It keeps its last few seconds, so
+    the engine can start a dictation from the words said right after the phrase (`since`). Its own stream, apart
+    from the dictation's: the dictation may record from another input, and closing this one on every key press would
+    slow each start.
     """
 
     KEEP_S = 4.0
 
-    def __init__(self, heard, silent, dictating, *, device: int | None, rate: int = RATE, silence_s: float = 3.0,
-                 open_stream=None, clock=None):
+    def __init__(self, heard, busy, *, device: int | None, open_stream=None, clock=None):
         import queue
         import threading
         import time
 
-        self.heard, self.silent, self.dictating = heard, silent, dictating
-        self.device, self.rate, self.silence_s = device, rate, silence_s
+        self.heard, self.busy = heard, busy
+        self.device, self.rate = device, RATE
         self.clock = clock or time.monotonic
         self.blocks: queue.Queue = queue.Queue()
         self.recent: collections.deque[tuple[float, np.ndarray]] = collections.deque()
         self.recent_lock = threading.Lock()
         self.segmenter = Segmenter()
-        self.last_speech = self.clock()
         self.stream = None
         self.open_stream = open_stream or self._open
         self.worker: threading.Thread | None = None
@@ -249,13 +270,18 @@ class Listener:
         self.blocks.put((self.clock(), indata[:, 0].copy()))  # the CoreAudio thread only queues
 
     def since(self, at: float) -> np.ndarray:
-        """What the microphone heard from `at` (the listener's clock) until now."""
+        """What the microphone heard from `at` (the listener's clock) until now, at 16 kHz."""
         with self.recent_lock:
-            parts = [block for start, block in self.recent if start + len(block) / self.rate > at]
-            first = next((start for start, block in self.recent if start + len(block) / self.rate > at), at)
-        audio = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
-        skip = max(0, int((at - first) * self.rate))
-        return audio[skip:]
+            kept = [(start, block) for start, block in self.recent if start + len(block) / self.rate > at]
+        if not kept:
+            return np.zeros(0, dtype=np.float32)
+        audio = np.concatenate([block for _start, block in kept])
+        return audio[max(0, int(round((at - kept[0][0]) * self.rate))):]
+
+    def floor_db(self) -> float:
+        """The room's noise floor, as the segmenter has it now: what a dictation's silence is measured against."""
+        history = self.segmenter.history
+        return float(np.percentile(history, 20)) if len(history) >= 10 else self.segmenter.floor_dbfs
 
     def _work(self) -> None:
         while self.running:
@@ -265,26 +291,39 @@ class Listener:
             self.feed(*item)
 
     def feed(self, at: float, block: np.ndarray) -> None:
-        """One block from the microphone, `at` the time it came: kept, then segmented or watched for silence."""
+        """One block from the microphone, `at` the time it came: kept, then cut into pieces unless the engine is
+        busy with a dictation."""
         with self.recent_lock:
             self.recent.append((at, block))
             while self.recent and self.recent[0][0] < at - self.KEEP_S:
                 self.recent.popleft()
-        if self.dictating():
-            if Segmenter.level(block) > self._speech_level():
-                self.last_speech = at
-            elif at - self.last_speech >= self.silence_s:
-                self.last_speech = at
-                self.silent()
-            self.segmenter.history.append(Segmenter.level(block))
-            self.segmenter.piece, self.segmenter.loud = [], 0  # no phrase is looked for while dictating
+        if self.busy():
+            self.segmenter.piece, self.segmenter.loud = [], 0  # nothing said during a dictation is a phrase
             return
-        self.last_speech = at
         end = at + len(block) / self.rate
         for piece in self.segmenter.feed(block):
             self.heard(piece, end)
 
-    def _speech_level(self) -> float:
-        history = self.segmenter.history
-        floor = float(np.percentile(history, 20)) if len(history) >= 10 else Segmenter().floor_dbfs
-        return max(floor + self.segmenter.margin_db, self.segmenter.floor_dbfs)
+
+class SilenceMeter:
+    """Ends a dictation the phrase started: `silent()` once, after `silence_s` with no block louder than the room
+    before it (`floor_db`, measured before the dictation and never raised by the dictation's own speech, so a long
+    monologue never reads as quiet). Fed the dictation's own blocks, from its audio callback."""
+
+    def __init__(self, floor_db: float, silence_s: float, silent, *, margin_db: float = 9.0,
+                 floor_dbfs: float = -55.0, clock=None):
+        import time
+
+        self.threshold = max(floor_db + margin_db, floor_dbfs)
+        self.silence_s, self.silent = silence_s, silent
+        self.clock = clock or time.monotonic
+        self.last_speech = self.clock()
+        self.fired = False
+
+    def add(self, block: np.ndarray) -> None:
+        now = self.clock()
+        if Segmenter.level(block) > self.threshold:
+            self.last_speech = now
+        elif not self.fired and now - self.last_speech >= self.silence_s:
+            self.fired = True
+            self.silent()

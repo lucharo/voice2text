@@ -1522,20 +1522,18 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(wake.built_in_input(devices), 3)
         self.assertIsNone(wake.built_in_input(devices[:3]), "a headset's microphone is never opened")
 
-    def _listener(self, **kwargs):
-        heard, silent, dictating = [], [], {"on": False}
+    def _listener(self):
+        heard, busy = [], {"on": False}
         listener = wake.Listener(
             heard=lambda piece, at: heard.append((piece, at)),
-            silent=lambda: silent.append(True),
-            dictating=lambda: dictating["on"],
+            busy=lambda: busy["on"],
             device=0,
             open_stream=lambda callback: mock.Mock(),
-            **kwargs,
         )
-        return listener, heard, silent, dictating
+        return listener, heard, busy
 
     def test_wake_listener_hands_on_speech_and_keeps_the_words_after_it(self):
-        listener, heard, _silent, _dictating = self._listener()
+        listener, heard, busy = self._listener()
         quiet = np.full(1600, 0.001, dtype=np.float32)
         loud = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
         at = 0.0
@@ -1545,61 +1543,93 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(len(heard), 1)
         piece, ended = heard[0]
         self.assertGreater(len(piece), 8 * 1600 * 0.9)
+        self.assertLess(listener.floor_db(), -55, "the room's floor, from its quiet")
         after = listener.since(ended - 0.2)
         self.assertEqual(len(after), int(round((at - (ended - 0.2)) * 16000)), "from then until now, to the sample")
         self.assertEqual(len(listener.since(-1)), 34 * 1600, "all 3.4 s heard so far")
+        busy["on"] = True  # a dictation: nothing said now is handed on, though it is kept
+        for block in [loud] * 8 + [quiet] * 6:
+            listener.feed(at, block)
+            at += 0.1
+        self.assertEqual(len(heard), 1)
         for _ in range(60):
             listener.feed(at, quiet)
             at += 0.1
         self.assertLessEqual(len(listener.since(-1)), (listener.KEEP_S + 0.1) * 16000, "then its last few seconds only")
 
-    def test_wake_dictation_ends_after_the_set_silence(self):
-        listener, heard, silent, dictating = self._listener(silence_s=3)
-        loud = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
+    def test_wake_dictation_ends_after_the_set_silence_however_long_the_speech(self):
+        now = {"t": 0.0}
+        silent = []
+        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(now["t"]), clock=lambda: now["t"])
+        speech = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
         quiet = np.full(1600, 0.001, dtype=np.float32)
-        at = 0.0
-        for block in [quiet] * 20:  # the room, before
-            listener.feed(at, block)
-            at += 0.1
-        dictating["on"] = True
-        for block in [loud] * 10 + [quiet] * 29:  # speech, then 2.9 s of quiet
-            listener.feed(at, block)
-            at += 0.1
+        for block in [speech] * 300:  # 30 s of steady speech: the room's floor never rises to meet it
+            meter.add(block)
+            now["t"] += 0.1
+        self.assertEqual(silent, [], "a long monologue never reads as quiet")
+        for block in [quiet] * 29:
+            meter.add(block)
+            now["t"] += 0.1
         self.assertEqual(silent, [], "not yet: 2.9 s")
-        listener.feed(at, quiet)
-        listener.feed(at + 0.1, quiet)
-        self.assertEqual(silent, [True])
-        self.assertEqual(heard, [], "no phrase is looked for while dictating")
+        for block in [quiet] * 10:
+            meter.add(block)
+            now["t"] += 0.1
+        self.assertEqual(len(silent), 1, "once, after 3 s")
+
+    def test_wake_phrase_is_taken_off_the_dictation_it_starts(self):
+        cases = {
+            "Start dictating, buy milk.": "buy milk.",
+            "Stop dictating. Send the report today": "Send the report today",
+            "Start dictating.": "",
+            "Buy milk.": "Buy milk.",  # no phrase heard: nothing taken
+        }
+        self.assertEqual({text: wake.strip_phrase(text, "start dictating") for text in cases}, cases)
 
     def _wake_voice(self, heard_text: str):
         voice, _tap = self._tapper()
         voice.cfg.wake_enabled = True
         voice.cfg.wake_phrase = "start dictating"
         voice.stt = mock.Mock(sample_rate=16000, decode=mock.Mock(return_value=heard_text))
-        voice.wake = mock.Mock(since=mock.Mock(return_value=np.full(8000, 0.25, dtype=np.float32)))
+        voice.wake = mock.Mock(since=mock.Mock(return_value=np.full(8000, 0.25, dtype=np.float32)),
+                               floor_db=mock.Mock(return_value=-60.0))
         voice.wake_state = "listening"
         others = mock.patch.object(app.wake, "others_recording", return_value=False)
         others.start()
         self.addCleanup(others.stop)
         return voice
 
-    def test_wake_phrase_starts_a_hands_free_dictation_with_the_words_after_it(self):
+    def test_wake_phrase_starts_a_hands_free_dictation_from_the_phrase_and_what_follows(self):
         voice = self._wake_voice("Start dictating.")
+        piece = np.full(16000, 0.5, dtype=np.float32)
 
-        voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 12.0))
+        voice._check_wake(wake.Heard(piece, 12.0, voice.wake_generation))
 
         self.assertTrue(voice.recording)
         self.assertTrue(voice.latched, "the hotkey stops it, as it stops a double-tap's dictation")
         self.assertEqual(voice.trigger, "wake")
         voice.wake.since.assert_called_once_with(12.0)
-        np.testing.assert_array_equal(voice.frames[0][:, 0], np.full(8000, 0.25, dtype=np.float32))
+        # "start dictating, buy milk" in one breath: the piece that held the phrase comes too
+        np.testing.assert_array_equal(voice.frames[0][:, 0], np.concatenate([piece, np.full(8000, 0.25, dtype=np.float32)]))
+        self.assertEqual(voice._wake_phrases, {id(voice.frames): "start dictating"})
+        self.assertIsInstance(voice.wake_meter, wake.SilenceMeter)
+        self.assertEqual(voice.wake_meter.threshold, -51.0, "silence measured against the room before the phrase")
         status = config.read_status()
         self.assertEqual((status["state"], status["hands_free"], status["wake"]), ("recording", True, "listening"))
+
+    def test_wake_at_a_48_khz_capture_rate_transcribes_and_records_at_that_rate(self):
+        voice = self._wake_voice("Start dictating.")
+        voice.cfg.sample_rate = 48000
+        voice.stt.sample_rate = 48000
+
+        voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 12.0, voice.wake_generation))
+
+        self.assertEqual(len(voice.stt.decode.call_args.args[0]), 48000, "the listener's 16 kHz, resampled")
+        self.assertEqual(len(voice.frames[0]), (16000 + 8000) * 3)
 
     def test_wake_ignores_speech_that_only_mentions_the_phrase(self):
         voice = self._wake_voice("Did you say start dictating?")
 
-        voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 12.0))
+        voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 12.0, voice.wake_generation))
 
         self.assertFalse(voice.recording)
         voice.wake.since.assert_not_called()
@@ -1607,23 +1637,50 @@ class V2TSmokeTests(unittest.TestCase):
     def test_wake_waits_while_another_app_records_or_a_dictation_is_in_hand(self):
         voice = self._wake_voice("Start dictating.")
         with mock.patch.object(app.wake, "others_recording", return_value=True):
-            voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 12.0))
+            voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 12.0, voice.wake_generation))
         voice.processing = True
-        voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 13.0))
+        voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 13.0, voice.wake_generation))
 
         self.assertFalse(voice.recording)
         voice.stt.decode.assert_not_called()  # a call's speech is never even transcribed
 
+    def test_a_phrase_heard_before_a_dictation_is_never_acted_on_after_it(self):
+        voice = self._wake_voice("Start dictating.")
+        heard = wake.Heard(np.zeros(16000, dtype=np.float32), 12.0, voice.wake_generation)
+        voice.start_recording(show=False)  # the hotkey, before the model thread got to the piece
+        voice.cancel_recording()
+
+        voice._check_wake(heard)
+
+        self.assertFalse(voice.recording)
+        voice.stt.decode.assert_not_called()
+
     def test_silence_ends_a_wake_dictation(self):
         voice = self._wake_voice("Start dictating.")
-        voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 12.0))
+        voice._check_wake(wake.Heard(np.zeros(16000, dtype=np.float32), 12.0, voice.wake_generation))
 
-        voice._wake_silence()
+        voice.wake_meter.silent()  # as its audio callback calls it, on a thread of its own
+        deadline = time.monotonic() + 2
+        while not voice.processing and time.monotonic() < deadline:  # set once the stop has queued the audio
+            time.sleep(0.01)
 
         self.assertFalse(voice.recording)
         self.assertTrue(voice.processing)
-        self.assertFalse(voice.jobs.empty())
-        self.assertGreater(voice.current_audio[1], 0.4, "the words after the phrase count")
+        self.assertIsNone(voice.wake_meter)
+        self.assertGreater(voice.current_audio[1], 0.4, "the phrase's piece and the words after it count")
+
+    def test_a_wake_dictation_pastes_its_words_without_the_phrase(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.stt = mock.Mock(transcribe=lambda path: "Start dictating, buy milk.")
+        voice.processing = True
+        frames = [np.ones((8, 1), dtype=np.float32)]
+        voice._wake_phrases[id(frames)] = "start dictating"
+        with mock.patch.object(voice, "paste_to_cursor") as paste:
+            voice.process_audio(frames, 1.0)
+        paste.assert_called_once_with("buy milk.")
+        self.assertEqual(voice._wake_phrases, {})
 
     def test_silence_never_ends_a_double_taps_dictation(self):
         voice, tap = self._tapper()
@@ -1633,6 +1690,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice._wake_silence()
 
         self.assertTrue(voice.recording, "a double-tap's dictation ends on the hotkey only")
+        self.assertIsNone(voice.wake_meter, "nor does it get a silence meter")
 
     def test_wake_settings_parse_and_refuse_nonsense(self):
         cfg = config.set_values([("wake.enabled", "true"), ("wake.phrase", "take a note"), ("wake.silence_s", "5")])
