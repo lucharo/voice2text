@@ -30,6 +30,8 @@ public struct LanguageInfo: Sendable {
   /// smileys and people, animals, food, activity, travel, objects, symbols, flags.
   public let emojiSearch: String
   public let emojiCategories: [String]
+  /// The emoji panel's arrow, read aloud: expanding to every emoji, and back to the usual panel.
+  public let emojiShowAll: String, emojiShowFewer: String
   /// Long-press menus in its own order, the letter it uses most first; the other keys keep Apple's English menus.
   public var accents: [String: [String]] = [:]
 
@@ -38,7 +40,8 @@ public struct LanguageInfo: Sendable {
     returnActions: ["go", "search", "send", "next", "done", "join"],
     emojiSearch: "Search Emoji",
     emojiCategories: ["Frequently Used", "Smileys & People", "Animals & Nature", "Food & Drink", "Activity", "Travel & Places",
-                      "Objects", "Symbols", "Flags"])
+                      "Objects", "Symbols", "Flags"],
+    emojiShowAll: "Show all emoji", emojiShowFewer: "Show fewer emoji")
 
   static let spanish = LanguageInfo(
     name: "Español", extraLetters: "ñ", euro: true, space: "espacio", returnKey: "intro",
@@ -46,6 +49,7 @@ public struct LanguageInfo: Sendable {
     emojiSearch: "Buscar emoji",
     emojiCategories: ["Usados con frecuencia", "Emoticonos y personas", "Animales y naturaleza", "Comida y bebida", "Actividad",
                       "Viajes y lugares", "Objetos", "Símbolos", "Banderas"],
+    emojiShowAll: "Ver todos los emoji", emojiShowFewer: "Ver menos emoji",
     accents: ["a": ["á", "à", "ä", "â", "ã", "å", "ā", "æ", "ª"], "e": ["é", "è", "ë", "ê", "ę", "ė", "ē"],
               "i": ["í", "ï", "ì", "î", "į", "ī"], "o": ["ó", "ò", "ö", "ô", "õ", "ø", "ō", "œ", "º"], "u": ["ú", "ü", "ù", "û", "ū"]])
 
@@ -55,5 +59,6 @@ public struct LanguageInfo: Sendable {
     emojiSearch: "Rechercher des emoji",
     emojiCategories: ["Fréquemment utilisés", "Émoticônes et personnes", "Animaux et nature", "Nourriture et boissons", "Activités",
                       "Voyages et lieux", "Objets", "Symboles", "Drapeaux"],
+    emojiShowAll: "Afficher tous les emoji", emojiShowFewer: "Afficher moins d’emoji",
     accents: ["e": ["é", "è", "ê", "ë", "ę", "ė", "ē"]])
 }

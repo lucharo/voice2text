@@ -271,7 +271,9 @@ when you hold the space bar and slide. Their settings are in the app's **Setting
   opens v2t's emoji panel; long-press an emoji for skin tones and tap **ABC** to go back. iOS's own
   globe below the keys switches keyboards. Where iOS draws no globe (iPads, Touch ID iPhones), v2t
   shows its own globe with the emoji key after it. The panel has a **Search Emoji** field, and while
-  you type, the suggestion bar's last slot offers the word's emoji (🍕 after "pizza").
+  you type, the suggestion bar's last slot offers the word's emoji (🍕 after "pizza"). Swipe up on the
+  panel, or tap the arrow by the category's name, to browse every emoji in a taller panel that scrolls
+  up and down; swipe down or tap the arrow again to go back.
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.

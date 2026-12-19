@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- Swipe up on the emoji panel, or tap the arrow by the category's name, to browse every emoji in a taller keyboard that scrolls up and down, each category under its name. The category buttons still jump between them, and search and skin tones work as before. Swipe down or tap the arrow again for the usual panel.
 - **Settings › Keyboard › Languages** adds Français: French suggestions, autocorrect, swipe, emoji words and key names, and French speech. Every language stays on QWERTY with accents on a long press, é first under e in French. **Layout** is now **Keys**, and says so: "Español (QWERTY with ñ)".
 - Autocorrect and swipe find words with œ, æ or ß typed the way a keyboard without those keys spells them ("coeur" for "cœur").
 - **Settings** › **My details** keeps your name, emails, phone numbers and address on the iPhone. In a form's email, phone, name or address field, the keyboard's suggestion bar offers them as chips; a tap fills the field.
