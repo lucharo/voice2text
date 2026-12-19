@@ -2000,6 +2000,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.pillStyle, pill.style.rawValue)
         assign(\.inputDevice, currentInputDevice ?? "")
         assign(\.liveWords, settings["transcription.live_transcript"] as? Bool ?? false)
+        assign(\.handsFree, phase == "recording" && status["hands_free"] as? Bool == true)
         MainActor.assumeIsolated {
             assign(\.dictionarySyncAvailable, dictionarySync.status != .unavailable)
             assign(\.dictionarySyncOn, dictionarySync.enabled)

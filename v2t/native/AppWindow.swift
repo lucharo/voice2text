@@ -172,6 +172,8 @@ final class AppState: ObservableObject {
     @Published var pillStyle = "caret"
     @Published var inputDevice = ""
     @Published var liveWords = false
+    /// A double-tap's (or Undo's) recording, which the next tap of the key stops.
+    @Published var handsFree = false
     /// The dictionary's iCloud sync, as the menu's Dictionary submenu shows it.
     @Published var dictionarySyncAvailable = false
     @Published var dictionarySyncOn = false
@@ -920,6 +922,7 @@ struct StatusFooter: View {
     private var line: (symbol: String, text: String, help: String) {
         switch state.phase {
         case "idle", "cancelled": ("waveform", "Ready", "Hold \(state.hotkeyName) to dictate; double-tap for hands-free")
+        case "recording" where state.handsFree: ("waveform.circle", "Recording…", "Tap \(state.hotkeyName) to stop; esc cancels")
         case "recording": ("waveform.circle", "Recording…", "Let go of \(state.hotkeyName) to paste; esc cancels")
         case "transcribing": ("ellipsis.circle", "Transcribing…", "Turning speech into text")
         case "cleaning": ("ellipsis.circle", "Cleaning up…", "Tidying the text")
