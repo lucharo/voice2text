@@ -172,6 +172,13 @@ final class AppState: ObservableObject {
     @Published var pillStyle = "caret"
     @Published var inputDevice = ""
     @Published var liveWords = false
+    /// The wake phrase (wake.enabled, wake.phrase, wake.silence_s), and whether the engine listens for it now.
+    @Published var wakeEnabled = false
+    @Published var wakePhrase = "start dictating"
+    @Published var wakeSilence = 3
+    @Published var wakeListening = false
+    /// No microphone of the Mac's own to listen through (a Mac mini).
+    @Published var wakeUnavailable = false
     /// A double-tap's (or Undo's) recording, which the next tap of the key stops.
     @Published var handsFree = false
     /// The dictionary's iCloud sync, as the menu's Dictionary submenu shows it.
@@ -247,6 +254,9 @@ final class AppState: ObservableObject {
     }
     var liveWordsSwitch: Binding<Bool> {
         Binding(get: { self.liveWords }, set: { self.choose(["transcription.live_transcript", $0 ? "true" : "false"]) })
+    }
+    var wakeSwitch: Binding<Bool> {
+        Binding(get: { self.wakeEnabled }, set: { self.choose(["wake.enabled", $0 ? "true" : "false"]) })
     }
     /// The placements the menu's Pill submenu offers (`PillStyle`), in words.
     static let pillStyles = [("caret", "Near the text cursor"), ("bottom", "Bottom of the screen"), ("off", "Off")]
@@ -921,6 +931,8 @@ struct StatusFooter: View {
 
     private var line: (symbol: String, text: String, help: String) {
         switch state.phase {
+        case "idle" where state.wakeListening:
+            ("ear", "Ready", "Hold \(state.hotkeyName), or say \u{201C}\(state.wakePhrase)\u{201D}, to dictate")
         case "idle", "cancelled": ("waveform", "Ready", "Hold \(state.hotkeyName) to dictate; double-tap for hands-free")
         case "recording" where state.handsFree: ("waveform.circle", "Recording…", "Tap \(state.hotkeyName) to stop; esc cancels")
         case "recording": ("waveform.circle", "Recording…", "Let go of \(state.hotkeyName) to paste; esc cancels")

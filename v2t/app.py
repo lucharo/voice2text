@@ -33,7 +33,7 @@ import sounddevice as sd
 from loguru import logger
 from scipy.io import wavfile
 
-from . import backends, config, permissions, priority
+from . import backends, config, permissions, priority, wake
 from .config import Config
 
 
@@ -691,6 +691,8 @@ class Capture(list):
         meter = getattr(blocks, "meter", None)
         self.meter = meter.copy() if meter is not None else RateMeter(sum(len(b) for b in self))
         self.switched_to: str | None = getattr(blocks, "switched_to", None)
+        # the wake phrase this recording opens with (v2t/wake.py), taken off its text; kept through Undo's copy
+        self.wake_phrase: str | None = getattr(blocks, "wake_phrase", None)
 
 
 def _default_input_name() -> str | None:
@@ -920,7 +922,19 @@ class VoiceToText:
         self.latched = False  # hands-free recording after a double-tap
         # what the last paste was, for the pill's done state: sent once, with the idle status that follows it
         self.delivered_summary: dict | None = None
-        self.trigger = "hold"  # hold | latched: how the current recording started
+        self.trigger = "hold"  # hold | latched | wake: how the current recording started
+        # Listens for the wake phrase while idle (v2t/wake.py), when wake.enabled; its state for the menu:
+        # "listening", or "unavailable" when this Mac has no microphone of its own
+        self.wake: wake.Listener | None = None
+        self.wake_state = ""
+        self.wake_reopen = False  # its stream closed for a PortAudio re-init: open it again once idle
+        self.wake_retired: list[wake.Listener] = []  # replaced listeners whose streams may still be stopping
+        self.wake_generation = 0  # counts recordings: a piece heard before one is never acted on after it
+        # The newest piece the listener heard, waiting for the model thread: one slot, apart from the job queue, so
+        # a pile of room speech never builds up, never holds up a settings change, and only what was said last counts
+        self.wake_candidate: wake.Heard | None = None
+        self.wake_candidate_lock = threading.Lock()
+        self.wake_meter: wake.SilenceMeter | None = None  # ends a dictation the phrase started
         self.input_device: str | None = None  # device the current recording uses
         self.open_phases: tuple[float, float, float] | None = None  # last open: devices, open, start
         self.devices_input_id: int | None = None  # CoreAudio's default input at PortAudio's last init
@@ -1055,6 +1069,9 @@ class VoiceToText:
             if state == "idle" and self.delivered_summary:
                 status["delivered"] = self.delivered_summary
                 self.delivered_summary = None
+            if self.cfg.wake_enabled and self.wake_state:
+                status["wake"] = self.wake_state  # the menu's icon becomes an ear while it listens
+                status["wake_phrase"] = self.cfg.wake_phrase
             if state == "recording" and self.notice and time.perf_counter() < self.notice_until:
                 status["notice"] = self.notice
             if state == "recording" and partial:
@@ -1298,6 +1315,8 @@ class VoiceToText:
             logger.error(f"Could not apply the new settings in place ({error}); restarting v2t")
             self._reload()
             return
+        if any(name.startswith("wake_") for name in changed):
+            self._start_wake()  # on, off, or listening for a new phrase
         with self.lifecycle_lock:
             self.reloading = False
         self._set_state("idle")
@@ -1343,6 +1362,9 @@ class VoiceToText:
             meter = getattr(self.frames, "meter", None)
             if meter is not None:
                 meter.add(time.perf_counter(), len(indata))
+            silence = self.wake_meter
+        if silence is not None:  # a dictation the wake phrase started: its own audio says when it ends
+            silence.add(indata[:, 0])
         if self.shown:  # a tap or a chord stays invisible
             self._send_level(indata)
 
@@ -1351,6 +1373,9 @@ class VoiceToText:
         this is what guarantees the last block is in `frames` before they are read."""
         with self.frames_lock:
             self.recording = False
+            self.wake_meter = None
+            if self.wake is not None:
+                self.wake.forward = None  # its blocks fed only the dictation the phrase started
 
     def _send_level(self, block: np.ndarray) -> None:
         """Send the input level (RMS, full scale 1) to the pill's waveform.
@@ -1377,6 +1402,11 @@ class VoiceToText:
         """
         self.devices_input_id = None  # a failed re-init is retried next time
         current = _default_input_id()
+        if (self.wake is not None or self.wake_retired) and not self._wake_streams_closed(MIC_REOPEN_WAIT_S):
+            # a listener stream would not survive PortAudio's re-init, and re-initialising while one still stops
+            # hangs (PortAudio#1174): this open fails as any open on a stuck microphone does
+            self.wake_reopen = self.wake is not None
+            raise RuntimeError("the wake listener's microphone is still stopping")
         try:
             sd._terminate()
         except Exception as error:
@@ -1384,6 +1414,9 @@ class VoiceToText:
             logger.warning(f"Could not release audio devices: {error}")
         sd._initialize()
         self.devices_input_id = current
+        if self.wake is not None:  # opened again from the model thread, off this key press's path
+            self.wake_reopen = True
+        self.wake_retired = []  # all closed: _wake_streams_closed said so
 
     def _devices_current(self) -> bool:
         """Whether PortAudio's snapshot was taken with the default input CoreAudio
@@ -1412,7 +1445,7 @@ class VoiceToText:
         rate = _input_nominal_rate(self.devices_input_id)
         return rate is not None and self.input_rate is not None and rate != self.input_rate
 
-    def start_recording(self, show: bool = True, resume=None):
+    def start_recording(self, show: bool = True, resume=None, source=None):
         """Open the microphone; with `show` the recording is also made visible.
 
         A held hotkey opens the microphone at once so no speech is lost, but
@@ -1422,9 +1455,13 @@ class VoiceToText:
         with self.lifecycle_lock:
             if self.stopping or self.reloading or self.recording or self.processing:
                 return
+            self.wake_generation += 1  # a wake phrase heard before this start is stale from here on
+            self.wake_meter = None  # only _start_from_wake attaches one, to its own recording
+            if self.wake is not None and source is None:
+                self.wake.forward = None
             self.starting = True  # an Esc meanwhile is kept and queued (key_down)
             try:
-                self._open_microphone(show, resume)
+                self._open_microphone(show, resume, source)
             finally:
                 self.starting = False
 
@@ -1448,7 +1485,10 @@ class VoiceToText:
         self.stream.start()
         return (refreshed_at - began, created_at - refreshed_at, time.perf_counter() - created_at)
 
-    def _open_microphone(self, show: bool, resume) -> None:
+    def _open_microphone(self, show: bool, resume, source=None) -> None:
+        if source is not None:
+            self._record_from(source, show, resume)
+            return
         with self.lifecycle_lock:
             # the first tap left the stream open; reuse it unless the default input
             # changed meanwhile (a headset connected), which needs a fresh open
@@ -1661,6 +1701,7 @@ class VoiceToText:
         target_app: tuple[str | None, str | None] | None = None,
     ):
         next_state, error_message, levels = "idle", "", None
+        wake_phrase = getattr(frames, "wake_phrase", None)
         if target_app is None:
             target_app = self._job_target_apps.pop(id(frames), None)
         else:
@@ -1699,6 +1740,7 @@ class VoiceToText:
                     streamed=False,
                     levels=levels,
                     target_app=target_app,
+                    wake_phrase=wake_phrase,
                 )
             except Exception as error:
                 next_state, error_message = "error", f"{type(error).__name__}: {error}"
@@ -1906,6 +1948,7 @@ class VoiceToText:
         0.56 s of audio; it never reaches the pieces or the pasted text.
         """
         next_state, error_message, pieces = "idle", "", None
+        wake_phrase = getattr(live.frames, "wake_phrase", None)  # a dictation the wake phrase started
         handed_back = False  # decoding broke while held: release decodes whole-file
         raw_text = None  # set once some decoder produced the text
         levels = None  # set once the recording's audio is in hand
@@ -2045,6 +2088,7 @@ class VoiceToText:
                 stt_s,
                 streamed=streamed,
                 levels=levels,
+                wake_phrase=wake_phrase,
                 early=early,
                 target_app=live.target_app,
             )
@@ -2083,6 +2127,7 @@ class VoiceToText:
                             streamed=False,
                             levels=levels,
                             target_app=live.target_app,
+                            wake_phrase=wake_phrase,
                         )
                     else:
                         self._no_speech(live.duration, levels, stt_s)
@@ -2220,14 +2265,21 @@ class VoiceToText:
         levels: dict | None = None,
         early: EarlyCleanup | None = None,
         target_app: tuple[str | None, str | None] | None = None,
+        wake_phrase: str | None = None,
     ) -> None:
         """Process, paste and record one transcription. Raises on failure.
 
         With `early`, the segments it cleaned while recording are kept and only the
         rest of `raw_text` is cleaned now, unless the text no longer begins with them.
+        With `wake_phrase`, the dictation that phrase started: the phrase is taken off the text first.
         """
         if self.cancel_requested:
             return
+        if wake_phrase:
+            raw_text = wake.strip_phrase(raw_text, wake_phrase)
+            if not raw_text.strip():
+                logger.info("Only the wake phrase was said: nothing to paste")
+                return
         levels = levels or {}
         processing_mode, _mode_source = self._processing_mode_for(target_app)
         app_label = (target_app[0] or target_app[1]) if target_app else None
@@ -2380,6 +2432,194 @@ class VoiceToText:
         priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
         with priority.activity("Voice2Text active dictation", latency_critical=True):
             self._warm_stt_if_idle()
+
+    # --- the wake phrase (v2t/wake.py) -------------------------------------------------------------------------
+    def _start_wake(self) -> None:
+        """Listen for the wake phrase when wake.enabled, through the Mac's own microphone; stop when it is off.
+        A listener already running is replaced, so a new phrase, silence or device takes effect. Under the
+        lifecycle lock, as every microphone open and PortAudio re-init is, so a re-init always sees its stream."""
+        with self.lifecycle_lock:
+            self._start_wake_locked()
+
+    def _wake_streams_closed(self, wait: float) -> bool:
+        """Whether every listener stream is closed or closes within `wait` seconds: the one running (closed for
+        the caller) and any a replaced listener is still stopping. Retired listeners are forgotten once closed."""
+        deadline = time.monotonic() + wait
+        if self.wake is not None and not self.wake.close_stream(wait=wait):
+            return False
+        still = []
+        for listener in self.wake_retired:
+            closer = listener.closer
+            if closer is not None and closer.is_alive():
+                closer.join(max(0.0, deadline - time.monotonic()))
+                if closer.is_alive():
+                    still.append(listener)
+        self.wake_retired = still
+        return not still
+
+    def _start_wake_locked(self) -> None:
+        if self.wake is not None:
+            old, self.wake = self.wake, None
+            old.stop()
+            self.wake_retired.append(old)  # its stream may still be stopping: re-inits and shutdown wait for it
+        self.wake_state = ""
+        if not self.cfg.wake_enabled or self.stopping:
+            return
+        devices = list(sd.query_devices())
+        device = wake.built_in_input(devices)
+        if device is None:
+            self.wake_state = "unavailable"
+            logger.warning("Wake phrase: this Mac has no microphone of its own, so v2t is not listening for it")
+            return
+        listener = wake.Listener(
+            heard=self._offer_wake,
+            busy=lambda: self.recording or self.starting or self.processing or self.reloading,
+            generation=lambda: self.wake_generation,
+            in_call=lambda: wake.others_recording({os.getpid(), os.getppid()}),
+            device=device,
+            name=str(devices[device].get("name", "")) if device is not None else "",
+        )
+        try:
+            listener.start()
+        except Exception as error:
+            self.wake_state = "unavailable"
+            logger.error(f"Wake phrase: could not open the Mac's microphone ({error})")
+            return
+        self.wake, self.wake_state = listener, "listening"
+        logger.info(f'Listening for "{self.cfg.wake_phrase}" through the Mac\'s own microphone')
+        if self.state == "idle":
+            self._set_state("idle")  # the menu's icon becomes an ear
+
+    def _reopen_wake(self) -> None:
+        """After a PortAudio re-init closed the listener's stream, start it again once nothing records (its
+        device's number may have moved)."""
+        if not self.wake_reopen:
+            return
+        with self.lifecycle_lock:
+            if self.recording or self.starting or self.stopping:
+                return
+            self.wake_reopen = False
+        self._start_wake()
+
+    def _offer_wake(self, heard: wake.Heard) -> None:
+        """From the listener's thread: the newest piece replaces any still waiting, whose audio is let go."""
+        with self.wake_candidate_lock:
+            older, self.wake_candidate = self.wake_candidate, heard
+        if older is not None and isinstance(older.listener, wake.Listener):
+            older.listener.decided(older.ended)
+
+    def _take_wake_candidate(self) -> None:
+        """On the model thread, between jobs: consider the waiting piece, unless dictation work or a settings change
+        is in hand (a waiting change goes first; the piece is dropped)."""
+        with self.wake_candidate_lock:
+            heard, self.wake_candidate = self.wake_candidate, None
+        if heard is None:
+            return
+        if self.reload_requested.is_set() or self.restart_requested.is_set() or not self.jobs.empty():
+            if isinstance(heard.listener, wake.Listener):
+                heard.listener.decided(heard.ended)
+            return
+        self._check_wake(heard)
+
+    def _check_wake(self, heard: wake.Heard) -> None:
+        """On the model thread: transcribe a piece the listener heard and start a hands-free dictation when it
+        opens with the phrase. Nothing it hears is logged or kept unless it is the phrase."""
+        listener = heard.listener if isinstance(heard.listener, wake.Listener) else self.wake
+        try:
+            self._consider_wake(heard)
+        finally:
+            if listener is not None:
+                listener.decided(heard.ended)  # the audio after it need not be kept for it any more
+
+    def _consider_wake(self, heard: wake.Heard) -> None:
+        with self.lifecycle_lock:
+            busy = (self.stopping or self.reloading or self.recording or self.starting or self.processing
+                    or self.stt is None or self.stt_pending or self.wake is None
+                    or heard.generation != self.wake_generation)  # heard before a dictation since
+        if busy or wake.others_recording({os.getpid(), os.getppid()}):
+            return  # a dictation in hand, or a call: its speech is not for v2t
+        listener = self.wake
+        if heard.listener is not None and heard.listener is not listener:
+            return  # heard by a listener a settings change has since replaced: its sample counts mean nothing here
+        if listener is None or listener.age_s(heard.ended) > listener.STALE_S:
+            return  # behind a slow model: dropped untranscribed, so the queue drains to what was said just now
+        try:
+            text = self._transcribe_whole(wake.resample(heard.piece, wake.RATE, self.cfg.sample_rate))
+        except Exception as error:  # one piece the model could not take: the engine, and the hotkey, go on
+            logger.warning(f"Wake phrase: could not transcribe what the microphone heard ({type(error).__name__}: {error})")
+            return
+        if not wake.matches(text, self.cfg.wake_phrase):
+            return
+        logger.info(f'Heard "{self.cfg.wake_phrase}": dictating hands-free until a {self.cfg.wake_silence_s} s pause')
+        if self.wake is listener:
+            # it starts with the piece that held the phrase ("start dictating, buy milk" in one breath) and what came
+            # after it; the phrase itself is taken off its text (_deliver)
+            self._start_from_wake(heard, listener)
+            if not self.recording:
+                logger.warning("Heard the wake phrase but could not start the dictation (busy, or too far behind)")
+
+    def _start_from_wake(self, heard: wake.Heard, listener: wake.Listener) -> None:
+        """A hands-free dictation from the wake phrase. It records from the listener's own stream, handed over
+        under the listener's lock: the piece that held the phrase, what followed it, then every block after, with no
+        gap for a microphone to open and from the microphone the room's silence was measured on. It ends after
+        `wake.silence_s` without speech, or on the hotkey."""
+        rate = self.cfg.sample_rate
+
+        resampler = wake.Resampler(wake.RATE, rate)  # one stream: the buffered audio, then every block, in phase
+
+        def begin(after: np.ndarray) -> bool:  # under the listener's lock: no block slips between
+            spoken = resampler(np.concatenate([heard.piece, after]))
+            capture = Capture([spoken.reshape(-1, 1)])
+            capture.wake_phrase = self.cfg.wake_phrase
+            self.start_recording(show=True, resume=(capture, len(spoken) / rate), source=(listener, resampler))
+            return self.recording
+
+        with self.lifecycle_lock:  # the claim and the start together: a hotkey cannot start one in between
+            if (self.recording or self.starting or self.processing or self.stopping
+                    or heard.generation != self.wake_generation):  # a recording began while it was transcribed
+                return
+            if wake.others_recording({os.getpid(), os.getppid()}):
+                return  # a call began while it was transcribed
+            self.trigger = "wake"
+            if not listener.take(heard.ended, begin):
+                return
+            self.latched = True  # the hotkey stops it, as it stops a double-tap's dictation
+            silent = lambda: threading.Thread(target=self._wake_silence, name="v2t-wake-silence", daemon=True).start()  # noqa: E731
+            # against the room before the phrase: speech said since has filled the listener's level history
+            self.wake_meter = wake.SilenceMeter(heard.floor_db, self.cfg.wake_silence_s, silent)
+            self._set_state("recording", partial=self.partial)
+
+    def _record_from(self, source: tuple[wake.Listener, wake.Resampler], show: bool, resume) -> None:
+        """Start a recording fed by the wake listener's stream instead of opening one (see _start_from_wake)."""
+        listener, resampler = source
+        with self.lifecycle_lock:
+            if self.parked:
+                self._close_stream()  # a double tap's kept stream: this recording does not use it
+            self.frames = Capture(resume[0]) if resume else Capture()
+            self.shown = False
+            self.record_start = time.perf_counter() - (resume[1] if resume else 0)
+            self.open_phases = None
+            listener.forward = lambda block: self.audio_callback(resampler(block).reshape(-1, 1), len(block), None, None)
+            with self.frames_lock:
+                self.recording = True
+            self.input_device = listener.name
+            self.cancel_requested = False
+            self.current_audio = None
+            self.delivered = False
+            self.target_app = _frontmost_app()
+            self.recording_input_id = self.default_seen_id = None  # the Mac's own: no default input to follow
+            if show:
+                self._show_recording()
+
+    def _wake_silence(self) -> None:
+        """The listener heard nothing for wake.silence_s in a dictation the phrase started: end it."""
+        with self.lifecycle_lock:
+            if not (self.recording and self.trigger == "wake" and self.latched):
+                return
+            self.latched = False
+            self.wake_meter = None
+        logger.info(f"{self.cfg.wake_silence_s} s of silence: stopping the dictation the wake phrase started")
+        self.stop_recording()
 
     def process_next(self, timeout: float | None = None) -> bool:
         """Process one queued recording on the model-owning thread."""
@@ -3225,11 +3465,14 @@ class VoiceToText:
                 # #244); the cleanup model loads while the helper prepares the speech model
                 self._load_deferred_cleanup()
                 self._load_deferred_stt()
+                self._start_wake()  # it transcribes with the speech model, now loaded
                 priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
                 while listener.is_alive() and self._keep_running():
                     if not self.process_next(timeout=0.25):
                         break
                     self._check_input()
+                    self._reopen_wake()
+                    self._take_wake_candidate()
                     getattr(listener, "ensure_enabled", lambda: True)()
                     if self._should_restart_for_microphone():
                         self._restart_for_microphone()
@@ -3296,7 +3539,12 @@ class VoiceToText:
                 live, self.live = self.live, None
                 live.cancel()
         self._close_stream()
-        mic_free = self._await_mic_closed(MIC_STUCK_S)
+        with self.lifecycle_lock:
+            if self.wake is not None:
+                self.wake.stop()
+            wake_free = self._wake_streams_closed(MIC_STUCK_S)
+        # either microphone stuck stopping (PortAudio#1174): exit without the teardown that would wait on it
+        mic_free = self._await_mic_closed(MIC_STUCK_S) and wake_free
         self._restore_media()
         self._clear_status()
         getattr(self.stt, "close", lambda: None)()
