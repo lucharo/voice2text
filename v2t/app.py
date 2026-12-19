@@ -1401,8 +1401,11 @@ class VoiceToText:
         """
         self.devices_input_id = None  # a failed re-init is retried next time
         current = _default_input_id()
-        if self.wake is not None:  # its stream would not survive PortAudio's re-init
-            self.wake.close_stream(wait=MIC_REOPEN_WAIT_S)
+        if self.wake is not None and not self.wake.close_stream(wait=MIC_REOPEN_WAIT_S):
+            # its stream would not survive PortAudio's re-init, and re-initialising while it still stops hangs
+            # (PortAudio#1174): this open fails as any open on a stuck microphone does
+            self.wake_reopen = True
+            raise RuntimeError("the wake listener's microphone is still stopping")
         try:
             sd._terminate()
         except Exception as error:
@@ -2551,6 +2554,8 @@ class VoiceToText:
             if (self.recording or self.starting or self.processing or self.stopping
                     or heard.generation != self.wake_generation):  # a recording began while it was transcribed
                 return
+            if wake.others_recording({os.getpid(), os.getppid()}):
+                return  # a call began while it was transcribed
             self.trigger = "wake"
             if not listener.take(heard.ended, begin):
                 return

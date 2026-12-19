@@ -1489,6 +1489,11 @@ class V2TSmokeTests(unittest.TestCase):
         }
         self.assertEqual({text: wake.matches(text, "start dictating") for text in cases}, cases)
         self.assertFalse(wake.matches("Hey boys.", "hey voice"), "two sounds off is another phrase")
+        # a phrase in any script keeps every word: "hey" alone is not "hey 你好"
+        self.assertEqual(wake.words("Hey 你好, café!"), ["hey", "你好", "café"])
+        self.assertFalse(wake.matches("hey everyone", "hey 你好"))
+        self.assertTrue(wake.matches("Hey 你好。记一下", "hey 你好"))
+        self.assertEqual(wake.strip_phrase("Hey 你好, buy milk", "hey 你好"), "buy milk")
 
     def test_wake_segmenter_cuts_speech_out_of_room_noise(self):
         rng = np.random.default_rng(0)
@@ -1823,14 +1828,35 @@ class V2TSmokeTests(unittest.TestCase):
         cfg = config.set_values([("wake.enabled", "true"), ("wake.phrase", "take a note"), ("wake.silence_s", "5")])
         self.assertEqual((cfg.wake_enabled, cfg.wake_phrase, cfg.wake_silence_s), (True, "take a note", 5))
         self.assertEqual(config.settings()["wake.phrase"], "take a note")
-        for setting, raw in (("wake.silence_s", "0"), ("wake.silence_s", "61"), ("wake.phrase", " ?! ")):
+        self.assertEqual(config.set_value("wake.phrase", "你好").wake_phrase, "你好")
+        for setting, raw in (("wake.silence_s", "0"), ("wake.silence_s", "61"), ("wake.phrase", " ?! "), ("wake.phrase", "__")):
             with self.assertRaises(SystemExit, msg=setting):
                 config.set_value(setting, raw)
         self.assertFalse(config.Config().wake_enabled, "off until switched on")
 
+    def test_a_portaudio_reinit_waits_for_a_stuck_wake_stream(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False, wake_enabled=True))
+        voice.wake = mock.Mock(close_stream=mock.Mock(return_value=False))  # PortAudio#1174: its stop hangs
+        with mock.patch.object(app.sd, "_terminate") as terminate, mock.patch.object(app.sd, "_initialize"):
+            with self.assertRaises(RuntimeError):
+                voice._refresh_audio_devices()
+        terminate.assert_not_called()  # re-initialising now would hang the hotkey thread too
+        self.assertTrue(voice.wake_reopen)
+
+    def test_a_call_that_begins_while_the_phrase_is_checked_starts_nothing(self):
+        voice = self._wake_voice("")
+        calls = iter([False, True])  # no call when the check starts, one by the time the transcript is in
+
+        with mock.patch.object(app.wake, "others_recording", side_effect=lambda pids: next(calls)):
+            voice.stt.decode.return_value = "Start dictating."
+            voice._check_wake(self._heard(voice))
+
+        self.assertFalse(voice.recording)
+        self.assertIsNone(voice.wake.forward)
+
     def test_a_portaudio_reinit_closes_the_wake_stream_and_opens_it_again_once_idle(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False, wake_enabled=True))
-        voice.wake = mock.Mock()
+        voice.wake = mock.Mock(close_stream=mock.Mock(return_value=True))
         with mock.patch.object(app.sd, "_terminate"), mock.patch.object(app.sd, "_initialize"):
             voice._refresh_audio_devices()
         voice.wake.close_stream.assert_called_once()

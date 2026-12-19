@@ -495,7 +495,7 @@ def _validate(cfg: Config) -> None:
         or not 1 <= cfg.wake_silence_s <= 60
     ):
         raise SystemExit("wake.silence_s must be a whole number of seconds from 1 to 60")
-    if not isinstance(cfg.wake_phrase, str) or not re.sub(r"[^a-z0-9]", "", cfg.wake_phrase.lower()):
+    if not isinstance(cfg.wake_phrase, str) or not re.search(r"[^\W_]", cfg.wake_phrase):
         raise SystemExit("wake.phrase must have at least one letter or digit")
     for attr in (
         "cleanup_enabled",

@@ -137,8 +137,9 @@ class Segmenter:
 
 
 def words(text: str) -> list[str]:
-    """Lower case letters and digits only: "Start dictating." → ["start", "dictating"]."""
-    return re.sub(r"[^a-z0-9 ]", " ", text.lower()).split()
+    """Words in any script, lower case, punctuation dropped: "Start dictating." → ["start", "dictating"],
+    "hey 你好" → ["hey", "你好"]."""
+    return re.findall(r"[^\W_]+", text.lower())
 
 
 class Resampler:
@@ -172,7 +173,7 @@ def strip_phrase(text: str, phrase: str) -> str:
     milk." → "buy milk."; unchanged when it does not open with the phrase."""
     if not matches(text, phrase):
         return text
-    spans = list(re.finditer(r"[A-Za-z0-9]+", text))
+    spans = list(re.finditer(r"[^\W_]+", text))
     count = len(words(phrase))
     if len(spans) < count:
         return text
@@ -281,6 +282,7 @@ class Listener:
         # while a dictation the phrase started records: every block, handed on as it comes (see `take`)
         self.forward = None
         self.stream = None
+        self.closer = None  # the thread closing the last stream
         self.open_stream = open_stream or self._open
         self.worker: threading.Thread | None = None
         self.running = False
@@ -304,14 +306,15 @@ class Listener:
             self.worker = threading.Thread(target=self._work, name="v2t-wake", daemon=True)
             self.worker.start()
 
-    def close_stream(self, wait: float = 0.0) -> None:
+    def close_stream(self, wait: float = 0.0) -> bool:
         """Stop and close the microphone on its own thread (a stop can hang, PortAudio#1174), waiting up to `wait`
-        seconds for it; `start` opens it again. The worker keeps waiting for blocks."""
+        seconds for it; `start` opens it again. The worker keeps waiting for blocks. Whether it has closed: a
+        PortAudio re-init must not run while it is still stopping."""
         import threading
 
         stream, self.stream = self.stream, None
         if stream is None:
-            return
+            return self.closer is None or not self.closer.is_alive()
 
         def close() -> None:
             for step in (stream.stop, stream.close):
@@ -321,9 +324,11 @@ class Listener:
                     pass
 
         closer = threading.Thread(target=close, name="v2t-wake-close", daemon=True)
+        self.closer = closer
         closer.start()
         if wait:
             closer.join(wait)
+        return not closer.is_alive()
 
     def stop(self) -> None:
         self.running = False
