@@ -13,7 +13,7 @@ import SwiftUI
 
 @main
 struct WindowPreview {
-    static func main() {
+    @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)  // no Dock icon; never activated, so the focus stays where it is
         let arguments = CommandLine.arguments
@@ -39,11 +39,13 @@ final class OffscreenWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
+@MainActor
 struct Shot {
     let name: String
     let render: (String) -> Void
 }
 
+@MainActor
 final class Shots {
     let out: URL
     let data: URL
@@ -66,7 +68,57 @@ final class Shots {
                               ("cleaning", "cleaning"), ("cancelled", "cancelled"), ("ready", "status")] {
             list.append(Shot(name: "pill-\(name)") { self.pill(name: name, phase: phase, file: $0) })
         }
+        // the prototype's options (Variants.swift)
+        list.append(Shot(name: "optA-1") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowA(state: s, data: d, page: .models) } })
+        list.append(Shot(name: "optA-2") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowA(state: s, data: d, page: .history) } })
+        list.append(Shot(name: "optA-3") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowA(state: s, data: d, page: .general) } })
+        list.append(Shot(name: "optB-1") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowB(state: s, data: d, page: .home) } })
+        list.append(Shot(name: "optB-2") { self.window(size: NSSize(width: 780, height: 600), file: $0) { s, d in WindowB(state: s, data: d, page: .settings) } })
+        list.append(Shot(name: "optC-1") { self.window(size: NSSize(width: 460, height: 600), file: $0) { s, d in WindowC(state: s, data: d, history: false) } })
+        list.append(Shot(name: "optC-2") { self.window(size: NSSize(width: 460, height: 600), file: $0) { s, d in WindowC(state: s, data: d, history: true) } })
+        for option in ["now", "A", "B", "C"] {
+            list.append(Shot(name: "pill-option\(option)") { self.pillSheet(option, file: $0) })
+        }
         return list
+    }
+
+    lazy var preview = PreviewData(history: data.appendingPathComponent("home/history/history.sqlite"),
+                                   dictionary: data.appendingPathComponent("home/dictionary.txt"))
+
+    /// A prototype option's window: any view on the real state and the copied history.
+    func window<V: View>(size: NSSize, file: String, @ViewBuilder _ make: (AppState, PreviewData) -> V) {
+        let window = OffscreenWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size),
+                                     styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                     backing: .buffered, defer: false)
+        window.titleVisibility = file.hasPrefix("optC") ? .hidden : .visible  // A and B name the page in the title bar
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        window.contentView = NSHostingView(rootView: make(state(), preview).environment(\.controlActiveState, .key))
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFrontRegardless()
+        settle(window)
+        saveWindow(window, file)
+        window.close()
+    }
+
+    func pillSheet(_ option: String, file: String) {
+        let state = state()
+        var now: [PillMoment: NSImage] = [:]
+        if option == "now" {
+            for (moment, name, phase) in [(PillMoment.recording, "recording", "recording"), (.words, "words", "recording"),
+                                          (.transcribing, "transcribing", "transcribing"), (.cleaning, "cleaning", "cleaning")] {
+                now[moment] = pillImage(name: name, phase: phase)
+            }
+        }
+        let sheet = PillSheet(option: option, hotkey: state.hotkeyName, device: preview.device, now: now)
+            .environment(\.colorScheme, appearance.name == .aqua ? .light : .dark)
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 2
+        guard let image = renderer.cgImage else { return }
+        let url = out.appendingPathComponent(file + ".png")
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+        print(url.path)
     }
 
     // MARK: Data
@@ -134,6 +186,20 @@ final class Shots {
     // MARK: Pill
 
     func pill(name: String, phase: String, file: String) {
+        let view = makePill(name: name, phase: phase)
+        let size = view.bounds.size
+        // the pill floats over whatever app has the focus: draw it on a plain window-like ground
+        let ground = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 48, height: size.height + 40))
+        ground.wantsLayer = true
+        ground.appearance = appearance
+        ground.layer?.backgroundColor = appearance.name == .aqua ? NSColor(white: 0.96, alpha: 1).cgColor
+            : NSColor(white: 0.16, alpha: 1).cgColor
+        view.frame.origin = NSPoint(x: 24, y: 20)
+        ground.addSubview(view)
+        save(ground, file)
+    }
+
+    func makePill(name: String, phase: String) -> PillView {
         let view = PillView()
         view.style = .cursorBubble
         view.now = { 1000 }
@@ -154,15 +220,15 @@ final class Shots {
         view.tailX = 30
         let size = phase == "cancelled" ? NSSize(width: 214, height: 34) : view.compactSize
         view.frame = NSRect(origin: .zero, size: size)
-        // the pill floats over whatever app has the focus: draw it on a plain window-like ground
-        let ground = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 48, height: size.height + 40))
-        ground.wantsLayer = true
-        ground.appearance = appearance
-        ground.layer?.backgroundColor = appearance.name == .aqua ? NSColor(white: 0.96, alpha: 1).cgColor
-            : NSColor(white: 0.16, alpha: 1).cgColor
-        view.frame.origin = NSPoint(x: 24, y: 20)
-        ground.addSubview(view)
-        save(ground, file)
+        return view
+    }
+
+    func pillImage(name: String, phase: String) -> NSImage {
+        let view = makePill(name: name, phase: phase)
+        let rep = bitmap(view)
+        let image = NSImage(size: view.bounds.size)
+        image.addRepresentation(rep)
+        return image
     }
 
     // MARK: Output
@@ -182,16 +248,21 @@ final class Shots {
         print(url.path)
     }
 
-    func save(_ view: NSView, _ file: String) {
+    func bitmap(_ view: NSView) -> NSBitmapImageRep {
         let scale: CGFloat = 2
         let bounds = view.bounds
-        guard let rep = NSBitmapImageRep(
+        let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale), pixelsHigh: Int(bounds.height * scale),
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-            bytesPerRow: 0, bitsPerPixel: 0) else { return }
+            bytesPerRow: 0, bitsPerPixel: 0)!
         rep.size = bounds.size
         view.appearance = view.appearance ?? appearance
         appearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: bounds, to: rep) }
+        return rep
+    }
+
+    func save(_ view: NSView, _ file: String) {
+        let rep = bitmap(view)
         let url = out.appendingPathComponent(file + ".png")
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
         print(url.path)
