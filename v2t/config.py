@@ -102,7 +102,7 @@ class Config:
     # Say a phrase and a hands-free dictation starts (v2t/wake.py): through the Mac's own microphone only, paused
     # while another app records (a call); it ends after `wake_silence_s` seconds of silence, or on the hotkey
     wake_enabled: bool = False
-    wake_phrase: str = "start dictating"
+    wake_phrase: str = "dictate"  # brief, as Luis asked; measured in utils/wake_word (19 Dec 2026)
     wake_silence_s: int = 3
 
 
@@ -572,7 +572,7 @@ url = "http://localhost:11434"
 [wake]
 enabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own
                        # microphone only (macOS shows its orange dot), paused while another app records
-phrase = "start dictating"
+phrase = "dictate"     # any words; the dictation starts with what you say after it
 silence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)
 """
 

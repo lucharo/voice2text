@@ -175,7 +175,7 @@ final class AppState: ObservableObject {
     /// The wake phrase (wake.enabled, wake.phrase, wake.silence_s). Nothing shows it listening beyond macOS's
     /// orange microphone dot (Luis, 19 Dec 2026).
     @Published var wakeEnabled = false
-    @Published var wakePhrase = "start dictating"
+    @Published var wakePhrase = "dictate"
     @Published var wakeSilence = 3
     /// No microphone of the Mac's own to listen through (a Mac mini).
     @Published var wakeUnavailable = false

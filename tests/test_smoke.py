@@ -5601,7 +5601,7 @@ class V2TSmokeTests(unittest.TestCase):
                 "behavior.pause_music": False, "behavior.save_history": True,
                 "behavior.keep_last_audio": True, "behavior.keep_audio_count": 10,
                 "ollama.url": "http://localhost:11434",
-                "wake.enabled": False, "wake.phrase": "start dictating", "wake.silence_s": 3,
+                "wake.enabled": False, "wake.phrase": "dictate", "wake.silence_s": 3,
             },
         })
 
