@@ -497,6 +497,10 @@ def _validate(cfg: Config) -> None:
         raise SystemExit("wake.silence_s must be a whole number of seconds from 1 to 60")
     if not isinstance(cfg.wake_phrase, str) or not re.search(r"[^\W_]", cfg.wake_phrase):
         raise SystemExit("wake.phrase must have at least one letter or digit")
+    from v2t import wake  # here, not at the top: config loads before numpy is needed anywhere else
+
+    if problem := wake.phrase_problem(cfg.wake_phrase):
+        raise SystemExit(problem)
     for attr in (
         "cleanup_enabled",
         "cleanup_per_app",

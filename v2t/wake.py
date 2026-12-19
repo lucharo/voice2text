@@ -194,6 +194,23 @@ _UNSPACED = re.compile(
 )
 
 
+# A phrase is matched within one piece of speech (Segmenter's max_speech_s, 2.5 s), so it must be short enough to say
+# in one: up to 4 words, or 8 characters in a script written without spaces (about 2 s at an unhurried pace).
+MAX_PHRASE_WORDS = 4
+MAX_UNSPACED_LETTERS = 8
+
+
+def phrase_problem(phrase: str) -> str | None:
+    """Why `phrase` cannot work as a wake phrase, or None when it can."""
+    if not re.search(r"[^\W_]", phrase):
+        return "wake.phrase must have at least one letter or digit"
+    if _unspaced(phrase) and len(_letters(phrase)) > MAX_UNSPACED_LETTERS:
+        return f"wake.phrase must be at most {MAX_UNSPACED_LETTERS} characters, to be said in one breath"
+    if len(words(phrase)) > MAX_PHRASE_WORDS:
+        return f"wake.phrase must be at most {MAX_PHRASE_WORDS} words, to be said in one breath"
+    return None
+
+
 def _unspaced(phrase: str) -> bool:
     """Whether the phrase is in a script written without spaces between words (Chinese, Japanese, Thai): there a
     transcript's first "word" can run on into the dictation, so the phrase is matched letter by letter."""

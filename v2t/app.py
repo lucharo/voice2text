@@ -2576,14 +2576,18 @@ class VoiceToText:
             if not listener.take(heard.ended, begin):
                 return
             self.latched = True  # the hotkey stops it, as it stops a double-tap's dictation
-            meter = None
-
-            def silent():  # bound to this meter: a late call never ends another recording (one restored by Undo)
-                threading.Thread(target=self._wake_silence, args=(meter,), name="v2t-wake-silence", daemon=True).start()
-
             # against the room before the phrase: speech said since has filled the listener's level history
-            meter = self.wake_meter = wake.SilenceMeter(heard.floor_db, self.cfg.wake_silence_s, silent)
+            self._attach_wake_meter(heard.floor_db)
             self._set_state("recording", partial=self.partial)
+
+    def _attach_wake_meter(self, floor_db: float) -> None:
+        """Silence ends this recording after wake.silence_s (`floor_db`: the room's level before it)."""
+        meter = None
+
+        def silent():  # bound to this meter: a late call never ends another recording (one restored by Undo)
+            threading.Thread(target=self._wake_silence, args=(meter,), name="v2t-wake-silence", daemon=True).start()
+
+        meter = self.wake_meter = wake.SilenceMeter(floor_db, self.cfg.wake_silence_s, silent)
 
     def _record_from(self, source: tuple[wake.Listener, wake.Resampler], show: bool, resume) -> None:
         """Start a recording fed by the wake listener's stream instead of opening one (see _start_from_wake)."""
@@ -3189,6 +3193,8 @@ class VoiceToText:
             self.trigger = "wake" if getattr(self.cancelled_audio[0], "wake_phrase", None) else "latched"
             self.start_recording(resume=self.cancelled_audio)
             self.latched = self.recording
+            if self.latched and self.trigger == "wake":  # silence still ends it, against the room as last measured
+                self._attach_wake_meter(self.wake.floor_db() if self.wake is not None else -64.0)
             if self.latched:  # the status start_recording wrote said hands_free false
                 self._set_state("recording", partial=self.partial)
 

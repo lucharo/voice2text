@@ -79,6 +79,7 @@ struct WakePhraseRows: View {
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 220)
+                    .help("Up to 4 words, said in one breath")
                     .onSubmit {
                         let words = phrase.trimmingCharacters(in: .whitespaces)
                         if !words.isEmpty && words != state.wakePhrase { state.choose(["wake.phrase", words.lowercased()]) }

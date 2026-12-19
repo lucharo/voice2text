@@ -1903,6 +1903,9 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(voice.trigger, "wake", "history records it as wake-started")
         self.assertTrue(voice.latched)
         self.assertEqual(voice.frames.wake_phrase, "dictate")
+        self.assertIsInstance(voice.wake_meter, wake.SilenceMeter, "silence still ends it")
+        voice._wake_silence(voice.wake_meter)
+        self.assertFalse(voice.recording)
 
     def test_a_wake_dictation_pastes_its_words_without_the_phrase_even_after_undo(self):
         lock = config.acquire_instance_lock()
@@ -1926,6 +1929,14 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertTrue(voice.recording, "a double-tap's dictation ends on the hotkey only")
         self.assertIsNone(voice.wake_meter, "nor does it get a silence meter")
+
+    def test_a_wake_phrase_must_fit_in_one_breath(self):
+        self.assertIsNone(wake.phrase_problem("hey voice to text"))
+        self.assertIsNone(wake.phrase_problem("开始帮我记录文字"))
+        with self.assertRaisesRegex(SystemExit, "at most 4 words"):
+            config.set_values([("wake.phrase", "please would you start the dictation now")])
+        with self.assertRaisesRegex(SystemExit, "at most 8 characters"):
+            config.set_values([("wake.phrase", "请现在开始帮我记录这段文字")])
 
     def test_wake_settings_parse_and_refuse_nonsense(self):
         cfg = config.set_values([("wake.enabled", "true"), ("wake.phrase", "take a note"), ("wake.silence_s", "5")])
