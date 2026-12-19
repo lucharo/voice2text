@@ -47,6 +47,11 @@ struct HistoryEntry: Identifiable, Equatable {
     let seconds: Double?
     let raw: String
     let clean: String
+    /// From the end of the recording to the transcript, and the cleanup's own time (none when it did not run).
+    var speechSeconds: Double? = nil
+    var cleanupSeconds: Double? = nil
+    /// The app the text went to, as the engine names it.
+    var app = ""
 }
 
 /// `v2t agents --json`.
@@ -85,18 +90,22 @@ struct AgentsStatus: Equatable {
 }
 
 enum WindowSection: String, CaseIterable, Identifiable {
-    case models, history, agents
+    case general, models, dictionary, history, agents
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .general: "General"
         case .models: "Models"
+        case .dictionary: "Dictionary"
         case .history: "History"
         case .agents: "Agents"
         }
     }
     var symbol: String {
         switch self {
+        case .general: "gearshape"
         case .models: "cpu"
+        case .dictionary: "character.book.closed"
         case .history: "clock.arrow.circlepath"
         case .agents: "terminal"
         }
@@ -159,9 +168,21 @@ final class AppState: ObservableObject {
     @Published var engineInstallStatus = ""
     @Published var engineInstallError: String?
     @Published var startAtLogin = false
+    /// The pill's placement (`Pill.style`'s raw value), the input the engine records from, and live words.
+    @Published var pillStyle = "caret"
+    @Published var inputDevice = ""
+    @Published var liveWords = false
+    /// A double-tap's (or Undo's) recording, which the next tap of the key stops.
+    @Published var handsFree = false
+    /// The dictionary's iCloud sync, as the menu's Dictionary submenu shows it.
+    @Published var dictionarySyncAvailable = false
+    @Published var dictionarySyncOn = false
+    @Published var dictionarySyncLine = ""
+    /// dictionary.txt, which the Dictionary page edits; nil until the menu app attaches it.
+    var dictionary: PersonalDictionary?
     /// Bytes in the recommended model's download folder while it downloads.
     @Published var downloadedBytes: Int64?
-    @Published var section = WindowSection.models
+    @Published var section = WindowSection.general
     @Published var onboarding: OnboardingStep?
     @Published var agents: AgentsStatus?
     @Published var agentsBusy = false
@@ -177,6 +198,10 @@ final class AppState: ObservableObject {
     var requestMicrophone: () -> Void = {}
     var requestAccessibility: () -> Void = {}
     var openKeyboardSettings: () -> Void = {}
+    var choosePill: (String) -> Void = { _ in }
+    var openSoundSettings: () -> Void = {}
+    var openDictionaryFile: () -> Void = {}
+    var setDictionarySync: (Bool) -> Void = { _ in }
     var finishOnboarding: () -> Void = {}
     /// Imports a legacy transcriptions.jsonl into history.sqlite (through `v2t history`),
     /// then calls back; calls back at once when there is nothing to import.
@@ -220,6 +245,11 @@ final class AppState: ObservableObject {
             set: { mode in self.choose(mode.configPairs) }
         )
     }
+    var liveWordsSwitch: Binding<Bool> {
+        Binding(get: { self.liveWords }, set: { self.choose(["transcription.live_transcript", $0 ? "true" : "false"]) })
+    }
+    /// The placements the menu's Pill submenu offers (`PillStyle`), in words.
+    static let pillStyles = [("caret", "Near the text cursor"), ("bottom", "Bottom of the screen"), ("off", "Off")]
     var startAtLoginSwitch: Binding<Bool> {
         Binding(get: { self.startAtLogin }, set: { self.setStartAtLogin($0) })
     }
@@ -278,8 +308,19 @@ final class AppState: ObservableObject {
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 200)
         let term = search.trimmingCharacters(in: .whitespaces)
+        // a history written by an older engine may lack the newer columns: read those as empty
+        var columns = Set<String>()
+        var info: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(transcriptions)", -1, &info, nil) == SQLITE_OK {
+            while sqlite3_step(info) == SQLITE_ROW {
+                if let name = sqlite3_column_text(info, 1) { columns.insert(String(cString: name)) }
+            }
+        }
+        sqlite3_finalize(info)
+        func column(_ name: String) -> String { columns.contains(name) ? name : "NULL" }
         // SQLite's LIKE folds ASCII case only, so a search reads every row and matches here
-        let query = "SELECT id, ts, audio_s, COALESCE(raw, ''), COALESCE(clean, '') FROM transcriptions"
+        let query = "SELECT id, ts, audio_s, COALESCE(raw, ''), COALESCE(clean, ''), \(column("stt_s")), \(column("cleanup_s")),"
+            + " COALESCE(\(column("app")), '') FROM transcriptions"
             + " WHERE (COALESCE(raw, '') != '' OR COALESCE(clean, '') != '') ORDER BY id DESC"
             + (term.isEmpty ? " LIMIT \(limit)" : "")
         var statement: OpaquePointer?
@@ -293,9 +334,12 @@ final class AppState: ObservableObject {
             let raw = text(3), clean = text(4)
             if !term.isEmpty && raw.range(of: term, options: .caseInsensitive) == nil
                 && clean.range(of: term, options: .caseInsensitive) == nil { continue }
-            let seconds = sqlite3_column_type(statement, 2) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 2)
+            func number(_ column: Int32) -> Double? {
+                sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : sqlite3_column_double(statement, column)
+            }
             entries.append(HistoryEntry(id: sqlite3_column_int64(statement, 0), date: Self.parse(text(1)),
-                                        seconds: seconds, raw: raw, clean: clean))
+                                        seconds: number(2), raw: raw, clean: clean,
+                                        speechSeconds: number(5), cleanupSeconds: number(6), app: text(7)))
         }
         return entries
     }
@@ -341,6 +385,7 @@ final class AppWindow: NSObject, NSWindowDelegate {
     func resizeForMain() {
         guard let window else { return }
         window.styleMask.insert(.resizable)
+        window.titleVisibility = .visible
         window.contentMinSize = NSSize(width: 560, height: 420)
         var frame = window.frame
         let target = NSSize(width: max(frame.width, 720), height: max(frame.height, 520))
@@ -362,7 +407,8 @@ final class AppWindow: NSObject, NSWindowDelegate {
             styleMask: style,
             backing: .buffered, defer: false)
         window.title = "Voice2Text"
-        window.titleVisibility = .hidden
+        // the title bar names the page (NavigationSplitView's title), as System Settings does; onboarding has none
+        window.titleVisibility = onboarding ? .hidden : .visible
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.contentMinSize = onboarding ? NSSize(width: 480, height: 540) : NSSize(width: 560, height: 420)
@@ -411,78 +457,92 @@ struct ModelStatus: View {
     }
 }
 
-struct ModelRowView: View {
-    @ObservedObject var state: AppState
-    let row: ModelRow
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: row.current ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(row.current ? Color.accentColor : .secondary)
-                .accessibilityLabel(row.current ? "In use" : "Not in use")
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(row.name).fontWeight(row.current ? .semibold : .regular)
-                    if row.recommended { RecommendedBadge() }
-                    if row.current { Text("In use").font(.caption).foregroundStyle(.secondary) }
-                }
-                ModelStatus(row: row)
-            }
-            Spacer()
-            if !row.current && row.pickable {
-                Button("Use") { state.choose(row.pairs) }
-            }
-        }
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-    }
-}
-
-struct RecommendedBadge: View {
-    var body: some View {
-        Text("Recommended")
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .overlay(Capsule().stroke(Color.secondary.opacity(0.6)))
-    }
-}
-
 /// Why the recommended speech model, and where the comparison lives.
 struct RecommendationNote: View {
+    /// The recommended model's name when another one is in use: the measurement is that model's, not this one's.
+    var recommended: String? = nil
+
+    /// Says whose measurement it is when the model in use is another one.
+    static func text(recommended: String?) -> String {
+        recommended.map { "Recommended: \($0), the fewest mistakes for its speed (5% of words wrong on 208 real dictations)." }
+            ?? "Fewest mistakes for its speed: 5% of words wrong on 208 real dictations, offline."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("The fastest of the accurate models: 5% of words wrong on 208 real dictations, run on this Mac's Neural Engine, offline.")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Link("How the models compare", destination: URL(string: "https://v2t.luischav.es/images/models.svg")!)
-                .font(.callout)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(Self.text(recommended: recommended))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Link("Compare", destination: URL(string: "https://v2t.luischav.es/images/models.svg")!)
+            }
+            .font(.callout)
         }
     }
 }
 
 // MARK: - Sections
 
+/// One model as one line: its name, its state in words, and a Change menu holding every other choice, instead of
+/// a list of every model with a Use button each.
+struct ModelLine: View {
+    @ObservedObject var state: AppState
+    let row: ModelRow
+    let others: [ModelRow]
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(row.name).fontWeight(.medium)
+                    if row.recommended { Text("Recommended").font(.caption).foregroundStyle(.secondary) }
+                }
+                ModelStatus(row: row)
+            }
+            Spacer(minLength: 8)
+            if !others.isEmpty {
+                Menu("Change") {
+                    ForEach(others) { other in
+                        Button(Self.choice(other)) { state.choose(other.pairs) }
+                            .disabled(!other.pickable)
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// "Parakeet v3 · MLX · 2.5 GB to download", "Qwen3.5 0.8B · on this Mac (recommended)".
+    static func choice(_ row: ModelRow) -> String {
+        var parts = [row.name]
+        if !row.available {
+            parts.append(row.note.isEmpty ? "not available" : row.note)
+        } else if row.downloaded == true {
+            parts.append("on this Mac")
+        } else if row.downloaded == false, !row.size.isEmpty {
+            parts.append("\(row.size) to download")
+        } else if !row.note.isEmpty {
+            parts.append(row.note)
+        }
+        return parts.joined(separator: " · ") + (row.recommended ? " (recommended)" : "")
+    }
+}
+
 struct ModelsSection: View {
     @ObservedObject var state: AppState
-    @State private var showOthers = false
 
     var body: some View {
         Section {
-            if let recommended = state.recommendedSpeech {
-                ModelRowView(state: state, row: recommended)
-                RecommendationNote()
+            if let current = state.speech.first(where: \.current) ?? state.recommendedSpeech {
+                ModelLine(state: state, row: current, others: state.speech.filter { $0.id != current.id })
+                RecommendationNote(recommended: current.recommended ? nil : state.recommendedSpeech?.name)
             } else if !state.engineInstalled {
                 EngineInstallSection(state: state)
             } else {
                 Text("Reading models…")
                     .foregroundStyle(.secondary)
-            }
-            let others = state.speech.filter { $0.id != state.recommendedSpeech?.id }
-            if !others.isEmpty {
-                DisclosureGroup("Other models", isExpanded: $showOthers) {
-                    ForEach(others) { ModelRowView(state: state, row: $0) }
-                }
             }
         } header: {
             Text("Speech")
@@ -514,8 +574,9 @@ struct CleanupSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             CleanupExample()
-            if state.cleanupEnabled {
-                ForEach(state.cleanup.filter { $0.id != "off" }) { ModelRowView(state: state, row: $0) }
+            if state.cleanupEnabled, let chosen = state.chosenCleanup {
+                ModelLine(state: state, row: chosen,
+                          others: state.cleanup.filter { $0.id != "off" && $0.id != chosen.id })
             }
         } header: {
             Text("Cleanup")
@@ -537,24 +598,17 @@ private func cleanupSummary(for state: AppState) -> String {
 struct HistorySection: View {
     @ObservedObject var state: AppState
     @State private var search = ""
-    @State private var showRaw = false
     @State private var entries: [HistoryEntry] = []
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search", text: $search).textFieldStyle(.plain)
-                Picker("", selection: $showRaw) {
-                    Text("Cleaned").tag(false)
-                    Text("Raw text").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 180)
-                .labelsHidden()
+                TextField("Search your dictations", text: $search).textFieldStyle(.plain)
             }
-            .padding(10)
-            Divider()
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .padding(.horizontal, 16).padding(.vertical, 10)
             if entries.isEmpty {
                 VStack(spacing: 6) {
                     Spacer()
@@ -565,8 +619,15 @@ struct HistorySection: View {
                 }
                 .frame(maxWidth: .infinity)
             } else {
-                List(entries) { HistoryRow(entry: $0, showRaw: showRaw) }
-                    .listStyle(.inset)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10, pinnedViews: []) {
+                        ForEach(HistoryDay.group(entries)) { day in
+                            Text(day.title).font(.headline).padding(.top, 6)
+                            ForEach(day.entries) { HistoryCard(entry: $0) }
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.bottom, 16)
+                }
             }
         }
         .onAppear { state.importLegacyHistory { reload() } }
@@ -580,46 +641,138 @@ struct HistorySection: View {
     private func reload() { entries = state.history(search: search) }
 }
 
-struct HistoryRow: View {
-    let entry: HistoryEntry
-    let showRaw: Bool
+/// The dictations of one day, newest first, under "Today", "Yesterday" or the date.
+struct HistoryDay: Identifiable {
+    let id: Date
+    let entries: [HistoryEntry]
 
-    private var text: String {
-        let preferred = showRaw ? entry.raw : entry.clean
-        return preferred.isEmpty ? (showRaw ? entry.clean : entry.raw) : preferred
+    var title: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(id) { return "Today" }
+        if calendar.isDateInYesterday(id) { return "Yesterday" }
+        return id == .distantPast ? "Undated" : id.formatted(date: .complete, time: .omitted)
     }
 
-    private var meta: String {
-        var parts: [String] = []
-        if let date = entry.date {
-            parts.append(Calendar.current.isDateInToday(date)
-                         ? date.formatted(date: .omitted, time: .shortened)
-                         : date.formatted(date: .abbreviated, time: .shortened))
+    static func group(_ entries: [HistoryEntry]) -> [HistoryDay] {
+        var days: [HistoryDay] = []
+        for entry in entries {  // already newest first
+            let day = entry.date.map { Calendar.current.startOfDay(for: $0) } ?? .distantPast
+            if days.last?.id == day {
+                days[days.count - 1] = HistoryDay(id: day, entries: days[days.count - 1].entries + [entry])
+            } else {
+                days.append(HistoryDay(id: day, entries: [entry]))
+            }
         }
-        if let seconds = entry.seconds { parts.append(seconds < 60 ? "\(Int(seconds.rounded())) s" : "\(Int(seconds / 60)) min \(Int(seconds) % 60) s") }
-        let words = text.split(whereSeparator: \.isWhitespace).count
-        parts.append("\(words) word\(words == 1 ? "" : "s")")
-        return parts.joined(separator: " · ")
+        return days
+    }
+}
+
+/// The iPhone history's numbers for one dictation: words, speech time, cleanup time (only when it ran) and the
+/// recording's length, each a symbol and a value.
+struct HistoryStats: View {
+    let entry: HistoryEntry
+    let words: Int
+
+    var body: some View {
+        HStack(spacing: 14) {
+            stat("text.alignleft", "\(words) word\(words == 1 ? "" : "s")", help: "Words")
+            if let speech = entry.speechSeconds { stat("waveform", Self.seconds(speech), help: "Speech to text, after you let go") }
+            if let cleanup = entry.cleanupSeconds, cleanup > 0 { stat("sparkles", Self.seconds(cleanup), help: "Cleanup") }
+            if let audio = entry.seconds { stat("mic", Self.seconds(audio), help: "Recording") }
+        }
+        .font(.callout.monospacedDigit())
+    }
+
+    private func stat(_ symbol: String, _ value: String, help: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).foregroundStyle(.secondary)
+            Text(value)
+        }
+        .fixedSize()
+        .help(help)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(help): \(value)")
+    }
+
+    /// 0.1 s, 13 s, 1 min 49 s.
+    static func seconds(_ value: Double) -> String {
+        if value < 10 { return String(format: "%.1f s", value) }
+        if value < 60 { return "\(Int(value.rounded())) s" }
+        return "\(Int(value / 60)) min \(Int(value) % 60) s"
+    }
+}
+
+/// One dictation as a card: the text, then its numbers, when and where it went, what was heard, and Copy.
+struct HistoryCard: View {
+    let entry: HistoryEntry
+    @State private var heard = false
+    @State private var copied = false
+
+    private var text: String { entry.clean.isEmpty ? entry.raw : entry.clean }
+    /// The words before cleanup, when cleanup changed them.
+    private var raw: String? { !entry.clean.isEmpty && !entry.raw.isEmpty && entry.raw != entry.clean ? entry.raw : nil }
+
+    private var when: String {
+        guard let date = entry.date else { return "" }
+        return Calendar.current.isDateInToday(date) || Calendar.current.isDateInYesterday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
     }
 
     var body: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(text).lineLimit(4).textSelection(.enabled)
-                Text(meta).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(text)
+                .lineLimit(heard ? nil : 4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if heard, let raw {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Heard").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(raw).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer()
+            Divider()
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) { stats; Spacer(minLength: 8); actions }
+                VStack(alignment: .leading, spacing: 8) { stats; HStack { Spacer(minLength: 0); actions } }
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.08)))
+    }
+
+    private var stats: some View {
+        HistoryStats(entry: entry, words: text.split(whereSeparator: \.isWhitespace).count)
+    }
+
+    private var actions: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text(entry.app.isEmpty ? when : "\(when) · \(entry.app)")
+                .foregroundStyle(.secondary).lineLimit(1)
+            if raw != nil {
+                Button { heard.toggle() } label: {
+                    HStack(spacing: 3) {
+                        Text("Heard")
+                        Image(systemName: heard ? "chevron.down" : "chevron.right").imageScale(.small)
+                    }
+                }
+                .buttonStyle(.link)
+                .help("The words before cleanup")
+            }
             Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
             } label: {
-                Image(systemName: "doc.on.doc")
+                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
             }
-            .buttonStyle(.borderless)
-            .help("Copy")
-            .accessibilityLabel("Copy")
+            .buttonStyle(.link)
         }
-        .padding(.vertical, 4)
+        .font(.callout)
+        .fixedSize()
     }
 }
 
@@ -633,12 +786,15 @@ struct AgentsSection: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let line = state.agents?.line {
-                    Text(line)
-                        .font(.system(.callout, design: .monospaced))
-                        .textSelection(.enabled)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+                    // folded: the line is long, and what matters first is each agent's state below
+                    DisclosureGroup("The line it adds") {
+                        Text(line)
+                            .font(.system(.callout, design: .monospaced))
+                            .textSelection(.enabled)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+                    }
                 }
             }
             if let agents = state.agents {
@@ -676,7 +832,7 @@ struct HarnessRows: View {
             switch harness.skillsState {
             case "installed": StatusLabel(text: "Skills installed", symbol: "checkmark.circle")
             case "outdated": StatusLabel(text: "Skills need an update", symbol: "arrow.triangle.2.circlepath")
-            default: StatusLabel(text: "Skills not installed", symbol: "circle")
+            default: StatusLabel(text: "Skills not installed", symbol: "circle.dashed")
             }
             Spacer()
             switch harness.skillsState {
@@ -690,7 +846,7 @@ struct HarnessRows: View {
         HStack {
             let file = (harness.instructions as NSString).lastPathComponent
             StatusLabel(text: harness.linePresent ? "Line in \(file)" : "Line not in \(file)",
-                        symbol: harness.linePresent ? "checkmark.circle" : "circle")
+                        symbol: harness.linePresent ? "checkmark.circle" : "circle.dashed")
             Spacer()
             Button(harness.linePresent ? "Remove line" : "Add line") {
                 state.runAgents([harness.linePresent ? "remove" : "install", "line", harness.id])
@@ -708,8 +864,15 @@ struct SectionContent: View {
 
     var body: some View {
         switch section {
-        case .history: HistorySection(state: state)
+        case .general: Form { DictationSettingsSection(state: state) }.formStyle(.grouped)
         case .models: Form { ModelsSection(state: state) }.formStyle(.grouped)
+        case .dictionary:
+            if let dictionary = state.dictionary {
+                Form { DictionarySection(state: state, dictionary: dictionary) }.formStyle(.grouped)
+            } else {
+                Text("The dictionary is not available.").foregroundStyle(.secondary)
+            }
+        case .history: HistorySection(state: state)
         case .agents: Form { AgentsSection(state: state) }.formStyle(.grouped)
         }
     }
@@ -751,25 +914,43 @@ struct SidebarLook: View {
     }
 }
 
-/// The engine's state in one line: "Ready · hold fn to dictate".
+/// The engine's state at the sidebar's foot, on one line that never wraps: a symbol and a word, the dictation key
+/// beside Ready, and the longer story in the tooltip.
 struct StatusFooter: View {
     @ObservedObject var state: AppState
 
-    var body: some View {
+    private var line: (symbol: String, text: String, help: String) {
         switch state.phase {
-        case "idle", "cancelled":
-            StatusLabel(text: "Ready · hold \(state.hotkeyName) to dictate", symbol: "waveform")
-        case "recording": StatusLabel(text: "Recording…", symbol: "waveform.circle")
-        case "transcribing": StatusLabel(text: "Transcribing…", symbol: "ellipsis.circle")
-        case "cleaning": StatusLabel(text: "Cleaning up…", symbol: "ellipsis.circle")
-        case "delivering": StatusLabel(text: "Pasting…", symbol: "ellipsis.circle")
-        case "starting", "permissions", "loading-stt", "loading-cleanup":
-            StatusLabel(text: "Starting…", symbol: "hourglass")
+        case "idle", "cancelled": ("waveform", "Ready", "Hold \(state.hotkeyName) to dictate; double-tap for hands-free")
+        case "recording" where state.handsFree: ("waveform.circle", "Recording…", "Tap \(state.hotkeyName) to stop; esc cancels")
+        case "recording": ("waveform.circle", "Recording…", "Let go of \(state.hotkeyName) to paste; esc cancels")
+        case "transcribing": ("ellipsis.circle", "Transcribing…", "Turning speech into text")
+        case "cleaning": ("ellipsis.circle", "Cleaning up…", "Tidying the text")
+        case "delivering": ("ellipsis.circle", "Pasting…", "Pasting where you were typing")
+        case "starting", "permissions", "loading-stt", "loading-cleanup": ("hourglass", "Starting…", "Loading the models")
         case "error", "permission-error", "no-engine", "awaiting-accessibility":
-            StatusLabel(text: "Needs attention: see the menu", symbol: "exclamationmark.triangle")
-        default:
-            StatusLabel(text: "Off", symbol: "waveform.slash")
+            ("exclamationmark.triangle", "Needs attention", "Open the menu bar icon to see what is wrong")
+        default: ("waveform.slash", "Off", "Turn Voice2Text on from its menu bar icon")
         }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: line.symbol).foregroundStyle(.secondary)
+            Text(line.text).font(.callout.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 4)
+            if state.phase == "idle" || state.phase == "cancelled" {
+                Text(state.hotkeyName)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Color.primary.opacity(0.3)))
+                    .accessibilityLabel("Dictation key \(state.hotkeyName)")
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .help(line.help)
+        .accessibilityElement(children: .combine)
     }
 }
 

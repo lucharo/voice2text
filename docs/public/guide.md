@@ -17,7 +17,7 @@ The menu bar opens with a status badge and an on/off switch, followed by four qu
 - **Updates**: when a new release is out, the menu-bar icon shows an up-arrow badge and offers one-click **Update and restart** with **Release Notes**.
 - **Take over**: if a terminal `v2t` process is running (or left a stale lock after its terminal closed), the menu offers **Take over** so the menu app can stop it and start its own engine cleanly.
 
-The **Voice2Text** window has three tabs: **Models** (choose speech and cleanup models with download sizes and one-click switching), **History** (search, toggle cleaned vs raw text, copy), and **Agents** (install skills and notes for coding agents).
+The **Voice2Text** window has five pages: **General** (the key, microphone, pill, live words, a field to try it, Start at login), **Models** (the speech and cleanup models in use, each with a **Change** menu), **Dictionary** (words to spell exactly and replacements, with iCloud sync), **History** (search; each dictation with its timings, the app it went to, **Heard** for the words before cleanup, and **Copy**), and **Agents** (install skills and notes for coding agents).
 
 ## Floating pill and recent dictations
 
