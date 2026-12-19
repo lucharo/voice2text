@@ -442,17 +442,22 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     expand.accessibilityLabel = expanded ? (es ? "Ver menos emoji" : "Show fewer emoji") : (es ? "Ver todos los emoji" : "Show all emoji")
   }
 
-  /// A vertical swipe: up expands the strip, down collapses the browser. Down from inside the grid only counts
-  /// once the grid is at its top, so it never takes a scroll back up the list.
+  /// A vertical swipe: up expands the strip, down (from the search row, the name's row or the bar) collapses the
+  /// browser. Inside the expanded grid the grid scrolls; a pull down past its top collapses it
+  /// (`scrollViewDidEndDragging`), so a scroll back up the list never does.
   override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
     guard g === expandPan else { return super.gestureRecognizerShouldBegin(g) }
     guard picker.isHidden, pairPicker.isHidden, !pickerSticks else { return false }
     let v = expandPan.velocity(in: self)
     guard abs(v.y) > abs(v.x) * 1.5 else { return false }  // a sideways scroll of the strip, or a tone slide
     if !expanded { return v.y < 0 }
-    guard v.y > 0 else { return false }
-    let p = expandPan.location(in: grid)
-    return !grid.bounds.contains(p) || grid.contentOffset.y <= 1
+    return v.y > 0 && !grid.bounds.contains(expandPan.location(in: grid))
+  }
+
+  /// The expanded grid let go pulled more than 40 pt down past its top: back to the strip, as a sheet's pull down.
+  func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    guard expanded, scrollView.contentOffset.y + scrollView.adjustedContentInset.top < -40 else { return }
+    setExpanded(false)
   }
 
   /// Lets go short of the distance and nothing changes.
