@@ -10,6 +10,7 @@ from __future__ import annotations
 import collections
 import difflib
 import re
+import unicodedata
 from typing import NamedTuple
 
 import numpy as np
@@ -136,10 +137,27 @@ class Segmenter:
         return [Piece(np.concatenate(piece), self.position, self.start_floor)] if voiced >= self.min_frames else []
 
 
+def _spans(text: str) -> list[tuple[int, int]]:
+    """Where each word is: letters and digits in any script, with the combining marks written on them (the vowel
+    signs of Devanagari, Thai's tone marks), so "लिखो" is one word, not "लिख" and a stray "ो"."""
+    spans, start = [], None
+    for index, char in enumerate(text):
+        joined = char.isalnum() or (start is not None and unicodedata.category(char).startswith("M"))
+        if joined and start is None:
+            start = index
+        elif not joined and start is not None:
+            spans.append((start, index))
+            start = None
+    if start is not None:
+        spans.append((start, len(text)))
+    return spans
+
+
 def words(text: str) -> list[str]:
     """Words in any script, lower case, punctuation dropped: "Start dictating." → ["start", "dictating"],
     "hey 你好" → ["hey", "你好"]."""
-    return re.findall(r"[^\W_]+", text.lower())
+    lower = text.lower()
+    return [lower[a:b] for a, b in _spans(lower)]
 
 
 class Resampler:
@@ -196,18 +214,19 @@ def strip_phrase(text: str, phrase: str) -> str:
     if _unspaced(phrase):
         # as many letters as the phrase has, punctuation and spaces skipped: the matched part, misheard or not
         left = len(_letters(phrase))
-        for index, char in enumerate(text):
-            if re.match(r"[^\W_]", char):
-                left -= 1
-                if left == 0:
-                    cut = index + 1
-                    break
+        for a, b in _spans(text):
+            if b - a >= left:
+                cut = a + left
+                break
+            left -= b - a
+        while cut < len(text) and unicodedata.category(text[cut]).startswith("M"):
+            cut += 1  # a mark written on the last letter belongs to it
     else:
-        spans = list(re.finditer(r"[^\W_]+", text))
+        spans = _spans(text)
         count = len(words(phrase))
         if len(spans) < count:
             return text
-        cut = spans[count - 1].end()
+        cut = spans[count - 1][1]
     rest = text[cut:]
     while True:  # the separators after the phrase go; a sign that belongs to a number stays
         trimmed = re.sub(r"^-+(?!\d)", "", rest.lstrip(" \t,.;:!?\u2013\u2014\u3001\u3002\uff0c\uff1a\uff01\uff1f"))
@@ -319,6 +338,7 @@ class Listener:
         self.call_checked = -10**9  # sample position of the last call check
         self.call_until = -10**9  # sample position up to which a call may have been under way
         self.after_call = False  # a call just ended: no new piece until the room has been quiet a moment
+        self.after_call_levels: collections.deque[float] = collections.deque(maxlen=100)  # levels since then
         self.last_generation = None  # the engine's recording count at the last block
         self.device, self.rate, self.name = device, RATE, name
         self.blocks: queue.Queue = queue.Queue()
@@ -415,6 +435,19 @@ class Listener:
             return np.zeros(0, dtype=np.float32)
         return np.concatenate([block for _start, block in kept])[max(0, ended - kept[0][0]):]
 
+    def _room_learnt_after_call(self, level: float) -> bool:
+        """With no floor from before the call (listening began during it) and a room louder than the default floor,
+        quiet is learnt from what came after it: 10 s of steady sound (every 100 ms block within 6 dB), which is a
+        room's noise, never speech, whose syllables swing far wider. Those levels become the history, so the room's
+        own noise is the floor from then on."""
+        levels = self.after_call_levels
+        if len(self.segmenter.history) >= 10 or len(levels) < levels.maxlen:
+            return False
+        if max(levels) - min(levels) > 6 or level > min(levels) + 3:
+            return False
+        self.segmenter.history.extend(self.after_call_levels)
+        return True
+
     def floor_db(self) -> float:
         return self.segmenter.floor()
 
@@ -445,6 +478,7 @@ class Listener:
             if self.in_call():
                 self.call_until = self.position + int(self.CALL_CHECK_S * self.rate)  # until the next check says
                 self.after_call = True
+                self.after_call_levels.clear()
         generation = self.generation()
         if generation != self.last_generation:
             # a recording started since the last block, however briefly: a phrase half heard before it is stale
@@ -465,8 +499,10 @@ class Listener:
             # (a quiet block) before a new piece may start
             # against the room as it was before: the speech going on is kept out of the level history, so a long
             # stretch of it never becomes the floor and passes for quiet
-            if Segmenter.level(block) > max(self.segmenter.floor() + self.segmenter.margin_db,
-                                            self.segmenter.floor_dbfs):
+            level = Segmenter.level(block)
+            self.after_call_levels.append(level)
+            loud = level > max(self.segmenter.floor() + self.segmenter.margin_db, self.segmenter.floor_dbfs)
+            if loud and not self._room_learnt_after_call(level):
                 self.segmenter.position = self.position
                 return
             self.after_call = False

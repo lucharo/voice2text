@@ -1508,6 +1508,9 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(wake.strip_phrase("Dictate -5 degrees", "dictate"), "-5 degrees")
         self.assertEqual(wake.strip_phrase("Dictate - buy milk", "dictate"), "buy milk")
         self.assertEqual(wake.strip_phrase("Dictate, -0.5 percent", "dictate"), "-0.5 percent")
+        # a mark written on the phrase's last letter goes with it (Devanagari's vowel signs)
+        self.assertEqual(wake.words("लिखो दूध"), ["लिखो", "दूध"])
+        self.assertEqual(wake.strip_phrase("लिखो दूध खरीदो", "लिखो"), "दूध खरीदो")
         self.assertFalse(wake.matches("시작하지 마세요", "시작"))
         self.assertTrue(wake.matches("시작 메모해 줘", "시작"))
         self.assertEqual(wake.strip_phrase("시작 메모해 줘", "시작"), "메모해 줘")
@@ -1617,15 +1620,32 @@ class V2TSmokeTests(unittest.TestCase):
         heard, call = [], {"on": True}
         listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0, in_call=lambda: call["on"],
                                  open_stream=lambda callback: mock.Mock())
-        loud = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
+        # talk: syllables, loud and soft, as speech swings (never a pause down to the room)
+        talk = [(a * np.sin(np.arange(1600) / 3)).astype(np.float32) for a in (0.1, 0.03, 0.15, 0.02, 0.08)]
         louder = (0.3 * np.sin(np.arange(1600) / 3)).astype(np.float32)
         quiet = np.full(1600, 0.001, dtype=np.float32)
-        for block in [loud] * 6:  # the listener starts during a call
+        for block in talk[:3] * 2:  # the listener starts during a call
             listener.feed(block)
         call["on"] = False
-        for block in [loud] * 60 + [louder] * 8 + [quiet] * 6:  # 6 s more talk, then a louder phrase, no pause
+        for block in talk * 24 + [louder] * 8 + [quiet] * 6:  # 12 s more talk, then a louder phrase, no pause
             listener.feed(block)
         self.assertEqual(heard, [], "speech that never paused after the call is never a phrase")
+
+    def test_switched_on_during_a_call_in_a_noisy_room_it_still_hears_a_phrase_after(self):
+        heard, call = [], {"on": True}
+        listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0, in_call=lambda: call["on"],
+                                 open_stream=lambda callback: mock.Mock())
+        rng = np.random.default_rng(3)
+        room = lambda: (rng.standard_normal(1600) * 0.01).astype(np.float32)  # noqa: E731  # about -40 dBFS
+        loud = lambda: (0.3 * np.sin(np.arange(1600) / 3) + rng.standard_normal(1600) * 0.01).astype(np.float32)  # noqa: E731
+        for _ in range(6):  # switched on during a call: no room level to go by
+            listener.feed(loud())
+        call["on"] = False
+        for block in [room() for _ in range(110)]:  # the call is over; 11 s of a noisy room, quiet of speech
+            listener.feed(block)
+        for block in [loud() for _ in range(8)] + [room() for _ in range(6)]:
+            listener.feed(block)
+        self.assertEqual(len(heard), 1, "the room's own noise became the floor, and the phrase is heard")
 
     def test_a_recording_between_two_blocks_drops_a_half_heard_phrase(self):
         heard, generation = [], {"n": 0}
