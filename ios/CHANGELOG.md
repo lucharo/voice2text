@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- The Dictionary tab fits about half as many again on a screen, and each entry is edited where it stands: tap it to change it, swipe left to delete it, swipe right to move it between **Spell exactly** and **Replace**. One field adds either (`heard => written` for a replacement). Tap a list's title to fold it away, and sort both lists newest first, oldest first or A to Z from the **…** menu. The top line says whether the dictionary syncs through iCloud and when it last did, with **Turn on** when sync is off.
 - **Settings › Keyboard › Languages** adds Français: French suggestions, autocorrect, swipe, emoji words and key names, and French speech. Every language stays on QWERTY with accents on a long press, é first under e in French. **Layout** is now **Keys**, and says so: "Español (QWERTY with ñ)".
 - Autocorrect and swipe find words with œ, æ or ß typed the way a keyboard without those keys spells them ("coeur" for "cœur").
 - **Settings** › **My details** keeps your name, emails, phone numbers and address on the iPhone. In a form's email, phone, name or address field, the keyboard's suggestion bar offers them as chips; a tap fills the field.

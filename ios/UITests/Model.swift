@@ -15,6 +15,18 @@ extension XCTestCase {
     return !app.buttons["v2t.setUp"].waitForExistence(timeout: 2)
   }
 
+  /// One entry on the Dictionary tab: a field holding the word, or either side of a replacement.
+  @MainActor func dictionaryEntry(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+    app.textFields.matching(NSPredicate(format: "value == %@", text)).firstMatch
+  }
+
+  /// Adds a word or `heard => written` through the Dictionary tab's one add field.
+  @MainActor func addToDictionary(_ entry: String, app: XCUIApplication) {
+    let field = app.textFields["v2t.dict.add"]
+    typeWithAppleKeyboard(entry, into: field, app: app)
+    field.typeText("\n")
+  }
+
   /// Opens one of the home screen's tabs (#283): Try, History, Dictionary or Settings.
   @MainActor func openTab(_ app: XCUIApplication, _ name: String) {
     let tab = app.tabBars.buttons[name]
