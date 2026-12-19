@@ -1587,6 +1587,21 @@ class V2TSmokeTests(unittest.TestCase):
             now["t"] += 0.1
         self.assertEqual(len(silent), 1, "once, after 3 s")
 
+    def test_wake_resampler_keeps_a_streams_length_and_shape_in_odd_blocks(self):
+        audio = np.sin(np.arange(16000 * 2) * 2 * np.pi * 220 / 16000).astype(np.float32)
+        for to in (8000, 44100, 48000):
+            resampler, out, at = wake.Resampler(16000, to), [], 0
+            for size in [15, 7, 512, 1, 33] * 200:  # short, odd blocks, as callbacks deliver
+                out.append(resampler(audio[at:at + size]))
+                at += size
+            out.append(resampler(audio[at:]))
+            joined = np.concatenate(out)
+            whole = wake.resample(audio, 16000, to)
+            # a stream: the last few output samples wait for the next block's first input sample, never more
+            self.assertLessEqual(abs(len(joined) - len(whole)), -(-to // 16000), to)
+            n = min(len(joined), len(whole))
+            np.testing.assert_allclose(joined[:n], whole[:n], atol=2e-3, err_msg=str(to))
+
     def test_wake_phrase_is_taken_off_the_dictation_it_starts(self):
         cases = {
             "Start dictating, buy milk.": "buy milk.",
@@ -1650,7 +1665,8 @@ class V2TSmokeTests(unittest.TestCase):
         voice.wake.feed(np.full(1600, 0.125, dtype=np.float32))
 
         self.assertEqual(len(voice.stt.decode.call_args.args[0]), 48000, "the listener's 16 kHz, resampled")
-        self.assertEqual((len(voice.frames[0]), len(voice.frames[1])), ((16000 + 8000) * 3, 1600 * 3))
+        recorded = len(voice.frames[0]) + len(voice.frames[1])
+        self.assertLessEqual((16000 + 8000 + 1600) * 3 - recorded, 3, "one stream at 48 kHz: at most the last samples wait")
 
     def test_wake_ignores_speech_that_only_mentions_the_phrase(self):
         voice = self._wake_voice("Did you say start dictating?")

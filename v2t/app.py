@@ -2509,11 +2509,13 @@ class VoiceToText:
         `wake.silence_s` without speech, or on the hotkey."""
         rate = self.cfg.sample_rate
 
+        resampler = wake.Resampler(wake.RATE, rate)  # one stream: the buffered audio, then every block, in phase
+
         def begin(after: np.ndarray) -> bool:  # under the listener's lock: no block slips between
-            spoken = wake.resample(np.concatenate([heard.piece, after]), wake.RATE, rate)
+            spoken = resampler(np.concatenate([heard.piece, after]))
             capture = Capture([spoken.reshape(-1, 1)])
             capture.wake_phrase = self.cfg.wake_phrase
-            self.start_recording(show=True, resume=(capture, len(spoken) / rate), source=listener)
+            self.start_recording(show=True, resume=(capture, len(spoken) / rate), source=(listener, resampler))
             return self.recording
 
         with self.lifecycle_lock:  # the claim and the start together: a hotkey cannot start one in between
@@ -2529,8 +2531,9 @@ class VoiceToText:
             self.wake_meter = wake.SilenceMeter(heard.floor_db, self.cfg.wake_silence_s, silent)
             self._set_state("recording", partial=self.partial)
 
-    def _record_from(self, listener: wake.Listener, show: bool, resume) -> None:
+    def _record_from(self, source: tuple[wake.Listener, wake.Resampler], show: bool, resume) -> None:
         """Start a recording fed by the wake listener's stream instead of opening one (see _start_from_wake)."""
+        listener, resampler = source
         with self.lifecycle_lock:
             if self.parked:
                 self._close_stream()  # a double tap's kept stream: this recording does not use it
@@ -2538,9 +2541,7 @@ class VoiceToText:
             self.shown = False
             self.record_start = time.perf_counter() - (resume[1] if resume else 0)
             self.open_phases = None
-            rate = self.cfg.sample_rate
-            listener.forward = lambda block: self.audio_callback(
-                wake.resample(block, wake.RATE, rate).reshape(-1, 1), len(block), None, None)
+            listener.forward = lambda block: self.audio_callback(resampler(block).reshape(-1, 1), len(block), None, None)
             with self.frames_lock:
                 self.recording = True
             self.input_device = listener.name

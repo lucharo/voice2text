@@ -140,6 +140,32 @@ def words(text: str) -> list[str]:
     return re.sub(r"[^a-z0-9 ]", " ", text.lower()).split()
 
 
+class Resampler:
+    """Linear resampling of a stream that arrives in blocks of any length, keeping its phase and last sample from one
+    block to the next, so short odd-length blocks keep the stream's duration and shape (a dictation the phrase
+    started is fed the listener's 16 kHz blocks at audio.sample_rate)."""
+
+    def __init__(self, rate: int, to: int):
+        self.rate, self.to = rate, to
+        self.step = rate / to  # input samples per output sample
+        self.phase = 0.0  # where the next output sample falls, in input samples from the next block's first
+        self.last: float | None = None
+
+    def __call__(self, block: np.ndarray) -> np.ndarray:
+        block = np.asarray(block, dtype=np.float32).reshape(-1)
+        if self.rate == self.to:
+            return block
+        if not len(block):
+            return block
+        x = block if self.last is None else np.concatenate([[np.float32(self.last)], block])
+        start = self.phase + (0 if self.last is None else 1)
+        count = int(np.floor((len(x) - 1 - start) / self.step)) + 1 if len(x) - 1 >= start else 0
+        out = np.interp(start + np.arange(count) * self.step, np.arange(len(x)), x).astype(np.float32)
+        self.phase = start + count * self.step - len(x)
+        self.last = float(x[-1])
+        return out
+
+
 def strip_phrase(text: str, phrase: str) -> str:
     """`text` without the phrase it opens with (and the punctuation after it), as typed: "Start dictating, buy
     milk." → "buy milk."; unchanged when it does not open with the phrase."""
