@@ -4,15 +4,111 @@ import SwiftUI
 /// `heard => written` replacement, then the entries, each editable where it stands. Same file and format as the
 /// Mac app; "Edit as text" opens the file itself.
 struct DictionaryView: View {
-  /// The look being chosen (A list, B chips, C text); set by V2T_DICT_LAYOUT or the toolbar menu in debug builds.
-  @AppStorage("dictionaryLayout") private var layout = "A"
+  @EnvironmentObject var dictionary: PersonalDictionary
+  @EnvironmentObject var iCloud: ICloudSync
+  @Environment(\.scenePhase) private var scenePhase
+  @AppStorage(DictionarySort.key) private var sort = DictionarySort.newest
+  /// The sections folded away, by name, comma-separated.
+  @AppStorage("dictionaryCollapsed") private var collapsed = ""
+  @State private var search = ""
+  @State private var error: String?
+  @State private var moving: PersonalDictionary.Item?
 
   var body: some View {
-    switch layout {
-    case "B": DictionaryChips(layout: $layout)
-    case "C": DictionaryText(layout: $layout)
-    default: DictionaryList(layout: $layout)
+    let e = DictionaryEntries(dictionary.items, search: search, sort: sort)
+    List {
+      Section {
+        ICloudBanner()
+        DictionaryAddField(error: $error)
+      }
+      Section {
+        if isOpen("terms") {
+          ForEach(e.terms) { item in
+            InlineEntryRow(item: item, error: $error)
+              .swipeActions(edge: .leading) { Button("Replace…") { moving = item }.tint(.indigo) }
+          }
+          .onDelete { remove($0, from: e.terms) }
+        }
+      } header: { header("Spell exactly · \(e.terms.count)", "terms") }
+      Section {
+        if isOpen("replacements") {
+          ForEach(e.replacements) { item in
+            InlineEntryRow(item: item, error: $error)
+              .swipeActions(edge: .leading) { Button("Spell…") { moving = item }.tint(.indigo) }
+          }
+          .onDelete { remove($0, from: e.replacements) }
+        }
+      } header: { header("Replace · \(e.replacements.count)", "replacements") }
+      Section {
+        if isOpen("suggestions") { PersonalLearningRows() }
+      } header: { header("Suggestions", "suggestions") }
     }
+    .environment(\.defaultMinListRowHeight, 26)
+    .listSectionSpacing(.compact)
+    .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+    .navigationTitle("Dictionary")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar { ToolbarItem(placement: .topBarTrailing) { DictionaryMenu(sort: $sort) } }
+    .sheet(item: $moving) { item in
+      let isTerm = if case .term = item.kind { true } else { false }
+      DictionaryEntryEditor(item: item, asReplacement: isTerm)
+    }
+    // the keyboard may have added a word while v2t was in the background
+    .onAppear { dictionary.reload() }
+    .onChange(of: scenePhase) { _, phase in if phase == .active { dictionary.reload() } }
+    .alert("Couldn't add that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+      Button("OK", role: .cancel) {}
+    } message: { Text(error ?? "") }
+  }
+
+  /// A section shows its rows unless folded; a search shows every match.
+  func isOpen(_ name: String) -> Bool { !search.isEmpty || !DictionaryFolds.contains(collapsed, name) }
+
+  func header(_ title: String, _ name: String) -> some View {
+    let open = isOpen(name)
+    return Button { collapsed = DictionaryFolds.toggle(collapsed, name) } label: {
+      HStack {
+        Text(title)
+        Spacer()
+        Image(systemName: "chevron.down")
+          .font(.footnote.weight(.semibold))
+          .rotationEffect(.degrees(open ? 0 : -90))
+      }
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .disabled(!search.isEmpty)
+    .accessibilityIdentifier("v2t.dict.section.\(name)")
+    .accessibilityValue(open ? "Expanded" : "Collapsed")
+  }
+
+  func remove(_ offsets: IndexSet, from items: [PersonalDictionary.Item]) {
+    for i in offsets { try? dictionary.remove(items[i].line) }
+    iCloud.sync()
+  }
+}
+
+/// The order the entries show in. The file keeps them in the order they were added.
+enum DictionarySort: String, CaseIterable, Identifiable {
+  case newest, oldest, alphabetical
+  static let key = "dictionarySort"
+  var id: Self { self }
+  var title: String {
+    switch self {
+    case .newest: "Newest first"
+    case .oldest: "Oldest first"
+    case .alphabetical: "A to Z"
+    }
+  }
+}
+
+/// Which sections are folded, kept as one comma-separated string so it fits in `@AppStorage`.
+enum DictionaryFolds {
+  static func contains(_ folds: String, _ name: String) -> Bool { folds.split(separator: ",").contains { $0 == name } }
+  static func toggle(_ folds: String, _ name: String) -> String {
+    var set = Set(folds.split(separator: ",").map(String.init))
+    if set.remove(name) == nil { set.insert(name) }
+    return set.sorted().joined(separator: ",")
   }
 }
 
@@ -81,15 +177,6 @@ struct ICloudBanner: View {
       }
       .accessibilityElement(children: .contain)
     }
-  }
-}
-
-/// The iCloud switch, kept on the "…" menu once sync is on.
-struct ICloudMenuToggle: View {
-  @EnvironmentObject var iCloud: ICloudSync
-  var body: some View {
-    Toggle(isOn: Binding(get: { iCloud.enabled }, set: { iCloud.enabled = $0 })) { Label("Sync with iCloud", systemImage: "icloud") }
-      .accessibilityIdentifier("v2t.dict.iCloud")
   }
 }
 
@@ -199,107 +286,52 @@ struct DictionaryEntryEditor: View {
   }
 }
 
-/// The entries split by kind and filtered by the search text.
+/// The entries split by kind, filtered by the search text and put in the chosen order.
 @MainActor struct DictionaryEntries {
   let terms: [PersonalDictionary.Item]
   let replacements: [PersonalDictionary.Item]
 
-  init(_ items: [PersonalDictionary.Item], search: String) {
+  init(_ items: [PersonalDictionary.Item], search: String, sort: DictionarySort = .oldest) {
     let q = search.trimmingCharacters(in: .whitespaces)
-    let shown = q.isEmpty ? items : items.filter { $0.line.localizedCaseInsensitiveContains(q) }
+    var shown = q.isEmpty ? items : items.filter { $0.line.localizedCaseInsensitiveContains(q) }
+    switch sort {
+    case .oldest: break
+    case .newest: shown.reverse()
+    case .alphabetical: shown.sort { Self.name($0).localizedStandardCompare(Self.name($1)) == .orderedAscending }
+    }
     terms = shown.filter { if case .term = $0.kind { true } else { false } }
     replacements = shown.filter { if case .replacement = $0.kind { true } else { false } }
   }
+
+  /// What A to Z sorts by: the word, or what was heard.
+  static func name(_ item: PersonalDictionary.Item) -> String {
+    switch item.kind {
+    case .term(let t): t
+    case .replacement(let h, _): h
+    }
+  }
 }
 
-/// The "…" menu: the iCloud switch, Edit as text, and (debug builds) the look being chosen.
+/// The "…" menu: the order, the iCloud switch and Edit as text.
 struct DictionaryMenu: View {
-  @Binding var layout: String
-  var learning = false
+  @EnvironmentObject var iCloud: ICloudSync
+  @Binding var sort: DictionarySort
   var body: some View {
     Menu {
-      ICloudMenuToggle()
+      Picker(selection: $sort) {
+        ForEach(DictionarySort.allCases) { Text($0.title).tag($0) }
+      } label: { Label("Sort", systemImage: "arrow.up.arrow.down") }
+      .pickerStyle(.menu)
+      .accessibilityIdentifier("v2t.dict.sort")
+      Toggle(isOn: Binding(get: { iCloud.enabled }, set: { iCloud.enabled = $0 })) { Label("Sync with iCloud", systemImage: "icloud") }
+        .accessibilityIdentifier("v2t.dict.iCloud")
       NavigationLink { DictionaryTextView() } label: { Label("Edit as text", systemImage: "doc.plaintext") }
-      #if DEBUG
-      Picker("Look", selection: $layout) {
-        Text("A · List").tag("A")
-        Text("B · Chips").tag("B")
-        Text("C · Text").tag("C")
-      }
-      #endif
     } label: { Image(systemName: "ellipsis.circle") }
     .accessibilityIdentifier("v2t.dict.menu")
   }
 }
 
-extension View {
-  func dictionaryAlert(_ error: Binding<String?>) -> some View {
-    alert("Couldn't add that", isPresented: Binding(get: { error.wrappedValue != nil }, set: { if !$0 { error.wrappedValue = nil } })) {
-      Button("OK", role: .cancel) {}
-    } message: { Text(error.wrappedValue ?? "") }
-  }
-
-  /// Reloads on appear and on return from another app, where the keyboard may have added a word.
-  func reloadsDictionary(_ dictionary: PersonalDictionary, _ scenePhase: ScenePhase) -> some View {
-    onAppear { dictionary.reload() }
-      .onChange(of: scenePhase) { _, phase in if phase == .active { dictionary.reload() } }
-  }
-}
-
-// MARK: - A: compact list, each row editable in place
-
-struct DictionaryList: View {
-  @EnvironmentObject var dictionary: PersonalDictionary
-  @EnvironmentObject var iCloud: ICloudSync
-  @Environment(\.scenePhase) private var scenePhase
-  @Binding var layout: String
-  @State private var search = ""
-  @State private var error: String?
-  @State private var editing: PersonalDictionary.Item?
-  @State private var moving: PersonalDictionary.Item?
-
-  var body: some View {
-    let e = DictionaryEntries(dictionary.items, search: search)
-    List {
-      Section {
-        ICloudBanner()
-        DictionaryAddField(error: $error)
-      }
-      Section("Spell exactly · \(e.terms.count)") {
-        ForEach(e.terms) { item in
-          InlineEntryRow(item: item, error: $error)
-            .swipeActions(edge: .leading) { Button("Replace…") { moving = item }.tint(.indigo) }
-        }
-        .onDelete { remove($0, from: e.terms) }
-      }
-      Section("Replace · \(e.replacements.count)") {
-        ForEach(e.replacements) { item in
-          InlineEntryRow(item: item, error: $error)
-            .swipeActions(edge: .leading) { Button("Spell…") { moving = item }.tint(.indigo) }
-        }
-        .onDelete { remove($0, from: e.replacements) }
-      }
-      Section("Suggestions") { PersonalLearningRows() }
-    }
-    .environment(\.defaultMinListRowHeight, 26)
-    .listSectionSpacing(.compact)
-    .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
-    .navigationTitle("Dictionary")
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar { ToolbarItem(placement: .topBarTrailing) { DictionaryMenu(layout: $layout) } }
-    .sheet(item: $moving) { item in
-      let isTerm = if case .term = item.kind { true } else { false }
-      DictionaryEntryEditor(item: item, asReplacement: isTerm)
-    }
-    .reloadsDictionary(dictionary, scenePhase)
-    .dictionaryAlert($error)
-  }
-
-  func remove(_ offsets: IndexSet, from items: [PersonalDictionary.Item]) {
-    for i in offsets { try? dictionary.remove(items[i].line) }
-    iCloud.sync()
-  }
-}
+// MARK: - Rows
 
 /// One entry as text fields that look like text: tap to edit in place; Return or leaving the field saves.
 struct InlineEntryRow: View {
@@ -351,209 +383,6 @@ struct InlineEntryRow: View {
       self.error = error.localizedDescription
       load()
     }
-  }
-}
-
-// MARK: - B: chips that wrap, tap one to edit
-
-struct DictionaryChips: View {
-  @EnvironmentObject var dictionary: PersonalDictionary
-  @EnvironmentObject var iCloud: ICloudSync
-  @Environment(\.scenePhase) private var scenePhase
-  @Binding var layout: String
-  @State private var search = ""
-  @State private var error: String?
-  @State private var editing: PersonalDictionary.Item?
-  @State private var showsICloud = false
-
-  var body: some View {
-    let e = DictionaryEntries(dictionary.items, search: search)
-    ScrollView {
-      VStack(alignment: .leading, spacing: 14) {
-        DictionaryAddField(error: $error)
-          .padding(.horizontal, 14).padding(.vertical, 10)
-          .background(.background.secondary, in: .rect(cornerRadius: 12))
-        header("Spell exactly", e.terms.count)
-        ChipFlow(spacing: 6) {
-          ForEach(e.terms) { item in chip(item) }
-        }
-        header("Replace", e.replacements.count)
-        ChipFlow(spacing: 6) {
-          ForEach(e.replacements) { item in chip(item) }
-        }
-      }
-      .padding(.horizontal)
-      .padding(.bottom, 24)
-    }
-    .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
-    .navigationTitle("Dictionary")
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .topBarLeading) { ICloudPill(shows: $showsICloud) }
-      ToolbarItem(placement: .topBarTrailing) { DictionaryMenu(layout: $layout) }
-    }
-    .sheet(item: $editing) { DictionaryEntryEditor(item: $0) }
-    .reloadsDictionary(dictionary, scenePhase)
-    .dictionaryAlert($error)
-  }
-
-  func header(_ title: String, _ count: Int) -> some View {
-    Text("\(title) · \(count)").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
-  }
-
-  func chip(_ item: PersonalDictionary.Item) -> some View {
-    Button { editing = item } label: {
-      Group {
-        switch item.kind {
-        case .term(let t): Text(t)
-        case .replacement(let h, let w): Text("\(Text(h).foregroundStyle(.secondary)) \(Image(systemName: "arrow.right")) \(w)")
-        }
-      }
-      .font(.subheadline)
-      .lineLimit(1)
-      .padding(.horizontal, 10).padding(.vertical, 6)
-      .background(.background.secondary, in: .capsule)
-    }
-    .buttonStyle(.plain)
-    .contextMenu {
-      Button("Edit") { editing = item }
-      Button("Delete", role: .destructive) { try? dictionary.remove(item.line); iCloud.sync() }
-    }
-  }
-}
-
-/// The iCloud state as a small capsule in the bar; tapping it shows the full line and the switch.
-struct ICloudPill: View {
-  @EnvironmentObject var iCloud: ICloudSync
-  @Binding var shows: Bool
-
-  var body: some View {
-    let s = ICloudSummary.of(iCloud.status, syncing: iCloud.syncing, lastSynced: iCloud.lastSynced, device: UIDevice.current.model)
-    Button { shows = true } label: {
-      HStack(spacing: 5) {
-        Image(systemName: s.symbol)
-        Text(s.action == .turnOn ? "iCloud off" : s.title == "Synced with iCloud" ? "Synced" : s.title)
-      }
-      .font(.footnote.weight(.semibold))
-      .fixedSize()
-    }
-    .accessibilityIdentifier("v2t.dict.iCloudPill")
-    .popover(isPresented: $shows) {
-      VStack(alignment: .leading, spacing: 12) {
-        ICloudBanner()
-        ICloudMenuToggle()
-      }
-      .padding()
-      .frame(minWidth: 300)
-      .presentationCompactAdaptation(.popover)
-    }
-  }
-}
-
-/// Lays its children out left to right, wrapping to a new line when the next does not fit.
-struct ChipFlow: Layout {
-  var spacing: CGFloat = 6
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let rows = arrange(width: proposal.width ?? .infinity, subviews)
-    return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: rows.last.map { $0.y + $0.height } ?? 0)
-  }
-
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    for row in arrange(width: bounds.width, subviews) {
-      var x = bounds.minX
-      for i in row.indices {
-        let size = subviews[i].sizeThatFits(.init(width: bounds.width, height: nil))
-        subviews[i].place(at: CGPoint(x: x, y: bounds.minY + row.y), proposal: .init(width: min(size.width, bounds.width), height: size.height))
-        x += size.width + spacing
-      }
-    }
-  }
-
-  private struct Row { var indices: [Int] = []; var y: CGFloat = 0; var width: CGFloat = 0; var height: CGFloat = 0 }
-
-  private func arrange(width: CGFloat, _ subviews: Subviews) -> [Row] {
-    var rows: [Row] = [Row()]
-    for i in subviews.indices {
-      let size = subviews[i].sizeThatFits(.init(width: width, height: nil))
-      if !rows[rows.count - 1].indices.isEmpty, rows[rows.count - 1].width + spacing + size.width > width {
-        let last = rows[rows.count - 1]
-        rows.append(Row(y: last.y + last.height + spacing))
-      }
-      let gap = rows[rows.count - 1].indices.isEmpty ? 0 : spacing
-      rows[rows.count - 1].indices.append(i)
-      rows[rows.count - 1].width += gap + min(size.width, width)
-      rows[rows.count - 1].height = max(rows[rows.count - 1].height, size.height)
-    }
-    return rows
-  }
-}
-
-// MARK: - C: the file itself, edited as text
-
-struct DictionaryText: View {
-  @EnvironmentObject var dictionary: PersonalDictionary
-  @EnvironmentObject var iCloud: ICloudSync
-  @Environment(\.scenePhase) private var scenePhase
-  @Binding var layout: String
-  @State private var draft = ""
-  @State private var snapshot = ""
-  /// The header comment the file starts with, kept off screen and put back on save.
-  @State private var header = ""
-  @State private var error: String?
-
-  var body: some View {
-    VStack(spacing: 0) {
-      ICloudBanner().padding(.horizontal).padding(.vertical, 10)
-      Divider()
-      DictionaryAddField(error: $error).padding(.horizontal).padding(.vertical, 10)
-      Divider()
-      TextEditor(text: $draft)
-        .font(.system(size: 16, design: .monospaced))
-        .padding(.horizontal, 12)
-        .accessibilityIdentifier("v2t.dict.text")
-    }
-    .navigationTitle("Dictionary")
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          ICloudMenuToggle()
-          #if DEBUG
-          Picker("Look", selection: $layout) {
-            Text("A · List").tag("A")
-            Text("B · Chips").tag("B")
-            Text("C · Text").tag("C")
-          }
-          #endif
-        } label: { Image(systemName: "ellipsis.circle") }
-      }
-    }
-    .onAppear { dictionary.reload(); show(dictionary.text) }
-    .onChange(of: dictionary.text) { _, t in if draft == snapshot { show(t) } }
-    .onDisappear(perform: save)
-    .onChange(of: scenePhase) { _, phase in if phase != .active { save() } }
-    .dictionaryAlert($error)
-  }
-
-  /// Shows the file without the comment block it starts with (the Mac's and the app's headers differ).
-  func show(_ text: String) {
-    var end = text.startIndex
-    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-      let t = line.trimmingCharacters(in: .whitespaces)
-      guard t.isEmpty || t.hasPrefix("#") else { break }
-      end = text.index(line.endIndex, offsetBy: line.endIndex < text.endIndex ? 1 : 0)
-    }
-    header = String(text[..<end])
-    draft = String(text[end...])
-    snapshot = draft
-  }
-
-  func save() {
-    guard draft != snapshot else { return }
-    try? dictionary.saveEdit(header + draft, from: header + snapshot)
-    snapshot = draft
-    iCloud.sync()
   }
 }
 

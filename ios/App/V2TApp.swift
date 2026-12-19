@@ -151,9 +151,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     // UI tests that start with nothing learned run without iCloud (below)
     if env["V2T_LAYOUT"] == nil { AppDelegate.iCloud = sync }
     #if DEBUG
-    // screenshots of the Dictionary tab: a dictionary file to start from, the look, and an iCloud state to show
+    // screenshots of the Dictionary tab: a dictionary file to start from and an iCloud state to show
     if let seed = env["V2T_SEED_DICTIONARY"], let text = try? String(contentsOfFile: seed, encoding: .utf8) { try? d.save(text) }
-    if let look = env["V2T_DICT_LAYOUT"] { UserDefaults.standard.set(look, forKey: "dictionaryLayout") }
     if let state = env["V2T_ICLOUD_PREVIEW"] {
       sync.preview(state == "off" ? .off : state == "failed" ? .failed("The network connection was lost.") : .synced,
                    lastSynced: Date().addingTimeInterval(-120))

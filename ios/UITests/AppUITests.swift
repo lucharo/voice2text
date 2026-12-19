@@ -11,29 +11,41 @@ import XCTest
     app.launch()
     openTab(app, "Dictionary")
     let term = "Fluide\(Int.random(in: 1000...9999))"  // unique per run, so a rerun never meets its own entry
-    typeWithAppleKeyboard(term, into: app.textFields["v2t.dict.term"], app: app)
-    app.buttons["v2t.dict.addTerm"].tap()
-    XCTAssertTrue(app.staticTexts[term].waitForExistence(timeout: 5), app.debugDescription)
+    addToDictionary(term, app: app)
+    var entry = dictionaryEntry(app, term)
+    XCTAssertTrue(entry.waitForExistence(timeout: 5), app.debugDescription)
     shot("20-dictionary-editor")
-    // iCloud sync is on unless turned off; how a sync went depends on the Simulator's iCloud account, so it is not
-    // checked here (ICloudSyncTests cover each outcome against a fake)
-    let iCloud = app.switches["v2t.dict.iCloud"]
-    reveal(iCloud, in: app)
-    XCTAssertEqual(iCloud.value as? String, "1", iCloud.label)
+    // iCloud sync is on unless turned off, so there is no Turn on button; how a sync went depends on the Simulator's
+    // iCloud account, so it is not checked here (ICloudSyncTests cover each outcome against a fake)
+    XCTAssertTrue(app.staticTexts["v2t.dict.iCloudStatus"].exists, app.debugDescription)
+    XCTAssertFalse(app.buttons["v2t.dict.iCloudOn"].exists, "iCloud sync is off")
 
+    // edit in place: tap past the end of the word, type, Return
+    entry.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    entry.typeText("x\n")
+    let edited = term + "x"
+    entry = dictionaryEntry(app, edited)
+    XCTAssertTrue(entry.waitForExistence(timeout: 5), app.debugDescription)
+
+    // folding a section hides its rows, and the fold is kept
+    let section = app.buttons["v2t.dict.section.terms"]
+    section.tap()
+    XCTAssertTrue(entry.waitForNonExistence(timeout: 5), "folded section still shows its rows")
     app.terminate()
     app.launch()
     openTab(app, "Dictionary")
-    XCTAssertTrue(app.staticTexts[term].waitForExistence(timeout: 5), "term lost on relaunch")
+    XCTAssertEqual(section.value as? String, "Collapsed")
+    section.tap()
+    XCTAssertTrue(entry.waitForExistence(timeout: 5), "edit lost on relaunch")
 
     // swipe to delete, and the deletion sticks too
-    app.staticTexts[term].swipeLeft()
+    entry.swipeLeft()
     app.buttons["Delete"].firstMatch.tap()
-    XCTAssertTrue(app.staticTexts[term].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(entry.waitForNonExistence(timeout: 5))
     app.terminate()
     app.launch()
     openTab(app, "Dictionary")
-    XCTAssertFalse(app.staticTexts[term].waitForExistence(timeout: 2), "deleted term came back")
+    XCTAssertFalse(entry.waitForExistence(timeout: 2), "deleted term came back")
   }
 
   /// Advanced holds the rarely changed settings on one page; the skin tone is on Keyboard and, in a test build, the
