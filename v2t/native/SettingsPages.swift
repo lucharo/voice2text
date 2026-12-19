@@ -42,7 +42,8 @@ struct DictationSettingsSection: View {
             Text("Dictation")
         }
         Section {
-            TextField("Click here, hold \(state.hotkeyName) and speak…", text: $tryText, axis: .vertical)
+            TextField("Try it", text: $tryText, prompt: Text("Click here, hold \(state.hotkeyName) and speak…"), axis: .vertical)
+                .labelsHidden()
                 .lineLimit(3...5)
                 .textFieldStyle(.plain)
         } header: {
@@ -62,34 +63,46 @@ struct DictionarySection: View {
     @State private var heard = ""
     @State private var written = ""
     @State private var error: String?
+    /// The entry just added, said under its field: the lists are alphabetical, so it may land out of view.
+    @State private var addedTerm: String?
+    @State private var addedPair: String?
 
     var body: some View {
         let entries = dictionary.entries
         Section {
             HStack(spacing: 8) {
-                TextField("Add a name, product or word", text: $term)
+                TextField("Word", text: $term, prompt: Text("Add a name, product or word"))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(addTerm)
                 Button("Add", action: addTerm).disabled(term.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            ForEach(entries.terms, id: \.self) { word in
+            if let addedTerm {
+                Label("Added \(addedTerm)", systemImage: "checkmark").font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(entries.terms.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }, id: \.self) { word in
                 EntryRow(text: word) { remove(word) }
             }
         } header: {
             Text("Spell exactly · \(entries.terms.count)")
         } footer: {
-            Text("Cleanup spells these as written, and they win over what the speech model heard.")
+            Text("Names and words the speech model gets wrong: cleanup spells them like this.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         Section {
             HStack(spacing: 8) {
-                TextField("Heard", text: $heard).textFieldStyle(.roundedBorder)
+                TextField("Heard", text: $heard, prompt: Text("Heard")).labelsHidden().textFieldStyle(.roundedBorder)
                 Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                TextField("Written", text: $written).textFieldStyle(.roundedBorder).onSubmit(addReplacement)
+                TextField("Written", text: $written, prompt: Text("Written")).labelsHidden().textFieldStyle(.roundedBorder)
+                    .onSubmit(addReplacement)
                 Button("Add", action: addReplacement)
                     .disabled(heard.trimmingCharacters(in: .whitespaces).isEmpty || written.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            ForEach(entries.replacements, id: \.heard) { pair in
+            if let addedPair {
+                Label("Added \(addedPair)", systemImage: "checkmark").font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(entries.replacements.sorted { $0.heard.localizedCaseInsensitiveCompare($1.heard) == .orderedAscending },
+                    id: \.heard) { pair in
                 EntryRow(text: "\(pair.heard)  →  \(pair.written)") { remove("\(pair.heard) => \(pair.written)") }
             }
         } header: {
@@ -116,11 +129,13 @@ struct DictionarySection: View {
     }
 
     private func addTerm() {
-        attempt { try dictionary.addTerm(term); term = "" }
+        let word = term.trimmingCharacters(in: .whitespaces)
+        attempt { try dictionary.addTerm(word); term = ""; addedTerm = word }
     }
 
     private func addReplacement() {
-        attempt { try dictionary.addReplacement(heard: heard, written: written); heard = ""; written = "" }
+        let pair = "\(heard.trimmingCharacters(in: .whitespaces)) → \(written.trimmingCharacters(in: .whitespaces))"
+        attempt { try dictionary.addReplacement(heard: heard, written: written); heard = ""; written = ""; addedPair = pair }
     }
 
     /// `line` as stored: a term, or `heard => written`.

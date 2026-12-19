@@ -1140,7 +1140,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let tiles = NSMenuItem()
         tiles.view = MenuTilesView(tiles: [
             ("clock.arrow.circlepath", "History", #selector(openHistory)),
-            ("character.book.closed", "Dictionary", #selector(openDictionary)),
+            ("character.book.closed", "Dictionary", #selector(openDictionaryPage)),
             ("doc.text", "Log", #selector(openLog)),
             ("macwindow", "Open", #selector(openWindow)),
         ], target: self)
@@ -1815,6 +1815,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try? open.run()
     }
     @objc private func openHistory() { showWindow(.history, activate: true) }
+    @objc private func openDictionaryPage() { showWindow(.dictionary, activate: true) }
     @objc private func openWindow() { showWindow(nil, activate: true) }
 
     // MARK: The window
@@ -1862,7 +1863,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appState.finishOnboarding = { [weak self] in
             UserDefaults.standard.set(true, forKey: "onboardingDone")
             self?.appState.onboarding = nil
-            self?.appState.section = .models
+            self?.appState.section = .general
             self?.appWindow.resizeForMain()
             self?.rendered = ""
             self?.render()

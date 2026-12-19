@@ -90,18 +90,22 @@ struct AgentsStatus: Equatable {
 }
 
 enum WindowSection: String, CaseIterable, Identifiable {
-    case models, history, agents
+    case general, models, dictionary, history, agents
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .general: "General"
         case .models: "Models"
+        case .dictionary: "Dictionary"
         case .history: "History"
         case .agents: "Agents"
         }
     }
     var symbol: String {
         switch self {
+        case .general: "gearshape"
         case .models: "cpu"
+        case .dictionary: "character.book.closed"
         case .history: "clock.arrow.circlepath"
         case .agents: "terminal"
         }
@@ -176,7 +180,7 @@ final class AppState: ObservableObject {
     var dictionary: PersonalDictionary?
     /// Bytes in the recommended model's download folder while it downloads.
     @Published var downloadedBytes: Int64?
-    @Published var section = WindowSection.models
+    @Published var section = WindowSection.general
     @Published var onboarding: OnboardingStep?
     @Published var agents: AgentsStatus?
     @Published var agentsBusy = false
@@ -379,6 +383,7 @@ final class AppWindow: NSObject, NSWindowDelegate {
     func resizeForMain() {
         guard let window else { return }
         window.styleMask.insert(.resizable)
+        window.titleVisibility = .visible
         window.contentMinSize = NSSize(width: 560, height: 420)
         var frame = window.frame
         let target = NSSize(width: max(frame.width, 720), height: max(frame.height, 520))
@@ -400,7 +405,8 @@ final class AppWindow: NSObject, NSWindowDelegate {
             styleMask: style,
             backing: .buffered, defer: false)
         window.title = "Voice2Text"
-        window.titleVisibility = .hidden
+        // the title bar names the page (NavigationSplitView's title), as System Settings does; onboarding has none
+        window.titleVisibility = onboarding ? .hidden : .visible
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.contentMinSize = onboarding ? NSSize(width: 480, height: 540) : NSSize(width: 560, height: 420)
@@ -844,8 +850,15 @@ struct SectionContent: View {
 
     var body: some View {
         switch section {
-        case .history: HistorySection(state: state)
+        case .general: Form { DictationSettingsSection(state: state) }.formStyle(.grouped)
         case .models: Form { ModelsSection(state: state) }.formStyle(.grouped)
+        case .dictionary:
+            if let dictionary = state.dictionary {
+                Form { DictionarySection(state: state, dictionary: dictionary) }.formStyle(.grouped)
+            } else {
+                Text("The dictionary is not available.").foregroundStyle(.secondary)
+            }
+        case .history: HistorySection(state: state)
         case .agents: Form { AgentsSection(state: state) }.formStyle(.grouped)
         }
     }
@@ -887,25 +900,42 @@ struct SidebarLook: View {
     }
 }
 
-/// The engine's state in one line: "Ready · hold fn to dictate".
+/// The engine's state at the sidebar's foot, on one line that never wraps: a symbol and a word, the dictation key
+/// beside Ready, and the longer story in the tooltip.
 struct StatusFooter: View {
     @ObservedObject var state: AppState
 
-    var body: some View {
+    private var line: (symbol: String, text: String, help: String) {
         switch state.phase {
-        case "idle", "cancelled":
-            StatusLabel(text: "Ready · hold \(state.hotkeyName) to dictate", symbol: "waveform")
-        case "recording": StatusLabel(text: "Recording…", symbol: "waveform.circle")
-        case "transcribing": StatusLabel(text: "Transcribing…", symbol: "ellipsis.circle")
-        case "cleaning": StatusLabel(text: "Cleaning up…", symbol: "ellipsis.circle")
-        case "delivering": StatusLabel(text: "Pasting…", symbol: "ellipsis.circle")
-        case "starting", "permissions", "loading-stt", "loading-cleanup":
-            StatusLabel(text: "Starting…", symbol: "hourglass")
+        case "idle", "cancelled": ("waveform", "Ready", "Hold \(state.hotkeyName) to dictate; double-tap for hands-free")
+        case "recording": ("waveform.circle", "Recording…", "Let go of \(state.hotkeyName) to paste; esc cancels")
+        case "transcribing": ("ellipsis.circle", "Transcribing…", "Turning speech into text")
+        case "cleaning": ("ellipsis.circle", "Cleaning up…", "Tidying the text")
+        case "delivering": ("ellipsis.circle", "Pasting…", "Pasting where you were typing")
+        case "starting", "permissions", "loading-stt", "loading-cleanup": ("hourglass", "Starting…", "Loading the models")
         case "error", "permission-error", "no-engine", "awaiting-accessibility":
-            StatusLabel(text: "Needs attention: see the menu", symbol: "exclamationmark.triangle")
-        default:
-            StatusLabel(text: "Off", symbol: "waveform.slash")
+            ("exclamationmark.triangle", "Needs attention", "Open the menu bar icon to see what is wrong")
+        default: ("waveform.slash", "Off", "Turn Voice2Text on from its menu bar icon")
         }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: line.symbol).foregroundStyle(.secondary)
+            Text(line.text).font(.callout.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 4)
+            if state.phase == "idle" || state.phase == "cancelled" {
+                Text(state.hotkeyName)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Color.primary.opacity(0.3)))
+                    .accessibilityLabel("Dictation key \(state.hotkeyName)")
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .help(line.help)
+        .accessibilityElement(children: .combine)
     }
 }
 

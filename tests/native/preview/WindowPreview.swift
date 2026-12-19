@@ -155,13 +155,20 @@ final class Shots {
 
     func window(section: WindowSection? = nil, onboarding: OnboardingStep? = nil, file: String) {
         let state = state(phase: onboarding == .speechAndCleanup ? "idle" : "idle")
-        state.section = section ?? .models
+        state.section = section ?? .general
+        state.dictionary = PersonalDictionary(file: data.appendingPathComponent("home/dictionary.txt"), writer: "mac",
+                                              recordsChanges: false)
+        state.inputDevice = preview.device
+        state.liveWords = preview.liveWords
+        state.dictionarySyncAvailable = true
+        state.dictionarySyncOn = true
+        state.dictionarySyncLine = "Synced with iCloud 2 min ago"
         state.onboarding = onboarding
         let size = onboarding != nil ? NSSize(width: 480, height: 540) : NSSize(width: 780, height: 560)
         let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         let window = OffscreenWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size),
                               styleMask: style, backing: .buffered, defer: false)
-        window.titleVisibility = .hidden
+        window.titleVisibility = onboarding == nil ? .visible : .hidden  // as AppWindow.makeWindow
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.appearance = appearance
