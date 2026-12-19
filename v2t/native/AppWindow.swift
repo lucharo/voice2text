@@ -430,78 +430,83 @@ struct ModelStatus: View {
     }
 }
 
-struct ModelRowView: View {
-    @ObservedObject var state: AppState
-    let row: ModelRow
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: row.current ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(row.current ? Color.accentColor : .secondary)
-                .accessibilityLabel(row.current ? "In use" : "Not in use")
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(row.name).fontWeight(row.current ? .semibold : .regular)
-                    if row.recommended { RecommendedBadge() }
-                    if row.current { Text("In use").font(.caption).foregroundStyle(.secondary) }
-                }
-                ModelStatus(row: row)
-            }
-            Spacer()
-            if !row.current && row.pickable {
-                Button("Use") { state.choose(row.pairs) }
-            }
-        }
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-    }
-}
-
-struct RecommendedBadge: View {
-    var body: some View {
-        Text("Recommended")
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .overlay(Capsule().stroke(Color.secondary.opacity(0.6)))
-    }
-}
-
 /// Why the recommended speech model, and where the comparison lives.
 struct RecommendationNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("The fastest of the accurate models: 5% of words wrong on 208 real dictations, run on this Mac's Neural Engine, offline.")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Link("How the models compare", destination: URL(string: "https://v2t.luischav.es/images/models.svg")!)
-                .font(.callout)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("Fewest mistakes for its speed: 5% of words wrong on 208 real dictations, offline.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Link("Compare", destination: URL(string: "https://v2t.luischav.es/images/models.svg")!)
+            }
+            .font(.callout)
         }
     }
 }
 
 // MARK: - Sections
 
+/// One model as one line: its name, its state in words, and a Change menu holding every other choice, instead of
+/// a list of every model with a Use button each.
+struct ModelLine: View {
+    @ObservedObject var state: AppState
+    let row: ModelRow
+    let others: [ModelRow]
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(row.name).fontWeight(.medium)
+                    if row.recommended { Text("Recommended").font(.caption).foregroundStyle(.secondary) }
+                }
+                ModelStatus(row: row)
+            }
+            Spacer(minLength: 8)
+            if !others.isEmpty {
+                Menu("Change") {
+                    ForEach(others) { other in
+                        Button(Self.choice(other)) { state.choose(other.pairs) }
+                            .disabled(!other.pickable)
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// "Parakeet v3 · MLX · 2.5 GB to download", "Qwen3.5 0.8B · on this Mac (recommended)".
+    static func choice(_ row: ModelRow) -> String {
+        var parts = [row.name]
+        if !row.available {
+            parts.append(row.note.isEmpty ? "not available" : row.note)
+        } else if row.downloaded == true {
+            parts.append("on this Mac")
+        } else if row.downloaded == false, !row.size.isEmpty {
+            parts.append("\(row.size) to download")
+        } else if !row.note.isEmpty {
+            parts.append(row.note)
+        }
+        return parts.joined(separator: " · ") + (row.recommended ? " (recommended)" : "")
+    }
+}
+
 struct ModelsSection: View {
     @ObservedObject var state: AppState
-    @State private var showOthers = false
 
     var body: some View {
         Section {
-            if let recommended = state.recommendedSpeech {
-                ModelRowView(state: state, row: recommended)
+            if let current = state.speech.first(where: \.current) ?? state.recommendedSpeech {
+                ModelLine(state: state, row: current, others: state.speech.filter { $0.id != current.id })
                 RecommendationNote()
             } else if !state.engineInstalled {
                 EngineInstallSection(state: state)
             } else {
                 Text("Reading models…")
                     .foregroundStyle(.secondary)
-            }
-            let others = state.speech.filter { $0.id != state.recommendedSpeech?.id }
-            if !others.isEmpty {
-                DisclosureGroup("Other models", isExpanded: $showOthers) {
-                    ForEach(others) { ModelRowView(state: state, row: $0) }
-                }
             }
         } header: {
             Text("Speech")
@@ -533,8 +538,9 @@ struct CleanupSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             CleanupExample()
-            if state.cleanupEnabled {
-                ForEach(state.cleanup.filter { $0.id != "off" }) { ModelRowView(state: state, row: $0) }
+            if state.cleanupEnabled, let chosen = state.chosenCleanup {
+                ModelLine(state: state, row: chosen,
+                          others: state.cleanup.filter { $0.id != "off" && $0.id != chosen.id })
             }
         } header: {
             Text("Cleanup")
