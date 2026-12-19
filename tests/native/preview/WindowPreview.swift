@@ -121,7 +121,9 @@ final class Shots {
         state.onboarding = onboarding
         // --docs: the docs site's 780 x 540 frame (docs/public/images/mac)
         let height: CGFloat = CommandLine.arguments.contains("--docs") ? 540 : 560
-        let size = onboarding != nil ? NSSize(width: 480, height: 540) : NSSize(width: 780, height: height)
+        // --narrow: the window's 560 pt minimum width
+        let width: CGFloat = CommandLine.arguments.contains("--narrow") ? 560 : 780
+        let size = onboarding != nil ? NSSize(width: 480, height: 540) : NSSize(width: width, height: height)
         let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         let window = OffscreenWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size),
                               styleMask: style, backing: .buffered, defer: false)
