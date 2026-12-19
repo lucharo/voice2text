@@ -338,7 +338,9 @@ class Listener:
         self.call_checked = -10**9  # sample position of the last call check
         self.call_until = -10**9  # sample position up to which a call may have been under way
         self.after_call = False  # a call just ended: no new piece until the room has been quiet a moment
-        self.after_call_levels: collections.deque[float] = collections.deque(maxlen=100)  # levels since then
+        # since then, the level of each AFTER_CALL_WINDOW_S of sound (however the microphone splits it into blocks)
+        self.after_call_levels: collections.deque[float] = collections.deque(maxlen=100)
+        self.after_call_audio = np.zeros(0, dtype=np.float32)  # the part of a window not yet complete
         self.last_generation = None  # the engine's recording count at the last block
         self.device, self.rate, self.name = device, RATE, name
         self.blocks: queue.Queue = queue.Queue()
@@ -435,9 +437,11 @@ class Listener:
             return np.zeros(0, dtype=np.float32)
         return np.concatenate([block for _start, block in kept])[max(0, ended - kept[0][0]):]
 
+    AFTER_CALL_WINDOW_S = 0.1
+
     def _room_learnt_after_call(self, level: float) -> bool:
         """With no floor from before the call (listening began during it) and a room louder than the default floor,
-        quiet is learnt from what came after it: 10 s of steady sound (every 100 ms block within 6 dB), which is a
+        quiet is learnt from what came after it: 10 s of steady sound (every 100 ms window within 6 dB), which is a
         room's noise, never speech, whose syllables swing far wider. Those levels become the history, so the room's
         own noise is the floor from then on."""
         levels = self.after_call_levels
@@ -479,6 +483,7 @@ class Listener:
                 self.call_until = self.position + int(self.CALL_CHECK_S * self.rate)  # until the next check says
                 self.after_call = True
                 self.after_call_levels.clear()
+                self.after_call_audio = np.zeros(0, dtype=np.float32)
         generation = self.generation()
         if generation != self.last_generation:
             # a recording started since the last block, however briefly: a phrase half heard before it is stale
@@ -499,14 +504,19 @@ class Listener:
             # (a quiet block) before a new piece may start
             # against the room as it was before: the speech going on is kept out of the level history, so a long
             # stretch of it never becomes the floor and passes for quiet
-            level = Segmenter.level(block)
-            self.after_call_levels.append(level)
-            loud = level > max(self.segmenter.floor() + self.segmenter.margin_db, self.segmenter.floor_dbfs)
-            if loud and not self._room_learnt_after_call(level):
-                self.segmenter.position = self.position
-                return
-            self.after_call = False
+            # judged on 100 ms windows, not the microphone's blocks (as short as 15 samples on a Mac's own mic):
+            # one quiet millisecond between syllables is no pause, nor a second of them the room's noise
             self.segmenter.position = self.position
+            audio = np.concatenate([self.after_call_audio, block.astype(np.float32).reshape(-1)])
+            window = max(1, int(self.AFTER_CALL_WINDOW_S * self.rate))
+            while len(audio) >= window:
+                level, audio = Segmenter.level(audio[:window]), audio[window:]
+                self.after_call_levels.append(level)
+                loud = level > max(self.segmenter.floor() + self.segmenter.margin_db, self.segmenter.floor_dbfs)
+                if not loud or self._room_learnt_after_call(level):
+                    self.after_call = False
+                    break
+            self.after_call_audio = audio if self.after_call else np.zeros(0, dtype=np.float32)
             return
         for piece in self.segmenter.pieces(block):
             # the segmenter counts the same samples from the same start, so its positions are ours

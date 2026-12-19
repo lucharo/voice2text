@@ -1631,6 +1631,20 @@ class V2TSmokeTests(unittest.TestCase):
             listener.feed(block)
         self.assertEqual(heard, [], "speech that never paused after the call is never a phrase")
 
+    def test_after_a_call_the_mics_tiny_blocks_never_pass_for_a_pause_or_the_room(self):
+        heard, call = [], {"on": True}
+        listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0, in_call=lambda: call["on"],
+                                 open_stream=lambda callback: mock.Mock())
+        tiny = lambda audio: [audio[i:i + 15] for i in range(0, len(audio), 15)]  # noqa: E731  # a Mac's own mic
+        talk = (0.1 * np.sin(np.arange(32000) / 3)).astype(np.float32)  # 2 s of steady talk
+        louder = (0.3 * np.sin(np.arange(12800) / 3)).astype(np.float32)
+        for block in tiny(talk[:9600]):  # the listener starts during a call
+            listener.feed(block)
+        call["on"] = False
+        for block in tiny(np.concatenate([talk, louder, np.full(9600, 0.001, dtype=np.float32)])):
+            listener.feed(block)
+        self.assertEqual(heard, [], "two seconds of talk in 15-sample blocks is not ten seconds of a steady room")
+
     def test_switched_on_during_a_call_in_a_noisy_room_it_still_hears_a_phrase_after(self):
         heard, call = [], {"on": True}
         listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0, in_call=lambda: call["on"],
@@ -5060,6 +5074,15 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual(voice.input_device, "USB PnP Sound Device")
         self.assertEqual(voice.trigger, "hold")
+
+    def test_a_recording_after_a_wake_dictation_names_its_own_microphone(self):
+        voice, _tap = self._tapper()
+        voice.input_device = "MacBook Pro Microphone"  # what a dictation the phrase started recorded from
+        with (mock.patch.object(app.sd, "query_devices", return_value={"name": "AirPods Pro"}),
+              mock.patch.object(voice, "_devices_current", return_value=True),  # PortAudio's list is current
+              mock.patch.object(voice, "_nominal_rate_changed", return_value=False)):
+            voice.on_press("HOTKEY")
+        self.assertEqual(voice.input_device, "AirPods Pro")
 
     def test_a_tap_keeps_the_last_dictations_warning_but_a_dictation_clears_it(self):
         voice, tap = self._tapper()

@@ -1466,9 +1466,8 @@ class VoiceToText:
         began = time.perf_counter()
         if refresh:
             self._refresh_audio_devices()
-            self.input_device = _default_input_name()
-        elif self.input_device is None:
-            self.input_device = _default_input_name()
+        # named afresh for each stream this opens: a dictation the phrase started set the Mac's own mic's name
+        self.input_device = _default_input_name()
         refreshed_at = time.perf_counter()
         self.stream = sd.InputStream(
             samplerate=self.cfg.sample_rate,
