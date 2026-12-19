@@ -35,6 +35,7 @@ from scipy.io import wavfile
 
 from . import backends, config, permissions, priority, wake
 from .config import Config
+from .hotkeys import Shortcut, ShortcutPress, parse_shortcut
 
 
 MIC_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -164,17 +165,19 @@ def _resolve_hotkey(name: str):
         "ctrl_r": keyboard.Key.ctrl_r,
         "ctrl_l": keyboard.Key.ctrl_l,
     }
-    if name not in keys:
-        raise SystemExit(f"unknown hotkey {name!r}; choose: {', '.join(keys)}")
-    return keys[name]
+    try:
+        shortcut = parse_shortcut(name)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    return keys[shortcut] if isinstance(shortcut, str) else shortcut
 
 
-def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None):
-    """pynput's global listener, taught the Fn key.
+def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None, *, current_hotkey=None):
+    """pynput's global listener, taught the Fn key and modifier-plus-key chords.
 
-    Fn arrives as a flags-changed event like the other modifiers, but pynput
-    has no flag on record for it, so it would report every Fn event as a
-    release. Its flag is kCGEventFlagMaskSecondaryFn.
+    Fn arrives as a flags-changed event but pynput has no flag on record for
+    it. Chords use raw key codes and flags before pynput translates the event
+    into a (possibly layout- or modifier-dependent) character.
     """
     from pynput import keyboard
     from Quartz import kCGEventFlagMaskSecondaryFn
@@ -184,6 +187,48 @@ def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None):
     # the event types macOS sends as it turns a tap off (CGEventTypes.h: 0xFFFFFFFE, 0xFFFFFFFF)
     by_timeout = getattr(Quartz, "kCGEventTapDisabledByTimeout", 0xFFFFFFFE)
     turned_off = (by_timeout, getattr(Quartz, "kCGEventTapDisabledByUserInput", 0xFFFFFFFF))
+    press = ShortcutPress()
+    captured_event = False
+
+    def send_release(flags: int, *, key_down: bool = True) -> None:
+        if shortcut := press.release(flags, key_down=key_down):
+            on_release(shortcut)
+
+    def recover_shortcut() -> None:
+        if (keycode := press.captured_key) is not None:
+            # A disabled tap may miss either half of a release. Reconcile with
+            # the hardware state before taking more input, lest a hold get stuck.
+            source = Quartz.kCGEventSourceStateHIDSystemState
+            flags = Quartz.CGEventSourceFlagsState(source)
+            send_release(flags, key_down=Quartz.CGEventSourceKeyState(source, keycode))
+
+    def capture(event_type, event) -> bool:
+        if current_hotkey is None:
+            return False
+        binding = current_hotkey()
+        shortcut = binding if isinstance(binding, Shortcut) else None
+        if shortcut is None and press.captured_key is None:
+            return False
+        if event_type == Quartz.kCGEventFlagsChanged:
+            send_release(Quartz.CGEventGetFlags(event))
+            return False  # modifier keys and other chords still reach the front app
+        if event_type not in (Quartz.kCGEventKeyDown, Quartz.kCGEventKeyUp):
+            return False
+        keycode = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode)
+        flags = Quartz.CGEventGetFlags(event)
+        if event_type == Quartz.kCGEventKeyUp:
+            if keycode != press.captured_key:
+                return False
+            send_release(flags, key_down=False)
+            return True
+        repeat = bool(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventAutorepeat))
+        if not repeat and keycode == press.captured_key:
+            send_release(flags, key_down=False)  # a fresh down means we missed the last up
+        if not press.key_down(shortcut, keycode, flags, repeat):
+            return False
+        if not repeat:
+            on_press(shortcut)
+        return True
 
     class Listener(keyboard.Listener):
         _MODIFIER_FLAGS = {
@@ -198,15 +243,20 @@ def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None):
             return self._v2t_tap
 
         def _handle_message(self, proxy, event_type, event, refcon, *rest):
+            nonlocal captured_event
+            captured_event = False
             if event_type in turned_off:
                 # macOS sends this once, as it turns the tap off: turn it straight back on
+                recover_shortcut()
                 if self._v2t_tap is not None:
                     Quartz.CGEventTapEnable(self._v2t_tap, True)
                 reason = "a slow key handler" if event_type == by_timeout else "user input"
                 logger.warning(f"macOS turned the hotkey listener off ({reason}); turned it back on")
                 return
             t0 = time.perf_counter()
-            super()._handle_message(proxy, event_type, event, refcon, *rest)
+            captured_event = capture(event_type, event)
+            if not captured_event:
+                super()._handle_message(proxy, event_type, event, refcon, *rest)
             took = time.perf_counter() - t0
             if took > SLOW_KEY_S:
                 logger.warning(f"A key event took {took:.2f}s to handle; macOS may turn the hotkey listener off")
@@ -216,12 +266,13 @@ def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None):
             tap = self._v2t_tap
             if tap is None or Quartz.CGEventTapIsEnabled(tap):
                 return True
+            recover_shortcut()
             Quartz.CGEventTapEnable(tap, True)
             logger.warning("The hotkey listener was off; turned it back on")
             return False
 
     options = {}
-    if suppress_escape is not None:
+    if suppress_escape is not None or current_hotkey is not None:
         from Quartz import (
             CGEventGetFlags,
             CGEventGetIntegerValueField,
@@ -239,11 +290,13 @@ def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None):
             if _event_type in turned_off:
                 return event
             # pynput 1.8.1 calls on_press/on_release BEFORE darwin_intercept
-            # (_util/darwin.py:290). Only swallow Esc handled by this dictation,
-            # and Cmd+Z while a cancelled dictation can be recovered.
+            # (_util/darwin.py:290). Swallow the chosen chord, Esc handled by
+            # dictation, and Cmd+Z while a cancelled dictation can be recovered.
+            if captured_event:
+                return None
             keycode = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode)
             released = _event_type == kCGEventKeyUp
-            if keycode == keyboard.Key.esc.value.vk and suppress_escape(released):
+            if keycode == keyboard.Key.esc.value.vk and suppress_escape is not None and suppress_escape(released):
                 return None
             if keycode == Z_VK and undo_shortcut is not None:
                 flags = CGEventGetFlags(event)
@@ -2884,9 +2937,12 @@ class VoiceToText:
                             self.chorded_presses.add(self.queued_presses)
                         self.key_events.put(("esc", key, now))
             return
-        if key != self.hotkey and self._will_chord(now):
-            self._queue_chord(key, now)
-            return
+        if key != self.hotkey:
+            if isinstance(self.hotkey, Shortcut):
+                return  # a selected chord is already a complete shortcut
+            if self._will_chord(now):
+                self._queue_chord(key, now)
+                return
         self._queue_key("down", key, now)
 
     def _queue_chord(self, key, now: float) -> None:
@@ -2904,12 +2960,13 @@ class VoiceToText:
         pressed while the hotkey is still held, less than HOLD_S after its press. Once the
         key is released (a tap, or the second tap that latches hands-free), keys are typing."""
         latched = self.pred_latched if self.hotkey_pending else self.latched
-        if latched or not self.hotkey_held_queued:
+        if latched or not self.hotkey_held_queued or isinstance(self.hotkey, Shortcut):
             return False
         return now - self.last_press_queued_at < self.HOLD_S
 
     def key_up(self, key):
-        self._queue_key("up", key, time.perf_counter())
+        if key == self.hotkey or not isinstance(self.hotkey, Shortcut):
+            self._queue_key("up", key, time.perf_counter())
 
     def _predict_release(self, at: float) -> None:
         """on_release's outcome for a release queued now (under pending_lock)."""
@@ -2995,7 +3052,8 @@ class VoiceToText:
     def _unshown_press(self, at: float) -> bool:
         """A hotkey press still within HOLD_S of going down, its recording not shown yet:
         another key now makes it a shortcut, not a dictation."""
-        return self.recording and not self.shown and not self.latched and at - self.press_at < self.HOLD_S
+        return (not isinstance(self.hotkey, Shortcut) and self.recording and not self.shown
+                and not self.latched and at - self.press_at < self.HOLD_S)
 
     def _escape(self, at: float, kept: bool = False) -> bool:
         """Esc; True when it was the dictation's, so the app does not get it.
@@ -3489,7 +3547,8 @@ class VoiceToText:
                 logger.warning(warning)
             self._start_hotkey_thread()
             with _listener(
-                self.key_down, self.key_up, self.consume_escape, self.take_undo_shortcut
+                self.key_down, self.key_up, self.consume_escape, self.take_undo_shortcut,
+                current_hotkey=lambda: self.hotkey,
             ) as listener:
                 # with the hotkey live: the first dictation records while these load (#212,
                 # #244); the cleanup model loads while the helper prepares the speech model

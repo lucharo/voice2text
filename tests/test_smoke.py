@@ -8165,6 +8165,45 @@ class V2TSmokeTests(unittest.TestCase):
 
         return voice, press_release
 
+    def test_custom_hotkey_uses_the_same_hold_and_hands_free_pipeline(self):
+        voice, _tap = self._tapper()
+        shortcut = voice.hotkey = app.parse_shortcut("cmd+u")
+        clock = app.time.perf_counter
+
+        def tap(at, seconds):
+            clock.return_value = at
+            voice.key_down(shortcut)
+            self._drain(voice)
+            voice.frames = [np.ones((8, 1), dtype=np.float32)]
+            clock.return_value = at + seconds
+            voice.key_up(shortcut)
+            self._drain(voice)
+
+        tap(100.0, 0.1)
+        tap(100.3, 0.1)
+        self.assertTrue(voice.recording)
+        self.assertTrue(voice.latched)
+        tap(102.0, 0.1)
+        self.assertFalse(voice.latched)
+        self.assertFalse(voice.jobs.empty())
+
+    def test_unrelated_keys_cannot_cancel_an_explicit_shortcut_hold(self):
+        voice, _tap = self._tapper()
+        shortcut = voice.hotkey = app.parse_shortcut("ctrl+m")
+        voice.key_down(shortcut)
+        self._drain(voice)
+        app.time.perf_counter.return_value = 100.1
+        voice.key_down("OTHER")
+        voice.key_up("OTHER")
+        self._drain(voice)
+        self.assertTrue(voice.recording)
+        voice.frames = [np.ones((8, 1), dtype=np.float32)]
+        app.time.perf_counter.return_value = 101.0
+        voice.key_up(shortcut)
+        self._drain(voice)
+        self.assertFalse(voice.recording)
+        self.assertFalse(voice.jobs.empty())
+
     def test_escape_cancels_hold_and_undo_resumes_the_captured_audio(self):
         voice, _tap = self._tapper()
         voice.on_press("HOTKEY")

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import SwiftUI
 
 // The window's settings that used to live only in the menu bar's submenus (key, microphone, pill, live words,
@@ -12,9 +13,7 @@ struct DictationSettingsSection: View {
 
     var body: some View {
         Section {
-            Picker("Key", selection: Binding(get: { state.hotkey }, set: { state.choose(["hotkey.key", $0]) })) {
-                ForEach(AppState.hotkeys, id: \.0) { Text($0.1).tag($0.0) }
-            }
+            LabeledContent("Key") { DictationKeyPicker(state: state) }
             LabeledContent("Hands-free") {
                 Text("Double-tap \(state.hotkeyName), tap again to stop").foregroundStyle(.secondary)
             }
@@ -53,6 +52,137 @@ struct DictationSettingsSection: View {
         Section {
             Toggle("Start at login", isOn: state.startAtLoginSwitch)
         }
+    }
+}
+
+/// The same preset picker and custom editor in General and in onboarding.
+struct DictationKeyPicker: View {
+    @ObservedObject var state: AppState
+    @State private var editing = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("Dictation key", selection: Binding(get: { state.hotkey }, set: { state.choose(["hotkey.key", $0]) })) {
+                ForEach(AppState.hotkeys, id: \.0) { Text($0.1).tag($0.0) }
+                if state.isCustomHotkey {
+                    Text(state.hotkeyKeyCap).accessibilityLabel(state.hotkeyName).tag(state.hotkey)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .accessibilityValue(state.hotkeyName)
+            Button("Custom Shortcut…") { editing = true }
+        }
+        .sheet(isPresented: $editing) { CustomShortcutEditor(state: state) }
+    }
+}
+
+private struct CustomShortcutEditor: View {
+    let state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var fieldFocused: Bool
+    @State private var text: String
+    @State private var error: String?
+    @State private var recorder: Any?
+
+    init(state: AppState) {
+        self.state = state
+        _text = State(initialValue: state.isCustomHotkey ? state.hotkey : "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Custom Dictation Shortcut").font(.headline)
+            Text("A bound combination overrides app shortcuts.")
+                .font(.callout).foregroundStyle(.secondary)
+            TextField("Custom dictation shortcut", text: $text, prompt: Text("cmd + u or ctrl + m"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .focused($fieldFocused)
+                .accessibilityHint("Type the shortcut as text, for example control plus M.")
+            HStack {
+                Button(recorder == nil ? "Record shortcut" : "Stop recording") {
+                    if recorder == nil { startRecording() } else { stopRecording() }
+                }
+                Text(recorder == nil ? "Type or record a shortcut." : "Press a shortcut. Esc stops recording.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(.callout).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save", action: save).keyboardShortcut(.defaultAction)
+                    .disabled(recorder != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 365)
+        .onAppear { fieldFocused = true }
+        .onChange(of: text) { _ in error = nil }
+        .onChange(of: fieldFocused) { if !$0 { stopRecording() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stopRecording() }
+        .onDisappear(perform: stopRecording)
+    }
+
+    private func save() {
+        if let message = state.saveHotkey(text) { showError(message) }
+        else { dismiss() }
+    }
+
+    private func showError(_ message: String) {
+        error = message
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+            .announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+    }
+
+    private func startRecording() {
+        guard let window = NSApplication.shared.keyWindow else { return }
+        fieldFocused = true
+        error = nil
+        recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
+            guard fieldFocused, let window, event.window === window, window.isKeyWindow else { return event }
+            if event.isARepeat { return nil }
+            stopRecording()
+            if event.keyCode == UInt16(kVK_Escape) { return nil }
+            if let shortcut = ShortcutRecording.text(keyCode: event.keyCode, flags: event.modifierFlags) {
+                text = shortcut  // Fill the field, but wait for an explicit Save.
+            } else {
+                showError("This key couldn’t be recorded. Try another key or type the shortcut instead.")
+            }
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let recorder { NSEvent.removeMonitor(recorder) }
+        recorder = nil
+    }
+}
+
+/// Translate a local keyboard event to the engine's physical ANSI key names. Not a validator.
+enum ShortcutRecording {
+    private static let keys: [UInt16: String] = {
+        var keys: [UInt16: String] = [
+            49: "space", 48: "tab", 36: "return", 51: "delete", 123: "left", 124: "right", 125: "down", 126: "up",
+        ]
+        let letters: [UInt16] = [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6]
+        let digits: [UInt16] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
+        let functions: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+        for (code, key) in zip(letters, "abcdefghijklmnopqrstuvwxyz") { keys[code] = String(key) }
+        for (code, key) in zip(digits, "0123456789") { keys[code] = String(key) }
+        for (index, code) in functions.enumerated() { keys[code] = "f\(index + 1)" }
+        return keys
+    }()
+
+    static func text(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> String? {
+        guard let key = keys[keyCode] else { return nil }
+        let names: [(NSEvent.ModifierFlags, String)] = [(.control, "ctrl"), (.option, "alt"), (.shift, "shift"), (.command, "cmd")]
+        return (names.compactMap { flags.contains($0.0) ? $0.1 : nil } + [key]).joined(separator: "+")
     }
 }
 
