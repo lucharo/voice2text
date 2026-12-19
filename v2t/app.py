@@ -2442,7 +2442,7 @@ class VoiceToText:
             return
         listener = wake.Listener(
             heard=self.jobs.put,
-            busy=lambda: self.recording or self.starting or self.processing,
+            busy=lambda: self.recording or self.starting or self.processing or self.reloading,
             generation=lambda: self.wake_generation,
             device=device,
             name=str(devices[device].get("name", "")) if device is not None else "",
@@ -2472,7 +2472,7 @@ class VoiceToText:
     def _check_wake(self, heard: wake.Heard) -> None:
         """On the model thread: transcribe a piece the listener heard and start a hands-free dictation when it
         opens with the phrase. Nothing it hears is logged or kept unless it is the phrase."""
-        listener = self.wake
+        listener = heard.listener if isinstance(heard.listener, wake.Listener) else self.wake
         try:
             self._consider_wake(heard)
         finally:
@@ -2487,6 +2487,8 @@ class VoiceToText:
         if busy or wake.others_recording({os.getpid(), os.getppid()}):
             return  # a dictation in hand, or a call: its speech is not for v2t
         listener = self.wake
+        if heard.listener is not None and heard.listener is not listener:
+            return  # heard by a listener a settings change has since replaced: its sample counts mean nothing here
         if listener is None or listener.age_s(heard.ended) > listener.STALE_S:
             return  # behind a slow model: dropped untranscribed, so the queue drains to what was said just now
         try:

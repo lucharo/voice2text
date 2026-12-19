@@ -26,6 +26,7 @@ class Heard(NamedTuple):
     ended: int
     floor_db: float
     generation: int = 0
+    listener: object = None  # its sample counts are this listener's: a replaced listener's pieces are dropped
 
 
 class Piece(NamedTuple):
@@ -388,7 +389,7 @@ class Listener:
             # the segmenter counts the same samples from the same start, so its positions are ours
             with self.recent_lock:
                 self.pending.add(piece.end)
-            self.heard(Heard(piece.audio, piece.end, piece.floor_db, self.generation()))
+            self.heard(Heard(piece.audio, piece.end, piece.floor_db, self.generation(), self))
 
 
 class SilenceMeter:

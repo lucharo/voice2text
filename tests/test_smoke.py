@@ -1720,6 +1720,17 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertFalse(voice.recording)
         self.assertNotIn(old.ended, voice.wake.pending, "and its audio is let go")
 
+    def test_a_piece_heard_by_a_replaced_listener_is_dropped(self):
+        voice = self._wake_voice("Start dictating.")
+        old_listener = wake.Listener(heard=lambda heard: None, busy=lambda: False, device=0,
+                                     open_stream=lambda callback: mock.Mock())
+        heard = self._heard(voice)._replace(listener=old_listener)
+
+        voice._check_wake(heard)
+
+        voice.stt.decode.assert_not_called()
+        self.assertFalse(voice.recording)
+
     def test_a_piece_the_model_cannot_transcribe_leaves_the_engine_running(self):
         voice = self._wake_voice("")
         voice.stt.decode.side_effect = RuntimeError("Core ML said no")
