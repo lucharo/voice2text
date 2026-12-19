@@ -7663,6 +7663,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(voice.latched)
         self.assertIsNone(voice.cancelled_audio)
         self.assertEqual(config.read_status()["state"], "recording")
+        self.assertTrue(config.read_status()["hands_free"], "the resumed dictation is hands-free: fn stops it")
         np.testing.assert_array_equal(voice.frames[0], audio)
         voice.audio_callback(audio / 2, len(audio), None, None)
         voice.on_press("HOTKEY")
