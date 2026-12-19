@@ -3724,6 +3724,7 @@ class V2TSmokeTests(unittest.TestCase):
                     "config": str(config.config_path()),
                     "error": "",
                     "warning": "",
+                    "hands_free": False,
                     "words": 2,
                     "partial": "hello there",
                 }
@@ -3753,6 +3754,7 @@ class V2TSmokeTests(unittest.TestCase):
                 "config": str(config.config_path()),
                 "error": "",
                 "warning": "",
+                "hands_free": False,
             },
         )
 

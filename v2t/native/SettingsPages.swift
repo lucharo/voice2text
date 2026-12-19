@@ -124,8 +124,9 @@ struct DictionarySection: View {
             }
         }
         .onAppear { dictionary.reload() }
-        // a sync or an edit in a text editor changed the file
-        .onChange(of: state.dictionarySyncLine) { _ in dictionary.reload() }
+        // an edit in a text editor, `v2t dictionary add` or a sync changed the file: re-read it while the page shows
+        // (reload compares the text, so an unchanged file redraws nothing)
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in dictionary.reload() }
     }
 
     /// The replacements as `entries` lists them (the first of two with one heard side), with each stored line,

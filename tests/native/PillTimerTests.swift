@@ -203,6 +203,19 @@ func runTests() {
         view.frame = NSRect(origin: .zero, size: view.compactSize)
         check(lightPixels(renderRGBA(view), 0..<Int(view.bounds.width * 2)) > 200, "done draws its check and words")
         print("ok   dot, time and hands-free chip draw inside the recording pill; states in words; done has no tail")
+
+        // what the done pill says, from the engine's status
+        // as the menu app reads status.json
+        let json = #"{"state": "idle", "delivered": {"words": 41, "seconds": 0.4}}"#
+        let pasted = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        check(PillView.doneText(from: "delivering", to: "idle", status: pasted) == "Pasted · 41 words", "a paste says its words")
+        check(PillView.doneText(from: "recording", to: "idle", status: pasted) == "Pasted · 41 words",
+              "a fast dictation whose statuses coalesced (recording, then idle) still says it")
+        check(PillView.doneText(from: "idle", to: "idle", status: pasted) == nil, "a second read of the same status says nothing")
+        check(PillView.doneText(from: "cleaning", to: "idle", status: ["state": "idle"]) == nil, "no paste, nothing to say")
+        check(PillView.doneText(from: "delivering", to: "idle", status: ["delivered": ["words": 1]]) == "Pasted · 1 word",
+              "one word is singular")
+        print("ok   the done pill's words come from the paste, once")
     }
 }
 

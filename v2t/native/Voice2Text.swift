@@ -1048,14 +1048,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The engine's last paste, from the idle status that follows it (`delivered`, sent once).
     private func noteDelivery(from before: String) {
-        guard phase == "idle", ["transcribing", "cleaning", "delivering"].contains(before),
-              let delivered = status["delivered"] as? [String: Any], let words = delivered["words"] as? Int
-        else {
+        guard let text = PillView.doneText(from: before, to: phase, status: status) else {
             if phase == "recording" { doneFlash = nil }
             return
         }
         let until = Date().addingTimeInterval(Self.doneFlashSeconds)
-        doneFlash = ("Pasted · \(words) word\(words == 1 ? "" : "s")", until)
+        doneFlash = (text, until)
         let timer = Timer(fire: until.addingTimeInterval(0.05), interval: 0, repeats: false) { [weak self] _ in
             guard let self else { return }
             if let flash = self.doneFlash, flash.until <= Date() { self.doneFlash = nil }
@@ -4046,6 +4044,15 @@ final class PillView: NSView {
     /// The hands-free chip and the gap before it; none when holding the key.
     var handsFreeWidth: CGFloat { handsFree ? 8 + Self.width(handsFreeText, Self.chipFont) + 12 : 0 }
     static let transcribingText = "Transcribing"
+
+    /// "Pasted · 41 words" when the engine's status moves into idle carrying its last paste (`delivered`), else nil.
+    /// Any way into idle counts: a fast dictation's statuses coalesce into one read (recording, then idle), and a
+    /// second read of the same file is idle to idle, which never says it twice.
+    static func doneText(from before: String, to phase: String, status: [String: Any]) -> String? {
+        guard phase == "idle", before != "idle", let delivered = status["delivered"] as? [String: Any],
+              let words = delivered["words"] as? Int else { return nil }
+        return "Pasted · \(words) word\(words == 1 ? "" : "s")"
+    }
     func cleaningText(_ tenths: Int) -> String { String(format: "Cleaning up %.1f s", Double(tenths) / 10) }
 
     var pillBodyWidth: CGFloat {
