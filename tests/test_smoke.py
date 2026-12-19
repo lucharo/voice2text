@@ -1499,6 +1499,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(wake.strip_phrase("开始听写记下", "开始听写"), "记下")
         self.assertEqual(wake.strip_phrase("开始听写，记下牛奶。", "开始听写"), "记下牛奶。")
         self.assertFalse(wake.matches("开始", "开始听写"))
+        self.assertFalse(wake.matches("开始听", "开始听写"), "most of the phrase is not the phrase")
         # Korean writes spaces between words: a phrase is a whole word there, never the start of a longer one
         # one character misheard in a long Chinese phrase: still the phrase, and the dictation after it is kept
         self.assertTrue(wake.matches("开始帮我记录文子买奶", "开始帮我记录文字"))

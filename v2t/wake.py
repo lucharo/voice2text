@@ -227,6 +227,8 @@ def matches(text: str, phrase: str, *, close: float = 0.75) -> bool:
         # compared with as many of the transcript's (one misheard is still close)
         letters = _letters(phrase)
         heard = _letters(text)[: len(letters)]
+        if len(heard) < len(letters):
+            return False  # "开始听" for "开始听写": part of the phrase is not the phrase
         return heard == letters or difflib.SequenceMatcher(None, heard, letters).ratio() >= close
     heard = words(text)[: len(want)]
     if len(heard) < len(want):
