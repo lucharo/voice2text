@@ -124,7 +124,9 @@ final class Shots {
             state.wakeListening = true
         }
         state.onboarding = onboarding
-        let size = onboarding != nil ? NSSize(width: 480, height: 540) : NSSize(width: 780, height: 560)
+        // --docs: the docs site's 780 x 540 frame (docs/public/images/mac)
+        let height: CGFloat = CommandLine.arguments.contains("--docs") ? 540 : 560
+        let size = onboarding != nil ? NSSize(width: 480, height: 540) : NSSize(width: 780, height: height)
         let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         let window = OffscreenWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size),
                               styleMask: style, backing: .buffered, defer: false)
