@@ -1,9 +1,9 @@
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["sherpa-onnx==1.12.*", "sentencepiece", "soundfile", "numpy"]
+# ///
 # `vad-asr` also imports v2t: run it in the repo's project (`uv run --with sherpa-onnx --with sentencepiece
 # --with soundfile python utils/wake_word/measure.py --detector vad-asr ...`)
-# ///
 """How often an on-device wake word starts dictation by mistake, and how often it misses the word.
 
 Two detectors, both on this Mac, nothing uploaded:
@@ -42,14 +42,18 @@ import soundfile as sf
 
 RATE = 16000
 WORDS = ["HEY VOICE", "HEY SCRIBE", "START DICTATING"]
+# `vad-asr` checks every word on every transcript at once, so it takes more candidates for the same cost
+MORE_WORDS = ["HEY VOICE", "HEY SCRIBE", "START DICTATING", "HEY DICTATION", "VOICE TO TEXT", "TAKE A NOTE"]
 SNRS = [20, 10, 5, 0]
 SPEEDS = [150, 185, 220]
-# `say` voices that speak rather than sing or warble
-NOVELTY = {"Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Good News", "Jester", "Organ",
-           "Superstar", "Trinoids", "Whisper", "Wobble", "Zarvox"}
+# `say` voices that sound like a person: not the novelty voices that sing or warble, nor the 1990s synthesisers
+# (Eloquence: Eddy, Flo, Grandma…; MacinTalk: Fred, Ralph…), which neither detector understands and no one sounds like
+NOT_A_PERSON = {"Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Good News", "Jester", "Organ",
+                "Superstar", "Trinoids", "Whisper", "Wobble", "Zarvox", "Eddy", "Flo", "Grandma", "Grandpa", "Reed",
+                "Rocko", "Sandy", "Shelley", "Fred", "Ralph", "Kathy", "Junior"}
 
 
-def spotter(model: Path, threshold: float, words: list[str]) -> sherpa_onnx.KeywordSpotter:
+def spotter(model: Path, threshold: float, words: list[str], score: float) -> sherpa_onnx.KeywordSpotter:
     tokens = model / "tokens.txt"
     # the model's own BPE pieces, as sherpa-onnx-cli text2token writes them (its helper also wants pypinyin)
     pieces = sentencepiece.SentencePieceProcessor(model_file=str(model / "bpe.model"))
@@ -63,7 +67,7 @@ def spotter(model: Path, threshold: float, words: list[str]) -> sherpa_onnx.Keyw
         joiner=str(model / "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"),
         num_threads=1,
         keywords_file=str(keywords),
-        keywords_score=1.0,
+        keywords_score=score,
         keywords_threshold=threshold,
         max_active_paths=4,
         num_trailing_blanks=1,
@@ -138,7 +142,16 @@ class VadAsr:
             for label, word in self.words.items():
                 if heard[:len(word)] == word:
                     found.append((label.replace(" ", "_"), now))
+                # close enough, letter by letter, to cover a sound misheard (voice/boys, start/stop): `~` marks it
+                if self.close(heard[:len(word)], word):
+                    found.append((label.replace(" ", "_") + "~", now))
         return found
+
+    @staticmethod
+    def close(heard: list[str], word: list[str], ratio: float = 0.75) -> bool:
+        import difflib
+
+        return len(heard) == len(word) and difflib.SequenceMatcher(None, " ".join(heard), " ".join(word)).ratio() >= ratio
 
 
 def load(path: Path) -> np.ndarray:
@@ -159,7 +172,7 @@ def negatives(data: Path, recordings: Path) -> list[tuple[str, Path]]:
 def voices() -> list[str]:
     listing = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, check=True).stdout
     names = [m.group(1).strip() for m in re.finditer(r"^(.+?)\s+(en_[A-Z]{2})\s+#", listing, re.M)]
-    return [n for n in dict.fromkeys(names) if n.split(" (")[0] not in NOVELTY]
+    return [n for n in dict.fromkeys(names) if n.split(" (")[0] not in NOT_A_PERSON]
 
 
 def spoken(word: str, voice: str, speed: int, folder: Path) -> np.ndarray:
@@ -186,40 +199,51 @@ def main() -> None:
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--threshold", type=float, default=0.25)
+    parser.add_argument("--score", type=float, default=2.0, help="the keyword spotter's boost for the words")
     parser.add_argument("--recordings", type=Path, default=Path.home() / ".v2t/run/recordings")
     parser.add_argument("--skip-negatives", action="store_true")
     parser.add_argument("--detector", choices=["kws", "vad-asr"], default="kws")
     args = parser.parse_args()
     model = args.data / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
-    kws = spotter(model, args.threshold, WORDS) if args.detector == "kws" else VadAsr(args.data, WORDS)
+    words = WORDS if args.detector == "kws" else MORE_WORDS
+    kws = spotter(model, args.threshold, words, args.score) if args.detector == "kws" else VadAsr(args.data, words)
+    # each way of matching a word is scored on its own: exact, and for vad-asr, close (`~`)
+    labels = {w: [w.replace(" ", "_")] + ([w.replace(" ", "_") + "~"] if args.detector == "vad-asr" else []) for w in words}
     args.out.mkdir(parents=True, exist_ok=True)
-    report: dict = {"detector": args.detector, "threshold": args.threshold, "words": WORDS,
+    report: dict = {"detector": args.detector, "threshold": args.threshold, "score": args.score, "words": words,
                     "model": model.name if args.detector == "kws" else "silero-vad + parakeet-coreml"}
 
     # misses per 100 tries
     rng = random.Random(7)
     noises = [load(p) for p in sorted((args.data / "demand").glob("*/ch01.wav"))]
+    by_voice: dict[str, list[int]] = {}
     said = args.out.parent / "said"
     said.mkdir(parents=True, exist_ok=True)
-    tries = {w: {snr: [0, 0] for snr in SNRS} for w in WORDS}  # [heard, tried]
+    tries = {label: {snr: [0, 0] for snr in SNRS} for w in words for label in labels[w]}  # [heard, tried]
     wrong_word, delays = 0, []
     for voice in voices():
         for speed in SPEEDS:
-            for word in WORDS:
+            for word in words:
                 clip = spoken(word, voice, speed, said)
                 for snr in SNRS:
-                    audio, word_end = mix(clip, rng.choice(noises), snr, rng)
-                    found = detect(kws, audio)
-                    label = word.replace(" ", "_")
-                    hits = [t for r, t in found if r == label]
-                    wrong_word += sum(1 for r, _ in found if r != label)
-                    tries[word][snr][1] += 1
-                    if hits:
-                        tries[word][snr][0] += 1
-                        delays.append(hits[0] - word_end)
+                    for noise in noises:  # each room: office, living room, kitchen, café
+                        audio, word_end = mix(clip, noise, snr, rng)
+                        found = detect(kws, audio)
+                        fired = {r for r, _ in found}
+                        wrong_word += sum(1 for r in fired if r.rstrip("~") != word.replace(" ", "_"))
+                        by_voice.setdefault(voice, [0, 0])[1] += 1
+                        for label in labels[word]:
+                            tries[label][snr][1] += 1
+                            hits = [t for r, t in found if r == label]
+                            if hits:
+                                tries[label][snr][0] += 1
+                                if label == labels[word][0]:
+                                    by_voice[voice][0] += 1
+                                    delays.append(hits[0] - word_end)
     report["misses_per_100"] = {w: {str(s): round(100 * (t - h) / t, 1) for s, (h, t) in by.items()} for w, by in tries.items()}
     report["tries_per_cell"] = next(iter(next(iter(tries.values())).values()))[1]
     report["other_word_fired"] = wrong_word
+    report["heard_per_100_by_voice"] = {v: round(100 * h / t, 1) for v, (h, t) in by_voice.items()}
     report["delay_after_word_s"] = {"median": float(np.median(delays)) if delays else None,
                                     "p90": float(np.percentile(delays, 90)) if delays else None}
 
