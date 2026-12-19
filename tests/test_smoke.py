@@ -1590,6 +1590,13 @@ class V2TSmokeTests(unittest.TestCase):
         for block in [quiet] * 10:
             listener.feed(block)
         self.assertEqual(heard, [], "speech that began during a call is never a phrase")
+        call["on"] = True
+        for block in [loud] * 4:  # "please ..." on the call
+            listener.feed(block)
+        call["on"] = False
+        for block in [loud] * 8 + [quiet] * 6:  # "... start dictating", still talking as the call ends
+            listener.feed(block)
+        self.assertEqual(heard, [], "speech going on as a call ends is not a new phrase either")
         for block in [loud] * 8 + [quiet] * 6:  # said after the call
             listener.feed(block)
         self.assertEqual(len(heard), 1)

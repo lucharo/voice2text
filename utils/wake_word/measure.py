@@ -193,9 +193,10 @@ def load(path: Path) -> np.ndarray:
     return audio
 
 
-def wake_started(recordings: Path) -> set[str]:
-    """History ids of dictations the wake phrase started: their recordings open with the phrase, so they are no
-    negatives (history.sqlite beside run/, trigger = 'wake')."""
+def not_wake_started(recordings: Path) -> set[str]:
+    """History ids of dictations known not to have been started by the wake phrase (trigger hold or latched):
+    only their recordings are negatives. A recording with no history row (history off, or the phrase alone with
+    nothing to paste) may open with the phrase, so it is left out."""
     import sqlite3
 
     history = recordings.parent.parent / "history" / "history.sqlite"
@@ -203,7 +204,8 @@ def wake_started(recordings: Path) -> set[str]:
         return set()
     with sqlite3.connect(f"file:{history}?mode=ro", uri=True) as db:
         try:
-            return {str(row[0]) for row in db.execute("SELECT id FROM transcriptions WHERE trigger = 'wake'")}
+            rows = db.execute("SELECT id FROM transcriptions WHERE trigger IN ('hold', 'latched')")
+            return {str(row[0]) for row in rows}
         except sqlite3.Error:
             return set()
 
@@ -211,9 +213,9 @@ def wake_started(recordings: Path) -> set[str]:
 def negatives(data: Path, recordings: Path) -> list[tuple[str, Path]]:
     files = [("read speech", p) for p in sorted((data / "LibriSpeech").rglob("*.flac"))]
     files += [("room noise", p) for p in sorted((data / "demand").glob("*/ch01.wav"))]
-    skip = wake_started(recordings)
+    known = not_wake_started(recordings)
     files += [("your dictations", p) for p in sorted(recordings.glob("*.wav"))
-              if re.sub(r"^.*Z[-_]", "", p.stem) not in skip]
+              if re.sub(r"^.*Z[-_]", "", p.stem) in known]
     return files
 
 

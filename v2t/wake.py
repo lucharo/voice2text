@@ -297,6 +297,7 @@ class Listener:
         self.heard, self.busy, self.generation, self.in_call = heard, busy, generation, in_call
         self.call_checked = -10**9  # sample position of the last call check
         self.call_until = -10**9  # sample position up to which a call may have been under way
+        self.after_call = False  # a call just ended: no new piece until the room has been quiet a moment
         self.device, self.rate, self.name = device, RATE, name
         self.blocks: queue.Queue = queue.Queue()
         self.recent: collections.deque[tuple[int, np.ndarray]] = collections.deque()  # (first sample, block)
@@ -421,6 +422,7 @@ class Listener:
             self.call_checked = self.position
             if self.in_call():
                 self.call_until = self.position + int(self.CALL_CHECK_S * self.rate)  # until the next check says
+                self.after_call = True
         if self.busy() or self.position <= self.call_until:
             # nothing said during a dictation or a call is a phrase; the segmenter starts again after it, in step
             segmenter = self.segmenter
@@ -428,6 +430,18 @@ class Listener:
             segmenter.before.clear()
             segmenter.pending = np.zeros(0, dtype=np.float32)
             segmenter.position = self.position
+            return
+        if self.after_call:
+            # speech going on as the call ended began during it ("please ... start dictating"): wait for a pause
+            # (a quiet block) before a new piece may start
+            if Segmenter.level(block) > max(self.segmenter.floor() + self.segmenter.margin_db,
+                                            self.segmenter.floor_dbfs):
+                segmenter = self.segmenter
+                segmenter.history.append(Segmenter.level(block))
+                segmenter.position = self.position
+                return
+            self.after_call = False
+            self.segmenter.position = self.position
             return
         for piece in self.segmenter.pieces(block):
             # the segmenter counts the same samples from the same start, so its positions are ours
