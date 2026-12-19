@@ -1762,7 +1762,10 @@ class V2TSmokeTests(unittest.TestCase):
         status = config.read_status()
         self.assertEqual((status["state"], status["hands_free"], status["wake"]), ("recording", True, "listening"))
 
-        voice._wake_silence()
+        voice._wake_silence(wake.SilenceMeter(-60.0, 3.0, lambda: None))  # a late call from an earlier meter
+        self.assertTrue(voice.recording, "silence measured for another recording never ends this one")
+        voice._wake_silence(voice.wake_meter)
+        self.assertFalse(voice.recording)
         self.assertIsNone(voice.wake.forward, "after the dictation, its blocks go nowhere")
 
     def test_wake_at_a_48_khz_capture_rate_transcribes_and_records_at_that_rate(self):

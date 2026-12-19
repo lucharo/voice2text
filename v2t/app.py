@@ -2576,9 +2576,13 @@ class VoiceToText:
             if not listener.take(heard.ended, begin):
                 return
             self.latched = True  # the hotkey stops it, as it stops a double-tap's dictation
-            silent = lambda: threading.Thread(target=self._wake_silence, name="v2t-wake-silence", daemon=True).start()  # noqa: E731
+            meter = None
+
+            def silent():  # bound to this meter: a late call never ends another recording (one restored by Undo)
+                threading.Thread(target=self._wake_silence, args=(meter,), name="v2t-wake-silence", daemon=True).start()
+
             # against the room before the phrase: speech said since has filled the listener's level history
-            self.wake_meter = wake.SilenceMeter(heard.floor_db, self.cfg.wake_silence_s, silent)
+            meter = self.wake_meter = wake.SilenceMeter(heard.floor_db, self.cfg.wake_silence_s, silent)
             self._set_state("recording", partial=self.partial)
 
     def _record_from(self, source: tuple[wake.Listener, wake.Resampler], show: bool, resume) -> None:
@@ -2603,15 +2607,18 @@ class VoiceToText:
             if show:
                 self._show_recording()
 
-    def _wake_silence(self) -> None:
-        """The listener heard nothing for wake.silence_s in a dictation the phrase started: end it."""
+    def _wake_silence(self, meter: wake.SilenceMeter | None = None) -> None:
+        """The listener heard nothing for wake.silence_s in a dictation the phrase started: end it, if it is still
+        the recording `meter` measured (checked and stopped under one hold of the lock)."""
         with self.lifecycle_lock:
             if not (self.recording and self.trigger == "wake" and self.latched):
                 return
+            if meter is not None and meter is not self.wake_meter:
+                return  # that recording ended; this one is another (restored by Undo, or started since)
             self.latched = False
             self.wake_meter = None
-        logger.info(f"{self.cfg.wake_silence_s} s of silence: stopping the dictation the wake phrase started")
-        self.stop_recording()
+            logger.info(f"{self.cfg.wake_silence_s} s of silence: stopping the dictation the wake phrase started")
+            self.stop_recording()
 
     def process_next(self, timeout: float | None = None) -> bool:
         """Process one queued recording on the model-owning thread."""
