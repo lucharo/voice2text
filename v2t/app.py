@@ -2581,7 +2581,7 @@ class VoiceToText:
             if wake.others_recording({os.getpid(), os.getppid()}):
                 return  # a call began while it was transcribed
             self.trigger = "wake"
-            if not listener.take(heard.ended, begin):
+            if not listener.take(heard.ended, begin, floor_db=heard.floor_db):
                 return
             self.latched = True  # the hotkey stops it, as it stops a double-tap's dictation
             # against the room before the phrase: speech said since has filled the listener's level history
@@ -3033,8 +3033,11 @@ class VoiceToText:
             self.press_at = time.perf_counter() if at is None else at
             self.press_seq += 1
             self.chorded = False
+            previous, generation = self.trigger, self.wake_generation
             self.trigger = "hold"
             self.start_recording(show=False)
+            if not (self.recording and self.wake_generation != generation):
+                self.trigger = previous  # refused (a dictation still being transcribed keeps its own trigger)
         if self.recording:
             # from the press, not from when the microphone finished opening
             if at is None:

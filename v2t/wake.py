@@ -429,13 +429,19 @@ class Listener:
     def _callback(self, indata, frame_count, time_info, status) -> None:
         self.blocks.put(indata[:, 0].copy())  # the CoreAudio thread only queues
 
-    def take(self, ended: int, begin) -> bool:
+    def take(self, ended: int, begin, floor_db: float | None = None) -> bool:
         """Hand a dictation everything heard from sample `ended` on, then every later block: `begin(audio)` starts it
         (setting `forward`) and says whether it did. Under the lock `feed` holds, so no block is lost or given twice;
-        False, with nothing begun, when that audio is no longer all kept."""
+        False, with nothing begun, when that audio is no longer all kept. `floor_db`, the room's level before the
+        phrase, becomes the level history again: speech that ran on from the phrase filled it, and the next phrase,
+        said as soon as this dictation is done, is heard against the room, not that speech."""
         with self.recent_lock:
             audio = self._from(ended)
-            return audio is not None and bool(begin(audio))
+            begun = audio is not None and bool(begin(audio))
+            if begun and floor_db is not None:
+                self.segmenter.history.clear()
+                self.segmenter.history.extend([floor_db] * 10)
+            return begun
 
     def age_s(self, ended: int) -> float:
         """How long ago, in seconds of audio, the piece that ended at sample `ended` ended."""

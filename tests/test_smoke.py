@@ -1915,6 +1915,33 @@ class V2TSmokeTests(unittest.TestCase):
         presser.join(5)
         self.assertEqual(voice.trigger, "wake", "silence still ends it: the press saw it latched")
 
+    def test_the_hotkey_pressed_while_a_wake_dictation_is_transcribed_leaves_its_trigger(self):
+        voice, _tap = self._tapper()
+        voice.trigger, voice.processing = "wake", True  # stopped, being transcribed; history reads its trigger
+        voice.on_press("HOTKEY")
+        self.assertFalse(voice.recording)
+        self.assertEqual(voice.trigger, "wake")
+
+    def test_a_second_wake_phrase_right_after_a_long_dictation_is_heard_against_the_room(self):
+        heard, busy = [], {"on": False}
+        listener = wake.Listener(heard=heard.append, busy=lambda: busy["on"], device=0, in_call=lambda: False,
+                                 open_stream=lambda callback: mock.Mock())
+        talk = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
+        room = np.full(1600, 0.001, dtype=np.float32)
+        for block in [room] * 30 + [talk] * 40:  # the phrase runs on into 4 s of speech
+            listener.feed(block)
+        self.assertTrue(heard)
+        first = heard[0]
+        self.assertTrue(listener.take(first.ended, lambda audio: True, floor_db=first.floor_db))
+        busy["on"] = True  # the dictation records, then is transcribed
+        for block in [talk] * 10 + [room] * 30:
+            listener.feed(block)
+        busy["on"] = False
+        heard.clear()
+        for block in [talk] * 8 + [room] * 6:  # "dictate" again as soon as it is done
+            listener.feed(block)
+        self.assertEqual(len(heard), 1, "heard against the room, not the speech before")
+
     def test_undo_of_a_wake_dictation_keeps_it_a_wake_dictation(self):
         voice, _tap = self._tapper()
         capture = app.Capture([np.ones((16, 1), dtype=np.float32)])
