@@ -1125,18 +1125,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let sttLoading = status["stt_loading"] as? Bool == true
         let audioWarning = status["warning"] as? String ?? ""
         let inputDevice = currentInputDevice ?? ""
-        // listening for the wake phrase (v2t/wake.py): the icon becomes an ear, as the window's foot says
-        let wakePhrase = status["wake"] as? String == "listening" ? status["wake_phrase"] as? String ?? "" : ""
         let other = otherCopy
-        let signature = "\(wakePhrase)|\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
         case "permissions": ("hourglass", "Checking permissions…", nil)
         case "starting", "loading-stt": ("hourglass", "Loading transcription model…", nil)
         case "loading-cleanup": ("hourglass", "Loading cleanup model…", nil)
-        case "idle" where !wakePhrase.isEmpty && !sttLoading && !cleanupLoading:
-            ("ear", "Ready · listening for \u{201C}\(wakePhrase)\u{201D}", nil)
         case "idle": ("waveform", sttLoading ? "Ready · speech model loading…" : cleanupLoading ? "Ready · cleanup model loading…" : "Ready", nil)
         case "cancelled": ("arrow.uturn.backward", "Dictation cancelled · Undo available", nil)
         case "recording": ("waveform.circle.fill", heardWords > 0 ? "Recording… \(heardWords) words" : "Recording…", .systemRed)
@@ -2007,7 +2003,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.wakeEnabled, settings["wake.enabled"] as? Bool ?? false)
         assign(\.wakePhrase, settings["wake.phrase"] as? String ?? "start dictating")
         assign(\.wakeSilence, settings["wake.silence_s"] as? Int ?? 3)
-        assign(\.wakeListening, status["wake"] as? String == "listening")
         assign(\.wakeUnavailable, status["wake"] as? String == "unavailable")
         assign(\.handsFree, phase == "recording" && status["hands_free"] as? Bool == true)
         MainActor.assumeIsolated {

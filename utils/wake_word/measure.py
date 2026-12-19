@@ -117,6 +117,7 @@ class VadAsr:
         self.stt = ParakeetCoreMLSTT()
         self.stt.decode(np.zeros(RATE, dtype=np.float32))  # the first Neural Engine load compiles
         self.words = {w: re.sub(r"[^a-z ]", "", w.lower()).split() for w in words}
+        self.phrases = {w: w.lower() for w in words}  # as typed, digits kept ("v2t"): the engine's matcher's input
         self.decodes = 0
         self.decode_s = 0.0
 
@@ -152,8 +153,7 @@ class VadAsr:
         self.decode_s += time.perf_counter() - t0
         self.decodes += 1
         found = []
-        for label, word in self.words.items():
-            phrase = " ".join(word)
+        for label, phrase in self.phrases.items():
             if wake.matches(text, phrase, close=1.01):  # word for word only
                 found.append((label.replace(" ", "_"), now))
             if wake.matches(text, phrase):
@@ -253,10 +253,12 @@ def main() -> None:
     parser.add_argument("--recordings", type=Path, default=Path.home() / ".v2t/run/recordings")
     parser.add_argument("--skip-negatives", action="store_true")
     parser.add_argument("--detector", choices=["kws", "vad-asr"], default="kws")
+    parser.add_argument("--words", help="comma-separated phrases to score instead of the built-in candidates")
     parser.add_argument("--vad", choices=["silero", "energy"], default="silero", help="vad-asr's speech finder")
     args = parser.parse_args()
     model = args.data / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
-    words = WORDS if args.detector == "kws" else MORE_WORDS
+    words = ([w.strip().upper() for w in args.words.split(",") if w.strip()] if args.words
+             else WORDS if args.detector == "kws" else MORE_WORDS)
     kws = spotter(model, args.threshold, words, args.score) if args.detector == "kws" else VadAsr(args.data, words, args.vad)
     # each way of matching a word is scored on its own: exact, and for vad-asr, close (`~`)
     labels = {w: [w.replace(" ", "_")] + ([w.replace(" ", "_") + "~"] if args.detector == "vad-asr" else []) for w in words}

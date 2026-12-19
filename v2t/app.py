@@ -1070,8 +1070,9 @@ class VoiceToText:
                 status["delivered"] = self.delivered_summary
                 self.delivered_summary = None
             if self.cfg.wake_enabled and self.wake_state:
-                status["wake"] = self.wake_state  # the menu's icon becomes an ear while it listens
-                status["wake_phrase"] = self.cfg.wake_phrase
+                # listening, or unavailable (no microphone of the Mac's own), which General says; nothing in the
+                # menu bar shows it listening beyond macOS's orange microphone dot (Luis, 19 Dec 2026)
+                status["wake"] = self.wake_state
             if state == "recording" and self.notice and time.perf_counter() < self.notice_until:
                 status["notice"] = self.notice
             if state == "recording" and partial:

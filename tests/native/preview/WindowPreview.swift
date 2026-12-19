@@ -119,9 +119,8 @@ final class Shots {
         state.dictionarySyncAvailable = true
         state.dictionarySyncOn = true
         state.dictionarySyncLine = "Synced with iCloud 2 min ago"
-        if CommandLine.arguments.contains("--wake") {  // the wake phrase switched on, and listening
+        if CommandLine.arguments.contains("--wake") {  // the wake phrase switched on
             state.wakeEnabled = true
-            state.wakeListening = true
         }
         state.onboarding = onboarding
         // --docs: the docs site's 780 x 540 frame (docs/public/images/mac)
