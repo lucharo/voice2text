@@ -2448,6 +2448,7 @@ class VoiceToText:
             heard=self._offer_wake,
             busy=lambda: self.recording or self.starting or self.processing or self.reloading,
             generation=lambda: self.wake_generation,
+            in_call=lambda: wake.others_recording({os.getpid(), os.getppid()}),
             device=device,
             name=str(devices[device].get("name", "")) if device is not None else "",
         )

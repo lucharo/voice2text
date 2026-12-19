@@ -1568,6 +1568,22 @@ class V2TSmokeTests(unittest.TestCase):
                              "once decided, only the last few seconds")
         self.assertFalse(listener.take(ended, lambda after: True), "evicted: no dictation with words missing")
 
+    def test_wake_listener_ignores_speech_from_a_call_even_once_it_ends(self):
+        heard, call = [], {"on": True}
+        listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0, in_call=lambda: call["on"],
+                                 open_stream=lambda callback: mock.Mock())
+        quiet = np.full(1600, 0.001, dtype=np.float32)
+        loud = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
+        for block in [quiet] * 20 + [loud] * 8:  # the phrase said on the call
+            listener.feed(block)
+        call["on"] = False  # hung up before the pause after it ended the piece
+        for block in [quiet] * 10:
+            listener.feed(block)
+        self.assertEqual(heard, [], "speech that began during a call is never a phrase")
+        for block in [loud] * 8 + [quiet] * 6:  # said after the call
+            listener.feed(block)
+        self.assertEqual(len(heard), 1)
+
     def test_wake_dictation_ends_after_the_set_silence_however_long_the_speech(self):
         now = {"t": 0.0}
         silent = []

@@ -261,11 +261,16 @@ class Listener:
     # surprise, and a backlog behind a slow model is drained without running it
     STALE_S = 5.0
 
-    def __init__(self, heard, busy, *, device: int | None, name: str = "", generation=lambda: 0, open_stream=None):
+    CALL_CHECK_S = 0.5  # how often it asks whether another app records (a call)
+
+    def __init__(self, heard, busy, *, device: int | None, name: str = "", generation=lambda: 0,
+                 in_call=lambda: False, open_stream=None):
         import queue
         import threading
 
-        self.heard, self.busy, self.generation = heard, busy, generation
+        self.heard, self.busy, self.generation, self.in_call = heard, busy, generation, in_call
+        self.call_checked = -10**9  # sample position of the last call check
+        self.call_until = -10**9  # sample position up to which a call may have been under way
         self.device, self.rate, self.name = device, RATE, name
         self.blocks: queue.Queue = queue.Queue()
         self.recent: collections.deque[tuple[int, np.ndarray]] = collections.deque()  # (first sample, block)
@@ -378,7 +383,12 @@ class Listener:
             forward = self.forward
             if forward is not None:
                 forward(block)
-        if self.busy():  # nothing said during a dictation is a phrase; the segmenter starts again after it, in step
+        if self.position - self.call_checked >= self.CALL_CHECK_S * self.rate:
+            self.call_checked = self.position
+            if self.in_call():
+                self.call_until = self.position + int(self.CALL_CHECK_S * self.rate)  # until the next check says
+        if self.busy() or self.position <= self.call_until:
+            # nothing said during a dictation or a call is a phrase; the segmenter starts again after it, in step
             segmenter = self.segmenter
             segmenter.piece, segmenter.loud, segmenter.quiet = [], 0, 0
             segmenter.before.clear()
