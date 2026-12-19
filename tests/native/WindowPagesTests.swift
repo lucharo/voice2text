@@ -93,7 +93,8 @@ struct WindowPagesTests {
         // the dictionary page writes dictionary.txt only
         let file = folder.appendingPathComponent("dictionary.txt")
         try? "# header\nGSK\nteh => the\n".write(to: file, atomically: true, encoding: .utf8)
-        let dictionary = PersonalDictionary(file: file, writer: "mac", recordsChanges: false)
+        let lock = folder.appendingPathComponent("dictionary.lock")
+        let dictionary = PersonalDictionary(file: file, writer: "mac", recordsChanges: false, lockFile: lock)
         try? dictionary.addTerm("roborev")
         try? dictionary.addReplacement(heard: "v two t", written: "v2t")
         try? dictionary.remove("GSK")
@@ -107,6 +108,38 @@ struct WindowPagesTests {
         } catch {
             check(error.localizedDescription == "That's already in your dictionary.", "a duplicate is refused, in words")
         }
+
+        // a replacement stored without spaces round the arrow still lists, and Remove removes it
+        try? "# header\nteh=>the\n  v two t  =>  v2t\n".write(to: file, atomically: true, encoding: .utf8)
+        dictionary.reload()
+        let listed = DictionarySection.replacements(dictionary)
+        check(listed.map(\.heard) == ["teh", "v two t"] && listed.map(\.written) == ["the", "v2t"],
+              "replacements list however they are spaced")
+        for entry in listed { try? dictionary.remove(entry.line) }
+        check(((try? String(contentsOf: file, encoding: .utf8)) ?? "") == "# header\n",
+              "Remove removes a replacement whatever its spacing")
+
+        // the window's add waits for `v2t dictionary add` (or the iCloud sync), which holds dictionary.lock from its
+        // read to its write, then keeps that writer's entry
+        try? "# header\n".write(to: file, atomically: true, encoding: .utf8)
+        dictionary.reload()
+        let held = DispatchSemaphore(value: 0), released = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            // as v2t/config.py dictionary_lock does: its own flock, not the code under test
+            let fd = open(lock.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+            flock(fd, LOCK_EX)
+            let before = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            held.signal()
+            Thread.sleep(forTimeInterval: 0.3)  // the window tries to add meanwhile
+            try? (before + "fromCLI\n").write(to: file, atomically: true, encoding: .utf8)
+            close(fd)
+            released.signal()
+        }
+        held.wait()
+        try? dictionary.addTerm("fromWindow")
+        released.wait()
+        let both = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        check(both == "# header\nfromCLI\nfromWindow\n", "an add from the window never loses the CLI's entry (got \(both.debugDescription))")
         print("WindowPagesTests: all passed")
     }
 }

@@ -88,6 +88,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// dictionary.txt kept in step with the iPhone and iPad through iCloud (DictionarySync.swift, #190).
     @MainActor private lazy var dictionarySync = DictionarySync.forThisApp(file: home.appendingPathComponent("dictionary.txt"))
     private var settingsReadForWindowAt: Date?
+    private var inputDeviceReadAt: Date?
     private var liveSource: DispatchSourceRead?
     private var liveSocketID: (device: dev_t, inode: ino_t)?
     private var menuIsOpen = false
@@ -1897,7 +1898,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // the Mac's sync dates changes from the file itself, so the window notes none of its own
         appState.dictionary = PersonalDictionary(file: home.appendingPathComponent("dictionary.txt"), writer: "mac",
-                                                 recordsChanges: false)
+                                                 recordsChanges: false,
+                                                 lockFile: home.appendingPathComponent("dictionary.lock"))
         appState.finishOnboarding = { [weak self] in
             UserDefaults.standard.set(true, forKey: "onboardingDone")
             self?.appState.onboarding = nil
@@ -1956,6 +1958,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         runConfig([])  // a model pulled or downloaded since changes no config.toml date
         settingsReadForWindowAt = Date()
         appWindow.show(section, activate: activate)
+        loadInputDevice()
+        inputDeviceReadAt = Date()
         syncAppState()
     }
 
@@ -1972,6 +1976,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if shown, sinceRead > 15 || (sinceRead > 3 && (settings.isEmpty || modified(configFile) != configDate)) {
             settingsReadForWindowAt = Date()
             runConfig([])
+        }
+        // General names the microphone: re-read it while the window shows, as the menu does when it opens, so a
+        // change made in Sound Settings shows within a few seconds
+        if shown, Date().timeIntervalSince(inputDeviceReadAt ?? .distantPast) > 3 {
+            inputDeviceReadAt = Date()
+            loadInputDevice()
         }
         // the window's model rows and download progress treat a speech model still loading
         // behind a live hotkey (#244) as loading, as before the hotkey went live first

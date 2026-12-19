@@ -101,9 +101,9 @@ struct DictionarySection: View {
             if let addedPair {
                 Label("Added \(addedPair)", systemImage: "checkmark").font(.callout).foregroundStyle(.secondary)
             }
-            ForEach(entries.replacements.sorted { $0.heard.localizedCaseInsensitiveCompare($1.heard) == .orderedAscending },
-                    id: \.heard) { pair in
-                EntryRow(text: "\(pair.heard)  →  \(pair.written)") { remove("\(pair.heard) => \(pair.written)") }
+            // each with the line as stored, which remove needs: "teh=>the" and "teh => the" are both valid
+            ForEach(Self.replacements(dictionary), id: \.line) { entry in
+                EntryRow(text: "\(entry.heard)  →  \(entry.written)") { remove(entry.line) }
             }
         } header: {
             Text("Replace · \(entries.replacements.count)")
@@ -126,6 +126,17 @@ struct DictionarySection: View {
         .onAppear { dictionary.reload() }
         // a sync or an edit in a text editor changed the file
         .onChange(of: state.dictionarySyncLine) { _ in dictionary.reload() }
+    }
+
+    /// The replacements as `entries` lists them (the first of two with one heard side), with each stored line,
+    /// alphabetical by what is heard.
+    static func replacements(_ dictionary: PersonalDictionary) -> [(line: String, heard: String, written: String)] {
+        var seen = Set<String>()
+        var out: [(line: String, heard: String, written: String)] = []
+        for item in dictionary.items where seen.insert(item.key).inserted {
+            if case .replacement(let heard, let written) = item.kind { out.append((item.line, heard, written)) }
+        }
+        return out.sorted { $0.heard.localizedCaseInsensitiveCompare($1.heard) == .orderedAscending }
     }
 
     private func addTerm() {

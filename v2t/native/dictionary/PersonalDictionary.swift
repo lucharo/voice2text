@@ -18,15 +18,20 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
   /// Whether writes note their changes for the iPhone's iCloud merge (`changes`). The Mac's sync dates its changes
   /// from the file itself (DictionarySync.changes), so the Mac window writes without them.
   let recordsChanges: Bool
+  /// A flock(2) file every write also holds, read and write together: on the Mac, `dictionary.lock`, which
+  /// `v2t dictionary add` and the Mac's iCloud sync take (v2t/config.py `dictionary_lock`), since neither takes part
+  /// in NSFileCoordinator. Nil on the iPhone, where coordination alone is shared.
+  let lockFile: URL?
   private let now: () -> Date
   @Published private(set) var text: String
 
   init(file: URL? = PersonalDictionary.defaultFile, writer: String = Bundle.main.bundleURL.pathExtension == "appex" ? "keyboard" : "app",
-       recordsChanges: Bool = true, now: @escaping () -> Date = Date.init) {
+       recordsChanges: Bool = true, lockFile: URL? = nil, now: @escaping () -> Date = Date.init) {
     let f = file ?? URL.applicationSupportDirectory.appending(path: "dictionary.txt")
     self.file = f
     self.writer = writer
     self.recordsChanges = recordsChanges
+    self.lockFile = lockFile
     self.now = now
     text = (try? String(contentsOf: f, encoding: .utf8)) ?? Self.header
   }
@@ -133,11 +138,26 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
     var result: Result<T, Error>?
     var coordinationError: NSError?
     NSFileCoordinator().coordinate(writingItemAt: file, options: .forMerging, error: &coordinationError) { _ in
-      reload()
-      result = Result { try body() }
+      result = Result {
+        try Self.flocked(lockFile) {
+          reload()  // under the lock, so an entry another writer saved meanwhile is kept
+          return try body()
+        }
+      }
     }
     if let e = coordinationError { throw e }
     return try result!.get()
+  }
+
+  /// Runs `body` holding an exclusive flock(2) on `lockFile` (created readable by this user only), or just runs it.
+  static func flocked<T>(_ lockFile: URL?, _ body: () throws -> T) throws -> T {
+    guard let lockFile else { return try body() }
+    try FileManager.default.createDirectory(at: lockFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let fd = open(lockFile.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { close(fd) }  // closing releases the lock
+    guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    return try body()
   }
 
   /// Writes the file; call inside `transaction`. Each entry the write adds, edits or deletes is noted in
