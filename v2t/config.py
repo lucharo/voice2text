@@ -99,6 +99,11 @@ class Config:
     keep_last_audio: bool = True  # run/recordings/ (last N) and run/last-recording.wav
     keep_audio_count: int = 10  # how many recent recordings to keep (0 keeps none)
     ollama_url: str = "http://localhost:11434"
+    # Say a phrase and a hands-free dictation starts (v2t/wake.py): through the Mac's own microphone only, paused
+    # while another app records (a call); it ends after `wake_silence_s` seconds of silence, or on the hotkey
+    wake_enabled: bool = False
+    wake_phrase: str = "start dictating"
+    wake_silence_s: int = 3
 
 
 def is_default_raw_app(app_name: str | None = None, bundle_id: str | None = None) -> bool:
@@ -431,6 +436,7 @@ _SECTIONS = {
         "keep_audio_count": "keep_audio_count",
     },
     "ollama": {"url": "ollama_url"},
+    "wake": {"enabled": "wake_enabled", "phrase": "wake_phrase", "silence_s": "wake_silence_s"},
 }
 
 
@@ -483,6 +489,14 @@ def _validate(cfg: Config) -> None:
         or cfg.keep_audio_count < 0
     ):
         raise SystemExit("behavior.keep_audio_count must be a non-negative integer")
+    if (
+        isinstance(cfg.wake_silence_s, bool)
+        or not isinstance(cfg.wake_silence_s, int)
+        or not 1 <= cfg.wake_silence_s <= 60
+    ):
+        raise SystemExit("wake.silence_s must be a whole number of seconds from 1 to 60")
+    if not isinstance(cfg.wake_phrase, str) or not re.sub(r"[^a-z0-9]", "", cfg.wake_phrase.lower()):
+        raise SystemExit("wake.phrase must have at least one letter or digit")
     for attr in (
         "cleanup_enabled",
         "cleanup_per_app",
@@ -490,6 +504,7 @@ def _validate(cfg: Config) -> None:
         "pause_music",
         "save_history",
         "keep_last_audio",
+        "wake_enabled",
     ):
         if not isinstance(getattr(cfg, attr), bool):
             raise SystemExit(f"{attr} must be true or false")
@@ -553,6 +568,12 @@ keep_audio_count = 10  # how many recent recordings to keep (0 keeps none)
 
 [ollama]
 url = "http://localhost:11434"
+
+[wake]
+enabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own
+                       # microphone only (macOS shows its orange dot), paused while another app records
+phrase = "start dictating"
+silence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)
 """
 
 

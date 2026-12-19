@@ -104,3 +104,176 @@ def matches(text: str, phrase: str, *, close: float = 0.75) -> bool:
     if not want or len(heard) < len(want):
         return False
     return heard == want or difflib.SequenceMatcher(None, " ".join(heard), " ".join(want)).ratio() >= close
+
+
+# --- the microphone ----------------------------------------------------------------------------------------------
+
+# The Mac's own microphone, by the names macOS gives it. The listener uses only this one: opening a Bluetooth
+# headset's microphone switches the headset to its call profile, and music drops to call quality.
+BUILT_IN_NAMES = ("macbook", "built-in", "imac", "studio display")
+
+
+def built_in_input(devices: list[dict]) -> int | None:
+    """The index of the Mac's own microphone among PortAudio's `devices` (`sounddevice.query_devices()`), or None
+    (a Mac mini or a Mac Studio with no display microphone)."""
+    for index, device in enumerate(devices):
+        name = str(device.get("name", "")).lower()
+        if device.get("max_input_channels", 0) > 0 and any(word in name for word in BUILT_IN_NAMES):
+            return index
+    return None
+
+
+def others_recording(own_pids: set[int]) -> bool:
+    """Whether a process other than `own_pids` is taking audio input right now (a call), from CoreAudio's process
+    objects (macOS 14.4 on). False when it cannot be told, so the listener keeps going on an older macOS."""
+    import ctypes
+
+    try:
+        library = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+    except OSError:
+        return False
+
+    class Address(ctypes.Structure):
+        _fields_ = [("selector", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("element", ctypes.c_uint32)]
+
+    def code(text: bytes) -> int:
+        return int.from_bytes(text, "big")
+
+    def read(obj: int, selector: bytes, value) -> bool:
+        address = Address(code(selector), code(b"glob"), 0)
+        size = ctypes.c_uint32(ctypes.sizeof(value))
+        return library.AudioObjectGetPropertyData(obj, ctypes.byref(address), 0, None, ctypes.byref(size),
+                                                  ctypes.byref(value)) == 0
+
+    # kAudioHardwarePropertyProcessObjectList on kAudioObjectSystemObject (1)
+    address = Address(code(b"prs#"), code(b"glob"), 0)
+    size = ctypes.c_uint32(0)
+    if library.AudioObjectGetPropertyDataSize(1, ctypes.byref(address), 0, None, ctypes.byref(size)) != 0:
+        return False
+    objects = (ctypes.c_uint32 * (size.value // 4))()
+    if library.AudioObjectGetPropertyData(1, ctypes.byref(address), 0, None, ctypes.byref(size), objects) != 0:
+        return False
+    for obj in objects:
+        pid, running = ctypes.c_int32(0), ctypes.c_uint32(0)
+        # kAudioProcessPropertyPID, kAudioProcessPropertyIsRunningInput
+        if read(obj, b"ppid", pid) and read(obj, b"piri", running) and running.value and pid.value not in own_pids:
+            return True
+    return False
+
+
+class Listener:
+    """Keeps the Mac's own microphone open while the engine is idle, cuts what it hears into speech pieces and
+    hands each to `heard(piece, ended_at)`, which the engine transcribes on its model thread.
+
+    While a dictation the phrase started records (`dictating()` true), it watches for the end instead: after
+    `silence_s` without speech it calls `silent()`. It keeps the last few seconds, so the engine can start that
+    dictation from the words said right after the phrase (`since`). Its own stream, apart from the dictation's:
+    the dictation may record from another input, and closing this one on every key press would slow each start.
+    """
+
+    KEEP_S = 4.0
+
+    def __init__(self, heard, silent, dictating, *, device: int | None, rate: int = RATE, silence_s: float = 3.0,
+                 open_stream=None, clock=None):
+        import queue
+        import threading
+        import time
+
+        self.heard, self.silent, self.dictating = heard, silent, dictating
+        self.device, self.rate, self.silence_s = device, rate, silence_s
+        self.clock = clock or time.monotonic
+        self.blocks: queue.Queue = queue.Queue()
+        self.recent: collections.deque[tuple[float, np.ndarray]] = collections.deque()
+        self.recent_lock = threading.Lock()
+        self.segmenter = Segmenter()
+        self.last_speech = self.clock()
+        self.stream = None
+        self.open_stream = open_stream or self._open
+        self.worker: threading.Thread | None = None
+        self.running = False
+
+    def _open(self, callback):
+        import sounddevice as sd
+
+        stream = sd.InputStream(samplerate=self.rate, channels=1, dtype="float32", device=self.device,
+                                callback=callback)
+        stream.start()
+        return stream
+
+    def start(self) -> None:
+        """Open the microphone and start the worker; a stream already open is kept."""
+        import threading
+
+        if self.stream is None:
+            self.stream = self.open_stream(self._callback)
+        if self.worker is None:
+            self.running = True
+            self.worker = threading.Thread(target=self._work, name="v2t-wake", daemon=True)
+            self.worker.start()
+
+    def close_stream(self) -> None:
+        """Stop and close the microphone on its own thread and return at once (a stop can hang, PortAudio#1174);
+        `start` opens it again. The worker keeps waiting for blocks."""
+        import threading
+
+        stream, self.stream = self.stream, None
+        if stream is None:
+            return
+
+        def close() -> None:
+            for step in (stream.stop, stream.close):
+                try:
+                    step()
+                except Exception:
+                    pass
+
+        threading.Thread(target=close, name="v2t-wake-close", daemon=True).start()
+
+    def stop(self) -> None:
+        self.running = False
+        self.close_stream()
+        self.blocks.put(None)
+
+    def _callback(self, indata, frame_count, time_info, status) -> None:
+        self.blocks.put((self.clock(), indata[:, 0].copy()))  # the CoreAudio thread only queues
+
+    def since(self, at: float) -> np.ndarray:
+        """What the microphone heard from `at` (the listener's clock) until now."""
+        with self.recent_lock:
+            parts = [block for start, block in self.recent if start + len(block) / self.rate > at]
+            first = next((start for start, block in self.recent if start + len(block) / self.rate > at), at)
+        audio = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+        skip = max(0, int((at - first) * self.rate))
+        return audio[skip:]
+
+    def _work(self) -> None:
+        while self.running:
+            item = self.blocks.get()
+            if item is None:
+                return
+            self.feed(*item)
+
+    def feed(self, at: float, block: np.ndarray) -> None:
+        """One block from the microphone, `at` the time it came: kept, then segmented or watched for silence."""
+        with self.recent_lock:
+            self.recent.append((at, block))
+            while self.recent and self.recent[0][0] < at - self.KEEP_S:
+                self.recent.popleft()
+        if self.dictating():
+            if Segmenter.level(block) > self._speech_level():
+                self.last_speech = at
+            elif at - self.last_speech >= self.silence_s:
+                self.last_speech = at
+                self.silent()
+            self.segmenter.history.append(Segmenter.level(block))
+            self.segmenter.piece, self.segmenter.loud = [], 0  # no phrase is looked for while dictating
+            return
+        self.last_speech = at
+        end = at + len(block) / self.rate
+        for piece in self.segmenter.feed(block):
+            self.heard(piece, end)
+
+    def _speech_level(self) -> float:
+        history = self.segmenter.history
+        floor = float(np.percentile(history, 20)) if len(history) >= 10 else Segmenter().floor_dbfs
+        return max(floor + self.segmenter.margin_db, self.segmenter.floor_dbfs)
