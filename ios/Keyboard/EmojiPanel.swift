@@ -382,7 +382,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
   /// has reached the top (its title above it has scrolled out by then, so the name never shows twice).
   private func visibleSection() -> Int {
     let x = grid.contentOffset.x + 8, y = grid.contentOffset.y + 8
-    var best = 1
+    var best = firstSection  // pulled past the first row (a bounce, or a pull down to collapse), it is still in view
     for s in 0..<numberOfSections(in: grid) where collectionView(grid, numberOfItemsInSection: s) > 0 {
       guard let a = flow.layoutAttributesForItem(at: IndexPath(item: 0, section: s)) else { continue }
       if expanded ? a.frame.minY <= y : a.frame.minX - 6 <= x { best = s }

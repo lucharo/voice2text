@@ -342,6 +342,30 @@ import XCTest
     XCTAssertTrue(key("letters-q").isHittable)
   }
 
+  /// With recents, a pull down from the top of the expanded grid collapses it back onto the recents, not the
+  /// first category (roborev 20410: the overscroll above the first row named smileys).
+  func testPullingDownOverTheRecentsCollapsesOntoThem() {
+    launch(globe: "0")
+    key("emoji").tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 3))
+    app.buttons["emoji.category.smileys"].tap()
+    emoji("😀").tap()  // a recent
+    waitForText("😀")
+    app.buttons["emoji.abc"].tap()
+    key("emoji").tap()
+    XCTAssertEqual(header, "FREQUENTLY USED")
+    let stripTop = panel.frame.minY
+    expand.tap()
+    waitForPanelTop({ $0 < stripTop - 100 }, "the chevron did not expand the panel")
+    XCTAssertEqual(header, "FREQUENTLY USED")
+    let grid = app.descendants(matching: .any)["emoji.grid"]
+    let top = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+    top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 140)), withVelocity: .fast, thenHoldForDuration: 0)
+    waitForPanelTop({ abs($0 - stripTop) < 2 }, "the pull down did not collapse the browser")
+    XCTAssertEqual(header, "FREQUENTLY USED", "collapsing left the recents")
+    XCTAssertTrue(app.buttons["emoji.category.recents"].isSelected)
+  }
+
   /// In the browser a long press on 👋 still offers its skin tones, and the one picked types.
   func testSkinTonesWorkInTheBrowser() throws {
     launch(globe: "0", skinTone: 0)
