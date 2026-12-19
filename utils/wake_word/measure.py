@@ -139,8 +139,9 @@ class VadAsr:
         segmenter, found = wake.Segmenter(), []
         step = RATE // 10  # 100 ms at a time, as a live microphone
         for start in range(0, len(audio), step):
-            for piece in segmenter.feed(audio[start:start + step]):
-                found += self._match(piece, (start + step) / RATE)
+            for piece in segmenter.pieces(audio[start:start + step]):
+                if piece.opens:  # as the listener: speech run on past a 2.5 s cut opens nothing
+                    found += self._match(piece.audio, (start + step) / RATE)
         for piece in segmenter.flush():
             found += self._match(piece, len(audio) / RATE)
         return found

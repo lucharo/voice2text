@@ -1695,6 +1695,23 @@ class V2TSmokeTests(unittest.TestCase):
             listener.feed(block)
         self.assertEqual(len(heard), 2)
 
+    def test_a_phrase_right_after_a_dictation_that_ran_on_opens_an_utterance(self):
+        heard, busy = [], {"on": False}
+        listener = wake.Listener(heard=heard.append, busy=lambda: busy["on"], device=0, in_call=lambda: False,
+                                 open_stream=lambda callback: mock.Mock())
+        talk = [(a * np.sin(np.arange(1600) / 3)).astype(np.float32) for a in (0.1, 0.03, 0.15, 0.02, 0.08)]
+        room = np.full(1600, 0.001, dtype=np.float32)
+        for block in [room] * 30 + talk * 6:  # "dictate" run straight into speech: cut at 2.5 s, still talking
+            listener.feed(block)
+        self.assertEqual(len(heard), 1)
+        busy["on"] = True  # that piece started a dictation, which records and is transcribed
+        for block in talk * 2:
+            listener.feed(block)
+        busy["on"] = False
+        for block in talk * 2 + [room] * 6:  # "dictate" again the moment it is done
+            listener.feed(block)
+        self.assertEqual(len(heard), 2, "after a dictation, speech opens a new utterance")
+
     def test_a_recording_between_two_blocks_drops_a_half_heard_phrase(self):
         heard, generation = [], {"n": 0}
         listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0,

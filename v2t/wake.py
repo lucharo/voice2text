@@ -105,6 +105,12 @@ class Segmenter:
             done += self._frame(frame)
         return done
 
+    def restart(self) -> None:
+        """Drop the piece in hand: a recording or a call came between, so what follows opens a new utterance."""
+        self.piece, self.loud, self.quiet = [], 0, 0
+        self.before.clear()
+        self.running_on = False
+
     def flush(self) -> list[np.ndarray]:
         return [piece.audio for piece in self._end()] if self.piece else []
 
@@ -523,16 +529,12 @@ class Listener:
         if generation != self.last_generation:
             # a recording started since the last block, however briefly: a phrase half heard before it is stale
             self.last_generation = generation
-            segmenter = self.segmenter
-            segmenter.piece, segmenter.loud, segmenter.quiet = [], 0, 0
-            segmenter.before.clear()
+            self.segmenter.restart()
         if self.busy() or self.position <= self.call_until:
             # nothing said during a dictation or a call is a phrase; the segmenter starts again after it, in step
-            segmenter = self.segmenter
-            segmenter.piece, segmenter.loud, segmenter.quiet = [], 0, 0
-            segmenter.before.clear()
-            segmenter.pending = np.zeros(0, dtype=np.float32)
-            segmenter.position = self.position
+            self.segmenter.restart()
+            self.segmenter.pending = np.zeros(0, dtype=np.float32)
+            self.segmenter.position = self.position
             return
         if self.after_call:
             # speech going on as the call ended began during it ("please ... start dictating"): wait for a pause
