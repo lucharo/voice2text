@@ -20,8 +20,8 @@ template: home.html
 </div>
 <figure class="product">
 <div class="mac-window">
-<img class="for-light" src="images/mac/history-light.png" width="1560" height="1080" alt="Voice2Text on Mac, showing searchable dictation history and the Cleaned and Raw text controls" fetchpriority="high">
-<img class="for-dark" src="images/mac/history-dark.png" width="1560" height="1080" alt="Voice2Text on Mac, showing searchable dictation history and the Cleaned and Raw text controls" fetchpriority="high">
+<img class="for-light" src="images/mac/history-light.png" width="1560" height="1080" alt="Voice2Text on Mac: dictation history as cards by day, each with its words, timings, app, Heard and Copy" fetchpriority="high">
+<img class="for-dark" src="images/mac/history-dark.png" width="1560" height="1080" alt="Voice2Text on Mac: dictation history as cards by day, each with its words, timings, app, Heard and Copy" fetchpriority="high">
 </div>
 <a class="phone" aria-label="Open iPhone and iPad setup guide" href="iphone/">
 <img alt="v2t iPhone keyboard showing QWERTY layout, suggestions bar and red waveform dictation key" src="images/phone/keyboard-dark.png" width="1287" height="2796">
@@ -117,8 +117,8 @@ template: home.html
 </div>
 <div class="features">
 <div class="mac-window models">
-<img class="for-light" src="images/mac/models-light.png" width="1560" height="1080" alt="Voice2Text Models on Mac, with Parakeet v3 Core ML and per-app cleanup selected" loading="lazy">
-<img class="for-dark" src="images/mac/models-dark.png" width="1560" height="1080" alt="Voice2Text Models on Mac, with Parakeet v3 Core ML and per-app cleanup selected" loading="lazy">
+<img class="for-light" src="images/mac/models-light.png" width="1560" height="1080" alt="Voice2Text Models on Mac: Parakeet v3 Core ML and per-app cleanup, each model one line with a Change menu" loading="lazy">
+<img class="for-dark" src="images/mac/models-dark.png" width="1560" height="1080" alt="Voice2Text Models on Mac: Parakeet v3 Core ML and per-app cleanup, each model one line with a Change menu" loading="lazy">
 </div>
 <div class="feature-list">
 <div><h3>Local first, with the right model</h3><p>Small, fast speech models tailored to speaking to an agent, where a small slip matters less than speed.</p></div>

@@ -87,6 +87,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// dictionary.txt kept in step with the iPhone and iPad through iCloud (DictionarySync.swift, #190).
     @MainActor private lazy var dictionarySync = DictionarySync.forThisApp(file: home.appendingPathComponent("dictionary.txt"))
     private var settingsReadForWindowAt: Date?
+    private var inputDeviceReadAt: Date?
     private var liveSource: DispatchSourceRead?
     private var liveSocketID: (device: dev_t, inode: ino_t)?
     private var menuIsOpen = false
@@ -1140,7 +1141,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let tiles = NSMenuItem()
         tiles.view = MenuTilesView(tiles: [
             ("clock.arrow.circlepath", "History", #selector(openHistory)),
-            ("character.book.closed", "Dictionary", #selector(openDictionary)),
+            ("character.book.closed", "Dictionary", #selector(openDictionaryPage)),
             ("doc.text", "Log", #selector(openLog)),
             ("macwindow", "Open", #selector(openWindow)),
         ], target: self)
@@ -1815,6 +1816,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try? open.run()
     }
     @objc private func openHistory() { showWindow(.history, activate: true) }
+    @objc private func openDictionaryPage() { showWindow(.dictionary, activate: true) }
     @objc private func openWindow() { showWindow(nil, activate: true) }
 
     // MARK: The window
@@ -1845,10 +1847,25 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appState.requestMicrophone = { [weak self] in self?.openMicrophone() }
         appState.requestAccessibility = { [weak self] in self?.openAccessibility() }
         appState.openKeyboardSettings = { [weak self] in self?.openKeyboardSettings() }
+        appState.choosePill = { [weak self] raw in
+            guard let self, let style = PillStyle(rawValue: raw) else { return }
+            self.pill.style = style
+            self.rendered = ""
+            self.refresh()  // as the menu's Pill submenu: a dictation in progress reappears in the new style
+        }
+        appState.openSoundSettings = { [weak self] in self?.openSoundInputSettings() }
+        appState.openDictionaryFile = { [weak self] in self?.openDictionary() }
+        appState.setDictionarySync = { [weak self] on in
+            MainActor.assumeIsolated { self?.dictionarySync.enabled = on }
+        }
+        // the Mac's sync dates changes from the file itself, so the window notes none of its own
+        appState.dictionary = PersonalDictionary(file: home.appendingPathComponent("dictionary.txt"), writer: "mac",
+                                                 recordsChanges: false,
+                                                 lockFile: home.appendingPathComponent("dictionary.lock"))
         appState.finishOnboarding = { [weak self] in
             UserDefaults.standard.set(true, forKey: "onboardingDone")
             self?.appState.onboarding = nil
-            self?.appState.section = .models
+            self?.appState.section = .general
             self?.appWindow.resizeForMain()
             self?.rendered = ""
             self?.render()
@@ -1903,6 +1920,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         runConfig([])  // a model pulled or downloaded since changes no config.toml date
         settingsReadForWindowAt = Date()
         appWindow.show(section, activate: activate)
+        loadInputDevice()
+        inputDeviceReadAt = Date()
         syncAppState()
     }
 
@@ -1920,6 +1939,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settingsReadForWindowAt = Date()
             runConfig([])
         }
+        // General names the microphone: re-read it while the window shows, as the menu does when it opens, so a
+        // change made in Sound Settings shows within a few seconds
+        if shown, Date().timeIntervalSince(inputDeviceReadAt ?? .distantPast) > 3 {
+            inputDeviceReadAt = Date()
+            loadInputDevice()
+        }
         // the window's model rows and download progress treat a speech model still loading
         // behind a live hotkey (#244) as loading, as before the hotkey went live first
         let windowPhase = phase == "idle" && status["stt_loading"] as? Bool == true ? "loading-stt" : phase
@@ -1936,6 +1961,19 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.cleanupEngine, settings["cleanup.engine"] as? String ?? "")
         assign(\.cleanupModel, settings["cleanup.model"] as? String ?? "")
         assign(\.hotkey, settings["hotkey.key"] as? String ?? "fn")
+        assign(\.pillStyle, pill.style.rawValue)
+        assign(\.inputDevice, currentInputDevice ?? "")
+        assign(\.liveWords, settings["transcription.live_transcript"] as? Bool ?? false)
+        assign(\.wakeEnabled, settings["wake.enabled"] as? Bool ?? false)
+        assign(\.wakePhrase, settings["wake.phrase"] as? String ?? "dictate")
+        assign(\.wakeSilence, settings["wake.silence_s"] as? Int ?? 3)
+        assign(\.wakeUnavailable, status["wake"] as? String == "unavailable")
+        assign(\.handsFree, phase == "recording" && status["hands_free"] as? Bool == true)
+        MainActor.assumeIsolated {
+            assign(\.dictionarySyncAvailable, dictionarySync.status != .unavailable)
+            assign(\.dictionarySyncOn, dictionarySync.enabled)
+            assign(\.dictionarySyncLine, dictionarySync.describe())
+        }
         if shown { assign(\.globeKeyConflict, globeKeyOpensSomething) }
         assign(\.speech, (models["transcription"] as? [[String: Any]] ?? []).map(ModelRow.init))
         assign(\.cleanup, (models["cleanup"] as? [[String: Any]] ?? []).map(ModelRow.init))
