@@ -191,7 +191,10 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
       b.setImage(UIImage(systemName: Self.symbol(id), withConfiguration: UIImage.SymbolConfiguration(pointSize: 17)), for: .normal)
       b.layer.cornerRadius = 15
       b.accessibilityIdentifier = "emoji.category.\(id)"
-      b.addAction(UIAction { [weak self] _ in self?.scroll(to: i) }, for: .touchUpInside)
+      b.addAction(UIAction { [weak self] _ in
+        self?.pendingSection = nil
+        self?.scroll(to: i)
+      }, for: .touchUpInside)
       addSubview(b)
       categoryButtons.append(b)
     }
@@ -431,7 +434,8 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     grid.layoutIfNeeded()
     scroll(to: section)
     pendingSection = section  // the keyboard's height changes next, which resizes the grid
-    onExpand?(on)
+    onExpand?(on)  // lays the keyboard out at once
+    pendingSection = nil  // used by then, or the height did not change (an iPhone in landscape) and it is not needed
     UIAccessibility.post(notification: .layoutChanged, argument: expand)
   }
 

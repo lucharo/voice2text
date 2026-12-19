@@ -359,8 +359,9 @@ import XCTest
     waitForPanelTop({ $0 < stripTop - 100 }, "the chevron did not expand the panel")
     XCTAssertEqual(header, "FREQUENTLY USED")
     let grid = app.descendants(matching: .any)["emoji.grid"]
-    let top = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
-    top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 140)), withVelocity: .fast, thenHoldForDuration: 0)
+    // a slow pull of 200 pt from the first rows, held a moment before letting go, as a hand pulls a sheet down
+    let top = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+    top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 200)), withVelocity: .slow, thenHoldForDuration: 0.2)
     waitForPanelTop({ abs($0 - stripTop) < 2 }, "the pull down did not collapse the browser")
     XCTAssertEqual(header, "FREQUENTLY USED", "collapsing left the recents")
     XCTAssertTrue(app.buttons["emoji.category.recents"].isSelected)
