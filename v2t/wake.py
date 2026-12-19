@@ -188,12 +188,14 @@ def _letters(text: str) -> str:
 
 def strip_phrase(text: str, phrase: str) -> str:
     """`text` without the phrase it opens with (and the punctuation after it), as typed: "Start dictating, buy
-    milk." → "buy milk.", "开始听写记下" → "记下"; unchanged when it does not open with the phrase."""
+    milk." → "buy milk.", "开始听写记下" → "记下", "Dictate -5 degrees" → "-5 degrees"; unchanged when it does not
+    open with the phrase."""
     if not matches(text, phrase):
         return text
     cut = 0
-    if _unspaced(phrase) and _letters(text).startswith(_letters(phrase)):
-        left = len(_letters(phrase))  # as many letters as the phrase has, punctuation and spaces skipped
+    if _unspaced(phrase):
+        # as many letters as the phrase has, punctuation and spaces skipped: the matched part, misheard or not
+        left = len(_letters(phrase))
         for index, char in enumerate(text):
             if re.match(r"[^\W_]", char):
                 left -= 1
@@ -206,7 +208,12 @@ def strip_phrase(text: str, phrase: str) -> str:
         if len(spans) < count:
             return text
         cut = spans[count - 1].end()
-    return text[cut:].lstrip(" \t,.;:!?-\u2013\u2014\u3001\u3002\uff0c\uff1a\uff01\uff1f")
+    rest = text[cut:]
+    while True:  # the separators after the phrase go; a sign that belongs to a number stays
+        trimmed = re.sub(r"^-+(?!\d)", "", rest.lstrip(" \t,.;:!?\u2013\u2014\u3001\u3002\uff0c\uff1a\uff01\uff1f"))
+        if trimmed == rest:
+            return rest
+        rest = trimmed
 
 
 def matches(text: str, phrase: str, *, close: float = 0.75) -> bool:
@@ -215,8 +222,12 @@ def matches(text: str, phrase: str, *, close: float = 0.75) -> bool:
     want = words(phrase)
     if not want:
         return False
-    if _unspaced(phrase) and _letters(text).startswith(_letters(phrase)):
-        return True  # "开始听写记下": the phrase runs straight into the dictation, with no space to split on
+    if _unspaced(phrase):
+        # "开始听写记下": the phrase runs straight into the dictation, with no space to split on, so its letters are
+        # compared with as many of the transcript's (one misheard is still close)
+        letters = _letters(phrase)
+        heard = _letters(text)[: len(letters)]
+        return heard == letters or difflib.SequenceMatcher(None, heard, letters).ratio() >= close
     heard = words(text)[: len(want)]
     if len(heard) < len(want):
         return False

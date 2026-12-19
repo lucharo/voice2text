@@ -1500,6 +1500,13 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(wake.strip_phrase("开始听写，记下牛奶。", "开始听写"), "记下牛奶。")
         self.assertFalse(wake.matches("开始", "开始听写"))
         # Korean writes spaces between words: a phrase is a whole word there, never the start of a longer one
+        # one character misheard in a long Chinese phrase: still the phrase, and the dictation after it is kept
+        self.assertTrue(wake.matches("开始帮我记录文子买奶", "开始帮我记录文字"))
+        self.assertEqual(wake.strip_phrase("开始帮我记录文子买奶", "开始帮我记录文字"), "买奶")
+        # the separators after the phrase go, a number's sign stays
+        self.assertEqual(wake.strip_phrase("Dictate -5 degrees", "dictate"), "-5 degrees")
+        self.assertEqual(wake.strip_phrase("Dictate - buy milk", "dictate"), "buy milk")
+        self.assertEqual(wake.strip_phrase("Dictate, -0.5 percent", "dictate"), "-0.5 percent")
         self.assertFalse(wake.matches("시작하지 마세요", "시작"))
         self.assertTrue(wake.matches("시작 메모해 줘", "시작"))
         self.assertEqual(wake.strip_phrase("시작 메모해 줘", "시작"), "메모해 줘")
