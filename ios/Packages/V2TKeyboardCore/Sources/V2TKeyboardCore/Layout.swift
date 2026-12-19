@@ -107,10 +107,6 @@ public struct Key: Hashable, Sendable, Identifiable {
   }
 }
 
-public enum KeyboardLanguage: String, CaseIterable, Sendable {
-  case english = "en", spanish = "es"
-}
-
 /// Key geometry in points for one keyboard width, modelled on Apple's keyboards: four rows (five on the
 /// 13-inch iPad's full keyboard), the top row of letters ten keys wide. Hit-testing gives every touch a key: gaps belong to the nearest key, so no tap is
 /// lost.
@@ -143,7 +139,7 @@ public struct KeyboardLayout: Sendable {
   public let language: KeyboardLanguage
   public let form: KeyboardForm
   /// The currency mark on the numbers page: the region's (£ in the UK) on the English layout, as Apple's
-  /// keyboard does; € on the Spanish one.
+  /// keyboard does; € on the Spanish and French ones.
   public let currency: String
   /// The bottom row has a globe key before the emoji key: iOS asks for one (`needsInputModeSwitchKey`) when it
   /// draws no globe below the keyboard itself (Touch ID iPhones, iPads). Without it the emoji key takes the
@@ -165,7 +161,7 @@ public struct KeyboardLayout: Sendable {
     self.page = page
     self.language = language
     self.form = form
-    let currency = language == .spanish ? "€" : (currency.flatMap { $0.count == 1 ? $0 : nil } ?? "$")
+    let currency = language.info.euro ? "€" : (currency.flatMap { $0.count == 1 ? $0 : nil } ?? "$")
     self.currency = currency
     let m: Metrics
     switch form {
@@ -197,7 +193,7 @@ public struct KeyboardLayout: Sendable {
   static func rows(_ page: KeyboardPage, _ language: KeyboardLanguage, currency: String = "$") -> [[String]] {
     switch page {
     case .letters:
-      return ["qwertyuiop", language == .spanish ? "asdfghjklñ" : "asdfghjkl", "zxcvbnm"].map { $0.map(String.init) }
+      return ["qwertyuiop", "asdfghjkl" + language.info.extraLetters, "zxcvbnm"].map { $0.map(String.init) }
     case .numbers:
       return ["1234567890".map(String.init), ["-", "/", ":", ";", "(", ")", currency, "&", "@", "\""], [".", ",", "?", "!", "'"]]
     case .symbols:
@@ -260,9 +256,9 @@ public struct KeyboardLayout: Sendable {
       x += w + gap
     }
     let micX = width - sideInset - ret - gap - small
-    keys.append(Key(id: "space", action: .space, label: language == .spanish ? "espacio" : "space", frame: CGRect(x: x, y: y(3), width: micX - gap - x, height: keyHeight), alternatives: [], row: 3))
+    keys.append(Key(id: "space", action: .space, label: language.info.space, frame: CGRect(x: x, y: y(3), width: micX - gap - x, height: keyHeight), alternatives: [], row: 3))
     keys.append(Key(id: "mic", action: .mic, label: "mic", frame: CGRect(x: micX, y: y(3), width: small, height: keyHeight), alternatives: [], row: 3))
-    keys.append(Key(id: "return", action: .returnKey, label: language == .spanish ? "intro" : "return", frame: CGRect(x: width - sideInset - ret, y: y(3), width: ret, height: keyHeight), alternatives: [], row: 3))
+    keys.append(Key(id: "return", action: .returnKey, label: language.info.returnKey, frame: CGRect(x: width - sideInset - ret, y: y(3), width: ret, height: keyHeight), alternatives: [], row: 3))
     return (keys, u)
   }
 
@@ -301,14 +297,14 @@ public struct KeyboardLayout: Sendable {
     }
     row(0, from: s, chars(r[0]) + [("delete", .delete, "delete", nil, [])])
     let indent: CGFloat = page == .letters ? (r[1].count == 10 ? 0.2 * u : 0.5 * u) : 0
-    row(1, from: s + indent, chars(r[1]) + [("return", .returnKey, language == .spanish ? "intro" : "return", nil, [])])
+    row(1, from: s + indent, chars(r[1]) + [("return", .returnKey, language.info.returnKey, nil, [])])
     let sw = pageSwitch(page)
     row(2, from: s, [(sw.id, sw.action, sw.label, u, [])] + chars(r[2]) + [("\(sw.id)-right", sw.action, sw.label, nil, [])])
     let pageKey: (KeyAction, String) = page == .letters ? (.page(.numbers), ".?123") : (.page(.letters), "ABC")
     row(3, from: s, Self.switchKeys(globe: globe, u).map { ($0.0, $0.1, $0.2, $0.3, []) } + [
       ("page", pageKey.0, pageKey.1, 1.45 * u, []),
       ("mic", .mic, "mic", u, []),
-      ("space", .space, language == .spanish ? "espacio" : "space", nil, []),
+      ("space", .space, language.info.space, nil, []),
       ("page-right", pageKey.0, pageKey.1, 1.45 * u, []),
       ("dismiss", .dismiss, "hide keyboard", 1.45 * u, []),
     ])
@@ -354,12 +350,12 @@ public struct KeyboardLayout: Sendable {
     let bottomRow = (es ? ["<>"] : []) + "zxcvbnm".map(String.init) + (es ? [",;", ".:", "-_"] : [",<", ".>", "/?"])
     row(0, chars(numbers) + [("delete", .delete, "delete", nil, nil)])
     row(1, [("tab", .tab, "tab", nil, nil)] + chars(tabRow))
-    row(2, [("capslock", .capsLock, "caps lock", 1.9 * u, nil)] + chars(homeRow) + [("return", .returnKey, es ? "intro" : "return", nil, nil)])
+    row(2, [("capslock", .capsLock, "caps lock", 1.9 * u, nil)] + chars(homeRow) + [("return", .returnKey, language.info.returnKey, nil, nil)])
     row(3, [("shift", .shift, "shift", (es ? 1.4 : 2.4) * u, nil)] + chars(bottomRow) + [("shift-right", .shift, "shift", nil, nil)])
     row(4, Self.switchKeys(globe: globe, 1.6 * u).map { ($0.0, $0.1, $0.2, $0.3, nil) } + [
       ("page", .page(.numbers), ".?123", 1.6 * u, nil),
       ("mic", .mic, "mic", 1.3 * u, nil),
-      ("space", .space, es ? "espacio" : "space", nil, nil),
+      ("space", .space, language.info.space, nil, nil),
       ("page-right", .page(.numbers), ".?123", 1.6 * u, nil),
       ("dismiss", .dismiss, "hide keyboard", 1.6 * u, nil),
     ])
@@ -388,13 +384,14 @@ public struct KeyboardLayout: Sendable {
 
 
   static func alternatives(_ c: String, _ lang: KeyboardLanguage) -> [String] {
-    // Apple's long-press sets; the language's own letter leads.
-    switch c {
-    case "a": lang == .spanish ? ["á", "à", "ä", "â", "ã", "å", "ā", "æ", "ª"] : ["à", "á", "â", "ä", "æ", "ã", "å", "ā"]
-    case "e": lang == .spanish ? ["é", "è", "ë", "ê", "ę", "ė", "ē"] : ["è", "é", "ê", "ë", "ē", "ė", "ę"]
-    case "i": lang == .spanish ? ["í", "ï", "ì", "î", "į", "ī"] : ["î", "ï", "í", "ī", "į", "ì"]
-    case "o": lang == .spanish ? ["ó", "ò", "ö", "ô", "õ", "ø", "ō", "œ", "º"] : ["ô", "ö", "ò", "ó", "œ", "ø", "ō", "õ"]
-    case "u": lang == .spanish ? ["ú", "ü", "ù", "û", "ū"] : ["û", "ü", "ù", "ú", "ū"]
+    // Apple's long-press sets; a language's own order (its letter first) where it has one.
+    if let own = lang.info.accents[c] { return own }
+    return switch c {
+    case "a": ["à", "á", "â", "ä", "æ", "ã", "å", "ā"]
+    case "e": ["è", "é", "ê", "ë", "ē", "ė", "ę"]
+    case "i": ["î", "ï", "í", "ī", "į", "ì"]
+    case "o": ["ô", "ö", "ò", "ó", "œ", "ø", "ō", "õ"]
+    case "u": ["û", "ü", "ù", "ú", "ū"]
     case "n": ["ñ", "ń"]
     case "c": ["ç", "ć", "č"]
     case "s": ["ß", "ś", "š"]

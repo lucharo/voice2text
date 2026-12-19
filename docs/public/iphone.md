@@ -240,9 +240,11 @@ flowchart LR
   cleanup and replacements changed them, where they did. Swipe left to delete. **Export** (the share
   button at the top) shares all of them as one file, one dictation per line; the stopwatch menu
   copies the timings and opens **Compare cleanup**.
-- **Languages**, in **Settings** › **Keyboard**: tick each language you speak and type in. One language sets speech,
-  the layout and suggestions to it; with several, speech detects which one you speak, the keyboard suggests in all of
-  them, and **Layout** picks the keys.
+- **Languages**, in **Settings** › **Keyboard**: tick each language you speak and type in, from English, Español and
+  Français. One language sets speech, the keys and suggestions to it; with several, speech detects which one you
+  speak, the keyboard suggests in all of them, and **Keys** picks which language's keys show. Every language is
+  QWERTY: Español adds ñ, and each names the space and return keys in its own words. Hold a letter for its accents
+  (é, ç, ñ).
 - **Storage**, in **Advanced**, shows the space the speech model and your dictations take, with **Delete speech
   model** and **Clear History**. History keeps text only. A recording is kept only until it is
   transcribed: if you leave mid-dictation and iOS closes the keyboard before the text is ready, History
@@ -261,15 +263,17 @@ flowchart LR
 ## Typing
 
 The keyboard does its own swiping, autocorrection and word suggestions, because iOS withholds
-Apple's from other keyboards. It has English (QWERTY) and Spanish (with ñ) layouts, suggests English
-and Spanish together when **Languages** has both ticked, offers accents on a long press, and moves the cursor
+Apple's from other keyboards. It types English, Spanish and French, all on QWERTY (Spanish with ñ), suggests in
+every language **Languages** has ticked, offers accents on a long press, and moves the cursor
 when you hold the space bar and slide. Their settings are in the app's **Settings** › **Keyboard**.
 
 - **Emoji:** on Face ID iPhones the emoji key sits after 123, where Apple's keyboard has it, and
   opens v2t's emoji panel; long-press an emoji for skin tones and tap **ABC** to go back. iOS's own
   globe below the keys switches keyboards. Where iOS draws no globe (iPads, Touch ID iPhones), v2t
   shows its own globe with the emoji key after it. The panel has a **Search Emoji** field, and while
-  you type, the suggestion bar's last slot offers the word's emoji (🍕 after "pizza").
+  you type, the suggestion bar's last slot offers the word's emoji (🍕 after "pizza"). Swipe up on the
+  panel, or tap the arrow by the category's name, to browse every emoji in a taller panel that scrolls
+  up and down; swipe down or tap the arrow again to go back.
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.

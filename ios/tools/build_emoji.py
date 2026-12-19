@@ -4,7 +4,7 @@
 # dependencies = []
 # ///
 """Fetch Unicode's emoji-test.txt at a pinned Emoji version and write the keyboard's emoji panel data,
-ios/Keyboard/emoji.txt; and fetch Unicode CLDR's English and Spanish emoji annotations at a pinned release
+ios/Keyboard/emoji.txt; and fetch Unicode CLDR's emoji annotations in each keyboard language at a pinned release
 and write the search and suggestion keywords, one file per language, ios/Keyboard/emoji-keywords-<lang>.txt
 (English "pie" is 🥧, Spanish "pie" a foot, so the languages stay apart). The outputs are committed
 (they change only when a pinned version does); rerun after changing a version and its SHA256:
@@ -31,7 +31,7 @@ accents and ñ taken off, as v2t's letter keys type it), a tab, and the emoji it
 emoji.txt), separated by spaces. Lines are sorted by the keyword's UTF-8 bytes so the keyboard can
 binary-search them. A keyword's emoji come first those whose name is the keyword ("pizza" -> 🍕), then those
 whose name holds it as a word, then the rest in panel order. Keywords are CLDR's annotations and derived annotations
-(flags, keycaps, sequences) and each emoji's name ("tts"), in English and Spanish; a name of several words also
+(flags, keycaps, sequences) and each emoji's name ("tts"), in each language; a name of several words also
 counts as one keyword ("red heart"), and the part of a name after ": " too ("flag: Spain" gives "spain").
 Each file holds one language's keywords.
 """
@@ -47,7 +47,7 @@ VERSION = "16.0"
 URL = f"https://www.unicode.org/Public/emoji/{VERSION}/emoji-test.txt"
 SHA256 = "24f0c534e86cf142e2496953e8f0e46a3e702392911eddcd29c6cced85139697"
 OUT = Path(__file__).resolve().parent.parent / "Keyboard" / "emoji.txt"
-LANGS = ("en", "es")
+LANGS = ("en", "es", "fr")
 
 
 def keywords_out(lang: str) -> Path:
@@ -58,6 +58,7 @@ CLDR_URL = ("https://raw.githubusercontent.com/unicode-org/cldr-json/{v}/cldr-js
 CLDR_SHA256 = {
     "en": "2405d3f2e4c5812a4faf93d965630246269e0177ce907d863c7d6bb197e957c1",
     "es": "1e6fa1a8b9eb4a8b60132609ae2482cf4ad088b9d2590648933b595660f30648",
+    "fr": "78b50ed824fd2b68e7cbc3ab92f364407aa285d9f7920785bdb8d3b138d97fef",
 }
 # The derived annotations name the emoji the ordinary ones leave out: flags ("flag: Spain"), keycaps and
 # family or job sequences.
@@ -66,6 +67,7 @@ CLDR_DERIVED_URL = ("https://raw.githubusercontent.com/unicode-org/cldr-json/{v}
 CLDR_DERIVED_SHA256 = {
     "en": "8ebc16e27adf6c555c9ce467335cee8fc9416e5d8646a91bd4eacbb450ebee22",
     "es": "0916ceedfd358fc0c6a04c410f04d21732736638443676da4405c7c17390e97b",
+    "fr": "eeefc967e02b442f7396574111e3b01bd7f5a52447d96b82018ad2289b714089",
 }
 
 # Unicode group -> the keyboard's category; categories are written in this order
