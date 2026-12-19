@@ -1631,6 +1631,26 @@ class V2TSmokeTests(unittest.TestCase):
             listener.feed(block)
         self.assertEqual(heard, [], "speech that never paused after the call is never a phrase")
 
+    def test_a_room_that_got_noisier_during_a_call_becomes_the_floor_after_it(self):
+        heard, call = [], {"on": False}
+        listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0, in_call=lambda: call["on"],
+                                 open_stream=lambda callback: mock.Mock())
+        rng = np.random.default_rng(5)
+        quiet = lambda: (rng.standard_normal(1600) * 0.001).astype(np.float32)  # noqa: E731  # about -60 dBFS
+        noisy = lambda: (rng.standard_normal(1600) * 0.01).astype(np.float32)  # noqa: E731  # about -40 dBFS
+        loud = lambda: (0.3 * np.sin(np.arange(1600) / 3) + rng.standard_normal(1600) * 0.01).astype(np.float32)  # noqa: E731
+        for _ in range(40):  # a quiet room: its floor is established
+            listener.feed(quiet())
+        call["on"] = True
+        for _ in range(6):  # a call; a fan comes on meanwhile
+            listener.feed(noisy())
+        call["on"] = False
+        for _ in range(110):  # 11 s of the noisier room, quiet of speech
+            listener.feed(noisy())
+        for block in [loud() for _ in range(8)] + [noisy() for _ in range(6)]:
+            listener.feed(block)
+        self.assertEqual(len(heard), 1, "the noisier room became the floor, and the phrase is heard")
+
     def test_after_a_call_the_mics_tiny_blocks_never_pass_for_a_pause_or_the_room(self):
         heard, call = [], {"on": True}
         listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0, in_call=lambda: call["on"],
@@ -1969,6 +1989,19 @@ class V2TSmokeTests(unittest.TestCase):
         with mock.patch.object(voice, "paste_to_cursor") as paste:
             voice.process_audio(restored, 1.0)
         paste.assert_called_once_with("buy milk.")
+
+    def test_a_wake_dictations_history_row_says_wake_whatever_key_came_while_it_was_transcribed(self):
+        voice, tap = self._tapper()
+        voice.cfg.save_history = True
+        recorded = app.Capture([np.full((16000, 1), 0.1, dtype=np.float32)])
+        recorded.wake_phrase, recorded.trigger = "dictate", "wake"
+        voice.processing = True
+        tap(at=100.0, held=0.1)  # a double tap while it is transcribed: refused, but it set the trigger
+        tap(at=100.3, held=0.1)
+        voice.stt = mock.Mock(transcribe=lambda path: "Dictate, buy milk.")
+        with mock.patch.object(voice, "paste_to_cursor"), mock.patch.object(app.config, "append_history") as row:
+            voice.process_audio(recorded, 1.0)
+        self.assertEqual(row.call_args[0][0]["trigger"], "wake")
 
     def test_silence_never_ends_a_double_taps_dictation(self):
         voice, tap = self._tapper()

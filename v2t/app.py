@@ -693,6 +693,8 @@ class Capture(list):
         self.switched_to: str | None = getattr(blocks, "switched_to", None)
         # the wake phrase this recording opens with (v2t/wake.py), taken off its text; kept through Undo's copy
         self.wake_phrase: str | None = getattr(blocks, "wake_phrase", None)
+        # how it started (hold | latched | wake), set as it stops: its history row says so whatever starts next
+        self.trigger: str | None = getattr(blocks, "trigger", None)
 
 
 def _default_input_name() -> str | None:
@@ -921,6 +923,7 @@ class VoiceToText:
         self.state = ""  # the last state published by _set_state
         self.latched = False  # hands-free recording after a double-tap
         self.trigger = "hold"  # hold | latched | wake: how the current recording started
+        self.job_trigger: str | None = None  # how the recording being transcribed started (its Capture's)
         # Listens for the wake phrase while idle (v2t/wake.py), when wake.enabled; its state for the menu:
         # "listening", or "unavailable" when this Mac has no microphone of its own
         self.wake: wake.Listener | None = None
@@ -1663,6 +1666,8 @@ class VoiceToText:
             if not self.recording:
                 return
             self._end_capture()
+            if isinstance(self.frames, Capture):
+                self.frames.trigger = self.trigger  # a key pressed while it is transcribed changes self.trigger
             self.finalizing_recording = True
             try:
                 duration = time.perf_counter() - self.record_start
@@ -1704,6 +1709,7 @@ class VoiceToText:
     ):
         next_state, error_message, levels = "idle", "", None
         wake_phrase = getattr(frames, "wake_phrase", None)
+        self.job_trigger = getattr(frames, "trigger", None)
         if target_app is None:
             target_app = self._job_target_apps.pop(id(frames), None)
         else:
@@ -1797,7 +1803,7 @@ class VoiceToText:
         ts = fields.pop("ts", None) or self.kept_audio_ts
         record = {
             **({"ts": ts} if ts else {}),
-            "trigger": self.trigger,
+            "trigger": self.job_trigger or self.trigger,  # the recording's own, stamped as it stopped
             "device": self.input_device,
             "sample_rate": self.cfg.sample_rate,
             "audio_s": round(audio_s, 2),
@@ -1951,6 +1957,7 @@ class VoiceToText:
         """
         next_state, error_message, pieces = "idle", "", None
         wake_phrase = getattr(live.frames, "wake_phrase", None)  # a dictation the wake phrase started
+        self.job_trigger = getattr(live.frames, "trigger", None)
         handed_back = False  # decoding broke while held: release decodes whole-file
         raw_text = None  # set once some decoder produced the text
         levels = None  # set once the recording's audio is in hand
@@ -3318,6 +3325,7 @@ class VoiceToText:
             if not isinstance(job, tuple):  # the shutdown sentinel; no streamed jobs without a model
                 continue
             frames, duration = job
+            self.job_trigger = getattr(frames, "trigger", None)
             self._job_target_apps.pop(id(frames), None)
             self.kept_audio = None
             self.kept_audio_ts = None

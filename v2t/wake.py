@@ -463,16 +463,17 @@ class Listener:
     AFTER_CALL_WINDOW_S = 0.1
 
     def _room_learnt_after_call(self, level: float) -> bool:
-        """With no floor from before the call (listening began during it) and a room louder than the default floor,
-        quiet is learnt from what came after it: 10 s of steady sound (every 100 ms window within 6 dB), which is a
-        room's noise, never speech, whose syllables swing far wider. Those levels become the history, so the room's
-        own noise is the floor from then on."""
+        """When the room after the call is louder than the floor from before it (listening began during the call, or
+        the room got noisier meanwhile), quiet is learnt from what came after: 10 s of steady sound (every 100 ms window
+        within 6 dB), which is a room's noise, never speech, whose syllables swing far wider. Those levels replace the
+        history, so the room's own noise is the floor from then on."""
         levels = self.after_call_levels
-        if len(self.segmenter.history) >= 10 or len(levels) < levels.maxlen:
+        if len(levels) < levels.maxlen:
             return False
         if max(levels) - min(levels) > 6 or level > min(levels) + 3:
             return False
-        self.segmenter.history.extend(self.after_call_levels)
+        self.segmenter.history.clear()
+        self.segmenter.history.extend(levels)
         return True
 
     def floor_db(self) -> float:
