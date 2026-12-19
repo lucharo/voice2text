@@ -2949,6 +2949,8 @@ class VoiceToText:
             self.trigger = "latched"
             self.start_recording(resume=self.cancelled_audio)
             self.latched = self.recording
+            if self.latched:  # the status start_recording wrote said hands_free false
+                self._set_state("recording", partial=self.partial)
 
     def refresh_dictionary(self) -> None:
         """Re-read dictionary.txt when it changed, so edits apply without a restart."""
