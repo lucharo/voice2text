@@ -1691,6 +1691,9 @@ class V2TSmokeTests(unittest.TestCase):
         for block in [room] * 30 + talk * 9 + [room] * 15:  # 4.5 s without a pause: cut at 2.5 s, then runs on
             listener.feed(block)
         self.assertEqual(len(heard), 1, "only the piece that opened the sentence is a candidate")
+        tail = wake.Segmenter()  # a file ending mid-sentence: the piece left in hand opens nothing either
+        tail.pieces(np.concatenate([room] * 30 + talk * 7))
+        self.assertEqual([piece.opens for piece in tail.flush_pieces()], [False])
         for block in talk * 2 + [room] * 6:  # after a pause, a new sentence opens
             listener.feed(block)
         self.assertEqual(len(heard), 2)

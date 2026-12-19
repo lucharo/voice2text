@@ -142,8 +142,9 @@ class VadAsr:
             for piece in segmenter.pieces(audio[start:start + step]):
                 if piece.opens:  # as the listener: speech run on past a 2.5 s cut opens nothing
                     found += self._match(piece.audio, (start + step) / RATE)
-        for piece in segmenter.flush():
-            found += self._match(piece, len(audio) / RATE)
+        for piece in segmenter.flush_pieces():
+            if piece.opens:
+                found += self._match(piece.audio, len(audio) / RATE)
         return found
 
     def _match(self, piece: np.ndarray, now: float) -> list[tuple[str, float]]:

@@ -112,7 +112,11 @@ class Segmenter:
         self.running_on = False
 
     def flush(self) -> list[np.ndarray]:
-        return [piece.audio for piece in self._end()] if self.piece else []
+        return [piece.audio for piece in self.flush_pieces()]
+
+    def flush_pieces(self) -> list[Piece]:
+        """The piece in hand at the end of the audio, with where it ended and whether it opens an utterance."""
+        return self._end() if self.piece else []
 
     def floor(self) -> float:
         """The room's noise floor now: the quiet end of the last 3 s."""
