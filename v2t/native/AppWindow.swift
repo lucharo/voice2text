@@ -467,10 +467,19 @@ struct ModelStatus: View {
 
 /// Why the recommended speech model, and where the comparison lives.
 struct RecommendationNote: View {
+    /// The recommended model's name when another one is in use: the measurement is that model's, not this one's.
+    var recommended: String? = nil
+
+    /// Says whose measurement it is when the model in use is another one.
+    static func text(recommended: String?) -> String {
+        recommended.map { "Recommended: \($0), the fewest mistakes for its speed (5% of words wrong on 208 real dictations)." }
+            ?? "Fewest mistakes for its speed: 5% of words wrong on 208 real dictations, offline."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("Fewest mistakes for its speed: 5% of words wrong on 208 real dictations, offline.")
+                Text(Self.text(recommended: recommended))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Link("Compare", destination: URL(string: "https://v2t.luischav.es/images/models.svg")!)
@@ -536,7 +545,7 @@ struct ModelsSection: View {
         Section {
             if let current = state.speech.first(where: \.current) ?? state.recommendedSpeech {
                 ModelLine(state: state, row: current, others: state.speech.filter { $0.id != current.id })
-                RecommendationNote()
+                RecommendationNote(recommended: current.recommended ? nil : state.recommendedSpeech?.name)
             } else if !state.engineInstalled {
                 EngineInstallSection(state: state)
             } else {

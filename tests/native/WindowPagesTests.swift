@@ -78,6 +78,12 @@ struct WindowPagesTests {
         check(ModelLine.choice(missing) == "Apple Intelligence · needs macOS 26" && !missing.pickable,
               "a model this Mac cannot run says why and cannot be picked")
 
+        // the accuracy note is the recommended model's: with another in use, it names that model
+        check(RecommendationNote.text(recommended: nil).hasPrefix("Fewest mistakes for its speed"),
+              "the recommended model in use gets the note as its own")
+        check(RecommendationNote.text(recommended: "Parakeet v3 · Core ML").hasPrefix("Recommended: Parakeet v3 · Core ML"),
+              "another model in use: the note names the recommended one")
+
         // settings go through the menu app's actions
         var chosen: [[String]] = []
         state.choose = { chosen.append($0) }
