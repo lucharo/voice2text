@@ -20,6 +20,26 @@ struct LayoutTests {
     #expect(labels(es, row: 1) == "asdfghjklñ".map(String.init))
   }
 
+  /// French is QWERTY with nothing added, named in French, types the euro, and holds é first under e.
+  @Test func frenchIsQwertyNamedInFrench() {
+    let fr = KeyboardLayout(width: 402, language: .french, currency: "£")
+    #expect(labels(fr, row: 0) == "qwertyuiop".map(String.init))
+    #expect(labels(fr, row: 1) == "asdfghjkl".map(String.init))
+    #expect(fr.keys.first { $0.id == "space" }?.label == "espace")
+    #expect(fr.keys.first { $0.id == "return" }?.label == "retour")
+    #expect(KeyboardLayout(width: 402, page: .numbers, language: .french, currency: "£").keys.contains { $0.label == "€" })
+    #expect(fr.keys.first { $0.label == "e" }?.alternatives.first == "é")
+    #expect(fr.keys.first { $0.label == "c" }?.alternatives.first == "ç")
+  }
+
+  /// Every language names all the return key's actions and emoji categories, so a new one cannot leave a gap.
+  @Test func everyLanguageNamesEverything() {
+    for lang in KeyboardLanguage.allCases {
+      #expect(lang.info.returnActions.count == 6, "\(lang)")
+      #expect(lang.info.emojiCategories.count == 9, "\(lang)")
+    }
+  }
+
   @Test func everyKeyFitsInsideTheKeyboardWithoutOverlap() {
     for l in [en, es, KeyboardLayout(width: 402, page: .numbers), KeyboardLayout(width: 375, page: .symbols)] {
       for k in l.keys {

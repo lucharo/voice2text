@@ -551,6 +551,12 @@ clips the speech model matters more than the cleanup.
 | Cohere Transcribe 2 Nano (+ 0.8B cleanup) | 53.0% (55.0%) | 1.36% (1.25%) | 0.30 s (0.43 s) | 0.91 GB (1.54 GB) |
 | Parakeet v3 Core ML, v2t's default (+ 0.8B cleanup) | 45.7% (47.7%) | 1.86% (1.61%) | 0.15 s (0.27 s) | 0.63 GB (1.26 GB) |
 
+Against the 22 dictation apps Voice Arena publishes on 150 of the same clips (read 17 Dec 2026), the
+best setup here sits below 17 of them on drafts needing no edit: Superwhisper leads at 90.0%, Wispr
+Flow has 87.3%, ChatGPT Dictation 65.3% and Apple Dictation 35.3%. 21 of the 22 are above v2t's
+default. Their no-edit share is a 3-of-5 judges' vote and ours is one judge's, so compare AMEND, which
+has the same judge: 10 of the 22 are below our best 0.92% (Wispr Flow 0.23%).
+
 Waits are medians on Max (M1 Max, 64 GB) through the grid, so Nano's runs through transformers;
 its Core ML port waits about the same (see the Nano Pareto entry above). Every interval is wide
 at 151 clips: neighbouring rows overlap. The full table, figure and method are in
@@ -560,9 +566,10 @@ at 151 clips: neighbouring rows overlap. The full table, figure and method are i
 
 - `utils/asr_grid/leaderboard.py board` over `~/.v2t/eval/voicearena/scored-asr-*+casual@0.8b.csv`
   on the M1 (the drafts were made on Max, `~/.v2t/eval/grid/results/voicearena/`).
+- `utils/asr_grid/voicearena_apps.csv`, from https://voicearena.com/dictation-bench.
 - [#220](https://github.com/lucharo/voice2text/issues/220), the Voice Arena judge.
 
-_Created: 2026-12-13 · Verified: 2026-12-13 against `~/.v2t/eval/voicearena/board.json` on the M1._
+_Created: 2026-12-13 · Verified: 2026-12-17 against `~/.v2t/eval/voicearena/board.json` on the M1 and voicearena.com._
 
 ## Which Macs were the benchmarks run on?
 

@@ -7,6 +7,7 @@ import XCTest
 
   override func setUp() {
     continueAfterFailure = false
+    app.launchEnvironment["V2T_LAYOUT"] = "en"  // a new install's languages, whatever an earlier run left
     app.launch()
   }
 
@@ -33,15 +34,17 @@ import XCTest
   func testEveryPageIsOneLevelDeep() {
     openSettings(app)
     shot("settings-tab")
-    // Dictation, Keyboard, Notes, Advanced, Developer (a test build) and About, with Finish setting up while it shows
+    // Dictation, Keyboard, Notes, My details, Advanced, Developer (a test build) and About, with Finish setting up
+    // while it shows
     let finishSetup = app.buttons["v2t.permissions.open"].exists
     XCTAssertTrue(app.buttons["v2t.developer.open"].exists, app.debugDescription)
-    XCTAssertEqual(linksOnPage(), finishSetup ? 7 : 6, app.debugDescription)
+    XCTAssertEqual(linksOnPage(), finishSetup ? 8 : 7, app.debugDescription)
 
     let pages: [(id: String, title: String, shot: String)] = [
       ("v2t.dictation.open", "Dictation", "settings-dictation"),
       ("v2t.keyboard.open", "Keyboard", "settings-keyboard"),
       ("v2t.notes.open", "Notes", "settings-notes"),
+      ("v2t.details.open", "My details", "settings-my-details"),
       ("v2t.advanced.open", "Advanced", "settings-advanced"),
     ]
     for page in pages {
@@ -65,29 +68,35 @@ import XCTest
     XCTAssertTrue(app.buttons["settings.typingExercise"].exists, app.debugDescription)
   }
 
-  /// One Languages row sets speech, the layout and the suggestions; the Settings row shows the choice.
-  func testKeyboardHasOneLanguagesRow() {
+  /// Languages are rows to turn on and off; the Settings row shows those on, and the layout is asked only with several.
+  func testKeyboardLanguagesArePickAny() {
     openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
-    let languages = app.buttons["v2t.languages"].firstMatch
-    XCTAssertTrue(languages.waitForExistence(timeout: 5), app.debugDescription)
-    for gone in ["Layout", "Speech language", "Suggest in both languages"] {
+    let english = app.buttons["v2t.language.en"].firstMatch
+    let spanish = app.buttons["v2t.language.es"].firstMatch
+    XCTAssertTrue(english.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["v2t.language.fr"].exists, "no Français row: \(app.debugDescription)")
+    for gone in ["Speech language", "Suggest in both languages", "Both"] {
       XCTAssertFalse(app.staticTexts[gone].exists || app.buttons[gone].exists, "\(gone) is still a row")
     }
-    languages.tap()
-    let spanish = app.buttons["Español"].firstMatch
-    XCTAssertTrue(spanish.waitForExistence(timeout: 5), app.debugDescription)
+    // a new install listens for English only
+    XCTAssertTrue(english.isSelected)
+    XCTAssertFalse(spanish.isSelected)
+    XCTAssertFalse(app.buttons["v2t.layout"].exists, "a layout choice with one language")
+    english.tap()
+    XCTAssertTrue(english.isSelected, "the last language turned off")
+
     spanish.tap()
+    XCTAssertTrue(english.isSelected && spanish.isSelected)
+    XCTAssertTrue(app.buttons["v2t.layout"].firstMatch.waitForExistence(timeout: 3), "no layout choice with two languages")
+    shot("settings-keyboard-languages")
+    openSettings(app)
+    XCTAssertEqual(app.buttons["v2t.keyboard.open"].label, "Keyboard, English, Español")
+
+    openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
+    english.tap()
+    XCTAssertFalse(app.buttons["v2t.layout"].exists)
     openSettings(app)
     XCTAssertEqual(app.buttons["v2t.keyboard.open"].label, "Keyboard, Español")
-
-    // Both keeps the layout picked before it: English, as a new install has it
-    openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
-    languages.tap()
-    app.buttons["English"].firstMatch.tap()
-    languages.tap()
-    app.buttons["Both"].firstMatch.tap()
-    openSettings(app)
-    XCTAssertEqual(app.buttons["v2t.keyboard.open"].label, "Keyboard, Both")
   }
 
   /// Learn from typing is at the foot of the Dictionary tab, and no longer anywhere in Settings.

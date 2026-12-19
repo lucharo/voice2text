@@ -70,6 +70,30 @@ class NotesReceiverTests(unittest.TestCase):
         saved = json.loads((self.folder / name).read_text())
         self.assertEqual(saved["text"], "Ask Sam about é 你好.")
 
+    def test_a_resend_overlapping_the_first_delivery_is_kept_once(self):
+        write = receive_notes.write_private
+        both_writing = threading.Barrier(2, timeout=0.5)
+
+        def slow_write(path, text):
+            write(path, text)
+            try:  # hold both deliveries between the check and the rename
+                both_writing.wait()
+            except threading.BrokenBarrierError:
+                pass
+
+        receive_notes.write_private = slow_write
+        self.addCleanup(setattr, receive_notes, "write_private", write)
+        got = []
+        deliveries = [
+            threading.Thread(target=lambda: got.append(self.post())) for _ in range(2)
+        ]
+        for d in deliveries:
+            d.start()
+        for d in deliveries:
+            d.join()
+        self.assertEqual(got, [200, 200])
+        self.assertEqual(len(self.kept()), 1)
+
     def test_a_test_note_is_answered_and_not_kept(self):
         self.assertEqual(self.post(test=True), 200)
         self.assertEqual(self.kept(), [])

@@ -102,6 +102,7 @@ struct SettingsPage: View {
         row("Dictation", symbol: "waveform", value: tidies ? "Tidy" : "As heard", id: "v2t.dictation.open") { DictationPage() }
         row("Keyboard", symbol: "keyboard", value: languages.name, id: "v2t.keyboard.open") { KeyboardPage() }
         row("Notes", symbol: "note.text", id: "v2t.notes.open") { NotesSettingsPage() }
+        row("My details", symbol: "person.crop.circle", id: "v2t.details.open") { MyDetailsPage() }
       }
       Section {
         row("Advanced", symbol: "gearshape.2", id: "v2t.advanced.open") { AdvancedPage(keyboardSeen: keyboardSeen) }
@@ -161,11 +162,11 @@ struct DictationPage: View {
   }
 }
 
-/// The keyboard's languages, as one choice, and the emoji skin tone.
+/// The languages you speak and type in, and the emoji skin tone.
 struct KeyboardPage: View {
   var body: some View {
     SettingsSubpage(title: "Keyboard") {
-      Section { LanguagesPicker() }
+      LanguagesSection()
       SkinToneSection()
     }
   }
@@ -343,6 +344,8 @@ struct TryField: View {
       // UI tests try the keyboard in a numbers-and-punctuation field (V2T_TRY_KEYBOARD=numbers) whose app
       // rewrites the text after each change, as a field that formats its input does: it adds a "#"
       .keyboardType(ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers" ? .numbersAndPunctuation : .default)
+      // UI tests try My details in a field that asks for an email, a phone number, a name or an address (#382)
+      .textContentType(Self.contentType)
       .onChange(of: text) {
         // after the edit's own update, which a change made inside it would be lost to
         if ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers", !text.isEmpty, !text.hasSuffix("#") {
@@ -350,6 +353,14 @@ struct TryField: View {
         }
       }
       .accessibilityIdentifier("v2t.try")
+  }
+
+  private static let contentType: UITextContentType? = switch ProcessInfo.processInfo.environment["V2T_TRY_FIELD"] {
+  case "email": .emailAddress
+  case "phone": .telephoneNumber
+  case "name": .name
+  case "address": .fullStreetAddress
+  default: nil
   }
 }
 
@@ -391,51 +402,82 @@ struct CleanupToggle: View {
   }
 }
 
-/// Speech, the layout and the suggestions' languages as one choice: English, Español or Both.
-enum KeyboardLanguages: String, CaseIterable {
-  case english, spanish, both
+/// The languages you speak and type in, any number of those v2t supports. Speech, the layout and the suggestions follow
+/// them: one language is used for all three; several have speech detect which one you speak, the keyboard suggest in
+/// all of them, and the layout be the one picked for it.
+struct KeyboardLanguages: Equatable {
+  /// In the order v2t lists them, never empty.
+  var picked: [KeyboardLanguage]
+  /// One of `picked`.
+  var layout: KeyboardLanguage
 
-  var name: String {
-    switch self {
-    case .english: "English"
-    case .spanish: "Español"
-    case .both: "Both"
-    }
-  }
+  var name: String { picked.map(\.info.name).joined(separator: ", ") }
 
-  /// What dictation listens for decides it: detecting is Both, otherwise its one language. A new install listens for
-  /// English while the keyboard suggests in both, so it reads English until Both is picked, and Both then means both.
+  /// The ticked languages; before the first tick, what dictation listens for decides it. A new install listens for
+  /// English while the keyboard suggests in English and Español, so it reads English until another is added.
   static func current(in settings: Settings) -> KeyboardLanguages {
-    switch settings.speechLanguage {
-    case "auto": .both
-    case "es": .spanish
-    default: .english
-    }
+    let saved = settings.pickedLanguages
+    let picked = KeyboardLanguage.allCases.filter(saved.contains)
+    return KeyboardLanguages(picked: picked, layout: picked.contains(settings.layoutLanguage) ? settings.layoutLanguage : picked[0])
   }
 
-  /// One language: speech, layout and suggestions in it. Both: speech detects the language and the keyboard suggests in
-  /// both, keeping its layout.
+  /// What the Keys choice shows for a language: every one is QWERTY, some with letters of their own.
+  static func keys(_ language: KeyboardLanguage) -> String {
+    let extra = language.info.extraLetters
+    return language.info.name + " (QWERTY" + (extra.isEmpty ? "" : " with " + extra) + ")"
+  }
+
+  /// Turns one language on or off. The last one stays on, and the layout moves to a language still picked.
+  func toggling(_ language: KeyboardLanguage) -> KeyboardLanguages {
+    var on = Set(picked)
+    if on.contains(language) { if on.count > 1 { on.remove(language) } } else { on.insert(language) }
+    let picked = KeyboardLanguage.allCases.filter(on.contains)
+    return KeyboardLanguages(picked: picked, layout: picked.contains(layout) ? layout : picked[0])
+  }
+
   func apply(to settings: Settings) {
-    switch self {
-    case .english:
-      settings.speechLanguage = "en"; settings.layoutLanguage = .english; settings.suggestionLanguages = [.english]
-    case .spanish:
-      settings.speechLanguage = "es"; settings.layoutLanguage = .spanish; settings.suggestionLanguages = [.spanish]
-    case .both:
-      let layout = settings.layoutLanguage
-      settings.speechLanguage = "auto"; settings.suggestionLanguages = [layout, layout == .english ? .spanish : .english]
-    }
+    settings.keyboardLanguages = picked
+    settings.speechLanguage = picked.count > 1 ? "auto" : picked[0].rawValue
+    settings.layoutLanguage = layout
+    settings.suggestionLanguages = [layout] + picked.filter { $0 != layout }
   }
 }
 
-struct LanguagesPicker: View {
+/// A row per language to turn on or off, and the layout's language once there are several.
+struct LanguagesSection: View {
   @State private var languages = KeyboardLanguages.current(in: .shared)
   var body: some View {
-    // applied on every pick, the one already shown included, so a pick always sets speech, layout and suggestions
-    Picker("Languages", selection: Binding(get: { languages }, set: { languages = $0; $0.apply(to: .shared) })) {
-      ForEach(KeyboardLanguages.allCases, id: \.self) { Text($0.name).tag($0) }
+    Section("Languages") {
+      ForEach(KeyboardLanguage.allCases, id: \.self) { language in
+        let on = languages.picked.contains(language)
+        Button { set(languages.toggling(language)) } label: {
+          HStack {
+            Text(language.info.name)
+            Spacer()
+            if on { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
+          }
+        }
+        .foregroundStyle(.primary)  // a plain row with a tick, as iOS lists its own choices
+        .accessibilityIdentifier("v2t.language.\(language.rawValue)")
+        .accessibilityAddTraits(on ? .isSelected : [])
+      }
     }
-    .accessibilityIdentifier("v2t.languages")
+    if languages.picked.count > 1 {
+      Section {
+        // applied on every pick, the one already shown included, so a pick always sets speech, layout and suggestions
+        Picker("Keys", selection: Binding(get: { languages.layout }, set: { set(KeyboardLanguages(picked: languages.picked, layout: $0)) })) {
+          ForEach(languages.picked, id: \.self) { Text(KeyboardLanguages.keys($0)).tag($0) }
+        }
+        .accessibilityIdentifier("v2t.layout")
+      } footer: {
+        Text("Hold a letter for its accents. Suggestions come in every language ticked.")
+      }
+    }
+  }
+
+  private func set(_ new: KeyboardLanguages) {
+    languages = new
+    new.apply(to: .shared)
   }
 }
 

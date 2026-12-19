@@ -67,7 +67,7 @@ Access and the microphone are on. iOS asks for the microphone the first time you
 
 **Settings** is a few rows, each opening one page with nothing under it: **Dictation** (**Keep the mic ready** and
 **Tidy punctuation**), **Keyboard** (**Languages** and the emoji skin tone), **Notes** (the Action button and **Send
-notes**), **Advanced** (permissions, the microphone, the models and storage) and **About**. TestFlight builds add
+notes**), **My details** (your name, emails, phone numbers and address, for forms), **Advanced** (permissions, the microphone, the models and storage) and **About**. TestFlight builds add
 **Developer**.
 
 <figure markdown>
@@ -240,8 +240,11 @@ flowchart LR
   cleanup and replacements changed them, where they did. Swipe left to delete. **Export** (the share
   button at the top) shares all of them as one file, one dictation per line; the stopwatch menu
   copies the timings and opens **Compare cleanup**.
-- **Languages**, in **Settings** › **Keyboard**: **English** or **Español** sets speech, the layout and suggestions to
-  that language; **Both** detects the spoken language and suggests in both, keeping the layout.
+- **Languages**, in **Settings** › **Keyboard**: tick each language you speak and type in, from English, Español and
+  Français. One language sets speech, the keys and suggestions to it; with several, speech detects which one you
+  speak, the keyboard suggests in all of them, and **Keys** picks which language's keys show. Every language is
+  QWERTY: Español adds ñ, and each names the space and return keys in its own words. Hold a letter for its accents
+  (é, ç, ñ).
 - **Storage**, in **Advanced**, shows the space the speech model and your dictations take, with **Delete speech
   model** and **Clear History**. History keeps text only. A recording is kept only until it is
   transcribed: if you leave mid-dictation and iOS closes the keyboard before the text is ready, History
@@ -260,8 +263,8 @@ flowchart LR
 ## Typing
 
 The keyboard does its own swiping, autocorrection and word suggestions, because iOS withholds
-Apple's from other keyboards. It has English (QWERTY) and Spanish (with ñ) layouts, suggests English
-and Spanish together when **Languages** is **Both**, offers accents on a long press, and moves the cursor
+Apple's from other keyboards. It types English, Spanish and French, all on QWERTY (Spanish with ñ), suggests in
+every language **Languages** has ticked, offers accents on a long press, and moves the cursor
 when you hold the space bar and slide. Their settings are in the app's **Settings** › **Keyboard**.
 
 - **Emoji:** on Face ID iPhones the emoji key sits after 123, where Apple's keyboard has it, and
@@ -280,6 +283,12 @@ when you hold the space bar and slide. Their settings are in the app's **Setting
   new word you type and keep three times stops being corrected and appears in suggestions. Counts
   stay on this device and never sync to iCloud; turn the switch off to pause learning while keeping
   existing counts, or tap **Reset learned suggestions** at any time to delete them.
+- **My details:** in the app's **Settings** › **My details**, keep your name, email addresses, phone
+  numbers and address. When a form's field asks for one of them (an email field, a name field, an address
+  field), the suggestion bar shows the matching entries as chips in place of the words; letters you type
+  narrow them, and a tap fills the field. An address field gets the whole address as one entry. They stay
+  on this device and never sync to iCloud. iOS keeps its AutoFill and saved passwords to Apple's
+  keyboard, which also takes over in password fields, so v2t never sees those.
 - **Hide the keyboard** with the chevron at the right end of the suggestion bar (on the iPad, the
   hide key in the bottom row).
 - **Keyboard debug log:** off unless you turn it on, in the app's **Settings** › **Developer** (TestFlight builds

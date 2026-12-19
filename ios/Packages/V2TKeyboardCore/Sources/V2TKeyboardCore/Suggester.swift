@@ -800,7 +800,8 @@ public final class Suggester: @unchecked Sendable {
 
   func search(_ typed: [TypedKey], allLexicons: [Lexicon], personalLex: Lexicon?, personalKnownVersion: UInt64) -> [State] {
     let u = Double(layout.unitWidth)
-    let letters = typed.compactMap { t in Lexicon.fold(String(t.character)).first.map { (t, $0) } }  // apostrophes and hyphens are not in the keys
+    // apostrophes and hyphens are not in the keys; œ, æ and ß are two letters there ("coeur"), each a typed key
+    let letters = typed.flatMap { t in Lexicon.fold(String(t.character)).map { (t, $0) } }
     let keys = letters.map(\.0), tuning = searchTuning, ids = lexicons.map { ObjectIdentifier($0) }
     let plexID = personalLex.map { ObjectIdentifier($0) }
     memoLock.lock()
