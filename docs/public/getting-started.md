@@ -44,6 +44,7 @@ Once loaded, the menu header shows **Ready** and the hotkey works within a secon
 | --- | --- |
 | Push-to-talk dictation | Hold **Fn**, speak, let go |
 | Hands-free dictation | Double-tap **Fn**; tap once to finish |
+| Start with a phrase | Turn on **General › Start with a phrase**, then say "start dictating"; it ends after 3 s of silence, or **Fn** |
 | Recent dictations at cursor | **⌃⌥V** (Return or `1`–`9` pastes; Option-click or **⌘C** copies) |
 | Cancel / undo cancel | **Esc** / **⌘Z** within 5 seconds |
 | Open the Voice2Text window | **More › Open Voice2Text…** (**⌘,**) |
