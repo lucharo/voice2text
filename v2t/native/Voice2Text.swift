@@ -2009,6 +2009,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.wakeSilence, settings["wake.silence_s"] as? Int ?? 3)
         assign(\.wakeListening, status["wake"] as? String == "listening")
         assign(\.wakeUnavailable, status["wake"] as? String == "unavailable")
+        assign(\.handsFree, phase == "recording" && status["hands_free"] as? Bool == true)
         MainActor.assumeIsolated {
             assign(\.dictionarySyncAvailable, dictionarySync.status != .unavailable)
             assign(\.dictionarySyncOn, dictionarySync.enabled)
