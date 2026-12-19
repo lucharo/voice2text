@@ -21,6 +21,7 @@ private under `~/.v2t/eval` (or `~/.v2t/benchmarks`) and never enter the reposit
 | [`utils/asr_grid`](../utils/asr_grid/README.md) | Which speech model, and should it stream or go in pieces? | LibriSpeech, FLEURS, 40 long labelled clips (`ls-long`), 208 real dictations | [Pieces vs stream](streaming.md#would-30-s-pieces-beat-the-5-s-stream-for-long-dictations); `~/.v2t/eval/grid/<date>-report.md` |
 | [`utils/wisprflow_benchmarking_profiling`](../utils/wisprflow_benchmarking_profiling/README.md) | Is v2t faster and no worse than the dictation app it replaces? Which push size should streaming use? | 208 real dictations with audio | Its README; [streaming push size](streaming.md#why-is-the-streamed-text-not-identical-to-whole-file-decoding-when-it-is-the-same-model) |
 | `utils/cleanup_speed` (docstring) | How fast can cleanup get without changing its output? | The dictations' raw transcripts | `~/.v2t/eval/cleanup-speed/<date>-report.md` |
+| [`utils/wake_word`](../utils/wake_word/README.md) | How often does a wake phrase start dictation by mistake, or get missed? | `say` voices over DEMAND room noise, LibriSpeech, the kept dictations | Its README; `~/.v2t/eval/wake-word/results-*` ("dictate": 1 miss in 100 in a quiet room, 1 false start in 11 h, 19 Dec 2026) |
 
 Every one times the GPU, so run one at a time, check `df -h /` (≥ 15 GB) and `memory_pressure`
 (free ≥ 40%; swap used is not a gate). On the work Mac, Defender holds load at 15-20, so time
@@ -63,7 +64,16 @@ device-minute, 1,000 free minutes). The only numbers so far are an estimate from
 per second of audio (#52); Hugging Face is blocked on the GSK network, so model files come from
 the personal Mac.
 
+## Previewing the Mac window and pill
+
+`tests/native/preview/preview.zsh` renders the window's pages and the pill offscreen, from the real SwiftUI code, on a copy
+of real data (`V2T_PREVIEW_DATA`, git-excluded `.preview/`) or made-up data (`--docs`); `--narrow`, `--wake` and
+`--only NAME` pick variants. Use it instead of launching a second Voice2Text: a second copy would take the installed
+app's Microphone and Accessibility grants. The docs site's Mac screenshots come from it.
+
 ## Open verification gaps
+- The wake phrase listener (`v2t/wake.py`, #392) has never run on a live microphone: every test and the benchmark
+  feed it recorded audio. Try it once with the switch on (General › Start with a phrase) before calling it verified.
 
 - Live interaction with the pill selector was not exercised in the 5 October audit.
 - Installation and a real dictation on the work Mac after the 0.5.3 release are separate checks.
