@@ -1476,6 +1476,28 @@ class V2TSmokeTests(unittest.TestCase):
         with mock.patch.object(voice, "paste_to_cursor"):
             voice.process_audio([np.ones((samples, 1), dtype=np.float32)], 1.0)
 
+    def test_holding_the_hotkey_is_not_hands_free_in_the_status(self):
+        voice, tap = self._tapper()
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+
+        self.assertEqual(config.read_status()["state"], "recording")
+        self.assertFalse(config.read_status()["hands_free"])
+
+    def test_the_idle_status_after_a_paste_says_what_landed_once(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        self._process_ones(config.Config(cleanup_enabled=False), 8)
+
+        status = config.read_status()
+        self.assertEqual(status["state"], "idle")
+        self.assertEqual(status["delivered"]["words"], 2, "raw words")
+        self.assertGreaterEqual(status["delivered"]["seconds"], 0)
+
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice._set_state("idle")  # any later idle, a setting applied, is no new paste
+        self.assertNotIn("delivered", config.read_status())
+
     def test_the_last_recording_is_kept_as_a_private_wav(self):
         lock = config.acquire_instance_lock()
         self.addCleanup(lock.close)
@@ -8371,6 +8393,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(voice.latched)
         self.assertTrue(voice.recording, "still recording after the second release")
         self.assertEqual(config.read_status()["state"], "recording")
+        self.assertTrue(config.read_status()["hands_free"], "the pill can say the next tap stops it")
 
         tap(at=110.0, held=0.1)
 
