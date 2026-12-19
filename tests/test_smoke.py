@@ -1681,6 +1681,20 @@ class V2TSmokeTests(unittest.TestCase):
             listener.feed(block)
         self.assertEqual(len(heard), 1, "the room's own noise became the floor, and the phrase is heard")
 
+    def test_a_phrase_in_the_middle_of_a_long_sentence_starts_nothing(self):
+        heard = []
+        listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0, in_call=lambda: False,
+                                 open_stream=lambda callback: mock.Mock())
+        # syllables, loud and soft, with no pause between: speech stays louder than the room it is heard against
+        talk = [(a * np.sin(np.arange(1600) / 3)).astype(np.float32) for a in (0.1, 0.03, 0.15, 0.02, 0.08)]
+        room = np.full(1600, 0.001, dtype=np.float32)
+        for block in [room] * 30 + talk * 9 + [room] * 15:  # 4.5 s without a pause: cut at 2.5 s, then runs on
+            listener.feed(block)
+        self.assertEqual(len(heard), 1, "only the piece that opened the sentence is a candidate")
+        for block in talk * 2 + [room] * 6:  # after a pause, a new sentence opens
+            listener.feed(block)
+        self.assertEqual(len(heard), 2)
+
     def test_a_recording_between_two_blocks_drops_a_half_heard_phrase(self):
         heard, generation = [], {"n": 0}
         listener = wake.Listener(heard=heard.append, busy=lambda: False, device=0,
@@ -1967,8 +1981,11 @@ class V2TSmokeTests(unittest.TestCase):
         capture = app.Capture([np.ones((16, 1), dtype=np.float32)])
         capture.wake_phrase = "dictate"
         voice.cancelled_audio = (capture, 1.0)
+        voice.wake = mock.Mock(name="listener", floor_db=lambda: -60.0)
+        voice.wake.name = "MacBook Pro Microphone"
 
-        voice.undo_cancelled()
+        with mock.patch.object(app.sd, "query_devices", return_value={"name": "MacBook Pro Microphone"}):
+            voice.undo_cancelled()
 
         self.assertEqual(voice.trigger, "wake", "history records it as wake-started")
         self.assertTrue(voice.latched)
@@ -1976,6 +1993,18 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertIsInstance(voice.wake_meter, wake.SilenceMeter, "silence still ends it")
         voice._wake_silence(voice.wake_meter)
         self.assertFalse(voice.recording)
+
+    def test_undo_of_a_wake_dictation_on_another_microphone_ends_on_the_hotkey(self):
+        voice, _tap = self._tapper()
+        capture = app.Capture([np.ones((16, 1), dtype=np.float32)])
+        capture.wake_phrase = "dictate"
+        voice.cancelled_audio = (capture, 1.0)
+        voice.wake = mock.Mock(name="listener", floor_db=lambda: -60.0)
+        voice.wake.name = "MacBook Pro Microphone"
+        with mock.patch.object(app.sd, "query_devices", return_value={"name": "AirPods Pro"}):
+            voice.undo_cancelled()
+        self.assertTrue(voice.recording and voice.latched)
+        self.assertIsNone(voice.wake_meter, "the headset's room was never measured: no guess at its silence")
 
     def test_a_wake_dictation_pastes_its_words_without_the_phrase_even_after_undo(self):
         lock = config.acquire_instance_lock()

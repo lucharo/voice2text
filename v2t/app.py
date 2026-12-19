@@ -3213,8 +3213,11 @@ class VoiceToText:
             self.trigger = "wake" if getattr(self.cancelled_audio[0], "wake_phrase", None) else "latched"
             self.start_recording(resume=self.cancelled_audio)
             self.latched = self.recording
-            if self.latched and self.trigger == "wake":  # silence still ends it, against the room as last measured
-                self._attach_wake_meter(self.wake.floor_db() if self.wake is not None else -64.0)
+            # silence still ends it when it records from the microphone the room was measured on; from another
+            # (a headset), whose room level is unknown, it ends on the hotkey, as a double tap's dictation does
+            if (self.latched and self.trigger == "wake" and self.wake is not None
+                    and self.input_device == self.wake.name):
+                self._attach_wake_meter(self.wake.floor_db())
             if self.latched:  # the status start_recording wrote said hands_free false
                 self._set_state("recording", partial=self.partial)
 

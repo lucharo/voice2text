@@ -38,6 +38,7 @@ class Piece(NamedTuple):
     audio: np.ndarray
     end: int
     floor_db: float
+    opens: bool = True  # False: speech ran on from a piece cut at its longest, so this one opens no utterance
 
 
 def resample(audio: np.ndarray, rate: int, to: int) -> np.ndarray:
@@ -82,6 +83,9 @@ class Segmenter:
         self.quiet = 0  # frames without speech since the last one, inside a piece
         self.position = 0  # samples consumed into frames
         self.start_floor = floor_dbfs  # the room's floor when the piece in hand began
+        self.running_on = False  # the last piece was cut at its longest and no pause has come since
+        self.gap = 0  # frames without speech in a row, between pieces
+        self.start_opens = True  # whether the piece in hand began after a pause
 
     @staticmethod
     def level(frame: np.ndarray) -> float:
@@ -114,7 +118,11 @@ class Segmenter:
         speech = level > max(floor + self.margin_db, self.floor_dbfs)
         if not self.piece:
             self.loud = self.loud + 1 if speech else 0
+            self.gap = 0 if speech else self.gap + 1
+            if self.gap >= self.hangover:
+                self.running_on = False  # a pause: the next piece opens an utterance
             if self.loud >= 2:  # two in a row: speech, with its onset kept
+                self.start_opens = not self.running_on
                 self.start_floor = self.floor()  # before this speech joins the history
                 self.piece = [*self.before, frame]
                 self.before.clear()
@@ -127,6 +135,7 @@ class Segmenter:
         self.piece.append(frame)
         self.quiet = 0 if speech else self.quiet + 1
         if self.quiet >= self.hangover or len(self.piece) >= self.max_frames:
+            self.running_on = self.quiet < self.hangover  # cut mid-speech: what follows continues this utterance
             return self._end()
         return []
 
@@ -134,7 +143,9 @@ class Segmenter:
         piece, self.piece, self.loud = self.piece, [], 0
         voiced = len(piece) - self.quiet
         self.quiet = 0
-        return [Piece(np.concatenate(piece), self.position, self.start_floor)] if voiced >= self.min_frames else []
+        if voiced < self.min_frames:
+            return []
+        return [Piece(np.concatenate(piece), self.position, self.start_floor, self.start_opens)]
 
 
 def _spans(text: str) -> list[tuple[int, int]]:
@@ -543,6 +554,8 @@ class Listener:
             self.after_call_audio = audio if self.after_call else np.zeros(0, dtype=np.float32)
             return
         for piece in self.segmenter.pieces(block):
+            if not piece.opens:
+                continue  # "... and then dictate the letter": a phrase mid-sentence is not a phrase
             # the segmenter counts the same samples from the same start, so its positions are ours
             with self.recent_lock:
                 self.pending.add(piece.end)
