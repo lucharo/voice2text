@@ -102,9 +102,10 @@ class VadAsr:
     """Silero VAD, then the speech model on the start of each stretch of speech: fires when the transcript opens
     with the wake word. `detect` matches `KeywordSpotter`'s results: (label, second it fired)."""
 
-    def __init__(self, data: Path, words: list[str]):
+    def __init__(self, data: Path, words: list[str], vad: str = "silero"):
         from v2t.backends import ParakeetCoreMLSTT
 
+        self.vad = vad  # "silero", or "energy": v2t.wake.Segmenter, what the engine ships, with nothing to download
         config = sherpa_onnx.VadModelConfig()
         config.silero_vad.model = str(data / "silero_vad.onnx")
         config.silero_vad.threshold = 0.5
@@ -120,6 +121,8 @@ class VadAsr:
         self.decode_s = 0.0
 
     def detect(self, audio: np.ndarray) -> list[tuple[str, float]]:
+        if self.vad == "energy":
+            return self._detect_energy(audio)
         vad = sherpa_onnx.VoiceActivityDetector(self.config, buffer_size_in_seconds=60)
         found = []
         window = self.config.silero_vad.window_size
@@ -128,6 +131,34 @@ class VadAsr:
             found += self._drain(vad, (start + window) / RATE)
         vad.flush()
         return found + self._drain(vad, len(audio) / RATE)
+
+    def _detect_energy(self, audio: np.ndarray) -> list[tuple[str, float]]:
+        from v2t import wake
+
+        segmenter, found = wake.Segmenter(), []
+        step = RATE // 10  # 100 ms at a time, as a live microphone
+        for start in range(0, len(audio), step):
+            for piece in segmenter.feed(audio[start:start + step]):
+                found += self._match(piece, (start + step) / RATE)
+        for piece in segmenter.flush():
+            found += self._match(piece, len(audio) / RATE)
+        return found
+
+    def _match(self, piece: np.ndarray, now: float) -> list[tuple[str, float]]:
+        from v2t import wake
+
+        t0 = time.perf_counter()
+        text = self.stt.decode(piece)
+        self.decode_s += time.perf_counter() - t0
+        self.decodes += 1
+        found = []
+        for label, word in self.words.items():
+            phrase = " ".join(word)
+            if wake.matches(text, phrase, close=1.01):  # word for word only
+                found.append((label.replace(" ", "_"), now))
+            if wake.matches(text, phrase):
+                found.append((label.replace(" ", "_") + "~", now))
+        return found
 
     def _drain(self, vad, now: float) -> list[tuple[str, float]]:
         found = []
@@ -203,15 +234,16 @@ def main() -> None:
     parser.add_argument("--recordings", type=Path, default=Path.home() / ".v2t/run/recordings")
     parser.add_argument("--skip-negatives", action="store_true")
     parser.add_argument("--detector", choices=["kws", "vad-asr"], default="kws")
+    parser.add_argument("--vad", choices=["silero", "energy"], default="silero", help="vad-asr's speech finder")
     args = parser.parse_args()
     model = args.data / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
     words = WORDS if args.detector == "kws" else MORE_WORDS
-    kws = spotter(model, args.threshold, words, args.score) if args.detector == "kws" else VadAsr(args.data, words)
+    kws = spotter(model, args.threshold, words, args.score) if args.detector == "kws" else VadAsr(args.data, words, args.vad)
     # each way of matching a word is scored on its own: exact, and for vad-asr, close (`~`)
     labels = {w: [w.replace(" ", "_")] + ([w.replace(" ", "_") + "~"] if args.detector == "vad-asr" else []) for w in words}
     args.out.mkdir(parents=True, exist_ok=True)
     report: dict = {"detector": args.detector, "threshold": args.threshold, "score": args.score, "words": words,
-                    "model": model.name if args.detector == "kws" else "silero-vad + parakeet-coreml"}
+                    "model": model.name if args.detector == "kws" else f"{args.vad} vad + parakeet-coreml"}
 
     # misses per 100 tries
     rng = random.Random(7)
@@ -276,7 +308,8 @@ def main() -> None:
         if isinstance(kws, VadAsr):
             report["speech_model_decodes_per_hour"] = round(kws.decodes / (audio_s / 3600), 1)
             report["speech_model_seconds_per_hour"] = round(kws.decode_s / (audio_s / 3600), 1)
-    path = args.out / (f"{args.detector}-threshold-{args.threshold:.2f}.json" if args.detector == "kws" else "vad-asr.json")
+    path = args.out / (f"{args.detector}-threshold-{args.threshold:.2f}.json" if args.detector == "kws"
+                       else "vad-asr.json" if args.vad == "silero" else "energy-asr.json")
     path.write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))
 
