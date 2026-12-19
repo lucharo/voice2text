@@ -1846,12 +1846,34 @@ class V2TSmokeTests(unittest.TestCase):
     def test_a_stuck_wake_stream_at_shutdown_skips_the_portaudio_teardown(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False, wake_enabled=True))
         config.ensure_dirs()
-        voice.wake = mock.Mock(stop=mock.Mock(return_value=False))  # its stop hangs (PortAudio#1174)
+        voice.wake = mock.Mock(close_stream=mock.Mock(return_value=False))  # its stop hangs (PortAudio#1174)
         with mock.patch.object(app.os, "_exit", side_effect=SystemExit(0)) as hard_exit:
             with self.assertRaises(SystemExit):
                 voice.shutdown()
         hard_exit.assert_called_once_with(0)
-        voice.wake.stop.assert_called_once_with(wait=app.MIC_STUCK_S)
+        voice.wake.close_stream.assert_called_once_with(wait=app.MIC_STUCK_S)
+
+    def test_a_replaced_listener_still_stopping_holds_back_reinit_and_shutdown(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False, wake_enabled=False))
+        config.ensure_dirs()
+        stuck = threading.Event()
+        old = wake.Listener(heard=lambda h: None, busy=lambda: False, device=0,
+                            open_stream=lambda callback: mock.Mock(stop=lambda: stuck.wait(5)))
+        old.start()
+        voice.wake = old
+        voice._start_wake()  # wake switched off: the listener goes, its stream still stopping
+        self.assertIsNone(voice.wake)
+        self.assertEqual(voice.wake_retired, [old])
+        with mock.patch.object(app.sd, "_terminate") as terminate, mock.patch.object(app.sd, "_initialize"):
+            with self.assertRaises(RuntimeError):
+                voice._refresh_audio_devices()
+        terminate.assert_not_called()
+        with mock.patch.object(app, "MIC_STUCK_S", 0.05), \
+                mock.patch.object(app.os, "_exit", side_effect=SystemExit(0)) as hard_exit:
+            with self.assertRaises(SystemExit):
+                voice.shutdown()
+        hard_exit.assert_called_once_with(0)
+        stuck.set()
 
     def test_a_call_that_begins_while_the_phrase_is_checked_starts_nothing(self):
         voice = self._wake_voice("")

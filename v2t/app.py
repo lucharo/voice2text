@@ -928,6 +928,7 @@ class VoiceToText:
         self.wake: wake.Listener | None = None
         self.wake_state = ""
         self.wake_reopen = False  # its stream closed for a PortAudio re-init: open it again once idle
+        self.wake_retired: list[wake.Listener] = []  # replaced listeners whose streams may still be stopping
         self.wake_generation = 0  # counts recordings: a piece heard before one is never acted on after it
         # The newest piece the listener heard, waiting for the model thread: one slot, apart from the job queue, so
         # a pile of room speech never builds up, never holds up a settings change, and only what was said last counts
@@ -1401,10 +1402,10 @@ class VoiceToText:
         """
         self.devices_input_id = None  # a failed re-init is retried next time
         current = _default_input_id()
-        if self.wake is not None and not self.wake.close_stream(wait=MIC_REOPEN_WAIT_S):
-            # its stream would not survive PortAudio's re-init, and re-initialising while it still stops hangs
-            # (PortAudio#1174): this open fails as any open on a stuck microphone does
-            self.wake_reopen = True
+        if (self.wake is not None or self.wake_retired) and not self._wake_streams_closed(MIC_REOPEN_WAIT_S):
+            # a listener stream would not survive PortAudio's re-init, and re-initialising while one still stops
+            # hangs (PortAudio#1174): this open fails as any open on a stuck microphone does
+            self.wake_reopen = self.wake is not None
             raise RuntimeError("the wake listener's microphone is still stopping")
         try:
             sd._terminate()
@@ -1415,6 +1416,7 @@ class VoiceToText:
         self.devices_input_id = current
         if self.wake is not None:  # opened again from the model thread, off this key press's path
             self.wake_reopen = True
+        self.wake_retired = []  # all closed: _wake_streams_closed said so
 
     def _devices_current(self) -> bool:
         """Whether PortAudio's snapshot was taken with the default input CoreAudio
@@ -2434,10 +2436,32 @@ class VoiceToText:
     # --- the wake phrase (v2t/wake.py) -------------------------------------------------------------------------
     def _start_wake(self) -> None:
         """Listen for the wake phrase when wake.enabled, through the Mac's own microphone; stop when it is off.
-        A listener already running is replaced, so a new phrase, silence or device takes effect."""
+        A listener already running is replaced, so a new phrase, silence or device takes effect. Under the
+        lifecycle lock, as every microphone open and PortAudio re-init is, so a re-init always sees its stream."""
+        with self.lifecycle_lock:
+            self._start_wake_locked()
+
+    def _wake_streams_closed(self, wait: float) -> bool:
+        """Whether every listener stream is closed or closes within `wait` seconds: the one running (closed for
+        the caller) and any a replaced listener is still stopping. Retired listeners are forgotten once closed."""
+        deadline = time.monotonic() + wait
+        if self.wake is not None and not self.wake.close_stream(wait=wait):
+            return False
+        still = []
+        for listener in self.wake_retired:
+            closer = listener.closer
+            if closer is not None and closer.is_alive():
+                closer.join(max(0.0, deadline - time.monotonic()))
+                if closer.is_alive():
+                    still.append(listener)
+        self.wake_retired = still
+        return not still
+
+    def _start_wake_locked(self) -> None:
         if self.wake is not None:
-            self.wake.stop()
-            self.wake = None
+            old, self.wake = self.wake, None
+            old.stop()
+            self.wake_retired.append(old)  # its stream may still be stopping: re-inits and shutdown wait for it
         self.wake_state = ""
         if not self.cfg.wake_enabled or self.stopping:
             return
@@ -3515,7 +3539,10 @@ class VoiceToText:
                 live, self.live = self.live, None
                 live.cancel()
         self._close_stream()
-        wake_free = self.wake.stop(wait=MIC_STUCK_S) if self.wake is not None else True
+        with self.lifecycle_lock:
+            if self.wake is not None:
+                self.wake.stop()
+            wake_free = self._wake_streams_closed(MIC_STUCK_S)
         # either microphone stuck stopping (PortAudio#1174): exit without the teardown that would wait on it
         mic_free = self._await_mic_closed(MIC_STUCK_S) and wake_free
         self._restore_media()
