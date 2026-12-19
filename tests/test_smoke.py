@@ -3942,16 +3942,24 @@ class V2TSmokeTests(unittest.TestCase):
         self._texts_stt(voice, ["Dictate, " + first, second, last])
         calls: list = []
         self._recording_cleaner(voice, calls)
-        start = voice.start_recording
+        start, stop = voice.start_recording, voice.stop_recording
+        voice.cfg.save_history = True
 
         def start_from_wake(*args, **kwargs):  # as _start_from_wake marks its recording
             start(*args, **kwargs)
-            voice.frames.wake_phrase = "dictate"
+            voice.frames.wake_phrase, voice.trigger = "dictate", "wake"
 
-        with mock.patch.object(voice, "start_recording", side_effect=start_from_wake):
+        def stop_then_double_tap():  # a double tap while it is transcribed: refused, but it sets the trigger
+            stop()
+            voice.trigger = "latched"
+
+        with (mock.patch.object(voice, "start_recording", side_effect=start_from_wake),
+              mock.patch.object(voice, "stop_recording", side_effect=stop_then_double_tap),
+              mock.patch.object(app.config, "append_history", return_value=1) as row):
             _statuses, paste, _lines = self._hold_long(
                 voice, [None, lambda _p, _l: len(calls) >= 1, lambda p, _l: bool(p and "done." in p)]
             )
+        self.assertEqual(row.call_args[0][0]["trigger"], "wake", "streamed, and its row still says how it started")
 
         segment = "word " * 85 + "stop."
         rest = "after " + "more " * 10 + "done. last bit."
