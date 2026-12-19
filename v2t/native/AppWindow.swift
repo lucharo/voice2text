@@ -47,6 +47,11 @@ struct HistoryEntry: Identifiable, Equatable {
     let seconds: Double?
     let raw: String
     let clean: String
+    /// From the end of the recording to the transcript, and the cleanup's own time (none when it did not run).
+    var speechSeconds: Double? = nil
+    var cleanupSeconds: Double? = nil
+    /// The app the text went to, as the engine names it.
+    var app = ""
 }
 
 /// `v2t agents --json`.
@@ -278,8 +283,19 @@ final class AppState: ObservableObject {
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 200)
         let term = search.trimmingCharacters(in: .whitespaces)
+        // a history written by an older engine may lack the newer columns: read those as empty
+        var columns = Set<String>()
+        var info: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(transcriptions)", -1, &info, nil) == SQLITE_OK {
+            while sqlite3_step(info) == SQLITE_ROW {
+                if let name = sqlite3_column_text(info, 1) { columns.insert(String(cString: name)) }
+            }
+        }
+        sqlite3_finalize(info)
+        func column(_ name: String) -> String { columns.contains(name) ? name : "NULL" }
         // SQLite's LIKE folds ASCII case only, so a search reads every row and matches here
-        let query = "SELECT id, ts, audio_s, COALESCE(raw, ''), COALESCE(clean, '') FROM transcriptions"
+        let query = "SELECT id, ts, audio_s, COALESCE(raw, ''), COALESCE(clean, ''), \(column("stt_s")), \(column("cleanup_s")),"
+            + " COALESCE(\(column("app")), '') FROM transcriptions"
             + " WHERE (COALESCE(raw, '') != '' OR COALESCE(clean, '') != '') ORDER BY id DESC"
             + (term.isEmpty ? " LIMIT \(limit)" : "")
         var statement: OpaquePointer?
@@ -293,9 +309,12 @@ final class AppState: ObservableObject {
             let raw = text(3), clean = text(4)
             if !term.isEmpty && raw.range(of: term, options: .caseInsensitive) == nil
                 && clean.range(of: term, options: .caseInsensitive) == nil { continue }
-            let seconds = sqlite3_column_type(statement, 2) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 2)
+            func number(_ column: Int32) -> Double? {
+                sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : sqlite3_column_double(statement, column)
+            }
             entries.append(HistoryEntry(id: sqlite3_column_int64(statement, 0), date: Self.parse(text(1)),
-                                        seconds: seconds, raw: raw, clean: clean))
+                                        seconds: number(2), raw: raw, clean: clean,
+                                        speechSeconds: number(5), cleanupSeconds: number(6), app: text(7)))
         }
         return entries
     }
@@ -537,24 +556,17 @@ private func cleanupSummary(for state: AppState) -> String {
 struct HistorySection: View {
     @ObservedObject var state: AppState
     @State private var search = ""
-    @State private var showRaw = false
     @State private var entries: [HistoryEntry] = []
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search", text: $search).textFieldStyle(.plain)
-                Picker("", selection: $showRaw) {
-                    Text("Cleaned").tag(false)
-                    Text("Raw text").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 180)
-                .labelsHidden()
+                TextField("Search your dictations", text: $search).textFieldStyle(.plain)
             }
-            .padding(10)
-            Divider()
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .padding(.horizontal, 16).padding(.vertical, 10)
             if entries.isEmpty {
                 VStack(spacing: 6) {
                     Spacer()
@@ -565,8 +577,15 @@ struct HistorySection: View {
                 }
                 .frame(maxWidth: .infinity)
             } else {
-                List(entries) { HistoryRow(entry: $0, showRaw: showRaw) }
-                    .listStyle(.inset)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10, pinnedViews: []) {
+                        ForEach(HistoryDay.group(entries)) { day in
+                            Text(day.title).font(.headline).padding(.top, 6)
+                            ForEach(day.entries) { HistoryCard(entry: $0) }
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.bottom, 16)
+                }
             }
         }
         .onAppear { state.importLegacyHistory { reload() } }
@@ -580,46 +599,138 @@ struct HistorySection: View {
     private func reload() { entries = state.history(search: search) }
 }
 
-struct HistoryRow: View {
-    let entry: HistoryEntry
-    let showRaw: Bool
+/// The dictations of one day, newest first, under "Today", "Yesterday" or the date.
+struct HistoryDay: Identifiable {
+    let id: Date
+    let entries: [HistoryEntry]
 
-    private var text: String {
-        let preferred = showRaw ? entry.raw : entry.clean
-        return preferred.isEmpty ? (showRaw ? entry.clean : entry.raw) : preferred
+    var title: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(id) { return "Today" }
+        if calendar.isDateInYesterday(id) { return "Yesterday" }
+        return id == .distantPast ? "Undated" : id.formatted(date: .complete, time: .omitted)
     }
 
-    private var meta: String {
-        var parts: [String] = []
-        if let date = entry.date {
-            parts.append(Calendar.current.isDateInToday(date)
-                         ? date.formatted(date: .omitted, time: .shortened)
-                         : date.formatted(date: .abbreviated, time: .shortened))
+    static func group(_ entries: [HistoryEntry]) -> [HistoryDay] {
+        var days: [HistoryDay] = []
+        for entry in entries {  // already newest first
+            let day = entry.date.map { Calendar.current.startOfDay(for: $0) } ?? .distantPast
+            if days.last?.id == day {
+                days[days.count - 1] = HistoryDay(id: day, entries: days[days.count - 1].entries + [entry])
+            } else {
+                days.append(HistoryDay(id: day, entries: [entry]))
+            }
         }
-        if let seconds = entry.seconds { parts.append(seconds < 60 ? "\(Int(seconds.rounded())) s" : "\(Int(seconds / 60)) min \(Int(seconds) % 60) s") }
-        let words = text.split(whereSeparator: \.isWhitespace).count
-        parts.append("\(words) word\(words == 1 ? "" : "s")")
-        return parts.joined(separator: " · ")
+        return days
+    }
+}
+
+/// The iPhone history's numbers for one dictation: words, speech time, cleanup time (only when it ran) and the
+/// recording's length, each a symbol and a value.
+struct HistoryStats: View {
+    let entry: HistoryEntry
+    let words: Int
+
+    var body: some View {
+        HStack(spacing: 14) {
+            stat("text.alignleft", "\(words) word\(words == 1 ? "" : "s")", help: "Words")
+            if let speech = entry.speechSeconds { stat("waveform", Self.seconds(speech), help: "Speech to text, after you let go") }
+            if let cleanup = entry.cleanupSeconds, cleanup > 0 { stat("sparkles", Self.seconds(cleanup), help: "Cleanup") }
+            if let audio = entry.seconds { stat("mic", Self.seconds(audio), help: "Recording") }
+        }
+        .font(.callout.monospacedDigit())
+    }
+
+    private func stat(_ symbol: String, _ value: String, help: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).foregroundStyle(.secondary)
+            Text(value)
+        }
+        .fixedSize()
+        .help(help)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(help): \(value)")
+    }
+
+    /// 0.1 s, 13 s, 1 min 49 s.
+    static func seconds(_ value: Double) -> String {
+        if value < 10 { return String(format: "%.1f s", value) }
+        if value < 60 { return "\(Int(value.rounded())) s" }
+        return "\(Int(value / 60)) min \(Int(value) % 60) s"
+    }
+}
+
+/// One dictation as a card: the text, then its numbers, when and where it went, what was heard, and Copy.
+struct HistoryCard: View {
+    let entry: HistoryEntry
+    @State private var heard = false
+    @State private var copied = false
+
+    private var text: String { entry.clean.isEmpty ? entry.raw : entry.clean }
+    /// The words before cleanup, when cleanup changed them.
+    private var raw: String? { !entry.clean.isEmpty && !entry.raw.isEmpty && entry.raw != entry.clean ? entry.raw : nil }
+
+    private var when: String {
+        guard let date = entry.date else { return "" }
+        return Calendar.current.isDateInToday(date) || Calendar.current.isDateInYesterday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
     }
 
     var body: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(text).lineLimit(4).textSelection(.enabled)
-                Text(meta).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(text)
+                .lineLimit(heard ? nil : 4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if heard, let raw {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Heard").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(raw).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer()
+            Divider()
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) { stats; Spacer(minLength: 8); actions }
+                VStack(alignment: .leading, spacing: 8) { stats; HStack { Spacer(minLength: 0); actions } }
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.08)))
+    }
+
+    private var stats: some View {
+        HistoryStats(entry: entry, words: text.split(whereSeparator: \.isWhitespace).count)
+    }
+
+    private var actions: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text(entry.app.isEmpty ? when : "\(when) · \(entry.app)")
+                .foregroundStyle(.secondary).lineLimit(1)
+            if raw != nil {
+                Button { heard.toggle() } label: {
+                    HStack(spacing: 3) {
+                        Text("Heard")
+                        Image(systemName: heard ? "chevron.down" : "chevron.right").imageScale(.small)
+                    }
+                }
+                .buttonStyle(.link)
+                .help("The words before cleanup")
+            }
             Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
             } label: {
-                Image(systemName: "doc.on.doc")
+                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
             }
-            .buttonStyle(.borderless)
-            .help("Copy")
-            .accessibilityLabel("Copy")
+            .buttonStyle(.link)
         }
-        .padding(.vertical, 4)
+        .font(.callout)
+        .fixedSize()
     }
 }
 

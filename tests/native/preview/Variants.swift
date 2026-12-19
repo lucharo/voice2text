@@ -127,7 +127,7 @@ struct StatsLine: View {
     }
 }
 
-struct HistoryCard: View {
+struct OptionHistoryCard: View {
     let entry: PreviewEntry
     var lines = 3
 
@@ -162,7 +162,7 @@ struct TrailingIconLabel: LabelStyle {
 }
 
 /// Today and earlier, newest first, each day under its own heading.
-struct HistoryCards: View {
+struct OptionHistoryCards: View {
     let data: PreviewData
     var limit = 6
 
@@ -175,7 +175,7 @@ struct HistoryCards: View {
                      : day.formatted(date: .complete, time: .omitted))
                     .font(.headline)
                     .padding(.top, 4)
-                ForEach(days[day] ?? []) { HistoryCard(entry: $0) }
+                ForEach(days[day] ?? []) { OptionHistoryCard(entry: $0) }
             }
         }
     }
@@ -353,7 +353,7 @@ struct WindowA: View {
                     SearchField()
                     Text("\(Fmt.number(data.total)) dictations").font(.callout).foregroundStyle(.secondary)
                 }
-                HistoryCards(data: data, limit: 5)
+                OptionHistoryCards(data: data, limit: 5)
             }
             .padding(.horizontal, 20).padding(.bottom, 20).padding(.top, 4)
         }
@@ -417,7 +417,7 @@ struct WindowB: View {
                     tile(Fmt.seconds(today.compactMap(\.speech).sorted().dropFirst(today.count / 2).first), "typical wait", "timer")
                 }
                 Text("Last dictation").font(.headline)
-                if let last = data.entries.first { HistoryCard(entry: last, lines: 4) }
+                if let last = data.entries.first { OptionHistoryCard(entry: last, lines: 4) }
             }
             .padding(.horizontal, 24).padding(.bottom, 24).padding(.top, 4)
         }
