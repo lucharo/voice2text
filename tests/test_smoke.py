@@ -1731,6 +1731,29 @@ class V2TSmokeTests(unittest.TestCase):
         voice.stt.decode.assert_not_called()
         self.assertFalse(voice.recording)
 
+    def test_only_the_newest_wake_piece_waits_and_a_settings_change_goes_first(self):
+        voice = self._wake_voice("Start dictating.")
+        first = self._heard(voice)._replace(listener=voice.wake)
+        second = self._heard(voice)._replace(ended=9600, listener=voice.wake)
+        voice.wake.pending.update({first.ended, second.ended})
+
+        voice._offer_wake(first)
+        voice._offer_wake(second)  # room speech faster than the model: the older piece is let go
+        self.assertIs(voice.wake_candidate, second)
+        self.assertNotIn(first.ended, voice.wake.pending)
+        self.assertTrue(voice.jobs.empty(), "never in the job queue, so a settings change never waits on it")
+
+        voice.reload_requested.set()
+        voice._take_wake_candidate()
+        voice.stt.decode.assert_not_called()  # the change goes first
+        self.assertIsNone(voice.wake_candidate)
+        self.assertNotIn(second.ended, voice.wake.pending)
+
+        voice.reload_requested.clear()
+        voice._offer_wake(self._heard(voice)._replace(listener=voice.wake))
+        voice._take_wake_candidate()
+        self.assertTrue(voice.recording, "idle: the waiting piece is considered")
+
     def test_a_piece_the_model_cannot_transcribe_leaves_the_engine_running(self):
         voice = self._wake_voice("")
         voice.stt.decode.side_effect = RuntimeError("Core ML said no")

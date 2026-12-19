@@ -929,6 +929,10 @@ class VoiceToText:
         self.wake_state = ""
         self.wake_reopen = False  # its stream closed for a PortAudio re-init: open it again once idle
         self.wake_generation = 0  # counts recordings: a piece heard before one is never acted on after it
+        # The newest piece the listener heard, waiting for the model thread: one slot, apart from the job queue, so
+        # a pile of room speech never builds up, never holds up a settings change, and only what was said last counts
+        self.wake_candidate: wake.Heard | None = None
+        self.wake_candidate_lock = threading.Lock()
         self.wake_meter: wake.SilenceMeter | None = None  # ends a dictation the phrase started
         self.input_device: str | None = None  # device the current recording uses
         self.open_phases: tuple[float, float, float] | None = None  # last open: devices, open, start
@@ -2441,7 +2445,7 @@ class VoiceToText:
             logger.warning("Wake phrase: this Mac has no microphone of its own, so v2t is not listening for it")
             return
         listener = wake.Listener(
-            heard=self.jobs.put,
+            heard=self._offer_wake,
             busy=lambda: self.recording or self.starting or self.processing or self.reloading,
             generation=lambda: self.wake_generation,
             device=device,
@@ -2468,6 +2472,26 @@ class VoiceToText:
                 return
             self.wake_reopen = False
         self._start_wake()
+
+    def _offer_wake(self, heard: wake.Heard) -> None:
+        """From the listener's thread: the newest piece replaces any still waiting, whose audio is let go."""
+        with self.wake_candidate_lock:
+            older, self.wake_candidate = self.wake_candidate, heard
+        if older is not None and isinstance(older.listener, wake.Listener):
+            older.listener.decided(older.ended)
+
+    def _take_wake_candidate(self) -> None:
+        """On the model thread, between jobs: consider the waiting piece, unless dictation work or a settings change
+        is in hand (a waiting change goes first; the piece is dropped)."""
+        with self.wake_candidate_lock:
+            heard, self.wake_candidate = self.wake_candidate, None
+        if heard is None:
+            return
+        if self.reload_requested.is_set() or self.restart_requested.is_set() or not self.jobs.empty():
+            if isinstance(heard.listener, wake.Listener):
+                heard.listener.decided(heard.ended)
+            return
+        self._check_wake(heard)
 
     def _check_wake(self, heard: wake.Heard) -> None:
         """On the model thread: transcribe a piece the listener heard and start a hands-free dictation when it
@@ -2580,9 +2604,7 @@ class VoiceToText:
             return True
         if job is None:
             return False
-        if isinstance(job, wake.Heard):
-            self._check_wake(job)
-        elif isinstance(job, LiveTranscription):
+        if isinstance(job, LiveTranscription):
             self.process_live(job)
         else:
             self.process_audio(*job)
@@ -3420,6 +3442,7 @@ class VoiceToText:
                         break
                     self._check_input()
                     self._reopen_wake()
+                    self._take_wake_candidate()
                     getattr(listener, "ensure_enabled", lambda: True)()
                     if self._should_restart_for_microphone():
                         self._restart_for_microphone()

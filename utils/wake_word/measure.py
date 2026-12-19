@@ -20,7 +20,7 @@ DEMAND noise at 20, 10, 5 and 0 dB SNR. Cost: CPU seconds per audio hour, one th
     uv run --no-config --index-url https://pypi.org/simple utils/wake_word/measure.py \
         --data ~/.v2t/eval/wake-word/data --out ~/.v2t/eval/wake-word/results --threshold 0.25
 
-Data (see utils/wake_word/README.md for the downloads): DATA/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01,
+Data (utils/wake_word/README.md lists the downloads): DATA/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01,
 DATA/LibriSpeech/test-{clean,other}, DATA/demand/<ENV>/ch01.wav. Results go to OUT as one JSON per threshold.
 """
 
