@@ -119,6 +119,10 @@ final class Shots {
         state.dictionarySyncAvailable = true
         state.dictionarySyncOn = true
         state.dictionarySyncLine = "Synced with iCloud 2 min ago"
+        if CommandLine.arguments.contains("--wake") {  // the wake phrase switched on, and listening
+            state.wakeEnabled = true
+            state.wakeListening = true
+        }
         state.onboarding = onboarding
         let size = onboarding != nil ? NSSize(width: 480, height: 540) : NSSize(width: 780, height: 560)
         let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
