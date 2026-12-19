@@ -64,8 +64,9 @@ final class Shots {
         for step in OnboardingStep.allCases {
             list.append(Shot(name: "onboarding-\(step.number)") { self.window(onboarding: step, file: $0) })
         }
-        for (name, phase) in [("recording", "recording"), ("words", "recording"), ("transcribing", "transcribing"),
-                              ("cleaning", "cleaning"), ("cancelled", "cancelled"), ("ready", "status")] {
+        for (name, phase) in [("recording", "recording"), ("handsfree", "recording"), ("words", "recording"),
+                              ("transcribing", "transcribing"), ("cleaning", "cleaning"), ("done", "done"),
+                              ("cancelled", "cancelled"), ("ready", "status")] {
             list.append(Shot(name: "pill-\(name)") { self.pill(name: name, phase: phase, file: $0) })
         }
         // the prototype's options (Variants.swift)
@@ -223,6 +224,9 @@ final class Shots {
             view.tick()
         }
         if name == "words" { view.partial = "so the plan is to ship the Mac polish first and then" }
+        if name == "handsfree" { view.handsFree = true }
+        if phase == "cleaning" { view.now = { 1000.4 }; view.tick() }
+        if phase == "done" { view.doneText = "Pasted · 41 words" }
         if phase == "status" { view.statusText = "Ready"; view.statusIcon = .check }
         view.tailX = 30
         let size = phase == "cancelled" ? NSSize(width: 214, height: 34) : view.compactSize
