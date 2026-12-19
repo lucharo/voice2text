@@ -204,14 +204,16 @@ class Listener:
 
     KEEP_S = 4.0
 
-    def __init__(self, heard, busy, *, device: int | None, open_stream=None, clock=None):
+    def __init__(self, heard, busy, *, device: int | None, name: str = "", open_stream=None, clock=None):
         import queue
         import threading
         import time
 
         self.heard, self.busy = heard, busy
-        self.device, self.rate = device, RATE
+        self.device, self.rate, self.name = device, RATE, name
         self.clock = clock or time.monotonic
+        # while a dictation the phrase started records: every block, handed on as it comes (see `take`)
+        self.forward = None
         self.blocks: queue.Queue = queue.Queue()
         self.recent: collections.deque[tuple[float, np.ndarray]] = collections.deque()
         self.recent_lock = threading.Lock()
@@ -272,7 +274,16 @@ class Listener:
     def since(self, at: float) -> np.ndarray:
         """What the microphone heard from `at` (the listener's clock) until now, at 16 kHz."""
         with self.recent_lock:
-            kept = [(start, block) for start, block in self.recent if start + len(block) / self.rate > at]
+            return self._since(at)
+
+    def take(self, at: float, begin) -> bool:
+        """Hand a dictation what was heard since `at`, then every later block: `begin(audio)` starts it (setting
+        `forward`) and says whether it did. Under the lock `feed` holds, so no block is lost or given twice."""
+        with self.recent_lock:
+            return bool(begin(self._since(at)))
+
+    def _since(self, at: float) -> np.ndarray:
+        kept = [(start, block) for start, block in self.recent if start + len(block) / self.rate > at]
         if not kept:
             return np.zeros(0, dtype=np.float32)
         audio = np.concatenate([block for _start, block in kept])
@@ -297,6 +308,9 @@ class Listener:
             self.recent.append((at, block))
             while self.recent and self.recent[0][0] < at - self.KEEP_S:
                 self.recent.popleft()
+            forward = self.forward
+            if forward is not None:
+                forward(block)
         if self.busy():
             self.segmenter.piece, self.segmenter.loud = [], 0  # nothing said during a dictation is a phrase
             return
