@@ -256,6 +256,9 @@ class Listener:
 
     KEEP_S = 4.0
     MAX_KEEP_S = 30.0  # a model this far behind: the candidate is dropped rather than started with words missing
+    # a phrase heard longer ago than this is not acted on, nor transcribed: a dictation starting that late would
+    # surprise, and a backlog behind a slow model is drained without running it
+    STALE_S = 5.0
 
     def __init__(self, heard, busy, *, device: int | None, name: str = "", generation=lambda: 0, open_stream=None):
         import queue
@@ -331,6 +334,10 @@ class Listener:
         with self.recent_lock:
             audio = self._from(ended)
             return audio is not None and bool(begin(audio))
+
+    def age_s(self, ended: int) -> float:
+        """How long ago, in seconds of audio, the piece that ended at sample `ended` ended."""
+        return (self.position - ended) / self.rate
 
     def decided(self, ended: int) -> None:
         """The engine is done with the piece that ended at `ended`: its audio need not be kept for it any more."""

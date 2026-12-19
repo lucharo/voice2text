@@ -1708,6 +1708,18 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertFalse(voice.recording)
         self.assertIsNone(voice.wake.forward)
 
+    def test_a_backlog_behind_a_slow_model_drains_without_transcribing_old_pieces(self):
+        voice = self._wake_voice("Start dictating.")
+        old = self._heard(voice)
+        for _ in range(60):  # 6 s more audio before the model gets to that piece
+            voice.wake.feed(np.full(1600, 0.001, dtype=np.float32))
+
+        voice._check_wake(old)
+
+        voice.stt.decode.assert_not_called()
+        self.assertFalse(voice.recording)
+        self.assertNotIn(old.ended, voice.wake.pending, "and its audio is let go")
+
     def test_a_piece_the_model_cannot_transcribe_leaves_the_engine_running(self):
         voice = self._wake_voice("")
         voice.stt.decode.side_effect = RuntimeError("Core ML said no")

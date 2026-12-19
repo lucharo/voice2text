@@ -2486,6 +2486,9 @@ class VoiceToText:
                     or heard.generation != self.wake_generation)  # heard before a dictation since
         if busy or wake.others_recording({os.getpid(), os.getppid()}):
             return  # a dictation in hand, or a call: its speech is not for v2t
+        listener = self.wake
+        if listener is None or listener.age_s(heard.ended) > listener.STALE_S:
+            return  # behind a slow model: dropped untranscribed, so the queue drains to what was said just now
         try:
             text = self._transcribe_whole(wake.resample(heard.piece, wake.RATE, self.cfg.sample_rate))
         except Exception as error:  # one piece the model could not take: the engine, and the hotkey, go on
@@ -2494,8 +2497,7 @@ class VoiceToText:
         if not wake.matches(text, self.cfg.wake_phrase):
             return
         logger.info(f'Heard "{self.cfg.wake_phrase}": dictating hands-free until a {self.cfg.wake_silence_s} s pause')
-        listener = self.wake
-        if listener is not None:
+        if self.wake is listener:
             # it starts with the piece that held the phrase ("start dictating, buy milk" in one breath) and what came
             # after it; the phrase itself is taken off its text (_deliver)
             self._start_from_wake(heard, listener)
