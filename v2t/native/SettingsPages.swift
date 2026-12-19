@@ -29,6 +29,7 @@ struct DictationSettingsSection: View {
                 ForEach(AppState.pillStyles, id: \.0) { Text($0.1).tag($0.0) }
             }
             Toggle("Show words while speaking", isOn: state.liveWordsSwitch)
+            WakePhraseRows(state: state)
             if state.globeKeyConflict {
                 HStack(spacing: 8) {
                     Label("Set Keyboard → \"Press 🌐 key to\" to Do Nothing, or fn opens emoji too.",
@@ -51,6 +52,41 @@ struct DictationSettingsSection: View {
         }
         Section {
             Toggle("Start at login", isOn: state.startAtLoginSwitch)
+        }
+    }
+}
+
+/// Say a phrase to start a hands-free dictation: the switch, the phrase, and what listening means.
+struct WakePhraseRows: View {
+    @ObservedObject var state: AppState
+    @State private var phrase = ""
+
+    var body: some View {
+        Toggle(isOn: state.wakeSwitch) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Start with a phrase")
+                Text(state.wakeUnavailable
+                     ? "Needs the Mac's own microphone, which this Mac does not have."
+                     : "Listens through the Mac's own microphone, on this Mac only; macOS shows its orange dot. "
+                        + "Ends after \(state.wakeSilence) s of silence, or \(state.hotkeyName).")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        if state.wakeEnabled {
+            LabeledContent("Phrase") {
+                TextField("Phrase", text: $phrase, prompt: Text(state.wakePhrase))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 220)
+                    .help("Up to 4 words, said in one breath")
+                    .onSubmit {
+                        let words = phrase.trimmingCharacters(in: .whitespaces)
+                        if !words.isEmpty && words != state.wakePhrase { state.choose(["wake.phrase", words.lowercased()]) }
+                    }
+            }
+            .onAppear { phrase = state.wakePhrase }
+            .onChange(of: state.wakePhrase) { phrase = $0 }
         }
     }
 }

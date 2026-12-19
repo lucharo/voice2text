@@ -172,6 +172,13 @@ final class AppState: ObservableObject {
     @Published var pillStyle = "caret"
     @Published var inputDevice = ""
     @Published var liveWords = false
+    /// The wake phrase (wake.enabled, wake.phrase, wake.silence_s). Nothing shows it listening beyond macOS's
+    /// orange microphone dot (Luis, 19 Dec 2026).
+    @Published var wakeEnabled = false
+    @Published var wakePhrase = "dictate"
+    @Published var wakeSilence = 3
+    /// No microphone of the Mac's own to listen through (a Mac mini).
+    @Published var wakeUnavailable = false
     /// A double-tap's (or Undo's) recording, which the next tap of the key stops.
     @Published var handsFree = false
     /// The dictionary's iCloud sync, as the menu's Dictionary submenu shows it.
@@ -247,6 +254,9 @@ final class AppState: ObservableObject {
     }
     var liveWordsSwitch: Binding<Bool> {
         Binding(get: { self.liveWords }, set: { self.choose(["transcription.live_transcript", $0 ? "true" : "false"]) })
+    }
+    var wakeSwitch: Binding<Bool> {
+        Binding(get: { self.wakeEnabled }, set: { self.choose(["wake.enabled", $0 ? "true" : "false"]) })
     }
     /// The placements the menu's Pill submenu offers (`PillStyle`), in words.
     static let pillStyles = [("caret", "Near the text cursor"), ("bottom", "Bottom of the screen"), ("off", "Off")]

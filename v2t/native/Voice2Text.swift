@@ -1964,6 +1964,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.pillStyle, pill.style.rawValue)
         assign(\.inputDevice, currentInputDevice ?? "")
         assign(\.liveWords, settings["transcription.live_transcript"] as? Bool ?? false)
+        assign(\.wakeEnabled, settings["wake.enabled"] as? Bool ?? false)
+        assign(\.wakePhrase, settings["wake.phrase"] as? String ?? "dictate")
+        assign(\.wakeSilence, settings["wake.silence_s"] as? Int ?? 3)
+        assign(\.wakeUnavailable, status["wake"] as? String == "unavailable")
         assign(\.handsFree, phase == "recording" && status["hands_free"] as? Bool == true)
         MainActor.assumeIsolated {
             assign(\.dictionarySyncAvailable, dictionarySync.status != .unavailable)
