@@ -2,15 +2,39 @@ import CoreAudio
 import Foundation
 import SQLite3
 
-/// Reads the Mac's current input device (CoreAudio default input, falling back to the
-/// newest dictation in `history.sqlite`) and formats near-silent warnings from
-/// `run/status.json` for the menu bar (#26).
+/// One live CoreAudio input device for the microphone picker.
+struct InputDeviceInfo: Identifiable, Equatable {
+    let uid: String
+    let name: String
+    let isDefault: Bool
+
+    var id: String { uid }
+}
+
+/// Reads the Mac's input devices (CoreAudio, falling back to the newest dictation
+/// in `history.sqlite`), monitors hot-plug/default changes, and formats near-silent
+/// warnings from `run/status.json` for the menu bar (#26).
 enum InputAudio {
     static let soundInputSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")!
 
-    /// CoreAudio's live default input device name right now, or nil when no input device
-    /// is available or CoreAudio refuses the query.
-    static func defaultInputDeviceName() -> String? {
+    private static func stringProperty(_ deviceID: AudioDeviceID, selector: AudioObjectPropertySelector) -> String? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &value) == noErr,
+              let text = value?.takeRetainedValue() as String?
+        else {
+            return nil
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func defaultInputDeviceID() -> AudioDeviceID? {
         var deviceID = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var address = AudioObjectPropertyAddress(
@@ -23,22 +47,119 @@ enum InputAudio {
         ) == noErr, deviceID != kAudioObjectUnknown else {
             return nil
         }
-        var nameAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceNameCFString,
+        return deviceID
+    }
+
+    private static func hasInputChannels(_ deviceID: AudioDeviceID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &dataSize) == noErr,
+              dataSize >= UInt32(MemoryLayout<AudioBufferList>.size)
+        else {
+            return false
+        }
+        let byteCount = Int(dataSize)
+        let raw = UnsafeMutableRawPointer.allocate(
+            byteCount: byteCount,
+            alignment: MemoryLayout<AudioBufferList>.alignment
+        )
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &dataSize, raw) == noErr else {
+            return false
+        }
+        let bufferList = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        return bufferList.reduce(0) { $0 + Int($1.mNumberChannels) } > 0
+    }
+
+    /// CoreAudio's live default input device name right now, or nil when no input device
+    /// is available or CoreAudio refuses the query.
+    static func defaultInputDeviceName() -> String? {
+        guard let deviceID = defaultInputDeviceID() else { return nil }
+        return stringProperty(deviceID, selector: kAudioDevicePropertyDeviceNameCFString)
+    }
+
+    /// Live CoreAudio input devices, default first then alphabetical.
+    static func inputDevices() -> [InputDeviceInfo] {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        var name: Unmanaged<CFString>?
-        var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(
-            deviceID, &nameAddress, 0, nil, &nameSize, &name
-        ) == noErr,
-              let value = name?.takeRetainedValue() as String?
-        else {
-            return nil
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize
+        ) == noErr, dataSize >= UInt32(MemoryLayout<AudioDeviceID>.size) else {
+            return []
         }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        let count = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
+        var deviceIDs = [AudioDeviceID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize, &deviceIDs
+        ) == noErr else {
+            return []
+        }
+        let defaultID = defaultInputDeviceID()
+        let devices: [InputDeviceInfo] = deviceIDs.compactMap { id in
+            guard id != kAudioObjectUnknown, hasInputChannels(id),
+                  let uid = stringProperty(id, selector: kAudioDevicePropertyDeviceUID),
+                  let name = stringProperty(id, selector: kAudioDevicePropertyDeviceNameCFString)
+            else {
+                return nil
+            }
+            return InputDeviceInfo(uid: uid, name: name, isDefault: id == defaultID)
+        }
+        return devices.sorted { lhs, rhs in
+            if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+            let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.uid < rhs.uid
+        }
+    }
+
+    /// Matches a configured `audio.device` value (exact UID, else case-insensitive name).
+    static func matchedDevice(selected: String, devices: [InputDeviceInfo]) -> InputDeviceInfo? {
+        let wanted = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else { return nil }
+        if let byUID = devices.first(where: { $0.uid == wanted }) {
+            return byUID
+        }
+        return devices.first(where: { $0.name.caseInsensitiveCompare(wanted) == .orderedSame })
+    }
+
+    /// Picker tag for `selected`: `""` for System default, the live UID when connected,
+    /// or the trimmed configured string so a disconnected mic remains visible.
+    static func pickerSelection(selected: String, devices: [InputDeviceInfo]) -> String {
+        let wanted = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else { return "" }
+        return matchedDevice(selected: wanted, devices: devices)?.uid ?? wanted
+    }
+
+    /// True when a specific microphone is configured but not currently connected.
+    static func isSelectedMissing(selected: String, devices: [InputDeviceInfo]) -> Bool {
+        let wanted = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else { return false }
+        return matchedDevice(selected: wanted, devices: devices) == nil
+    }
+
+    /// Active microphone name to display in the menu bar / warnings.
+    static func effectiveInputName(selected: String, devices: [InputDeviceInfo], fallbackName: String) -> String {
+        if let match = matchedDevice(selected: selected, devices: devices) {
+            return match.name
+        }
+        if let liveDefault = devices.first(where: \.isDefault)?.name {
+            return liveDefault
+        }
+        return fallbackName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Label for the "System default" menu/picker row.
+    static func systemDefaultLabel(defaultName: String) -> String {
+        let trimmed = defaultName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "System default" : "System default (\(trimmed))"
     }
 
     /// The `device` recorded for the newest dictation in `history.sqlite`, or nil.
@@ -99,5 +220,53 @@ enum InputAudio {
             detail = "Click to open Sound › Input Settings"
         }
         return (body, detail)
+    }
+}
+
+/// Watches CoreAudio for input device connect/disconnect and default-input changes.
+/// Listener callbacks run on a dedicated background queue to avoid CoreAudio deadlocks.
+final class InputDeviceMonitor {
+    var onChange: (() -> Void)?
+    private let queue = DispatchQueue(label: "com.lucharo.voice2text.input-devices")
+    private var handler: AudioObjectPropertyListenerBlock?
+    private var registered = false
+
+    deinit {
+        stop()
+    }
+
+    func start() {
+        guard !registered else { return }
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            DispatchQueue.main.async { self?.onChange?() }
+        }
+        handler = block
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, queue, block
+            )
+        }
+        registered = true
+    }
+
+    func stop() {
+        guard registered, let block = handler else { return }
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, queue, block
+            )
+        }
+        handler = nil
+        registered = false
     }
 }

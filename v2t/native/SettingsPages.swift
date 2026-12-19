@@ -17,10 +17,38 @@ struct DictationSettingsSection: View {
             LabeledContent("Hands-free") {
                 Text("Double-tap \(state.hotkeyName), tap again to stop").foregroundStyle(.secondary)
             }
-            LabeledContent("Microphone") {
+            let micSelection = InputAudio.pickerSelection(selected: state.selectedInputDevice, devices: state.inputDevices)
+            let micMissing = InputAudio.isSelectedMissing(selected: state.selectedInputDevice, devices: state.inputDevices)
+            let defaultMicName = state.inputDevices.first(where: \.isDefault)?.name ?? state.inputDevice
+            Picker("Microphone", selection: Binding(
+                get: { micSelection },
+                set: { state.choose(["audio.device", $0]) }
+            )) {
+                Text(InputAudio.systemDefaultLabel(defaultName: defaultMicName)).tag("")
+                if !state.inputDevices.isEmpty {
+                    Divider()
+                    ForEach(state.inputDevices) { device in
+                        Text(device.name).tag(device.uid)
+                    }
+                }
+                if micMissing {
+                    Divider()
+                    Text("\(micSelection) (disconnected)").tag(micSelection)
+                }
+            }
+            if micMissing {
                 HStack(spacing: 8) {
-                    Text(state.inputDevice.isEmpty ? "System default" : state.inputDevice)
-                        .foregroundStyle(.secondary).lineLimit(1)
+                    Label(
+                        "Selected microphone is disconnected. Using \(defaultMicName.isEmpty ? "system default" : defaultMicName) until it reconnects.",
+                        systemImage: "exclamationmark.triangle"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Sound Settings…") { state.openSoundSettings() }
+                }
+            } else {
+                LabeledContent("Input settings") {
                     Button("Sound Settings…") { state.openSoundSettings() }
                 }
             }

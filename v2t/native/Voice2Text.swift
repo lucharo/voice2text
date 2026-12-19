@@ -66,9 +66,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var rendered = ""
     private var terminationPending = false
     private var lastTranscription: String?
-    /// Current microphone (live CoreAudio default input, else newest history row), shown
-    /// in the menu so a dead Bluetooth HFP link is visible before dictating (#26).
+    /// Current microphone (selected device if connected, else live CoreAudio default or
+    /// newest history row), shown in the menu so a dead Bluetooth HFP link is visible (#26).
     private var currentInputDevice: String?
+    private var inputDevices: [InputDeviceInfo] = []
+    private let inputDeviceMonitor = InputDeviceMonitor()
     private let pill = Pill()
     private lazy var recentDictations = RecentDictationsController(
         historyURL: { [weak self] in
@@ -188,6 +190,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.render()
         }
         dictionarySync.start()
+        inputDeviceMonitor.onChange = { [weak self] in
+            guard let self else { return }
+            self.loadInputDevice()
+            self.inputDeviceReadAt = Date()
+            self.rendered = ""
+            self.render()
+        }
+        inputDeviceMonitor.start()
         render()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.refresh()
@@ -219,6 +229,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        inputDeviceMonitor.stop()
         recentDictations.teardown()
         takeover?.cancel()
         takeover = nil
@@ -580,6 +591,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setSettings(_ pairs: [String]) -> String? {
         guard pairs.count >= 2, pairs.count % 2 == 0 else { return "No setting value was supplied." }
         if let error = runConfig(["set"] + pairs) { return error }
+        if stride(from: 0, to: pairs.count, by: 2).contains(where: { pairs[$0] == "audio.device" }) {
+            loadInputDevice()
+            inputDeviceReadAt = Date()
+        }
         // SIGHUP asks the engine to apply config.toml once nothing is in hand, so a
         // dictation is never cut off: it swaps only what changed (one model, the
         // hotkey) in place; an engine older than `restart_signal` restarts itself.
@@ -1106,9 +1121,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // likewise the speech model, prepared by a helper process meanwhile (#244)
         let sttLoading = status["stt_loading"] as? Bool == true
         let audioWarning = status["warning"] as? String ?? ""
+        let selectedInput = settings["audio.device"] as? String ?? ""
         let inputDevice = currentInputDevice ?? ""
+        let devicesSignature = inputDevices.map { "\($0.uid)=\($0.name):\($0.isDefault ? 1 : 0)" }.joined(separator: ",")
         let other = otherCopy
-        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)|\(selectedInput)|\(devicesSignature)"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
@@ -1198,10 +1215,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         add("Pill").attributedTitle = withValue("Pill", pill.style.title)
         menu.items.last?.submenu = pillStyles
-        if !inputDevice.isEmpty {
-            let inputRow = add("Input", action: #selector(openSoundInputSettings))
-            inputRow.attributedTitle = withValue("Input", inputDevice)
-            inputRow.toolTip = "Current input device. Click to open System Settings → Sound → Input."
+        if !inputDevice.isEmpty || !inputDevices.isEmpty {
+            let inputRow = add("Input")
+            let label = inputDevice.isEmpty ? "System default" : inputDevice
+            inputRow.attributedTitle = withValue("Input", label)
+            inputRow.submenu = inputDeviceMenu()
         }
         menu.addItem(.separator())
 
@@ -1440,9 +1458,60 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func inputDeviceMenu() -> NSMenu {
+        let menu = NSMenu()
+        let selected = InputAudio.pickerSelection(
+            selected: settings["audio.device"] as? String ?? "",
+            devices: inputDevices
+        )
+        let defaultName = inputDevices.first(where: \.isDefault)?.name ?? currentInputDevice ?? ""
+        let defaultItem = NSMenuItem(
+            title: InputAudio.systemDefaultLabel(defaultName: defaultName),
+            action: #selector(chooseSetting(_:)),
+            keyEquivalent: ""
+        )
+        defaultItem.target = self
+        defaultItem.representedObject = ["audio.device", ""]
+        defaultItem.state = selected.isEmpty ? .on : .off
+        menu.addItem(defaultItem)
+
+        if !inputDevices.isEmpty {
+            menu.addItem(.separator())
+            for device in inputDevices {
+                let row = NSMenuItem(title: device.name, action: #selector(chooseSetting(_:)), keyEquivalent: "")
+                row.target = self
+                row.representedObject = ["audio.device", device.uid]
+                row.state = selected == device.uid ? .on : .off
+                menu.addItem(row)
+            }
+        }
+        if InputAudio.isSelectedMissing(selected: selected, devices: inputDevices) {
+            menu.addItem(.separator())
+            let missing = NSMenuItem(
+                title: "\(selected) (disconnected — using default)",
+                action: nil,
+                keyEquivalent: ""
+            )
+            missing.state = .on
+            missing.isEnabled = false
+            menu.addItem(missing)
+        }
+        menu.addItem(.separator())
+        let soundRow = NSMenuItem(title: "Sound Settings…", action: #selector(openSoundInputSettings), keyEquivalent: "")
+        soundRow.target = self
+        menu.addItem(soundRow)
+        return menu
+    }
+
     private func loadInputDevice() {
-        currentInputDevice = InputAudio.currentInputDevice(
-            historyURL: home.appendingPathComponent("history/history.sqlite"))
+        inputDevices = InputAudio.inputDevices()
+        let fallback = InputAudio.currentInputDevice(
+            historyURL: home.appendingPathComponent("history/history.sqlite")) ?? ""
+        let selected = settings["audio.device"] as? String ?? ""
+        let effective = InputAudio.effectiveInputName(
+            selected: selected, devices: inputDevices, fallbackName: fallback
+        )
+        currentInputDevice = effective.isEmpty ? nil : effective
     }
 
     @objc private func openSoundInputSettings() {
@@ -1971,6 +2040,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.hotkey, settings["hotkey.key"] as? String ?? "fn")
         assign(\.pillStyle, pill.style.rawValue)
         assign(\.inputDevice, currentInputDevice ?? "")
+        assign(\.selectedInputDevice, settings["audio.device"] as? String ?? "")
+        assign(\.inputDevices, inputDevices)
         assign(\.liveWords, settings["transcription.live_transcript"] as? Bool ?? false)
         assign(\.wakeEnabled, settings["wake.enabled"] as? Bool ?? false)
         assign(\.wakePhrase, settings["wake.phrase"] as? String ?? "dictate")

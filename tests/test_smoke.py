@@ -5876,7 +5876,7 @@ class V2TSmokeTests(unittest.TestCase):
                 "transcription.preview": "backend", "transcription.preview_language": "auto",
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
                 "cleanup.mode": "casual", "cleanup.per_app": True, "cleanup.apps": {},
-                "hotkey.key": "alt_r", "audio.sample_rate": 16000,
+                "hotkey.key": "alt_r", "audio.sample_rate": 16000, "audio.device": "",
                 "behavior.pause_music": False, "behavior.save_history": True,
                 "behavior.keep_last_audio": True, "behavior.keep_audio_count": 10,
                 "ollama.url": "http://localhost:11434",

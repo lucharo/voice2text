@@ -147,6 +147,39 @@ func runTests() {
         check(menu.cancels == 2, "clicking MenuWarningView closes enclosing menu, got \(menu.cancels)")
         print("ok   MenuWarningView renders ⚠︎ + wrapped text + device detail and supports pointer + VoiceOver press")
     }
+
+    // 4. Device selection helpers match UID or CLI name, surface disconnected picks, and format default labels.
+    do {
+        let devices = [
+            InputDeviceInfo(uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone", isDefault: true),
+            InputDeviceInfo(uid: "USB-MIC-1", name: "Blue Yeti", isDefault: false),
+        ]
+        check(InputAudio.pickerSelection(selected: "", devices: devices) == "",
+              "blank selection maps to System default")
+        check(InputAudio.pickerSelection(selected: "USB-MIC-1", devices: devices) == "USB-MIC-1",
+              "exact UID matches connected device")
+        check(InputAudio.pickerSelection(selected: "blue yeti", devices: devices) == "USB-MIC-1",
+              "case-insensitive CLI name resolves to live UID")
+        check(InputAudio.pickerSelection(selected: "Missing Headset", devices: devices) == "Missing Headset",
+              "disconnected mic keeps its configured value visible")
+        check(!InputAudio.isSelectedMissing(selected: "", devices: devices),
+              "blank selection is never missing")
+        check(!InputAudio.isSelectedMissing(selected: "USB-MIC-1", devices: devices),
+              "connected device is not missing")
+        check(InputAudio.isSelectedMissing(selected: "Missing Headset", devices: devices),
+              "unconnected configured mic is flagged missing")
+        check(InputAudio.effectiveInputName(selected: "USB-MIC-1", devices: devices, fallbackName: "Other") == "Blue Yeti",
+              "effectiveInputName uses matched device name")
+        check(InputAudio.effectiveInputName(selected: "Missing Headset", devices: devices, fallbackName: "Other") == "MacBook Pro Microphone",
+              "effectiveInputName falls back to live default when selected mic is missing")
+        check(InputAudio.systemDefaultLabel(defaultName: "MacBook Pro Microphone") == "System default (MacBook Pro Microphone)",
+              "systemDefaultLabel includes active default name")
+        check(InputAudio.systemDefaultLabel(defaultName: "   ") == "System default",
+              "systemDefaultLabel omits parentheses when default name is blank")
+        // Smoke check live CoreAudio enumeration without requiring any specific hardware.
+        _ = InputAudio.inputDevices()
+        print("ok   InputAudio resolves configured microphones, disconnected states, and default labels")
+    }
 }
 
 @main

@@ -171,6 +171,8 @@ final class AppState: ObservableObject {
     /// The pill's placement (`Pill.style`'s raw value), the input the engine records from, and live words.
     @Published var pillStyle = "caret"
     @Published var inputDevice = ""
+    @Published var selectedInputDevice = ""
+    @Published var inputDevices: [InputDeviceInfo] = []
     @Published var liveWords = false
     /// The wake phrase (wake.enabled, wake.phrase, wake.silence_s). Nothing shows it listening beyond macOS's
     /// orange microphone dot (Luis, 19 Dec 2026).

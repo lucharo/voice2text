@@ -95,6 +95,7 @@ class Config:
     app_modes: dict[str, str] = field(default_factory=dict)  # app name or bundle id -> processing mode
     hotkey: str = "fn"
     sample_rate: int = 16000
+    input_device: str = ""  # blank = system default; otherwise CoreAudio UID or device name
     pause_music: bool = False
     save_history: bool = True
     keep_last_audio: bool = True  # run/recordings/ (last N) and run/last-recording.wav
@@ -429,7 +430,7 @@ _SECTIONS = {
         "per_app": "cleanup_per_app",
     },
     "hotkey": {"key": "hotkey"},
-    "audio": {"sample_rate": "sample_rate"},
+    "audio": {"sample_rate": "sample_rate", "device": "input_device"},
     "behavior": {
         "pause_music": "pause_music",
         "save_history": "save_history",
@@ -513,7 +514,7 @@ def _validate(cfg: Config) -> None:
     ):
         if not isinstance(getattr(cfg, attr), bool):
             raise SystemExit(f"{attr} must be true or false")
-    for attr in ("stt_model", "cleanup_model", "ollama_url"):
+    for attr in ("stt_model", "cleanup_model", "ollama_url", "input_device"):
         if not isinstance(getattr(cfg, attr), str):
             raise SystemExit(f"{attr} must be a string")
     if not isinstance(cfg.app_modes, dict):
@@ -564,6 +565,7 @@ key = "fn"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ct
 
 [audio]
 sample_rate = 16000
+device = ""            # blank = system default microphone; or a CoreAudio UID / device name
 
 [behavior]
 pause_music = false
@@ -662,6 +664,8 @@ def _parse_setting(setting: str, raw: str) -> tuple[str, str, str, object, str |
         return section, key, field, value, str(value)
     if field == "hotkey":
         raw = _hotkey_value(raw)
+    if field == "input_device":
+        raw = raw.strip()
     # A JSON string is a TOML basic string; ensure_ascii would write an emoji
     # as a surrogate pair, which TOML rejects.
     return section, key, field, raw, json.dumps(raw, ensure_ascii=False)

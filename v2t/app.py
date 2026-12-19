@@ -483,11 +483,9 @@ def _input_nominal_rate(device: int | None) -> float | None:
     return rate.value
 
 
-def _device_name(device: int | None) -> str | None:
-    """CoreAudio's name for `device`, read live (PortAudio's list is a snapshot, which
-    still names a microphone that has gone away)."""
-    name = ctypes.c_void_p(0)  # a CFStringRef the caller owns
-    if device is None or not _audio_property(device, b"lnam", name) or not name.value:
+def _cfstring_value(pointer: ctypes.c_void_p) -> str | None:
+    """Decode and release a CFStringRef owned by the caller."""
+    if not pointer.value:
         return None
     try:
         foundation = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -496,14 +494,156 @@ def _device_name(device: int | None) -> str | None:
         foundation.CFRelease.argtypes = [ctypes.c_void_p]
         text = ctypes.create_string_buffer(512)
         try:
-            ok = foundation.CFStringGetCString(name, text, len(text), 0x08000100)  # UTF-8
+            ok = foundation.CFStringGetCString(pointer, text, len(text), 0x08000100)  # UTF-8
         finally:
-            foundation.CFRelease(name)
+            foundation.CFRelease(pointer)
     except (OSError, AttributeError):
         return None
     if not ok:
         return None
     return text.value.decode("utf-8", "replace") or None
+
+
+def _device_name(device: int | None) -> str | None:
+    """CoreAudio's name for `device`, read live (PortAudio's list is a snapshot, which
+    still names a microphone that has gone away)."""
+    name = ctypes.c_void_p(0)  # a CFStringRef the caller owns
+    if device is None or not _audio_property(device, b"lnam", name):
+        return None
+    return _cfstring_value(name)
+
+
+def _device_uid(device: int | None) -> str | None:
+    """CoreAudio's stable UID for `device`, read live."""
+    uid = ctypes.c_void_p(0)  # a CFStringRef the caller owns
+    if device is None or not _audio_property(device, b"uid ", uid):
+        return None
+    return _cfstring_value(uid)
+
+
+def _device_has_input_channels(device: int) -> bool:
+    """Whether `device` exposes at least one CoreAudio input channel."""
+    get = _core_audio_get()
+    if get is None:
+        return False
+    # CoreAudio.framework: kAudioDevicePropertyStreamConfiguration ('slay'),
+    # kAudioObjectPropertyScopeInput ('inpt'), element 0.
+    address = _PropertyAddress(
+        int.from_bytes(b"slay", "big"), int.from_bytes(b"inpt", "big"), 0
+    )
+    size = ctypes.c_uint32(0)
+    try:
+        lib = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+        lib.AudioObjectGetPropertyDataSize.argtypes = [
+            ctypes.c_uint32,
+            ctypes.POINTER(_PropertyAddress),
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        lib.AudioObjectGetPropertyDataSize.restype = ctypes.c_int32
+        if lib.AudioObjectGetPropertyDataSize(device, ctypes.byref(address), 0, None, ctypes.byref(size)) != 0 or size.value < 24:
+            return False
+        raw = ctypes.create_string_buffer(size.value)
+        if get(device, ctypes.byref(address), 0, None, ctypes.byref(size), raw) != 0:
+            return False
+        # AudioBufferList: UInt32 mNumberBuffers, 4 bytes padding (64-bit), then AudioBuffer[]
+        # where each AudioBuffer is (UInt32 mNumberChannels, UInt32 mDataByteSize, void *mData) = 16 bytes.
+        count = ctypes.c_uint32.from_buffer(raw, 0).value
+        offset = 8
+        for _ in range(count):
+            if offset + 16 > len(raw):
+                break
+            if ctypes.c_uint32.from_buffer(raw, offset).value > 0:
+                return True
+            offset += 16
+    except (OSError, ctypes.ArgumentError, ValueError):
+        return False
+    return False
+
+
+def _coreaudio_input_devices() -> list[tuple[int, str, str]]:
+    """Live CoreAudio input devices as `(device_id, uid, name)` tuples in system order."""
+    get = _core_audio_get()
+    if get is None:
+        return []
+    try:
+        lib = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+        lib.AudioObjectGetPropertyDataSize.argtypes = [
+            ctypes.c_uint32,
+            ctypes.POINTER(_PropertyAddress),
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        lib.AudioObjectGetPropertyDataSize.restype = ctypes.c_int32
+        # kAudioHardwarePropertyDevices ('dev#') on kAudioObjectSystemObject (1)
+        address = _PropertyAddress(
+            int.from_bytes(b"dev#", "big"), int.from_bytes(b"glob", "big"), 0
+        )
+        size = ctypes.c_uint32(0)
+        if lib.AudioObjectGetPropertyDataSize(1, ctypes.byref(address), 0, None, ctypes.byref(size)) != 0 or size.value < 4:
+            return []
+        count = size.value // 4
+        device_ids = (ctypes.c_uint32 * count)()
+        if get(1, ctypes.byref(address), 0, None, ctypes.byref(size), device_ids) != 0:
+            return []
+    except (OSError, ctypes.ArgumentError):
+        return []
+    devices: list[tuple[int, str, str]] = []
+    for dev_id in device_ids:
+        if not dev_id or not _device_has_input_channels(dev_id):
+            continue
+        uid = _device_uid(dev_id) or ""
+        name = _device_name(dev_id) or ""
+        if uid or name:
+            devices.append((dev_id, uid, name))
+    return devices
+
+
+def _match_coreaudio_device(
+    configured: str, devices: list[tuple[int, str, str]]
+) -> tuple[int, str, str] | None:
+    """Find `configured` (exact UID, else case-insensitive name) among CoreAudio input devices."""
+    wanted = configured.strip()
+    if not wanted:
+        return None
+    for entry in devices:
+        if entry[1] and entry[1] == wanted:
+            return entry
+    folded = wanted.casefold()
+    for entry in devices:
+        if entry[2] and entry[2].casefold() == folded:
+            return entry
+    return None
+
+
+def _portaudio_input_index(
+    ca_match: tuple[int, str, str] | None,
+    configured: str,
+    ca_devices: list[tuple[int, str, str]],
+    pa_devices: list[dict],
+) -> tuple[int | None, str | None]:
+    """Map a CoreAudio input device (or configured name) to `(portaudio_index, name)`."""
+    target_name = ca_match[2] if ca_match is not None else configured.strip()
+    if not target_name:
+        return None, None
+    folded = target_name.casefold()
+    pa_matches = [
+        (idx, str(dev["name"]))
+        for idx, dev in enumerate(pa_devices)
+        if dev.get("max_input_channels", 0) > 0 and str(dev.get("name", "")).casefold() == folded
+    ]
+    if not pa_matches:
+        return None, None
+    if len(pa_matches) == 1 or ca_match is None:
+        return pa_matches[0]
+    same_name_ca = [d for d in ca_devices if d[2].casefold() == folded]
+    try:
+        ordinal = same_name_ca.index(ca_match)
+    except ValueError:
+        ordinal = 0
+    return pa_matches[min(ordinal, len(pa_matches) - 1)]
 
 
 class RateMeter:
@@ -1028,7 +1168,8 @@ class VoiceToText:
         self.from_listener = False  # the recording takes the wake listener's blocks, none from a stream of its own
         self.input_device: str | None = None  # device the current recording uses
         self.open_phases: tuple[float, float, float] | None = None  # last open: devices, open, start
-        self.devices_input_id: int | None = None  # CoreAudio's default input at PortAudio's last init
+        self.devices_input_id: int | None = None  # target CoreAudio input at PortAudio's last init
+        self.missing_input_notice = ""  # shown once when a configured microphone is disconnected
         # After a tap the stream stays open, taking no frames, until a second tap could
         # no longer come (DOUBLE_TAP_S), so a double tap opens the microphone once.
         self.parked = False
@@ -1405,6 +1546,10 @@ class VoiceToText:
             logger.error(f"Could not apply the new settings in place ({error}); restarting v2t")
             self._reload()
             return
+        if "input_device" in changed:
+            if self.parked:
+                self._close_stream()
+            self.devices_input_id = None  # force device resolution against the new setting
         if any(name.startswith("wake_") for name in changed):
             self._start_wake()  # on, off, or listening for a new phrase
         with self.lifecycle_lock:
@@ -1485,6 +1630,17 @@ class VoiceToText:
             self._send_live({"level": round(self.level_peak, 5)})
             self.level_peak, self.level_sent_at = 0.0, now
 
+    def _target_input_id(self) -> int | None:
+        """CoreAudio ID of the microphone a recording should use right now: the
+        configured `audio.device` when connected, else the system default input."""
+        configured = self.cfg.input_device.strip()
+        if not configured:
+            return _default_input_id()
+        match = _match_coreaudio_device(configured, _coreaudio_input_devices())
+        if match is not None:
+            return match[0]
+        return _default_input_id()
+
     def _refresh_audio_devices(self) -> None:
         """Re-read the device list so the stream follows the current default mic.
 
@@ -1497,7 +1653,7 @@ class VoiceToText:
         the snapshot is stale and after an open that failed.
         """
         self.devices_input_id = None  # a failed re-init is retried next time
-        current = _default_input_id()
+        current = self._target_input_id()
         if (self.wake is not None or self.wake_retired) and not self._wake_streams_closed(MIC_REOPEN_WAIT_S):
             # a listener stream would not survive PortAudio's re-init, and re-initialising while one still stops
             # hangs (PortAudio#1174): this open fails as any open on a stuck microphone does
@@ -1515,18 +1671,18 @@ class VoiceToText:
         self.wake_retired = []  # all closed: _wake_streams_closed said so
 
     def _devices_current(self) -> bool:
-        """Whether PortAudio's snapshot was taken with the default input CoreAudio
+        """Whether PortAudio's snapshot was taken with the target input CoreAudio
         reports now. Re-initialising PortAudio before every open (#14) made each
         open a cold one, and a double tap opened the microphone three times; a few
         milliseconds on a fresh process, seconds in an engine whose memory macOS
         had paged out (7 Nov: 0.68 s, 2.19 s and 1.77 s for one double tap)."""
-        current = _default_input_id()
+        current = self._target_input_id()
         return current is not None and current == self.devices_input_id
 
     def _input_changed(self) -> bool:
-        """Whether CoreAudio's default input is known to differ from the one PortAudio
+        """Whether the target CoreAudio input is known to differ from the one PortAudio
         last read (an unreadable one is not known to differ)."""
-        current = _default_input_id()
+        current = self._target_input_id()
         return current is not None and current != self.devices_input_id
 
     def _reopen_needed(self) -> bool:
@@ -1562,20 +1718,44 @@ class VoiceToText:
             finally:
                 self.starting = False
 
+    def _resolve_input_stream_device(self) -> tuple[int | None, str | None, str]:
+        """Resolve `cfg.input_device` to `(portaudio_index, display_name, fallback_notice)`."""
+        configured = self.cfg.input_device.strip()
+        if not configured:
+            return None, _default_input_name(), ""
+        ca_devices = _coreaudio_input_devices()
+        ca_match = _match_coreaudio_device(configured, ca_devices)
+        pa_devices = list(sd.query_devices())
+        pa_index, pa_name = _portaudio_input_index(ca_match, configured, ca_devices, pa_devices)
+        if pa_index is not None:
+            return pa_index, pa_name, ""
+        fallback_name = _default_input_name()
+        label = ca_match[2] if ca_match is not None else configured
+        logger.warning(
+            f"Configured microphone {label!r} is unavailable; falling back to "
+            f"{fallback_name or 'system default'}"
+        )
+        notice = f"Using {fallback_name or 'default'} ({label} unavailable)"
+        return None, fallback_name, notice
+
     def _open_stream(self, refresh: bool) -> tuple[float, float, float]:
         """Open and start a new input stream; (devices, open, start) seconds."""
         began = time.perf_counter()
         if refresh:
             self._refresh_audio_devices()
         # named afresh for each stream this opens: a dictation the phrase started set the Mac's own mic's name
-        self.input_device = _default_input_name()
+        device_index, device_name, self.missing_input_notice = self._resolve_input_stream_device()
+        self.input_device = device_name
         refreshed_at = time.perf_counter()
-        self.stream = sd.InputStream(
-            samplerate=self.cfg.sample_rate,
-            channels=1,
-            dtype="float32",
-            callback=self.audio_callback,
-        )
+        stream_kwargs: dict = {
+            "samplerate": self.cfg.sample_rate,
+            "channels": 1,
+            "dtype": "float32",
+            "callback": self.audio_callback,
+        }
+        if device_index is not None:
+            stream_kwargs["device"] = device_index
+        self.stream = sd.InputStream(**stream_kwargs)
         created_at = time.perf_counter()
         self.recording = True
         self.stream.start()
@@ -1670,7 +1850,13 @@ class VoiceToText:
             self._withdraw_undo()
             self.level_peak = self.level_sent_at = 0.0  # none of the last recording's
             self.warning = ""  # the last dictation's; a tap or chord keeps it
-            self.notice, self.input_checked_at = "", time.perf_counter()
+            if self.missing_input_notice:
+                self.notice = self.missing_input_notice
+                self.notice_until = time.perf_counter() + NOTICE_S
+                self.missing_input_notice = ""
+            else:
+                self.notice = ""
+            self.input_checked_at = time.perf_counter()
             self.partial = ""
             if self.cfg.pause_music:
                 result = subprocess.run(
@@ -1720,7 +1906,7 @@ class VoiceToText:
         if now - self.input_checked_at < INPUT_CHECK_S:
             return
         self.input_checked_at = now
-        current = _default_input_id()
+        current = self._target_input_id()
         changed = current is not None and self.recording_input_id is not None and current != self.recording_input_id
         if changed and _device_name(self.recording_input_id) is not None:
             # the microphone recording is still there, so the stream stays on it (a new

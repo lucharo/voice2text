@@ -114,6 +114,11 @@ final class Shots {
         state.dictionary = PersonalDictionary(file: data.appendingPathComponent("home/dictionary.txt"), writer: "mac",
                                               recordsChanges: false)
         state.inputDevice = "MacBook Pro Microphone"
+        state.inputDevices = [
+            InputDeviceInfo(uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone", isDefault: true),
+            InputDeviceInfo(uid: "USB-MIC-1", name: "Blue Yeti", isDefault: false),
+        ]
+        state.selectedInputDevice = (json["settings"] as? [String: Any])?["audio.device"] as? String ?? ""
         state.liveWords = (json["settings"] as? [String: Any])?["transcription.live_transcript"] as? Bool ?? false
         state.dictionarySyncAvailable = true
         state.dictionarySyncOn = true
