@@ -2441,8 +2441,9 @@ class VoiceToText:
             logger.warning("Wake phrase: this Mac has no microphone of its own, so v2t is not listening for it")
             return
         listener = wake.Listener(
-            heard=lambda piece, ended_at: self.jobs.put(wake.Heard(piece, ended_at, self.wake_generation)),
+            heard=self.jobs.put,
             busy=lambda: self.recording or self.starting or self.processing,
+            generation=lambda: self.wake_generation,
             device=device,
             name=str(devices[device].get("name", "")) if device is not None else "",
         )
@@ -2471,6 +2472,14 @@ class VoiceToText:
     def _check_wake(self, heard: wake.Heard) -> None:
         """On the model thread: transcribe a piece the listener heard and start a hands-free dictation when it
         opens with the phrase. Nothing it hears is logged or kept unless it is the phrase."""
+        listener = self.wake
+        try:
+            self._consider_wake(heard)
+        finally:
+            if listener is not None:
+                listener.decided(heard.ended)  # the audio after it need not be kept for it any more
+
+    def _consider_wake(self, heard: wake.Heard) -> None:
         with self.lifecycle_lock:
             busy = (self.stopping or self.reloading or self.recording or self.starting or self.processing
                     or self.stt is None or self.stt_pending or self.wake is None
@@ -2490,6 +2499,8 @@ class VoiceToText:
             # it starts with the piece that held the phrase ("start dictating, buy milk" in one breath) and what came
             # after it; the phrase itself is taken off its text (_deliver)
             self._start_from_wake(heard, listener)
+            if not self.recording:
+                logger.warning("Heard the wake phrase but could not start the dictation (busy, or too far behind)")
 
     def _start_from_wake(self, heard: wake.Heard, listener: wake.Listener) -> None:
         """A hands-free dictation from the wake phrase. It records from the listener's own stream, handed over
@@ -2510,11 +2521,12 @@ class VoiceToText:
                     or heard.generation != self.wake_generation):  # a recording began while it was transcribed
                 return
             self.trigger = "wake"
-            if not listener.take(heard.ended_at, begin):
+            if not listener.take(heard.ended, begin):
                 return
             self.latched = True  # the hotkey stops it, as it stops a double-tap's dictation
             silent = lambda: threading.Thread(target=self._wake_silence, name="v2t-wake-silence", daemon=True).start()  # noqa: E731
-            self.wake_meter = wake.SilenceMeter(listener.floor_db(), self.cfg.wake_silence_s, silent)
+            # against the room before the phrase: speech said since has filled the listener's level history
+            self.wake_meter = wake.SilenceMeter(heard.floor_db, self.cfg.wake_silence_s, silent)
             self._set_state("recording", partial=self.partial)
 
     def _record_from(self, listener: wake.Listener, show: bool, resume) -> None:

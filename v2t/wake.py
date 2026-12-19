@@ -18,12 +18,24 @@ RATE = 16000
 
 
 class Heard(NamedTuple):
-    """A piece of speech the listener heard (16 kHz), for the engine's model thread: when it ended (listener clock),
-    and the engine's recording count then, so a piece heard before a dictation is never acted on after it."""
+    """A piece of speech the listener heard (16 kHz), for the engine's model thread: the listener's sample count
+    where it ended (`Listener.take` continues from exactly there), the room's noise floor before it began, and the
+    engine's recording count then, so a piece heard before a dictation is never acted on after it."""
 
     piece: np.ndarray
-    ended_at: float
+    ended: int
+    floor_db: float
     generation: int = 0
+
+
+class Piece(NamedTuple):
+    """One stretch of speech, with the sample count (since the segmenter began) where it ended, and the room's noise
+    floor just before it began: what a dictation it starts measures silence against, before its own speech fills
+    the level history."""
+
+    audio: np.ndarray
+    end: int
+    floor_db: float
 
 
 def resample(audio: np.ndarray, rate: int, to: int) -> np.ndarray:
@@ -66,6 +78,8 @@ class Segmenter:
         self.piece: list[np.ndarray] = []
         self.loud = 0  # speech frames in a row before a piece starts
         self.quiet = 0  # frames without speech since the last one, inside a piece
+        self.position = 0  # samples consumed into frames
+        self.start_floor = floor_dbfs  # the room's floor when the piece in hand began
 
     @staticmethod
     def level(frame: np.ndarray) -> float:
@@ -73,41 +87,52 @@ class Segmenter:
 
     def feed(self, audio: np.ndarray) -> list[np.ndarray]:
         """Takes 16 kHz mono float32; returns the pieces this audio completed."""
+        return [piece.audio for piece in self.pieces(audio)]
+
+    def pieces(self, audio: np.ndarray) -> list[Piece]:
+        """As `feed`, with where each piece ended and the room's floor before it."""
         self.pending = np.concatenate([self.pending, np.asarray(audio, dtype=np.float32).reshape(-1)])
         done = []
         while len(self.pending) >= self.FRAME:
             frame, self.pending = self.pending[: self.FRAME], self.pending[self.FRAME :]
+            self.position += self.FRAME
             done += self._frame(frame)
         return done
 
     def flush(self) -> list[np.ndarray]:
-        return self._end() if self.piece else []
+        return [piece.audio for piece in self._end()] if self.piece else []
 
-    def _frame(self, frame: np.ndarray) -> list[np.ndarray]:
+    def floor(self) -> float:
+        """The room's noise floor now: the quiet end of the last 3 s."""
+        return float(np.percentile(self.history, 20)) if len(self.history) >= 10 else self.floor_dbfs
+
+    def _frame(self, frame: np.ndarray) -> list[Piece]:
         level = self.level(frame)
         floor = float(np.percentile(self.history, 20)) if len(self.history) >= 10 else level
         speech = level > max(floor + self.margin_db, self.floor_dbfs)
-        self.history.append(level)
         if not self.piece:
             self.loud = self.loud + 1 if speech else 0
             if self.loud >= 2:  # two in a row: speech, with its onset kept
+                self.start_floor = self.floor()  # before this speech joins the history
                 self.piece = [*self.before, frame]
                 self.before.clear()
                 self.quiet = 0
             else:
                 self.before.append(frame)
+            self.history.append(level)
             return []
+        self.history.append(level)
         self.piece.append(frame)
         self.quiet = 0 if speech else self.quiet + 1
         if self.quiet >= self.hangover or len(self.piece) >= self.max_frames:
             return self._end()
         return []
 
-    def _end(self) -> list[np.ndarray]:
+    def _end(self) -> list[Piece]:
         piece, self.piece, self.loud = self.piece, [], 0
         voiced = len(piece) - self.quiet
         self.quiet = 0
-        return [np.concatenate(piece)] if voiced >= self.min_frames else []
+        return [Piece(np.concatenate(piece), self.position, self.start_floor)] if voiced >= self.min_frames else []
 
 
 def words(text: str) -> list[str]:
@@ -194,30 +219,32 @@ def others_recording(own_pids: set[int]) -> bool:
 
 class Listener:
     """Keeps the Mac's own microphone open (at 16 kHz) while the engine is idle, cuts what it hears into speech
-    pieces and hands each to `heard(piece, ended_at)`, which the engine transcribes on its model thread.
+    pieces and hands each to `heard(Heard)`, which the engine transcribes on its model thread.
 
-    While any dictation records or is processed (`busy()`), it hands nothing on. It keeps its last few seconds, so
-    the engine can start a dictation from the words said right after the phrase (`since`). Its own stream, apart
-    from the dictation's: the dictation may record from another input, and closing this one on every key press would
-    slow each start.
+    While any dictation records or is processed (`busy()`), it hands nothing on. It keeps its last few seconds, and
+    everything after a piece the engine has not decided on yet (up to `MAX_KEEP_S`), so a dictation the phrase starts
+    gets every word said after it (`take`). Positions are sample counts, so nothing is lost or given twice. Its own
+    stream, apart from the dictation's: the dictation may record from another input, and closing this one on every
+    key press would slow each start.
     """
 
     KEEP_S = 4.0
+    MAX_KEEP_S = 30.0  # a model this far behind: the candidate is dropped rather than started with words missing
 
-    def __init__(self, heard, busy, *, device: int | None, name: str = "", open_stream=None, clock=None):
+    def __init__(self, heard, busy, *, device: int | None, name: str = "", generation=lambda: 0, open_stream=None):
         import queue
         import threading
-        import time
 
-        self.heard, self.busy = heard, busy
+        self.heard, self.busy, self.generation = heard, busy, generation
         self.device, self.rate, self.name = device, RATE, name
-        self.clock = clock or time.monotonic
+        self.blocks: queue.Queue = queue.Queue()
+        self.recent: collections.deque[tuple[int, np.ndarray]] = collections.deque()  # (first sample, block)
+        self.recent_lock = threading.Lock()
+        self.position = 0  # samples received
+        self.pending: set[int] = set()  # where pieces the engine has not decided on ended
+        self.segmenter = Segmenter()
         # while a dictation the phrase started records: every block, handed on as it comes (see `take`)
         self.forward = None
-        self.blocks: queue.Queue = queue.Queue()
-        self.recent: collections.deque[tuple[float, np.ndarray]] = collections.deque()
-        self.recent_lock = threading.Lock()
-        self.segmenter = Segmenter()
         self.stream = None
         self.open_stream = open_stream or self._open
         self.worker: threading.Thread | None = None
@@ -269,54 +296,66 @@ class Listener:
         self.blocks.put(None)
 
     def _callback(self, indata, frame_count, time_info, status) -> None:
-        self.blocks.put((self.clock(), indata[:, 0].copy()))  # the CoreAudio thread only queues
+        self.blocks.put(indata[:, 0].copy())  # the CoreAudio thread only queues
 
-    def since(self, at: float) -> np.ndarray:
-        """What the microphone heard from `at` (the listener's clock) until now, at 16 kHz."""
+    def take(self, ended: int, begin) -> bool:
+        """Hand a dictation everything heard from sample `ended` on, then every later block: `begin(audio)` starts it
+        (setting `forward`) and says whether it did. Under the lock `feed` holds, so no block is lost or given twice;
+        False, with nothing begun, when that audio is no longer all kept."""
         with self.recent_lock:
-            return self._since(at)
+            audio = self._from(ended)
+            return audio is not None and bool(begin(audio))
 
-    def take(self, at: float, begin) -> bool:
-        """Hand a dictation what was heard since `at`, then every later block: `begin(audio)` starts it (setting
-        `forward`) and says whether it did. Under the lock `feed` holds, so no block is lost or given twice."""
+    def decided(self, ended: int) -> None:
+        """The engine is done with the piece that ended at `ended`: its audio need not be kept for it any more."""
         with self.recent_lock:
-            return bool(begin(self._since(at)))
+            self.pending.discard(ended)
 
-    def _since(self, at: float) -> np.ndarray:
-        kept = [(start, block) for start, block in self.recent if start + len(block) / self.rate > at]
+    def _from(self, ended: int) -> np.ndarray | None:
+        if self.recent and self.recent[0][0] > ended:
+            return None  # evicted: the dictation would start with words missing
+        kept = [(start, block) for start, block in self.recent if start + len(block) > ended]
         if not kept:
             return np.zeros(0, dtype=np.float32)
-        audio = np.concatenate([block for _start, block in kept])
-        return audio[max(0, int(round((at - kept[0][0]) * self.rate))):]
+        return np.concatenate([block for _start, block in kept])[max(0, ended - kept[0][0]):]
 
     def floor_db(self) -> float:
-        """The room's noise floor, as the segmenter has it now: what a dictation's silence is measured against."""
-        history = self.segmenter.history
-        return float(np.percentile(history, 20)) if len(history) >= 10 else self.segmenter.floor_dbfs
+        return self.segmenter.floor()
 
     def _work(self) -> None:
         while self.running:
-            item = self.blocks.get()
-            if item is None:
+            block = self.blocks.get()
+            if block is None:
                 return
-            self.feed(*item)
+            self.feed(block)
 
-    def feed(self, at: float, block: np.ndarray) -> None:
-        """One block from the microphone, `at` the time it came: kept, then cut into pieces unless the engine is
-        busy with a dictation."""
+    def feed(self, block: np.ndarray) -> None:
+        """One block from the microphone: kept, handed to a dictation the phrase started, then cut into pieces
+        unless the engine is busy with a dictation."""
         with self.recent_lock:
-            self.recent.append((at, block))
-            while self.recent and self.recent[0][0] < at - self.KEEP_S:
+            self.recent.append((self.position, block))
+            self.position += len(block)
+            # keep the last KEEP_S, and back to the oldest piece not decided on, but never more than MAX_KEEP_S
+            oldest = min(self.pending, default=self.position)
+            keep = max(int(self.KEEP_S * self.rate), self.position - oldest)
+            keep = min(keep, int(self.MAX_KEEP_S * self.rate))
+            while self.recent and self.recent[0][0] + len(self.recent[0][1]) < self.position - keep:
                 self.recent.popleft()
             forward = self.forward
             if forward is not None:
                 forward(block)
-        if self.busy():
-            self.segmenter.piece, self.segmenter.loud = [], 0  # nothing said during a dictation is a phrase
+        if self.busy():  # nothing said during a dictation is a phrase; the segmenter starts again after it, in step
+            segmenter = self.segmenter
+            segmenter.piece, segmenter.loud, segmenter.quiet = [], 0, 0
+            segmenter.before.clear()
+            segmenter.pending = np.zeros(0, dtype=np.float32)
+            segmenter.position = self.position
             return
-        end = at + len(block) / self.rate
-        for piece in self.segmenter.feed(block):
-            self.heard(piece, end)
+        for piece in self.segmenter.pieces(block):
+            # the segmenter counts the same samples from the same start, so its positions are ours
+            with self.recent_lock:
+                self.pending.add(piece.end)
+            self.heard(Heard(piece.audio, piece.end, piece.floor_db, self.generation()))
 
 
 class SilenceMeter:

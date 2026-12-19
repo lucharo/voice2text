@@ -291,9 +291,12 @@ def main() -> None:
             audio = load(path)
             audio_s += len(audio) / RATE
             found = detect(kws, audio)
-            entry = by_kind.setdefault(kind, {"hours": 0.0, "false_starts": 0, "by_word": {}})
+            # exact and close matching are two ways of deciding, each counted on its own: one segment that matches
+            # word for word also matches closely, and adding the two would count one false start twice
+            entry = by_kind.setdefault(kind, {"hours": 0.0, "false_starts": 0, "false_starts_close": 0, "by_word": {}})
             entry["hours"] += len(audio) / RATE / 3600
-            entry["false_starts"] += len(found)
+            entry["false_starts"] += sum(1 for r, _ in found if not r.endswith("~"))
+            entry["false_starts_close"] += sum(1 for r, _ in found if r.endswith("~"))
             for r, t in found:
                 entry["by_word"][r] = entry["by_word"].get(r, 0) + 1
                 if len(examples) < 40:
@@ -301,6 +304,7 @@ def main() -> None:
         cpu = time.process_time() - cpu0
         for entry in by_kind.values():
             entry["per_hour"] = round(entry["false_starts"] / entry["hours"], 2) if entry["hours"] else None
+            entry["per_hour_close"] = round(entry["false_starts_close"] / entry["hours"], 2) if entry["hours"] else None
             entry["hours"] = round(entry["hours"], 2)
         report["false_starts"] = by_kind
         report["false_start_examples"] = examples
