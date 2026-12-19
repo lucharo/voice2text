@@ -1845,6 +1845,20 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appState.requestMicrophone = { [weak self] in self?.openMicrophone() }
         appState.requestAccessibility = { [weak self] in self?.openAccessibility() }
         appState.openKeyboardSettings = { [weak self] in self?.openKeyboardSettings() }
+        appState.choosePill = { [weak self] raw in
+            guard let self, let style = PillStyle(rawValue: raw) else { return }
+            self.pill.style = style
+            self.rendered = ""
+            self.refresh()  // as the menu's Pill submenu: a dictation in progress reappears in the new style
+        }
+        appState.openSoundSettings = { [weak self] in self?.openSoundInputSettings() }
+        appState.openDictionaryFile = { [weak self] in self?.openDictionary() }
+        appState.setDictionarySync = { [weak self] on in
+            MainActor.assumeIsolated { self?.dictionarySync.enabled = on }
+        }
+        // the Mac's sync dates changes from the file itself, so the window notes none of its own
+        appState.dictionary = PersonalDictionary(file: home.appendingPathComponent("dictionary.txt"), writer: "mac",
+                                                 recordsChanges: false)
         appState.finishOnboarding = { [weak self] in
             UserDefaults.standard.set(true, forKey: "onboardingDone")
             self?.appState.onboarding = nil
@@ -1936,6 +1950,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.cleanupEngine, settings["cleanup.engine"] as? String ?? "")
         assign(\.cleanupModel, settings["cleanup.model"] as? String ?? "")
         assign(\.hotkey, settings["hotkey.key"] as? String ?? "fn")
+        assign(\.pillStyle, pill.style.rawValue)
+        assign(\.inputDevice, currentInputDevice ?? "")
+        assign(\.liveWords, settings["transcription.live_transcript"] as? Bool ?? false)
+        MainActor.assumeIsolated {
+            assign(\.dictionarySyncAvailable, dictionarySync.status != .unavailable)
+            assign(\.dictionarySyncOn, dictionarySync.enabled)
+            assign(\.dictionarySyncLine, dictionarySync.describe())
+        }
         if shown { assign(\.globeKeyConflict, globeKeyOpensSomething) }
         assign(\.speech, (models["transcription"] as? [[String: Any]] ?? []).map(ModelRow.init))
         assign(\.cleanup, (models["cleanup"] as? [[String: Any]] ?? []).map(ModelRow.init))

@@ -164,6 +164,16 @@ final class AppState: ObservableObject {
     @Published var engineInstallStatus = ""
     @Published var engineInstallError: String?
     @Published var startAtLogin = false
+    /// The pill's placement (`Pill.style`'s raw value), the input the engine records from, and live words.
+    @Published var pillStyle = "caret"
+    @Published var inputDevice = ""
+    @Published var liveWords = false
+    /// The dictionary's iCloud sync, as the menu's Dictionary submenu shows it.
+    @Published var dictionarySyncAvailable = false
+    @Published var dictionarySyncOn = false
+    @Published var dictionarySyncLine = ""
+    /// dictionary.txt, which the Dictionary page edits; nil until the menu app attaches it.
+    var dictionary: PersonalDictionary?
     /// Bytes in the recommended model's download folder while it downloads.
     @Published var downloadedBytes: Int64?
     @Published var section = WindowSection.models
@@ -182,6 +192,10 @@ final class AppState: ObservableObject {
     var requestMicrophone: () -> Void = {}
     var requestAccessibility: () -> Void = {}
     var openKeyboardSettings: () -> Void = {}
+    var choosePill: (String) -> Void = { _ in }
+    var openSoundSettings: () -> Void = {}
+    var openDictionaryFile: () -> Void = {}
+    var setDictionarySync: (Bool) -> Void = { _ in }
     var finishOnboarding: () -> Void = {}
     /// Imports a legacy transcriptions.jsonl into history.sqlite (through `v2t history`),
     /// then calls back; calls back at once when there is nothing to import.
@@ -225,6 +239,11 @@ final class AppState: ObservableObject {
             set: { mode in self.choose(mode.configPairs) }
         )
     }
+    var liveWordsSwitch: Binding<Bool> {
+        Binding(get: { self.liveWords }, set: { self.choose(["transcription.live_transcript", $0 ? "true" : "false"]) })
+    }
+    /// The placements the menu's Pill submenu offers (`PillStyle`), in words.
+    static let pillStyles = [("caret", "Near the text cursor"), ("bottom", "Bottom of the screen"), ("off", "Off")]
     var startAtLoginSwitch: Binding<Bool> {
         Binding(get: { self.startAtLogin }, set: { self.setStartAtLogin($0) })
     }

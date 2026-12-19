@@ -58,8 +58,9 @@ xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/EngineInstall.swift" "$repo/tests/native/EngineInstallTests.swift" \
   -framework ServiceManagement -o "$out/engine-install-tests"
 xcrun swiftc -parse-as-library -target "$target" \
-  "$repo/v2t/native/AppWindow.swift" "$repo/tests/native/OnboardingTests.swift" \
-  -framework AppKit -framework SwiftUI -lsqlite3 -o "$out/onboarding-tests"
+  "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "${dictionary[@]}" \
+  "$repo/tests/native/OnboardingTests.swift" \
+  -framework AppKit -framework CloudKit -framework SwiftUI -lsqlite3 -o "$out/onboarding-tests"
 "$out/dictionary-sync-tests"
 "$out/external-engine-tests"
 "$out/input-audio-tests"

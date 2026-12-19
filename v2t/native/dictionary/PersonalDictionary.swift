@@ -15,14 +15,18 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
   let file: URL
   /// Which program writes through this copy: "keyboard" in the keyboard extension, "app" otherwise.
   let writer: String
+  /// Whether writes note their changes for the iPhone's iCloud merge (`changes`). The Mac's sync dates its changes
+  /// from the file itself (DictionarySync.changes), so the Mac window writes without them.
+  let recordsChanges: Bool
   private let now: () -> Date
   @Published private(set) var text: String
 
   init(file: URL? = PersonalDictionary.defaultFile, writer: String = Bundle.main.bundleURL.pathExtension == "appex" ? "keyboard" : "app",
-       now: @escaping () -> Date = Date.init) {
+       recordsChanges: Bool = true, now: @escaping () -> Date = Date.init) {
     let f = file ?? URL.applicationSupportDirectory.appending(path: "dictionary.txt")
     self.file = f
     self.writer = writer
+    self.recordsChanges = recordsChanges
     self.now = now
     text = (try? String(contentsOf: f, encoding: .utf8)) ?? Self.header
   }
@@ -140,7 +144,7 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
   /// `changes` first, unless `asChanges` is false: the app's iCloud sync writes its download that way.
   func write(_ newText: String, asChanges: Bool = true) throws {
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    if asChanges {
+    if asChanges && recordsChanges {
       let old = Self.entryLines(text), new = Self.entryLines(newText)
       let keys = Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }
       if !keys.isEmpty {
