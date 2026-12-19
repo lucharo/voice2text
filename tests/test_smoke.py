@@ -1476,6 +1476,14 @@ class V2TSmokeTests(unittest.TestCase):
         with mock.patch.object(voice, "paste_to_cursor"):
             voice.process_audio([np.ones((samples, 1), dtype=np.float32)], 1.0)
 
+    def test_holding_the_hotkey_is_not_hands_free_in_the_status(self):
+        voice, tap = self._tapper()
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+
+        self.assertEqual(config.read_status()["state"], "recording")
+        self.assertFalse(config.read_status()["hands_free"])
+
     def test_the_last_recording_is_kept_as_a_private_wav(self):
         lock = config.acquire_instance_lock()
         self.addCleanup(lock.close)
@@ -3702,6 +3710,7 @@ class V2TSmokeTests(unittest.TestCase):
                     "config": str(config.config_path()),
                     "error": "",
                     "warning": "",
+                    "hands_free": False,
                     "words": 2,
                     "partial": "hello there",
                 }
@@ -3731,6 +3740,7 @@ class V2TSmokeTests(unittest.TestCase):
                 "config": str(config.config_path()),
                 "error": "",
                 "warning": "",
+                "hands_free": False,
             },
         )
 
@@ -7454,6 +7464,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(voice.latched)
         self.assertIsNone(voice.cancelled_audio)
         self.assertEqual(config.read_status()["state"], "recording")
+        self.assertTrue(config.read_status()["hands_free"], "the resumed dictation is hands-free: fn stops it")
         np.testing.assert_array_equal(voice.frames[0], audio)
         voice.audio_callback(audio / 2, len(audio), None, None)
         voice.on_press("HOTKEY")
@@ -8371,6 +8382,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertTrue(voice.latched)
         self.assertTrue(voice.recording, "still recording after the second release")
         self.assertEqual(config.read_status()["state"], "recording")
+        self.assertTrue(config.read_status()["hands_free"], "the pill can say the next tap stops it")
 
         tap(at=110.0, held=0.1)
 

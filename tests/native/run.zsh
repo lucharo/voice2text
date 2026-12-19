@@ -12,6 +12,7 @@
 #   AppleCleanupTests.swift      the Apple Intelligence cleanup's picker rows and helper protocol (#129)
 #   EngineInstallTests.swift     the Mac app's in-app engine installer and Start at login state
 #   OnboardingTests.swift        the 3-step Mac onboarding flow and dynamic per-app cleanup picker
+#   WindowPagesTests.swift       the window's History cards, model menu, settings actions and dictionary page
 set -euo pipefail
 repo="${0:A:h:h:h}"
 out="$(mktemp -d)"
@@ -58,8 +59,13 @@ xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/EngineInstall.swift" "$repo/tests/native/EngineInstallTests.swift" \
   -framework ServiceManagement -o "$out/engine-install-tests"
 xcrun swiftc -parse-as-library -target "$target" \
-  "$repo/v2t/native/AppWindow.swift" "$repo/tests/native/OnboardingTests.swift" \
-  -framework AppKit -framework SwiftUI -lsqlite3 -o "$out/onboarding-tests"
+  "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "${dictionary[@]}" \
+  "$repo/tests/native/OnboardingTests.swift" \
+  -framework AppKit -framework CloudKit -framework SwiftUI -lsqlite3 -o "$out/onboarding-tests"
+xcrun swiftc -parse-as-library -target "$target" \
+  "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "${dictionary[@]}" \
+  "$repo/tests/native/WindowPagesTests.swift" \
+  -framework AppKit -framework CloudKit -framework SwiftUI -lsqlite3 -o "$out/window-pages-tests"
 "$out/dictionary-sync-tests"
 "$out/external-engine-tests"
 "$out/input-audio-tests"
@@ -72,3 +78,4 @@ xcrun swiftc -parse-as-library -target "$target" \
 "$out/apple-cleanup-tests"
 "$out/engine-install-tests"
 "$out/onboarding-tests"
+"$out/window-pages-tests"

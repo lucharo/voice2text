@@ -1048,6 +1048,8 @@ class VoiceToText:
                 "error": clean_error,
                 "warning": self.warning,
             }
+            if state == "recording":
+                status["hands_free"] = self.latched  # the window says the next tap stops it
             if state == "recording" and self.notice and time.perf_counter() < self.notice_until:
                 status["notice"] = self.notice
             if state == "recording" and partial:
@@ -2812,6 +2814,7 @@ class VoiceToText:
             self.latched = self.recording
             if self.latched:
                 logger.info("Recording hands-free — tap the hotkey again to stop")
+                self._set_state("recording", partial=self.partial)  # the window learns it is hands-free
         else:
             self.cancel_recording(park=True, at=at)
             self.last_tap_at = now
@@ -2935,6 +2938,8 @@ class VoiceToText:
             self.trigger = "latched"
             self.start_recording(resume=self.cancelled_audio)
             self.latched = self.recording
+            if self.latched:  # the status start_recording wrote said hands_free false
+                self._set_state("recording", partial=self.partial)
 
     def refresh_dictionary(self) -> None:
         """Re-read dictionary.txt when it changed, so edits apply without a restart."""
