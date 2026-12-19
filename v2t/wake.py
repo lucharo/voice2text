@@ -10,10 +10,18 @@ from __future__ import annotations
 import collections
 import difflib
 import re
+from typing import NamedTuple
 
 import numpy as np
 
 RATE = 16000
+
+
+class Heard(NamedTuple):
+    """A piece of speech the listener heard, for the engine's model thread, and when (listener clock) it ended."""
+
+    piece: np.ndarray
+    ended_at: float
 
 
 class Segmenter:
@@ -211,9 +219,9 @@ class Listener:
             self.worker = threading.Thread(target=self._work, name="v2t-wake", daemon=True)
             self.worker.start()
 
-    def close_stream(self) -> None:
-        """Stop and close the microphone on its own thread and return at once (a stop can hang, PortAudio#1174);
-        `start` opens it again. The worker keeps waiting for blocks."""
+    def close_stream(self, wait: float = 0.0) -> None:
+        """Stop and close the microphone on its own thread (a stop can hang, PortAudio#1174), waiting up to `wait`
+        seconds for it; `start` opens it again. The worker keeps waiting for blocks."""
         import threading
 
         stream, self.stream = self.stream, None
@@ -227,7 +235,10 @@ class Listener:
                 except Exception:
                     pass
 
-        threading.Thread(target=close, name="v2t-wake-close", daemon=True).start()
+        closer = threading.Thread(target=close, name="v2t-wake-close", daemon=True)
+        closer.start()
+        if wait:
+            closer.join(wait)
 
     def stop(self) -> None:
         self.running = False
