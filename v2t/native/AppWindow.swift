@@ -200,6 +200,8 @@ final class AppState: ObservableObject {
     var choose: ([String]) -> Void = { _ in }
     /// Writes the literal shortcut through the engine; returns its error, or nil on success.
     var saveHotkey: (String) -> String? = { _ in "Could not save the shortcut." }
+    /// While Settings records a shortcut, the engine's hotkey starts nothing, so the keys reach the recorder.
+    var pauseHotkey: (Bool) -> Void = { _ in }
     var start: () -> Void = {}
     var installEngine: () -> Void = {}
     var setStartAtLogin: (Bool) -> Void = { _ in }

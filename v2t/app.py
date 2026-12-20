@@ -52,6 +52,12 @@ LEVEL_INTERVAL_S = 0.02  # the pill's waveform: at most one input level per 20 m
 # 4-10 s snackbar range.
 UNDO_WINDOW_S = 5.0
 Z_VK = 6  # kVK_ANSI_Z
+# Stamped in kCGEventSourceUserData on the keys v2t posts itself (the paste), so the
+# shortcut capture tells them from the keyboard's: "v2t\0" as an integer
+V2T_EVENT_TAG = 0x76327400
+# Written by the menu app, holding its process id, while Settings records a new
+# shortcut: the hotkey then starts nothing, so the keys reach the recorder
+HOTKEY_PAUSE_FILE = "hotkey-paused"
 # PortAudio's stop can deadlock inside CoreAudio on macOS 26 (PortAudio#1174, open
 # as of 19.7: Pa_StopStream holds the AudioUnit lock while the HAL IO thread holds
 # its own and asks for the AudioUnit one). So the microphone stops on its own thread,
@@ -172,7 +178,32 @@ def _resolve_hotkey(name: str):
     return keys[shortcut] if isinstance(shortcut, str) else shortcut
 
 
-def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None, *, current_hotkey=None):
+def hotkey_paused() -> bool:
+    """Whether the menu app is recording a new shortcut (HOTKEY_PAUSE_FILE names a live app)."""
+    try:
+        pid = int((config.run_dir() / HOTKEY_PAUSE_FILE).read_text().strip())
+        if pid <= 0:
+            return False
+        os.kill(pid, 0)
+    except (OSError, ValueError):
+        return False  # no file, or the app that wrote it has gone
+    return True
+
+
+def _command_v_events() -> tuple:
+    """The Cmd+V down and up v2t posts to paste, tagged as its own (V2T_EVENT_TAG)."""
+    import Quartz
+
+    events = Quartz.CGEventCreateKeyboardEvent(None, 9, True), Quartz.CGEventCreateKeyboardEvent(None, 9, False)
+    for event in events:
+        Quartz.CGEventSetFlags(event, Quartz.kCGEventFlagMaskCommand)
+        Quartz.CGEventSetIntegerValueField(event, Quartz.kCGEventSourceUserData, V2T_EVENT_TAG)
+    return events
+
+
+def _listener(
+    on_press, on_release, suppress_escape=None, undo_shortcut=None, *, current_hotkey=None, paused=None
+):
     """pynput's global listener, taught the Fn key and modifier-plus-key chords.
 
     Fn arrives as a flags-changed event but pynput has no flag on record for
@@ -214,6 +245,8 @@ def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None, *,
             return False  # modifier keys and other chords still reach the front app
         if event_type not in (Quartz.kCGEventKeyDown, Quartz.kCGEventKeyUp):
             return False
+        if Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData) == V2T_EVENT_TAG:
+            return False  # v2t's own paste: the held key stays captured until its real release
         keycode = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode)
         flags = Quartz.CGEventGetFlags(event)
         if event_type == Quartz.kCGEventKeyUp:
@@ -224,6 +257,9 @@ def _listener(on_press, on_release, suppress_escape=None, undo_shortcut=None, *,
         repeat = bool(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventAutorepeat))
         if not repeat and keycode == press.captured_key:
             send_release(flags, key_down=False)  # a fresh down means we missed the last up
+        fresh = not repeat and press.captured_key is None
+        if fresh and shortcut is not None and keycode == shortcut.keycode and paused is not None and paused():
+            return False  # Settings is recording a shortcut: the key goes to it
         if not press.key_down(shortcut, keycode, flags, repeat):
             return False
         if not repeat:
@@ -1022,6 +1058,7 @@ class VoiceToText:
         self.key_events: queue.Queue = queue.Queue()
         self.press_seq = 0  # numbers hotkey presses, so a hold timer knows its own
         self.hotkey_pending = 0  # hotkey events queued or being handled (an Esc counts them)
+        self.paused_presses: set = set()  # preset presses dropped while Settings recorded a shortcut
         self.starting = False  # start_recording is opening the microphone (Undo's too)
         self.models_loading = False  # the deferred speech model load holds lifecycle_lock
         self.presses_pending = 0  # of those, hotkey presses (each may open the microphone)
@@ -2719,21 +2756,11 @@ class VoiceToText:
     def paste_to_cursor(self, text: str) -> None:
         """Paste at the cursor, preserving every native pasteboard representation."""
         from AppKit import NSPasteboard
-        from Quartz import (
-            CGEventCreateKeyboardEvent,
-            CGEventPost,
-            CGEventSetFlags,
-            kCGEventFlagMaskCommand,
-            kCGHIDEventTap,
-        )
+        from Quartz import CGEventPost, kCGHIDEventTap
 
         def command_v():
-            down = CGEventCreateKeyboardEvent(None, 9, True)
-            up = CGEventCreateKeyboardEvent(None, 9, False)
-            CGEventSetFlags(down, kCGEventFlagMaskCommand)
-            CGEventSetFlags(up, kCGEventFlagMaskCommand)
-            CGEventPost(kCGHIDEventTap, down)
-            CGEventPost(kCGHIDEventTap, up)
+            for event in _command_v_events():
+                CGEventPost(kCGHIDEventTap, event)
 
         self._paste(NSPasteboard.generalPasteboard(), text, command_v)
 
@@ -2937,6 +2964,9 @@ class VoiceToText:
                             self.chorded_presses.add(self.queued_presses)
                         self.key_events.put(("esc", key, now))
             return
+        if key == self.hotkey and not isinstance(key, Shortcut) and hotkey_paused():
+            self.paused_presses.add(key)  # Settings is recording a shortcut; drop its release too
+            return
         if key != self.hotkey:
             if isinstance(self.hotkey, Shortcut):
                 return  # a selected chord is already a complete shortcut
@@ -2965,6 +2995,9 @@ class VoiceToText:
         return now - self.last_press_queued_at < self.HOLD_S
 
     def key_up(self, key):
+        if key in self.paused_presses:
+            self.paused_presses.discard(key)
+            return
         if key == self.hotkey or not isinstance(self.hotkey, Shortcut):
             self._queue_key("up", key, time.perf_counter())
 
@@ -3548,7 +3581,7 @@ class VoiceToText:
             self._start_hotkey_thread()
             with _listener(
                 self.key_down, self.key_up, self.consume_escape, self.take_undo_shortcut,
-                current_hotkey=lambda: self.hotkey,
+                current_hotkey=lambda: self.hotkey, paused=hotkey_paused,
             ) as listener:
                 # with the hotkey live: the first dictation records while these load (#212,
                 # #244); the cleanup model loads while the helper prepares the speech model

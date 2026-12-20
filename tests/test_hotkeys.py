@@ -95,7 +95,7 @@ class ShortcutTapTests(unittest.TestCase):
             kCGEventFlagMaskAlternate=self.ALT, kCGEventFlagMaskCommand=self.CMD,
             kCGEventFlagMaskControl=self.CTRL, kCGEventFlagMaskShift=self.SHIFT,
             kCGEventKeyDown=self.DOWN, kCGEventKeyUp=self.UP, kCGEventFlagsChanged=self.FLAGS,
-            kCGKeyboardEventKeycode=0, kCGKeyboardEventAutorepeat=2,
+            kCGKeyboardEventKeycode=0, kCGKeyboardEventAutorepeat=2, kCGEventSourceUserData=3,
             kCGEventSourceStateHIDSystemState=1,
             CGEventSourceKeyState=lambda *_: self.hardware_down,
             CGEventSourceFlagsState=lambda *_: self.hardware_flags,
@@ -107,14 +107,15 @@ class ShortcutTapTests(unittest.TestCase):
         modules.start()
         self.chord = parse_shortcut("cmd+u")
         self.events = []
+        self.paused = False
         self.listener = app._listener(
             lambda key: self.events.append(("down", key.name)),
             lambda key: self.events.append(("up", key.name)),
-            current_hotkey=lambda: self.chord,
+            current_hotkey=lambda: self.chord, paused=lambda: self.paused,
         )
 
-    def event(self, kind, keycode, flags=0, repeat=False):
-        event = (keycode, flags, repeat)
+    def event(self, kind, keycode, flags=0, repeat=False, tag=0):
+        event = (keycode, flags, repeat, tag)
         self.listener._handle_message(None, kind, event, None, False)
         return self.listener.intercept(kind, event) is None
 
@@ -166,3 +167,58 @@ class ShortcutTapTests(unittest.TestCase):
         self.assertTrue(self.event(self.DOWN, u, self.CMD))
         self.assertTrue(self.event(self.UP, u, self.CMD))
         self.assertEqual(len(self.events), 4)
+
+    def test_v2t_paste_after_a_modifier_release_keeps_the_held_key_captured(self):
+        self.chord = parse_shortcut("ctrl+v")
+        v = KEY_CODES["v"]
+        self.assertTrue(self.event(self.DOWN, v, self.CTRL))
+        self.assertFalse(self.event(self.FLAGS, 59, 0))  # Control up while V is still held
+        self.assertEqual(self.events, [("down", "ctrl+v"), ("up", "ctrl+v")])
+        # v2t pastes: its own Cmd+V passes through and leaves the physical V alone
+        self.assertFalse(self.event(self.DOWN, v, self.CMD, tag=app.V2T_EVENT_TAG))
+        self.assertFalse(self.event(self.UP, v, self.CMD, tag=app.V2T_EVENT_TAG))
+        self.assertTrue(self.event(self.DOWN, v, 0, repeat=True), "V's repeats never reach the app")
+        self.assertTrue(self.event(self.UP, v))
+        self.assertFalse(self.event(self.DOWN, v, 0))
+        self.assertEqual(len(self.events), 2)
+
+    def test_recording_a_shortcut_in_settings_lets_the_current_one_through(self):
+        u = KEY_CODES["u"]
+        self.paused = True
+        self.assertFalse(self.event(self.DOWN, u, self.CMD), "the recorder gets cmd+u")
+        self.assertFalse(self.event(self.UP, u, self.CMD))
+        self.paused = False
+        self.assertTrue(self.event(self.DOWN, u, self.CMD))
+        self.paused = True  # opened mid-hold: the hold still ends normally
+        self.assertTrue(self.event(self.DOWN, u, self.CMD, repeat=True))
+        self.assertTrue(self.event(self.UP, u, self.CMD))
+        self.assertEqual(self.events, [("down", "cmd+u"), ("up", "cmd+u")])
+
+
+class HotkeyPauseFileTests(unittest.TestCase):
+    def test_pause_needs_a_live_app_process(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"V2T_HOME": directory}):
+            marker = config.run_dir() / app.HOTKEY_PAUSE_FILE
+            self.assertFalse(app.hotkey_paused())
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(f"{os.getpid()}\n")
+            self.assertTrue(app.hotkey_paused())
+            marker.write_text("not a pid")
+            self.assertFalse(app.hotkey_paused())
+            marker.write_text("99999999")
+            self.assertFalse(app.hotkey_paused(), "a stale file from an app that has quit")
+            marker.write_text("0")
+            self.assertFalse(app.hotkey_paused())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Quartz")
+class PasteTagTests(unittest.TestCase):
+    def test_v2t_paste_events_carry_the_tag(self):
+        import Quartz
+
+        down, up = app._command_v_events()
+        for event, is_down in ((down, True), (up, False)):
+            self.assertEqual(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData), app.V2T_EVENT_TAG)
+            self.assertEqual(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode), 9)
+            self.assertTrue(Quartz.CGEventGetFlags(event) & Quartz.kCGEventFlagMaskCommand)
+            self.assertEqual(Quartz.CGEventGetType(event) == Quartz.kCGEventKeyDown, is_down)

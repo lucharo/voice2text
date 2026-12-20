@@ -4667,7 +4667,9 @@ class V2TSmokeTests(unittest.TestCase):
             CGEventCreateKeyboardEvent=lambda *_args: object(),
             CGEventPost=lambda *_args: None,
             CGEventSetFlags=lambda *_args: None,
+            CGEventSetIntegerValueField=lambda *_args: None,
             kCGEventFlagMaskCommand=1,
+            kCGEventSourceUserData=42,
             kCGHIDEventTap=0,
         )
 
@@ -4946,7 +4948,9 @@ class V2TSmokeTests(unittest.TestCase):
             CGEventCreateKeyboardEvent=lambda *_args: object(),
             CGEventPost=lambda *_args: None,
             CGEventSetFlags=lambda *_args: None,
+            CGEventSetIntegerValueField=lambda *_args: None,
             kCGEventFlagMaskCommand=1,
+            kCGEventSourceUserData=42,
             kCGHIDEventTap=0,
         )
 
@@ -8203,6 +8207,17 @@ class V2TSmokeTests(unittest.TestCase):
         self._drain(voice)
         self.assertFalse(voice.recording)
         self.assertFalse(voice.jobs.empty())
+
+    def test_a_preset_hotkey_starts_nothing_while_settings_records_a_shortcut(self):
+        voice, _tap = self._tapper()
+        app.time.perf_counter.return_value = 100.0
+        with mock.patch.object(app, "hotkey_paused", return_value=True):
+            voice.key_down("HOTKEY")  # held to record, say, Right Command + U
+        voice.key_up("HOTKEY")  # released after the recorder closed: dropped with its press
+        self.assertTrue(voice.key_events.empty())
+        self.assertEqual(voice.paused_presses, set())
+        voice.key_down("HOTKEY")
+        self.assertEqual(voice.key_events.get_nowait(), ("down", "HOTKEY", 100.0, True))
 
     def test_escape_cancels_hold_and_undo_resumes_the_captured_audio(self):
         voice, _tap = self._tapper()

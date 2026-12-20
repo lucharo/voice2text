@@ -144,6 +144,7 @@ private struct CustomShortcutEditor: View {
         guard let window = NSApplication.shared.keyWindow else { return }
         fieldFocused = true
         error = nil
+        state.pauseHotkey(true)
         recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
             guard fieldFocused, let window, event.window === window, window.isKeyWindow else { return event }
             if event.isARepeat { return nil }
@@ -159,8 +160,10 @@ private struct CustomShortcutEditor: View {
     }
 
     private func stopRecording() {
-        if let recorder { NSEvent.removeMonitor(recorder) }
-        recorder = nil
+        guard let recorder else { return }
+        NSEvent.removeMonitor(recorder)
+        self.recorder = nil
+        state.pauseHotkey(false)
     }
 }
 

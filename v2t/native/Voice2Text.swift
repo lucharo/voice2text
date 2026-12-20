@@ -1838,6 +1838,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return "Could not save the shortcut." }
             return self.setSettings(["hotkey.key", literal])
         }
+        appState.pauseHotkey = { [weak self] paused in self?.setHotkeyPaused(paused) }
         appState.start = { [weak self] in
             guard let self else { return }
             if self.externalEngine.isStale { self.takeOverExternalEngine() }
@@ -2032,6 +2033,17 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSWorkspace.shared.open(url)
     }
+    /// The engine skips its hotkey while run/hotkey-paused names this live app (v2t/app.py hotkey_paused).
+    private func setHotkeyPaused(_ paused: Bool) {
+        let marker = home.appendingPathComponent("run/hotkey-paused")
+        if paused {
+            try? FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? "\(ProcessInfo.processInfo.processIdentifier)\n".write(to: marker, atomically: true, encoding: .utf8)
+        } else {
+            try? FileManager.default.removeItem(at: marker)
+        }
+    }
+
     @objc private func openLog() { NSWorkspace.shared.open(home.appendingPathComponent("run/v2t.log")) }
 
     @objc private func toggleStartAtLogin() {
