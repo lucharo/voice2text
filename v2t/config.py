@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .hotkeys import Shortcut, parse_shortcut
 from .nemotron import LANGUAGES
 
 # Per-app processing modes applied to transcribed text before delivery (#233).
@@ -467,7 +468,6 @@ def _validate(cfg: Config) -> None:
         "backend": {"parakeet", "parakeet-coreml", "whisper", "qwen3-asr"},
         "cleanup_engine": {"mlx", "ollama", "apple"},
         "mode": {"strict", "casual"},
-        "hotkey": {"fn", "cmd_r", "cmd_l", "alt_r", "alt_l", "ctrl_r", "ctrl_l"},
         "preview": {"backend", "nemotron"},
         "preview_language": set(LANGUAGES),
     }
@@ -477,6 +477,7 @@ def _validate(cfg: Config) -> None:
             raise SystemExit(
                 f"invalid {attr} {value!r}; choose: {', '.join(sorted(allowed))}"
             )
+    cfg.hotkey = _hotkey_value(cfg.hotkey)
     if (
         isinstance(cfg.sample_rate, bool)
         or not isinstance(cfg.sample_rate, int)
@@ -559,7 +560,7 @@ per_app = true         # pick processing mode by frontmost app (terminals/editor
 # Slack = "none"
 
 [hotkey]
-key = "fn"             # fn (the 🌐 key, bottom-left) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l
+key = "fn"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. "cmd+u"
 
 [audio]
 sample_rate = 16000
@@ -619,6 +620,14 @@ def _toml_key(key: str) -> str:
     return key if _BARE_TOML_KEY.match(key) else json.dumps(key, ensure_ascii=False)
 
 
+def _hotkey_value(value: object) -> str:
+    try:
+        shortcut = parse_shortcut(value)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    return shortcut.name if isinstance(shortcut, Shortcut) else shortcut
+
+
 def _parse_setting(setting: str, raw: str) -> tuple[str, str, str, object, str | None]:
     """(section, key, field, value, TOML literal | None to delete) for one setting."""
     if setting.startswith("cleanup.apps."):
@@ -651,6 +660,8 @@ def _parse_setting(setting: str, raw: str) -> tuple[str, str, str, object, str |
         except ValueError:
             raise SystemExit(f"{setting} must be an integer") from None
         return section, key, field, value, str(value)
+    if field == "hotkey":
+        raw = _hotkey_value(raw)
     # A JSON string is a TOML basic string; ensure_ascii would write an emoji
     # as a surrogate pair, which TOML rejects.
     return section, key, field, raw, json.dumps(raw, ensure_ascii=False)

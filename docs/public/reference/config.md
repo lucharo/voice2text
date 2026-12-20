@@ -71,13 +71,32 @@ url = "http://localhost:11434"
 | `cleanup.mode` | `casual`, `strict` | [Cleanup behaviour](../guide.md#casual-or-strict-cleanup) |
 | `cleanup.per_app` | Boolean | Pick raw (`none`) vs `cleanup` by frontmost app when cleanup is enabled (default `true`) |
 | `cleanup.apps.<app>` | `none`, `cleanup` (or `default` in `v2t config set` to clear) | Override processing mode for an app name or bundle ID (case-insensitive) |
-| `hotkey.key` | `fn`, `cmd_r`, `cmd_l`, `alt_r`, `alt_l`, `ctrl_r`, `ctrl_l` | Dictation key |
+| `hotkey.key` | `fn`, `cmd_r`, `cmd_l`, `alt_r`, `alt_l`, `ctrl_r`, `ctrl_l`, or a [custom shortcut](#dictation-shortcut) | Dictation key |
 | `audio.sample_rate` | Positive integer in Hz | Recording sample rate |
 | `behavior.pause_music` | Boolean | Pause media; requires `nowplaying-cli` |
 | `behavior.save_history` | Boolean | Save [transcription history](../guide.md#history) |
 | `behavior.keep_last_audio` | Boolean | Keep recent recordings (`run/recordings/` and `run/last-recording.wav`) |
 | `behavior.keep_audio_count` | Non-negative integer | How many recent recordings to keep (default `10`; `0` keeps none) |
 | `ollama.url` | URL | Ollama endpoint |
+
+### Dictation shortcut
+
+Choose **General → Dictation → Key → Custom Shortcut…** in the Mac app, or set it from the terminal:
+
+```bash
+v2t config set hotkey.key 'cmd+u'
+# or:
+v2t config set hotkey.key 'ctrl+m'
+```
+
+Use one or more of `cmd`, `ctrl`, and `alt` (Option), with optional `shift`, plus a letter, number, `f1`–`f20`,
+`space`, `tab`, `return`, `delete`, or `left` / `right` / `up` / `down`. Letter and number names refer to US-layout
+key positions. You can hold the combination to dictate and release either the main key or a modifier to finish.
+Double-tap the combination for hands-free dictation; tap it once more to stop.
+
+While Voice2Text is on, the exact shortcut takes precedence over the same shortcut in other apps. macOS may still
+keep some system shortcuts for itself. `cmd+v`, `cmd+z`, and `ctrl+alt+v` are reserved for paste, undo, and recent dictations.
+Select **fn (Globe)** or run `v2t config set hotkey.key fn` to restore the default.
 
 ### Per-app defaults
 

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SQLite3
 
@@ -95,6 +96,30 @@ struct WindowPagesTests {
         check(pill == "bottom", "the Pill picker hands the menu app a placement it knows")
         check(WindowSection.allCases.first == .general && AppState().section == .general,
               "the window opens on General")
+
+        check(AppState.hotkeys.map(\.0) == ["fn", "cmd_r", "cmd_l", "alt_r", "alt_l", "ctrl_r", "ctrl_l"]
+              && state.hotkey == "fn" && state.hotkeyKeyCap == "fn" && !state.isCustomHotkey,
+              "the key picker keeps every preset and defaults to fn")
+        state.hotkey = "cmd_r"
+        check(state.hotkeyName == "Right Command" && state.hotkeyKeyCap == "Right ⌘" && !state.isCustomHotkey,
+              "a preset still names its side and modifier")
+        state.hotkey = "ctrl+m"
+        check(state.hotkeyName == "Control + M" && state.hotkeyKeyCap == "⌃M" && state.isCustomHotkey,
+              "a custom key appears in words and as a compact keycap")
+        check(AppState.hotkeyLabel("ctrl+alt+shift+cmd+left") == "Control + Option + Shift + Command + Left Arrow"
+              && AppState.hotkeyLabel("ctrl+alt+shift+cmd+left", compact: true) == "⌃⌥⇧⌘←"
+              && AppState.hotkeyLabel("alt+f20") == "Option + F20"
+              && AppState.hotkeyLabel("cmd+return", compact: true) == "⌘↩",
+              "shortcut display preserves modifier order and names special keys")
+        check(ShortcutRecording.text(keyCode: 46, flags: .control) == "ctrl+m"
+              && ShortcutRecording.text(keyCode: 32, flags: .command) == "cmd+u"
+              && ShortcutRecording.text(keyCode: 17, flags: .command) == "cmd+t"
+              && ShortcutRecording.text(keyCode: 16, flags: .command) == "cmd+y"
+              && ShortcutRecording.text(keyCode: 126, flags: [.command, .shift, .option, .control, .capsLock]) == "ctrl+alt+shift+cmd+up"
+              && ShortcutRecording.text(keyCode: 90, flags: .option) == "alt+f20"
+              && ShortcutRecording.text(keyCode: 12, flags: .shift) == "shift+q"
+              && ShortcutRecording.text(keyCode: 50, flags: .command) == nil,
+              "the recorder serializes physical ANSI keys and leaves validation to the engine")
 
         // the dictionary page writes dictionary.txt only
         let file = folder.appendingPathComponent("dictionary.txt")

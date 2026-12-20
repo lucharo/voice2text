@@ -198,6 +198,10 @@ final class AppState: ObservableObject {
 
     var historyFile = URL(fileURLWithPath: "/dev/null")
     var choose: ([String]) -> Void = { _ in }
+    /// Writes the literal shortcut through the engine; returns its error, or nil on success.
+    var saveHotkey: (String) -> String? = { _ in "Could not save the shortcut." }
+    /// While Settings records a shortcut, the engine's hotkey starts nothing, so the keys reach the recorder.
+    var pauseHotkey: (Bool) -> Void = { _ in }
     var start: () -> Void = {}
     var installEngine: () -> Void = {}
     var setStartAtLogin: (Bool) -> Void = { _ in }
@@ -263,22 +267,42 @@ final class AppState: ObservableObject {
     var startAtLoginSwitch: Binding<Bool> {
         Binding(get: { self.startAtLogin }, set: { self.setStartAtLogin($0) })
     }
-    /// The keys `hotkey.key` takes, as the menu's Hotkey submenu lists them.
+    /// The built-in choices (the engine also accepts custom combinations).
     static let hotkeys = [
         ("fn", "fn (Globe)"), ("cmd_r", "Right Command"), ("cmd_l", "Left Command"),
         ("alt_r", "Right Option"), ("alt_l", "Left Option"), ("ctrl_r", "Right Control"), ("ctrl_l", "Left Control"),
     ]
 
-    var hotkeyName: String {
-        switch hotkey {
-        case "cmd_r": "Right ⌘"
-        case "cmd_l": "Left ⌘"
-        case "alt_r": "Right ⌥"
-        case "alt_l": "Left ⌥"
-        case "ctrl_r": "Right ⌃"
-        case "ctrl_l": "Left ⌃"
-        default: "fn"
+    var hotkeyName: String { Self.hotkeyLabel(hotkey) }
+    var hotkeyKeyCap: String { Self.hotkeyLabel(hotkey, compact: true) }
+    var isCustomHotkey: Bool { !Self.hotkeys.contains { $0.0 == hotkey } }
+
+    /// Display only: the config command, not the UI, parses and validates shortcuts.
+    static func hotkeyLabel(_ key: String, compact: Bool = false) -> String {
+        if let (_, name) = hotkeys.first(where: { $0.0 == key }) {
+            if key == "fn" { return "fn" }
+            guard compact else { return name }
+            return name.replacingOccurrences(of: "Command", with: "⌘")
+                .replacingOccurrences(of: "Option", with: "⌥").replacingOccurrences(of: "Control", with: "⌃")
         }
+        guard key.contains("+") else { return key }
+        return key.split(separator: "+").map { token -> String in
+            switch token {
+            case "ctrl": compact ? "⌃" : "Control"
+            case "alt": compact ? "⌥" : "Option"
+            case "shift": compact ? "⇧" : "Shift"
+            case "cmd": compact ? "⌘" : "Command"
+            case "left": compact ? "←" : "Left Arrow"
+            case "right": compact ? "→" : "Right Arrow"
+            case "up": compact ? "↑" : "Up Arrow"
+            case "down": compact ? "↓" : "Down Arrow"
+            case "space": "Space"
+            case "tab": compact ? "⇥" : "Tab"
+            case "return": compact ? "↩" : "Return"
+            case "delete": compact ? "⌫" : "Delete"
+            default: token.uppercased()
+            }
+        }.joined(separator: compact ? "" : " + ")
     }
 
     func refreshAgents() {
@@ -953,7 +977,7 @@ struct StatusFooter: View {
             Text(line.text).font(.callout.weight(.medium)).lineLimit(1)
             Spacer(minLength: 4)
             if state.phase == "idle" || state.phase == "cancelled" {
-                Text(state.hotkeyName)
+                Text(state.hotkeyKeyCap)
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Color.primary.opacity(0.3)))
@@ -1132,6 +1156,7 @@ struct CleanupExample: View {
 /// The dictation key drawn as a tactile keycap.
 struct KeyCap: View {
     let name: String
+    let accessibleName: String
 
     var body: some View {
         HStack(spacing: OnboardingSpace.xs) {
@@ -1148,7 +1173,8 @@ struct KeyCap: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.18), lineWidth: 1))
         .shadow(color: .black.opacity(0.12), radius: 0, x: 0, y: 2)
-        .accessibilityLabel("Dictation key: \(name)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Dictation key: \(accessibleName)")
     }
 }
 
@@ -1452,7 +1478,7 @@ struct OnboardingView: View {
 
     @ViewBuilder
     private var tryItBody: some View {
-        KeyCap(name: state.hotkeyName)
+        KeyCap(name: state.hotkeyKeyCap, accessibleName: state.hotkeyName)
         VStack(spacing: OnboardingSpace.xs) {
             Text("Try dictating")
                 .font(.title2.bold())
@@ -1486,14 +1512,8 @@ struct OnboardingView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.12), lineWidth: 1))
 
             HStack(alignment: .center) {
-                Menu("Hotkey: \(state.hotkeyName)") {
-                    ForEach(AppState.hotkeys, id: \.0) { key in
-                        Button(key.1) { state.choose(["hotkey.key", key.0]) }
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .font(.subheadline)
+                DictationKeyPicker(state: state)
+                    .font(.subheadline)
                 Spacer()
                 Toggle("Start at login", isOn: state.startAtLoginSwitch)
                     .toggleStyle(.checkbox)
