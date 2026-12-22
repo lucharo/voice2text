@@ -532,6 +532,52 @@ clips and 89% of Parakeet's, so these are hot-phone times for both.
 _Created: 2026-12-10 · Verified: 2026-12-11 against `~/.v2t/eval/grid/nano-pareto-scores.json` on Max
 and `~/.v2t/eval/phone-jobs/cohere-nano/` on the M1._
 
+## Which speech model makes the fewest mistakes on the maintainer's own dictations?
+
+**Short answer:** Qwen3-ASR 1.7B, with 2.5% of words wrong against 5.2% for Parakeet v3, the Mac default, but its wait is about
+four times as long. In the pieces the iPhone app decodes, Cohere Transcribe 2 Nano makes 1.00 point fewer errors
+than Nemotron, the iPhone's model (95% interval 0.38 to 1.55).
+
+90 dictations, 86.5 minutes, 10,720 words, run on Max on 2026-12-22 and scored against the text Wispr Flow stored for
+each, after the maintainer's dictionary replacements. Changes are paired with the first model named, in points, with
+a 95% interval over dictations. The wait is the median over the 73 dictations of at most 90 s (median 25 s), all timed within
+15 minutes while Max was busy with other work, so only the ratios between models mean anything.
+
+| Whole dictation | Words wrong | Against Parakeet v3 Core ML | Wait |
+|---|--:|--:|--:|
+| Qwen3-ASR 1.7B, 8-bit | 2.51% | −2.69 (−3.24 to −2.20) | 1.34 s |
+| Cohere Transcribe 2 | 3.56% | −1.63 (−1.96 to −1.33) | 1.32 s |
+| Cohere Transcribe 2 Nano, transformers | 3.68% | −1.51 (−1.80 to −1.19) | 0.65 s |
+| Bark 3.0 Pro | 4.24% | −0.95 (−1.36 to −0.56) | 0.30 s |
+| Cohere Transcribe 2 Nano, Core ML | 4.95% | −0.24 (−1.06 to +0.77) | 0.65 s |
+| Parakeet v3 Core ML (Mac default) | 5.20% | – | 0.32 s |
+| Nemotron Unified INT8 | 5.25% | +0.06 (−0.46 to +0.50) | 0.39 s |
+| Cohere Transcribe 2 Nano, Core ML, clean mode | 5.67% | +0.48 (−0.41 to +1.47) | not timed with the others |
+| Whisper turbo | 21.01% | +15.81 (+8.82 to +25.10) | 1.18 s |
+
+| In the iPhone app's pieces (466, at most 14.9 s) | Words wrong | Against Nemotron |
+|---|--:|--:|
+| Cohere Transcribe 2 Nano, Core ML | 3.95% | −1.00 (−1.55 to −0.38), 43 dictations better, 18 worse |
+| Cohere Transcribe 2 Nano, Core ML, clean mode | 4.36% | −0.59 (−1.17 to +0.09), 38 better, 25 worse |
+| Nemotron Unified INT8 (iPhone's model) | 4.94% | – |
+| Parakeet v3 Core ML | 5.19% | +0.24 (−0.25 to +0.80), 24 better, 35 worse |
+
+- Wispr Flow is itself a speech model. Where it misheard, a model that heard right is counted wrong, so the order and
+  the gaps count, not the levels.
+- Whisper turbo gets more than 30% of the words wrong on 13 of the 90. On the worst of them it writes about twice as
+  many words as were said.
+- Nano's Core ML port does better in pieces than whole: decoded whole, it gets 32% and 25% of the words wrong on two dictations.
+- The pieces ran on a Mac's Neural Engine, not on a phone. They were cut by a direct copy of the app's `PieceCutter` rule;
+  `own_voice.py pieces` cuts through `v2t.backends.PieceDecoder`, which picks a slightly different quiet moment in 4 of the 90.
+- The dictionary's words come up only 85 times, too few to separate most models.
+
+### Sources
+
+- `own_voice.py score` and `score --pieces` ([`utils/asr_grid/README.md`](../utils/asr_grid/README.md)), [PR #402](https://github.com/lucharo/voice2text/pull/402).
+- The recordings, texts and per-dictation results stay under `~/.v2t/eval` on the maintainer's Macs.
+
+_Created: 2026-12-22 · Verified: 2026-12-22 against `~/.v2t/eval/grid/results/own-voice` and `own-voice-pieces` on Max._
+
 ## How does Cohere Transcribe 2 Nano do on Voice Arena's dictation edits, and which dictation setup scores best?
 
 **Short answer:** On Voice Arena's 151 public Dictation Bench clips, judged by their AMEND judge
