@@ -5,6 +5,8 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- Setup asks for the microphone, on a step of its own, so the first tap on the mic key can record. While the microphone is off, **Try** says so with a button to iOS Settings, and the screen the mic key opens says why it isn't recording.
+- Small fixes in setup: **Skip** on adding the keyboard no longer skips the speech download too. **Permissions** no longer says the keyboard is on after you remove it. **Spell exactly** says when dictation ignores it because **Tidy punctuation** is off. The keyboard no longer names the last session's microphone after iOS closes v2t.
 - **The keyboard feels closer to Apple's.** A letter goes to the app before the suggestions are worked out, not after. Capitals and small letters switch at once instead of fading, and so do the suggestions. The balloon over a key is Apple's size and stays a moment after a quick tap, with the key shaded under it. Capitals, shift, delete and **123** are Apple's size too. Key clicks sound when **Keyboard Feedback › Sound** is on in iOS Settings.
 - The iPhone keyboard now fits the field you type in, as Apple's does. An email field has **@** and **.** beside the space bar, a web address **.**, **/** and **.com** (**.co.uk** in the UK), and holding **.** in an email offers more endings. Number fields get a number pad. On its side, the iPhone gets lower keys, so more of your app shows.
 - Slide off a key to change your mind, as on Apple's keyboard: slide off return, the mic, shift or emoji onto your text and nothing happens. Hold **123**, slide to a mark and let go to type it and go straight back to the letters.
