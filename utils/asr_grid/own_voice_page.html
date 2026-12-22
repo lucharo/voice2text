@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Your dictations</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fff; --ink: #16181b; --soft: #5d646d; --line: #d9dde2; --fill: #f1f3f5; --press: #e3e7eb;
+  --go: #1257c4; --go-ink: #fff; --mark: #dce9fc; --edge: #1257c4; --now: #ffe08a;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) {
+  --bg: #14161a; --ink: #eceef1; --soft: #a0a8b2; --line: #343941; --fill: #20242a; --press: #2b3038;
+  --go: #7fb0ff; --go-ink: #0c1526; --mark: #213a60; --edge: #7fb0ff; --now: #6d5a16;
+} }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #14161a; --ink: #eceef1; --soft: #a0a8b2; --line: #343941; --fill: #20242a; --press: #2b3038;
+  --go: #7fb0ff; --go-ink: #0c1526; --mark: #213a60; --edge: #7fb0ff; --now: #6d5a16;
+}
+:root[data-theme=light] { color-scheme: light; }
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html { background: var(--bg); color: var(--ink); font: 16px/1.45 -apple-system, system-ui, sans-serif; }
+body { height: var(--h, 100dvh); display: flex; flex-direction: column; max-width: 760px; margin: 0 auto;
+  padding: env(safe-area-inset-top) 20px 0; overflow: hidden; }
+header { display: flex; align-items: baseline; gap: 12px; padding: 16px 0 10px; }
+h1 { font-size: 17px; font-weight: 650; }
+#left { color: var(--soft); flex: 1; }
+.quiet { border: 0; background: none; color: var(--soft); font: inherit; font-size: 15px; padding: 6px 0; cursor: pointer; }
+.track { height: 4px; border-radius: 2px; background: var(--press); overflow: hidden; flex: none; }
+.track i { display: block; height: 100%; background: var(--go); width: 0; }
+#how { color: var(--soft); padding: 14px 0 0; }
+main { flex: 1; overflow-y: auto; overscroll-behavior: contain; min-height: 90px; }
+#text { font-size: 21px; line-height: 1.75; padding: 14px 0 28px; outline: none; overflow-wrap: anywhere; white-space: pre-wrap; }
+#text span { border-radius: 4px; }
+#text .m { cursor: pointer; border-bottom: 2px dotted var(--soft); }
+#text .m.split { background: var(--mark); border-bottom: 2px solid var(--edge); padding: 2px 3px; }
+#text .m.set { background: none; border-bottom-color: transparent; padding: 0; }
+#text .m:empty::before { content: "+"; color: var(--edge); font-weight: 700; padding: 0 5px; }
+#text .m.set:empty::before { content: ""; padding: 0; }
+#text .m.on { outline: 2px solid var(--edge); outline-offset: 1px; }
+#text .now { background: var(--now); }
+#pick { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); max-height: 34vh; overflow-y: auto; flex: none; }
+button.b { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: 10px;
+  min-height: 46px; padding: 8px 14px; cursor: pointer; text-align: left; }
+button.b:active { background: var(--press); }
+#pick .b[aria-pressed=true] { border: 2px solid var(--edge); padding: 7px 13px; font-weight: 600; }
+footer { flex: none; border-top: 1px solid var(--line); padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); display: grid;
+  grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.row { display: flex; gap: 10px; align-items: center; }
+#play { min-width: 104px; text-align: center; font-weight: 600; }
+#seek { flex: 1; min-width: 60px; height: 30px; accent-color: var(--go); font-size: 16px; }
+#clock i { font-style: normal; }
+#clock { color: var(--soft); font-variant-numeric: tabular-nums; font-size: 15px; white-space: nowrap; }
+#next { flex: 1; background: var(--go); color: var(--go-ink); border-color: var(--go); font-weight: 650; text-align: center; }
+#as-is { display: flex; align-items: center; gap: 9px; min-height: 40px; flex: 1; cursor: pointer; }
+#as-is input { width: 20px; height: 20px; accent-color: var(--go); font-size: 16px; }
+kbd { font: inherit; font-weight: 400; opacity: .75; margin-left: 6px; display: none; }
+@media (pointer: fine) { kbd { display: inline; } }
+.short #how { display: none; }
+#how { margin-bottom: 10px; }
+@media (max-width: 599px) {
+  body { padding-inline: 16px; }
+  button.b { padding-inline: 11px; }
+  #play { min-width: 92px; }
+  #theme, kbd, #clock i { display: none; } /* the phone follows its own light or dark setting */
+}
+#note { color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-top: 12px; }
+#end { margin: auto 0; padding: 20px 0 60px; }
+#end h2 { font-size: 26px; margin-bottom: 8px; }
+#end p { color: var(--soft); margin-bottom: 20px; }
+:focus-visible { outline: 2px solid var(--edge); outline-offset: 2px; }
+#text:focus-visible { outline: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="where"></h1><span id="left"></span>
+  <button class="quiet" id="theme"></button>
+</header>
+<div class="track"><i id="bar"></i></div>
+<p id="note" role="status" hidden></p>
+<div id="work" style="display:contents">
+  <p id="how">Fix words that are wrong, missing or extra. Ignore commas, capitals and ums. Tap a marked word to hear it and see other readings.</p>
+  <main><div id="text" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="What you said"
+    spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" enterkeyhint="next"></div></main>
+  <div id="pick" role="group" aria-label="Other readings" hidden></div>
+  <footer>
+    <div class="row">
+      <button class="b" id="play"></button>
+      <button class="b" id="back" aria-label="Back 3 seconds">−3 s</button>
+      <input id="seek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Position">
+      <span id="clock">0:00<i></i></span>
+      <button class="b" id="speed" aria-label="Speed"></button>
+    </div>
+    <div class="row">
+      <label id="as-is"><input type="checkbox"> I'd send it as is</label>
+      <button class="b" id="next">Next<kbd>⏎</kbd></button>
+    </div>
+    <div class="row" style="justify-content: space-between">
+      <button class="quiet" id="previous">Previous</button>
+      <button class="quiet" id="skip">Not a real dictation</button>
+    </div>
+  </footer>
+</div>
+<section id="end" hidden><h2></h2><p></p><button class="b">Keep going</button></section>
+<audio id="audio" preload="auto"></audio>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const text = $("text"), audio = $("audio"), pick = $("pick");
+const SPEEDS = [1, 1.25, 1.5, 1.75];
+const GUESS = 1.7; // seconds of his time per second of audio, until he has finished three clips
+const memory = {};
+const keep = {
+  get(k) { try { return localStorage.getItem(k); } catch { return memory[k] ?? null; } },
+  set(k, v) { memory[k] = String(v); try { localStorage.setItem(k, v); } catch { /* a sandboxed pane */ } },
+};
+let clips = [], first = 30, at = 0, clip = null, chosen = null, dirty = false, timer = 0;
+let spent = 0, lastAct = 0, passedFirst = false;
+let ahead = { id: null, url: null }; // the next clip's sound, fetched while he works on this one
+
+// --- saving: one at a time, in order, tried again until the server has it on disk
+
+const queue = [];
+let sending = false, behind = "";
+function note(message) { $("note").textContent = message; $("note").hidden = !message; }
+async function send() {
+  if (sending) return;
+  sending = true;
+  let wait = 500;
+  while (queue.length) {
+    const job = queue[0];
+    try {
+      const r = await fetch(`/clip/${job.id}`, { method: "POST", body: JSON.stringify({ ...job.body, rev: job.of.rev }) });
+      if (r.status === 409) {
+        // The server has logged this one. Whatever else was typed on the older version goes to it too
+        // (open() sees to that), to be refused and logged the same way, so nothing is lost.
+        queue.shift();
+        await overview();
+        const shown = clip === job.of; // asked after the wait: he may have moved on
+        behind = shown ? "This clip was changed on another device. Here is the newer version."
+          : behind || "An earlier clip was changed on another device. The newer version was kept.";
+        if (shown) await open(at);
+        else if (clip) progress();
+        note(behind);
+        continue;
+      }
+      if (!r.ok) throw new Error(String(r.status));
+      job.of.rev = (await r.json()).rev;
+      queue.shift();
+      note(behind); wait = 500;
+    } catch {
+      note("Not saved yet. Trying again; keep this page open.");
+      await new Promise((f) => setTimeout(f, wait));
+      wait = Math.min(wait * 2, 10000);
+    }
+  }
+  sending = false;
+}
+function body(state) {
+  return { text: text.innerText, parts: partsNow(), state, as_is: $("as-is").firstElementChild.checked, spent };
+}
+function save(state) {
+  clearTimeout(timer); dirty = false;
+  const known = clips[at];
+  known.state = state; known.spent = spent;
+  const last = queue.length > 1 ? queue[queue.length - 1] : null; // the one being sent stays as it is
+  if (last && last.of === clip) last.body = body(state);
+  else queue.push({ id: clip.id, of: clip, body: body(state) });
+  send();
+}
+function keepTyped() { if (clip && dirty) save(clip.state === "done" ? "done" : "editing"); }
+function changed() {
+  if (!clip) return;
+  dirty = true; act();
+  clearTimeout(timer);
+  timer = setTimeout(keepTyped, 500);
+}
+
+// --- the text
+
+function draw(parts) {
+  text.replaceChildren();
+  for (const p of parts) {
+    const span = document.createElement("span");
+    span.textContent = p.t;
+    if (p.s !== undefined) span.dataset.s = p.s;
+    if (p.alts) {
+      span.className = `m${p.split ? " split" : ""}${p.set ? " set" : ""}`;
+      span.dataset.readings = JSON.stringify([p.t, ...p.alts]);
+      if (p.first !== undefined) span.dataset.readings = JSON.stringify(p.first);
+    }
+    if (text.childNodes.length && !p.joined) text.append(" ");
+    text.append(span);
+  }
+}
+function partsNow() {
+  const out = [], tidy = (t) => t.replace(/\s+/g, " ").trim();
+  let spaced = true; // whether white space came before this node
+  for (const n of text.childNodes) {
+    const raw = n.textContent, t = tidy(raw), d = n.dataset ?? {};
+    if (!t && !d.readings) { spaced ||= raw !== "" || n.nodeName === "BR"; continue; }
+    const p = { t };
+    if (t) { if (!spaced && !/^\s/.test(raw)) p.joined = true; spaced = /\s$/.test(raw); }
+    if (d.s !== undefined) p.s = Number(d.s);
+    if (d.readings) Object.assign(p, { alts: [], first: JSON.parse(d.readings), split: n.classList.contains("split"), set: n.classList.contains("set") });
+    out.push(p);
+  }
+  // the text he sees is what counts: marks that cannot reproduce it are dropped
+  const again = tidy(out.map((p) => (p.joined ? "" : " ") + p.t).join(""));
+  return again === tidy(text.innerText) ? out : [{ t: tidy(text.innerText) }];
+}
+function choose(span) {
+  chosen?.classList.remove("on");
+  chosen = span;
+  pick.hidden = !span;
+  if (!span) return;
+  span.classList.add("on", "set");
+  const now = span.textContent.trim();
+  const readings = JSON.parse(span.dataset.readings);
+  if (!readings.includes(now)) readings.unshift(now);
+  pick.replaceChildren(...readings.map((r) => {
+    const b = document.createElement("button");
+    b.className = "b"; b.type = "button";
+    b.textContent = r.replace(/[,.;:]$/, "") || "Nothing said here";
+    b.setAttribute("aria-pressed", String(r === now));
+    b.onclick = () => { span.textContent = r; choose(span); changed(); };
+    return b;
+  }));
+  span.scrollIntoView({ block: "nearest" });
+}
+text.addEventListener("click", (e) => {
+  const span = e.target.closest?.(".m");
+  choose(span);
+  if (span?.dataset.s) { audio.currentTime = Math.max(0, span.dataset.s - 1); play(); }
+});
+text.addEventListener("beforeinput", (e) => { if (!clip) e.preventDefault(); }); // its text is not here yet
+text.addEventListener("input", () => { if (chosen && !chosen.isConnected) choose(null); changed(); });
+
+// --- sound
+
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+function play() { audio.playbackRate = Number(keep.get("speed") ?? 1.25); audio.preservesPitch = true; audio.play().catch(() => {}); act(); }
+function toggle() { if (audio.paused) play(); else audio.pause(); }
+function showPlay() {
+  const label = document.createElement("kbd"); label.textContent = "⇥";
+  $("play").replaceChildren(audio.paused ? "▶ Play" : "❚❚ Pause", label);
+}
+let lit = null;
+function follow() {
+  const length = clip ? clips[at].seconds : audio.duration || 0;
+  $("seek").max = length; $("seek").value = audio.currentTime;
+  $("clock").firstChild.data = mmss(audio.currentTime);
+  $("clock").children[0].textContent = ` / ${mmss(length)}`;
+  let now = null;
+  if (!audio.paused) for (const span of text.children) {
+    if (span.dataset.s === undefined) continue;
+    if (Number(span.dataset.s) > audio.currentTime + 0.05) break;
+    if (span.textContent) now = span;
+  }
+  if (now === lit) return;
+  lit?.classList.remove("now"); lit = now; now?.classList.add("now");
+  if (now && document.activeElement !== text) now.scrollIntoView({ block: "nearest" });
+}
+(function frame() { if (!audio.paused) follow(); requestAnimationFrame(frame); })();
+for (const e of ["play", "pause", "ended"]) audio.addEventListener(e, () => { showPlay(); follow(); });
+audio.addEventListener("seeked", follow);
+$("play").onclick = toggle;
+const rewind = () => { audio.currentTime = Math.max(0, audio.currentTime - 3); play(); };
+$("back").onclick = rewind;
+$("seek").oninput = (e) => { audio.currentTime = Number(e.target.value); };
+function showSpeed() { $("speed").textContent = `${keep.get("speed") ?? 1.25}×`; }
+$("speed").onclick = () => {
+  const i = SPEEDS.indexOf(Number(keep.get("speed") ?? 1.25));
+  keep.set("speed", SPEEDS[(i + 1) % SPEEDS.length]);
+  audio.playbackRate = Number(keep.get("speed")); showSpeed();
+};
+
+// --- moving through the clips
+
+const finished = (c) => c.state === "done" || c.state === "skipped";
+function act() { lastAct = performance.now(); }
+setInterval(() => { // his time on this clip: playing, or something done in the last 20 s
+  if (clip && !document.hidden && (!audio.paused || performance.now() - lastAct < 20000)) spent += 0.5;
+}, 500);
+function progress() {
+  const goal = clips.slice(0, first).every(finished) ? clips : clips.slice(0, first);
+  const done = goal.filter(finished);
+  const timed = clips.filter((c) => c.state === "done" && c.spent > 0);
+  const sum = (list, f) => list.reduce((n, c) => n + f(c), 0);
+  const pace = timed.length >= 3 ? sum(timed, (c) => c.spent) / sum(timed, (c) => c.seconds) : GUESS;
+  const minutes = Math.ceil(pace * sum(goal.filter((c) => !finished(c)), (c) => c.seconds) / 60);
+  $("where").textContent = `${done.length} of ${goal.length} done`;
+  $("left").textContent = minutes ? `about ${minutes} min left` : "";
+  $("bar").style.width = `${100 * done.length / goal.length}%`;
+}
+async function overview() {
+  const r = await (await fetch("/clips")).json();
+  clips = r.clips; first = Math.min(r.first, clips.length);
+  for (const job of queue) Object.assign(clips.find((c) => c.id === job.id), { state: job.body.state, spent: job.body.spent });
+  passedFirst = clips.slice(0, first).every(finished);
+}
+let opening = 0;
+async function open(i, sound = false) {
+  if (i < 0 || i >= clips.length) return;
+  keepTyped();
+  const id = clips[i].id, turn = ++opening;
+  clip = null; text.replaceChildren(); choose(null); // nothing can be saved until this clip's own text is here
+  const was = audio.src;
+  audio.src = ahead.id === id ? ahead.url : `/audio/${id}`; // set within the tap, so iPhones let it play
+  if (was.startsWith("blob:") && was !== audio.src) {
+    URL.revokeObjectURL(was);
+    if (was === ahead.url) ahead = { id: null, url: null };
+  }
+  if (sound) play();
+  let c = null;
+  while (!c) {
+    try {
+      const r = await fetch(`/clip/${id}`);
+      if (r.ok) c = await r.json(); else throw new Error(String(r.status));
+    } catch {
+      note("This page cannot reach its server. Trying again.");
+      await new Promise((f) => setTimeout(f, 1000));
+    }
+    if (turn !== opening) return; // he has moved on to another clip
+  }
+  if (!queue.length) note(behind);
+  at = i; clip = c; spent = c.spent; dirty = false; act();
+  $("work").style.display = "contents"; $("end").hidden = true;
+  lit = null;
+  draw(c.parts);
+  $("as-is").firstElementChild.checked = c.as_is;
+  $("previous").style.visibility = i ? "visible" : "hidden";
+  document.querySelector("main").scrollTop = 0;
+  progress(); follow(); showPlay();
+  const next = clips.slice(i + 1).find((n) => !finished(n));
+  if (next && next.id !== ahead.id) fetch(`/audio/${next.id}`).then((r) => r.ok && r.blob()).then((sound) => {
+    if (!sound) return;
+    if (ahead.url && audio.src !== ahead.url) URL.revokeObjectURL(ahead.url);
+    ahead = { id: next.id, url: URL.createObjectURL(sound) };
+  }).catch(() => {}); // it is fetched when he gets there
+}
+function finish(title, line, more) {
+  audio.pause(); clip = null;
+  $("work").style.display = "none"; $("end").hidden = false;
+  $("end").children[0].textContent = title; $("end").children[1].textContent = line; $("end").children[2].hidden = !more;
+}
+function leave(state) {
+  if (!clip) return;
+  if (state === "done" && !text.innerText.trim()) { note("Nothing is written here. If nobody spoke, use Not a real dictation."); return; }
+  behind = ""; note("");
+  save(state);
+  progress();
+  const rest = [...clips.keys()].filter((i) => !finished(clips[i]));
+  const next = rest.find((i) => i > at) ?? rest[0];
+  if (next === undefined) return finish("All done", "Every clip is corrected. Thank you.", false);
+  if (!passedFirst && clips.slice(0, first).every(finished)) {
+    passedFirst = true;
+    return finish(`${first} done`, "That is enough for a first result. More clips make it more certain.", true);
+  }
+  open(next, true);
+}
+$("end").children[2].onclick = () => open(clips.findIndex((c) => !finished(c)), true);
+$("next").onclick = () => leave("done");
+$("skip").onclick = () => leave("skipped");
+$("previous").onclick = () => { if (!clip) return; behind = ""; open(at - 1); };
+$("as-is").firstElementChild.onchange = changed;
+document.addEventListener("keydown", (e) => {
+  if (!clip || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+  const typing = e.target === text || e.target === document.body;
+  if (!typing) return; // a button or the slider keeps its own keys
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (e.shiftKey) $("as-is").firstElementChild.checked = true;
+    leave("done");
+  } else if (e.key === "Tab") { e.preventDefault(); if (e.shiftKey) rewind(); else toggle(); }
+  else act();
+});
+addEventListener("pagehide", () => {
+  if (!clip || !dirty || queue.length) return;
+  fetch(`/clip/${clip.id}`, { method: "POST", keepalive: true, body: JSON.stringify({ ...body(clip.state === "done" ? "done" : "editing"), rev: clip.rev }) });
+});
+addEventListener("beforeunload", (e) => { if (queue.length) e.preventDefault(); });
+
+// --- the look
+
+const THEMES = ["system", "light", "dark"];
+function theme() {
+  const t = keep.get("theme") ?? "system";
+  if (t === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  $("theme").textContent = `Theme: ${t}`;
+}
+$("theme").onclick = () => { keep.set("theme", THEMES[(THEMES.indexOf(keep.get("theme") ?? "system") + 1) % 3]); theme(); };
+const fit = () => { // stay above the phone's keyboard, and give the text the room
+  document.documentElement.style.setProperty("--h", `${visualViewport.height}px`);
+  document.documentElement.classList.toggle("short", visualViewport.height < 520);
+};
+visualViewport?.addEventListener("resize", fit); if (window.visualViewport) fit();
+
+theme(); showSpeed(); showPlay();
+overview().then(() => {
+  const i = clips.findIndex((c) => !finished(c));
+  if (i < 0) { progress(); finish("All done", "Every clip is corrected. Thank you.", false); } else open(i);
+}).catch(() => note("This page cannot reach its server. Reload in a moment."));
+</script>
+</body>
+</html>
