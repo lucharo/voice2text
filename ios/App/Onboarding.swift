@@ -1,6 +1,8 @@
+import AVFAudio
 import SwiftUI
 
-/// The first launch: what v2t is, the keyboard and its Full Access, and the speech download, one step a screen.
+/// The first launch: what v2t is, the keyboard and its Full Access, the microphone and the speech download, one step a
+/// screen.
 /// Shown once (`Settings.aboutShown`); afterwards each step lives as a row lower on the home screen (#283).
 struct OnboardingView: View {
   @EnvironmentObject var dictation: DictationService
@@ -16,14 +18,31 @@ struct OnboardingView: View {
   @State private var keyboardSeen = Settings.shared.keyboardFullAccessSeen
   @State private var tryText = ""
 
-  enum Step { case welcome, keyboard, speech }
+  @State private var keyboardAdded = KeyboardSetup.isAdded() == true
+  @State private var microphone = AVAudioApplication.shared.recordPermission
+
+  enum Step { case welcome, keyboard, microphone, speech }
+
+  /// The step after `step`, or nil when setup is over. No microphone or download where dictation is not supported,
+  /// nor once each is done.
+  nonisolated static func following(_ step: Step, dictates: Bool, microphone: AVAudioApplication.recordPermission, speechReady: Bool) -> Step? {
+    switch step {
+    case .welcome: .keyboard
+    case .keyboard where dictates && microphone != .granted: .microphone
+    case .keyboard, .microphone: dictates && !speechReady ? .speech : nil
+    case .speech: nil
+    }
+  }
 
   var body: some View {
     let device = dictation.recommendation.deviceName
     VStack(alignment: .leading, spacing: 0) {
       HStack {
         Spacer()
-        Button("Skip") { onDone() }.accessibilityIdentifier("v2t.onboarding.skip")
+        // no way round iOS's own alert: App Review turns down a screen before it that offers one (guideline 5.1.1)
+        if step != .welcome, step != .microphone || microphone == .denied {
+          Button("Skip") { next() }.accessibilityIdentifier("v2t.onboarding.skip")
+        }
       }
       .padding(.horizontal, 16).frame(height: 44)
       ScrollView {
@@ -31,6 +50,7 @@ struct OnboardingView: View {
           switch step {
           case .welcome: welcome(device)
           case .keyboard: keyboard
+          case .microphone: microphoneStep(device)
           case .speech: speech(device)
           }
         }
@@ -43,7 +63,12 @@ struct OnboardingView: View {
     .safeAreaInset(edge: .bottom) { mainButton.padding(.horizontal, 24).padding(.vertical, 12) }
     .background(Color(.systemBackground))
     .animation(.default, value: step)
-    .onChange(of: scenePhase) { if scenePhase == .active { keyboardSeen = Settings.shared.keyboardFullAccessSeen } }
+    .onChange(of: scenePhase) {
+      guard scenePhase == .active else { return }
+      keyboardSeen = KeyboardSetup.fullAccessSeen()
+      keyboardAdded = KeyboardSetup.isAdded() == true
+      microphone = AVAudioApplication.shared.recordPermission
+    }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
     // switching to v2t with the globe key changes no text and no scene: the keyboard only records that it opened
     .task(id: step) {
@@ -87,6 +112,22 @@ struct OnboardingView: View {
     if keyboardSeen != nil {
       Label("The v2t keyboard is on", systemImage: "checkmark.circle.fill").font(.headline)
         .accessibilityIdentifier("v2t.onboarding.keyboardOn")
+    } else if keyboardAdded {
+      Label("v2t is added. Allow Full Access, then switch to it here.", systemImage: "circle.lefthalf.filled").font(.headline)
+        .accessibilityIdentifier("v2t.onboarding.keyboardAdded")
+    }
+  }
+
+  @ViewBuilder private func microphoneStep(_ device: String) -> some View {
+    title("Turn on the microphone")
+    Text("v2t keeps only what you say between tapping the mic key and tapping ✓. Audio never leaves this \(device).")
+      .font(.body).foregroundStyle(.secondary)
+    switch microphone {
+    case .granted: Label("The microphone is on", systemImage: "checkmark.circle.fill").font(.headline)
+    case .denied:
+      Label("The microphone is off", systemImage: "mic.slash").font(.headline)
+      Text("Open Settings and turn on Microphone for v2t.").font(.subheadline).foregroundStyle(.secondary)
+    default: EmptyView()
     }
   }
 
@@ -111,14 +152,19 @@ struct OnboardingView: View {
   @ViewBuilder private var mainButton: some View {
     switch step {
     case .welcome:
-      wide("Continue") { step = .keyboard }
+      wide("Continue") { next() }
     case .keyboard:
       if keyboardSeen == nil {
-        wide("Open Settings") {
-          if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-        }
+        wide("Open Settings") { openAppSettings() }
       } else {
         wide("Continue") { next() }
+      }
+    case .microphone:
+      wide(microphone == .denied ? "Open Settings" : "Continue") {
+        Task {
+          microphone = await allowMicrophone()
+          if step == .microphone, microphone == .granted { next() }  // once, however often it was tapped
+        }
       }
     case .speech:
       if dictation.engineState == .ready || dictation.modelOnDevice && !dictation.engineState.isPreparing && !dictation.engineState.isFailed {
@@ -133,8 +179,8 @@ struct OnboardingView: View {
   }
 
   private func next() {
-    // nothing to download where dictation is not supported, or once it is already here
-    if dictation.recommendation.tier == .notSupported || dictation.engineState == .ready { onDone() } else { step = .speech }
+    if let following = Self.following(step, dictates: dictation.recommendation.tier != .notSupported, microphone: microphone,
+                                      speechReady: dictation.engineState == .ready) { step = following } else { onDone() }
   }
 
   private func wide(_ label: String, action: @escaping () -> Void) -> some View {
@@ -143,6 +189,22 @@ struct OnboardingView: View {
       .frame(maxWidth: 400).frame(maxWidth: .infinity)
       .accessibilityIdentifier("v2t.onboarding.next")
   }
+}
+
+/// v2t's own page in iOS Settings, where its keyboard, Full Access and microphone are turned on.
+@MainActor func openAppSettings() {
+  if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+}
+
+/// Asks for the microphone. iOS asks once; after a no, only Settings can change it.
+@MainActor func allowMicrophone() async -> AVAudioApplication.recordPermission {
+  if AVAudioApplication.shared.recordPermission == .denied { openAppSettings() }
+  else { _ = await AVAudioApplication.requestRecordPermission() }
+  return AVAudioApplication.shared.recordPermission
+}
+
+struct OpenSettingsButton: View {
+  var body: some View { Button("Open Settings") { openAppSettings() } }
 }
 
 /// A numbered instruction: the number in a circle, then the words.

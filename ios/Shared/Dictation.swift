@@ -129,6 +129,8 @@ enum DictationChannel {
   /// The app's iCloud sync wrote downloaded dictionary entries or learned words: a keyboard open meanwhile (a
   /// background push can sync while it is) reloads the words autocorrect leaves alone.
   static let dictionarySynced = "es.luischav.v2t.dictionary.synced"
+  /// The keyboard opened without Full Access, which iOS lets it say no other way: it may not write to the App Group.
+  static let keyboardLacksFullAccess = "es.luischav.v2t.keyboard.lacks-full-access"
   static let stateKey = "dictation.state"
   static let heartbeatKey = "dictation.heartbeat"
   static let resultKey = "dictation.result"
