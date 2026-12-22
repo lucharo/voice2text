@@ -41,6 +41,7 @@ import XCTest
       allowFullAccess()
       app.launch()
     }
+    print("FEEL screen \(app.frame.width)")
     let words = "hello there friend "
     // each keyboard starts on an empty field, with its capital waiting; each key's centre is read before the typing
     let field = openField()

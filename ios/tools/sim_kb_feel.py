@@ -22,7 +22,6 @@ from pathlib import Path
 import numpy as np
 
 IOS = Path(__file__).resolve().parents[1]
-SCALE = 3  # pixels a point, on the Pro iPhones
 CHANGED = 1.0  # mean grey levels (of 255) a region moves by when something in it was redrawn
 
 
@@ -68,26 +67,20 @@ def record(udid: str, out: Path, derived: Path) -> None:
         video.wait()
 
 
+def probe(video: Path, entry: str) -> list[float]:
+    """One figure of the recording, for each frame or for the whole of it."""
+    asked = ["ffprobe", "-v", "quiet", "-select_streams", "v", "-show_entries", entry, "-of", "csv=p=0", str(video)]
+    listed = subprocess.run(asked, capture_output=True, text=True, check=True).stdout.split()
+    return [float(v.strip(",")) for v in listed]
+
+
 def levels(
-    video: Path, regions: dict[str, list[float]], start: float, end: float
+    video: Path, regions: dict[str, list[float]], scale: float, start: float, end: float
 ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """The time of each frame from `start` to `end` (seconds into the video), and each region's pixels in it."""
-    probe = [
-        "ffprobe",
-        "-v",
-        "quiet",
-        "-select_streams",
-        "v",
-        "-show_entries",
-        "packet=pts_time",
-        "-of",
-        "csv=p=0",
-        str(video),
-    ]
-    listed = subprocess.run(probe, capture_output=True, text=True, check=True).stdout.split()
-    times = np.array(sorted(float(t.strip(",")) for t in listed))
+    times = np.array(sorted(probe(video, "packet=pts_time")))
     chosen = np.flatnonzero((times >= start) & (times <= end))
-    px = {n: [round(v * SCALE) for v in r] for n, r in regions.items()}
+    px = {n: [round(v * scale) for v in r] for n, r in regions.items()}
     x0, y0 = min(r[0] for r in px.values()), min(r[1] for r in px.values())
     w = (max(r[0] + r[2] for r in px.values()) - x0) // 2 * 2
     h = (max(r[1] + r[3] for r in px.values()) - y0) // 2 * 2
@@ -121,11 +114,12 @@ def levels(
 def report(out: Path) -> None:
     log, video = (out / "test.log").read_text(), out / "feel.mp4"
     zero = video.stat().st_birthtime
+    scale = probe(video, "stream=width")[0] / float(re.search(r"FEEL screen ([\d.]+)", log)[1])  # pixels a point
     for kb in ("apple", "v2t"):
         regions = {n: [float(v) for v in r.split()] for n, r in re.findall(rf"FEEL region {kb} (\w+) ([\d. ]+)", log)}
         began, ended = (float(re.search(rf"FEEL {w} {kb} ([\d.]+)", log)[1]) for w in ("start", "end"))
         # the first frame comes up to 2 s after the file is made: the test keeps still that long on either side
-        t, px = levels(video, regions, began - zero - 2, ended - zero)
+        t, px = levels(video, regions, scale, began - zero - 2, ended - zero)
         moved = {n: np.abs(np.diff(p, axis=0)).mean(axis=(1, 2)) for n, p in px.items()}
         t = t[1:]
         typed = t[moved["text"] > CHANGED]  # the caret's blink is too small to count
