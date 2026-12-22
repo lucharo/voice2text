@@ -47,6 +47,7 @@ struct LayoutTests {
       for w in [402, 320] { layouts += [true, false].map { KeyboardLayout(width: CGFloat(w), nextKeyboardKey: $0, field: f, region: "GB") } }
     }
     for l in layouts {
+      #expect(Set(l.keys.map(\.id)).count == l.keys.count, "a key is there twice")
       for k in l.keys {
         #expect(k.frame.minX >= 0 && k.frame.maxX <= l.width && k.frame.maxY <= l.height, "\(k.id)")
         for o in l.keys where o.id != k.id { #expect(!k.frame.insetBy(dx: 0.5, dy: 0.5).intersects(o.frame), "\(k.id) overlaps \(o.id)") }

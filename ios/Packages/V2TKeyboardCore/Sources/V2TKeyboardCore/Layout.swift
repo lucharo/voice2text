@@ -320,10 +320,6 @@ public struct KeyboardLayout: Sendable {
                       alternatives: alts, row: 3, menu: slot.domains?.all ?? [], menuStart: slot.domains?.first ?? 0))
       x += w + gap
     }
-    let micX = width - sideInset - ret - gap - small
-    keys.append(Key(id: "space", action: .space, label: language.info.space, frame: CGRect(x: x, y: y(3), width: micX - gap - x, height: keyHeight), alternatives: [], row: 3))
-    keys.append(Key(id: "mic", action: .mic, label: "mic", frame: CGRect(x: micX, y: y(3), width: small, height: keyHeight), alternatives: [], row: 3))
-    keys.append(Key(id: "return", action: .returnKey, label: language.info.returnKey, frame: CGRect(x: width - sideInset - ret, y: y(3), width: ret, height: keyHeight), alternatives: [], row: 3))
     return (keys, u)
   }
 
