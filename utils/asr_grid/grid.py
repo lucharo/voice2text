@@ -188,6 +188,13 @@ SYSTEMS = {
         "FluidInference/parakeet-tdt-0.6b-v3-coreml",
         "offline",
     ),
+    # ...and through v2t's own decode written in Swift (utils/swift_engine, #370): the
+    # same cuts, windows and greedy decoding as parakeet-v3-coreml, without Python
+    "parakeet-v3-swift": (
+        "swift-engine",
+        "FluidInference/parakeet-tdt-0.6b-v3-coreml",
+        "offline",
+    ),
     # Fermion's Parakeet v3 retrained at ~2.1 bits (164 MB), English only, through
     # its own MLX runtime (fermion-research, on mlx-audio's Parakeet graph) at its
     # defaults, which dequantise the encoder to fp16 after load...
@@ -1018,6 +1025,10 @@ FA_HELPER = Path(
     os.environ.get("V2T_FA_HELPER")
     or Path(__file__).resolve().parent / "fa_helper/.build/release/fa-helper"
 )
+SWIFT_ENGINE = Path(
+    os.environ.get("V2T_SWIFT_ENGINE")
+    or Path(__file__).resolve().parents[1] / "swift_engine/.build/release/v2t-engine"
+)
 NEMOTRON_UNIFIED_DIR = EVAL / "grid-models/nemotron-unified-coreml/coreml"
 COHERE_NANO_DIR = EVAL / "grid-models/cohere-transcribe-2-nano-coreml"
 
@@ -1036,11 +1047,12 @@ class FluidAudio:
     ParakeetCoreML times it; memory is the helper's peak physical footprint.
     """
 
+    helper = FA_HELPER
+    package = Path(__file__).resolve().parent / "fa_helper"
+
     def __init__(self, repo: str, mode: str):
-        if not FA_HELPER.exists():
-            raise SystemExit(
-                f"no {FA_HELPER}: swift build -c release --package-path {Path(__file__).resolve().parent / 'fa_helper'}"
-            )
+        if not self.helper.exists():
+            raise SystemExit(f"no {self.helper}: swift build -c release --package-path {self.package}")
         repo, _, opts = repo.partition("#")
         self.opts = dict(kv.split("=", 1) for kv in opts.split("&") if kv)
         self.arm = (
@@ -1056,17 +1068,20 @@ class FluidAudio:
     def _start(self) -> None:
         import subprocess
 
+        self.proc = subprocess.Popen(
+            [str(self.helper), *map(str, self._arguments())],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+        )
+
+    def _arguments(self) -> list:
         sys.path.insert(0, str(REPO))
         from v2t.coreml import COREML_DIR, model_folder
 
         # Parakeet v3's files where v2t finds them: FluidAudio's folder, else the
         # Hugging Face cache (offline here, see HF_HUB_OFFLINE above)
         parakeet = model_folder() if self.arm == "parakeet-v3" else COREML_DIR
-        self.proc = subprocess.Popen(
-            [str(FA_HELPER), "--nemotron-dir", str(NEMOTRON_UNIFIED_DIR),
-             "--parakeet-dir", str(parakeet), "--cohere-dir", str(COHERE_NANO_DIR)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
-        )
+        return ["--nemotron-dir", NEMOTRON_UNIFIED_DIR, "--parakeet-dir", parakeet,
+                "--cohere-dir", COHERE_NANO_DIR]
 
     def _ask(self, path: str, lang: str, retry: bool = True) -> dict:
         request = {"arm": self.arm, "path": path, "mode": self.mode, "lang": lang, **self.opts}
@@ -1085,8 +1100,8 @@ class FluidAudio:
                     self._start()
                     self.retries += 1
                     return {**self._ask(path, lang, retry=False), "retried": True}
-                raise RuntimeError(f"fa-helper: {reply['error']}")
-        raise RuntimeError(f"fa-helper exited ({self.proc.wait()})")
+                raise RuntimeError(f"{self.helper.name}: {reply['error']}")
+        raise RuntimeError(f"{self.helper.name} exited ({self.proc.wait()})")
 
     def run(self, clip: dict) -> dict:
         r = self._ask(clip["path"], clip["lang"])
@@ -1118,6 +1133,26 @@ class FluidAudio:
         if reply.get("peak_mem_gb") is not None:
             self.last_peak_mem_gb = round(float(reply["peak_mem_gb"]), 3)
         return reply["text"]
+
+
+class SwiftEngine(FluidAudio):
+    """v2t's own Core ML decode in Swift (utils/swift_engine), asked as fa_helper is.
+
+    It reads the files ParakeetCoreML reads, the shorter encoder windows v2t builds
+    included, so any difference in text or time is Swift's.
+    """
+
+    helper = SWIFT_ENGINE
+    package = Path(__file__).resolve().parents[1] / "swift_engine"
+
+    def _arguments(self) -> list:
+        sys.path.insert(0, str(REPO))
+        from v2t.coreml import model_folder
+        from v2t.coreml_windows import ensure_short_encoder
+
+        folder = model_folder()
+        short = ensure_short_encoder(folder)
+        return ["--serve", "--models", folder, *(["--short", short] if short else [])]
 
 
 class Bark:
@@ -1299,6 +1334,7 @@ RUNTIMES = {
     "mlx-audio": MLXAudio,
     "qwen-coreml": lambda repo, mode: __import__("qwen_coreml").QwenCoreMLGridRuntime(repo, mode),
     "parakeet-coreml": ParakeetCoreML,
+    "swift-engine": SwiftEngine,
 }
 
 
@@ -1348,11 +1384,11 @@ Path(out_file).write_text(json.dumps({"load_warm_s": elapsed}))
 def _measure_warm_load(runtime: str, repo: str, mode: str) -> float | None:
     """Measure a warm load in a fresh process after the model has been warmed.
 
-    Returns None when the runtime loads lazily in an external helper (`fluidaudio`)
-    or cannot be probed cleanly in a subprocess. Never substitutes the initial
+    Returns None when the model loads in an external helper, outside the constructor's
+    timing (`fluidaudio`, `swift-engine`), or cannot be probed cleanly in a subprocess. Never substitutes the initial
     constructor duration for a warm load.
     """
-    if runtime == "fluidaudio":
+    if runtime in ("fluidaudio", "swift-engine"):
         return None
     if runtime == "parakeet-coreml":
         folder = _coreml_model_folder(repo)

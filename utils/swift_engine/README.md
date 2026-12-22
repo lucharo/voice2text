@@ -1,0 +1,40 @@
+# Swift engine test (#370)
+
+Today's default Mac engine, Parakeet v3 on Core ML and Qwen3.5 0.8B cleanup on MLX, as Swift command-line tools, to
+measure what replacing the Python engine would gain. Nothing here is shipped or used by the app.
+
+| Folder | What it is | Needs |
+|---|---|---|
+| `Sources/Engine` | `v2t/coreml.py`'s decode on Core ML, cut by the iPhone app's `PieceCutter` (a link), and cleanup's drafting from the input | macOS 13, no packages |
+| `Sources/v2t-engine` | the speech-only tool | the same |
+| `cleanup` | the tool with cleanup, on `mlx-swift-lm` and the iPhone app's `V2TCleanup` | macOS 15, Xcode |
+
+```bash
+swift build -c release --package-path utils/swift_engine
+swift test --package-path utils/swift_engine          # no model needed
+utils/swift_engine/.build/release/v2t-engine --models MODELS [--short ENCODER] clip.wav
+```
+
+`MODELS` is the folder Python reads (`v2t.coreml.model_folder()`). `ENCODER` holds the encoder's 5 s and 8 s windows,
+which Python builds once (`v2t.coreml_windows.ensure_short_encoder()`); without it every piece runs the 15 s window.
+Each file prints one JSON line: `text`, `decode_s`, `audio_s`, `peak_mem_gb`, and `load_s` on the first. With `--serve`
+the tool stays loaded and answers `{"path": …}` lines, which is how `grid.py` runs it as `parakeet-v3-swift`.
+
+Files must be 16 kHz. `grid.py race` compares words and speed; `cold.py` compares start-up and memory, which the grid
+counts differently for an engine in its own process. Python finds a cut with a slower sum, so on clips of 15 s and
+more its time holds 20 to 70 ms a cut that is not about the language.
+
+MLX's Metal shaders need `xcodebuild`, not `swift build`:
+
+```bash
+cd utils/swift_engine/cleanup
+xcodebuild build -scheme v2t-engine-cleanup -configuration Release -destination platform=macOS \
+  -derivedDataPath .build/xcode -skipMacroValidation
+.build/xcode/Build/Products/Release/v2t-engine-cleanup --models MODELS --short ENCODER --cleanup QWEN \
+  [--mode casual] [--vocabulary TERMS.txt] clip.wav
+```
+
+It adds `clean`, `clean_s` and `stats` to each line, and `--serve` also takes `{"text": …}` to clean a text as it is.
+
+`Tests/EngineTests/golden.json` holds what Python does with made-up inputs; `golden.py` rewrites it after a change to
+the Python side, and `tests/test_swift_engine.py` fails until it is run.

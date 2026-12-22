@@ -1,0 +1,73 @@
+import Foundation
+
+/// The command line shared by the speech-only tool and the one with cleanup. `clean` turns a transcript into the
+/// fields to add to its line. See README.md for the flags and the lines printed.
+public func runEngine(_ arguments: [String], clean: ((String) throws -> [String: Any])? = nil) throws {
+  var models: URL?, short: URL?, serve = false, files: [String] = []
+  var rest = arguments[...]
+  while let argument = rest.popFirst() {
+    switch argument {
+    case "--models": models = rest.popFirst().map { URL(fileURLWithPath: $0) }
+    case "--short": short = rest.popFirst().map { URL(fileURLWithPath: $0) }
+    case "--serve": serve = true
+    default: files.append(argument)
+    }
+  }
+  guard let models, serve || !files.isEmpty else {
+    throw EngineError("usage: --models FOLDER [--short ENCODER] (--serve | FILE...)")
+  }
+
+  let loading = now()
+  let parakeet = try Parakeet(models: models, short: short)
+  var loadSeconds: Double? = now() - loading
+
+  func answer(_ request: Request) throws -> [String: Any] {
+    var line: [String: Any] = [:], text = request.text ?? ""
+    if let path = request.path {
+      let audio = try readAudio(URL(fileURLWithPath: path))
+      let started = now()
+      text = try parakeet.transcribe(audio)
+      line = ["path": path, "text": text, "decode_s": now() - started, "audio_s": Double(audio.count) / 16_000]
+    }
+    if let clean {
+      let started = now()
+      line.merge(try clean(text)) { $1 }
+      line["clean_s"] = now() - started
+    }
+    line["load_s"] = loadSeconds
+    loadSeconds = nil
+    line["peak_mem_gb"] = peakMemoryGB()
+    return line
+  }
+
+  for file in files { try autoreleasepool { try printLine(answer(Request(path: file))) } }
+  guard serve else { return }
+  while let line = readLine() {
+    try autoreleasepool {
+      do {
+        try printLine(answer(JSONDecoder().decode(Request.self, from: Data(line.utf8))), prefix: "@@ ")
+      } catch {
+        try printLine(["error": "\(error)"], prefix: "@@ ")
+      }
+    }
+  }
+}
+
+/// One line of `--serve`: an audio file to transcribe, or a text to clean as it is.
+private struct Request: Decodable { var path: String?, text: String? }
+
+func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+
+private func printLine(_ fields: [String: Any], prefix: String = "") throws {
+  let json = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
+  FileHandle.standardOutput.write(Data(prefix.utf8) + json + Data("\n".utf8))
+}
+
+/// This process's highest physical footprint so far, the "Memory" Activity Monitor shows.
+func peakMemoryGB() -> Double {
+  var usage = rusage_info_v4()
+  _ = withUnsafeMutablePointer(to: &usage) {
+    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+  }
+  return Double(usage.ri_lifetime_max_phys_footprint) / 1e9
+}
