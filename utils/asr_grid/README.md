@@ -499,6 +499,11 @@ but not its Voice Arena ZER (53.6% either way), so it keeps the shipped prompt.
   weights the Neural Engine holds, so it is not comparable with MLX's. A long stream can fail
   with Core ML's "ANE op async execution has timed out"; the grid then restarts the helper,
   retries the clip once and marks the row `retried`.
+- **FluidAudio 21da845 against 55f65d9**, the iPhone app's revision until 22 Dec 2026: the app's two models over the
+  three short sets and Voice Arena (601 clips each), both builds of `fa_helper` in turn on Max (M4 Pro, busy). Nemotron
+  int8 wrote the same text on all 601. Parakeet v3 differed on 2 Spanish clips: a doubled full stop gone, and four
+  dropped words back (4.10% to 4.01% there, the same elsewhere). Median decodes were 3 to 26% shorter; the first load after a fresh start took
+  27 s each against 29 and 32 s, and peak memory was 0.20 GB against 0.22. Not repeated on an iPhone.
 - **RTF** is compute over audio. A streaming system needs it well under 1 to keep up live.
 - Streaming sessions are fed 0.5 s at a time and drained between feeds; the drain for mlx-audio
   sessions reads their queue state, which is pinned to mlx-audio 0.5.7.
