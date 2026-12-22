@@ -11,6 +11,8 @@ import wave
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "utils/asr_grid"))
 import grid  # noqa: E402
@@ -101,6 +103,41 @@ class ClipsTest(OwnVoiceTest):
         self.assertEqual((self.home / "own/clips.jsonl").stat().st_mode & 0o777, 0o600)
 
 
+class PiecesTest(OwnVoiceTest):
+    def test_a_piece_ends_at_the_quiet_moment_near_12_s_and_a_short_tail_is_padded(self):
+        audio = np.full(16000 * 11 + 1600 + 4000, 0.5, np.float32)
+        audio[16000 * 11 : 16000 * 11 + 1600] = 0  # 0.1 s of quiet at 11 s
+        long = np.concatenate([audio, np.full(16000 * 8, 0.5, np.float32)])
+
+        self.assertEqual([len(p) for p in own_voice.cut_pieces(long)], [16000 * 11 + 800, 16000 * 8 + 4800])
+        self.assertEqual([len(p) for p in own_voice.cut_pieces(audio)], [len(audio)])
+        tail = np.full(int(16000 * 14.9), 0.5, np.float32)
+        tail[-1600:] = 0  # the quietest moment is the last 0.1 s, which leaves 0.05 s over
+        self.assertEqual([len(p) for p in own_voice.cut_pieces(tail)], [len(tail) - 800, 8000])
+
+    def test_a_dictation_under_14_9_s_is_one_piece_as_long_as_it_was(self):
+        for samples in (4000, 16000 * 149 // 10 - 1):
+            self.assertEqual([len(p) for p in own_voice.cut_pieces(np.full(samples, 0.5, np.float32))], [samples])
+
+    def test_a_later_moment_must_be_clearly_quieter_to_win(self):
+        audio = np.full(16000 * 20, 0.5, np.float32)
+        audio[16000 * 10 : 16000 * 10 + 1600] = 1e-3
+        audio[16000 * 13 : 16000 * 13 + 1600] = 1e-3 - 1e-10  # quieter, by less than rounding can tell
+        self.assertEqual(own_voice.cut_point(audio), 16000 * 10 + 800)
+
+        audio[16000 * 13 : 16000 * 13 + 1600] = 9e-4
+        self.assertEqual(own_voice.cut_point(audio), 16000 * 13 + 800)
+
+    def test_a_dictation_scores_as_its_pieces_joined_and_needs_them_all(self):
+        write(grid.SETS / f"{own_voice.PIECES}.jsonl", [{"id": i} for i in ("a_000", "a_001", "a_002", "b_000", "b_001")])
+        write(grid.RESULTS / own_voice.PIECES / f"{grid.DEFAULT}.jsonl", [
+            {"id": "a_001", "offline": ""}, {"id": "a_002", "offline": " then this "}, {"id": "a_000", "offline": "first that"},
+            {"id": "b_000", "offline": "half of it"},
+        ])
+
+        self.assertEqual(own_voice.results(grid.DEFAULT, own_voice.PIECES), {"a": "first that then this"})
+
+
 class ScoreTest(OwnVoiceTest):
     def setUp(self):
         super().setUp()
@@ -142,6 +179,16 @@ class ScoreTest(OwnVoiceTest):
 
         self.assertEqual([r["system"] for r in json.loads(out)], [grid.DEFAULT])
         self.assertIn("whisper-turbo is missing 1 of 2", err)
+
+    def test_the_pieces_are_scored_from_their_own_results(self):
+        write(grid.SETS / f"{own_voice.PIECES}.jsonl", [{"id": i} for i in ("a_000", "a_001", "b_000")])
+        write(grid.RESULTS / own_voice.PIECES / f"{grid.DEFAULT}.jsonl", [
+            {"id": "a_000", "offline": "ask Claude"}, {"id": "a_001", "offline": "Code first"}, {"id": "b_000", "offline": "then ask Claude"},
+        ])
+
+        rows = json.loads(self.run_main("score", "--pieces", "--json")[0])
+
+        self.assertEqual([(r["system"], r["wer"]) for r in rows], [(grid.DEFAULT, 0)])
 
     def test_a_longer_term_uses_up_its_words_and_an_unsaid_one_is_counted(self):
         terms = ["Claude", "Claude Code"]

@@ -165,6 +165,16 @@ paired difference from the default. Wispr Flow is itself a speech model and not 
 Where it misheard, a system that heard right is counted wrong, so read the order and the gaps between
 systems, not the levels.
 
+The iPhone app decodes a dictation in pieces of at most 14.9 s while it is recorded. To score a system
+that way, cut the clips by the same rule and score the joined texts:
+
+```bash
+python utils/asr_grid/own_voice.py pieces
+python utils/asr_grid/grid.py run --system parakeet-v3-coreml --set own-voice-pieces   # what the others are compared with
+python utils/asr_grid/grid.py run --system nemotron-unified-int8 --set own-voice-pieces
+python utils/asr_grid/own_voice.py score --pieces
+```
+
 ## Run
 
 Each runtime lives in its own environment so their pins never meet v2t's lock:
