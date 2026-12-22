@@ -42,6 +42,9 @@ final class Recorder: AudioSource, @unchecked Sendable {
 
   var level: Float { lock.lock(); defer { lock.unlock() }; return capturing ? lastLevel : 0 }
 
+  var permission: AVAudioApplication.recordPermission { AVAudioApplication.shared.recordPermission }
+  func askPermission() async { _ = await AVAudioApplication.requestRecordPermission() }
+
   /// Activates the audio session and starts the input tap (call from the foreground).
   ///
   /// Set up so other apps' music plays as it would without v2t, since the input runs between dictations too:

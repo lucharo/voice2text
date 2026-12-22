@@ -1,7 +1,13 @@
+import AVFAudio
+
 /// Where a dictation's audio comes from, as 16 kHz mono floats: the app's microphone session (`Recorder`), the
 /// keyboard's web view (`WebAudioCapture`, #243), or a synthetic clip in UI tests (`FixtureAudio`).
 protocol AudioSource: AnyObject, Sendable {
   var running: Bool { get }
+  /// Whether iOS lets this source record; undetermined until the user has been asked.
+  var permission: AVAudioApplication.recordPermission { get }
+  /// Shows iOS's microphone alert, which it does once.
+  func askPermission() async
   func warmUp() throws
   func coolDown()
   func begin()
@@ -17,5 +23,7 @@ protocol AudioSource: AnyObject, Sendable {
 }
 
 extension AudioSource {
+  var permission: AVAudioApplication.recordPermission { .granted }
+  func askPermission() async {}
   func switchMicrophone(to choice: MicrophoneChoice) throws {}
 }

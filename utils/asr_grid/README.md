@@ -17,7 +17,7 @@ dictation on this Mac?**
 | `qwen3-asr-1.7b` (and `-8bit`) | mlx-audio | best open model on the 2026 Open ASR Leaderboard, offline |
 | `qwen3-asr-1.7b-coreml` (and `-ane`) | qwen-coreml | Qwen3-ASR 1.7B Core ML ports through native PyObjC `CoreML` (`utils/asr_grid/qwen_coreml.py`, `uv run --with pyobjc-framework-CoreML`): `mattt/qwen3-asr-1.7b-coreml` (2.36 GB, 8 s ANE encoder + block-16 GPU decoder, ctx 1024; `CPU_AND_NE` fails `-14`) and `xpchu/Qwen3-ASR-1.7B-CoreML-ANE` (2.67 GB, 8 s encoder + 4-part stateful decoder all on ANE, ctx 512, 0.26–0.35 GB process footprint). On the M4 Pro grid (13 Dec 2026, #64), `-ane` matches MLX 8-bit on LS-clean/LS-other/Earnings22 (1.29 / 3.65 / 8.46% vs 1.26 / 3.65 / 8.53%), coexists 10/10 with MLX Qwen3.5-0.8B cleanup, and runs 2.05× slower than MLX 8-bit / 12.7× slower than Parakeet Core ML (0.81 s vs 0.42 s vs 0.058 s interleaved p50); `mattt` runs 4.7× slower than MLX 8-bit (2.07 s). Grid-only (not shipped) |
 | `cohere-transcribe` | mlx-audio | Cohere Transcribe 03-2026, 2B, Apache-2.0, offline, told each clip's language (it has no language detection). Full precision from `viethang/cohere-transcribe-03-2026`, an ungated mirror of the gated `CohereLabs` checkpoint, because mlx-audio reads that layout; the MLX conversions on the Hub (`beshkenadze/*`, `mlx-community/*`) use mlx-audio-swift or mlx-speech tensor names and come out as noise (2026-10-14) |
-| `cohere-transcribe-2-nano` | transformers | Cohere Transcribe 2 Nano (7 Dec 2026), 456M, Apache-2.0, 14 languages, through transformers on PyTorch's MPS device as its model card runs it (its code is on transformers' main branch; the grid's mlx-audio 0.5.7 cannot load it, though mlx-audio 0.6 runs `mlx-community/cohere-transcribe-2.0-nano-*` and FluidAudio's `CoherePipeline` runs `FluidInference/cohere-transcribe-2.0-nano-coreml`), told each clip's language, verbatim, greedy. Its own environment, `grid-envs/transformers` (#275). On the short sets (Max, 10 Dec 2026) 1.42 / 3.27 / 3.52% against Parakeet v3 Core ML's 1.71 / 4.10 / 3.43% in the same run, every gap inside the 95% intervals; median wait 0.29 s against 0.15 s; 1.85 GB of GPU memory after a clip, weights included. With the October numbers for the rest, its 2.74% mean at 0.91 GB puts it on the size Pareto front between Parakeet v3 Core ML and Qwen3-ASR 1.7B 8-bit |
+| `cohere-transcribe-2-nano` | transformers | Cohere Transcribe 2 Nano (7 Dec 2026), 456M, Apache-2.0, 14 languages, through transformers on PyTorch's MPS device as its model card runs it (its code is on transformers' main branch; the grid's mlx-audio 0.5.7 cannot load it, though mlx-audio 0.6 runs `mlx-community/cohere-transcribe-2.0-nano-*` and FluidAudio's `CoherePipeline` runs `FluidInference/cohere-transcribe-2.0-nano-coreml`), told each clip's language, verbatim, greedy. Its own environment, `grid-envs/transformers` (#275). On the short sets (Max, 10 Dec 2026) 1.42 / 3.27 / 3.52% against Parakeet v3 Core ML's 1.71 / 4.10 / 3.43% in the same run; paired on the same clips that is 0.83 points fewer errors on `ls-other` (0.04 to 1.62), and a tie on `ls-clean`, on `fleurs-es` and pooled (0.27 fewer, −0.12 to 0.65); median wait 0.29 s against 0.15 s; 1.85 GB of GPU memory after a clip, weights included. With the October numbers for the rest, its 2.74% mean at 0.91 GB puts it on the size Pareto front between Parakeet v3 Core ML and Qwen3-ASR 1.7B 8-bit |
 | `cohere-transcribe-2-nano-coreml` (and `-f16`) | fluidaudio | the same model through FluidInference's Core ML port and FluidAudio's `CoherePipeline` (fa_helper), encoder and decoder on the Neural Engine: the INT8 encoder (`q8/`, 0.53 GB with the fp16 decoder) a phone would ship, and the fp16 one (`f16/`, 0.89 GB); told each clip's language, verbatim, no word timestamps (#275). On the short sets (Max, 10 Dec 2026) q8 scores 1.45 / 3.27 / 3.62% and f16 1.45 / 3.31 / 3.48% against transformers' 1.42 / 3.27 / 3.52%, and its text is identical to transformers' on 141 to 143 of each set's 150 clips: the port converts cleanly. On the 20 transit and Underground sets it stays within 0.32 points of transformers at every noise level and beats Parakeet v3 Core ML on each (tube −10 dB: 34.7 against 43.6%). Median wait 0.25 to 0.29 s on English clips (0.43 s on FLEURS), flat with clip length because the encoder always runs a 35 s window; the helper's peak footprint 0.08 GB, which leaves out the Neural Engine's own copy of the weights |
 | `parakeet-redux` | mlx-audio | Moondream's ternary (1.58-bit) Parakeet v3, 178 MB, offline. Phone candidate |
 | `phonon-2` (and `-packed`) | fermion-research | Fermion's Parakeet v3 retrained at ~2.1 bits, 164 MB, English only, through its own MLX engine (on mlx-audio's Parakeet graph) in an env of its own. `phonon-2` is the engine's default, which dequantises the encoder to fp16; `-packed` keeps it packed (`FERMION_P2_FAST=tdt16`), the memory a phone would need. Phone candidate |
@@ -50,7 +50,10 @@ commit, so a "to night" against "tonight" costs nothing and the numbers compare 
 and with model cards that use its code. FLEURS references lose their parentheses, as in the
 leaderboard's copy (the normaliser would otherwise delete the words inside, #76). Each row
 carries a 95% interval from resampling its clips: on 150 clips it is about 1.5 points wide
-on LibriSpeech, so gaps smaller than that are ties. `wispr`: the 208
+on LibriSpeech. That interval says how sure one model's number is, not whether two models differ:
+for that, read the `against default` column, the difference from `parakeet-v3-coreml` on the same
+clips with its own 95% interval (`grid.paired`). The clips that are hard are hard for both, so a gap
+well inside the two separate intervals can still be real. `wispr`: the 208
 dictations exported by `../wisprflow_benchmarking_profiling`, which have no ground truth; each
 system is scored against the consensus (medoid) of the other systems, its own model family left out. That
 measures agreement, not correctness. Wispr Flow takes part through a local script (kept out of the repo), which sends each clip to its own
@@ -144,6 +147,33 @@ builds a reference for the unlabelled dictations from three strong systems, but 
 reward a name or vocabulary fix the voters never got right, so judge dictionary and cleanup changes
 on labelled sets. `cleanup_bench.py run|report` scores v2t's cleanup on its own: WER of raw against
 cleaned text on the labelled sets, plus formatted WER on Earnings22.
+
+### The maintainer's own voice
+
+`own_voice.py` scores every system on the maintainer's own past dictations, against the text Wispr Flow
+stored for each. The recordings and texts stay in `~/.v2t/eval/own-voice` (owner-only); only the code
+and totals come here.
+
+```bash
+python utils/asr_grid/own_voice.py clips      # list the dictations exported to raw/
+python utils/asr_grid/grid.py run --system parakeet-v3-coreml --set own-voice   # and each other system
+python utils/asr_grid/own_voice.py score      # every system against Wispr Flow's text
+```
+
+`score` prints words wrong, dictionary terms right and dictations with no word to fix, each with its
+paired difference from the default. Wispr Flow is itself a speech model and not one of those scored.
+Where it misheard, a system that heard right is counted wrong, so read the order and the gaps between
+systems, not the levels.
+
+The iPhone app decodes a dictation in pieces of at most 14.9 s while it is recorded. To score a system
+that way, cut the clips by the same rule and score the joined texts:
+
+```bash
+python utils/asr_grid/own_voice.py pieces
+python utils/asr_grid/grid.py run --system parakeet-v3-coreml --set own-voice-pieces   # what the others are compared with
+python utils/asr_grid/grid.py run --system nemotron-unified-int8 --set own-voice-pieces
+python utils/asr_grid/own_voice.py score --pieces
+```
 
 ## Run
 

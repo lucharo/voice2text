@@ -40,9 +40,9 @@ WHISPER_DEFAULT = "mlx-community/whisper-large-v3-turbo"
 # Qwen3-ASR 1.7B, 8-bit, through mlx-audio (voice2text[qwen]). On the 2026-10 grid
 # (utils/asr_grid) it was the most accurate model v2t can run, at 3 to 10 times
 # Parakeet's wait: AMI far-field meetings 28.4% against 29.6% for Parakeet v3 on Core
-# ML, Earnings22 calls 8.65% against 10.30%, 208 of the maintainer's dictations 2.9%
-# against 5.8% (Parakeet on MLX, scored against silver transcripts one of whose three
-# voters is Qwen3-ASR's bf16 build, so that gap is flattered). Median wait 0.3 to
+# ML, Earnings22 calls 8.65% against 10.30%, 208 of the maintainer's dictations 3.81%
+# against 5.28% (scored against what the other models agreed on, each model's own family
+# left out of that vote; no human transcript). Median wait 0.3 to
 # 0.4 s on clips under 15 s, 0.9 s at 15-30 s, against 0.05 s on Core ML.
 QWEN_ASR_DEFAULT = "mlx-community/Qwen3-ASR-1.7B-8bit"
 

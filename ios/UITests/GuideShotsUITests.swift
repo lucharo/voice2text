@@ -55,18 +55,25 @@ import XCTest
     if "\(warm.value ?? "")" == "1" { warm.switches.firstMatch.tap() }
   }
 
-  /// When the microphone cannot start, the keyboard's mic must not leave the handoff screen up saying the
-  /// keyboard records in place: v2t shows its home screen with the mic switch off instead.
-  func testHandoffClosesWhenTheMicrophoneCannotStart() {
+  /// When the microphone cannot start, the screen the keyboard's mic opens says why, rather than that the keyboard
+  /// records in place.
+  func testHandoffSaysWhyTheMicrophoneDidNotStart() {
     continueAfterFailure = false
     app.launchEnvironment["V2T_FIXTURE_AUDIO"] = DictationUITests.fixture
-    app.launchEnvironment["V2T_FIXTURE_MIC_FAILS"] = "1"
-    app.launch()
-    downloadModelIfNeeded(app)  // without the model the mic opens the download screen before trying the microphone
-    app.open(URL(string: "v2t://dictate")!)
-    XCTAssertFalse(app.staticTexts["Mic is ready"].waitForExistence(timeout: 5), "handoff stayed up with no session")
-    XCTAssertFalse(app.staticTexts["Listening"].exists)
-    XCTAssertTrue(app.navigationBars["v2t"].exists, app.debugDescription)
+    for (failure, title) in [("1", "The microphone didn't start"), ("denied", "The microphone is off")] {
+      app.launchEnvironment["V2T_FIXTURE_MIC_FAILS"] = failure
+      app.launch()
+      downloadModelIfNeeded(app)  // without the model the mic opens the download screen before trying the microphone
+      app.open(URL(string: "v2t://dictate")!)
+      XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10), app.debugDescription)
+      XCTAssertFalse(app.staticTexts["Mic is ready"].exists || app.staticTexts["Listening"].exists)
+      shot("32-handoff-microphone-\(failure)")
+      app.buttons["Close"].tap()
+      XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertEqual(app.buttons["v2t.microphoneOff"].exists, failure == "denied")
+      shot("33-try-microphone-\(failure)")
+      app.terminate()
+    }
   }
 
   /// The setup list before the speech model is on the device: its Download button sits at the row's end, whole

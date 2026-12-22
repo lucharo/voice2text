@@ -278,6 +278,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     // tells the app's setup list the keyboard is on with Full Access; without it the keyboard cannot write here
     if hasFullAccess { Settings.shared.keyboardFullAccessSeen = Date() }
+    else { DictationChannel.post(DictationChannel.keyboardLacksFullAccess) }
   }
 
   override func viewDidAppear(_ animated: Bool) {

@@ -150,7 +150,8 @@ final class Settings: @unchecked Sendable {
 
   /// When the keyboard last opened with Full Access. iOS gives an app no public way to ask whether its
   /// keyboard is added or has Full Access, and a keyboard without Full Access cannot write to the App
-  /// Group, so this is the only signal: set means both setup steps were done at least once.
+  /// Group, so this is the only signal that both setup steps were done. The app clears it once it learns that
+  /// either was undone (`KeyboardSetup`).
   var keyboardFullAccessSeen: Date? {
     get { (defaults.object(forKey: "keyboardFullAccessSeen") as? Double).map(Date.init(timeIntervalSince1970:)) }
     set { defaults.set(newValue?.timeIntervalSince1970, forKey: "keyboardFullAccessSeen") }

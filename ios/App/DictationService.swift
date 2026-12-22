@@ -59,6 +59,17 @@ import V2TSpeech
   var betterModel: SpeechEngine.Model? { recommendation.tier == .notSupported || speech == recommendation.speech ? nil : recommendation.speech }
   /// The switch to `betterModel` under way: its download and first load, while the old model keeps dictating.
   @Published private(set) var switchState: SpeechEngine.State?
+  /// Why the microphone is not recording, for the screen the keyboard's mic opens; nil while nothing is wrong.
+  @Published private(set) var microphoneProblem: MicrophoneProblem?
+  enum MicrophoneProblem {
+    /// iOS's alert is up.
+    case asking
+    /// Turned off for v2t in Settings.
+    case denied
+    /// It would not start: a call or another app holds it.
+    case failed
+  }
+  var microphoneDenied: Bool { recorder.permission == .denied }
   let history: History
   let dictionary: PersonalDictionary
   private var engine: any SpeechModel
@@ -351,13 +362,34 @@ import V2TSpeech
 
   // MARK: session
 
-  /// Opens the microphone session and keeps it warm (call while the app is in front).
-  func warmUp() {
+  /// Opens the microphone session and keeps it warm, asking for the microphone first if nobody has (call while the
+  /// app is in front).
+  func warmUp() { withPermission { self.openSession() } }
+
+  /// Runs `body` once the user has answered iOS's microphone alert, at once if they already had.
+  private func withPermission(_ body: @escaping () -> Void) {
+    guard microphoneProblem != .asking else { return }
+    guard recorder.permission == .undetermined else { body(); return }
+    microphoneProblem = .asking
+    Task {
+      await recorder.askPermission()
+      microphoneProblem = nil
+      body()
+    }
+  }
+
+  private func openSession() {
     guard !noteUsesModel else { return }
+    guard !microphoneDenied else {
+      microphoneProblem = .denied
+      publish(.needsApp)
+      return
+    }
     do {
       let choice = Settings(defaults: defaults).microphoneChoice
       if microphoneChoice != choice { microphoneChoice = choice }
       try recorder.warmUp()
+      microphoneProblem = nil
       appliedMicrophoneChoice = choice
       publishMicrophone()
       extendWarmth()
@@ -370,6 +402,7 @@ import V2TSpeech
       beat()
     } catch {
       appliedMicrophoneChoice = nil
+      microphoneProblem = .failed
       publish(.needsApp)
     }
   }
@@ -482,14 +515,18 @@ import V2TSpeech
   func handleKeyboardLaunch() {
     cameFromKeyboard = true
     guard canDictate else { return }  // the hand-off screen offers the download or Try again, or says it is unsupported
-    if !recorder.running { warmUp() }
-    start()
+    withPermission {
+      guard self.cameFromKeyboard else { return }  // the hand-off closed while iOS asked
+      self.microphoneProblem = nil  // an earlier try's: a note may hold the microphone now
+      if !self.recorder.running { self.openSession() }
+      self.start()
+    }
   }
 
   func start() {
     guard !noteUsesModel, state == .idle || state == .needsApp else { return }
     guard canDictate, !deletingModel else { return }  // nothing to transcribe with: the keyboard opens the app instead
-    if !recorder.running { warmUp() }
+    if !recorder.running { openSession() }
     guard recorder.running else { return }
     applyMicrophoneChoice()  // apply any choice saved while transcribing or before this recording (#248)
     guard recorder.running else { return }
