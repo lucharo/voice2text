@@ -105,7 +105,7 @@ import UIKit
   /// A flick whose last movement comes only with the lift.
   @Test func aFingerThatLiftsElsewhereDoesNotDictate() async throws {
     let key = try #require(view.layout.keys.first { $0.id == "space" })
-    let space = try #require(view.layer.sublayers?.first { $0.frame == key.frame })
+    let space = try #require(view.layer.sublayers?.first { $0.backgroundColor != nil && $0.frame.insetBy(dx: -1, dy: -1).contains(key.frame) })
     let atRest = space.backgroundColor
     let f = try await hold()
     #expect(space.backgroundColor != atRest)
