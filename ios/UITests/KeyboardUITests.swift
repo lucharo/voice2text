@@ -124,6 +124,19 @@ import XCTest
     XCTAssertFalse(notice.exists)
   }
 
+  /// Without Full Access iOS keeps the keyboard from the microphone and from v2t: the mic key says so.
+  func testTheMicKeySaysItNeedsFullAccess() {
+    addTeardownBlock { @MainActor in self.allowFullAccess() }  // every other keyboard test needs it, whatever happens here
+    allowFullAccess(false)
+    launch()
+    showKeyboard()
+    key("mic").tap()
+    let notice = app.staticTexts["v2t.notice"]
+    XCTAssertTrue(notice.waitForExistence(timeout: 3), app.debugDescription)
+    XCTAssertEqual(notice.label, "Allow Full Access in Settings to dictate")
+    shot("04c-mic-needs-full-access")
+  }
+
   func testOneFingerSwipeTypesAWord() {
     launch()
     showKeyboard()

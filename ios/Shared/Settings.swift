@@ -230,7 +230,7 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue?.timeIntervalSince1970, forKey: Self.noteShortcutRanKey) }
   }
 
-  /// Post each saved note to `noteWebhookAddress` (#364). Off until turned on; its secret is in the keychain, not here.
+  /// Post each saved note to `noteWebhookAddress` (#364). Off until turned on. The address may hold a secret, as Slack's do.
   var noteWebhookOn: Bool {
     get { defaults.bool(forKey: "noteWebhookOn") }
     set { defaults.set(newValue, forKey: "noteWebhookOn") }

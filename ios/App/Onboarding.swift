@@ -30,7 +30,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 24) {
           switch step {
           case .welcome: welcome(device)
-          case .keyboard: keyboard(device)
+          case .keyboard: keyboard
           case .speech: speech(device)
           }
         }
@@ -61,21 +61,21 @@ struct OnboardingView: View {
   @ViewBuilder private func welcome(_ device: String) -> some View {
     title("A great keyboard that also listens")
     AboutPoint(symbol: "keyboard", title: "Type as on Apple's keyboard",
-               detail: "Swipe, autocorrect and suggestions, in English and Spanish.")
+               detail: "Swipe, autocorrect and suggestions, in English, Spanish and French.")
     AboutPoint(symbol: "lock.shield", title: "Speech stays on this \(device)",
                detail: "Dictation runs offline. Audio never leaves it.")
     AboutPoint(symbol: "bolt", title: "Text as soon as you stop",
                detail: "v2t transcribes while you talk, so a long dictation is as quick as a short one.")
   }
 
-  @ViewBuilder private func keyboard(_ device: String) -> some View {
+  @ViewBuilder private var keyboard: some View {
     title("Add the keyboard")
     VStack(alignment: .leading, spacing: 16) {
       StepLine(number: 1, text: "Open Settings, then Keyboards.")
       StepLine(number: 2, text: "Turn on v2t, then Allow Full Access.")
       StepLine(number: 3, text: "Come back and switch to v2t below with the globe key.")
     }
-    Text("Full Access lets the keyboard ask v2t to dictate. Nothing you type leaves this \(device).")
+    Text("Full Access lets the keyboard ask v2t to dictate. The keyboard never sends what you type anywhere; words you keep in the dictionary sync through your iCloud.")
       .font(.subheadline).foregroundStyle(.secondary)
     Text("To hide Apple's own mic button below the keyboard, turn off Enable Dictation in Settings › General › Keyboard.")
       .font(.footnote).foregroundStyle(.secondary)

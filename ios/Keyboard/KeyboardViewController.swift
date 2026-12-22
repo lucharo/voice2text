@@ -1160,6 +1160,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   private func startDictation() {
     if historyPanel != nil { showHistory(false) }
+    // without it iOS keeps the keyboard from the microphone and from the v2t app
+    guard hasFullAccess else { return bar.showNotice("Allow Full Access in Settings to dictate", for: 4) }
     // a new request, whether or not its listening state is ever seen here (the app hand-off): no old timing
     waitTimer.reset()
     dictation.toggle()
