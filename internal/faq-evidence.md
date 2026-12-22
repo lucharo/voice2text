@@ -607,19 +607,27 @@ _Created: 2026-10-19 · Unresolved until #52 has iPhone timings._
 
 ## Is the iPhone keyboard slow to type on?
 
-**Short answer:** no. A tap's own handling (engine, suggestion bar, bold slot) is about 5 ms median and 10 ms p95 on an
-iPhone 16 Pro, most of it the suggestion bar's search, and the character goes to the app before that search. The
-debug log estimates lift to the keyboard's next frame at about 34 ms median since #251 (the host app's own drawing
-of the letter is not measured): about 17 ms from the touch's timestamp to the
+**Short answer:** no, since 22 Dec 2026. Three things made it feel slower than Apple's keyboard, and none of them showed in the
+debug log's timings; a screen recording of both keyboards typing the same words (`ios/tools/sim_kb_feel.py`) did.
+
+- **The letter waited for the suggestions.** `insertText` only queues its text: iOS sends it to the app once the keyboard's
+  main thread is back in its run loop. The bar's search ran in the same turn, so each letter waited for it: about 5 ms
+  median and 10 ms p95 on an iPhone 16 Pro. The search now runs in the next
+  turn, still on the main thread (decision qmx4mdui2a951).
+- **Changes faded in.** The key letters are bare layers, which Core Animation fades and slides for 0.25 s unless told not
+  to: all 26 at every shift change, still settling while the next letter was typed. The bar's words are system buttons,
+  which fade a new title in, and each key started the fade again. Both now change in one frame.
+- **The balloon went with the finger.** A quick tap is down for about 60 ms (median 62 ms over 2,028 letter taps, 12 Nov
+  logs). Apple keeps the balloon about 60 ms after the lift and shades the key under it; so does v2t now.
+
+The debug log estimates lift to the keyboard's next frame at about 34 ms median since #251: about 17 ms from the touch's timestamp to the
 key's handling, then 17.1 ms from handling to the frame. Before #251 the second part was a steady 33.5 ms: the keyboard
 extension drew at 60 Hz, its change was committed to Core Animation within a few ms and then rendered on the next vsync
 and shown on the one after, two 16.7 ms frames. A keyboard extension, like an app, stays at 60 Hz on a ProMotion iPhone
 without `CADisableMinimumFrameDurationOnPhone`, and even with it Core Animation keeps a still UI at 60 Hz, since a typed
 letter is not an animation; a paused display link asking for 120 Hz from each touch until 0.5 s after the last one
 holds the faster rate. The probe estimates from display-link callbacks; the host app draws the typed text in its own
-process, maybe a frame later. Ruled out for the 33.5 ms: main-thread work after the insert, a proxy round trip and
-implicit animations (the commit came early and nothing filled the gap). The bar's search stays on the main thread
-(decision qmx4mdui2a951): it holds up the keyboard's own redraw only, and rarely past a frame.
+process, maybe a frame later.
 
 ### Sources
 
@@ -630,8 +638,16 @@ implicit animations (the commit came early and nothing filled the gap). The bar'
 - Phone runs of 2 Dec 2026, iPhone 16 Pro, iOS 27.2.1, Release, about 370 keys each, in the order after, before,
   after: 17.1, 33.4 and 17.1 ms median from handling to frame, periods 8.3, 16.7 and 8.3 ms. 1 Dec, before: 33.5 ms.
 - Apple, "Optimizing iPhone and iPad apps to support ProMotion displays".
+- Simulator recordings of 22 Dec 2026, iOS 27.2, both keyboards in one run (`ios/tools/sim_kb_feel.py`). Capitals to small
+  letters: Apple one frame, v2t about 226 ms before and one frame after. E held for 30, 62, 120 and 250 ms, time until the
+  balloon went: Apple 98, 132, 193 and 315 ms; v2t 108, 150, 203 and 325 ms, against 30, 79, 138 and 255 ms before. One
+  press each on a busy Mac, so differences under about 20 ms mean nothing.
+- Simulator, 400 ms of blocking work put in the keyboard: straight after `insertText`, the letter reached the screen 415, 417
+  and 423 ms after the lift; in the next run-loop turn, 5, 8 and 10 ms.
+- `ios/Tests/KeyboardFeelTests.swift` holds each of these but the letter's order, which only a recording shows.
 
-_Created: 2026-12-01 · Updated: 2026-12-02 · Verified: 2026-12-02 on iPhone L · Scope/version: main after #251._
+_Created: 2026-12-01 · Updated: 2026-12-22 · Verified: 2026-12-02 on iPhone L for the frame times, 2026-12-22 on the
+Simulator for the rest; not yet felt on a phone · Scope/version: main after #251._
 
 ## Does a scripted typing run on the iPhone tell us anything?
 

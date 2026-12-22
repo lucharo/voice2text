@@ -266,19 +266,6 @@ import XCTest
     shot("33-history-kept-after-leaving")
   }
 
-  /// Raises the v2t keyboard on `field`, stepping past Apple's keyboard and its one-time tips, as a user would.
-  private func v2tKeyboard(on field: XCUIElement, in app: XCUIApplication) {
-    let q = app.descendants(matching: .any)["key.letters-q"]
-    for _ in 0..<2 where !q.exists {
-      field.tap()
-      for _ in 0..<5 where !q.waitForExistence(timeout: 3) {
-        if app.buttons["Continue"].exists { app.buttons["Continue"].tap(); continue }
-        if app.buttons["Next keyboard"].exists { app.buttons["Next keyboard"].tap() }
-      }
-    }
-    XCTAssertTrue(app.descendants(matching: .any)["key.mic"].waitForExistence(timeout: 10), app.debugDescription)
-  }
-
   /// With v2t's mic session off, the keyboard's mic opens v2t, which starts recording in its session (#280): a
   /// keyboard cannot keep recording once the screen locks or its app goes to the background, so it no longer
   /// records by itself unless asked to in Advanced.

@@ -614,7 +614,7 @@ def analyse(events: list[dict]) -> Report:
             settle_swipe("kept")
             key_at = None
         elif e == "kt":
-            for part in ("ms", "engine", "bar", "bold"):
+            for part in ("ms", "sent", "engine", "bar", "bold"):
                 if isinstance(ev.get(part), (int, float)):
                     r.edit_ms[ev.get("kind", "key")][part].append(ev[part])
         elif e == "frame":
@@ -903,9 +903,9 @@ def text_report(r: Report) -> str:
                 f"  median {statistics.median(ms):.1f} ms, 95th percentile {ms[int(0.95 * (len(ms) - 1))]:.1f} ms, "
                 f"over {FRAME_MS} ms {pct(sum(m > FRAME_MS for m in ms), len(ms))}"]
     if r.edit_ms:
-        out += ["", "Edit time (the keyboard's own handling, ms: whole, engine, bar words, bold slot)"]
+        out += ["", "Edit time (the keyboard's own handling, ms: whole, before the letter is sent, engine, bar words, bold slot)"]
         for kind, parts in sorted(r.edit_ms.items(), key=lambda kv: -len(kv[1]["ms"])):
-            out.append(f"  {kind} ({len(parts['ms'])}): " + ", ".join(f"{part} {spread(parts[part])}" for part in ("ms", "engine", "bar", "bold") if parts[part]))
+            out.append(f"  {kind} ({len(parts['ms'])}): " + ", ".join(f"{part} {spread(parts[part])}" for part in ("ms", "sent", "engine", "bar", "bold") if parts[part]))
     if r.frame_ms:
         out += ["", "Lift to frame (estimate, ms)"] + [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.frame_ms.items())]
     if r.frame_late:

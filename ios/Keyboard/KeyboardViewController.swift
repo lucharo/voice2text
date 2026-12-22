@@ -154,6 +154,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     keyboardView.clipsToBounds = false
     bar.onPick = { [weak self] word, slot in
       guard let self else { return }
+      guard !barIsStale else { return refreshBar() }  // the word tapped was for the text before the last key
       let emoji = engine.emojiSuggestion == word
       dlog("pick", [.init("slot", .i(slot))] + (fieldRedacted ? [] : [.init("word", .s(word))]) + [.init("emoji", .b(emoji))])
       edit("pick") { $0.pick(word) }
@@ -277,6 +278,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     releaseEdgeTouches()
+    if hasFullAccess { haptics.prepare() }  // the first key's tap comes with the key too
     setUpLocalDictation()
   }
 
@@ -645,22 +647,39 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     body(engine)
     engineEditing = false
     let t1 = CACurrentMediaTime()
-    // Don't compute the old page's bar only to throw it away. Include the page switch in the edit timing.
-    refresh(page: returnToLetters && keyboardView.layout.page != .letters ? .letters : nil)
-    let t2 = CACurrentMediaTime()
-    latencyLog.log("\(name, privacy: .public) \(String(format: "%.2f", (t2 - t0) * 1000), privacy: .public) ms")
-    // the debug log's timing of this edit: the engine and the document, the bar's words, the bold slot, the whole
-    // of it with the keys and the bar redrawn; then when the next frame shows it (#226)
+    refreshKeys(page: returnToLetters && keyboardView.layout.page != .letters ? .letters : nil)
+    let keysMs = (CACurrentMediaTime() - t0) * 1000
     if let log = debugLog, log.isOn {
-      log.log("kt", [.init("kind", .s(name)), .init("engine", .d((t1 - t0) * 1000)), .init("bar", .d(refreshTimes.bar)),
-                     .init("bold", .d(refreshTimes.bold)), .init("ms", .d((t2 - t0) * 1000))])
+      // when the next frame shows the edit (#226)
       frameProbe.arm(kind: name, lift: lift ?? (name == "key" ? keyboardView.lastLift : nil), edited: t0) { [weak self] f in
         self?.dlog("frame", [.init("kind", .s(f.kind)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(f.fromEdit)),
                              .init("commit", f.commit.map { .d($0) } ?? .null), .init("tick", .d(f.tick)), .init("vsync", .d(f.vsync)),
                              .init("period", .d(f.period))])
       }
     }
+    afterSending { [weak self] in
+      guard let self else { return }
+      let b0 = CACurrentMediaTime()
+      let refreshed = self.barIsStale  // edits sent together share one search
+      if refreshed { self.refreshBar() }
+      let ms = keysMs + (CACurrentMediaTime() - b0) * 1000
+      latencyLog.log("\(name, privacy: .public) \(String(format: "%.2f", ms), privacy: .public) ms")
+      // the debug log's timing of this edit: the engine and the document, the bar's words, the bold slot, and all of
+      // it with the keys and the bar redrawn; the letter waits for `sent` only
+      let bar: [LogField] = refreshed ? [.init("bar", .d(self.refreshTimes.bar)), .init("bold", .d(self.refreshTimes.bold))] : []
+      self.dlog("kt", [.init("kind", .s(name)), .init("engine", .d((t1 - t0) * 1000)), .init("sent", .d(keysMs))] + bar + [.init("ms", .d(ms))])
+    }
   }
+
+  /// Runs `body` once iOS has sent the edit to the app. `insertText` only queues its text: the app gets it when the
+  /// keyboard's main thread is back in its run loop, so work done in the same turn as the insert holds the letter back
+  /// (on the Simulator, 400 ms of it put the letter on screen 415 ms later).
+  private func afterSending(_ body: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.async { MainActor.assumeIsolated(body) }
+  }
+
+  /// The bar shows the words from before the last edit, and is due a refresh.
+  private var barIsStale = false
 
   /// How long the last refresh took to find the bar's words and the bold slot, in ms, for the debug log.
   private var refreshTimes = (bar: 0.0, bold: 0.0)
@@ -701,7 +720,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if let id = documentID { dictatedFields.insert(id) }
     fillingDetail = true
     edit("detail") { $0.replaceTyped(typed.count, with: value) }
-    fillingDetail = false
+    afterSending { [weak self] in self?.fillingDetail = false }  // once the bar that follows it is logged
   }
 
   private var fieldNumeric = false
@@ -717,11 +736,26 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   private func refresh(page: KeyboardPage? = nil) {
+    refreshKeys(page: page)
+    refreshBar()
+  }
+
+  /// The keys: their page, and the shift the next letter is typed with.
+  private func refreshKeys(page: KeyboardPage? = nil) {
     if let page { relayout(page: page) }
     hostText.note(hasText: textDocumentProxy.hasText)
     // search has its own shift, off unless tapped, and types the shifted mark only (EmojiIndex folds case)
-    keyboardView.shift = emojiSearch == nil ? engine.shift : (searchShift ? .on : .off)
-    keyboardView.shiftManual = emojiSearch == nil ? engine.shiftManual : true
+    if emojiSearch == nil {
+      keyboardView.setShift(engine.shift, manual: engine.shiftManual)
+    } else {
+      keyboardView.setShift(searchShift ? .on : .off, manual: true)
+    }
+    barIsStale = true
+  }
+
+  /// The bar's words, from the text as it is now.
+  private func refreshBar() {
+    barIsStale = false
     let r0 = CACurrentMediaTime()
     let suggestions = engine.suggestions()
     let r1 = CACurrentMediaTime()
@@ -745,7 +779,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   func keyboardViewKeyDown(_ v: KeyboardView) {
     bar.clearNotice()  // any key touch, shift and page keys too, brings the suggestions back
-    if hasFullAccess { haptics.impactOccurred(intensity: 0.6) }
+    if hasFullAccess {
+      haptics.impactOccurred(intensity: 0.6)
+      haptics.prepare()  // for the next key: an unprepared engine starts up first, and the tap is felt late
+    }
     UIDevice.current.playInputClick()
   }
 
@@ -815,7 +852,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     textDocumentProxy.adjustTextPosition(byCharacterOffset: by)
     engineEditing = false
     engine.resync()
-    refresh()
+    refreshKeys()
+    afterSending { [weak self] in if self?.barIsStale == true { self?.refreshBar() } }
   }
 
   func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint], gesture: Int) {
@@ -1303,6 +1341,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     init(_ p: FrameProbe) { probe = p }
     @objc func tick(_ l: CADisplayLink) { probe?.tick(l) }
   }
+}
+
+/// `playInputClick` sounds only while an input view that asks for clicks is on screen (UIDevice.h), and iOS makes the
+/// keyboard's own input view a plain UIInputView. Whether it sounds is still Settings › Sounds & Haptics › Keyboard
+/// Feedback, as for Apple's keyboard.
+extension UIInputView: @retroactive UIInputViewAudioFeedback {
+  public var enableInputClicksWhenVisible: Bool { true }
 }
 
 /// UITextDocumentProxy as the engine's TextProxy.
