@@ -53,7 +53,8 @@ public struct ModelStore: Sendable {
 
   /// True when every one of `names` is in `folder` and ready to load: a compiled model (`.mlmodelc`) needs its
   /// root `coremldata.bin` and no `*.partial` file from an interrupted download; a plain file must exist.
-  /// FluidAudio's own rule at the pinned 55f65d9 (`ModelCache.incompleteFiles`, internal there).
+  /// FluidAudio's own rule at the pinned 21da845 (`ModelCache.incompleteFiles`, internal there), less its look inside
+  /// each compiled model for the files its program names: a load finds those missing and fails.
   public static func hasAll(_ names: [String], in folder: URL) -> Bool {
     names.allSatisfy { name in
       let path = folder.appending(path: name)

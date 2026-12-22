@@ -47,7 +47,7 @@ private func silence(_ seconds: Double) -> [Float] { [Float](repeating: 0, count
   }
 
   @Test func everyPieceFitsOneEncoderWindowOfBothModels() {
-    // FluidAudio 55f65d9: Nemotron Unified decodes up to 187 × 1,280 samples in one window, Parakeet v3 240,000
+    // FluidAudio 21da845: Nemotron Unified decodes up to 187 × 1,280 samples in one window, Parakeet v3 240,000
     #expect(cutter.longestPiece <= 187 * 1_280)
   }
 }
