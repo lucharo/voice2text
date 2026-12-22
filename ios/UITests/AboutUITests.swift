@@ -11,6 +11,7 @@ import XCTest
   func testOnboardingOpensOnTheFirstLaunchOnly() {
     continueAfterFailure = false
     app.launchEnvironment["V2T_FIRST_LAUNCH"] = "1"  // as just installed
+    app.resetAuthorizationStatus(for: .microphone)
     app.launch()
     let title = app.staticTexts["v2t.onboarding.title"]
     XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
@@ -22,16 +23,14 @@ import XCTest
 
     let skip = app.buttons["v2t.onboarding.skip"], next = app.buttons["v2t.onboarding.next"]
     skip.tap()
-    // iOS asks once per Simulator: a run after another that allowed the microphone goes on to the download
-    if app.staticTexts["Turn on the microphone"].waitForExistence(timeout: 3) {
-      XCTAssertFalse(skip.exists)
-      shot("06b-onboarding-microphone")
-      next.tap()
-      let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
-      XCTAssertTrue(allow.waitForExistence(timeout: 10))
-      shot("06c-onboarding-microphone-asked")
-      allow.tap()
-    }
+    XCTAssertTrue(app.staticTexts["Turn on the microphone"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(skip.exists)
+    shot("06b-onboarding-microphone")
+    next.tap()
+    let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
+    XCTAssertTrue(allow.waitForExistence(timeout: 10))
+    shot("06c-onboarding-microphone-asked")
+    allow.tap()
     if app.staticTexts["Download speech"].waitForExistence(timeout: 5) { skip.tap() }  // not once it is on the Simulator
 
     XCTAssertTrue(title.waitForNonExistence(timeout: 5))

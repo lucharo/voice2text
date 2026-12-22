@@ -17,7 +17,8 @@ enum KeyboardSetup {
   }
 
   /// The keyboard said it opened without Full Access. iOS delivers that late to an app that was in the background, so
-  /// it counts only if the keyboard has not opened with Full Access since the app last looked (`known`).
+  /// it counts only if the keyboard has not opened with Full Access since the app last looked (`known`). Nothing is kept
+  /// for an app that was not running: it learns the next time the keyboard opens.
   static func fullAccessLost(settings: Settings = .shared, known: Date?) -> Date? {
     if settings.keyboardFullAccessSeen == known { settings.keyboardFullAccessSeen = nil }
     return settings.keyboardFullAccessSeen
