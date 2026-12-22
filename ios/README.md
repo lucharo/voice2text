@@ -351,6 +351,12 @@ one line, "A better speech model is out", with **Switch**. The switch downloads 
 one keeps working, waits for any dictation under way, then swaps them, tells the keyboard (`dictation.speechModel`)
 and deletes the old model's folder. A failed download leaves the old model in use and the line offers Try again.
 
+Builds with the Developer page (TestFlight, debug, Simulator) can also try Cohere Transcribe 2 Nano there
+(`SpeechEngine.Model.onTrial`, never a device's recommendation; numbers in `internal/faq-evidence.md`). It uses the
+same switch but keeps both models' files, so going back is quick. Nano runs in its clean mode and has to be told the
+language: with several ticked it hears the Layout's. The keyboard can load only Nemotron, so it records through the
+app. Deleting the speech model ends the trial, and a build without the page offers the device's own model again.
+
 Model files come from Hugging Face at pinned revisions (`Packages/V2TSpeech/Sources/V2TSpeech/SpeechEngine.swift`).
 
 ### The speech engine in another app

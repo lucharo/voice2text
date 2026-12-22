@@ -55,9 +55,13 @@ import V2TSpeech
   /// The speech model dictation runs on: the recommended one, or one already on the device while the recommended
   /// one is not (an update brought a better model). The old one keeps working until the user switches (#283).
   @Published private(set) var speech: SpeechEngine.Model
-  /// The recommended model when it is not the one in use: the home screen offers it in one tap.
-  var betterModel: SpeechEngine.Model? { recommendation.tier == .notSupported || speech == recommendation.speech ? nil : recommendation.speech }
-  /// The switch to `betterModel` under way: its download and first load, while the old model keeps dictating.
+  /// The recommended model when it is not the one in use: the home screen offers it in one tap. Not over a model on
+  /// trial, unless this build has no Developer page to leave the trial from.
+  var betterModel: SpeechEngine.Model? {
+    guard recommendation.tier != .notSupported, speech != recommendation.speech else { return nil }
+    return speech.onTrial && Settings(defaults: defaults).debuggingInstall != nil ? nil : recommendation.speech
+  }
+  /// The switch to another model under way: its download and first load, while the old model keeps dictating.
   @Published private(set) var switchState: SpeechEngine.State?
   /// Why the microphone is not recording, for the screen the keyboard's mic opens; nil while nothing is wrong.
   @Published private(set) var microphoneProblem: MicrophoneProblem?
@@ -134,7 +138,8 @@ import V2TSpeech
     self.dictionary = dictionary
     let make = makeModel ?? { model in
       let models = Self.modelsDirectory(for: model)
-      return (SpeechEngine(speech: model, modelsDirectory: models), .forDevice(model, modelsDirectory: models))
+      let engine = SpeechEngine(speech: model, modelsDirectory: models) { Settings.shared.layoutLanguage.rawValue }
+      return (engine, .forDevice(model, modelsDirectory: models))
     }
     self.makeModel = make
     // tests that give their own store run the recommended model unless they name one
@@ -218,11 +223,28 @@ import V2TSpeech
       && !deletingModel && !noteUsesModel
   }
 
-  /// Downloads and loads the better model while the old one keeps dictating, then swaps to it and deletes the old
-  /// one's files. One tap from the home screen's notice (#283).
+  /// Moves to the better model for good, deleting the old one's files. One tap from the home screen's notice (#283).
   func switchToBetterModel() async {
-    guard let better = betterModel, switchState == nil || switchState?.isFailed == true else { return }
-    let (newEngine, newStore) = makeModel(better)
+    guard let better = betterModel else { return }
+    let old = store
+    guard await switchModel(to: better) else { return }
+    try? FileManager.default.removeItem(at: old.modelFolder)
+    refreshModelStorage()
+  }
+
+  /// Moves to a model on trial or back, from the Developer page. Both models' files stay, so going back is quick.
+  func tryModel(_ model: SpeechEngine.Model) async {
+    if model == speech, switchState?.isFailed == true { switchState = nil }
+    guard model != speech else { return }
+    _ = await switchModel(to: model)
+    refreshModelStorage()  // a failed download's files count too
+  }
+
+  /// Downloads and loads `model` while the one in use keeps dictating, then swaps to it. False when that failed
+  /// (`switchState` says why) or another switch is under way.
+  private func switchModel(to model: SpeechEngine.Model) async -> Bool {
+    guard switchState == nil || switchState?.isFailed == true else { return false }
+    let (newEngine, newStore) = makeModel(model)
     switchState = .loading
     do {
       try await newEngine.prepare(language: Settings.shared.speechLanguage, allowDownload: true) { s in
@@ -230,21 +252,20 @@ import V2TSpeech
       }
     } catch {
       switchState = .failed(error.localizedDescription)
-      return
+      return false
     }
     // a dictation that started during the download finishes on the old model first
     while !modelIdle { try? await Task.sleep(for: .milliseconds(200)) }
-    let old = (engine, store)
+    let old = engine
     engine = newEngine
     store = newStore
-    speech = better
+    speech = model
     store.markLoaded()
     modelLoadedBefore = true
     engineState = .ready
     switchState = nil
-    await old.0.unload()
-    try? FileManager.default.removeItem(at: old.1.modelFolder)
-    refreshModelStorage()
+    await old.unload()
+    return true
   }
 
   // MARK: model
@@ -299,8 +320,8 @@ import V2TSpeech
 
   /// Any speech-model files left (a partial download, or what a failed delete left behind) can be deleted.
   var canDeleteModel: Bool {
-    modelBytes > 0 && !deletingModel && !noteUsesModel && pendingTranscriptions == 0 && resuming == nil && !engineState.isPreparing && state != .listening
-      && state != .transcribing
+    modelBytes > 0 && !deletingModel && !noteUsesModel && pendingTranscriptions == 0 && resuming == nil && !engineState.isPreparing
+      && switchState?.isPreparing != true && state != .listening && state != .transcribing
   }
 
   /// Shown when Delete is tapped while the keyboard reads the model's files for a dictation of its own (#243).
@@ -320,6 +341,11 @@ import V2TSpeech
     await engine.unload()
     engineState = .notDownloaded
     do { try store.delete() } catch { storageError = "Couldn't delete the model: \(error.localizedDescription)" }
+    // a trial ends with its files: the next download is the device's own model
+    if speech.onTrial {
+      speech = recommendation.speech
+      (engine, store) = makeModel(speech)
+    }
     refreshModelStorage()
   }
 
