@@ -119,7 +119,7 @@ trade-offs: nothing to its lower left exists.
   past the new 8 s window, the wait barely moved (0.98 of before).
 - **More accuracy still costs about six times the wait.** Cohere Transcribe 2B (not a v2t option) and
   Parakeet Unified make a quarter to a third fewer errors, at 175 to 184 ms and 4 to 6.5 times the disk. Most other
-  gaps are inside the 95% ranges, so they are ties.
+  gaps are smaller than each model's own 95% range, too close to call from this chart.
 - **Bark 3.0 Pro's after point is an estimate**: its October wait on this Mac times the ratio #341
   measured on an M1 Pro. Its disk change is measured: 1.23 to 0.63 GB, the same as the default.
 
