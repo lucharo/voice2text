@@ -448,7 +448,7 @@ final class KeyboardView: UIView {
       apply(arbiter.moved(id, samples))
       if track.trackpad {
         if let from = track.dictatesFrom {
-          if Self.still(p, from) { continue }
+          if samples.allSatisfy({ Self.still($0.0, from) }) { continue }
           slide(track)
         }
         let step: CGFloat = 9
@@ -480,8 +480,8 @@ final class KeyboardView: UIView {
     frameBoost.touch()  // the lift's own edit (a slow tap, a long-press alternative) draws at the fast rate too
     let id = ObjectIdentifier(touch)
     guard let track = tracks.removeValue(forKey: id) else { return }
-    release(track, id)
     if let from = track.dictatesFrom, !Self.still(touch.location(in: self), from) { slide(track) }
+    release(track, id)
     let logging = debugLog?.isOn == true && track.number > 0
     let mode = logging ? arbiter.mode(of: id) : nil, path = logging ? arbiter.points(of: id) : []
     if cancelled {
@@ -498,10 +498,7 @@ final class KeyboardView: UIView {
     apply(events, lifted: (id, track.number))
     if track.trackpad {
       setTrackpad(false)
-      if track.dictatesFrom != nil {
-        // as a tap on the mic key; but a tap whose lift the main thread was too busy to see in time is still a space
-        delegate?.keyboardView(self, action: touch.timestamp - track.began < Self.dictationHold ? .space : .mic)
-      }
+      if let action = spaceAction(track, touch) { delegate?.keyboardView(self, action: action) }
       return
     }
     if !track.alternatives.isEmpty {
@@ -512,6 +509,13 @@ final class KeyboardView: UIView {
       let pick = track.key.startsSwipe && now.count == track.alternatives.count ? now[track.chosen] : track.alternatives[track.chosen]
       delegate?.keyboardView(self, typed: pick, at: nil)
     }
+  }
+
+  /// What letting go of a held space bar does: a tap on the mic key, or nothing once it slid. A tap whose lift the main
+  /// thread was too busy to see before the hold's timer is still a space.
+  private func spaceAction(_ track: Track, _ touch: UITouch) -> KeyAction? {
+    guard track.dictatesFrom != nil else { return nil }
+    return touch.timestamp - track.began < Self.dictationHold ? .space : .mic
   }
 
   /// The debug log's line for a finger lifting: where it landed and lifted, its path and how long it was down,
@@ -528,7 +532,12 @@ final class KeyboardView: UIView {
       switch mode {
       case .tap?, .press?: "tap"
       case .swiping?: "swipe"
-      case .held?: track.dictatesFrom != nil ? "dictate" : track.trackpad ? "trackpad" : "accent"
+      case .held?:
+        switch spaceAction(track, touch) {
+        case .mic?: "dictate"
+        case .some: "tap"
+        case nil: track.trackpad ? "trackpad" : "accent"
+        }
       case .spent?: "rolled"  // already typed by an older finger's rollover, or a swipe dropped by a page change
       case nil: "unknown"
       }

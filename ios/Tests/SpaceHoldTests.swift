@@ -76,6 +76,22 @@ import UIKit
     #expect(actions == [])
   }
 
+  /// One frame's movements, delivered together.
+  final class Batch: UIEvent {
+    var samples: [UITouch] = []
+    override func coalescedTouches(for touch: UITouch) -> [UITouch]? { samples }
+  }
+
+  @Test func aSlideThereAndBackWithinOneFrameNeverDictates() async throws {
+    let f = try await hold()
+    let out = Finger(), batch = Batch()
+    out.point = CGPoint(x: f.point.x + 30, y: f.point.y)
+    batch.samples = [out, f]
+    view.touchesMoved([f], with: batch)
+    view.touchesEnded([f], with: nil)
+    #expect(actions == [])
+  }
+
   @Test func aSlideThereAndBackBeforeTheHoldNeverDictates() async throws {
     let f = try press("space")
     move(f, by: 30)
@@ -88,18 +104,36 @@ import UIKit
 
   /// A flick whose last movement comes only with the lift.
   @Test func aFingerThatLiftsElsewhereDoesNotDictate() async throws {
+    let key = try #require(view.layout.keys.first { $0.id == "space" })
+    let space = try #require(view.layer.sublayers?.first { $0.frame == key.frame })
+    let atRest = space.backgroundColor
     let f = try await hold()
+    #expect(space.backgroundColor != atRest)
     f.point.x += 40
     view.touchesEnded([f], with: nil)
     #expect(actions == [])
+    #expect(space.backgroundColor == atRest)
   }
 
   /// The hold's timer runs before a lift that waited for a busy main thread; the touches' own times say it was a tap.
-  @Test func aTapSeenLateIsStillASpace() async throws {
-    let f = try await hold()
-    f.lifted = f.landed + 0.1
-    view.touchesEnded([f], with: nil)
-    #expect(actions == [.space])
+  @Test func aTapSeenLateIsStillASpaceAndLoggedAsATap() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let log = KeyboardDebugLog(directory: dir)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    log.start(until: .distantFuture)
+    view.debugLog = log
+    let late = try await hold()
+    late.lifted = late.landed + 0.1
+    view.touchesEnded([late], with: nil)
+    held = 0
+    view.touchesEnded([try await hold()], with: nil)
+    #expect(actions == [.space, .mic])
+    log.flush(wait: true)
+    let lines = try String(contentsOf: dir.appending(path: KeyboardDebugLog.fileName), encoding: .utf8)
+    let verdicts = try lines.split(separator: "\n").compactMap {
+      (try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["verdict"] as? String
+    }
+    #expect(verdicts == ["tap", "dictate"])
   }
 
   /// The way out: the finger leaves the space bar before it lifts.
