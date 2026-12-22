@@ -59,6 +59,7 @@ struct TryPage: View {
       VStack(spacing: 16) {
         if dictation.betterModel != nil { card { UpgradeNotice() } }
         if keyboardSeen == nil { card { KeyboardStatusRow(setUp: setUp) } }
+        if dictation.recommendation.tier != .notSupported, dictation.microphoneDenied { card { MicrophoneOffRow() } }
         card { SpeechStatusRow() }
         TryField(text: $tryText, lines: 8...20).font(.title3)
           .padding(16)
@@ -204,11 +205,29 @@ struct KeyboardStatusRow: View {
   let setUp: () -> Void
   var body: some View {
     StatusRowLayout(symbol: "keyboard") {
-      Text("Add the keyboard").font(.headline)
-      Text("Turn on v2t and Full Access in Settings.").font(.subheadline).foregroundStyle(.secondary)
+      if KeyboardSetup.isAdded() == true {
+        Text("Finish adding the keyboard").font(.headline)
+        Text("Allow Full Access, then switch to v2t once.").font(.subheadline).foregroundStyle(.secondary)
+      } else {
+        Text("Add the keyboard").font(.headline)
+        Text("Turn on v2t and Full Access in Settings.").font(.subheadline).foregroundStyle(.secondary)
+      }
     } action: {
       Button("Set up", action: setUp).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
         .accessibilityIdentifier("v2t.setUp")
+    }
+  }
+}
+
+/// The microphone turned off for v2t in iOS Settings, with the way there.
+struct MicrophoneOffRow: View {
+  var body: some View {
+    StatusRowLayout(symbol: "mic.slash") {
+      Text("The microphone is off").font(.headline)
+      Text("Turn it on in Settings to dictate.").font(.subheadline).foregroundStyle(.secondary)
+    } action: {
+      OpenSettingsButton().buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        .accessibilityIdentifier("v2t.microphoneOff")
     }
   }
 }
@@ -345,8 +364,9 @@ struct TryField: View {
     TextField("Type, swipe or dictate here", text: $text, axis: .vertical)
       .lineLimit(lines)
       // UI tests try the keyboard in a numbers-and-punctuation field (V2T_TRY_KEYBOARD=numbers) whose app
-      // rewrites the text after each change, as a field that formats its input does: it adds a "#"
-      .keyboardType(ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers" ? .numbersAndPunctuation : .default)
+      // rewrites the text after each change, as a field that formats its input does: it adds a "#";
+      // and in an email, web address or number field
+      .keyboardType(Self.keyboardType)
       // UI tests try My details in a field that asks for an email, a phone number, a name or an address (#382)
       .textContentType(Self.contentType)
       .onChange(of: text) {
@@ -356,6 +376,14 @@ struct TryField: View {
         }
       }
       .accessibilityIdentifier("v2t.try")
+  }
+
+  private static let keyboardType: UIKeyboardType = switch ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] {
+  case "numbers": .numbersAndPunctuation
+  case "email": .emailAddress
+  case "web": .URL
+  case "decimal": .decimalPad
+  default: .default
   }
 
   private static let contentType: UITextContentType? = switch ProcessInfo.processInfo.environment["V2T_TRY_FIELD"] {
@@ -379,6 +407,7 @@ struct MicReadyToggle: View {
         Text("Until \(until.formatted(date: .omitted, time: .shortened))")
       }
       if let mic = dictation.microphone, dictation.state != .needsApp { MicrophoneLabel(mic: mic) }
+      if dictation.microphoneDenied { Text("The microphone is off for v2t in iOS Settings.") }
     }
     .accessibilityIdentifier("v2t.warm")
   }
@@ -555,14 +584,11 @@ struct PermissionsSections: View {
   let keyboardSeen: Date?
   var body: some View {
     Section("Permissions") {
-      PermissionRow(title: "v2t keyboard", detail: "Settings › Keyboards › v2t", on: keyboardSeen != nil)
+      PermissionRow(title: "v2t keyboard", detail: "Settings › Keyboards › v2t", on: KeyboardSetup.isAdded() ?? (keyboardSeen != nil))
       PermissionRow(title: "Full Access", detail: "Lets the keyboard ask v2t to dictate", on: keyboardSeen != nil)
-      PermissionRow(title: "Microphone", detail: "Asked the first time you dictate",
+      PermissionRow(title: "Microphone", detail: "Needed to dictate",
                     on: AVAudioApplication.shared.recordPermission == .granted)
-      Button("Open Settings") {
-        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-      }
-      .accessibilityIdentifier("v2t.permissions.settings")
+      OpenSettingsButton().accessibilityIdentifier("v2t.permissions.settings")
     }
   }
 }

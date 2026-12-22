@@ -53,7 +53,7 @@ struct TouchArbiterTests {
         apply(arbiter.moved(f, samples))
         at[f] = (p1, ms)
       case .up(let f, let ms):
-        apply(arbiter.ended(f, at: at[f]!.0, time: ms / 1000))
+        apply(arbiter.ended(f, at: at[f]!.0, over: layout.key(at: at[f]!.0), time: ms / 1000))
       case .hold(let f):
         arbiter.hold(f, types: true)
       }
@@ -124,9 +124,24 @@ struct TouchArbiterTests {
     arbiter.began(1, key: e, at: e.center, time: 0.05, canSwipe: true)
     let held = arbiter.hold(1, types: true)
     #expect(held)
-    #expect(arbiter.ended(1, at: e.center, time: 0.6) == [.tapped(t, at: t.center, touch: 0)])
-    #expect(arbiter.ended(0, at: t.center, time: 0.7).isEmpty)  // already typed
+    #expect(arbiter.ended(1, at: e.center, over: layout.key(at: e.center), time: 0.6) == [.tapped(t, at: t.center, touch: 0)])
+    #expect(arbiter.ended(0, at: t.center, over: layout.key(at: t.center), time: 0.7).isEmpty)  // already typed
     #expect(arbiter.isEmpty)
+  }
+
+  @Test func aPageKeyFinishesTheOlderFingersOnTheirOwnPage() {
+    var arbiter = TouchArbiter<Int>(unitWidth: layout.unitWidth)
+    let t = key("t"), p = key("p"), page = layout.keys.first { $0.id == "page" }!
+    arbiter.began(0, key: t, at: t.center, time: 0, canSwipe: true)
+    let swiped = arbiter.moved(0, [(p.center, 0.3)])
+    #expect(swiped == [.swipeStarted(touch: 0)])
+    arbiter.began(1, key: p, at: p.center, time: 0.35, canSwipe: true)
+    arbiter.began(2, key: page, at: page.center, time: 0.4, canSwipe: false)
+    arbiter.began(3, key: t, at: t.center, time: 0.41, canSwipe: true)
+    #expect(arbiter.turnPage(2, time: 0.42) == [.swiped([t.center, p.center], touch: 0), .tapped(p, at: p.center, touch: 1)])
+    #expect(arbiter.mode(of: 3) == .tap)  // a newer finger is the new page's
+    #expect(arbiter.ended(0, at: p.center, over: p, time: 0.5).isEmpty)
+    #expect(arbiter.ended(1, at: p.center, over: p, time: 0.5).isEmpty)
   }
 
   @Test func touchesHandedOverTogetherTypeInLandingOrder() {
@@ -135,14 +150,14 @@ struct TouchArbiterTests {
     // UIKit's touch set has no order: "y" registered first though "t" landed first
     arbiter.began(1, key: y, at: y.center, time: 0.06, canSwipe: true)
     arbiter.began(0, key: t, at: t.center, time: 0, canSwipe: true)
-    #expect(arbiter.ended(1, at: y.center, time: 0.1) == [.tapped(t, at: t.center, touch: 0), .tapped(y, at: y.center, touch: 1)])
+    #expect(arbiter.ended(1, at: y.center, over: layout.key(at: y.center), time: 0.1) == [.tapped(t, at: t.center, touch: 0), .tapped(y, at: y.center, touch: 1)])
   }
 
   @Test func aSlideWaitingOutTheDelayCannotOpenAlternatives() {
     var arbiter = TouchArbiter<Int>(unitWidth: layout.unitWidth)
     let a = key("a"), e = key("e")
     arbiter.began(0, key: a, at: a.center, time: 0, canSwipe: true)
-    _ = arbiter.ended(0, at: a.center, time: 0.08)
+    _ = arbiter.ended(0, at: a.center, over: layout.key(at: a.center), time: 0.08)
     arbiter.began(1, key: e, at: e.center, time: 0.2, canSwipe: true)
     // 0.82 key widths by the 0.42 s long-press timer: not yet a swipe after typing, but no long press either
     let p = CGPoint(x: e.center.x - 0.82 * layout.unitWidth, y: e.center.y)
@@ -155,7 +170,7 @@ struct TouchArbiterTests {
     var arbiter = TouchArbiter<Int>(unitWidth: layout.unitWidth)
     let a = key("a"), e = key("e")
     arbiter.began(0, key: a, at: a.center, time: 0, canSwipe: true)
-    _ = arbiter.ended(0, at: a.center, time: 0.08)
+    _ = arbiter.ended(0, at: a.center, over: layout.key(at: a.center), time: 0.08)
     arbiter.began(1, key: e, at: e.center, time: 0.2, canSwipe: true)
     _ = arbiter.moved(1, [(CGPoint(x: e.center.x - 1.2 * layout.unitWidth, y: e.center.y), 0.4), (e.center, 0.61)])
     let held = arbiter.hold(1, types: true)
@@ -183,7 +198,7 @@ struct TouchArbiterTests {
     _ = arbiter.moved(0, [(CGPoint(x: t.center.x + 3 * layout.unitWidth, y: t.center.y), 0.3)])
     #expect(arbiter.mode(of: 0) == .swiping)
     arbiter.stopSwipes()
-    #expect(arbiter.ended(0, at: t.center, time: 0.5).isEmpty)
+    #expect(arbiter.ended(0, at: t.center, over: layout.key(at: t.center), time: 0.5).isEmpty)
   }
 
   @Test func aLongSlideStillCannotOpenAlternativesAfterThePageChanges() {
@@ -201,11 +216,11 @@ struct TouchArbiterTests {
     var arbiter = TouchArbiter<Int>(unitWidth: layout.unitWidth)
     let ret = layout.keys.first { $0.action == .returnKey }!, t = key("t")
     arbiter.began(0, key: ret, at: ret.center, time: 0, canSwipe: false)
-    _ = arbiter.ended(0, at: ret.center, time: 0.08)
+    _ = arbiter.ended(0, at: ret.center, over: layout.key(at: ret.center), time: 0.08)
     arbiter.began(1, key: t, at: t.center, time: 0.15, canSwipe: true)
     let events = arbiter.moved(1, [(CGPoint(x: t.center.x + 0.8 * layout.unitWidth, y: t.center.y), 0.2)])
     #expect(events.isEmpty)
-    #expect(arbiter.ended(1, at: t.center, time: 0.21) == [.tapped(t, at: t.center, touch: 1)])
+    #expect(arbiter.ended(1, at: t.center, over: layout.key(at: t.center), time: 0.21) == [.tapped(t, at: t.center, touch: 1)])
   }
 
   @Test func theSpaceBarTrackpadTypesNoSpace() {
@@ -215,7 +230,7 @@ struct TouchArbiterTests {
     let held = arbiter.hold(0, types: false)
     #expect(held)
     _ = arbiter.moved(0, [(CGPoint(x: space.center.x + 5 * layout.unitWidth, y: space.center.y), 0.9)])
-    #expect(arbiter.ended(0, at: space.center, time: 1.2).isEmpty)
+    #expect(arbiter.ended(0, at: space.center, over: layout.key(at: space.center), time: 1.2).isEmpty)
   }
 
   @Test func aRolledOverTapCannotBeHeldAfterwards() {
@@ -223,7 +238,7 @@ struct TouchArbiterTests {
     let t = key("t"), y = key("y")
     arbiter.began(0, key: t, at: t.center, time: 0, canSwipe: true)
     arbiter.began(1, key: y, at: y.center, time: 0.05, canSwipe: true)
-    _ = arbiter.ended(1, at: y.center, time: 0.1)
+    _ = arbiter.ended(1, at: y.center, over: layout.key(at: y.center), time: 0.1)
     #expect(arbiter.mode(of: 0) == .spent)
     let held = arbiter.hold(0, types: true)
     #expect(!held)  // its long-press timer firing late opens nothing
@@ -234,8 +249,27 @@ struct TouchArbiterTests {
     let shift = layout.keys.first { $0.action == .shift }!, a = key("a")
     arbiter.began(0, key: shift, at: shift.center, time: 0, canSwipe: false)
     arbiter.began(1, key: a, at: a.center, time: 0.05, canSwipe: true)
-    #expect(arbiter.ended(1, at: a.center, time: 0.1) == [.tapped(a, at: a.center, touch: 1)])
-    #expect(arbiter.ended(0, at: shift.center, time: 0.2) == [.tapped(shift, at: shift.center, touch: 0)])
+    #expect(arbiter.ended(1, at: a.center, over: layout.key(at: a.center), time: 0.1) == [.tapped(a, at: a.center, touch: 1)])
+    #expect(arbiter.ended(0, at: shift.center, over: layout.key(at: shift.center), time: 0.2) == [.tapped(shift, at: shift.center, touch: 0)])
+  }
+
+  /// What a finger that lands on `from` and lifts over `to` (nil above the keys) does, as Apple's keyboard on iOS 27.2.
+  @Test(arguments: [
+    ("return", "return", "return"), ("return", "letters-o", "letters-o"), ("return", "space", "space"),
+    ("return", "delete", "return"),  // a thumb rolling up off return
+    ("return", nil, nil), ("return", "mic", "return"),
+    ("page", "letters-g", "letters-g"), ("page", "space", "space"), ("page", "page", "page"), ("page", nil, nil), ("page", "emoji", nil),
+    ("shift", "letters-g", "letters-g"), ("shift", "shift", "shift"), ("shift", "delete", nil), ("shift", nil, nil),
+    ("mic", "mic", "mic"), ("mic", "return", nil), ("mic", "space", nil), ("mic", "letters-m", nil), ("mic", nil, nil),
+    ("emoji", "emoji", "emoji"), ("emoji", "space", nil),
+  ] as [(String, String?, String?)])
+  func aFingerThatSlidesOffAKeyThatTypesNothing(from: String, to: String?, acts: String?) {
+    func key(_ id: String) -> Key { layout.keys.first { $0.id == id }! }
+    var arbiter = TouchArbiter<Int>(unitWidth: layout.unitWidth)
+    arbiter.began(0, key: key(from), at: key(from).center, time: 0, canSwipe: false)
+    let p = to.map { key($0).center } ?? CGPoint(x: 200, y: -40)
+    let events = arbiter.ended(0, at: p, over: to.map(key), time: 0.3)
+    #expect(events == (acts.map { [.tapped(key($0), at: p, touch: 0)] } ?? []))
   }
 
   @Test func aCancelledTouchTypesNothing() {
@@ -243,6 +277,6 @@ struct TouchArbiterTests {
     let a = key("a")
     arbiter.began(0, key: a, at: a.center, time: 0, canSwipe: true)
     arbiter.cancelled(0)
-    #expect(arbiter.ended(0, at: a.center, time: 0.1).isEmpty)
+    #expect(arbiter.ended(0, at: a.center, over: layout.key(at: a.center), time: 0.1).isEmpty)
   }
 }

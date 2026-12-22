@@ -29,8 +29,7 @@ import UIKit
   var state: DictationState {
     guard controller?.hasFullAccess == true else { return .unavailable }
     if let local, local.isActive { return local.state }
-    let beat = defaults.double(forKey: DictationChannel.heartbeatKey)
-    guard Date().timeIntervalSince1970 - beat < DictationChannel.heartbeatTimeout else { return .needsApp }
+    guard DictationChannel.sessionIsAlive(in: defaults) else { return .needsApp }
     return DictationState(rawValue: defaults.string(forKey: DictationChannel.stateKey) ?? "") ?? .needsApp
   }
 

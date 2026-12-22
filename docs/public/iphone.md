@@ -51,19 +51,21 @@ section shows what your device got and why, says so when your iPhone model is un
 ## Set up
 
 1. Install v2t from the [App Store](https://apps.apple.com/app/id6831059370) and open it. The first time, v2t walks you
-   through setup, one step a screen: what v2t does, then adding the keyboard, then downloading speech.
+   through setup, one step a screen: what v2t does, adding the keyboard, the
+   microphone, then downloading speech.
 2. On **Add the keyboard**, tap **Open Settings**: go to **v2t** › **Keyboards**, turn on **v2t**, then turn on
    **Allow Full Access** and confirm. (General › Keyboard › Keyboards › Add New Keyboard does the same.) The keyboard
    needs Full Access to ask the app to record; without it, the mic key only says so. The keyboard never sends what you type anywhere.
 3. Back in v2t, switch to the v2t keyboard in the field with the globe key. iOS does not tell an app whether its
    keyboard is on, so v2t knows only once its keyboard has opened with Full Access.
-4. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
+4. On **Turn on the microphone**, tap **Continue** and allow it. If you said no before, the button opens iOS Settings.
+5. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
    transcription works offline.
 
 The app has **Try**, a field to type or dictate into; **Notes**; **History**; **Dictionary**; and **Settings**. A
 step you skip stays at the top of **Try** with the button that finishes it, and **Settings** shows **Finish setting
 up** until it is done. Afterwards, **Settings** › **Advanced** › **Permissions** shows whether the keyboard, Full
-Access and the microphone are on. iOS asks for the microphone the first time you dictate.
+Access and the microphone are on. While the microphone is off, **Try** says so, with a button to turn it on.
 
 **Settings** is a few rows, each opening one page with nothing under it: **Dictation** (**Keep the mic ready** and
 **Tidy punctuation**), **Keyboard** (**Languages** and the emoji skin tone), **Notes** (the Action button and **Send
@@ -278,6 +280,11 @@ when you hold the space bar and slide. Their settings are in the app's **Setting
   you type, the suggestion bar's last slot offers the word's emoji (🍕 after "pizza"). Swipe up on the
   panel, or tap the arrow by the category's name, to browse every emoji in a taller panel that scrolls
   up and down; swipe down or tap the arrow again to go back.
+- **The field's own keys:** on the iPhone, an email field has **@** and **.** beside the space bar, a web address has
+  **.**, **/** and **.com** (**.co.uk** in the UK) in its place, and a number field gets a number pad. Hold **.** in an
+  email field for more endings.
+- **Slide to change your mind:** slide off return, the mic, shift or emoji onto your text and let go: nothing happens.
+  Hold **123**, slide to a mark and let go to type it and come back to the letters.
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.
