@@ -61,7 +61,7 @@ grid's normalisation, warm runs timed after one compile run, phone plugged in wi
 off and the thermal state logged. For more phones later, the same XCTest runs on rented devices:
 BrowserStack App Automate (iPhone 16 Pro to 18 Pro) or AWS Device Farm (about $0.17 per
 device-minute, 1,000 free minutes). The only numbers so far are an estimate from about 15 GFLOP
-per second of audio (#52); Hugging Face is blocked on the GSK network, so model files come from
+per second of audio (#52); Hugging Face is blocked on the work network, so model files come from
 the personal Mac.
 
 ## Previewing the Mac window and pill

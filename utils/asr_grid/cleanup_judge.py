@@ -1,6 +1,6 @@
 """An LLM judge for dictation cleanup: how well each output formats what was said without changing it.
 
-Maintainer-only, and it costs money: each call goes to one fixed model on GSK's Azure OpenAI (gpt-6.1-sol,
+Maintainer-only, and it costs money: each call goes to one fixed model on Azure OpenAI (gpt-6.1-sol,
 about $2 per million input tokens and $10 per million output). Every output of one clip goes in a single
 call, shuffled and unlabelled, beside the raw transcript, so the judge compares them on the same text.
 
@@ -45,7 +45,7 @@ import grid
 OUT = grid.EVAL / "cleanup-judge"
 MODEL = "gpt-6.1-sol"
 ENDPOINT = "https://jules-aiml-2.openai.azure.com/openai/v1/responses"
-PRICE = (2.0, 10.0)  # dollars per million input and output tokens, gsk-llms ls azure_openai (2026-11-07)
+PRICE = (2.0, 10.0)  # dollars per million input and output tokens, read on 2026-11-07
 AFM_PHONE = grid.EVAL / "iphone-2026-10-27" / "cleanup-afm-wrap.jsonl"
 CRITERIA = ("punctuation", "capitals", "fillers", "numbers", "faithful")
 SETS = ("earnings22", cb.WISPR)

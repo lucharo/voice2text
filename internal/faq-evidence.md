@@ -165,7 +165,7 @@ voice2text`: the shell carries no user paths and finds `~/.v2t` and that interpr
 and its menu says "v2t is not installed" with the command to run when it cannot. `v2t menubar
 install` still compiles a local copy into `~/Applications` when a signing identity is available,
 but refuses once the cask is installed, because two copies share one bundle ID and take each other's
-permissions (see the next question). On the GSK-managed Mac the notarised cask launches and
+permissions (see the next question). On a managed work Mac the notarised cask launches and
 endpoint security (defendpointd) logs no rule match for it. If endpoint security refuses the
 notarised app, the block is on the publisher team, which only the
 device administrator can allow-list.
@@ -202,7 +202,7 @@ for the Accessibility switch instead of failing, so you no longer press Start tw
 - The unified log shows the cause: `log show --predicate 'subsystem == "com.apple.TCC"'` prints
   `Failed to match existing code requirement` with each copy's `binary_path`.
 
-_Verified: 2026-09-28 · Scope: v0.4.1. Diagnosed on the GSK Mac, where a 0.3.0 ad-hoc build in
+_Verified: 2026-09-28 · Scope: v0.4.1. Diagnosed on the work Mac, where a 0.3.0 ad-hoc build in
 `~/Applications` was taking the cask's grants._
 
 ## Where does the app icon come from?
