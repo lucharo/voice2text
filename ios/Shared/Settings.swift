@@ -23,6 +23,32 @@ enum MicrophoneChoice: String, CaseIterable, Sendable {
   }
 }
 
+/// How the iPhone keyboard starts a dictation, being tried in Settings › Developer: where the red mic key is, and
+/// whether holding space dictates too.
+enum DictationKeys: String, CaseIterable, Sendable {
+  case standard, holdSpace, micLeft, bothRight, bothLeft
+
+  var mic: MicKeyPlace {
+    switch self {
+    case .standard, .bothRight: .right
+    case .micLeft, .bothLeft: .left
+    case .holdSpace: .off
+    }
+  }
+
+  var holdsSpace: Bool { self == .holdSpace || self == .bothRight || self == .bothLeft }
+
+  var label: String {
+    switch self {
+    case .standard: "Red key on the right"
+    case .holdSpace: "A: hold space, no red key"
+    case .micLeft: "B: red key on the left"
+    case .bothRight: "C: both, red key on the right"
+    case .bothLeft: "C: both, red key on the left"
+    }
+  }
+}
+
 final class Settings: @unchecked Sendable {
   static let group = "group.es.luischav.v2t"
   static let shared = Settings()
@@ -57,6 +83,11 @@ final class Settings: @unchecked Sendable {
   /// (detecting speech meant English and Español; otherwise the one speech language).
   var pickedLanguages: [KeyboardLanguage] {
     keyboardLanguages ?? (speechLanguage == "auto" ? [.english, .spanish] : [KeyboardLanguage(rawValue: speechLanguage) ?? .english])
+  }
+
+  var dictationKeys: DictationKeys {
+    get { DictationKeys(rawValue: defaults.string(forKey: "dictationKeys") ?? "") ?? .standard }
+    set { defaults.set(newValue.rawValue, forKey: "dictationKeys") }
   }
 
   var learnedWords: Set<String> { Set(defaults.stringArray(forKey: "learnedWords") ?? []) }
@@ -128,6 +159,10 @@ final class Settings: @unchecked Sendable {
     get { defaults.string(forKey: "keyboardFixtureAudio") }
     set { defaults.set(newValue, forKey: "keyboardFixtureAudio") }
   }
+
+  /// UI tests only, the `previewRecording` that waits: the recording view shows, with its made-up waveform, once the
+  /// keyboard is asked to dictate.
+  static let previewWhenAsked = "asked"
 
   /// Opt in to the keyboard's own recorder when v2t's mic session is off (#243).
   /// With the default off, v2t's session keeps recording through a lock, Control Centre and app switches (#280).

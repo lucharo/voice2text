@@ -169,6 +169,23 @@ import XCTest
     shot("08-accent-and-trackpad")
   }
 
+  /// Holding space and letting go opens the dictation strip, with no space typed and no red key on the keyboard.
+  func testHoldingSpaceDictates() {
+    app.launchEnvironment["V2T_DICTATION_KEYS"] = "holdSpace"
+    app.launchEnvironment["V2T_PREVIEW_RECORDING"] = "asked"
+    launch()
+    showKeyboard()
+    XCTAssertFalse(key("mic").exists)
+    type("a")
+    let space = key("space").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    space.press(forDuration: 1, thenDragTo: space.withOffset(CGVector(dx: -60, dy: 0)), withVelocity: 80, thenHoldForDuration: 0.2)
+    XCTAssertFalse(app.buttons["v2t.recording.done"].waitForExistence(timeout: 2), "a slide dictated")
+    space.press(forDuration: 1)
+    XCTAssertTrue(app.buttons["v2t.recording.done"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(text, "A")
+    shot("09-space-held-dictates")
+  }
+
   func testSpanishLayoutRestoresAccentsAndEnye() {
     launch(layout: "es")
     showKeyboard()

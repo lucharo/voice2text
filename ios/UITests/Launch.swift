@@ -7,6 +7,7 @@ extension XCUIApplication {
     let app = XCUIApplication()
     app.launchEnvironment["V2T_FIRST_LAUNCH"] = "0"
     app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = "0"
+    app.launchEnvironment["V2T_DICTATION_KEYS"] = "standard"
     app.launchEnvironment["V2T_KEYBOARD_OPENS_ON_LETTERS"] = "1"
     return app
   }

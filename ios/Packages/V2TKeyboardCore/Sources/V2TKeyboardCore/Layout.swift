@@ -64,6 +64,12 @@ public enum KeyboardForm: Sendable {
   }
 }
 
+/// Where the iPhone's mic key sits: beside return, on the other side of space, or nowhere, its width going to space.
+/// The iPad's has a place of its own.
+public enum MicKeyPlace: Sendable {
+  case right, left, off
+}
+
 public struct Key: Hashable, Sendable, Identifiable {
   public let id: String
   public let action: KeyAction
@@ -155,7 +161,8 @@ public struct KeyboardLayout: Sendable {
   public var height: CGFloat { metrics.height }
 
   public init(width: CGFloat, page: KeyboardPage = .letters, language: KeyboardLanguage = .english,
-              form: KeyboardForm = .phone, landscape: Bool = false, currency: String? = nil, nextKeyboardKey: Bool = true) {
+              form: KeyboardForm = .phone, landscape: Bool = false, currency: String? = nil, nextKeyboardKey: Bool = true,
+              micKey: MicKeyPlace = .right) {
     self.width = width
     self.nextKeyboardKey = nextKeyboardKey
     self.page = page
@@ -173,7 +180,7 @@ public struct KeyboardLayout: Sendable {
     self.metrics = m
     let (keys, u): ([Key], CGFloat)
     switch form {
-    case .phone: (keys, u) = Self.buildPhone(width: width, page: page, language: language, currency: currency, m: m, globe: nextKeyboardKey)
+    case .phone: (keys, u) = Self.buildPhone(width: width, page: page, language: language, currency: currency, m: m, globe: nextKeyboardKey, mic: micKey)
     case .padFull where page == .letters: (keys, u) = Self.buildFull(width: width, language: language, m: m, globe: nextKeyboardKey)
     case .pad, .padFull: (keys, u) = Self.buildPad(width: width, page: page, language: language, currency: currency, m: m, globe: nextKeyboardKey)
     }
@@ -212,7 +219,8 @@ public struct KeyboardLayout: Sendable {
     }
   }
 
-  static func buildPhone(width: CGFloat, page: KeyboardPage, language: KeyboardLanguage, currency: String, m: Metrics, globe: Bool) -> ([Key], CGFloat) {
+  static func buildPhone(width: CGFloat, page: KeyboardPage, language: KeyboardLanguage, currency: String, m: Metrics, globe: Bool,
+                         mic: MicKeyPlace) -> ([Key], CGFloat) {
     let sideInset = m.sideInset, gap = m.gap, keyHeight = m.keyHeight
     func y(_ row: Int) -> CGFloat { m.topInset + CGFloat(row) * m.rowPitch }
     let u = (width - 2 * sideInset - 9 * gap) / 10
@@ -247,18 +255,20 @@ public struct KeyboardLayout: Sendable {
     keys.append(Key(id: "delete", action: .delete, label: "delete", frame: CGRect(x: width - sideInset - side, y: y(2), width: side, height: keyHeight), alternatives: [], row: 2))
 
     // bottom row as Apple's iOS 27 keyboard: page switch, emoji (after the globe when iOS asks for one), space,
-    // mic, return
+    // mic, return; or the mic before space, or none
     let small = 1.2 * u, ret = 1.6 * u
-    var x = sideInset
     let pageKey: (KeyAction, String) = page == .letters ? (.page(.numbers), "123") : (.page(.letters), "ABC")
-    for (id, action, label, w) in [("page", pageKey.0, pageKey.1, small)] + Self.switchKeys(globe: globe, small) {
+    typealias Slot = (String, KeyAction, String, CGFloat)
+    let micKey: [Slot] = [("mic", .mic, "mic", small)]
+    let before: [Slot] = [("page", pageKey.0, pageKey.1, small)] + Self.switchKeys(globe: globe, small) + (mic == .left ? micKey : [])
+    let after: [Slot] = (mic == .right ? micKey : []) + [("return", .returnKey, language.info.returnKey, ret)]
+    let taken = (before + after).reduce(0) { $0 + $1.3 + gap }
+    let space: Slot = ("space", .space, language.info.space, width - 2 * sideInset - taken)
+    var x = sideInset
+    for (id, action, label, w) in before + [space] + after {
       keys.append(Key(id: id, action: action, label: label, frame: CGRect(x: x, y: y(3), width: w, height: keyHeight), alternatives: [], row: 3))
       x += w + gap
     }
-    let micX = width - sideInset - ret - gap - small
-    keys.append(Key(id: "space", action: .space, label: language.info.space, frame: CGRect(x: x, y: y(3), width: micX - gap - x, height: keyHeight), alternatives: [], row: 3))
-    keys.append(Key(id: "mic", action: .mic, label: "mic", frame: CGRect(x: micX, y: y(3), width: small, height: keyHeight), alternatives: [], row: 3))
-    keys.append(Key(id: "return", action: .returnKey, label: language.info.returnKey, frame: CGRect(x: width - sideInset - ret, y: y(3), width: ret, height: keyHeight), alternatives: [], row: 3))
     return (keys, u)
   }
 

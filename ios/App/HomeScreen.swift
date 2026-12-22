@@ -191,10 +191,28 @@ struct NotesSettingsPage: View {
   }
 }
 
-/// The keyboard debug log and the typing exercise, in TestFlight, debug and Simulator builds only.
+/// The dictation keys being tried, the keyboard debug log and the typing exercise, in TestFlight, debug and Simulator
+/// builds only.
 struct DeveloperPage: View {
   var body: some View {
-    SettingsSubpage(title: "Developer") { KeyboardLogSection() }
+    SettingsSubpage(title: "Developer") {
+      if UIDevice.current.userInterfaceIdiom == .phone { DictationKeysSection() }
+      KeyboardLogSection()
+    }
+  }
+}
+
+/// Which of the iPhone keyboard's ways to start a dictation is on: today's, or one of those being tried.
+struct DictationKeysSection: View {
+  @State private var keys = Settings.shared.dictationKeys
+  var body: some View {
+    Section {
+      Picker("Dictation keys", selection: $keys) {
+        ForEach(DictationKeys.allCases, id: \.self) { Text($0.label).tag($0) }
+      }
+      .pickerStyle(.inline)
+      .onChange(of: keys) { Settings.shared.dictationKeys = keys }
+    }
   }
 }
 

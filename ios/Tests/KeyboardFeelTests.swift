@@ -59,7 +59,10 @@ import UIKit
   final class Finger: UITouch {
     var point = CGPoint.zero
     override func location(in view: UIView?) -> CGPoint { point }
-    override var timestamp: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    let landed = ProcessInfo.processInfo.systemUptime
+    /// When it lifted, for a lift that arrives late.
+    var lifted: TimeInterval?
+    override var timestamp: TimeInterval { lifted ?? ProcessInfo.processInfo.systemUptime }
   }
 
   func finger(on id: String, _ view: KeyboardView) throws -> Finger {

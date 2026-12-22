@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
       Settings.shared.keyboardRecordsItself = recordsItself == "1"
     }
     Settings.shared.previewGlobeKey = env["V2T_PREVIEW_GLOBE"].map { $0 == "1" }
+    if let keys = env["V2T_DICTATION_KEYS"].flatMap(DictationKeys.init(rawValue:)) { Settings.shared.dictationKeys = keys }
     // UI tests start the emoji keyboard from a known skin tone (0 yellow); the keyboard's own tones give way to it
     if let t = env["V2T_SKIN_TONE"].flatMap(Int.init) { Settings.shared.emojiSkinTone = SkinTone(rawValue: t) }
     // the debug log UI test starts with the log off and empty, and leaves it off
