@@ -150,28 +150,20 @@ cleaned text on the labelled sets, plus formatted WER on Earnings22.
 
 ### The maintainer's own voice
 
-`own_voice.py` scores every system on the maintainer's own past dictations, each corrected by hand,
-so the answer key is what was said rather than what other models agreed on. The recordings, texts and
-corrections stay in `~/.v2t/eval/own-voice` (owner-only); only the code and totals come here.
+`own_voice.py` scores every system on the maintainer's own past dictations, against the text Wispr Flow
+stored for each. The recordings and texts stay in `~/.v2t/eval/own-voice` (owner-only); only the code
+and totals come here.
 
 ```bash
-python utils/asr_grid/own_voice.py clips      # gather the recordings, split them into tune and locked halves
-python utils/asr_grid/own_voice.py manifest   # the `own-voice` set for `grid.py run`
+python utils/asr_grid/own_voice.py clips      # list the dictations exported to raw/
 python utils/asr_grid/grid.py run --system parakeet-v3-coreml --set own-voice   # and each other system
-python utils/asr_grid/own_voice.py times      # when each word was said
-python utils/asr_grid/own_voice.py drafts     # one draft per clip, with the places the models disagree
-python utils/asr_grid/own_voice_page.py       # the page to correct them on: http://127.0.0.1:8892
-python utils/asr_grid/own_voice.py score      # every system against the corrected clips
+python utils/asr_grid/own_voice.py score      # every system against Wispr Flow's text
 ```
 
 `score` prints words wrong, dictionary terms right and dictations with no word to fix, each with its
-paired difference from the default. The draft is a vote between five model families and the text
-Wispr Flow stored (which is not scored), so no single scored model writes the draft it is judged by; where
-they differ the page shows every reading without saying whose it is. An untouched mistake that all
-of them share still counts for all of them, so the numbers flatter every model a little, and alike.
-
-The halves are fixed before any score exists. Tune on the `tune` half; `score --locked --why "..."`
-is for a final comparison only, and each use is written down.
+paired difference from the default. Wispr Flow is itself a speech model and not one of those scored.
+Where it misheard, a system that heard right is counted wrong, so read the order and the gaps between
+systems, not the levels.
 
 ## Run
 
