@@ -24,7 +24,7 @@ from typing import Callable, Iterable
 MARK = "\u2581"  # a word's start in a piece; FluidAudio's vocabulary file writes a space
 # The most a term's tokens may give up against the model's own choices, in logits. Measured by
 # utils/asr_grid/dictionary_bias.py (22 Dec 2026) with a 326-term dictionary: at 4.5 terms right
-# rose from 62.0% to 81.0% on 91 dictations, and public clips without the terms kept their words;
+# rose from 62.0% to 81.0% on 91 dictations, and 1 of 450 public clips changed ("mal" to "Marx");
 # at 6 it began to write terms over "uh, uh, uh", and at 8 into silence.
 LIMIT = 4.5
 MIN_LETTERS = 3  # shorter terms match too much ordinary speech

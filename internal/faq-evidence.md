@@ -496,6 +496,39 @@ to 27.7% at −10 dB. The models cope better with the noise than with the denois
 
 _Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets on Max._
 
+## Can the speech model itself favour the words in my dictionary?
+
+**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, off by default). On 91
+of the maintainer's dictations with 326 terms loaded, terms right rose from 62.0% to 81.0% (49 to 64 of 79 uses; 19.0
+points, 95% interval 10.7 to 32.0, resampling dictations). Dictionary replacements already fix some misses, so after them the rise is
+75.9% to 89.9% (13.9 points, 6.2 to 28.1). On 450 public clips where nobody says the terms, word error rate did not move (1.71,
+4.10 and 3.43% on LibriSpeech clean, other and FLEURS Spanish) and one clip changed ("mal" became "Marx"). Decoding makes 5%
+more model calls, 81 ms a clip against 79 ms.
+
+The joint model returns its 64 likeliest tokens at each step, and 34 of 36 missed terms were spelled entirely within
+them. v2t looks for the cheapest whole term from each step and writes it when it gives up at most 4.5 logits in all.
+FluidAudio's own rule, 4.5 added to every token that continues a term, reached 73.4% with 50 terms but added 0.87, 1.58
+and 0.68 points of errors on the three public sets, because it starts terms it cannot finish.
+
+Qwen3-ASR given 50 terms as context reached 88.2% on another 62 dictations, where Parakeet got 64.0%, at a median wait of
+2.73 s against 0.42 s (#70), so the two studies compare only loosely.
+
+**What it does not show.** The reference is Wispr Flow's text, not a hand-corrected transcript. 4.5 was chosen on these
+same dictations (it is also FluidAudio's default), so expect a little less on new ones. Bark 3.0 Pro's joint returns no
+candidates, so the setting does nothing there. The iPhone app does not have it: Nemotron's joint returns 64 candidates
+too, but FluidAudio's vocabulary bonus does not cover `UnifiedAsrManager`, the route the app uses, and nothing was tried there.
+
+### Sources
+
+- [`v2t/term_bias.py`](../v2t/term_bias.py) and `tdt_greedy` in [`v2t/coreml.py`](../v2t/coreml.py), from
+  [#399](https://github.com/lucharo/voice2text/pull/399).
+- [`utils/asr_grid/dictionary_bias.py`](../utils/asr_grid/dictionary_bias.py) `probe` and `run`, on Max, 22 Dec 2026.
+- FluidAudio [#1246](https://github.com/FluidInference/FluidAudio/pull/1246) and
+  [#1257](https://github.com/FluidInference/FluidAudio/pull/1257).
+- [#70](https://github.com/lucharo/voice2text/issues/70), Qwen3-ASR with dictionary context.
+
+_Created: 2026-12-22 · Verified: 2026-12-22 on Max with the code of #399._
+
 ## Where is Cohere Transcribe 2 Nano on the Pareto, and can v2t use it?
 
 **Short answer:** It is on the size frontier. Over LibriSpeech clean, LibriSpeech other and FLEURS
