@@ -30,7 +30,7 @@ public struct TouchArbiter<ID: Hashable> {
   public enum Mode: Equatable {
     /// A character or space key, released early by a newer finger lifting.
     case tap
-    /// Any other key: acts only when its own finger lifts, and never swipes.
+    /// Any other key: acts only when its own finger lifts, on the key it lifts over (`acting`), and never swipes.
     case press
     case swiping
     /// The view owns it: long-press alternatives or the space-bar trackpad.
@@ -110,6 +110,22 @@ public struct TouchArbiter<ID: Hashable> {
     return travelled > distance && elapsed >= to + (from - to) * decay
   }
 
+  /// A page key landed: the older fingers finish on the page they are on, so the space of "at 5" is typed before the
+  /// numbers show rather than taking them away again.
+  public mutating func turnPage(_ id: ID, time: TimeInterval) -> [Event] {
+    var events: [Event] = []
+    for i in tracks.indices.prefix(while: { tracks[$0].id != id }) {
+      switch tracks[i].mode {
+      case .tap: events += release(i, at: tracks[i].points.last ?? tracks[i].start, time: time)
+      case .swiping:
+        tracks[i].mode = .spent
+        events.append(.swiped(tracks[i].points, touch: tracks[i].id))
+      case .press, .held, .spent: break
+      }
+    }
+    return events
+  }
+
   /// The keys left the letters page: fingers still down tap rather than swipe, and a swipe under way is
   /// dropped (its letters belong to a page no longer shown).
   public mutating func stopSwipes() {
@@ -132,8 +148,23 @@ public struct TouchArbiter<ID: Hashable> {
     return true
   }
 
-  /// The finger lifted. Older fingers still on a letter or space type first.
-  public mutating func ended(_ id: ID, at p: CGPoint, time: TimeInterval) -> [Event] {
+  /// The key that acts when a finger that landed on `key`, one that types nothing, lifts over `other`: nil above the
+  /// keys, where Apple's keyboard types nothing either. Off return, shift and the page keys the finger types whatever
+  /// key it lifts over, as on Apple's; return still counts over a key that types nothing (a thumb that rolls up onto
+  /// delete). Sliding off a key Apple's bottom row does not have (the mic, emoji) only calls it off.
+  public static func acting(_ key: Key, liftedOver other: Key?) -> Key? {
+    guard let other else { return nil }
+    if other.id == key.id || other.action == key.action { return key }
+    switch key.action {
+    case .returnKey, .shift, .page:
+      if other.isCharacter || other.action == .space || other.action == .returnKey { return other }
+      return key.action == .returnKey ? key : nil
+    default: return nil
+    }
+  }
+
+  /// The finger lifted, over the key `over` (nil above the keys). Older fingers still on a letter or space type first.
+  public mutating func ended(_ id: ID, at p: CGPoint, over: @autoclosure () -> Key?, time: TimeInterval) -> [Event] {
     guard let i = tracks.firstIndex(where: { $0.id == id }) else { return [] }
     var events: [Event] = []
     let track = tracks[i]
@@ -143,10 +174,14 @@ public struct TouchArbiter<ID: Hashable> {
       }
     }
     switch track.mode {
-    case .tap, .press:
+    case .tap:
       events.append(.tapped(track.key, at: p, touch: id))
+      lastTap = time
+    case .press:
+      guard let key = Self.acting(track.key, liftedOver: over()) else { break }
+      events.append(.tapped(key, at: p, touch: id))
       // return and tab type too, though another finger lifting never types them early
-      if track.mode == .tap || track.key.action == .returnKey || track.key.action == .tab { lastTap = time }
+      if key.isCharacter || [.space, .returnKey, .tab].contains(key.action) { lastTap = time }
     case .swiping: events.append(.swiped(track.points + [p], touch: id))
     case .held: if track.holdTypes { lastTap = time }  // the view types the alternative
     case .spent: break
