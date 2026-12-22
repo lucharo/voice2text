@@ -214,9 +214,10 @@ public actor SpeechEngine {
     case .cohereNano:
       guard let m = cohereNano else { throw EngineError.notReady }
       let lang = CohereAsrConfig.Language(rawValue: language == "auto" ? mainLanguage() : language) ?? .english
-      // clean: the model leaves out fillers and repeated words, which measured best on Voice Arena's dictations
+      // verbatim, as the other models write: its clean mode, which leaves out fillers and repeats, did worse on the
+      // maintainer's own dictations (internal/faq-evidence.md)
       return try await CoherePipeline().transcribeLong(
-        audio: samples, models: m, language: lang, transcriptMode: .clean, skipSilentWindows: true).text
+        audio: samples, models: m, language: lang, transcriptMode: .verbatim, skipSilentWindows: true).text
     }
   }
 

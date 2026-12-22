@@ -205,8 +205,8 @@ struct DeveloperPage: View {
   }
 }
 
-/// The device's own speech model, or Cohere Nano to try. It made fewer mistakes on 151 test dictations, and took
-/// 0.27 s a clip against 0.10 s for Parakeet on an iPhone 16 Pro (internal/faq-evidence.md).
+/// The device's own speech model, or Cohere Nano to try. Nano got 3.95% of words wrong against Nemotron's 4.94% on 90
+/// real dictations, and took 0.27 s a clip against 0.10 s for Parakeet on an iPhone 16 Pro (internal/faq-evidence.md).
 struct SpeechTrialSection: View {
   @EnvironmentObject var dictation: DictationService
   /// The model picked while its switch is under way or has failed.
