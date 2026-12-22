@@ -136,12 +136,16 @@ async function send() {
     try {
       const r = await fetch(`/clip/${job.id}`, { method: "POST", body: JSON.stringify({ ...job.body, rev: job.of.rev }) });
       if (r.status === 409) {
-        for (let i = queue.length - 1; i >= 0; i--) if (queue[i].id === job.id) queue.splice(i, 1); // the server keeps a copy
+        // The server has logged this one. Whatever else was typed on the older version goes to it too,
+        // to be refused and logged the same way, so nothing is lost.
+        const shown = clip === job.of;
+        if (shown && dirty) save(clip.state === "done" ? "done" : "editing");
+        queue.shift();
+        behind = shown ? "This clip was changed on another device. Here is the newer version."
+          : behind || "An earlier clip was changed on another device. The newer version was kept.";
         await overview();
-        if (clip?.id === job.id) await open(clips.findIndex((c) => c.id === job.id));
+        if (shown) await open(clips.findIndex((c) => c.id === job.id));
         else progress();
-        behind = clip?.id === job.id ? "This clip was changed on another device. Here is the newer version."
-          : "An earlier clip was changed on another device. The newer version was kept.";
         note(behind);
         continue;
       }
@@ -165,7 +169,7 @@ function save(state) {
   const known = clips[at];
   known.state = state; known.spent = spent;
   const last = queue.length > 1 ? queue[queue.length - 1] : null; // the one being sent stays as it is
-  if (last && last.id === clip.id) last.body = body(state);
+  if (last && last.of === clip) last.body = body(state);
   else queue.push({ id: clip.id, of: clip, body: body(state) });
   send();
 }
@@ -233,6 +237,7 @@ text.addEventListener("click", (e) => {
   choose(span);
   if (span?.dataset.s) { audio.currentTime = Math.max(0, span.dataset.s - 1); play(); }
 });
+text.addEventListener("beforeinput", (e) => { if (!clip) e.preventDefault(); }); // its text is not here yet
 text.addEventListener("input", () => { if (chosen && !chosen.isConnected) choose(null); changed(); });
 
 // --- sound
