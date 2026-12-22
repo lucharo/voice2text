@@ -39,10 +39,15 @@ class Ask(unittest.TestCase):
                    "usage": usage}]
         got = []
         for body in bodies:
-            with mock.patch.object(cj.urllib.request, "urlopen", return_value=self.reply(body)):
-                got.append(cj.ask("k", "raw", [("A", "text")]))
+            with mock.patch.object(cj.urllib.request, "urlopen", return_value=self.reply(body)) as sent, \
+                 mock.patch.dict(cj.os.environ, AZURE_OPENAI_ENDPOINT="https://example.openai.azure.com/",
+                                 AZURE_OPENAI_API_KEY="k"):
+                got.append(cj.ask(cj.azure(), "raw", [("A", "text")]))
 
         self.assertEqual(got, [({}, usage), ({}, usage)])
+        request = sent.call_args.args[0]
+        self.assertEqual((request.full_url, request.get_header("Api-key")),
+                         ("https://example.openai.azure.com/openai/v1/responses", "k"))
         self.assertEqual(cj.check({}, ["A"]), "labels [] for ['A']")
 
 
@@ -51,7 +56,7 @@ class Run(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.out = Path(d.name)
-        patches = [mock.patch.object(cj, "OUT", self.out), mock.patch.object(cj, "azure_key", return_value="k"),
+        patches = [mock.patch.object(cj, "OUT", self.out), mock.patch.object(cj, "azure", return_value=("url", "k")),
                    mock.patch("builtins.print")]
         for p in patches:
             p.start()
@@ -60,7 +65,7 @@ class Run(unittest.TestCase):
     def run_judge(self, outs, replies, budget=5.0):
         calls = []
 
-        def ask(key, raw, versions):
+        def ask(server, raw, versions):
             calls.append([t for _, t in versions])
             labels = [lab for lab, _ in versions]
             reply = replies.pop(0)
