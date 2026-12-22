@@ -170,6 +170,7 @@ that way, cut the clips by the same rule and score the joined texts:
 
 ```bash
 python utils/asr_grid/own_voice.py pieces
+python utils/asr_grid/grid.py run --system parakeet-v3-coreml --set own-voice-pieces   # what the others are compared with
 python utils/asr_grid/grid.py run --system nemotron-unified-int8 --set own-voice-pieces
 python utils/asr_grid/own_voice.py score --pieces
 ```

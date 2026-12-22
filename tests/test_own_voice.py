@@ -115,6 +115,19 @@ class PiecesTest(OwnVoiceTest):
         tail[-1600:] = 0  # the quietest moment is the last 0.1 s, which leaves 0.05 s over
         self.assertEqual([len(p) for p in own_voice.cut_pieces(tail)], [len(tail) - 800, 8000])
 
+    def test_a_dictation_under_14_9_s_is_one_piece_as_long_as_it_was(self):
+        for samples in (4000, 16000 * 149 // 10 - 1):
+            self.assertEqual([len(p) for p in own_voice.cut_pieces(np.full(samples, 0.5, np.float32))], [samples])
+
+    def test_a_later_moment_must_be_clearly_quieter_to_win(self):
+        audio = np.full(16000 * 20, 0.5, np.float32)
+        audio[16000 * 10 : 16000 * 10 + 1600] = 1e-3
+        audio[16000 * 13 : 16000 * 13 + 1600] = 1e-3 - 1e-10  # quieter, by less than rounding can tell
+        self.assertEqual(own_voice.cut_point(audio), 16000 * 10 + 800)
+
+        audio[16000 * 13 : 16000 * 13 + 1600] = 9e-4
+        self.assertEqual(own_voice.cut_point(audio), 16000 * 13 + 800)
+
     def test_a_dictation_scores_as_its_pieces_joined_and_needs_them_all(self):
         write(grid.SETS / f"{own_voice.PIECES}.jsonl", [{"id": i} for i in ("a_000", "a_001", "a_002", "b_000", "b_001")])
         write(grid.RESULTS / own_voice.PIECES / f"{grid.DEFAULT}.jsonl", [

@@ -34,8 +34,9 @@ from grid import DEFAULT, SAMPLE_RATE  # noqa: E402
 HOME = Path.home() / ".v2t/eval/own-voice"
 SET = "own-voice"
 PIECES = f"{SET}-pieces"
-# as ios/Packages/V2TKeyboardCore/Sources/V2TPieces cuts and pads, so a piece fits one encoder window
-PIECE_S, PIECE_SEARCH_S, SHORTEST_TAIL_S = 12, 2.9, 0.5
+# ios/Packages/V2TKeyboardCore/Sources/V2TPieces, in samples: a cut near each 12 s, within 2.9 s, in the
+# middle of the quietest 0.1 s, and a last piece padded to 0.5 s
+PIECE, PIECE_SEARCH, QUIET, SHORTEST_TAIL = 192_000, 46_400, 1_600, 8_000
 MIN_WORDS = 5  # fewer in Wispr's text is a test or a slip of the key
 RESAMPLES = 10_000
 
@@ -68,20 +69,32 @@ def clips() -> None:
           f"dropped {dropped}: cancelled, near-empty or without audio")
 
 
+def cut_point(audio: np.ndarray) -> int | None:
+    """Where the app's PieceCutter cuts `audio`, or None when it is short enough to be the last piece.
+
+    The same sums in the same order, in double precision, and its rule that a later window must be clearly
+    quieter. `v2t.backends.PieceDecoder`, the Mac's cutter, settles near ties differently."""
+    if len(audio) < PIECE + PIECE_SEARCH:
+        return None
+    lo = PIECE - PIECE_SEARCH
+    power = audio[lo : lo + 2 * PIECE_SEARCH].astype(np.float64) ** 2
+    steps = np.concatenate([power[:QUIET], power[QUIET:] - power[:-QUIET]])
+    sums = np.cumsum(steps)[QUIET - 1 :].tolist()
+    best, at = sums[0], 0
+    for n, total in enumerate(sums):
+        if total < best - 1e-9 * max(1, best):
+            best, at = total, n
+    return lo + at + QUIET // 2
+
+
 def cut_pieces(audio: np.ndarray) -> list[np.ndarray]:
-    from v2t.backends import PieceDecoder
-
-    out: list[np.ndarray] = []
-
-    def keep(piece: np.ndarray) -> str:
-        short = int(SHORTEST_TAIL_S * SAMPLE_RATE) - len(piece) if out else 0
-        out.append(np.pad(piece, (0, max(0, short))))
-        return ""
-
-    cutter = PieceDecoder(keep, SAMPLE_RATE, piece_s=PIECE_S, search_s=PIECE_SEARCH_S)
-    cutter.add(audio)
-    cutter.finish()
-    return out
+    out = []
+    while cut := cut_point(audio):
+        out.append(audio[:cut])
+        audio = audio[cut:]
+    if out:
+        audio = np.pad(audio, (0, max(0, SHORTEST_TAIL - len(audio))))
+    return [*out, audio]
 
 
 def pieces() -> None:

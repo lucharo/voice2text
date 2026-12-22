@@ -567,8 +567,7 @@ a 95% interval over dictations. The wait is the median over the 73 dictations of
 - Whisper turbo gets more than 30% of the words wrong on 13 of the 90. On the worst of them it writes about twice as
   many words as were said.
 - Nano's Core ML port does better in pieces than whole: decoded whole, it gets 32% and 25% of the words wrong on two dictations.
-- The pieces ran on a Mac's Neural Engine, not on a phone. They were cut by a direct copy of the app's `PieceCutter` rule;
-  `own_voice.py pieces` cuts through `v2t.backends.PieceDecoder`, which picks a slightly different quiet moment in 4 of the 90.
+- The pieces ran on a Mac's Neural Engine, not on a phone, and were cut by the app's own rule (`own_voice.py pieces`).
 - The dictionary's words come up only 85 times, too few to separate most models.
 
 ### Sources
