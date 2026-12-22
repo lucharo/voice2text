@@ -106,7 +106,7 @@ public actor SpeechEngine {
     state = .notDownloaded
   }
 
-  /// Whether `folder` holds every file the model loads (FluidAudio's own lists at the pinned 21da845).
+  /// Whether `folder` holds every file the model loads (FluidAudio's own lists at the pinned 7e73ea3).
   public static func isComplete(_ speech: Model) -> @Sendable (URL) -> Bool {
     switch speech {
     case .nemotron:
@@ -121,11 +121,11 @@ public actor SpeechEngine {
     }
   }
 
-  /// The files `CoherePipeline.loadModels` picks for Nano without word timings: the exports whose squares are safe
-  /// on every Neural Engine (FluidAudio #1242), the ones measured.
+  /// The files `CoherePipeline.loadModels` picks for Nano without word timings: the encoder whose squares are safe on
+  /// every Neural Engine (FluidAudio #1242), and the int8 decoder with the per-window half of its work split off (#1237).
   static let cohereNanoFiles = [
-    ModelNames.CohereTranscribe.encoderV3CompiledFile, ModelNames.CohereTranscribe.decoderCacheExternalV4CompiledFile,
-    ModelNames.CohereTranscribe.vocab,
+    ModelNames.CohereTranscribe.encoderV3CompiledFile, ModelNames.CohereTranscribe.crossKVCompiledFile,
+    ModelNames.CohereTranscribe.decoderCacheExternalV5Int8CompiledFile, ModelNames.CohereTranscribe.vocab,
   ]
 
   /// Whether a path in Nano's repository ("q8/vocab.json", "q8/<model>/weights/weight.bin") belongs to those files.
@@ -138,7 +138,7 @@ public actor SpeechEngine {
   /// FluidAudio's default (`defaultModelsDirectory`) when that is nil.
   public static func modelFolder(for speech: Model, in modelsDirectory: URL? = nil) -> URL {
     // FluidAudio's path for the model's repository, two folders deep for Nemotron and Nano (`MLModelConfigurationUtils.
-    // defaultModelsDirectory(for:)`, `AsrModels.defaultCacheDirectory(for: .v3)` at the pinned 21da845)
+    // defaultModelsDirectory(for:)`, `AsrModels.defaultCacheDirectory(for: .v3)` at the pinned 7e73ea3)
     let repo: Repo = switch speech {
     case .nemotron: UnifiedConfig(family: .nemotronMultilingual(.en)).family.repo
     case .parakeet: .parakeetV3
@@ -222,7 +222,7 @@ public actor SpeechEngine {
   }
 
   /// FluidAudio's repo loads give the download the first half of `fractionCompleted` and compiling the
-  /// rest (ProgressReporter, `downloadPhaseWeight: 0.5` at the pinned 21da845), so the bar shows the
+  /// rest (ProgressReporter, `downloadPhaseWeight: 0.5` at the pinned 7e73ea3), so the bar shows the
   /// download alone; a download by itself is all of it (`downloadShare: 1`). A cached model reports a download of
   /// zero files: nothing to download.
   static func state(for p: DownloadProgress, downloadShare: Double = 0.5) -> State {

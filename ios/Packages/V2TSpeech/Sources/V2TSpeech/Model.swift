@@ -36,7 +36,7 @@ extension SpeechEngine {
       switch self {
       case .nemotron: 627  // HF FluidInference/nemotron-labs-unified-asr-0.6b-coreml@bd13ddd: int8 encoder, decoder, joint, vocab
       case .parakeet: 630  // the Mac app's listed size for the same Core ML files (v2t/backends.py)
-      case .cohereNano: 530  // HF FluidInference/cohere-transcribe-2.0-nano-coreml@e7abe35, q8: encoder v3, decoder v4, vocab
+      case .cohereNano: 454  // HF FluidInference/cohere-transcribe-2.0-nano-coreml@e7abe35, q8: `SpeechEngine.cohereNanoFiles`
       }
     }
   }

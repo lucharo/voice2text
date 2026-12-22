@@ -523,7 +523,7 @@ percentile 0.51 s against 0.25 s), so on the phone it is about 2.6 times slower.
 clips and 89% of Parakeet's, so these are hot-phone times for both.
 
 TestFlight builds offer it in **Settings › Developer › Speech model**, in verbatim mode; no device gets it by default.
-The app fetches 530 MB, only the files it loads: FluidAudio's own list adds 55 MB of word timings. Nano has to be told
+The app fetches 454 MB, only the files it loads: FluidAudio's own list adds 55 MB of word timings. Nano has to be told
 the language, so with several ticked it hears the keyboard Layout's.
 
 ### Sources
