@@ -352,12 +352,19 @@ it is the closer comparison.
 | Cohere Transcribe 2 Nano, clean mode + Qwen3.5 0.8B cleanup | ASR + cleanup | 55.6% (47.7 to 63.6) | 1.11% (0.85 to 1.42) | 0.43 s | 1.54 GB |
 | Cohere Transcribe 2 Nano + Qwen3.5 0.8B cleanup | ASR + cleanup | 55.0% (47.0 to 62.9) | 1.25% (0.96 to 1.60) | 0.43 s | 1.54 GB |
 | Cohere Transcribe 2 Nano, clean mode | ASR with built-in clean mode | 54.3% (46.4 to 62.3) | 1.20% (0.93 to 1.52) | 0.31 s | 0.91 GB |
+| Cohere Transcribe 2 Nano, Core ML, clean mode | ASR with built-in clean mode | 53.6% (45.7 to 61.6) | 1.19% (0.92 to 1.50) | 0.37 s | 0.53 GB |
 | Perplexity Dictation | Dictation app, published score | 53.3% (45.3 to 61.3) | 1.83% | – | – |
 | Cohere Transcribe 2 Nano | ASR alone | 53.0% (45.0 to 60.9) | 1.36% (1.05 to 1.71) | 0.30 s | 0.91 GB |
+| Cohere Transcribe 2 Nano, Core ML | ASR alone | 51.7% (43.7 to 59.6) | 1.34% (1.04 to 1.70) | 0.38 s | 0.53 GB |
 | FluidVoice (Fluid Speech Pro) | Dictation app, published score | 50.0% (42.0 to 58.0) | 1.68% | – | – |
 | Parakeet v3 Core ML (v2t default) + Qwen3.5 0.8B cleanup | ASR + cleanup | 47.7% (39.7 to 55.6) | 1.61% (1.26 to 1.99) | 0.27 s | 1.26 GB |
 | Parakeet v3 Core ML (v2t default) | ASR alone | 45.7% (37.7 to 53.6) | 1.86% (1.47 to 2.29) | 0.15 s | 0.63 GB |
+| Nemotron Unified, Core ML (the iPhone app's model) | ASR alone | 45.0% (37.1 to 53.0) | 1.66% (1.33 to 2.04) | 0.17 s | 0.63 GB |
 | Apple Dictation | Dictation app, published score | 35.3% (28.0 to 43.3) | 2.65% | – | – |
+
+The three Core ML rows (Nemotron and the two of Nano) are the files an iPhone runs, added on 22 Dec 2026 and not in
+the figure or on the site; other work ran on Max that day, so their waits read high. Paired over the clips, Nano needs
+no edit on 6.6 points more drafts than Nemotron (0.7 to 13.2), and on 8.6 more in clean mode (2.0 to 15.2).
 
 On ZER, 17 of the 22 apps score above our best setup (Cohere Transcribe 2 in clean mode, 64.9%) and 21 above
 v2t's default (Parakeet v3, 45.7% alone and 47.7% with cleanup); only Apple Dictation (35.3%) is below it. On AMEND, 10 of the 22

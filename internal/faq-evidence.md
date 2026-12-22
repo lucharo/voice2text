@@ -610,6 +610,35 @@ at 151 clips: neighbouring rows overlap. The full table, figure and method are i
 
 _Created: 2026-12-13 · Verified: 2026-12-17 against `~/.v2t/eval/voicearena/board.json` on the M1 and voicearena.com._
 
+## Is Cohere Transcribe 2 Nano better for dictation than the model the iPhone runs?
+
+**Short answer:** Yes, on Voice Arena's 151 public clips. The iPhone app runs Nemotron Unified (Core ML, int8), whose
+drafts need no edit 45.0% of the time. Nano's Core ML port, the 0.53 GB int8 build a phone would load, gets 51.7%: 6.6
+points more, paired over the same clips (95% interval 0.7 to 13.2; 17 drafts better, 7 worse). In its clean mode, which
+leaves out fillers, it gets 53.6%: 8.6 points more (2.0 to 15.2; 20 better, 7 worse). Characters edited fall from 1.66% to 1.34%
+and 1.19%. Nemotron and Parakeet v3, the Mac's default, tie (45.0 and 45.7%).
+
+| Model, Core ML | Needs no edit (95% CI) | Characters edited |
+|---|--:|--:|
+| Nemotron Unified, int8 | 45.0% (37.1 to 53.0) | 1.66% |
+| Parakeet v3 | 45.7% (37.7 to 53.6) | 1.86% |
+| Cohere Transcribe 2 Nano, int8 | 51.7% (43.7 to 59.6) | 1.34% |
+| Cohere Transcribe 2 Nano, int8, clean mode | 53.6% (45.7 to 61.6) | 1.19% |
+
+**What it does not show.** The clips are other people reading English prompts, scored by one judge (Claude Opus 5.5).
+On short read speech the two models tie (mean word error rate 2.83% for Nemotron and 2.80% for Nano, separate phone
+runs). The drafts were made on a Mac from the same Core ML files, not on a phone. The one phone timing of Nano is against
+Parakeet (0.27 s against 0.10 s a clip, in the Pareto entry above). Nano is told the language: it cannot detect it.
+
+### Sources
+
+- `utils/asr_grid/leaderboard.py board` and the paired comparison over `~/.v2t/eval/voicearena/scored-asr-{nemotron-unified-int8,cohere-transcribe-2-nano-coreml,cohere-transcribe-2-nano-coreml-clean}.csv`
+  on the M1; drafts from `grid.py run --set voicearena` on Max, FluidAudio 21da845.
+- [#399](https://github.com/lucharo/voice2text/pull/399); [#85](https://github.com/lucharo/voice2text/issues/85) for Nemotron on
+  the phone.
+
+_Created: 2026-12-22 · Verified: 2026-12-22 against the scored files._
+
 ## Which Macs were the benchmarks run on?
 
 **Short answer:** The ASR grid (#54, #51, #56) ran on an M4 Pro with 48 GB. The `just bench`
