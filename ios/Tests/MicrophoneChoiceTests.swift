@@ -92,13 +92,6 @@ private final class ReadySpeech: SpeechModel, @unchecked Sendable {
     dictation.coolDown()
   }
 
-  /// iOS may end the app mid-session: the keyboard must not go on naming that session's microphone.
-  @Test func openingTheAppForgetsTheLastSessionsMicrophone() {
-    DictationChannel.writeMicrophone(Microphone(name: "Old Headset"), to: defaults)
-    _ = service(SpyAudio(), loaded: true)
-    #expect(DictationChannel.readMicrophone(from: defaults) == nil)
-  }
-
   /// Switching while listening keeps the recording active, preserves captured audio and publishes the new mic (#248).
   @Test func aListeningSessionSwitchesMicrophoneLiveWithoutStopping() async {
     let spy = SpyAudio()

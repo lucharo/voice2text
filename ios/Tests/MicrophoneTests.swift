@@ -6,14 +6,27 @@ import Testing
 /// Which microphone the session records from: the App Group keys the keyboard reads it from.
 struct MicrophoneTests {
   let defaults = UserDefaults(suiteName: "v2t-mic-\(UUID().uuidString)")!
+  func sessionLastBeat(_ ago: TimeInterval) {
+    defaults.set(Date().timeIntervalSince1970 - ago, forKey: DictationChannel.heartbeatKey)
+  }
 
   @Test func theKeyboardReadsTheMicrophoneTheAppWrote() {
+    sessionLastBeat(0)
     DictationChannel.writeMicrophone(Microphone(name: "Headset Microphone"), to: defaults)
 
     #expect(DictationChannel.readMicrophone(from: defaults) == Microphone(name: "Headset Microphone"))
   }
 
+  /// iOS may end the app mid-session: the keyboard must not go on naming that session's microphone.
+  @Test func aSessionThatDiedNamesNoMicrophone() {
+    sessionLastBeat(60)
+    DictationChannel.writeMicrophone(Microphone(name: "Headset Microphone"), to: defaults)
+
+    #expect(DictationChannel.readMicrophone(from: defaults) == nil)
+  }
+
   @Test func noSessionClearsTheMicrophone() {
+    sessionLastBeat(0)
     DictationChannel.writeMicrophone(Microphone(name: "Headset Microphone"), to: defaults)
 
     DictationChannel.writeMicrophone(nil, to: defaults)
