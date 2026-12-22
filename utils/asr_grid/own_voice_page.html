@@ -136,16 +136,15 @@ async function send() {
     try {
       const r = await fetch(`/clip/${job.id}`, { method: "POST", body: JSON.stringify({ ...job.body, rev: job.of.rev }) });
       if (r.status === 409) {
-        // The server has logged this one. Whatever else was typed on the older version goes to it too,
-        // to be refused and logged the same way, so nothing is lost.
-        const shown = clip === job.of;
-        if (shown && dirty) save(clip.state === "done" ? "done" : "editing");
+        // The server has logged this one. Whatever else was typed on the older version goes to it too
+        // (open() sees to that), to be refused and logged the same way, so nothing is lost.
         queue.shift();
+        await overview();
+        const shown = clip === job.of; // asked after the wait: he may have moved on
         behind = shown ? "This clip was changed on another device. Here is the newer version."
           : behind || "An earlier clip was changed on another device. The newer version was kept.";
-        await overview();
-        if (shown) await open(clips.findIndex((c) => c.id === job.id));
-        else progress();
+        if (shown) await open(at);
+        else if (clip) progress();
         note(behind);
         continue;
       }
@@ -173,11 +172,12 @@ function save(state) {
   else queue.push({ id: clip.id, of: clip, body: body(state) });
   send();
 }
+function keepTyped() { if (clip && dirty) save(clip.state === "done" ? "done" : "editing"); }
 function changed() {
   if (!clip) return;
   dirty = true; act();
   clearTimeout(timer);
-  timer = setTimeout(() => save(clip.state === "done" ? "done" : "editing"), 500);
+  timer = setTimeout(keepTyped, 500);
 }
 
 // --- the text
@@ -306,6 +306,7 @@ async function overview() {
 let opening = 0;
 async function open(i, sound = false) {
   if (i < 0 || i >= clips.length) return;
+  keepTyped();
   const id = clips[i].id, turn = ++opening;
   clip = null; text.replaceChildren(); choose(null); // nothing can be saved until this clip's own text is here
   const was = audio.src;
@@ -365,7 +366,7 @@ function leave(state) {
 $("end").children[2].onclick = () => open(clips.findIndex((c) => !finished(c)), true);
 $("next").onclick = () => leave("done");
 $("skip").onclick = () => leave("skipped");
-$("previous").onclick = () => { if (!clip) return; behind = ""; if (dirty) save(clip.state === "done" ? "done" : "editing"); open(at - 1); };
+$("previous").onclick = () => { if (!clip) return; behind = ""; open(at - 1); };
 $("as-is").firstElementChild.onchange = changed;
 document.addEventListener("keydown", (e) => {
   if (!clip || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
