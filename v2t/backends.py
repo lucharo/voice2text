@@ -481,6 +481,10 @@ class ParakeetCoreMLSTT:
 
         return SAMPLE_RATE
 
+    def favour(self, terms: list[str]) -> None:
+        """Lean towards the user's dictionary terms (v2t/term_bias.py); none turns it off."""
+        self.coreml.favour(terms)
+
     def pieces(self) -> PieceDecoder:
         """A PieceDecoder whose every piece fits one window, for a held recording."""
         return self.coreml.pieces()
@@ -668,6 +672,13 @@ def make_stt(backend: str, model: str = ""):
     if backend not in STT:
         raise SystemExit(f"unknown backend {backend!r}; choose: {', '.join(STT)}")
     return STT[backend](model)
+
+
+def favour_dictionary(stt, on: bool, vocabulary: list[str], replacements: list[tuple[str, str]]) -> None:
+    """Hand a speech model that can favour words the dictionary's, as they should be written;
+    `on` is transcription.favour_dictionary."""
+    if callable(getattr(stt, "favour", None)):
+        stt.favour([*vocabulary, *(written for _, written in replacements)] if on else [])
 
 
 # The cleanup prompt is a system message plus a few worked examples. Small

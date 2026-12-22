@@ -179,6 +179,10 @@ class Engine:
         stt = self.stt
         if stt is None:
             raise RuntimeError("the model did not load")
+        from . import backends
+
+        dictionary = config.read_dictionary()  # read each time: an edit applies at once
+        backends.favour_dictionary(stt, self.cfg.favour_dictionary, *dictionary)
         seconds = 0.0
         if callable(getattr(stt, "decode", None)):
             rate = int(stt.sample_rate)
@@ -198,11 +202,10 @@ class Engine:
                 f.write(data)
                 f.flush()
                 raw = stt.transcribe(f.name)
-        return self._finish(raw.strip(), cleanup), seconds
+        return self._finish(raw.strip(), cleanup, *dictionary), seconds
 
-    def _finish(self, text: str, cleanup: bool) -> str:
+    def _finish(self, text: str, cleanup: bool, vocabulary: list, replacements: list) -> str:
         """What `v2t transcribe` does after the model: cleanup if asked, then the dictionary."""
-        vocabulary, replacements = config.read_dictionary()  # read each time: an edit applies at once
         if cleanup and text:
             from . import backends
 

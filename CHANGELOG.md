@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Your dictionary words can guide the speech model itself (off by default).** `v2t config set transcription.favour_dictionary true` lets Parakeet v3 on Core ML, the Mac default, write a dictionary word where the sound fits it nearly as well as the model's own guess, before any cleanup or replacement. Only a whole term is ever written, so ordinary words stay as they were. On 91 of the maintainer's dictations with a 326-term dictionary, terms right rose from 62.0% to 81.0% before replacements, and from 75.9% to 89.9% after them.
+
 ## 0.8.2
 
 - **Redesigned 3-step Mac onboarding with dynamic per-app cleanup.** Replaced the 6-step sidebar wizard with a compact 3-step setup card (**Permissions → Speech & cleanup → Try it**) with a single full-width primary action per step, automatic permission advance, clean `.dmg` engine-install gating, and a 3-way cleanup picker (**By app (Recommended)**, **Off**, **Every app**) surfaced in both onboarding and **Models › Cleanup** so new installs skip cleanup in terminals, code editors and coding agents for speed while cleaning up chat, email and browsers.

@@ -160,6 +160,19 @@ class TranscriptionTests(Harness):
             ["ask Lucía about the release", "ask LUCIA about the release"],
         )
 
+    def test_a_model_that_can_favour_words_gets_the_dictionary_with_each_request(self):
+        config.write_config("[transcription]\nfavour_dictionary = true\n")
+        self.cfg = config.load()
+        self.stt.favour = mock.Mock()
+        self.start()
+        for terms in (["Anthropic"], ["Anthropic", "Kat"]):
+            config.write_dictionary(terms, [("clawed", "Claude")])
+            self.transcribe(wav_bytes(np.full(800, 900)))
+        self.assertEqual(
+            [call.args[0] for call in self.stt.favour.call_args_list],
+            [["Anthropic", "Claude"], ["Anthropic", "Kat", "Claude"]],
+        )
+
     def test_a_cleanup_model_that_cannot_load_keeps_the_raw_text_and_is_tried_again(self):
         self.start()
         cleaner = mock.Mock(spec=["cleanup", "vocabulary"])

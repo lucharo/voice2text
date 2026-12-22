@@ -26,12 +26,13 @@ import os
 import shutil
 import time
 from pathlib import Path
-from typing import Callable, NamedTuple
+from typing import Callable, Iterable, NamedTuple
 
 import numpy as np
 
 from . import coreml_windows, priority
 from .backends import PieceDecoder
+from .term_bias import TermBias
 
 # The compiled models on Hugging Face. v2t downloads only the files in FILES (about
 # 0.63 GB of the repo's 3.6 GB) into the Hugging Face cache, unless FluidAudio has
@@ -95,7 +96,7 @@ IDLE_WARM_S = 60.0
 WARM_LOG_S = 0.5
 
 Predict = Callable[[int, object], tuple[object, object]]
-Joint = Callable[[int, object], tuple[int, int]]
+Joint = Callable[[int, object], tuple]  # (token, duration), then the candidates for a TermBias
 
 
 def tdt_greedy(
@@ -105,6 +106,7 @@ def tdt_greedy(
     state: object,
     blank: int = BLANK,
     max_symbols: int = MAX_SYMBOLS,
+    bias: TermBias | None = None,
 ) -> list[int]:
     """Greedy TDT decoding over `frames` encoder frames; the token ids emitted.
 
@@ -113,12 +115,24 @@ def tdt_greedy(
     output and returns (token, duration in frames). A blank never feeds the
     prediction network back. A duration of 0 stays on the frame for another token,
     except after a blank or `max_symbols` tokens on one frame, where it moves on one.
+
+    With `bias`, the user's dictionary terms, `joint` also returns its likeliest token ids and
+    their logits, and a term that fits whole from here is written in place of the model's words.
     """
     out, state = predict(blank, state)  # the blank doubles as start-of-sequence
     tokens: list[int] = []
     t = emitted = 0
+    ended = -1  # the frame a term ended on: none starts there, or one could repeat for ever
     while t < frames:
-        token, duration = joint(t, out)
+        token, duration, *candidates = reply = joint(t, out)
+        if bias and candidates and t != ended:
+            term = bias.look(joint, predict, frames, blank, max_symbols, t, emitted, out, state, reply)
+            if term:
+                found, out, state = term
+                tokens += [i for i, _, _ in found]
+                ended = t = found[-1][2]
+                emitted = sum(at == after == t for _, at, after in found)
+                continue
         if token != blank:
             tokens.append(token)
             out, state = predict(token, state)
@@ -568,6 +582,7 @@ class CoreMLParakeet:
     """
 
     lead = 0  # samples of silence before each recording
+    bias: TermBias | None = None  # the user's dictionary terms, when they are favoured
 
     def __init__(
         self,
@@ -716,6 +731,10 @@ class CoreMLParakeet:
         pieces.add(audio)
         return pieces.finish()
 
+    def favour(self, terms: Iterable[str]) -> None:
+        """Favour these dictionary terms from the next window on; none turns it off."""
+        self.bias = TermBias(terms, self.vocab) or None
+
     def _predict(self, model, inputs: dict) -> dict:
         """`model.predict` on private copies of `inputs`, each kept referenced here.
 
@@ -796,11 +815,16 @@ class CoreMLParakeet:
         enc = self._predict(enc_model, {"mel": mel_in, "mel_length": mel_len})
         frames = enc["encoder"]
 
-        def joint(t: int, out) -> tuple[int, int]:
+        bias = self.bias
+
+        def joint(t: int, out) -> tuple:
             j = self._predict(
                 self.joint, {"encoder_step": frames[:, :, t : t + 1], "decoder_step": out}
             )
-            return int(j["token_id"].reshape(-1)[0]), int(j["duration"].reshape(-1)[0])
+            best = int(j["token_id"].reshape(-1)[0]), int(j["duration"].reshape(-1)[0])
+            if not bias or "top_k_ids" not in j:  # Bark 3.0 Pro's joint names only its best token
+                return best
+            return *best, j["top_k_ids"].reshape(-1).tolist(), j["top_k_logits"].reshape(-1).tolist()
 
         def predict(token: int, state):
             h, c = state
@@ -817,7 +841,7 @@ class CoreMLParakeet:
 
         zeros = np.zeros(DECODER_STATE, np.float32)
         tokens = tdt_greedy(
-            int(enc["encoder_length"].reshape(-1)[0]), joint, predict, (zeros, zeros)
+            int(enc["encoder_length"].reshape(-1)[0]), joint, predict, (zeros, zeros), bias=bias
         )
         self._last_used = time.perf_counter()
         return detokenize(tokens, self.vocab)
