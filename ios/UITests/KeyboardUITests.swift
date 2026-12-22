@@ -101,9 +101,9 @@ import XCTest
     showKeyboard()
     type("ok")
     func middle(_ e: XCUIElement) -> XCUICoordinate { e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
-    let g = middle(key("letters-g"))
+    let g = key("letters-g").coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))  // its middle is between ( and )
     middle(key("page")).press(forDuration: 0.2, thenDragTo: g, withVelocity: .default, thenHoldForDuration: 0.2)
-    XCTAssertEqual(settledText { $0 == "Ok(" || $0 == "Ok)" }, "Ok)")
+    XCTAssertEqual(settledText { $0 == "Ok)" }, "Ok)")
     XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3), "the letters did not come back")
     middle(key("return")).press(forDuration: 0.2, thenDragTo: middle(field), withVelocity: .default, thenHoldForDuration: 0.2)
     type("a")  // had return or the slide typed anything, it would sit before this
