@@ -12,7 +12,7 @@ let package = Package(
   ],
   dependencies: [
     // the same revision as ios/Packages/V2TSpeech/Package.swift (its ManifestTests checks)
-    .package(url: "https://github.com/FluidInference/FluidAudio", revision: "21da845be254c736aa7f02e68e0b5e129f8deb6f"),
+    .package(url: "https://github.com/FluidInference/FluidAudio", revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830"),
   ],
   targets: [
     .target(

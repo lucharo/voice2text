@@ -87,7 +87,7 @@ public actor SpeechEngine {
     state = .notDownloaded
   }
 
-  /// Whether `folder` holds every file the model loads (FluidAudio's own lists at the pinned 21da845).
+  /// Whether `folder` holds every file the model loads (FluidAudio's own lists at the pinned 7e73ea3).
   public static func isComplete(_ speech: Model) -> @Sendable (URL) -> Bool {
     switch speech {
     case .nemotron:
@@ -104,7 +104,7 @@ public actor SpeechEngine {
   /// FluidAudio's default (`defaultModelsDirectory`) when that is nil.
   public static func modelFolder(for speech: Model, in modelsDirectory: URL? = nil) -> URL {
     // FluidAudio's path for the model's repository, two folders deep for Nemotron (`MLModelConfigurationUtils.
-    // defaultModelsDirectory(for:)`, `AsrModels.defaultCacheDirectory(for: .v3)` at the pinned 21da845)
+    // defaultModelsDirectory(for:)`, `AsrModels.defaultCacheDirectory(for: .v3)` at the pinned 7e73ea3)
     let repo: Repo = switch speech {
     case .nemotron: UnifiedConfig(family: .nemotronMultilingual(.en)).family.repo
     case .parakeet: .parakeetV3
@@ -180,7 +180,7 @@ public actor SpeechEngine {
   }
 
   /// FluidAudio's repo loads give the download the first half of `fractionCompleted` and compiling the
-  /// rest (ProgressReporter, `downloadPhaseWeight: 0.5` at the pinned 21da845), so the bar shows the
+  /// rest (ProgressReporter, `downloadPhaseWeight: 0.5` at the pinned 7e73ea3), so the bar shows the
   /// download alone. A cached model reports a download of zero files: nothing to download.
   static func state(for p: DownloadProgress) -> State {
     switch p.phase {
