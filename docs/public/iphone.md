@@ -54,7 +54,7 @@ section shows what your device got and why, says so when your iPhone model is un
    through setup, one step a screen: what v2t does, then adding the keyboard, then downloading speech.
 2. On **Add the keyboard**, tap **Open Settings**: go to **v2t** › **Keyboards**, turn on **v2t**, then turn on
    **Allow Full Access** and confirm. (General › Keyboard › Keyboards › Add New Keyboard does the same.) The keyboard
-   needs Full Access to ask the app to record; without it, the mic key does nothing. Nothing you type leaves the device.
+   needs Full Access to ask the app to record; without it, the mic key only says so. The keyboard never sends what you type anywhere.
 3. Back in v2t, switch to the v2t keyboard in the field with the globe key. iOS does not tell an app whether its
    keyboard is on, so v2t knows only once its keyboard has opened with Full Access.
 4. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
@@ -94,7 +94,7 @@ Centre, and when you switch apps, until you tap **Done** or **Cancel** on the v2
 uses its own microphone session for this.
 
 <figure markdown>
-  ![The v2t app's Listening screen: the microphone in use, then go back to your app and keep talking, how to go back, and tap Done on the v2t keyboard; a Stop and stay here button at the bottom](images/iphone/handoff.png){ width="300" }
+  ![The v2t app's Listening screen: the microphone in use, then go back to your app and keep talking, how to go back, and tap ✓ on the v2t keyboard; a Stop and stay here button at the bottom](images/iphone/handoff.png){ width="300" }
   <figcaption>What the mic key opens when the microphone session is off. On a phone it names the real microphone.</figcaption>
 </figure>
 
@@ -328,7 +328,7 @@ iOS limits every third-party keyboard, v2t's included:
 
 ## Troubleshooting
 
-**The mic key does nothing.** Full Access is off. Turn it on in Settings › v2t › Keyboards › Allow
+**The mic key does nothing, or asks for Full Access.** Full Access is off. Turn it on in Settings › v2t › Keyboards › Allow
 Full Access.
 
 **Tapping the mic opens the v2t app.** The microphone session is off: it turns off 15 minutes after

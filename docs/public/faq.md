@@ -8,7 +8,7 @@ The menu says **Ready**, or `v2t status` starts with `idle`. `loading-stt` and `
 
 Check Microphone and Accessibility access for your terminal or **Voice2Text**, whichever you launch. Set System Settings → Keyboard → **Press 🌐 key to** to **Do Nothing**. Hold Fn while speaking; a quick tap does not start dictation.
 
-If Fn opens the emoji picker, the menu's **Globe Key** row opens that setting. To keep Fn for emoji, choose Right Command under **More › Settings › Hotkey** instead.
+If Fn opens the emoji picker, the menu's **Globe Key** row opens that setting. To keep Fn for emoji, choose Right Command under **General › Dictation › Key** instead.
 
 ## The install used Python 3.14
 
@@ -98,7 +98,7 @@ Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cle
 
 ## Where is the iPhone keyboard debug log?
 
-In the app, scroll to **Debugging → Keyboard debug log** on the first page (TestFlight builds only). See [Typing](iphone.md#typing) for what it records and how to export it. Check the version in TestFlight when a newly released feature is missing.
+In the app, open **Settings › Developer › Keyboard debug log** (TestFlight builds only). See [Typing](iphone.md#typing) for what it records and how to export it. Check the version in TestFlight when a newly released feature is missing.
 
 ## Is the iPhone keyboard slow to type on?
 
@@ -106,7 +106,7 @@ No. On an iPhone 16 Pro the keyboard shows its next frame about 34 ms after you 
 
 ## Does my dictionary sync between the Mac and the iPhone?
 
-Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (0.7.0 and later) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and in the **…** menu of the iPhone app's Dictionary screen, whose top line says whether it is on and when it last synced. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
+Yes, through your private iCloud database, with the Mac menu app from Homebrew, the installer or the `.dmg` (0.7.0 and later) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and in the **…** menu of the iPhone app's Dictionary screen, whose top line says whether it is on and when it last synced. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
 
 ## How do TestFlight builds reach the App Store?
 

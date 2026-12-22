@@ -9,6 +9,30 @@ import XCTest
   /// What the keyboard's mic does with no microphone session: it opens v2t://dictate, the app starts recording and
   /// asks you to go back to your app.
   func testKeyboardLaunchShowsTheHandoffScreen() {
+    openHandoff()
+    XCTAssertTrue(app.buttons["Stop and stay here"].exists)
+    shot("30-keyboard-handoff")
+    stopHandoff()
+    endMicSession()
+  }
+
+  /// At the largest text size the screen is taller than the phone: it opens at its top, and scrolls to its button.
+  func testTheHandoffScreenScrollsAtTheLargestText() {
+    let usual = app.launchArguments
+    app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+    openHandoff()
+    XCTAssertTrue(app.staticTexts["Listening"].isHittable)
+    XCTAssertFalse(app.buttons["Stop and stay here"].isHittable, "fits without scrolling: this test shows nothing")
+    shot("30b-keyboard-handoff-largest-text")
+    reveal(app.buttons["Stop and stay here"], in: app)
+    shot("30c-keyboard-handoff-largest-text-end")
+    stopHandoff()
+    app.launchArguments = usual
+    app.launch()
+    endMicSession()
+  }
+
+  private func openHandoff() {
     continueAfterFailure = false
     XCTAssertTrue(FileManager.default.fileExists(atPath: DictationUITests.fixture), "run ios/setup.sh to make \(DictationUITests.fixture)")
     app.launchEnvironment["V2T_FIXTURE_AUDIO"] = DictationUITests.fixture
@@ -16,14 +40,19 @@ import XCTest
     downloadModelIfNeeded(app)  // without the model the keyboard's mic opens the download screen instead (#124)
     app.open(URL(string: "v2t://dictate")!)
     XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 10), app.debugDescription)
-    XCTAssertTrue(app.buttons["Stop and stay here"].exists)
-    shot("30-keyboard-handoff")
+  }
+
+  private func stopHandoff() {
     app.buttons["Stop and stay here"].tap()
     XCTAssertTrue(app.staticTexts["Listening"].waitForNonExistence(timeout: 5))
+  }
+
+  /// Leaves no microphone session on for the next test.
+  private func endMicSession() {
     openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     revealAbove(warm, in: app)
-    if "\(warm.value ?? "")" == "1" { warm.switches.firstMatch.tap() }  // leave no microphone session on for the next test
+    if "\(warm.value ?? "")" == "1" { warm.switches.firstMatch.tap() }
   }
 
   /// When the microphone cannot start, the keyboard's mic must not leave the handoff screen up saying the
