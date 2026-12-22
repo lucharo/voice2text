@@ -2,7 +2,7 @@
 
 # Streaming: evidence
 
-The user-facing explanation is `docs/how-it-works.md`. These are the measurements and reasoning behind it, as recorded when the rule shipped.
+The user-facing explanation is `docs/public/how-it-works.md`. These are the measurements and reasoning behind it, as recorded when the rule shipped.
 
 ## How do I turn streaming transcription on or off, and what does it actually change?
 

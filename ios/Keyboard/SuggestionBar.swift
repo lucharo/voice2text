@@ -106,6 +106,8 @@ final class SuggestionBar: UIView {
     notice.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
     notice.textColor = .secondaryLabel
     notice.textAlignment = .center
+    notice.adjustsFontSizeToFitWidth = true
+    notice.minimumScaleFactor = 0.7
     notice.isHidden = true
     notice.accessibilityIdentifier = "v2t.notice"
     addSubview(notice)

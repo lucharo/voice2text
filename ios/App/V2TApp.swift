@@ -389,7 +389,14 @@ struct KeyboardHandoffView: View {
   /// The mic opened v2t with no speech model on the device: this screen offers the download instead of recording.
   @State private var neededModel = false
   var body: some View {
-    Group { if dictation.recommendation.tier == .notSupported { notSupported } else if neededModel { modelNeeded } else { handoff } }
+    // centred, and scrolling once the largest text sizes make it taller than the screen
+    GeometryReader { screen in
+      ScrollView {
+        Group { if dictation.recommendation.tier == .notSupported { notSupported } else if neededModel { modelNeeded } else { handoff } }
+          .frame(maxWidth: .infinity, minHeight: screen.size.height)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+    }
       .onAppear { neededModel = !dictation.canDictate }
       // the model can fail to load after this screen appeared (damaged files): stop telling the user to keep
       // talking, and show Try again instead
@@ -450,7 +457,11 @@ struct KeyboardHandoffView: View {
           .font(.title3.weight(.medium))
         Group {
           Text("Tap\u{00A0}◀\u{00A0}at the top left, or swipe right along the bottom edge.")
-          Text(dictation.state == .listening ? "Then tap Done on the v2t keyboard." : "The keyboard's mic now records without coming here.")
+          if dictation.state == .listening {
+            Text("Then tap ✓ on the v2t keyboard.").accessibilityLabel("Then tap Done on the v2t keyboard.")
+          } else {
+            Text("The keyboard's mic now records without coming here.")
+          }
         }
         .foregroundStyle(.secondary)
       }

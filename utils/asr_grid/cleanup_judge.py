@@ -1,6 +1,6 @@
 """An LLM judge for dictation cleanup: how well each output formats what was said without changing it.
 
-Maintainer-only, and it costs money: each call goes to one fixed model on GSK's Azure OpenAI (gpt-6.1-sol,
+Maintainer-only, and it costs money: each call goes to one fixed model on Azure OpenAI (gpt-6.1-sol,
 about $2 per million input tokens and $10 per million output). Every output of one clip goes in a single
 call, shuffled and unlabelled, beside the raw transcript, so the judge compares them on the same text.
 
@@ -21,8 +21,8 @@ scoring against it, not tuning on it, #122).
 
 Outputs come from cleanup_bench.py's rows (`--cleanup` runs, guarded text as pasted) plus the iPhone's Apple
 Intelligence run from #67 on Earnings22. Judgments are cached per clip and set of outputs in
-~/.v2t/eval/cleanup-judge/judgments.jsonl, so a rerun only pays for what changed. The key is
-AZURE_OPENAI_API_KEY from the environment (jules-aiml-2's).
+~/.v2t/eval/cleanup-judge/judgments.jsonl, so a rerun only pays for what changed.
+The Azure resource's address and key are AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY from the environment.
 """
 
 from __future__ import annotations
@@ -30,9 +30,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import statistics
-import os
 import sys
 import time
 import urllib.request
@@ -44,8 +44,7 @@ import grid
 
 OUT = grid.EVAL / "cleanup-judge"
 MODEL = "gpt-6.1-sol"
-ENDPOINT = "https://jules-aiml-2.openai.azure.com/openai/v1/responses"
-PRICE = (2.0, 10.0)  # dollars per million input and output tokens, gsk-llms ls azure_openai (2026-11-07)
+PRICE = (2.0, 10.0)  # dollars per million input and output tokens, read on 2026-11-07
 AFM_PHONE = grid.EVAL / "iphone-2026-10-27" / "cleanup-afm-wrap.jsonl"
 CRITERIA = ("punctuation", "capitals", "fillers", "numbers", "faithful")
 SETS = ("earnings22", cb.WISPR)
@@ -102,20 +101,24 @@ def outputs(set_name: str, system: str = "parakeet-v3") -> dict[str, dict[str, s
     return clips
 
 
-def azure_key() -> str:
-    key = os.environ.get("AZURE_OPENAI_API_KEY", "")
-    if not key:
-        raise SystemExit("AZURE_OPENAI_API_KEY is not set: it is jules-aiml-2's key")
-    return key
+def azure() -> tuple[str, str]:
+    """The judge's address and key, from the environment: the resource is https://<name>.openai.azure.com."""
+    names = ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY")
+    missing = [n for n in names if not os.environ.get(n)]
+    if missing:
+        raise SystemExit(f"{' and '.join(missing)} not set")
+    resource, key = (os.environ[n] for n in names)
+    return f"{resource.rstrip('/')}/openai/v1/responses", key
 
 
-def ask(key: str, raw: str, versions: list[tuple[str, str]]) -> tuple[dict, dict]:
+def ask(server: tuple[str, str], raw: str, versions: list[tuple[str, str]]) -> tuple[dict, dict]:
     text = f"Raw transcript:\n{raw}\n\n" + "\n\n".join(f"Version {label}:\n{t}" for label, t in versions)
     body = {"model": MODEL, "instructions": INSTRUCTIONS, "input": text, "reasoning": {"effort": "low"},
             "max_output_tokens": 4000,
             "text": {"format": {"type": "json_schema", "name": "grades", "schema": SCHEMA, "strict": True}}}
+    url, key = server
     for attempt in range(4):
-        req = urllib.request.Request(ENDPOINT, data=json.dumps(body).encode(),
+        req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                      headers={"api-key": key, "content-type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=180) as r:
@@ -176,7 +179,7 @@ def run(args) -> None:
     done = {r["key"] for r in grid.read_jsonl(path)}
     spent = sum(r["usd"] for r in grid.read_jsonl(spend))
     print(f"already spent ${spent:.2f}; {len(done)} judgments")
-    key, start = azure_key(), spent
+    server, start = azure(), spent
     with path.open("a") as f, spend.open("a") as bill:
         for set_name in args.sets:
             clips = outputs(set_name)
@@ -194,7 +197,7 @@ def run(args) -> None:
                 rng = random.Random(k)  # the order is shuffled, but the same on a rerun
                 order = rng.sample(distinct, len(distinct))
                 labels = [chr(ord("A") + i) for i in range(len(order))]
-                grades, usage = ask(key, outs["raw"], list(zip(labels, order)))
+                grades, usage = ask(server, outs["raw"], list(zip(labels, order)))
                 spent += cost(usage)
                 problem = check(grades, labels)
                 bill.write(json.dumps({"key": k, "usd": cost(usage), "usage": usage, "rejected": problem}) + "\n")

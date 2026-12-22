@@ -19,8 +19,8 @@ the 22 dictation apps [Voice Arena publishes](https://voicearena.com/dictation-b
 
 - **v2t's default (Parakeet v3) leaves 46% of drafts needing no edit, 48% with its cleanup.** The most
   accurate model we measured, Cohere Transcribe 2 (2B, not a v2t option), reaches 65% with its own clean mode.
-- **17 of the 22 apps score higher on drafts needing no edit**; Superwhisper (S2) leads at 90%, Wispr
-  Flow (Canto-2) has 87% and Apple Dictation 35%. On characters edited, 10 of the 22 need fewer edits
+- **21 of the 22 apps score higher than v2t's default on drafts needing no edit**, and 17 higher than Cohere Transcribe 2;
+  Superwhisper (S2) leads at 90%, Wispr Flow (Canto-2) has 87% and Apple Dictation 35%. On characters edited, 10 of the 22 need fewer edits
   than our best setup.
 - **The two sources are not measured identically.** Voice Arena counts a draft as needing no edit when 3 of
   its 5 judges agree, where we use one judge; it drove each app on a Mac through a virtual microphone,
