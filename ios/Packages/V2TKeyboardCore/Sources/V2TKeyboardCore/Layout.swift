@@ -64,10 +64,30 @@ public enum KeyboardForm: Sendable {
   }
 }
 
-/// Where the iPhone's mic key sits: beside return, on the other side of space, or nowhere, its width going to space.
-/// The iPad's has a place of its own.
+/// Where the iPhone's mic key sits: beside return, on the other side of space, or nowhere, its width going to space
+/// (a web address, with no space bar to hold, shows it even so). The iPad's has a place of its own.
 public enum MicKeyPlace: Sendable {
   case right, left, off
+}
+
+/// What a field asks its keyboard for (UIKeyboardType), as Apple's iPhone keyboard answers it (measured on iOS 27.2):
+/// keys of its own on the letters page's bottom row, or a pad of digits. The numbers page is the same in every
+/// field. The iPad's layouts take no notice of it.
+public enum KeyboardField: Hashable, Sendable {
+  case standard
+  /// @ and . after space.
+  case email
+  /// . / and the region's domain in place of space, which an address has none of.
+  case web
+  /// . after space.
+  case webSearch
+  /// @ and # after space, and no return.
+  case twitter
+  /// Digits only, three to a row; the decimal pad has the region's separator too. iOS shows its own keyboard in
+  /// the fields that ask for a phone pad, so there is none of those here.
+  case numberPad, decimalPad
+
+  public var isPad: Bool { self == .numberPad || self == .decimalPad }
 }
 
 public struct Key: Hashable, Sendable, Identifiable {
@@ -82,6 +102,9 @@ public struct Key: Hashable, Sendable, Identifiable {
   public var shifted: String? = nil
   /// Long-press alternatives of `shifted` (the curly quotes for ").
   public var shiftedAlternatives: [String] = []
+  /// Long-press choices that stand in for the key's own, and the one a plain release types: an address field's domains.
+  public var menu: [String] = []
+  public var menuStart = 0
 
   public var isCharacter: Bool { if case .character = action { true } else { false } }
   /// A letter key with a capital: only these start a swipe, so dragging off , . ' or Spanish º still types
@@ -99,17 +122,21 @@ public struct Key: Hashable, Sendable, Identifiable {
     guard case .character(let c) = action else { return nil }
     switch shift {
     case .off: return c
-    case .on: return manual ? (shifted ?? c.uppercased()) : c.uppercased()
-    case .locked: return c.uppercased()
+    case .on: return manual ? (shifted ?? Self.capital(c)) : Self.capital(c)
+    case .locked: return Self.capital(c)
     }
   }
+
+  /// A domain (".com") has no capital.
+  private static func capital(_ s: String) -> String { s.hasPrefix(".") ? s : s.uppercased() }
 
   /// The long-press choices, first the one a plain release types: the shifted mark's own alternatives when
   /// shift gives one, otherwise the key's, capitalised with shift.
   public func longPress(shift: ShiftState, manual: Bool = true) -> [String] {
+    if !menu.isEmpty { return menu }
     guard let first = output(shift: shift, manual: manual) else { return [] }
     if let s = shifted, first == s { return [s] + shiftedAlternatives }
-    return [first] + alternatives.map { shift == .off ? $0 : $0.uppercased() }
+    return [first] + alternatives.map { shift == .off ? $0 : Self.capital($0) }
   }
 }
 
@@ -125,6 +152,12 @@ public struct KeyboardLayout: Sendable {
 
     /// Apple's portrait iPhone keyboard: 6 pt gaps, 3 pt side margins, a 54 pt row pitch.
     public static let phone = Metrics(sideInset: 3, gap: 6, keyHeight: 42, rowPitch: 54, topInset: 8, bottomInset: 4)
+    /// Apple's iPhone keyboard on its side: the same gaps, and rows 40 pt apart (iOS 27.2, iPhone 17 Pro). iOS keeps
+    /// the keyboard clear of the screen's round corners itself: its view is 724 pt wide on an 874 pt screen.
+    public static let phoneLandscape = Metrics(sideInset: 4, gap: 6, keyHeight: 32, rowPitch: 40, topInset: 5, bottomInset: 4)
+    /// Apple's number pad: the keyboard's rows with taller keys, 6 pt apart each way, and room above them for want of a bar.
+    public static let numberPad = Metrics(sideInset: 5, gap: 6, keyHeight: 48, rowPitch: 54, topInset: 24, bottomInset: 4)
+    public static let numberPadLandscape = Metrics(sideInset: 5, gap: 6, keyHeight: 34, rowPitch: 40, topInset: 8, bottomInset: 4)
     /// Apple's iPad keyboard, ESTIMATED: about 260 pt of keys in portrait and 345 pt in landscape on an
     /// 11-inch iPad, below the suggestion bar. Not yet checked against a screenshot of Apple's own iPad
     /// keyboard: the installed Simulator runtime (iOS 27.1) offers no iPad device. PadKeyboardUITests'
@@ -151,6 +184,7 @@ public struct KeyboardLayout: Sendable {
   /// draws no globe below the keyboard itself (Touch ID iPhones, iPads). Without it the emoji key takes the
   /// globe's slot, as on Apple's keyboard on Face ID iPhones.
   public let nextKeyboardKey: Bool
+  public let field: KeyboardField
   public let metrics: Metrics
   public let keys: [Key]
   /// Width of one letter key.
@@ -162,9 +196,12 @@ public struct KeyboardLayout: Sendable {
 
   public init(width: CGFloat, page: KeyboardPage = .letters, language: KeyboardLanguage = .english,
               form: KeyboardForm = .phone, landscape: Bool = false, currency: String? = nil, nextKeyboardKey: Bool = true,
-              micKey: MicKeyPlace = .right) {
+              micKey: MicKeyPlace = .right, field: KeyboardField = .standard, region: String? = nil, decimalSeparator: String? = nil) {
+    let field = form == .phone ? field : .standard
+    let page = field.isPad ? .numbers : page
     self.width = width
     self.nextKeyboardKey = nextKeyboardKey
+    self.field = field
     self.page = page
     self.language = language
     self.form = form
@@ -172,7 +209,8 @@ public struct KeyboardLayout: Sendable {
     self.currency = currency
     let m: Metrics
     switch form {
-    case .phone: m = .phone
+    case .phone where field.isPad: m = landscape ? .numberPadLandscape : .numberPad
+    case .phone: m = landscape ? .phoneLandscape : .phone
     case .pad: m = landscape ? .padLandscape : .padPortrait
     case .padFull where page == .letters: m = landscape ? .padFullLandscape : .padFullPortrait
     case .padFull: m = landscape ? .padFullLandscapePages : .padFullPortraitPages
@@ -180,7 +218,12 @@ public struct KeyboardLayout: Sendable {
     self.metrics = m
     let (keys, u): ([Key], CGFloat)
     switch form {
-    case .phone: (keys, u) = Self.buildPhone(width: width, page: page, language: language, currency: currency, m: m, globe: nextKeyboardKey, mic: micKey)
+    case .phone where field.isPad:
+      (keys, u) = Self.buildNumberPad(width: width, m: m, landscape: landscape, globe: nextKeyboardKey,
+                                      separator: field == .decimalPad ? (decimalSeparator ?? ".") : nil)
+    case .phone:
+      (keys, u) = Self.buildPhone(width: width, page: page, language: language, currency: currency, m: m, globe: nextKeyboardKey,
+                                  mic: micKey, field: field, domains: Domains(region: region))
     case .padFull where page == .letters: (keys, u) = Self.buildFull(width: width, language: language, m: m, globe: nextKeyboardKey)
     case .pad, .padFull: (keys, u) = Self.buildPad(width: width, page: page, language: language, currency: currency, m: m, globe: nextKeyboardKey)
     }
@@ -220,7 +263,7 @@ public struct KeyboardLayout: Sendable {
   }
 
   static func buildPhone(width: CGFloat, page: KeyboardPage, language: KeyboardLanguage, currency: String, m: Metrics, globe: Bool,
-                         mic: MicKeyPlace) -> ([Key], CGFloat) {
+                         mic: MicKeyPlace, field: KeyboardField, domains: Domains) -> ([Key], CGFloat) {
     let sideInset = m.sideInset, gap = m.gap, keyHeight = m.keyHeight
     func y(_ row: Int) -> CGFloat { m.topInset + CGFloat(row) * m.rowPitch }
     let u = (width - 2 * sideInset - 9 * gap) / 10
@@ -255,21 +298,76 @@ public struct KeyboardLayout: Sendable {
     keys.append(Key(id: "delete", action: .delete, label: "delete", frame: CGRect(x: width - sideInset - side, y: y(2), width: side, height: keyHeight), alternatives: [], row: 2))
 
     // bottom row as Apple's iOS 27 keyboard: page switch, emoji (after the globe when iOS asks for one), space,
-    // mic, return; or the mic before space, or none
+    // mic, return; or the mic before space, or none. An address field's own keys follow space, or stand in for it
     let small = 1.2 * u, ret = 1.6 * u
     let pageKey: (KeyAction, String) = page == .letters ? (.page(.numbers), "123") : (.page(.letters), "ABC")
-    typealias Slot = (String, KeyAction, String, CGFloat)
-    let micKey: [Slot] = [("mic", .mic, "mic", small)]
-    let before: [Slot] = [("page", pageKey.0, pageKey.1, small)] + Self.switchKeys(globe: globe, small) + (mic == .left ? micKey : [])
-    let after: [Slot] = (mic == .right ? micKey : []) + [("return", .returnKey, language.info.returnKey, ret)]
-    let taken = (before + after).reduce(0) { $0 + $1.3 + gap }
-    let space: Slot = ("space", .space, language.info.space, width - 2 * sideInset - taken)
+    /// A nil width shares what the row has left with the others.
+    typealias Slot = (id: String, action: KeyAction, label: String, width: CGFloat?, domains: Domains?)
+    func mark(_ c: String, _ w: CGFloat?, _ domains: Domains? = nil) -> Slot { ("\(page)-\(c)", .character(c), c, w, domains) }
+    let space: Slot = ("space", .space, language.info.space, nil, nil)
+    let middle: [Slot]
+    switch page == .letters ? field : .standard {
+    case .email: middle = [space, mark("@", small), mark(".", small, domains)]
+    case .web: middle = [mark(".", nil), mark("/", nil), mark(domains.all[domains.first], nil, domains)]
+    case .webSearch: middle = [space, mark(".", u, domains)]
+    case .twitter: middle = [space, mark("@", small), mark("#", small)]
+    case .standard, .numberPad, .decimalPad: middle = [space]
+    }
+    // with no space bar to hold, the mic key is the way to dictate
+    let mic = mic == .off && !middle.contains { $0.action == .space } ? .left : mic
+    let micKey: [Slot] = [("mic", .mic, "mic", small, nil)]
+    let bottom: [Slot] = [("page", pageKey.0, pageKey.1, small, nil)] + Self.switchKeys(globe: globe, small).map { ($0.0, $0.1, $0.2, $0.3, nil) }
+      + (mic == .left ? micKey : []) + middle + (mic == .right ? micKey : [])
+      + (page == .letters && field == .twitter ? [] : [("return", .returnKey, language.info.returnKey, ret, nil)])
+    let fixed = bottom.compactMap(\.width).reduce(0, +) + CGFloat(bottom.count - 1) * gap
+    let share = (width - 2 * sideInset - fixed) / CGFloat(bottom.count(where: { $0.width == nil }))
     var x = sideInset
-    for (id, action, label, w) in before + [space] + after {
-      keys.append(Key(id: id, action: action, label: label, frame: CGRect(x: x, y: y(3), width: w, height: keyHeight), alternatives: [], row: 3))
+    for slot in bottom {
+      let w = slot.width ?? share
+      let alts: [String] = if case .character(let c) = slot.action { alternatives(c, language) } else { [] }
+      keys.append(Key(id: slot.id, action: slot.action, label: slot.label, frame: CGRect(x: x, y: y(3), width: w, height: keyHeight),
+                      alternatives: alts, row: 3, menu: slot.domains?.all ?? [], menuStart: slot.domains?.first ?? 0))
       x += w + gap
     }
     return (keys, u)
+  }
+
+  /// The domains an address field offers, in the menu's order, and the one its key types. The UK's are Apple's (iOS
+  /// 27.2); elsewhere, not checked against Apple's, .com leads and the region's own is in the menu.
+  struct Domains {
+    let all: [String]
+    let first: Int
+    init(region: String?) {
+      if region == "GB" {
+        (all, first) = ([".net", ".uk", ".eu", ".edu", ".ie", ".co.uk", ".com", ".org"], 5)
+      } else {
+        let own = region.flatMap { $0.count == 2 ? [".\($0.lowercased())"] : nil } ?? []
+        (all, first) = ([".net", ".edu"] + own + [".com", ".org"], 2 + own.count)
+      }
+    }
+  }
+
+  /// Apple's number pad: 1 to 9, then the separator (or nothing), 0 and delete. On its side it is 3/5 of the width, in
+  /// the middle. The globe, when iOS asks for one, takes the empty corner, or half of the separator's.
+  static func buildNumberPad(width: CGFloat, m: Metrics, landscape: Bool, globe: Bool, separator: String?) -> ([Key], CGFloat) {
+    let span = landscape ? 0.6 * width : width - 2 * m.sideInset
+    let w = (span - 2 * m.gap) / 3, x0 = (width - span) / 2
+    func frame(_ row: Int, _ column: CGFloat, _ w: CGFloat) -> CGRect {
+      CGRect(x: x0 + column, y: m.topInset + CGFloat(row) * m.rowPitch, width: w, height: m.keyHeight)
+    }
+    var keys = (1...9).map { n in
+      Key(id: "numbers-\(n)", action: .character("\(n)"), label: "\(n)", frame: frame((n - 1) / 3, CGFloat((n - 1) % 3) * (w + m.gap), w),
+          alternatives: [], row: (n - 1) / 3)
+    }
+    let corner: [(String, KeyAction, String)] = (globe ? [("globe", .nextKeyboard, "next keyboard")] : [])
+      + (separator.map { [("numbers-\($0)", .character($0), $0)] } ?? [])
+    let cw = corner.count == 2 ? (w - m.gap) / 2 : w
+    for (i, k) in corner.enumerated() {
+      keys.append(Key(id: k.0, action: k.1, label: k.2, frame: frame(3, CGFloat(i) * (cw + m.gap), cw), alternatives: [], row: 3))
+    }
+    keys.append(Key(id: "numbers-0", action: .character("0"), label: "0", frame: frame(3, w + m.gap, w), alternatives: [], row: 3))
+    keys.append(Key(id: "delete", action: .delete, label: "delete", frame: frame(3, 2 * (w + m.gap), w), alternatives: [], row: 3))
+    return (keys, w)
   }
 
   /// Apple's iPad keyboard: an 11.45-unit grid. Top row ten keys and delete; middle row indented, then
@@ -415,6 +513,7 @@ public struct KeyboardLayout: Sendable {
     case "-": ["–", "—", "•"]
     case "$", "€", "£", "¥", "₹", "₩", "₽": ["$", "€", "£", "¥", "₩", "₽", "¢"].filter { $0 != c }
     case ".": ["…"]
+    case "/": ["\\"]
     default: []
     }
   }

@@ -38,6 +38,26 @@ struct TypingEngineTests {
     #expect(p.text == "Hello there. How are you? Fine")
   }
 
+  /// The domain key of a web address, and the ones held under . in an email.
+  @Test func aDomainEndsAnAddressAsTyped() throws {
+    let (e, p) = try engine("see ")
+    type("teh", e)
+    e.character(".co.uk", now: 9)
+    type(" ok", e, start: 10)
+    #expect(p.text == "see teh.co.uk ok")
+    let (f, q) = try engine("see ")
+    type("exam", f)
+    f.pick("example")  // which adds a space
+    #expect(q.text == "see example ")
+    f.character(".com", now: 9)
+    #expect(q.text == "see example.com")
+    let (g, r) = try engine("SEE ")
+    g.capsLockTap()
+    g.character(".com", now: 9)
+    #expect(r.text == "SEE .com")
+    #expect(g.shift == .locked)
+  }
+
   @Test func shiftCapitalisesOneLetterAndDoubleTapLocks() throws {
     let (e, p) = try engine("x ")
     e.shiftTap(now: 10)

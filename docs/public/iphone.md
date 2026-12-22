@@ -282,6 +282,11 @@ when you hold the space bar and slide. Their settings are in the app's **Setting
   you type, the suggestion bar's last slot offers the word's emoji (🍕 after "pizza"). Swipe up on the
   panel, or tap the arrow by the category's name, to browse every emoji in a taller panel that scrolls
   up and down; swipe down or tap the arrow again to go back.
+- **The field's own keys:** on the iPhone, an email field has **@** and **.** beside the space bar, a web address has
+  **.**, **/** and **.com** (**.co.uk** in the UK) in its place, with the red mic key to dictate, and a number field gets
+  a number pad. Hold **.** in an email field for more endings.
+- **Slide to change your mind:** slide off return, the mic, shift or emoji onto your text and let go: nothing happens.
+  Hold **123**, slide to a mark and let go to type it and come back to the letters.
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.

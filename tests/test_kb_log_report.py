@@ -523,6 +523,10 @@ class ExerciseTests(unittest.TestCase):
         got = {k: [(round(dx, 6), round(dy, 6)) for dx, dy in v] for k, v in x.offsets.items()}
         self.assertEqual(got, {"t": [(0, 0)], "h": [(0, 0)], "e": [(0, 0)]})
 
+    def test_an_iphone_on_its_side_has_lower_keys(self):
+        c, u = rep.phone_letter_centres(724)  # keys 32 pt high on rows 40 pt apart, 5 pt from the top
+        self.assertEqual((round(u, 1), [round(v, 1) for v in c["t"]], round(c["b"][1], 1)), (66.2, [325.9, 21.0], 101.0))
+
     def test_taps_on_an_ipad_keyboard_give_no_offsets(self):
         pad = {"t": 950, "e": "page", "page": "letters", "form": "pad", "width": 820}
         e, t = tapped(1000, "the")

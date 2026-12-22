@@ -317,7 +317,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `power` | lowPower, thermal, battery, charging | Low Power Mode or the thermal state changed while the keyboard was open, and after each `resume` |
 | `stray` | p (in the keys' coordinates), in (the view it landed in) | a finger lands on the keyboard off the keys (`StrayTouchLog`) |
 | `lost` | p (in the keys' coordinates), cancelled, by (the gesture recognisers the touch went to, as class:state, `:delays` when one holds touches back) | a finger lands on the keys but its start never reaches them, half a second after it lifts (`StrayTouchLog`) |
-| `up` | n, key, liftKey, p, ms, travel, verdict (tap, swipe, accent, trackpad, dictate (space held, then let go), rolled, cancelled), path (24 points) | it lifts |
+| `up` | n, key, liftKey, p, ms, travel, verdict (tap, slide (typed the key it lifted over), off (slid off, nothing typed), swipe, accent, trackpad, dictate (space held, then let go), rolled, cancelled), path (24 points) | it lifts |
 | `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting; a finger becomes a swipe |
 | `key`, `act`, `cursor` | text, p and search (typed into emoji search); action and search; by | a character, another key, the space-bar trackpad |
 | `swipe` | n (gesture), points, trace (48 points), candidates (word, score), applied, decodeMs | a swipe decoded |
@@ -412,6 +412,7 @@ What has been checked so far, and how:
 
 | Behaviour | Checked by | Result |
 | --- | --- | --- |
+| Field keyboards, landscape, sliding off keys | Apple's iOS 27.2 keyboard measured on an iPhone 17 Pro Simulator (22 Dec 2026) for every `UIKeyboardType`; `LayoutTests`, `TouchArbiterTests` and `KeySlideTests` hold v2t to it | Same keys beside space in email, web, search and Twitter fields; same number pad; rows 40 pt apart on its side. iOS gives a third-party keyboard every type but `.phonePad` and `.namePhonePad`. The iPad's were not measured |
 | Swipe decoding | 1,000 synthetic noisy traces per language (the test's own trace model) | EN 96.5% top-1, 99.7% top-3; ES 95.6%, 100%. Real-finger accuracy unmeasured |
 | Swipe, suggestions and next word as on a phone | `QualityEval`: 300 everyday English and 100 Spanish words, and 30 short messages swiped word by word, with finger-like traces (per-key scatter, a per-swipe offset, cut corners; "sloppy" has a 2.5 times larger offset and wider scatter) on the 402 pt iPhone layout with English and Spanish both on | Messages: EN 98.3% top-1, sloppy 89.6%; ES 89.7%, sloppy 84.6%. The next word is in the bar 37% of the time in English messages. Prints the full table: `swift test --filter QualityEval` |
 | Autocorrect against Apple's keyboard | `AppleBehaviourTests`: 31 checks of what Apple's keyboard does, each with its source in [AUTOCORRECT.md](AUTOCORRECT.md) (when a correction applies, revert, contractions, names, addresses, text replacements, Spanish accents) | All 31 pass (20 before #114) |

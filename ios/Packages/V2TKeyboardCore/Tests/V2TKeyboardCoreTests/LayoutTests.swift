@@ -41,7 +41,13 @@ struct LayoutTests {
   }
 
   @Test func everyKeyFitsInsideTheKeyboardWithoutOverlap() {
-    for l in [en, es, KeyboardLayout(width: 402, page: .numbers), KeyboardLayout(width: 375, page: .symbols)] {
+    var layouts = [en, es, KeyboardLayout(width: 402, page: .numbers), KeyboardLayout(width: 375, page: .symbols)]
+    for f in Self.fields {
+      layouts.append(KeyboardLayout(width: 724, landscape: true, field: f))
+      for w in [402, 320] { layouts += [true, false].map { KeyboardLayout(width: CGFloat(w), nextKeyboardKey: $0, field: f, region: "GB") } }
+    }
+    for l in layouts {
+      #expect(Set(l.keys.map(\.id)).count == l.keys.count, "a key is there twice")
       for k in l.keys {
         #expect(k.frame.minX >= 0 && k.frame.maxX <= l.width && k.frame.maxY <= l.height, "\(k.id)")
         for o in l.keys where o.id != k.id { #expect(!k.frame.insetBy(dx: 0.5, dy: 0.5).intersects(o.frame), "\(k.id) overlaps \(o.id)") }
@@ -84,5 +90,77 @@ struct LayoutTests {
     let marks = row.dropFirst().dropLast()
     for k in marks { #expect(abs(k.frame.width / l.unitWidth - 1.48) < 0.1, "\(k.label) is \(k.frame.width / l.unitWidth) keys wide") }
     #expect(abs((marks.first!.frame.minX - row.first!.frame.maxX) - (row.last!.frame.minX - marks.last!.frame.maxX)) < 0.5)
+  }
+
+  static let fields: [KeyboardField] = [.standard, .email, .web, .webSearch, .twitter, .numberPad, .decimalPad]
+
+  func bottom(_ field: KeyboardField, page: KeyboardPage = .letters, mic: MicKeyPlace = .right) -> [String] {
+    KeyboardLayout(width: 402, page: page, nextKeyboardKey: false, micKey: mic, field: field, region: "GB").keys
+      .filter { $0.row == 3 }.sorted { $0.frame.minX < $1.frame.minX }.map(\.label)
+  }
+
+  /// The keys Apple's iOS 27.2 keyboard puts beside space in each field, among v2t's own emoji and mic keys.
+  @Test func anAddressFieldHasItsOwnKeysOnTheLettersPage() {
+    #expect(bottom(.standard) == ["123", "emoji", "space", "mic", "return"])
+    #expect(bottom(.email) == ["123", "emoji", "space", "@", ".", "mic", "return"])
+    #expect(bottom(.web) == ["123", "emoji", ".", "/", ".co.uk", "mic", "return"])
+    #expect(bottom(.webSearch) == ["123", "emoji", "space", ".", "mic", "return"])
+    #expect(bottom(.twitter) == ["123", "emoji", "space", "@", "#", "mic"])
+    for f in [KeyboardField.email, .web, .webSearch, .twitter] {
+      #expect(bottom(f, page: .numbers) == ["ABC", "emoji", "space", "mic", "return"], "\(f)")
+    }
+  }
+
+  /// Without a mic key, holding space dictates; a web address has no space bar, so its row keeps the mic key.
+  @Test func everyFieldWithLettersHasAWayToDictate() {
+    #expect(bottom(.email, mic: .off) == ["123", "emoji", "space", "@", ".", "return"])
+    #expect(bottom(.webSearch, mic: .off) == ["123", "emoji", "space", ".", "return"])
+    #expect(bottom(.twitter, mic: .off) == ["123", "emoji", "space", "@", "#"])
+    #expect(bottom(.web, mic: .off) == ["123", "emoji", "mic", ".", "/", ".co.uk", "return"])
+    #expect(bottom(.web, page: .numbers, mic: .off) == ["ABC", "emoji", "space", "return"])
+    #expect(bottom(.email, mic: .left) == ["123", "emoji", "mic", "space", "@", ".", "return"])
+  }
+
+  /// Holding . in an email field offers the domains, the UK's own picked first, as Apple's keyboard does there.
+  @Test func aHeldFullStopOffersDomains() throws {
+    func held(_ field: KeyboardField, _ label: String, region: String?) throws -> (menu: [String], first: String) {
+      let k = try #require(KeyboardLayout(width: 402, field: field, region: region).keys.first { $0.label == label })
+      return (k.longPress(shift: .on), k.longPress(shift: .on)[k.menuStart])
+    }
+    let uk = try held(.email, ".", region: "GB")
+    #expect(uk == ([".net", ".uk", ".eu", ".edu", ".ie", ".co.uk", ".com", ".org"], ".co.uk"))
+    #expect(try held(.webSearch, ".", region: "ES") == ([".net", ".edu", ".es", ".com", ".org"], ".com"))
+    #expect(try held(.web, ".com", region: nil) == ([".net", ".edu", ".com", ".org"], ".com"))
+    #expect(try held(.web, ".", region: "GB") == ([".", "…"], "."))
+    #expect(try held(.web, "/", region: "GB") == (["/", "\\"], "/"))
+  }
+
+  @Test func aDomainHasNoCapital() throws {
+    let k = try #require(KeyboardLayout(width: 402, field: .web).keys.first { $0.label == ".com" })
+    #expect([ShiftState.off, .on, .locked].map { k.output(shift: $0) } == [".com", ".com", ".com"])
+  }
+
+  @Test func aNumberFieldGetsApplesPadOnAnyPage() {
+    func rows(_ field: KeyboardField, globe: Bool = false) -> [[String]] {
+      let l = KeyboardLayout(width: 402, page: .letters, nextKeyboardKey: globe, field: field, decimalSeparator: ",")
+      #expect(l.page == .numbers)
+      return (0..<4).map { r in l.keys.filter { $0.row == r }.sorted { $0.frame.minX < $1.frame.minX }.map(\.label) }
+    }
+    let digits = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
+    #expect(rows(.numberPad) == digits + [["0", "delete"]])
+    #expect(rows(.decimalPad) == digits + [[",", "0", "delete"]])
+    #expect(rows(.numberPad, globe: true) == digits + [["next keyboard", "0", "delete"]])
+    #expect(rows(.decimalPad, globe: true) == digits + [["next keyboard", ",", "0", "delete"]])
+    let l = KeyboardLayout(width: 402, nextKeyboardKey: false, field: .numberPad)
+    #expect(l.key(at: CGPoint(x: 60, y: l.height - 20))?.label == "0")  // the empty corner belongs to the nearest key
+  }
+
+  /// Apple's iPhone keyboard on its side: rows 40 pt apart against 54 upright. The iPad has metrics of its own.
+  @Test func anIPhoneOnItsSideGetsLowerKeys() {
+    #expect(KeyboardLayout(width: 724, landscape: true).metrics == .phoneLandscape)
+    #expect(KeyboardLayout(width: 724, landscape: true, field: .decimalPad).metrics == .numberPadLandscape)
+    #expect(KeyboardLayout(width: 402).height - KeyboardLayout(width: 724, landscape: true).height > 50)
+    let pad = KeyboardLayout(width: 1194, form: .pad, landscape: true, field: .email)
+    #expect(pad.metrics == .padLandscape && pad.field == .standard)
   }
 }
