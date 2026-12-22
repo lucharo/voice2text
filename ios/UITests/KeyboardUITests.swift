@@ -132,6 +132,7 @@ import XCTest
     field.tap()
     XCTAssertTrue(key("numbers-5").waitForExistence(timeout: 10))
     XCTAssertFalse(key("mic").exists)
+    XCTAssertFalse(app.buttons["v2t.history.open"].exists, "the suggestion bar shows above the number pad")
     shot("decimal-field")
     type("50", page: "numbers")
     XCTAssertEqual(settledText { $0 == "50" }, "50")

@@ -1140,6 +1140,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private func updateHeight() {
     // the bar's own height too: the expanded emoji panel's share of it follows the screen, which a rotation changes
     barHeightConstraint?.constant = barHeight
+    bar.alpha = barHeight == 0 ? 0 : 1  // its words would show above a number pad's keys
     if panel.isCompact, !panel.isHidden {
       heightConstraint?.constant = panel.preferredCompactHeight
     } else if let h = historyPanel, h.ready {

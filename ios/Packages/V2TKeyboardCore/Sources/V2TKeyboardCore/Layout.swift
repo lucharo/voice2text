@@ -149,9 +149,9 @@ public struct KeyboardLayout: Sendable {
     /// Apple's iPhone keyboard on its side: the same gaps, and rows 40 pt apart (iOS 27.2, iPhone 17 Pro). iOS keeps
     /// the keyboard clear of the screen's round corners itself: its view is 724 pt wide on an 874 pt screen.
     public static let phoneLandscape = Metrics(sideInset: 4, gap: 6, keyHeight: 32, rowPitch: 40, topInset: 5, bottomInset: 4)
-    /// Apple's number pad: the keyboard's rows with taller keys, 6 pt apart each way.
-    public static let numberPad = Metrics(sideInset: 5, gap: 6, keyHeight: 48, rowPitch: 54, topInset: 8, bottomInset: 4)
-    public static let numberPadLandscape = Metrics(sideInset: 5, gap: 6, keyHeight: 34, rowPitch: 40, topInset: 5, bottomInset: 4)
+    /// Apple's number pad: the keyboard's rows with taller keys, 6 pt apart each way, and room above them for want of a bar.
+    public static let numberPad = Metrics(sideInset: 5, gap: 6, keyHeight: 48, rowPitch: 54, topInset: 24, bottomInset: 4)
+    public static let numberPadLandscape = Metrics(sideInset: 5, gap: 6, keyHeight: 34, rowPitch: 40, topInset: 8, bottomInset: 4)
     /// Apple's iPad keyboard, ESTIMATED: about 260 pt of keys in portrait and 345 pt in landscape on an
     /// 11-inch iPad, below the suggestion bar. Not yet checked against a screenshot of Apple's own iPad
     /// keyboard: the installed Simulator runtime (iOS 27.1) offers no iPad device. PadKeyboardUITests'
