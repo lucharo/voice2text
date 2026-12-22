@@ -154,6 +154,7 @@ import V2TSpeech
     self.defaults = defaults
     self.microphoneChoice = Settings(defaults: defaults).microphoneChoice
     self.now = now
+    DictationChannel.writeMicrophone(nil, to: defaults)  // a session iOS ended along with the app left its name
     observers = [
       DictationChannel.observe(DictationChannel.start) { [weak self] in self?.start() },
       DictationChannel.observe(DictationChannel.stop) { [weak self] in self?.stop() },
