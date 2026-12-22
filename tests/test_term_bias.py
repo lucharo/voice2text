@@ -89,6 +89,15 @@ class RuleTests(unittest.TestCase):
         text = decode([{" cat": 9, " kat": 8}, {"": 9}], "Kat", stays=True)
         self.assertEqual(text.split().count("kat"), 1)
 
+    def test_two_terms_in_a_row_are_both_written(self):
+        frames = [{" cat": 9, " kat": 8}, *self.CLAUDE[:2]]
+        self.assertEqual(decode(frames, "Kat", "Claude"), "kat claude")
+
+    def test_a_term_counts_towards_the_most_tokens_one_frame_may_have(self):
+        # three tokens a frame, and none here moves on: the third must be the last
+        frames = [{"after": {"": {" uh": 9}, " uh": {" cat": 9, " kat": 8}}, " and": 9}, {"": 9}]
+        self.assertEqual(decode(frames, "Kat", stays=True), "uh kat and")
+
     def test_terms_under_three_letters_are_left_out(self):
         self.assertFalse(TermBias(["AB", "C++"], VOCAB))
         self.assertEqual(decode([{" and": 9, " ab": 8}], "AB"), "and")

@@ -122,16 +122,17 @@ def tdt_greedy(
     out, state = predict(blank, state)  # the blank doubles as start-of-sequence
     tokens: list[int] = []
     t = emitted = 0
-    ended = -1  # the frame a term ended on: none starts there, or one could repeat for ever
+    held = -1  # the frame a term's last token stayed on: none starts there, or one could repeat
     while t < frames:
         token, duration, *candidates = reply = joint(t, out)
-        if bias and candidates and t != ended:
+        if bias and candidates and t != held:
             term = bias.look(joint, predict, frames, blank, max_symbols, t, emitted, out, state, reply)
             if term:
                 found, out, state = term
                 tokens += [i for i, _, _ in found]
-                ended = t = found[-1][2]
-                emitted = sum(at == after == t for _, at, after in found)
+                began, (_, last, t) = t, found[-1]
+                emitted = (emitted if t == began else 0) + sum(at == t for _, at, _ in found)
+                held = t if last == t else -1
                 continue
         if token != blank:
             tokens.append(token)

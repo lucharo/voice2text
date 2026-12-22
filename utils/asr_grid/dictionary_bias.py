@@ -389,6 +389,7 @@ def load_audio(path: str) -> np.ndarray:
 
 def write_private(path: Path, rows: list[dict]) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)  # a file already there keeps its own mode
     with os.fdopen(fd, "w") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
 
@@ -465,8 +466,8 @@ def run(args, clips: list[dict], terms: list[str], replacements: list[tuple[str,
     print(f"{len(clips)} clips, {len({piece_form(t) for t in loaded if usable(t)})} terms loaded")
 
     def decode(arm, window, memo) -> list[int]:
-        if isinstance(arm, Bias):  # apart from v2t's loop, so on calls of its own
-            return [token for token, _, _ in dec.greedy(*window, arm)]
+        if isinstance(arm, Bias):  # its own loop, and calls kept in another form than v2t's
+            return [token for token, _, _ in dec.greedy(*window, arm, memo if args.time else None)]
         return dec.shipped(*window, arm, memo)
 
     rows, calls, spent = [], Counter(), Counter()
