@@ -9,7 +9,7 @@ import V2TKeyboardCore
 @MainActor struct PadKeyboardRenderTests {
   static func render(_ layout: KeyboardLayout, shift: ShiftState = .off, scale: CGFloat = 2) -> UIImage {
     let v = KeyboardView(layout: layout)
-    v.shift = shift
+    v.setShift(shift, manual: false)
     v.frame = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
     v.backgroundColor = Palette.background
     v.layoutIfNeeded()

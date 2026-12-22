@@ -398,12 +398,11 @@ final class RecordingPanel: UIView {
       let x = rect.minX + CGFloat(i) * pitch
       path.append(UIBezierPath(roundedRect: CGRect(x: x, y: rect.midY - h / 2, width: bar, height: h), cornerRadius: bar / 2))
     }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    wave.frame = bounds
-    wave.fillColor = (state == .listening ? UIColor.label : UIColor.tertiaryLabel).resolvedColor(with: traitCollection).cgColor
-    wave.path = path.cgPath
-    CATransaction.commit()
+    atOnce {
+      wave.frame = bounds
+      wave.fillColor = (state == .listening ? UIColor.label : UIColor.tertiaryLabel).resolvedColor(with: traitCollection).cgColor
+      wave.path = path.cgPath
+    }
   }
 
   /// Speech-like levels for UI-test screenshots: syllables of varied loudness with short pauses.
