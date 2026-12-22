@@ -13,11 +13,13 @@
 //    "path": "clip.wav"}
 //   {"arm": "nemotron", "mode": "stream", "context": "70,7,7", "precision": ..., "lang": ..., "path": ...}
 //   {"arm": "parakeet-v3", "path": ...}   FluidAudio's Parakeet v3 (Encoder_v2, int8), whole-file
-//   {"arm": "cohere-nano", "precision": "q8"|"f16", "lang": "en"|"es"|..., "path": ...}
+//   {"arm": "cohere-nano", "precision": "q8"|"f16", "transcript": "verbatim"|"clean",
+//    "lang": "en"|"es"|..., "path": ...}
 //       Cohere Transcribe 2 Nano's Core ML port from --cohere-dir/<precision> (q8: INT8
 //       encoder, f16: fp16 encoder; both with the fp16 decoder), encoder and decoder on
-//       the Neural Engine (FluidAudio's default), told the clip's language, verbatim,
-//       no word timestamps; transcribeLong, so audio past 35 s goes in windows.
+//       the Neural Engine (FluidAudio's default), told the clip's language, verbatim
+//       unless "transcript" is "clean" (fillers and repeats left out), no word timestamps;
+//       transcribeLong, so audio past 35 s goes in windows.
 //
 // Offline replies: {"text", "decode_s"}. Stream replies: the audio is appended one chunk
 // (the context's middle number of 80 ms frames) at a time and decoded as soon as each
@@ -38,6 +40,7 @@ struct Request: Decodable {
     var precision: String?
     var lang: String?
     var context: String?
+    var transcript: String?
 }
 
 func reply(_ object: [String: Any]) {
@@ -202,7 +205,8 @@ struct Helper {
                     }
                     let t0 = now()
                     out["text"] = try await coherePipeline.transcribeLong(
-                        audio: samples, models: cohere[precision]!, language: lang, transcriptMode: .verbatim
+                        audio: samples, models: cohere[precision]!, language: lang,
+                        transcriptMode: request.transcript == "clean" ? .clean : .verbatim
                     ).text
                     out["decode_s"] = now() - t0
                 default:
