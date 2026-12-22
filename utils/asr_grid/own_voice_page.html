@@ -125,7 +125,7 @@ let ahead = { id: null, url: null }; // the next clip's sound, fetched while he 
 // --- saving: one at a time, in order, tried again until the server has it on disk
 
 const queue = [];
-let sending = false;
+let sending = false, behind = "";
 function note(message) { $("note").textContent = message; $("note").hidden = !message; }
 async function send() {
   if (sending) return;
@@ -136,15 +136,19 @@ async function send() {
     try {
       const r = await fetch(`/clip/${job.id}`, { method: "POST", body: JSON.stringify({ ...job.body, rev: job.of.rev }) });
       if (r.status === 409) {
-        queue.length = 0;
-        note("This clip was changed on another device. Here is the newer version.");
-        await overview(); await open(clips.findIndex((c) => c.id === job.id));
-        break;
+        for (let i = queue.length - 1; i >= 0; i--) if (queue[i].id === job.id) queue.splice(i, 1); // the server keeps a copy
+        await overview();
+        if (clip?.id === job.id) await open(clips.findIndex((c) => c.id === job.id));
+        else progress();
+        behind = clip?.id === job.id ? "This clip was changed on another device. Here is the newer version."
+          : "An earlier clip was changed on another device. The newer version was kept.";
+        note(behind);
+        continue;
       }
       if (!r.ok) throw new Error(String(r.status));
       job.of.rev = (await r.json()).rev;
       queue.shift();
-      note(""); wait = 500;
+      note(behind); wait = 500;
     } catch {
       note("Not saved yet. Trying again; keep this page open.");
       await new Promise((f) => setTimeout(f, wait));
@@ -166,6 +170,7 @@ function save(state) {
   send();
 }
 function changed() {
+  if (!clip) return;
   dirty = true; act();
   clearTimeout(timer);
   timer = setTimeout(() => save(clip.state === "done" ? "done" : "editing"), 500);
@@ -184,22 +189,25 @@ function draw(parts) {
       span.dataset.readings = JSON.stringify([p.t, ...p.alts]);
       if (p.first !== undefined) span.dataset.readings = JSON.stringify(p.first);
     }
-    if (text.childNodes.length) text.append(" ");
+    if (text.childNodes.length && !p.joined) text.append(" ");
     text.append(span);
   }
 }
 function partsNow() {
-  const out = [];
+  const out = [], tidy = (t) => t.replace(/\s+/g, " ").trim();
+  let spaced = true; // whether white space came before this node
   for (const n of text.childNodes) {
-    const t = n.textContent.replace(/\s+/g, " ").trim();
-    const d = n.dataset ?? {};
-    if (!t && !d.readings) continue;
+    const raw = n.textContent, t = tidy(raw), d = n.dataset ?? {};
+    if (!t && !d.readings) { spaced ||= raw !== "" || n.nodeName === "BR"; continue; }
     const p = { t };
+    if (t) { if (!spaced && !/^\s/.test(raw)) p.joined = true; spaced = /\s$/.test(raw); }
     if (d.s !== undefined) p.s = Number(d.s);
     if (d.readings) Object.assign(p, { alts: [], first: JSON.parse(d.readings), split: n.classList.contains("split"), set: n.classList.contains("set") });
     out.push(p);
   }
-  return out;
+  // the text he sees is what counts: marks that cannot reproduce it are dropped
+  const again = tidy(out.map((p) => (p.joined ? "" : " ") + p.t).join(""));
+  return again === tidy(text.innerText) ? out : [{ t: tidy(text.innerText) }];
 }
 function choose(span) {
   chosen?.classList.remove("on");
@@ -238,7 +246,7 @@ function showPlay() {
 }
 let lit = null;
 function follow() {
-  const length = clip ? clips[at].seconds : 0;
+  const length = clip ? clips[at].seconds : audio.duration || 0;
   $("seek").max = length; $("seek").value = audio.currentTime;
   $("clock").firstChild.data = mmss(audio.currentTime);
   $("clock").children[0].textContent = ` / ${mmss(length)}`;
@@ -287,11 +295,14 @@ function progress() {
 async function overview() {
   const r = await (await fetch("/clips")).json();
   clips = r.clips; first = Math.min(r.first, clips.length);
+  for (const job of queue) Object.assign(clips.find((c) => c.id === job.id), { state: job.body.state, spent: job.body.spent });
   passedFirst = clips.slice(0, first).every(finished);
 }
+let opening = 0;
 async function open(i, sound = false) {
   if (i < 0 || i >= clips.length) return;
-  const id = clips[i].id;
+  const id = clips[i].id, turn = ++opening;
+  clip = null; text.replaceChildren(); choose(null); // nothing can be saved until this clip's own text is here
   const was = audio.src;
   audio.src = ahead.id === id ? ahead.url : `/audio/${id}`; // set within the tap, so iPhones let it play
   if (was.startsWith("blob:") && was !== audio.src) {
@@ -299,10 +310,21 @@ async function open(i, sound = false) {
     if (was === ahead.url) ahead = { id: null, url: null };
   }
   if (sound) play();
-  const c = await (await fetch(`/clip/${id}`)).json();
+  let c = null;
+  while (!c) {
+    try {
+      const r = await fetch(`/clip/${id}`);
+      if (r.ok) c = await r.json(); else throw new Error(String(r.status));
+    } catch {
+      note("This page cannot reach its server. Trying again.");
+      await new Promise((f) => setTimeout(f, 1000));
+    }
+    if (turn !== opening) return; // he has moved on to another clip
+  }
+  if (!queue.length) note(behind);
   at = i; clip = c; spent = c.spent; dirty = false; act();
   $("work").style.display = "contents"; $("end").hidden = true;
-  choose(null); lit = null;
+  lit = null;
   draw(c.parts);
   $("as-is").firstElementChild.checked = c.as_is;
   $("previous").style.visibility = i ? "visible" : "hidden";
@@ -323,7 +345,7 @@ function finish(title, line, more) {
 function leave(state) {
   if (!clip) return;
   if (state === "done" && !text.innerText.trim()) { note("Nothing is written here. If nobody spoke, use Not a real dictation."); return; }
-  note("");
+  behind = ""; note("");
   save(state);
   progress();
   const rest = [...clips.keys()].filter((i) => !finished(clips[i]));
@@ -338,7 +360,7 @@ function leave(state) {
 $("end").children[2].onclick = () => open(clips.findIndex((c) => !finished(c)), true);
 $("next").onclick = () => leave("done");
 $("skip").onclick = () => leave("skipped");
-$("previous").onclick = () => { if (dirty) save(clip.state === "done" ? "done" : "editing"); open(at - 1); };
+$("previous").onclick = () => { if (!clip) return; behind = ""; if (dirty) save(clip.state === "done" ? "done" : "editing"); open(at - 1); };
 $("as-is").firstElementChild.onchange = changed;
 document.addEventListener("keydown", (e) => {
   if (!clip || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;

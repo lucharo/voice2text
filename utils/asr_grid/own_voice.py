@@ -98,9 +98,10 @@ def split_halves(clips: list[dict]) -> dict[str, str]:
     return halves
 
 
-def reading_order(clips: list[dict], halves: dict[str, str]) -> list[str]:
+def reading_order(clips: list[dict], halves: dict[str, str], terms: list[str]) -> list[str]:
     """Clip ids in the order he sees them: first FIRST clips spread evenly over lengths up to a
-    minute, FIRST_LOCKED of them locked, then the rest shuffled."""
+    minute, FIRST_LOCKED of them locked, then the clips whose stored text has a dictionary word (few do, and
+    their score needs them), then the rest shuffled."""
     rng = random.Random(SEED)
     first: list[str] = []
     for half, n in (("tune", FIRST - FIRST_LOCKED), ("locked", FIRST_LOCKED)):
@@ -111,6 +112,8 @@ def reading_order(clips: list[dict], halves: dict[str, str]) -> list[str]:
     rest = sorted(c["id"] for c in clips if c["id"] not in first)
     rng.shuffle(first)
     rng.shuffle(rest)
+    stored = {c["id"]: c["wispr"] or "" for c in clips}
+    rest.sort(key=lambda cid: not term_hits(stored[cid], stored[cid], terms)[1])
     return first + rest
 
 
@@ -147,7 +150,7 @@ def clips() -> None:
             "wispr": None if cut else wispr,
         })
     halves = split_halves(kept)
-    place = {cid: i for i, cid in enumerate(reading_order(kept, halves))}
+    place = {cid: i for i, cid in enumerate(reading_order(kept, halves, dictionary_terms()))}
     rows = sorted(({**c, "split": halves[c["id"]], "order": place[c["id"]]} for c in kept), key=lambda c: c["order"])
     write_jsonl(out, rows)
     manifest(rows)
@@ -162,6 +165,7 @@ def manifest(rows: list[dict] | None = None) -> None:
     """The grid's own set file, with no text in it: `grid.py run --set own-voice` reads this."""
     rows = rows or grid.read_jsonl(HOME / "clips.jsonl")
     grid.private_dir(grid.GRID)
+    grid.private_dir(grid.SETS)
     write_jsonl(grid.SETS / f"{SET}.jsonl", [
         {"id": c["id"], "path": str(HOME / c["path"]), "duration_s": c["duration_s"], "lang": c["lang"], "text": None}
         for c in rows
@@ -293,9 +297,19 @@ def dictionary() -> tuple[list[str], list[tuple[str, str]]]:
     return terms, rules
 
 
-def drafts() -> None:
-    from v2t.config import apply_replacements
+def as_pasted(text: str, rules: list[tuple[str, str]]) -> str:
+    """The text after v2t's own last steps: spelled-out acronyms joined, then his replacements."""
+    from v2t.config import apply_replacements, join_spelled_acronyms
 
+    return apply_replacements(join_spelled_acronyms(text), rules)
+
+
+def dictionary_terms() -> list[str]:
+    names, rules = dictionary()
+    return [*names, *(written for _, written in rules)]
+
+
+def drafts() -> None:
     clip_rows = grid.read_jsonl(HOME / "clips.jsonl")
     ids = {c["id"] for c in clip_rows}
     cells = {s: results(s) for s in systems()}
@@ -303,8 +317,8 @@ def drafts() -> None:
     missing = [s for s in VOTERS.values() if s not in cells]
     if missing or short:
         raise SystemExit(f"run these first: {missing}; clips missing: {short}")
-    names, rules = dictionary()
-    terms = [*names, *(written for _, written in rules)]
+    _, rules = dictionary()
+    terms = dictionary_terms()
     times = {r["id"]: r["words"] for r in grid.read_jsonl(HOME / "times.jsonl")}
     out, marks, splits, words = [], 0, 0, 0
     for c in clip_rows:
@@ -313,7 +327,7 @@ def drafts() -> None:
         if c["wispr"]:
             texts["wispr"] = c["wispr"]
             votes = ["wispr", *votes]  # first, so ties and spelling go to a text nobody scores
-        parts = draft({s: apply_replacements(t, rules) for s, t in texts.items()}, votes, terms)
+        parts = draft({s: as_pasted(t, rules) for s, t in texts.items()}, votes, terms)
         stamp(parts, times.get(c["id"], []))
         marks += sum("alts" in p for p in parts)
         splits += sum(p.get("split", False) for p in parts)
@@ -408,13 +422,11 @@ def score_texts(refs: list[dict], texts: dict[str, str], terms: list[str]) -> di
 
 
 def score(split: str, extra: list[Path], as_json: bool = False) -> list[dict]:
-    from v2t.config import apply_replacements
-
     refs = references(split)
     if not refs:
         raise SystemExit(f"no corrected clips in the {split} half yet")
-    names, rules = dictionary()
-    terms = [*names, *(written for _, written in rules)]
+    _, rules = dictionary()
+    terms = dictionary_terms()
     cells = {s: results(s) for s in systems()}
     for path in extra:  # another worker's setup: JSONL rows of {"id", "text"}
         cells[path.stem] = {r["id"]: r["text"] for r in grid.read_jsonl(path)}
@@ -424,7 +436,7 @@ def score(split: str, extra: list[Path], as_json: bool = False) -> list[dict]:
     if DEFAULT not in cells:
         raise SystemExit(f"{DEFAULT} has not run on every corrected clip, and every model is compared with it")
     # as he would see them: each model's text after his own dictionary replacements
-    by = {s: score_texts(refs, {k: apply_replacements(rows[k], rules) for k in need}, terms) for s, rows in cells.items()}
+    by = {s: score_texts(refs, {k: as_pasted(rows[k], rules) for k in need}, terms) for s, rows in cells.items()}
     raw = {s: score_texts(refs, rows, terms) for s, rows in cells.items()}
     base = by[DEFAULT]
     ones = np.ones(len(refs))

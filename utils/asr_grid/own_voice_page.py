@@ -106,8 +106,6 @@ class Store:
             raise ValueError("a save needs text and a state")
         with self.lock:
             rev = self.said.get(cid, {}).get("rev", 0)
-            if body.get("rev") != rev:
-                raise Stale(rev)
             parts = body.get("parts")  # the text again, with the marks he has not settled yet
             row = {
                 "id": cid, "text": " ".join(text.split()), "state": state, "as_is": body.get("as_is") is True,
@@ -115,6 +113,9 @@ class Store:
                 "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "parts": parts if isinstance(parts, list) and all(isinstance(p, dict) for p in parts) else None,
             }
+            if body.get("rev") != rev:
+                append(self.home / "refused.log.jsonl", {**row, "rev": body.get("rev")})  # nothing he typed is lost
+                raise Stale(rev)
             append(self.log, row)
             self.said[cid] = row
             self.export()

@@ -104,14 +104,27 @@ class DraftTest(unittest.TestCase):
 
 class SplitTest(unittest.TestCase):
     def test_halves_are_even_and_the_first_clips_hold_both(self):
-        clips = [{"id": f"c{i:02}", "recorded_at": f"2026-12-{1 + i % 9:02}", "duration_s": 5 + i} for i in range(50)]
+        clips = [{"id": f"c{i:02}", "recorded_at": f"2026-12-{1 + i % 9:02}", "duration_s": 90 if i == 40 else 5 + i,
+                  "wispr": "ask Claude" if i == 40 else None} for i in range(50)]
 
         halves = own_voice.split_halves(clips)
-        first = [halves[c] for c in own_voice.reading_order(clips, halves)[: page.FIRST]]
+        order = own_voice.reading_order(clips, halves, ["Claude"])
+        first = [halves[c] for c in order[: page.FIRST]]
 
         self.assertEqual(sorted(halves.values()), ["locked"] * 25 + ["tune"] * 25)
         self.assertEqual((first.count("tune"), first.count("locked")), (20, 10))
+        self.assertEqual(order[page.FIRST], "c40")  # the one with a dictionary word comes next
+        self.assertEqual(sorted(order), sorted(halves))
         self.assertEqual(own_voice.split_halves(clips[::-1]), halves)
+
+
+class ManifestTest(unittest.TestCase):
+    def test_it_is_written_on_a_mac_that_never_prepared_the_grid(self):
+        home = folder(self, [clip("a")])
+        with mock.patch.multiple(grid, GRID=home / "g", SETS=home / "g/sets"), mock.patch.object(own_voice, "HOME", home):
+            own_voice.manifest()
+
+            self.assertEqual([r["id"] for r in grid.read_jsonl(home / "g/sets/own-voice.jsonl")], ["a"])
 
 
 class ScoreTest(unittest.TestCase):
@@ -123,7 +136,7 @@ class ScoreTest(unittest.TestCase):
         store.save("b", save("then ask Claude"))
         store.save("held", save("a secret line"))
         self.results = self.home / "results"
-        self.cell(grid.DEFAULT, a="ask cloud code first", b="then ask clot", held="a secret line")
+        self.cell(grid.DEFAULT, a="ask cloud code first", b="then ask C L O T", held="a secret line")
         self.cell("whisper-turbo", a="ask Claude Code first", b="then ask Claude", held="a secret line")
         for patch in (
             mock.patch.object(own_voice, "HOME", self.home),
@@ -206,6 +219,8 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(store.clip("a")["parts"], [{"t": "first"}])
         store.save("a", save("second", rev=1))
         self.assertEqual([r["text"] for r in page.read_jsonl(store.log)], ["first", "second"])
+        refused = page.read_jsonl(home / "refused.log.jsonl")  # not used, and not lost
+        self.assertEqual([r["text"] for r in refused], ["from a page opened before"])
 
     def test_a_line_cut_short_costs_only_itself(self):
         home = folder(self, [clip("a"), clip("b")])
