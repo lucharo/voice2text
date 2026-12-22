@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
       Settings.shared.keyboardRecordsItself = recordsItself == "1"
     }
     Settings.shared.previewGlobeKey = env["V2T_PREVIEW_GLOBE"].map { $0 == "1" }
-    if let keys = env["V2T_DICTATION_KEYS"].flatMap(DictationKeys.init(rawValue:)) { Settings.shared.dictationKeys = keys }
+    Settings.shared.previewDictateWith = env["V2T_DICTATE_WITH"].flatMap(DictateWith.init(rawValue:))
     // UI tests start the emoji keyboard from a known skin tone (0 yellow); the keyboard's own tones give way to it
     if let t = env["V2T_SKIN_TONE"].flatMap(Int.init) { Settings.shared.emojiSkinTone = SkinTone(rawValue: t) }
     // the debug log UI test starts with the log off and empty, and leaves it off
@@ -433,7 +433,7 @@ struct KeyboardHandoffView: View {
            : dictation.engineState == .loading ? "Preparing the speech model" : "The speech model didn't load").font(.largeTitle.bold())
         .multilineTextAlignment(.center)
       Text(dictation.engineState == .ready
-        ? "Go back to your app and tap the mic again."
+        ? "Go back to your app and dictate again."
         : dictation.modelOnDevice && dictation.engineState == .loading
           ? "The first time, v2t prepares the speech model for this \(dictation.recommendation.deviceName). Stay in v2t until it's ready."
           : "v2t turns speech into text on this \(dictation.recommendation.deviceName), so the keyboard's mic needs the speech model first.")
@@ -461,7 +461,7 @@ struct KeyboardHandoffView: View {
           if dictation.state == .listening {
             Text("Then tap ✓ on the v2t keyboard.").accessibilityLabel("Then tap Done on the v2t keyboard.")
           } else {
-            Text("The keyboard's mic now records without coming here.")
+            Text("The keyboard now records without coming here.")
           }
         }
         .foregroundStyle(.secondary)

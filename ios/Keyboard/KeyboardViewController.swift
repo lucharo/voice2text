@@ -44,8 +44,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// iOS hands back nil then, and reading it straight crashes the keyboard (as the debug log UI test found).
   private var documentID: UUID? { (textDocumentProxy as? NSObject)?.value(forKey: "documentIdentifier") as? UUID }
   private var decoders: [SwipeDecoder] = []
-  /// Which keys start a dictation: today's, unless Settings › Developer tries another.
-  private var dictationKeys = DictationKeys.standard
+  /// Which keys start a dictation, from Settings › Keyboard.
+  private var dictationKeys = DictationKeys.inUse
   private var keyboardView: KeyboardView!
   private let bar = SuggestionBar()
   private let panel = RecordingPanel(isCompact: UIDevice.current.userInterfaceIdiom == .phone)
@@ -103,7 +103,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   override func viewDidLoad() {
     super.viewDidLoad()
     language = Settings.shared.layoutLanguage
-    dictationKeys = wantedDictationKeys
     let lexicons = Settings.shared.suggestionLanguages.compactMap { LexiconStore.load($0) }
     let layout = makeLayout(width: max(320, view.bounds.width), page: .letters)
     proxy = ProxyAdapter(self)
@@ -154,7 +153,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     view.backgroundColor = .clear
     // iOS disables its own dictation key (the mic below the keyboard on Face ID iPhones): v2t's mic key dictates
     hasDictationKey = true
-    keyboardView = KeyboardView(layout: layout, spaceDictates: dictationKeys.holdsSpace && !layout.form.isPad)
+    keyboardView = KeyboardView(layout: layout, spaceDictates: dictationKeys.holdsSpace)
     keyboardView.delegate = self
     keyboardView.clipsToBounds = false
     bar.onPick = { [weak self] word, slot in
@@ -375,29 +374,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     myDetails = MyDetails.load(from: settings.defaults)
     engine.learned = userWords()
     applyPersonalLearning(reload: true)
+    let keys = DictationKeys.inUse, keysChanged = keys != dictationKeys
+    dictationKeys = keys
     let wanted = settings.suggestionLanguages.map(\.rawValue)
     if settings.layoutLanguage != language || engine.suggester.lexicons.map(\.language) != wanted {
       language = settings.layoutLanguage
       let lexicons = settings.suggestionLanguages.compactMap { LexiconStore.load($0) }
       engine.replaceLayout(with: Suggester(lexicons: lexicons, layout: keyboardView.layout))
       relayout(page: .letters)
-    }
-    let keys = wantedDictationKeys
-    if keys != dictationKeys {
-      dictationKeys = keys
+    } else if keysChanged {
       relayout(page: keyboardView.layout.page)
     }
   }
 
-  private let thisInstall = DebuggingVisibility.install(of: Bundle.main.bundleURL)
-
-  private var wantedDictationKeys: DictationKeys {
-    DebuggingVisibility.keyboardMayDebug(settings: .shared, thisInstall: thisInstall) ? Settings.shared.dictationKeys : .standard
-  }
-
-  /// Holding space dictates on the iPhone's keys when that is on, except in emoji search, where the mic key does nothing.
+  /// Holding space dictates when that is on, except in emoji search, where the mic key does nothing.
   private func syncSpace() {
-    keyboardView.spaceDictates = dictationKeys.holdsSpace && !keyboardView.layout.form.isPad && emojiSearch == nil
+    keyboardView.spaceDictates = dictationKeys.holdsSpace && emojiSearch == nil
   }
 
   /// Connects or detaches the on-device personal word/pair store according to Full Access and the app's switch (#191).
@@ -489,7 +481,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private func applyDebugLog() {
     // only for an install the app has found may use Debugging: not an App Store build that replaced a TestFlight
     // one with the log on, before v2t is opened (a path compare, no StoreKit call while the keyboard appears)
-    guard let until = DebuggingVisibility.keyboardLogUntil(settings: .shared, thisInstall: thisInstall) else {
+    let install = DebuggingVisibility.install(of: Bundle.main.bundleURL)
+    guard let until = DebuggingVisibility.keyboardLogUntil(settings: .shared, thisInstall: install) else {
       debugLog?.stop()
       setDebugLog(nil)
       return

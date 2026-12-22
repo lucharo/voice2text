@@ -28,12 +28,9 @@ enum DebuggingVisibility {
   static func keyboardLogUntil(settings: Settings, thisInstall: String?, shownByBuild: Bool = shownByBuild,
                                now: Date = Date()) -> Date? {
     guard let until = settings.keyboardDebugLogUntil, until > now else { return nil }
-    return keyboardMayDebug(settings: settings, thisInstall: thisInstall, shownByBuild: shownByBuild) ? until : nil
-  }
-
-  /// Whether the keyboard may follow Settings › Developer: a debug or Simulator build, or the install the app approved.
-  static func keyboardMayDebug(settings: Settings, thisInstall: String?, shownByBuild: Bool = shownByBuild) -> Bool {
-    shownByBuild || (thisInstall != nil && settings.debuggingInstall == thisInstall)
+    if shownByBuild { return until }
+    guard let thisInstall, settings.debuggingInstall == thisInstall else { return nil }
+    return until
   }
 
   static var debugBuild: Bool {

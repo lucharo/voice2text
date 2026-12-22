@@ -171,7 +171,7 @@ import XCTest
 
   /// Holding space and letting go opens the dictation strip, with no space typed and no red key on the keyboard.
   func testHoldingSpaceDictates() {
-    app.launchEnvironment["V2T_DICTATION_KEYS"] = "holdSpace"
+    app.launchEnvironment["V2T_DICTATE_WITH"] = "holdSpace"
     app.launchEnvironment["V2T_PREVIEW_RECORDING"] = "asked"
     launch()
     showKeyboard()

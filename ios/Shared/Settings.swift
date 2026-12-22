@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 import V2TKeyboardCore
 
 /// Settings shared by the app and the keyboard through the App Group. The keyboard can read them always,
@@ -23,29 +23,30 @@ enum MicrophoneChoice: String, CaseIterable, Sendable {
   }
 }
 
-/// How the iPhone keyboard starts a dictation, being tried in Settings › Developer: where the red mic key is, and
-/// whether holding space dictates too.
-enum DictationKeys: String, CaseIterable, Sendable {
-  case standard, holdSpace, micLeft, bothRight, bothLeft
-
-  var mic: MicKeyPlace {
-    switch self {
-    case .standard, .bothRight: .right
-    case .micLeft, .bothLeft: .left
-    case .holdSpace: .off
-    }
-  }
-
-  var holdsSpace: Bool { self == .holdSpace || self == .bothRight || self == .bothLeft }
+/// What starts a dictation on the iPhone keyboard's letters: holding the space bar, the red mic key, or either.
+enum DictateWith: String, CaseIterable, Sendable {
+  case holdSpace, micKey, both
 
   var label: String {
     switch self {
-    case .standard: "Red key on the right"
-    case .holdSpace: "A: hold space, no red key"
-    case .micLeft: "B: red key on the left"
-    case .bothRight: "C: both, red key on the right"
-    case .bothLeft: "C: both, red key on the left"
+    case .holdSpace: "Hold space"
+    case .micKey: "Mic key"
+    case .both: "Both"
     }
+  }
+}
+
+/// The iPhone keyboard's dictation keys, from Settings › Keyboard.
+struct DictationKeys: Equatable, Sendable {
+  var with = DictateWith.holdSpace
+  var micOnRight = false
+
+  var holdsSpace: Bool { with != .micKey }
+  var mic: MicKeyPlace { with == .holdSpace ? .off : micOnRight ? .right : .left }
+
+  /// The setting on an iPhone. The iPad has none, so its floating keyboard, the iPhone's keys, keeps the mic key.
+  @MainActor static var inUse: DictationKeys {
+    UIDevice.current.userInterfaceIdiom == .phone ? Settings.shared.dictationKeys : DictationKeys(with: .micKey, micOnRight: true)
   }
 }
 
@@ -86,8 +87,12 @@ final class Settings: @unchecked Sendable {
   }
 
   var dictationKeys: DictationKeys {
-    get { DictationKeys(rawValue: defaults.string(forKey: "dictationKeys") ?? "") ?? .standard }
-    set { defaults.set(newValue.rawValue, forKey: "dictationKeys") }
+    get { DictationKeys(with: previewDictateWith ?? DictateWith(rawValue: defaults.string(forKey: "dictateWith") ?? "") ?? .holdSpace,
+                        micOnRight: defaults.bool(forKey: "micKeyOnRight")) }
+    set {
+      defaults.set(newValue.with.rawValue, forKey: "dictateWith")
+      defaults.set(newValue.micOnRight, forKey: "micKeyOnRight")
+    }
   }
 
   var learnedWords: Set<String> { Set(defaults.stringArray(forKey: "learnedWords") ?? []) }
@@ -189,6 +194,13 @@ final class Settings: @unchecked Sendable {
   var previewGlobeKey: Bool? {
     get { defaults.object(forKey: "previewGlobeKey") as? Bool }
     set { defaults.set(newValue, forKey: "previewGlobeKey") }
+  }
+
+  /// UI tests only: what starts a dictation, whatever Settings › Keyboard says. The app clears it on every launch, so a
+  /// test run on a phone leaves its owner's choice alone.
+  var previewDictateWith: DictateWith? {
+    get { DictateWith(rawValue: defaults.string(forKey: "previewDictateWith") ?? "") }
+    set { defaults.set(newValue?.rawValue, forKey: "previewDictateWith") }
   }
 
   /// When the keyboard debug log switches itself off; nil while it is off (#162). The app's switch sets it to 24

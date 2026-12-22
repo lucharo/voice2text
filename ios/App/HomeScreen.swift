@@ -165,11 +165,12 @@ struct DictationPage: View {
   }
 }
 
-/// The languages you speak and type in, and the emoji skin tone.
+/// The languages you speak and type in, what starts a dictation, and the emoji skin tone.
 struct KeyboardPage: View {
   var body: some View {
     SettingsSubpage(title: "Keyboard") {
       LanguagesSection()
+      if UIDevice.current.userInterfaceIdiom == .phone { DictationKeysSection() }
       SkinToneSection()
     }
   }
@@ -191,28 +192,10 @@ struct NotesSettingsPage: View {
   }
 }
 
-/// The dictation keys being tried, the keyboard debug log and the typing exercise, in TestFlight, debug and Simulator
-/// builds only.
+/// The keyboard debug log and the typing exercise, in TestFlight, debug and Simulator builds only.
 struct DeveloperPage: View {
   var body: some View {
-    SettingsSubpage(title: "Developer") {
-      if UIDevice.current.userInterfaceIdiom == .phone { DictationKeysSection() }
-      KeyboardLogSection()
-    }
-  }
-}
-
-/// Which of the iPhone keyboard's ways to start a dictation is on: today's, or one of those being tried.
-struct DictationKeysSection: View {
-  @State private var keys = Settings.shared.dictationKeys
-  var body: some View {
-    Section {
-      Picker("Dictation keys", selection: $keys) {
-        ForEach(DictationKeys.allCases, id: \.self) { Text($0.label).tag($0) }
-      }
-      .pickerStyle(.inline)
-      .onChange(of: keys) { Settings.shared.dictationKeys = keys }
-    }
+    SettingsSubpage(title: "Developer") { KeyboardLogSection() }
   }
 }
 
@@ -359,9 +342,12 @@ struct UpgradeNotice: View {
 struct TryField: View {
   @Binding var text: String
   var lines: ClosedRange<Int> = 1...6
+  /// With no mic key to see, the field says how to dictate.
+  @State private var holdsSpace = false
   var body: some View {
-    TextField("Type, swipe or dictate here", text: $text, axis: .vertical)
+    TextField(holdsSpace ? "Type, swipe, or hold space to dictate" : "Type, swipe or dictate here", text: $text, axis: .vertical)
       .lineLimit(lines)
+      .onAppear { holdsSpace = DictationKeys.inUse.mic == .off }
       // UI tests try the keyboard in a numbers-and-punctuation field (V2T_TRY_KEYBOARD=numbers) whose app
       // rewrites the text after each change, as a field that formats its input does: it adds a "#"
       .keyboardType(ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers" ? .numbersAndPunctuation : .default)
@@ -743,6 +729,27 @@ extension LocalCleanupService.Phase {
     case .downloading, .installing, .preparing: true
     case .idle, .failed: false
     }
+  }
+}
+
+/// What starts a dictation on the iPhone's keys, and the mic key's side when there is one. The iPad's keys are fixed.
+struct DictationKeysSection: View {
+  @State private var keys = Settings.shared.dictationKeys
+  var body: some View {
+    Section {
+      Picker("Dictate with", selection: $keys.with) {
+        ForEach(DictateWith.allCases, id: \.self) { Text($0.label) }
+      }
+      .accessibilityIdentifier("settings.dictateWith")
+      if keys.mic != .off {
+        Picker("Mic key", selection: $keys.micOnRight) {
+          Text("Left of space").tag(false)
+          Text("Right of space").tag(true)
+        }
+        .accessibilityIdentifier("settings.micKeySide")
+      }
+    }
+    .onChange(of: keys) { Settings.shared.dictationKeys = keys }
   }
 }
 

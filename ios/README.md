@@ -68,6 +68,12 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 
 ### Dictation from the keyboard
 
+On the iPhone's keys, holding space for 0.35 s and letting go is a tap on the mic key; a slide of more than 10 pt
+moves the cursor instead (`KeyboardView.dictationHold`, `holdDrift`). **Settings › Keyboard › Dictate with** adds
+the red mic key or replaces the hold with it. The mic key and the hold do the same, so "the mic key" below means either.
+UI tests run with the mic key (`V2T_DICTATE_WITH`, set by `XCUIApplication.v2t()`) and leave the setting alone,
+except the one that tries it, which ends on the default.
+
 **Settings › Advanced › Dictate in the keyboard** is off by default: iOS
 suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
 audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
