@@ -498,25 +498,29 @@ _Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets o
 
 ## Can the speech model itself favour the words in my dictionary?
 
-**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, off by default). On 91
-of the maintainer's dictations with 326 terms loaded, terms right rose from 62.0% to 81.0% (49 to 64 of 79 uses; 19.0
-points, 95% interval 10.7 to 32.0, resampling dictations). Dictionary replacements already fix some misses, so after them the rise is
-75.9% to 89.9% (13.9 points, 6.2 to 28.1). On 450 public clips where nobody says the terms, word error rate did not move (1.71,
-4.10 and 3.43% on LibriSpeech clean, other and FLEURS Spanish) and one clip changed ("mal" became "Marx"). Decoding makes 5%
-more model calls, 81 ms a clip against 79 ms.
+**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, off by default). On
+91 of the maintainer's dictations with 326 terms loaded, terms right in the pasted text rose from 75.6% to 88.4% (65
+to 76 of 86 uses; 12.8 points, 95% interval 5.7 to 25.5, resampling dictations; 9 dictations gained, none lost). That
+is after his dictionary replacements, which already fix some misses; the speech model alone went from 57.0% to 74.4%.
+On 450 public clips where nobody says the terms, word error rate did not move (1.71, 4.10 and 3.43% on LibriSpeech
+clean, other and FLEURS Spanish) and one clip changed ("mal" became "Marx"). Decoding makes 5% more model calls, 81 ms
+a clip against 79 ms.
 
-The joint model returns its 64 likeliest tokens at each step, and 34 of 36 missed terms were spelled entirely within
-them. v2t looks for the cheapest whole term from each step and writes it when it gives up at most 4.5 logits in all.
-FluidAudio's own rule, 4.5 added to every token that continues a term, reached 73.4% with 50 terms but added 0.87, 1.58
-and 0.68 points of errors on the three public sets, because it starts terms it cannot finish.
+The joint model returns its 64 likeliest tokens at each step, and in a stricter check, word by word in place, 34 of 36
+misses could be spelled entirely from them. v2t looks for the cheapest whole term from each step and writes it when it
+gives up at most 4.5 logits in all. FluidAudio's own rule, 4.5 added to every token that continues a term, reached
+67.4% with 50 terms (the speech model alone; v2t's rule also got 67.4% with those 50) but added 0.87, 1.58 and 0.68
+points of errors on the three public sets, because it starts terms it cannot finish.
 
-Qwen3-ASR given 50 terms as context reached 88.2% on another 62 dictations, where Parakeet got 64.0%, at a median wait of
-2.73 s against 0.42 s (#70), so the two studies compare only loosely.
+Qwen3-ASR given 50 terms as context reached 88.2% on another 62 dictations, where Parakeet got 64.0%, at a median wait
+of 2.73 s against 0.42 s (#70), so the two studies compare only loosely.
 
-**What it does not show.** The reference is Wispr Flow's text, not a hand-corrected transcript. 4.5 was chosen on these
-same dictations (it is also FluidAudio's default), so expect a little less on new ones. Bark 3.0 Pro's joint returns no
-candidates, so the setting does nothing there. The iPhone app does not have it: Nemotron's joint returns 64 candidates
-too, but FluidAudio's vocabulary bonus does not cover `UnifiedAsrManager`, the route the app uses, and nothing was tried there.
+**What it does not show.** The reference is Wispr Flow's text, not a hand-corrected transcript. The setting also wrote
+13 terms where that text has none; read against the sentence, all but one looked right, but nobody listened. 4.5 was chosen on
+these same dictations (it is also FluidAudio's default), so expect a little less on new ones. Bark 3.0 Pro's joint
+returns no candidates, so the setting does nothing there. The iPhone app does not have it: Nemotron's joint returns 64
+candidates too, but FluidAudio's vocabulary bonus does not cover `UnifiedAsrManager`, the route the app uses, and
+nothing was tried there.
 
 ### Sources
 

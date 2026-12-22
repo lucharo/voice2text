@@ -154,15 +154,15 @@ cleaned text on the labelled sets, plus formatted WER on Earnings22.
 `transcription.favour_dictionary` ([`v2t/term_bias.py`](../../v2t/term_bias.py)), and what the terms cost on clips
 where nobody says them. `probe` is the cheap test: whether a missed term was among the 64 candidates the joint model
 returns. `run` compares nothing (`0`), FluidAudio's bonus on each token (`flat:4.5`) and v2t's rule (`whole:4.5`).
-On Max, 22 Dec 2026, 326 terms loaded (`flat` with 50, in brackets):
+On Max, 22 Dec 2026, 326 terms loaded (50 for `flat`):
 
 | | Off | On (`whole:4.5`) | FluidAudio's bonus (50 terms) |
 |---|--:|--:|--:|
-| Terms right, 79 uses in 91 dictations | 62.0% | 81.0% | 73.4% |
-| The same after replacements | 75.9% | 89.9% | 81.0% |
+| Terms right, 86 uses in 91 dictations | 57.0% | 74.4% | 67.4% |
+| The same after replacements | 75.6% | 88.4% | 80.2% |
 | WER, `ls-clean` / `ls-other` / `fleurs-es` | 1.71 / 4.10 / 3.43% | 1.71 / 4.10 / 3.43% | 2.58 / 5.68 / 4.10% |
 
-The dictations' reference is Wispr Flow's text, not a hand-corrected one, and 4.5 was chosen on the same dictations.
+Uses are counted by `own_voice.py`'s `term_hits`: a whole term, any case. The dictations' reference is Wispr Flow's text, not a hand-corrected one, and 4.5 was chosen on the same dictations.
 
 ### The maintainer's own voice
 

@@ -353,17 +353,6 @@ def align(ref: list[str], hyp: list[str]) -> list[int]:
     return at
 
 
-def recall(said: str, heard: str, terms: list[str]) -> tuple[Counter, Counter, Counter, Counter]:
-    """Per term: times said, times right ignoring case, times right exactly, times added."""
-    want = Counter(t for _, t in occurrences(said, terms))
-    got = Counter(t for _, t in occurrences(heard, terms))
-    exact = Counter(
-        {t: len(re.findall(rf"(?<!\w){re.escape(t)}(?!\w)", heard)) for t in want}
-    )
-    right = Counter({t: min(n, got[t]) for t, n in want.items()})
-    return want, right, Counter({t: min(right[t], exact[t]) for t in want}), got - want
-
-
 # --- commands -----------------------------------------------------------------
 
 
@@ -448,9 +437,10 @@ def probe(args, clips: list[dict], terms: list[str]) -> None:
     print(f"distinct missed terms {len(kinds)}, reachable {len({r['term'] for r in rows if r['need'] is not None})}")
 
 
-def run(args, clips: list[dict], terms: list[str], replacements: list[tuple[str, str]]) -> None:
+def run(args, clips: list[dict], terms: list[str], every: list[str], replacements: list[tuple[str, str]]) -> None:
+    """`terms` are loaded into the decoder (unless --terms names others); uses of `every` term are counted."""
     from grid import edits, normalise
-    from v2t import config
+    from own_voice import as_pasted, term_hits
 
     dec = Decoder()
     loaded = Path(args.terms).read_text().splitlines() if args.terms else terms
@@ -485,28 +475,24 @@ def run(args, clips: list[dict], terms: list[str], replacements: list[tuple[str,
         rows.append({"id": clip["id"], "lang": clip["lang"], "said": clip["said"], "texts": texts})
     write_private(Path(args.out), rows)
 
-    def fixed(text: str) -> str:
-        return config.apply_replacements(config.join_spelled_acronyms(text), replacements)
-
     if args.time:
         for b in boosts:
             print(f"decode {b}: {spent[b] / len(clips) * 1000:.0f} ms a clip, {calls[b] / calls['0']:.2f}x the model calls")
     errors: dict[str, list[tuple[int, int]]] = {}
     for b in boosts:
         errors[b] = []
-        changed, said, right, exact, right_fixed, added = 0, 0, 0, 0, 0, 0
+        changed, said, right, pasted_right, added = 0, 0, 0, 0, 0
         for r in rows:
             text, ref = r["texts"][b], normalise(r["said"], r["lang"])
             errors[b].append((edits(ref, normalise(text, r["lang"]), r["lang"]), len(ref)))
             changed += text != r["texts"][boosts[0]]
-            want, ok, cased, extra = recall(r["said"], text, terms)
-            said, right, exact = said + want.total(), right + ok.total(), exact + cased.total()
-            added += extra.total()
-            right_fixed += recall(r["said"], fixed(text), terms)[1].total()
+            ok, uses, _ = term_hits(r["said"], text, every)
+            pasted_ok, _, extra = term_hits(r["said"], as_pasted(text, replacements), every)
+            said, right, pasted_right, added = said + uses, right + ok, pasted_right + pasted_ok, added + extra
         wer = sum(e for e, _ in errors[b]) / sum(n for _, n in errors[b])
         line = f"bonus {b:>9}: WER {wer:.2%}, {changed} clips changed, {added} terms added unsaid"
         if said:
-            line += f", terms right {right}/{said} = {right / said:.1%} (exact case {exact / said:.1%}, after replacements {right_fixed / said:.1%})"
+            line += f", terms right {right}/{said} = {right / said:.1%} (after replacements {pasted_right / said:.1%})"
         if b != boosts[0]:
             rng, base = random.Random(0), errors[boosts[0]]
             diffs = []
@@ -536,12 +522,13 @@ def main() -> None:
     p.add_argument("--limit", type=int)
     args = p.parse_args()
     bare, replacements = dictionary(args.dictionary)
-    terms = sorted({t for t in [*bare, *(w for _, w in replacements)] if usable(t) and t.isascii()})
+    every = [*bare, *(w for _, w in replacements)]
+    terms = sorted({t for t in every if usable(t) and t.isascii()})
     clips = load_clips(args)[: args.limit]
     if args.command == "probe":
         probe(args, clips, terms)
     else:
-        run(args, clips, terms, replacements)
+        run(args, clips, terms, every, replacements)
 
 
 if __name__ == "__main__":
