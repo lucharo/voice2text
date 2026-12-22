@@ -128,6 +128,13 @@ class ScoreTest(OwnVoiceTest):
         ])
         self.assertAlmostEqual(rows[0]["wer_vs_default"][0], -1 / 7)
 
+    def test_the_printed_report_names_the_default_and_shows_each_change_from_it(self):
+        intro, _, _, _, best, default = self.run_main("score")[0].splitlines()
+
+        self.assertIn(f"the change from {grid.DEFAULT} in points", intro)
+        self.assertTrue(best.startswith("| whisper-turbo | 0.0% | -14.29 ("), best)
+        self.assertTrue(default.startswith(f"| {grid.DEFAULT} (default) | 14.3% | – | 50.0% | – |"), default)
+
     def test_a_model_that_missed_a_clip_is_named_and_left_out(self):
         self.cell("whisper-turbo", a="ask Claude Code first")
 

@@ -180,7 +180,7 @@ def table(rows: list[dict]) -> str:
     r0 = rows[0]
     lines = [
         f"{r0['clips']} dictations against Wispr Flow's stored text, {r0['words']} words, {r0['term_uses']} uses of "
-        "dictionary terms. Each text is scored after his dictionary replacements. In brackets: the change from {DEFAULT} "
+        f"dictionary terms. Each text is scored after his dictionary replacements. In brackets: the change from {DEFAULT} "
         "in points on the same clips, with its 95% interval.",
         "",
         "| system | words wrong | vs default | terms right | vs default | terms not said | no word to fix | vs default |",
