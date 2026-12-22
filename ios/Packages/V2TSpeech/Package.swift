@@ -11,9 +11,10 @@ let package = Package(
     .library(name: "V2TSpeech", targets: ["V2TSpeech"]),
   ],
   dependencies: [
-    // 55f65d9: the revision the phone bench measured Nemotron Unified with (utils/phone_bench/project.yml). The
-    // root Package.swift pins the same revision (ManifestTests checks).
-    .package(url: "https://github.com/FluidInference/FluidAudio", revision: "55f65d9c887244a93c45f18225a35b3533516446"),
+    // 21da845: the revision the phone bench (utils/phone_bench/project.yml) and the speech grid run, checked against
+    // the one before it on the app's two models (utils/asr_grid/README.md). The root Package.swift pins the same
+    // revision (ManifestTests checks).
+    .package(url: "https://github.com/FluidInference/FluidAudio", revision: "21da845be254c736aa7f02e68e0b5e129f8deb6f"),
   ],
   targets: [
     .target(name: "V2TSpeech", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),

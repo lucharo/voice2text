@@ -500,7 +500,9 @@ _Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets o
 
 **Short answer:** It is on the size frontier. Over LibriSpeech clean, LibriSpeech other and FLEURS
 Spanish (150 clips each, run on Max), its mean error is 2.74% at 0.91 GB, against Parakeet v3 Core ML's
-3.08% at 0.63 GB. On each set the gap is inside the 95% intervals. It is about twice as slow: a median
+3.08% at 0.63 GB. Compared on the same clips, it makes 0.83 points fewer errors than Parakeet on LibriSpeech other (95%
+interval 0.04 to 1.62) and ties it on the other two sets and overall (0.27 fewer, −0.12 to 0.65).
+It is about twice as slow: a median
 wait of 0.29 s against 0.15 s, through transformers on the Mac's GPU. In real Tube noise it is the best
 on-device model (34.7% against Parakeet's 43.6% at −10 dB) and ties Wispr Flow's cloud.
 

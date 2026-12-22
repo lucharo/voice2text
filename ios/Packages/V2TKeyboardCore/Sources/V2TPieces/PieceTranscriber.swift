@@ -37,7 +37,7 @@ public actor PieceTranscriber {
 
   /// `minimumTail`: a last piece shorter than this many samples is padded with silence to it. A recording can
   /// end a fraction of a second after a cut, and FluidAudio's Parakeet refuses anything under 0.3 s
-  /// (`ASRConstants.minimumAudioDurationSeconds` at 55f65d9); its encoder pads every piece with silence to
+  /// (`ASRConstants.minimumAudioDurationSeconds` at 21da845); its encoder pads every piece with silence to
   /// 15 s anyway.
   public init(cutter: PieceCutter = PieceCutter(), minimumTail: Int = 8_000, decode: @escaping Decode) {
     self.cutter = cutter
