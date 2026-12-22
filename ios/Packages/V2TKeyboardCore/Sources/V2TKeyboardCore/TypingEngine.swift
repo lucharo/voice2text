@@ -151,6 +151,13 @@ public final class TypingEngine {
 
   public func character(_ s: String, at point: CGPoint? = nil, now: TimeInterval = 0) {
     guard let ch = s.first else { return }
+    if s.count > 1, ch == "." {  // a domain (".com"): one key, typed as its characters so the word before it is an address
+      if autoSpace, before.hasSuffix(" ") { proxy.deleteBackward(); autoSpace = false }
+      let locked = shift == .locked  // a domain has no capitals
+      for c in s { shift = .off; character(String(c), now: now) }
+      if locked { shift = .locked }
+      return
+    }
     // typing on after delete reopened a phrase replacement ("local tax"): the word is its last one, so an
     // apostrophe joins it ("we're") rather than starting a word of its own
     if revertPhrase != nil, ch.isLetter || ch.isNumber || Self.isApostrophe(ch) {
