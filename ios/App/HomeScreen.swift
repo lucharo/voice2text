@@ -345,8 +345,9 @@ struct TryField: View {
     TextField("Type, swipe or dictate here", text: $text, axis: .vertical)
       .lineLimit(lines)
       // UI tests try the keyboard in a numbers-and-punctuation field (V2T_TRY_KEYBOARD=numbers) whose app
-      // rewrites the text after each change, as a field that formats its input does: it adds a "#"
-      .keyboardType(ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] == "numbers" ? .numbersAndPunctuation : .default)
+      // rewrites the text after each change, as a field that formats its input does: it adds a "#";
+      // and in an email, web address or number field
+      .keyboardType(Self.keyboardType)
       // UI tests try My details in a field that asks for an email, a phone number, a name or an address (#382)
       .textContentType(Self.contentType)
       .onChange(of: text) {
@@ -356,6 +357,14 @@ struct TryField: View {
         }
       }
       .accessibilityIdentifier("v2t.try")
+  }
+
+  private static let keyboardType: UIKeyboardType = switch ProcessInfo.processInfo.environment["V2T_TRY_KEYBOARD"] {
+  case "numbers": .numbersAndPunctuation
+  case "email": .emailAddress
+  case "web": .URL
+  case "decimal": .decimalPad
+  default: .default
   }
 
   private static let contentType: UITextContentType? = switch ProcessInfo.processInfo.environment["V2T_TRY_FIELD"] {

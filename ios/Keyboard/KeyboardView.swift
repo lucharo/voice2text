@@ -62,14 +62,22 @@ final class KeyboardView: UIView {
     let key: Key
     var alternatives: [String] = []
     var chosen = 0
+    /// Where the finger was when they showed.
+    var menuX: CGFloat = 0
     var trackpad = false
     var lastTrackX: CGFloat = 0
     var timer: Timer?
     var repeats = 0
+    /// Its own key as drawn now: a page key's place shows another page's key once the finger has landed.
+    var rest: Key
+    /// The key it shows pressed: its own, or the one it slid onto (`TouchArbiter.acting`); nil once sliding called it off.
+    var lit: Key?
+    /// The page a page key left when the finger landed on it.
+    var cameFrom: KeyboardPage?
     /// The debug log's number for this finger, and when it landed.
     var number = 0
     var began: TimeInterval = 0
-    init(key: Key) { self.key = key }
+    init(key: Key) { (self.key, self.rest, self.lit) = (key, key, key) }
   }
   private var tracks: [ObjectIdentifier: Track] = [:]
   /// When the last finger to type lifted (a touch's timestamp, seconds of uptime): the debug log times the frame
@@ -131,6 +139,7 @@ final class KeyboardView: UIView {
   /// A key's resting colour: the mic key is red, with a white waveform, so it stands out (#111).
   private func keyColor(_ k: Key) -> UIColor {
     if k.action == .mic { return Palette.record }
+    if layout.field.isPad, k.row == 3, k.id != "numbers-0" { return .clear }  // Apple's pad draws no key behind these
     return isSpecial(k) ? Palette.specialKey : Palette.key
   }
 
@@ -145,7 +154,7 @@ final class KeyboardView: UIView {
     for k in layout.keys {
       let l = CALayer()
       l.frame = k.frame
-      l.cornerRadius = 8.5
+      l.cornerRadius = layout.field.isPad ? 10 : 8.5
       l.backgroundColor = keyColor(k).resolvedColor(with: traitCollection).cgColor
       let t = CATextLayer()
       t.contentsScale = scale
@@ -157,6 +166,7 @@ final class KeyboardView: UIView {
       l.addSublayer(sym)
       symbolLayers[k.id] = sym
       if k.action == .space { l.addSublayer(makeBrand(in: k.frame.size, scale: scale)) }
+      if let letters = Self.padLetters[k.id], layout.field.isPad { l.addSublayer(makePadLetters(letters, in: k.frame.size, scale: scale)) }
       layer.insertSublayer(l, below: trail)
       keyLayers[k.id] = l
       labelLayers[k.id] = t
@@ -187,6 +197,23 @@ final class KeyboardView: UIView {
     brandLayer = b
     return b
   }
+
+  private static let padLetters = ["numbers-2": "ABC", "numbers-3": "DEF", "numbers-4": "GHI", "numbers-5": "JKL",
+                                   "numbers-6": "MNO", "numbers-7": "PQRS", "numbers-8": "TUV", "numbers-9": "WXYZ"]
+
+  /// A pad digit's letters, under it, or beside it in landscape, where the key is too low for both.
+  private func makePadLetters(_ letters: String, in size: CGSize, scale: CGFloat) -> CATextLayer {
+    let t = CATextLayer()
+    t.contentsScale = scale
+    t.string = NSAttributedString(string: letters, attributes: [.font: UIFont.systemFont(ofSize: 10, weight: .semibold), .kern: 2,
+                                                                .foregroundColor: UIColor.label.resolvedColor(with: traitCollection)])
+    t.alignmentMode = padIsLow ? .left : .center
+    t.frame = padIsLow ? CGRect(x: size.width / 2 + 14, y: (size.height - 12) / 2, width: size.width / 2 - 14, height: 13)
+      : CGRect(x: 1, y: size.height - 17, width: size.width, height: 13)
+    return t
+  }
+
+  private var padIsLow: Bool { layout.metrics.keyHeight < 40 }
 
   override var accessibilityElements: [Any]? { get { keyElements } set {} }
 
@@ -223,7 +250,8 @@ final class KeyboardView: UIView {
       t.font = UIFont.systemFont(ofSize: size, weight: k.isCharacter ? .regular : .regular)
       t.fontSize = size
       let h = size * 1.25
-      t.frame = CGRect(x: 0, y: (k.frame.height - h) / 2 - (k.isCharacter && layout.page == .letters && shift == .off ? 1.3 : 0), width: k.frame.width, height: h)
+      let up: CGFloat = layout.field.isPad ? (padIsLow ? 0 : 5) : k.isCharacter && layout.page == .letters && shift == .off ? 1.3 : 0
+      t.frame = CGRect(x: 0, y: (k.frame.height - h) / 2 - up, width: k.frame.width, height: h)
       if let e = keyElements.first(where: { $0.key?.id == k.id }) { e.accessibilityLabel = spoken(k) }
       if k.action == .shift {
         keyLayers[k.id]?.backgroundColor = (shift == .off ? Palette.specialKey : Palette.key).resolvedColor(with: traitCollection).cgColor
@@ -289,6 +317,7 @@ final class KeyboardView: UIView {
   /// than capitals).
   private func label(for k: Key) -> (String, CGFloat) {
     switch k.action {
+    case .character(let c) where c.count > 1: return (c, 17)  // a domain
     case .character: return (k.output(shift: shift, manual: shiftManual)!, layout.form.isPad ? (layout.metrics.keyHeight > 60 ? 28 : 24) : (layout.page == .letters && shift == .off ? 25 : 22))
     case .shift: return (shift == .locked ? "⇪" : "⇧", layout.form.isPad ? 22 : 19)
     case .delete: return ("⌫", layout.form.isPad ? 22 : 19)
@@ -365,18 +394,50 @@ final class KeyboardView: UIView {
             self.delegate?.keyboardViewHeldMic(self)
           }
         }
+      case .page:
+        // at once, as Apple's: the finger may slide on to a mark and type it
+        apply(arbiter.turnPage(id, time: touch.timestamp))
+        track.cameFrom = layout.page
+        delegate?.keyboardView(self, action: key.action)
+        track.rest = layout.key(at: p) ?? key
+        track.lit = track.rest
+        setPressed(track.rest, true)
       default:
         setPressed(key, true)
       }
     }
   }
 
+  /// The key a finger is over: its own until it leaves the place it landed, whatever page shows there now; nil above
+  /// the keys, where letting go types nothing.
+  private func key(under p: CGPoint, for track: Track) -> Key? {
+    guard p.y >= 0, let key = layout.key(at: p) else { return nil }
+    return key.id == track.rest.id || track.key.frame.contains(p) ? track.key : key
+  }
+
+  /// A finger that landed on a key that types nothing slid: shows the key that would act if it lifted here.
+  private func follow(_ track: Track, _ id: ObjectIdentifier, to p: CGPoint) {
+    let acting = TouchArbiter<ObjectIdentifier>.acting(track.key, liftedOver: key(under: p, for: track))
+    let now = acting?.id == track.key.id ? track.rest : acting
+    guard now?.id != track.lit?.id else { return }
+    track.timer?.invalidate()  // the mic's hold
+    if previewOwner == id { hidePreview() } else if let lit = track.lit { setPressed(lit, false) }
+    track.lit = now
+    guard let now else { return }
+    guard now.isCharacter, balloons else { return setPressed(now, true) }
+    let text = track.key.action == .shift && shift == .off ? now.output(shift: .on)! : label(for: now).0
+    showPreview(now, text: text, for: id)
+  }
+
+  /// The iPhone's letters show in a balloon; the iPad's keys and the number pad's darken instead, as Apple's do.
+  private var balloons: Bool { !layout.form.isPad && !layout.field.isPad }
+
   private func canSwipe(_ key: Key) -> Bool { key.startsSwipe && layout.page == .letters }
 
   /// A character key's balloon (the iPhone) or darkened key (Apple's iPad keyboard), and its long-press timer.
   private func press(_ track: Track, _ id: ObjectIdentifier) {
     let key = track.key
-    if layout.form.isPad { setPressed(key, true) } else { showPreview(key, text: label(for: key).0, for: id) }
+    if balloons { showPreview(key, text: label(for: key).0, for: id) } else { setPressed(key, true) }
     guard key.longPress(shift: shift, manual: shiftManual).count > 1 else { return }
     track.timer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self, weak track] _ in
       MainActor.assumeIsolated {
@@ -408,7 +469,11 @@ final class KeyboardView: UIView {
         updateAlternativeChoice(track, x: p.x, for: id)
         continue
       }
-      if arbiter.mode(of: id) == .swiping { drawTrail(arbiter.points(of: id)) }
+      switch arbiter.mode(of: id) {
+      case .swiping?: drawTrail(arbiter.points(of: id))
+      case .press? where track.key.action != .delete: follow(track, id, to: p)
+      default: break
+      }
     }
   }
 
@@ -431,14 +496,16 @@ final class KeyboardView: UIView {
       if arbiter.mode(of: id) == .swiping { clearTrail() }
       arbiter.cancelled(id)
       if track.trackpad { setTrackpad(false) }
+      if let page = track.cameFrom, layout.page != page { delegate?.keyboardView(self, action: .page(page)) }
       if logging { logLift(track, touch, verdict: "cancelled", path: path) }
       return
     }
     // older fingers still down type first (rollover), then this one
-    let events = arbiter.ended(id, at: touch.location(in: self), time: touch.timestamp)
+    let p = touch.location(in: self)
+    let events = arbiter.ended(id, at: p, over: key(under: p, for: track), time: touch.timestamp)
     lastLift = touch.timestamp
     if logging { logLift(track, touch, mode: mode, path: path, events: events, id: id) }
-    apply(events, lifted: (id, track.number))
+    apply(events, lifted: (id, track))
     if track.trackpad { setTrackpad(false); return }
     if !track.alternatives.isEmpty {
       // older fingers typed just above may have used up an automatic capital. A letter key's menu is the same
@@ -462,7 +529,12 @@ final class KeyboardView: UIView {
     let p = touch.location(in: self)
     let v: String = verdict ?? {
       switch mode {
-      case .tap?, .press?: "tap"
+      case .tap?: "tap"
+      case .press?:
+        switch events.last {  // its own event comes after those of the older fingers
+        case .tapped(let key, _, let other)? where other == id: key.id == track.key.id ? "tap" : "slide"
+        default: track.lit == nil ? "off" : "tap"  // a page key acted when the finger landed
+        }
       case .swiping?: "swipe"
       case .held?: track.trackpad ? "trackpad" : "accent"
       case .spent?: "rolled"  // already typed by an older finger's rollover, or a swipe dropped by a page change
@@ -490,27 +562,33 @@ final class KeyboardView: UIView {
         hidePreview()
       }
     }
-    if balloonKey?.id != track.key.id { setPressed(track.key, false) }  // else with its balloon
+    if let lit = track.lit, balloonKey?.id != lit.id { setPressed(lit, false) }  // else with its balloon
   }
 
-  private func apply(_ events: [TouchArbiter<ObjectIdentifier>.Event], lifted: (ObjectIdentifier, Int)? = nil) {
+  private func apply(_ events: [TouchArbiter<ObjectIdentifier>.Event], lifted: (id: ObjectIdentifier, track: Track)? = nil) {
     for e in events {
       switch e {
       case .tapped(let key, let at, let id):
         // a finger typed by rollover is still down: it shows nothing more
         if let track = tracks[id] { release(track, id) }
+        let landed = lifted?.id == id ? lifted?.track : nil
+        // slid from shift to a letter: its capital
+        if key.isCharacter, landed?.key.action == .shift, shift == .off { delegate?.keyboardView(self, action: .shift) }
         switch key.action {
+        case .page: break  // acted when the finger landed
         case .character: delegate?.keyboardView(self, typed: key.output(shift: shift, manual: shiftManual)!, at: at)
         case .delete: break
         default: delegate?.keyboardView(self, action: key.action)
         }
+        // slid from 123 to a mark: back to the letters
+        if let page = landed?.cameFrom, key.id != landed?.key.id, layout.page != page { delegate?.keyboardView(self, action: .page(page)) }
       case .swipeStarted(let id):
         if let track = tracks[id] { track.timer?.invalidate(); track.timer = nil }
         if let log = debugLog, log.isOn, let n = tracks[id]?.number, n > 0 { log.log("swipe-start", [.init("n", .i(n))]) }
         if previewOwner == id { hidePreview() }
       case .swiped(let trace, let id):
         clearTrail()
-        let gesture = lifted?.0 == id ? lifted!.1 : (tracks[id]?.number ?? 0)
+        let gesture = lifted?.id == id ? lifted!.track.number : (tracks[id]?.number ?? 0)
         delegate?.keyboardView(self, swiped: trace, gesture: gesture)
       }
     }
@@ -551,7 +629,7 @@ final class KeyboardView: UIView {
   private func claimPreview(_ key: Key, for id: ObjectIdentifier) {
     hidePreview()
     previewOwner = id
-    guard !layout.form.isPad else { return }  // the iPad's pressed keys darken by themselves
+    guard balloons else { return }  // pressed keys that darken do so by themselves
     balloonKey = key
     keyLayers[key.id]?.backgroundColor = Palette.underBalloon.resolvedColor(with: traitCollection).cgColor
   }
@@ -576,7 +654,8 @@ final class KeyboardView: UIView {
   private func showAlternatives(_ track: Track, for id: ObjectIdentifier) {
     guard case .character = track.key.action else { return }
     track.alternatives = track.key.longPress(shift: shift, manual: shiftManual)
-    track.chosen = 0
+    track.chosen = track.key.menuStart
+    track.menuX = arbiter.points(of: id).last?.x ?? track.key.center.x
     showMenu(track, for: id)
   }
 
@@ -584,7 +663,7 @@ final class KeyboardView: UIView {
   private func showMenu(_ track: Track, for id: ObjectIdentifier) {
     atOnce {
       if previewOwner != id { claimPreview(track.key, for: id) }
-      preview.showAlternatives(track.alternatives, chosen: track.chosen, over: track.key.frame, in: reach, traits: traitCollection)
+      preview.showAlternatives(track.alternatives, chosen: track.chosen, start: track.key.menuStart, over: track.key.frame, in: reach, traits: traitCollection)
     }
   }
 
@@ -592,6 +671,8 @@ final class KeyboardView: UIView {
     // another finger's balloon or menu may have taken the overlay over meanwhile: draw this menu back
     // first, so the choice is read from its own cells (#145)
     if previewOwner != id { showMenu(track, for: id) }
+    // domains are narrower than their key: the choice moves with the finger, from wherever on the key it was held
+    let x = track.key.menu.isEmpty ? x : preview.alternativeCenter(track.key.menuStart) + x - track.menuX
     let i = preview.alternativeIndex(at: x, count: track.alternatives.count)
     guard i != track.chosen else { return }
     track.chosen = i
@@ -665,21 +746,24 @@ final class PreviewLayer: CALayer {
     backgroundColor = Palette.key.resolvedColor(with: traits).cgColor
     text.contentsScale = UIScreen.main.scale
     text.string = s
-    text.font = UIFont.systemFont(ofSize: 35)  // a text layer's own default is Helvetica
-    text.fontSize = 35
+    let size: CGFloat = s.count > 1 ? 22 : 35, line = ceil(size * 1.3)
+    text.font = UIFont.systemFont(ofSize: size)  // a text layer's own default is Helvetica
+    text.fontSize = size
     text.foregroundColor = UIColor.label.resolvedColor(with: traits).cgColor
-    text.frame = CGRect(x: 0, y: (h - 46) * 0.6, width: w, height: 46)
+    text.frame = CGRect(x: 0, y: (h - line) * 0.6, width: w, height: line)
     text.isHidden = false
     isHidden = false
   }
 
-  func showAlternatives(_ alts: [String], chosen: Int, over key: CGRect, in reach: CGRect, traits: UITraitCollection) {
+  /// `start`: the choice that sits over the key, where the finger is.
+  func showAlternatives(_ alts: [String], chosen: Int, start: Int, over key: CGRect, in reach: CGRect, traits: UITraitCollection) {
     text.isHidden = true
     cells.forEach { $0.removeFromSuperlayer() }
     cells = []
-    cellWidth = max(32, key.width)
+    let words = alts.contains { $0.count > 2 }  // domains; "SS" is a letter's capital
+    cellWidth = words ? min(52, (reach.width - 10) / CGFloat(alts.count)) : max(32, key.width)
     let w = cellWidth * CGFloat(alts.count) + 8, h: CGFloat = 50
-    var x = key.minX - 4
+    var x = words ? key.midX - (CGFloat(start) + 0.5) * cellWidth - 4 : key.minX - 4
     x = max(reach.minX + 1, min(reach.maxX - w - 1, x))
     originX = x + 4
     frame = CGRect(x: x, y: max(reach.minY, key.minY - h - 4), width: w, height: h)
@@ -690,17 +774,20 @@ final class PreviewLayer: CALayer {
       c.contentsScale = UIScreen.main.scale
       c.alignmentMode = .center
       c.string = a
-      c.font = UIFont.systemFont(ofSize: 26)
-      c.fontSize = 26
+      let size: CGFloat = words ? 16 : 26
+      c.font = UIFont.systemFont(ofSize: size)
+      c.fontSize = size
       c.cornerRadius = 7
       c.foregroundColor = (i == chosen ? UIColor.white : UIColor.label.resolvedColor(with: traits)).cgColor
       c.backgroundColor = i == chosen ? UIColor.systemBlue.cgColor : nil
-      c.frame = CGRect(x: 4 + CGFloat(i) * cellWidth, y: 6, width: cellWidth, height: 38)
+      c.frame = CGRect(x: 4 + CGFloat(i) * cellWidth, y: words ? 14 : 6, width: cellWidth, height: words ? 22 : 38)
       addSublayer(c)
       cells.append(c)
     }
     isHidden = false
   }
+
+  func alternativeCenter(_ i: Int) -> CGFloat { originX + (CGFloat(i) + 0.5) * cellWidth }
 
   func alternativeIndex(at x: CGFloat, count: Int) -> Int {
     max(0, min(count - 1, Int((x - originX) / max(cellWidth, 1))))
