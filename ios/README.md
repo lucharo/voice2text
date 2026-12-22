@@ -4,9 +4,8 @@ An iPhone and iPad app and keyboard ([#75](https://github.com/lucharo/voice2text
 only one you need, with v2t dictation built in. Speech is transcribed on the device; audio never leaves it.
 The iPad gets its own keyboard layouts, including the full keyboard with a number row on 13-inch iPads.
 
-Status: internal TestFlight testing, with no public invitation. Builds 1 to 3 went to TestFlight on 5 November 2026
-(build 3 is main as of #110), and build 1 ran on an iPhone 17 Pro. Nothing has run on an iPad: the iPad layouts have
-only been rendered off-screen (the installed Simulator runtime offers no iPad). The user guide is
+Status: on the App Store, and each merge to main that changes the app goes to TestFlight. No iPad has been measured. The
+user guide is the
 [iPhone guide](../docs/public/iphone.md), published at <https://v2t.luischav.es/iphone/>.
 
 ## Build and test
@@ -78,7 +77,7 @@ recording strip, Done types the text in place, and the dictation joins History w
 keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
 it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
 while iOS keeps the keyboard running. The same pieces while recording, cleanup and dictionary replacements apply,
-and nothing leaves the device. Either way the keyboard needs Full Access: without it the mic key does nothing. Only
+and nothing leaves the device. Either way the keyboard needs Full Access: without it the mic key only says so. Only
 Nemotron devices dictate this way; elsewhere, and whenever the keyboard cannot record (the model not downloaded or
 failing to load, Lockdown Mode or WebKit refusing the microphone, "This iPhone" chosen while another input takes
 over), the app records:
@@ -415,7 +414,7 @@ What has been checked so far, and how:
 | Autocorrect on real phone taps | `NoisyTypingEval`: the word-aligned phone taps of Vertanen and Kristensson's noisy-typing dataset (CC BY 4.0), 45,757 test words from the participants of seven studies on an iPhone 4 or a Nexus 4, mapped onto the 402 pt layout and typed a word at a time ([AUTOCORRECT.md](AUTOCORRECT.md)) | Of the words tapped wrong, fixes 69.4% (a wrong word 7.6%, the meant word in the bar 84.5%); changes 30 of 25,805 words tapped right. With the taps moved to their keys' centres, fixes 50.3% |
 | Autocorrect, synthetic typos | 200 noisy-tap typos per language; 1,000 correctly typed common words | EN fixes 187, ES 187; changes 0 correct words |
 | Typing rules (capitals, double-space full stop, revert, swipe spacing) | Unit tests, and UI tests driving the keyboard in the Simulator | See the test files |
-| Keystroke latency | Not yet measured on a phone. Provisional target: under one 120 Hz frame (8 ms) of our own handling per key, logged as `latency` in the keyboard. On the Mac, `RealTypoEval` times key + suggestion bar + bold slot over 109,509 keys (release build) | Phone untested. Mac, English and Spanish on, with the Mac loaded by other builds: mean 1.2 ms, p95 3.3 ms, p99 4.2 ms; with #114's spelling-slip search off, in the same run, 0.6, 1.8 and 2.4 ms |
+| Keystroke latency | Target: under one 120 Hz frame (8 ms) of our own handling per key, logged as `latency` in the keyboard. On an iPhone 16 Pro: 5.0 ms median, 11.3 ms p95 over 4,598 keys (12 Dec 2026, #75). On the Mac, `RealTypoEval` times key + suggestion bar + bold slot over 109,509 keys (release build) | Median within it, p95 not. Mac, English and Spanish on, with the Mac loaded by other builds: mean 1.2 ms, p95 3.3 ms, p99 4.2 ms; with #114's spelling-slip search off, in the same run, 0.6, 1.8 and 2.4 ms |
 | Keyboard memory | Not yet measured. Provisional target: 40 MB, well under the ~60 MB commonly reported limit (Apple documents no number) | Untested |
 
 Autocorrect is measured with real fingers only on the noisy-typing dataset's phones of 2010-2012 and one debug

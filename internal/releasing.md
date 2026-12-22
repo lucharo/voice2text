@@ -2,7 +2,7 @@
 
 # Releasing: records
 
-The steps are on the public maintainer page (`docs/maintainers/index.md`). This file keeps how each release actually went, and the fallbacks.
+The steps are on the public maintainer page (`docs/public/maintainers/index.md`). This file keeps how each release actually went, and the fallbacks.
 
 ## Does publication happen in CI?
 

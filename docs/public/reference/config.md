@@ -54,6 +54,11 @@ save_history = true
 keep_last_audio = true
 keep_audio_count = 10
 
+[wake]
+enabled = false
+phrase = "dictate"
+silence_s = 3
+
 [ollama]
 url = "http://localhost:11434"
 ```
@@ -65,7 +70,7 @@ url = "http://localhost:11434"
 | `transcription.live_transcript` | Boolean | Experimental live words in the dictation bubble |
 | `transcription.preview` | `backend`, `nemotron` | Source of preview words; does not change final text |
 | `transcription.preview_language` | `auto` or a code listed below | Language hint for the Nemotron preview |
-| `cleanup.enabled` | Boolean | Enable the cleanup model (new menu-app setups start with `false`) |
+| `cleanup.enabled` | Boolean | Enable the cleanup model (default `true`) |
 | `cleanup.engine` | `mlx`, `ollama`, `apple` | Local in-process MLX, an Ollama server, or Apple Intelligence on this Mac |
 | `cleanup.model` | Model ID or Ollama tag | Blank uses the engine's default |
 | `cleanup.mode` | `casual`, `strict` | [Cleanup behaviour](../guide.md#casual-or-strict-cleanup) |
@@ -77,6 +82,9 @@ url = "http://localhost:11434"
 | `behavior.save_history` | Boolean | Save [transcription history](../guide.md#history) |
 | `behavior.keep_last_audio` | Boolean | Keep recent recordings (`run/recordings/` and `run/last-recording.wav`) |
 | `behavior.keep_audio_count` | Non-negative integer | How many recent recordings to keep (default `10`; `0` keeps none) |
+| `wake.enabled` | Boolean | Start a hands-free dictation when you say the phrase; listens through the Mac's own microphone |
+| `wake.phrase` | Text | What to say (default `dictate`) |
+| `wake.silence_s` | 1 to 60 | Seconds of silence that end such a dictation (default `3`) |
 | `ollama.url` | URL | Ollama endpoint |
 
 ### Dictation shortcut

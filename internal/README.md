@@ -1,7 +1,7 @@
 # Internal notes
 
 Maintainer-only records. They stay in Git but are never built into the docs site (zensical only
-reads `docs/`) or packed into the sdist (`pyproject.toml` lists what the sdist includes). Public
+reads `docs/public/`) or packed into the sdist (`pyproject.toml` lists what the sdist includes). Public
 pages never link here.
 
 | File | Holds |

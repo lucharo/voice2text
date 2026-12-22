@@ -118,7 +118,7 @@ A plain term hints the cleanup model (and is kept only where it sounds like what
 
 ### iCloud sync across Mac, iPhone and iPad
 
-The signed menu app from `brew install --cask voice2text` syncs `dictionary.txt` with the iPhone and iPad app through your private, encrypted iCloud database (**More › Dictionary → Sync with iCloud**, on by default). Edits — by hand, by an agent, or via `v2t dictionary add` — upload within seconds while the menu app runs, and changes from other devices arrive within minutes. Each entry uses last-writer-wins, deletions sync too, and `#` comment lines stay local to the Mac. A self-compiled `v2t menubar install` build cannot use iCloud and notes this under **Dictionary**.
+The signed menu app (Homebrew, the installer or the `.dmg`) syncs `dictionary.txt` with the iPhone and iPad app through your private, encrypted iCloud database (**More › Dictionary → Sync with iCloud**, on by default). Edits — by hand, by an agent, or via `v2t dictionary add` — upload within seconds while the menu app runs, and changes from other devices arrive within minutes. Each entry uses last-writer-wins, deletions sync too, and `#` comment lines stay local to the Mac. A self-compiled `v2t menubar install` build cannot use iCloud and notes this under **Dictionary**.
 
 ## Coding agents { #coding-agents }
 

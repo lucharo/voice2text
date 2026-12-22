@@ -38,7 +38,7 @@ v2t --strict
 | `--cleanup-model` | model ID or Ollama tag | Override the cleanup model |
 | `--no-cleanup` | | Skip LLM cleanup |
 | `--casual` | | Light cleanup, the default |
-| `--strict` | | Also restructure and remove false starts |
+| `--strict` | | Also restructure sentences |
 | `--pause-music` | | Pause media while recording; requires `nowplaying-cli` |
 
 ## transcribe { #transcribe }
