@@ -127,8 +127,9 @@ import XCTest
   /// Without Full Access iOS keeps the keyboard from the microphone and from v2t: the mic key says so.
   func testTheMicKeySaysItNeedsFullAccess() {
     addTeardownBlock { @MainActor in self.allowFullAccess() }  // every other keyboard test needs it, whatever happens here
-    allowFullAccess(false)
-    launch()
+    continueAfterFailure = false
+    allowFullAccess(false)  // adds the keyboard first where it is missing
+    app.launch()  // not launch(), which turns Full Access on for a keyboard that never had it
     showKeyboard()
     key("mic").tap()
     let notice = app.staticTexts["v2t.notice"]
