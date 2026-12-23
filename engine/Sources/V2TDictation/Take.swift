@@ -1,4 +1,5 @@
 import Foundation
+import V2TStore
 
 /// One recording, from the key press on. `hear` comes from the microphone's thread, everything else from the recorder or
 /// from the task that writes it.
@@ -7,17 +8,21 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
     var microphone: String?, switchedTo: String?, isShown = false, isHandsFree = false, isPasted = false
   }
 
-  let id: Int, app: FrontApp?
+  let id: Int, app: FrontApp?, input: any AudioInput
+  /// The wake phrase, where that started it: it is not part of the text.
+  let phrase: String?
   /// Something new to look at: a tenth of a second of audio, or the end.
   let news: AsyncStream<Void>
 
   private let lock = NSLock(), tell: AsyncStream<Void>.Continuation
   private var samples: [Float], told = 0, now = Facts()
   private var loudest: Float = 0, sinceLevel = 0, finished = 0.0
+  /// Samples until silence ends it, how many of them have passed, and what is louder than silence.
+  private var silence: (limit: Int, passed: Int, level: Double)?
 
   /// `earlier`: a cancelled one that goes on.
-  init(_ id: Int, app: FrontApp?, after earlier: Take? = nil) {
-    (self.id, self.app, samples) = (id, app, earlier?.audio() ?? [])
+  init(_ id: Int, app: FrontApp?, from input: any AudioInput, phrase: String? = nil, after earlier: Take? = nil) {
+    (self.id, self.app, self.input, self.phrase, samples) = (id, app, input, phrase ?? earlier?.phrase, earlier?.audio() ?? [])
     (news, tell) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 
@@ -43,6 +48,21 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
       guard sinceLevel >= 320 else { return nil }
       defer { (loudest, sinceLevel) = (0, 0) }
       return loudest
+    }
+  }
+
+  /// From here on, `seconds` without a word are to end it. `floor` is how loud the room is by itself, in dB of full scale.
+  func endOnSilence(of seconds: Int, floor: Double) {
+    lock.withLock { silence = (seconds * 16_000, 0, max(floor + SpeechFinder.margin, SpeechFinder.quietest)) }
+  }
+
+  /// Whether the silence has now lasted that long, once.
+  func hasFallenSilent(with block: [Float]) -> Bool {
+    lock.withLock {
+      guard let (limit, passed, level) = silence, !block.isEmpty else { return false }
+      let quiet = SpeechFinder.level(block) > level ? 0 : passed + block.count
+      silence = quiet >= limit ? nil : (limit, quiet, level)
+      return quiet >= limit
     }
   }
 

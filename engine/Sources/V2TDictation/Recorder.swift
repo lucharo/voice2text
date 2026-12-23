@@ -14,26 +14,43 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
 
   private let queue = DispatchQueue(label: "v2t.recorder", qos: .userInteractive)
   private let microphone: any AudioInput, live: LiveStatus
-  let desktop: any Desktop, isOver: @Sendable (Int) -> Bool
+  let desktop: any Desktop
+  private let keys: @Sendable () -> (any HotkeySource)?
   let folder: StoreFolder, history: History, recordings: Recordings
 
   private var equipment: Equipment, isLoading = (speech: false, cleaner: false)
-  private var take: Take?, writing: Task<Void, Never>?
+  private(set) var wake: WakeListener!
+  private var waking = WakeListener.State.off
+  private var take: Take? { didSet { wake.rest(take != nil) } }
+  private var writing: Task<Void, Never>?
   private var cancelled: Take?
   private var isStopping = false, hasStopped = false, whenDone: [@Sendable () -> Void] = []
-  private var state = State.idle, warning = "", partial = "", notice = "", hasOpenedSettings = false
+  private var state = State.idle, problem = "", warning = "", partial = "", notice = "", hasOpenedSettings = false
 
-  /// `isOver`: `KeyListener.end`.
+  /// `ownMicrophone` is the Mac's own, to listen for the wake phrase with. `keys` are asked for while v2t runs.
   public init(
-    _ equipment: Equipment, in folder: StoreFolder, version: String, microphone: any AudioInput, desktop: any Desktop,
-    isOver: @escaping @Sendable (Int) -> Bool
+    _ equipment: Equipment, in folder: StoreFolder, version: String, microphone: any AudioInput, ownMicrophone: any AudioInput,
+    desktop: any Desktop, keys: @escaping @Sendable () -> (any HotkeySource)?
   ) {
-    (self.equipment, self.folder, self.microphone, self.desktop, self.isOver) = (equipment, folder, microphone, desktop, isOver)
+    (self.equipment, self.folder, self.microphone, self.desktop, self.keys) = (equipment, folder, microphone, desktop, keys)
     history = History(in: folder, version: version)
     recordings = Recordings(in: folder)
     live = LiveStatus(in: folder)
+    wake = WakeListener(ownMicrophone, isInCall: { desktop.isInCall() }, begin: { keys()?.wake() ?? false }) { [weak self] state in
+      guard let self else { return }
+      queue.async {
+        self.waking = state
+        self.publish(self.state, self.problem)
+      }
+    }
     use(equipment)
   }
+
+  /// Dictation `id` is over; false where it was cancelled, and then nothing may be pasted.
+  func isOver(_ id: Int) -> Bool { keys()?.end(id) ?? false }
+
+  /// Call it now and then.
+  func keepOn() { wake.keepOn() }
 
   /// Other settings or models, from the next dictation on. One released before they have loaded waits for them.
   public func use(_ equipment: Equipment) { change { _, _ in equipment } }
@@ -44,6 +61,8 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       equipment = make(equipment, writing)
       let equipment = equipment
       isLoading = (true, equipment.cleaner != nil)
+      let settings = equipment.settings
+      wake.listen(for: settings.wakeEnabled && !isStopping ? settings.wakePhrase : nil, with: equipment.speech)
       Task {
         let problem = await equipment.speech.problem
         loaded(equipment, problem.map { "The speech model did not load: \($0)" }) {
@@ -96,8 +115,9 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     let last = await withCheckedContinuation { done in
       queue.async { [self] in
         isStopping = true
+        wake.listen(for: nil, with: nil)
         if let take, !take.isFinished {
-          microphone.stop(keepOpenFor: 0)
+          take.input.stop(keepOpenFor: 0)
           writing?.cancel()
           take.finish()
           (self.take, writing) = (nil, nil)
@@ -128,6 +148,10 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
         if take?.id != id { open(id) }
         take?.facts.isHandsFree = true
         show()
+      case .wake(let id):
+        open(id, phrase: equipment.settings.wakePhrase)
+        take?.facts.isHandsFree = true
+        show()
       case .stop: stop()
       case .cancel: cancel()
       case .undo(let id):
@@ -144,17 +168,24 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
 
   // MARK: on the queue
 
-  private func open(_ id: Int, after earlier: Take? = nil) {
+  private func open(_ id: Int, phrase: String? = nil, after earlier: Take? = nil) {
     guard !isStopping else { return }
-    let new = Take(id, app: desktop.frontApp(), after: earlier)
+    wake.rest(true)
+    // one the wake phrase started comes back where it was, unless v2t no longer listens there
+    let isWoken = phrase != nil || (earlier?.phrase != nil && waking == .listening)
+    let new = Take(id, app: desktop.frontApp(), from: isWoken ? wake : microphone, phrase: phrase, after: earlier)
     do {
-      let name = try microphone.start(
-        hear: { [live] in if let level = new.hear($0) { live.level(level) } },
+      let name = try new.input.start(
+        hear: { [live, keys] in
+          if let level = new.hear($0) { live.level(level) }
+          if new.hasFallenSilent(with: $0) { keys()?.fallSilent(id) }
+        },
         switched: { [weak self] name in
           guard let self else { return }
           queue.async { self.moved(new, to: name) }
         })
       new.facts.microphone = name
+      if isWoken { new.endOnSilence(of: equipment.settings.wakeSilenceSeconds, floor: wake.floor) }
       take = new
     } catch {
       take = nil
@@ -176,14 +207,14 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
 
   private func stop() {
     guard let take else { return }
-    microphone.stop(keepOpenFor: 0)
+    take.input.stop(keepOpenFor: 0)
     take.finish()
     if isLoading.speech || isLoading.cleaner { publish(.transcribing) }  // which says what it waits for
   }
 
   private func cancel() {
     guard let take else { return }  // it had no text and is over already
-    microphone.stop(keepOpenFor: 0)
+    take.input.stop(keepOpenFor: 0)
     writing?.cancel()
     take.finish()
     (cancelled, self.take) = (take, nil)
@@ -206,7 +237,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
 
   private func publish(_ new: State, _ error: String = "") {
     guard !hasStopped else { return }
-    state = isStopping ? .stopping : new
+    (state, problem) = (isStopping ? .stopping : new, error)
     defer { checkDone() }
     let settings = equipment.settings, isWaiting = state == .transcribing && (isLoading.speech || isLoading.cleaner)
     var status: [String: JSONValue] = [
@@ -218,6 +249,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       "stt_loading": .bool(isLoading.speech), "cleanup_loading": .bool(isLoading.cleaner),
       "config": .text(folder.config.path), "error": .text(error), "warning": .text(warning),
     ]
+    if waking != .off { status["wake"] = .text(waking.rawValue) }
     if state == .recording {
       status["hands_free"] = .bool(take?.facts.isHandsFree == true)
       if !notice.isEmpty { status["notice"] = .text(notice) }

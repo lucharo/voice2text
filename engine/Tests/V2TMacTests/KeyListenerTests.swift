@@ -81,6 +81,16 @@ import V2TStore
     #expect(await answers.first { _ in true } == true)
   }
 
+  @Test func theWakePhraseStartsOneUnlessTheKeyHas() async throws {
+    #expect(listener.wake() && !listener.wake())
+    listener.fallSilent(1)
+    #expect(await next(2) == [.wake(1), .stop])
+    #expect(listener.end(1))
+    _ = try fn(down: true)
+    #expect(!listener.wake())
+    #expect(await next(1) == [.open(2)])
+  }
+
   @Test func endsAHoldItMissedTheEndOf() async throws {
     _ = try fn(down: true)
     #expect(await next(2) == [.open(1), .show])

@@ -16,16 +16,18 @@ public final class Engine: Sendable {
   private let asked: AsyncStream<Request>, ask: AsyncStream<Request>.Continuation
   enum Request: Sendable { case reload, undo, restart, end(End) }
 
-  /// Throws where the settings do not load.
+  /// `ownMicrophone` is the Mac's own, to listen for the wake phrase with. Throws where the settings do not load.
   public init(
-    in folder: StoreFolder, version: String, models: any Models, microphone: any AudioInput, desktop: any Desktop, hearing: Hearing
+    in folder: StoreFolder, version: String, models: any Models, microphone: any AudioInput, ownMicrophone: any AudioInput,
+    desktop: any Desktop, hearing: Hearing
   ) throws {
     (self.folder, self.models) = (folder, models)
     (asked, ask) = AsyncStream.makeStream()
     let settings = try Settings.read(in: folder), link = Link()
     recorder = Recorder(
-      Self.equipment(settings, models), in: folder, version: version, microphone: microphone, desktop: desktop
-    ) { link.keys?.end($0) ?? false }
+      Self.equipment(settings, models), in: folder, version: version, microphone: microphone, ownMicrophone: ownMicrophone,
+      desktop: desktop
+    ) { link.keys }
     keys = hearing(settings.hotkey, { folder.hotkeyIsPaused }) { [recorder] in recorder.perform($0) }
     link.keys = keys
   }
@@ -44,7 +46,10 @@ public final class Engine: Sendable {
     }
     let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
     timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(500))
-    timer.setEventHandler { [keys] in keys.keepOn() }
+    timer.setEventHandler { [keys, recorder] in
+      keys.keepOn()
+      recorder.keepOn()
+    }
     timer.activate()
     defer {
       timer.cancel()

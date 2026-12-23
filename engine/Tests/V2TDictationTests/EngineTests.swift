@@ -40,8 +40,10 @@ private final class Shelf: Models, @unchecked Sendable {
 private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error>) async throws -> Void) async throws {
   try await withDesk(isBare: true) { desk in
     let shelf = Shelf(desk), hand = desk.hand
-    let engine = try Engine(in: desk.folder, version: "1.2.3", models: shelf, microphone: desk.microphone, desktop: desk.mac) {
-      hotkey, _, send in
+    let engine = try Engine(
+      in: desk.folder, version: "1.2.3", models: shelf, microphone: desk.microphone, ownMicrophone: desk.ownMicrophone,
+      desktop: desk.mac
+    ) { hotkey, _, send in
       hand.use(hotkey)
       hand.send = send
       return hand
