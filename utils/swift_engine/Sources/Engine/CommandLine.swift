@@ -22,7 +22,8 @@ public func runEngine(_ arguments: [String], clean: ((String) throws -> [String:
   let folder: URL
   if let models { folder = models } else { folder = try await Parakeet.folder() }
   let loading = now()
-  let parakeet = try Parakeet(models: folder, short: short)
+  let parakeet = try Parakeet(models: folder)
+  if let short { for window in ShortWindow.allCases { try await parakeet.add(window, from: short) } }
   await parakeet.favour(terms)
   var loadSeconds: Double? = now() - loading
 

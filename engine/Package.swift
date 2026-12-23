@@ -23,7 +23,9 @@ let package = Package(
       ]),
     .testTarget(name: "V2TCoreTests", dependencies: ["V2TCore"], resources: [.copy("golden.json")]),
     // the models on Core ML
-    .target(name: "V2TMac", dependencies: ["V2TCore", .product(name: "V2TPieces", package: "V2TKeyboardCore")]),
+    .target(
+      name: "V2TMac", dependencies: ["V2TCore", .product(name: "V2TPieces", package: "V2TKeyboardCore")],
+      resources: [.embedInCode("short-windows.lzma")]),
     .testTarget(name: "V2TMacTests", dependencies: ["V2TMac"]),
   ]
 )
