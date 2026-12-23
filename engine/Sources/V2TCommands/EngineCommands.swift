@@ -32,7 +32,7 @@ struct StopCommand: ParsableCommand {
   func run() throws {
     let console = Console.current
     guard let engine = RunLock.holder(in: console.folder) else {
-      LiveStatus(in: console.folder).clear()
+      LiveStatus.clearOld(in: console.folder)
       console.say("not running")
       throw ExitCode.failure
     }

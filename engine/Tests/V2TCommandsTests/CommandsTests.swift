@@ -77,6 +77,9 @@ struct Golden: Decodable {
     try lock.write(contentsOf: Data("\(pid)".utf8))
     #expect(RunLock.holder(in: desk.store) == nil, "one that has ended leaves its number")
     #expect(flock(lock.fileDescriptor, LOCK_EX | LOCK_NB) == 0)
+    try Data(#"{"pid": 4194304, "state": "idle"}"#.utf8).write(to: desk[".v2t/run/status.json"])
+    #expect(try desk.run(["status"]).out.hasPrefix("off\t"))
+    #expect(desk.text(".v2t/run/status.json") != nil, "the one that starts now may have written it since")
     try LiveStatus(in: desk.store).publish([
       "pid": .int(Int64(pid)), "state": "recording", "stt": "a|b", "cleanup": "off", "mode": "casual", "warning": "low\n input",
     ])
