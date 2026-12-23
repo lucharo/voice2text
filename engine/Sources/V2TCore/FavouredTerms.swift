@@ -39,10 +39,7 @@ public final class FavouredTerms {
     at frame: Int, of frames: Int, emitted: Int, state: State, reply: SpeechStep, blank: Int, maxSymbols: Int,
     joint: (_ frame: Int, _ state: State) throws -> SpeechStep, predict: (_ token: Int, _ state: State) throws -> State
   ) rethrows -> (found: [Found], state: State)? {
-    struct Path {
-      var cost: Double, text: Text, frame: Int, emitted: Int, state: State, found: [Found]
-    }
-    var paths = [Path(cost: 0, text: [], frame: frame, emitted: emitted, state: state, found: [])]
+    var paths = [Path<State>(cost: 0, text: [], frame: frame, emitted: emitted, state: state, found: [])]
     for _ in 0..<Self.budget {
       // the cheapest, and of equals the one found first: `min` keeps the earliest, and paths are kept in order
       guard let cheapest = paths.indices.min(by: { paths[$0].cost < paths[$1].cost }) else { return nil }
@@ -104,4 +101,9 @@ public final class FavouredTerms {
     default: scalar.properties.numericType != nil
     }
   }
+}
+
+/// A term spelled so far, and the decoder where that leaves it.
+private struct Path<State> {
+  var cost: Double, text: FavouredTerms.Text, frame: Int, emitted: Int, state: State, found: [FavouredTerms.Found]
 }
