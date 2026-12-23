@@ -5,9 +5,9 @@ measure what replacing the Python engine would gain. Nothing here is shipped or 
 
 | Folder | What it is | Needs |
 |---|---|---|
-| `Sources/Engine` | `v2t/coreml.py`'s decode on Core ML, cut by the iPhone app's `PieceCutter` (a link), and cleanup's drafting from the input | macOS 13, no packages |
+| `Sources/Engine` | `v2t/coreml.py`'s models on Core ML; the parts that need no model are in [`engine`](../../engine/README.md) | macOS 13 |
 | `Sources/v2t-engine` | the speech-only tool | the same |
-| `cleanup` | the tool with cleanup, on `mlx-swift-lm` and the iPhone app's `V2TCleanup` | macOS 15, Xcode |
+| `cleanup` | the tool with cleanup, on `mlx-swift-lm` and the iPhone app's `V2TCleanup` | macOS 14, Xcode |
 
 ```bash
 swift build -c release --package-path utils/swift_engine
@@ -37,6 +37,3 @@ xcodebuild build -scheme v2t-engine-cleanup -configuration Release -destination 
 It adds `clean`, `clean_s` and `stats` to each line, and `--serve` also takes `{"text": …}` to clean a text as it is. `cleanup/race.py`
 compares its texts and time with Python's; MLX's own versions disagree on near ties, so read a difference beside the
 one between two of them.
-
-`Tests/EngineTests/golden.json` holds what Python does with made-up inputs; `golden.py` rewrites it after a change to
-the Python side, and `tests/test_swift_engine.py` fails until it is run.

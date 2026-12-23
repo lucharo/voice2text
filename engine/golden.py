@@ -1,8 +1,8 @@
-"""What v2t's Python makes of a few made-up inputs, for the Swift engine's tests to match (EngineTests).
+"""What v2t's Python makes of a few made-up inputs, for the Swift engine's tests to match (V2TCoreTests).
 
-    uv run --no-project --python 3.12 --with 'numpy<2.4' --with loguru python utils/swift_engine/golden.py
+    uv run --no-project --python 3.12 --with 'numpy<2.4' --with loguru python engine/golden.py
 
-writes Tests/EngineTests/golden.json; tests/test_swift_engine.py fails when it no longer says what Python does.
+writes Tests/V2TCoreTests/golden.json; tests/test_swift_engine.py fails when it no longer says what Python does.
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-GOLDEN = HERE / "Tests/EngineTests/golden.json"
-sys.path.insert(0, str(HERE.parents[1]))
+GOLDEN = HERE / "Tests/V2TCoreTests/golden.json"
+sys.path.insert(0, str(HERE.parent))
 
-from v2t.backends import PieceDecoder, lookup_decode  # noqa: E402
+from v2t.backends import PieceDecoder, _ChunkedCleanup, lookup_decode  # noqa: E402
 from v2t.coreml import BLANK, PIECE_S, PIECE_SEARCH_S, SAMPLE_RATE, detokenize, tdt_greedy  # noqa: E402
 
 # (samples, loudest value) stretches of noise, 0 for digital silence
@@ -27,6 +27,7 @@ RECORDINGS = [
     [(240_000, 3000)],
     [(200_000, 3000), (2_000, 4), (100_000, 3000)],
     [(150_000, 3000), (5_000, 0), (40_000, 3000), (5_000, 0), (100_000, 3000)],  # the first of two silences
+    [(236_000, 3000), (3_000, 0), (1_000, 3000)],  # a last piece of a fifth of a second
     [(170_000, 2000), (3_000, 9), (190_000, 2000), (2_500, 30), (400_000, 2000), (900, 0), (30_000, 2000)],
 ]
 # per encoder frame, the (token, duration) answers joint gives in turn; the last one repeats
@@ -46,11 +47,26 @@ CLEANED = [
     ([1, 2, 3, 0, 5], [1, 2, 3], 60),  # an end token in the dictation is never taken from it
     ([1, 2], [1, 2, 3], 60),  # too short to look anything up
 ]
+SAID = "um can we can we meet at noon to go over the uh budget for claude code"
+LONG = " ".join(["So the plan is to ship it on Friday and tell everyone about it."] * 12)  # two chunks
+# (dictation, mode, dictionary, the model's (reply, was it still writing at its limit) for each chunk)
+DICTATED = [
+    (SAID, "casual", ["Claude Code"], [(" Can we meet at noon to go over the budget for Claude Code?\n", False)]),
+    (SAID, "casual", [], [("We should meet at noon to go over the budget for Claude Code, please.", False)]),  # other words
+    (SAID, "strict", [], [("Can we meet at noon to go over the budget for Claude Code?", False)]),
+    (SAID, "strict", [], [("Yes.", False)]),  # an answer, not a cleanup
+    (SAID, "casual", [], [("  ", False)]),
+    (SAID, "casual", [], [("Can we meet at noon to go over the budget for", True)]),
+    (LONG, "strict", [], [("The plan the plan the plan", True), (LONG[: len(LONG) // 4].replace("So the", "The") + "\n", False)]),
+    ("i think we should i think we could push it", "casual", [], [("I think we could push it.", False)]),  # few words, all said
+    ("open cloud code now", "casual", ["Claude Code"], [("Open Claude Code now.", False)]),  # misheard
+    ("", "casual", [], []),
+]
 VOCAB = {4: "\u2581go", 5: "\u2581Hel", 6: "lo", 7: ",", 8: "\u2581wor", 9: "ld"}
 
 
 def noise(stretches) -> np.ndarray:
-    """Repeatable noise, made the same way in EngineTests.swift."""
+    """Repeatable noise, made the same way in CoreTests.swift."""
     x, out = 1, []
     for samples, loudest in stretches:
         for _ in range(samples):
@@ -109,6 +125,24 @@ def looked_up(source, script, limit) -> dict:
     return {"source": source, "script": script, "limit": limit, "tokens": tokens, "calls": model.calls}
 
 
+def cleaned(text, mode, vocabulary, replies) -> dict:
+    class Replying(_ChunkedCleanup):
+        def _generate(self, chunk, mode):
+            chunks.append(chunk)
+            reply, limited = replies[len(chunks) - 1]
+            return reply, None, limited
+
+    chunks: list[str] = []
+    model = Replying()
+    model.vocabulary = tuple(vocabulary)
+    clean, _, _ = model.cleanup(text, mode)
+    return {
+        "text": text, "mode": mode, "vocabulary": vocabulary, "chunks": chunks,
+        "replies": [{"text": reply, "limited": limited} for reply, limited in replies],
+        "clean": clean, "stats": model.last_stats,
+    }
+
+
 def golden() -> dict:
     tdt = [(answers, *decoded(answers)) for answers in SPOKEN]
     return {
@@ -118,6 +152,7 @@ def golden() -> dict:
             for answers, tokens, fed in tdt
         ],
         "lookup": [looked_up(*case) for case in CLEANED],
+        "cleanup": [cleaned(*case) for case in DICTATED],
         "vocab": {str(token): piece for token, piece in VOCAB.items()},
     }
 

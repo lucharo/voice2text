@@ -30,16 +30,3 @@ public func detokenize(_ tokens: [Int], _ vocab: [Int: String]) -> String {
   tokens.map { vocab[$0] ?? "" }.joined().replacingOccurrences(of: "\u{2581}", with: " ")
     .trimmingCharacters(in: .whitespacesAndNewlines)
 }
-
-/// The pieces of a recording longer than one 15 s window, as ranges covering all of `samples`: cut as the iPhone app
-/// cuts, but searching the Mac's 3 s around each 12 s mark, not 2.9 s.
-public func pieces(_ samples: [Float]) -> [Range<Int>] {
-  let cutter = PieceCutter(searchSeconds: 3)
-  var ranges: [Range<Int>] = [], start = 0
-  while let cut = cutter.cut(samples[start...]) {
-    ranges.append(start..<start + cut)
-    start += cut
-  }
-  if start < samples.count { ranges.append(start..<samples.count) }
-  return ranges
-}
