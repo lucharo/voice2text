@@ -62,6 +62,7 @@ private actor Counting: SpeechModel {
     lengths.append(samples.count)
     return " piece \(lengths.count) "
   }
+  func favour(_ terms: [String]) {}
 }
 
 /// Gives `replies` in order; past the last one it fails.
