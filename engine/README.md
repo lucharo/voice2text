@@ -9,8 +9,8 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 |---|---|---|
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`), the last recordings, and what the running engine says it does | Foundation, SQLite |
-| `V2TDictation` | from a key press to the pasted text (`v2t/app.py`); so far the hotkey, Esc and Cmd+Z | Foundation |
-| `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey and the microphone; next the other models and pasting | Apple's frameworks |
+| `V2TDictation` | from a key press to the pasted text (`v2t/app.py`): `Engine`, which the program runs | Foundation |
+| `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey and the microphone, pasting, pausing music; next the other models | Apple's frameworks |
 
 The first three import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
@@ -45,6 +45,10 @@ goes by the keys and their times alone, so it answers at once however long the m
 
 `Microphone` hears one device at the rate that runs at and gives 16 kHz mono, so nothing has to guess the rate as Python's
 does (#241). When that device goes away in the middle of a dictation, the new default one takes over.
+
+`Engine` puts these together. It loads the `Models` it is given, hears the Mac app's signals as Python's does, and has the
+`Recorder` do what the keys ask. A `Dictation` is transcribed and cleaned while it is still being recorded. `Desktop` is the
+Mac around it, for the tests to replace: the app in front, the clipboard, the music.
 
 ## Tests
 
