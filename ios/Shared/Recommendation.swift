@@ -2,8 +2,8 @@ import Foundation
 import UIKit
 import V2TSpeech
 
-/// The one speech model and cleanup this iPhone or iPad gets. There is no catalogue: each hardware class has a single
-/// choice, grounded in what was measured on an iPhone 16 Pro (#52, #85, #67) and on FluidAudio's known limits.
+/// The speech model and cleanup this iPhone or iPad gets, grounded in what was measured on an iPhone 16 Pro (#52, #85,
+/// #67) and on FluidAudio's known limits, and the other speech model it can pick.
 struct Recommendation: Equatable {
   /// The model itself is chosen in V2TSpeech, which other apps share.
   typealias Speech = SpeechEngine.Model
@@ -21,17 +21,25 @@ struct Recommendation: Equatable {
   }
 
   let speech: Speech
+  /// The speech models to pick from in Advanced: the device's own, and Cohere Nano where the default is Nemotron. Its
+  /// Core ML port has run on an iPhone 16 Pro only, so the older chips keep their one model.
+  var speechChoices: [Speech] { tier == .full ? [speech, .cohereNano] : [speech] }
   let cleanup: Cleanup
   /// Why, in a sentence the user sees.
   let reason: String
   /// The part of `reason` about the speech model alone, without what it says about Apple Intelligence cleanup,
   /// for when the downloaded cleanup model is in use instead (#343); empty when `reason` does not mention cleanup.
   var speechReason = ""
-  /// `reason` for the cleanup in use: with the downloaded model, the speech part and a line about that model.
-  func reason(for cleanup: Cleanup) -> String {
-    guard cleanup == .localModel, !speechReason.isEmpty else { return reason }
-    return speechReason + " \(Self.localCleanupName) tidies punctuation on this \(deviceName) (Qwen2.5 0.5B, under Cleanup model below)."
+  /// `reason` for the models in use: with the downloaded cleanup, the speech part and a line about that model; with
+  /// Cohere Nano, its own measurements instead of the device's default's.
+  func reason(for cleanup: Cleanup, speech used: Speech) -> String {
+    guard !speechReason.isEmpty else { return reason }
+    let measured = used == .cohereNano ? Self.cohereNanoReason : speechReason
+    guard cleanup == .localModel else { return reason.replacing(speechReason, with: measured) }
+    return measured + " \(Self.localCleanupName) tidies punctuation on this \(deviceName) (Qwen2.5 0.5B, under Cleanup model below)."
   }
+  /// The phone's numbers from its bench (v4 decoder), the dictations' from the grid (internal/faq-evidence.md).
+  static let cohereNanoReason = "Measured on an iPhone 16 Pro: 1.5% of words wrong on clear English, 3.4% on harder English, 3.6% on Spanish, text ready about 0.3 s after you stop, before any cleanup. On 90 real dictations, on a Mac, it got a fifth fewer words wrong than Nemotron."
   /// Whether this model of iPhone is the one the phone measurements ran on.
   let measured: Bool
   /// "iPhone" or "iPad", for the words the user sees.
@@ -40,8 +48,6 @@ struct Recommendation: Equatable {
   /// told to turn it on.
   var appleIntelligenceCompatible = true
   var tier = Tier.full
-
-  var speechName: String { speech.displayName }
 
   var downloadMB: Int { speech.downloadMB }
 
@@ -141,7 +147,7 @@ struct Recommendation: Equatable {
     let device = d.deviceName
     let speech = Speech.forDevice(appleIntelligenceCompatible: d.appleIntelligenceCompatible)
     if d.appleIntelligenceCompatible {
-      let measured = "Measured on an iPhone 16 Pro: the fewest mistakes of the phone models tested (1.7% of words wrong on clear English, 3.4% on harder English, 3.4% on Spanish), text ready about 0.1 s after you stop, or about 1 to 1.5 s with Apple Intelligence cleanup."
+      let measured = "Measured on an iPhone 16 Pro: 1.7% of words wrong on clear English, 3.4% on harder English, 3.4% on Spanish, text ready about 0.1 s after you stop, or about 1 to 1.5 s with Apple Intelligence cleanup."
       var r = Recommendation(
         speech: speech,
         cleanup: d.appleIntelligence ? .appleIntelligence : .dictionaryOnly,

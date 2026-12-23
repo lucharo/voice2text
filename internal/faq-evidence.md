@@ -498,7 +498,7 @@ _Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets o
 
 ## Can the speech model itself favour the words in my dictionary?
 
-**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, off by default). On
+**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, on by default since 23 Dec 2026). On
 91 of the maintainer's dictations with 326 terms loaded, terms right in the pasted text rose from 75.6% to 88.4% (65
 to 76 of 86 uses; 12.8 points, 95% interval 5.7 to 25.5, resampling dictations; 9 dictations gained, none lost). That
 is after his dictionary replacements, which already fix some misses; the speech model alone went from 57.0% to 74.4%.
@@ -566,7 +566,8 @@ takes the download from 0.53 to 0.45 GB. It is not timed on a phone. The encoder
 is where it belongs: its [model card](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) gives 41 ms
 there and 141 ms on the GPU of an M5 Pro.
 
-TestFlight builds offer it in **Settings › Developer › Speech model**, in verbatim mode; no device gets it by default.
+The iPhone app offers it in **Settings › Advanced › Speech model** on devices that can run Apple Intelligence, in
+verbatim mode; no device gets it by default.
 The app fetches 454 MB, only the files it loads: FluidAudio's own list adds 55 MB of word timings. With several
 languages ticked, Nano finds the one spoken.
 

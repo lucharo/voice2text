@@ -286,7 +286,7 @@ struct ModelRow: View {
       Image(systemName: icon).font(.title2).foregroundStyle(color)
       VStack(alignment: .leading, spacing: 4) {
         Text("Speech model").foregroundStyle(.primary)
-        Text("\(dictation.recommendation.speechName) · \(dictation.recommendation.downloadMB) MB, once")
+        Text("\(dictation.speech.displayName) · \(dictation.speech.downloadMB) MB, once")
           .font(.footnote).foregroundStyle(.secondary)
         switch dictation.engineState {
         case .downloading(let p):

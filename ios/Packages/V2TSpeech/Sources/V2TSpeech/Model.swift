@@ -4,16 +4,13 @@ import FoundationModels
 #endif
 
 extension SpeechEngine {
-  /// The speech model a device runs. There is no catalogue: each hardware class has a single choice, grounded in
-  /// what was measured on an iPhone 16 Pro (#52, #85, #67) and on FluidAudio's known limits. The v2t app's
-  /// `Recommendation` adds the cleanup, the tier and the words the user sees.
+  /// The speech model a device runs. Each hardware class has one default, grounded in what was measured on an
+  /// iPhone 16 Pro (#52, #85, #67) and on FluidAudio's known limits. The v2t app's `Recommendation` adds the other
+  /// model it offers, the cleanup, the tier and the words the user sees.
   public enum Model: String, Sendable, CaseIterable {
     case nemotron, parakeet
-    /// Cohere Transcribe 2 Nano: no device's choice, only for an app that offers it to try (`onTrial`).
+    /// Cohere Transcribe 2 Nano: no device's default, only for an app that offers it.
     case cohereNano
-
-    /// Offered to try, never recommended for a device.
-    public var onTrial: Bool { self == .cohereNano }
 
     /// Nemotron on Apple Intelligence-compatible devices; Parakeet on the rest, because FluidAudio reports its int8
     /// Unified encoders failing to load on the A16 chip (FluidAudio #828) and calls other earlier chips unverified.
