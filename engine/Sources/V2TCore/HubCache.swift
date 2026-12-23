@@ -64,7 +64,8 @@ public struct HubCache: Sendable {
   }
 
   /// `elsewhere`, another app's copy of the model, when every file is there; else this cache's folder, downloaded first
-  /// if need be. The other app may have taken another commit, so its files' sizes are not compared.
+  /// if need be. `elsewhere` must be an app's that puts a file in place only once it is whole, as FluidAudio does (it
+  /// compares the size, then moves the file). Its sizes are not compared here: it may have taken another commit.
   public func folder(
     of model: HubModel, elsewhere: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }
   ) async throws -> URL {
