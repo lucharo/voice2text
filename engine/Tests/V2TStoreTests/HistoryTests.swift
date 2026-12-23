@@ -8,7 +8,7 @@ private let row: History.Record = ["raw": "one", "clean": "One.", "streamed": tr
 /// The row as Python's `append_history` takes it.
 private let pythonRow = #"config.append_history({"raw": "one", "clean": "One.", "streamed": True, "audio_s": 2.5, "mood": {"a": 1}})"#
 
-extension JSONValue: @retroactive ExpressibleByDictionaryLiteral {
+extension JSONValue: ExpressibleByDictionaryLiteral {
   public init(dictionaryLiteral elements: (String, JSONValue)...) { self = .object(.init(uniqueKeysWithValues: elements)) }
 }
 
