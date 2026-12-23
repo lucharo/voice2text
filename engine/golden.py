@@ -69,7 +69,7 @@ DICTATED = [
 ASKED = [
     (SAID, "casual", ["Claude Code"]),
     ("El caf\u00e9 est\u00e1 fr\u00edo.", "strict", []),
-    ("\u6211\u4eec\u4e0b\u5468\u4e94\u4e0b\u5348\u4e09\u70b9\u5f00\u4f1a", "casual", []),  # one word to a space-counter
+    ("\u6211\u4eec\u3000\u4e0b\u5468\u4e94\u3000\u4e0b\u5348\u4e09\u70b9\u5f00\u4f1a", "casual", []),  # few words to a space-counter
 ]
 # A vocabulary for the dictionary's words, starting words with a space as FluidAudio's file does; "" is the blank.
 PIECES = [" cl", "awed", "aude", " and", " an", "th", "ropic", " code", "s", " kat", " cat", " sat", " uh", " ab",
