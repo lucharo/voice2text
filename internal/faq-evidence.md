@@ -498,7 +498,7 @@ _Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets o
 
 ## Can the speech model itself favour the words in my dictionary?
 
-**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, off by default). On
+**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, on by default since 23 Dec 2026). On
 91 of the maintainer's dictations with 326 terms loaded, terms right in the pasted text rose from 75.6% to 88.4% (65
 to 76 of 86 uses; 12.8 points, 95% interval 5.7 to 25.5, resampling dictations; 9 dictations gained, none lost). That
 is after his dictionary replacements, which already fix some misses; the speech model alone went from 57.0% to 74.4%.
@@ -610,6 +610,14 @@ a 95% interval over dictations. The wait is the median over the 73 dictations of
 | Nemotron Unified INT8 (iPhone's model) | 4.94% | – |
 | Parakeet v3 Core ML | 5.19% | +0.24 (−0.25 to +0.80), 24 better, 35 worse |
 
+The iPhone app moved to FluidAudio 0.18.8 on 2026-12-23, with a newer Nano decoder (v5, INT8). The same 466 pieces with it:
+
+| With FluidAudio 0.18.8 | Words wrong | Against Nemotron, also on 0.18.8 | Against its own row above |
+|---|--:|--:|--:|
+| Nano, finding the language itself (as in the app) | 3.90% | −0.95 (−1.43 to −0.44), 41 better, 18 worse | −0.05 (−0.15 to +0.03) |
+| Nano, told English | 3.96% | −0.90 (−1.38 to −0.37), 42 better, 19 worse | +0.01 (−0.08 to +0.09) |
+| Nemotron Unified INT8 | 4.85% | – | −0.09 (−0.41 to +0.23) |
+
 - Wispr Flow is itself a speech model. Where it misheard, a model that heard right is counted wrong, so the order and
   the gaps count, not the levels.
 - Whisper turbo gets more than 30% of the words wrong on 13 of the 90. On the worst of them it writes about twice as
@@ -623,7 +631,7 @@ a 95% interval over dictations. The wait is the median over the 73 dictations of
 - `own_voice.py score` and `score --pieces` ([`utils/asr_grid/README.md`](../utils/asr_grid/README.md)), [PR #402](https://github.com/lucharo/voice2text/pull/402).
 - The recordings, texts and per-dictation results stay under `~/.v2t/eval` on the maintainer's Macs.
 
-_Created: 2026-12-22 · Verified: 2026-12-22 against `~/.v2t/eval/grid/results/own-voice` and `own-voice-pieces` on Max._
+_Created: 2026-12-22 · Verified: 2026-12-23 against `~/.v2t/eval/grid/results/own-voice` and `own-voice-pieces` (with its `fluidaudio-0.18.8` folder) on Max._
 
 ## How does Cohere Transcribe 2 Nano do on Voice Arena's dictation edits, and which dictation setup scores best?
 
@@ -790,3 +798,51 @@ as "spread" (#204) or fast-tap misses (#140) need the debug log from real finger
 - The keyboard review on #226 (issuecomment-7265936473); #237 for the 33.5 ms.
 
 _Created: 2026-12-01 · Verified: 2026-11-30 on iPhone L · Scope/version: main after #230._
+
+## Would v2t gain from an engine in Swift?
+
+**Short answer:** a simpler install, and little speed. A Swift tool running the same models writes the same words. Against
+the Python engine with #410's two fixes it starts in 0.71 of the time (about 0.3 s less, once per launch) and transcribes in 0.97 of
+the time, 8 ms on the median dictation. Python's packages take about 816 MB on disk; the Swift tools take 24 MB with cleanup.
+
+All on an M1 Max with 64 GB, both engines on the same model files, clips interleaved.
+
+| Parakeet v3, whole clips | Clips | Swift's text identical to Python's | Words wrong, either | Swift's time / Python's before #410 |
+|---|--:|--:|--:|--:|
+| LibriSpeech clean | 150 | 150 | 1.71% | 1.00 |
+| LibriSpeech other | 150 | 150 | 4.10% | 0.98 |
+| FLEURS Spanish | 150 | 150 | 3.43% | 0.98 |
+| The maintainer's own dictations | 90 | 90, then 89 | 5.20% | 0.86 |
+
+Every set ran twice. The one text that differed has the same words with other punctuation and capitals, from a cut that was a near tie.
+
+The own-voice gap was Python's slow search for a cut on clips over 15 s, which #410 fixed: on 45 of those dictations Swift then took
+0.97 of Python's time (0.95 under 15 s, 0.97 from 30 s), and all 45 texts were the same in Swift, the fixed Python and the
+old one. Live dictation decodes pieces while the speaker talks, so even less of this reaches a user.
+
+| Process start to first text, median | Python before #410 | Python after #410 | Swift |
+|---|--:|--:|--:|
+| Speech, old and new Python in one run | 1.19 s | 0.90 s | |
+| Speech, new Python and Swift in one run | | 1.05 s | 0.72 s |
+| Speech and cleanup | 3.3 s | not measured | 2.4 s |
+
+Load differed between the runs, so compare along a row. Each ran the engine alone; the app adds its own start. Peak memory was 0.085 GB for Python and 0.047 GB for Swift
+with speech alone, 2.58 and 2.48 GB with cleanup; macOS does not count Core ML's model memory in either.
+
+**Cleanup** (Qwen3.5 0.8B on MLX) makes the same number of mistakes, and its texts differ from Python's as often as Python's do
+between two MLX versions. It took 1.37 times as long as today's Python, but 1.12 times as long as Python on the MLX
+version nearest to mlx-swift's, so most of that is the MLX version.
+
+**FluidAudio's own Parakeet v3** in place of a port of `v2t/coreml.py`: 1.90, 3.91, 4.01 and 4.96% words wrong on the four
+sets, so better on two and worse on two, and 0.94 to 1.20 of Python's time.
+
+Not tested: recording live from the microphone, any speech model but Parakeet v3 in Swift on the Mac, any Mac but the M1 Max.
+
+### Sources
+
+- [`utils/swift_engine/README.md`](../utils/swift_engine/README.md): the tools, `cold.py` and `cleanup/race.py`.
+- `grid.py race` with tags `swift-acc`, `swift-time` and `after-fix`, kept in `~/.v2t/eval/grid/races` on Max. The
+  same engine raced against itself read 0.96 to 1.03.
+- Issue #370 lists what a full port would still have to move.
+
+_Created: 2026-12-23 · Verified: 2026-12-23 on Max, load 10 to 25 · Scope/version: #408 and #410._

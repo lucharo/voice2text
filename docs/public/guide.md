@@ -116,13 +116,11 @@ v2t dictionary apply transcript.txt
 
 A plain term hints the cleanup model (and is kept only where it sounds like what you said). A `heard => written` entry applies a case-insensitive whole-word replacement after cleanup, including when cleanup is off. Replacements apply longest heard side first (`new york => NYC` before `york => Yorkshire`), and duplicate lines for the same heard side are ignored. `apply` tests replacements on a file or standard input.
 
-By default the dictionary acts after the speech model. To let the speech model use it too, turn on `favour_dictionary` (experimental, for the default Parakeet v3 on Core ML):
+The default speech model (Parakeet v3 on Core ML) uses the dictionary too: where a term, or the written side of a replacement, sounds nearly as likely as the model's own guess, it writes the term. To have the dictionary act only after the speech model:
 
 ```bash
-v2t config set transcription.favour_dictionary true
+v2t config set transcription.favour_dictionary false
 ```
-
-Where a term, or the written side of a replacement, sounds nearly as likely as the model's own guess, the model then writes the term.
 
 ### iCloud sync across Mac, iPhone and iPad
 

@@ -53,13 +53,27 @@ import UIKit
     }
   }
 
+  /// Something else on screen changed first in the same turn, as when a letter is typed.
+  @Test func lettersChangeAtOnceAfterAnotherChange() async throws {
+    try await shown { view in
+      let other = CALayer()
+      view.superview?.layer.addSublayer(other)
+      view.setShift(.off, manual: false)
+      CATransaction.flush()
+      #expect(animated(view.layer) == [])
+    }
+  }
+
   // MARK: the balloon
 
   /// A finger at a key's centre.
   final class Finger: UITouch {
     var point = CGPoint.zero
     override func location(in view: UIView?) -> CGPoint { point }
-    override var timestamp: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    let landed = ProcessInfo.processInfo.systemUptime
+    /// When it lifted, for a lift that arrives late.
+    var lifted: TimeInterval?
+    override var timestamp: TimeInterval { lifted ?? ProcessInfo.processInfo.systemUptime }
   }
 
   func finger(on id: String, _ view: KeyboardView) throws -> Finger {

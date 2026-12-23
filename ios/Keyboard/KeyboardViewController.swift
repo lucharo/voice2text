@@ -44,6 +44,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// iOS hands back nil then, and reading it straight crashes the keyboard (as the debug log UI test found).
   private var documentID: UUID? { (textDocumentProxy as? NSObject)?.value(forKey: "documentIdentifier") as? UUID }
   private var decoders: [SwipeDecoder] = []
+  /// Which keys start a dictation, from Settings › Keyboard.
+  private var dictationKeys = DictationKeys.inUse
   private var keyboardView: KeyboardView!
   private let bar = SuggestionBar()
   private let panel = RecordingPanel(isCompact: UIDevice.current.userInterfaceIdiom == .phone)
@@ -55,6 +57,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var heightConstraint: NSLayoutConstraint?
   private var keysHeightConstraint: NSLayoutConstraint?
   private let haptics = UIImpactFeedbackGenerator(style: .light)
+  /// Space turning into the dictation key under a held finger: heavier than a key's tap, to be told from it unseen.
+  private let holdHaptic = UIImpactFeedbackGenerator(style: .medium)
   private let decodeQueue = DispatchQueue(label: "v2t.swipe", qos: .userInteractive)
   /// Bumped by every edit, cursor move or host change: a swipe still decoding when it moves is dropped, so its
   /// word never lands in another place or after a later key.
@@ -71,7 +75,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// Contact names and no-shortcut phrases from the system's supplementary lexicon.
   private var systemWords = Set<String>()
   /// Open while the user searches emoji: the keys type into it instead of the document.
-  private var emojiSearch: EmojiSearchBar? { didSet { searchShift = false } }
+  private var emojiSearch: EmojiSearchBar? { didSet { searchShift = false; syncSpace() } }
   /// Emoji search's own one-tap shift.
   private var searchShift = false
   /// The emoji keywords by language, memory-mapped: the bar's emoji and emoji search.
@@ -150,7 +154,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     view.backgroundColor = .clear
     // iOS disables its own dictation key (the mic below the keyboard on Face ID iPhones): v2t's mic key dictates
     hasDictationKey = true
-    keyboardView = KeyboardView(layout: layout)
+    keyboardView = KeyboardView(layout: layout, spaceDictates: dictationKeys.holdsSpace)
     keyboardView.delegate = self
     keyboardView.clipsToBounds = false
     bar.onPick = { [weak self] word, slot in
@@ -267,7 +271,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         historyPanel?.status = DictationState.doneLabel(elapsed: 1.4)
       } else if p == "done" {
         bar.showNotice(DictationState.doneLabel(elapsed: 1.4), for: 600)  // UI tests: the bar once the text is in
-      } else {
+      } else if p != Settings.previewWhenAsked {
         panel.preview = true
         showDictation(DictationState(rawValue: p).flatMap { $0 == .listening ? nil : $0 } ?? .listening)
       }
@@ -280,7 +284,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     releaseEdgeTouches()
-    if hasFullAccess { haptics.prepare() }  // the first key's tap comes with the key too
+    if hasFullAccess {
+      haptics.prepare()  // the first key's tap comes with the key too
+      if dictationKeys.holdsSpace { holdHaptic.prepare() }
+    }
     setUpLocalDictation()
   }
 
@@ -335,7 +342,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let form = KeyboardForm.choose(isPad: iPad, width: width, screenShortSide: shortSide)
     // iOS draws its own globe below the keyboard on Face ID iPhones; the emoji key then takes our globe's slot
     return KeyboardLayout(width: width, page: page, language: language, form: form, landscape: landscape && form.isPad == iPad,
-                          currency: Locale.current.currencySymbol, nextKeyboardKey: Settings.shared.previewGlobeKey ?? needsInputModeSwitchKey,
+                          currency: Locale.current.currencySymbol, nextKeyboardKey: Settings.shared.previewGlobeKey ?? needsInputModeSwitchKey, micKey: dictationKeys.mic,
                           field: keysField, region: Locale.current.region?.identifier, decimalSeparator: Locale.current.decimalSeparator)
   }
 
@@ -387,13 +394,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     myDetails = MyDetails.load(from: settings.defaults)
     engine.learned = userWords()
     applyPersonalLearning(reload: true)
+    let keys = DictationKeys.inUse, keysChanged = keys != dictationKeys
+    dictationKeys = keys
     let wanted = settings.suggestionLanguages.map(\.rawValue)
     if settings.layoutLanguage != language || engine.suggester.lexicons.map(\.language) != wanted {
       language = settings.layoutLanguage
       let lexicons = settings.suggestionLanguages.compactMap { LexiconStore.load($0) }
       engine.replaceLayout(with: Suggester(lexicons: lexicons, layout: keyboardView.layout))
       relayout(page: .letters)
+    } else if keysChanged {
+      relayout(page: keyboardView.layout.page)
     }
+  }
+
+  /// Holding space dictates when that is on, except in emoji search, where the mic key does nothing.
+  private func syncSpace() {
+    keyboardView.spaceDictates = dictationKeys.holdsSpace && emojiSearch == nil
   }
 
   /// Connects or detaches the on-device personal word/pair store according to Full Access and the app's switch (#191).
@@ -442,6 +458,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let layout = makeLayout(width: view.bounds.width, page: page)
     dlog("page", [.init("page", .s("\(page)")), .init("form", .s("\(layout.form)")), .init("width", .d(Double(layout.width)))])
     keyboardView.setLayout(layout)
+    syncSpace()
     bar.showsDismiss = !layout.form.isPad
     updateHeight()
     keysHeightConstraint?.constant = layout.height
@@ -635,7 +652,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                         .init("autocorrect", .b(t.autocorrect)), .init("capitalization", .s("\(t.capitalization)")),
                         .init("return", .i((p.returnKeyType ?? .default).rawValue))])
     }
-    keyboardView.returnLabel = Self.returnLabel(p.returnKeyType ?? .default, language)
     let numeric = [.numberPad, .decimalPad, .numbersAndPunctuation, .phonePad, .asciiCapableNumberPad].contains(type)
     fieldNumeric = numeric
     field = Self.field(type)
@@ -649,17 +665,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
-  static func returnLabel(_ t: UIReturnKeyType, _ lang: KeyboardLanguage) -> String {
-    let names = lang.info.returnActions  // go, search, send, next, done, join
-    switch t {
-    case .go: return names[0]
-    case .search, .google, .yahoo: return names[1]
-    case .send: return names[2]
-    case .next: return names[3]
-    case .done: return names[4]
-    case .join: return names[5]
-    default: return lang.info.returnKey
-    }
+  /// The return key this field asks for. After a letter, called only once the letter is on its way (`refreshBar`).
+  private func syncReturnKey() {
+    keyboardView.returnKey = ReturnKey(textDocumentProxy.returnKeyType ?? .default, language, isPad: keyboardView.layout.form.isPad,
+                                       waits: returnKeyWaits)
+  }
+
+  /// The field takes return only once it has text, as a search or message field may ask.
+  private var returnKeyWaits: Bool {
+    emojiSearch == nil && !keyboardView.layout.form.isPad && textDocumentProxy.enablesReturnKeyAutomatically == true
+      && !textDocumentProxy.hasText
   }
 
   /// Runs an engine edit without treating the resulting text change as the host's. Logs how long our own
@@ -788,6 +803,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// The bar's words, from the text as it is now.
   private func refreshBar() {
     barIsStale = false
+    syncReturnKey()
     let r0 = CACurrentMediaTime()
     let suggestions = engine.suggestions()
     let r1 = CACurrentMediaTime()
@@ -851,7 +867,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     switch action {
     case .space:
       edit(returnToLetters: true) { $0.space(now: CACurrentMediaTime()) }
-    case .returnKey: edit { $0.returnKey() }
+    case .returnKey: if !returnKeyWaits { edit { $0.returnKey() } }
     case .shift: engine.shiftTap(now: CACurrentMediaTime()); refreshKeys(); refreshBarAfterSending()
     case .capsLock: engine.capsLockTap(); refresh()
     case .tab: edit { $0.character("\t") }
@@ -868,6 +884,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     guard emojiSearch == nil, historyPanel == nil else { return }
     haptics.impactOccurred()
     showHistory(true)
+  }
+
+  func keyboardViewSpaceWillDictate(_ v: KeyboardView) {
+    if hasFullAccess { holdHaptic.impactOccurred() }
   }
 
   func keyboardViewDelete(_ v: KeyboardView, wholeWord: Bool) {
@@ -1231,6 +1251,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   private func startDictation() {
     if historyPanel != nil { showHistory(false) }
+    if Settings.shared.previewRecording == Settings.previewWhenAsked {
+      panel.preview = true
+      return showDictation(.listening)
+    }
     // without it iOS keeps the keyboard from the microphone and from the v2t app
     guard hasFullAccess else { return bar.showNotice("Allow Full Access in Settings to dictate", for: 4) }
     // a new request, whether or not its listening state is ever seen here (the app hand-off): no old timing

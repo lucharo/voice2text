@@ -68,6 +68,12 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 
 ### Dictation from the keyboard
 
+On the iPhone's keys, holding space for 0.35 s and letting go is a tap on the mic key; a slide of more than 10 pt
+moves the cursor instead (`KeyboardView.dictationHold`, `holdDrift`). **Settings › Keyboard › Dictate with** adds
+the red mic key or replaces the hold with it. The mic key and the hold do the same, so "the mic key" below means either.
+UI tests run with the mic key (`V2T_DICTATE_WITH`, set by `XCUIApplication.v2t()`) and leave the setting alone,
+except the one that tries it, which ends on the default.
+
 **Settings › Advanced › Dictate in the keyboard** is off by default: iOS
 suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
 audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
@@ -311,7 +317,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `power` | lowPower, thermal, battery, charging | Low Power Mode or the thermal state changed while the keyboard was open, and after each `resume` |
 | `stray` | p (in the keys' coordinates), in (the view it landed in) | a finger lands on the keyboard off the keys (`StrayTouchLog`) |
 | `lost` | p (in the keys' coordinates), cancelled, by (the gesture recognisers the touch went to, as class:state, `:delays` when one holds touches back) | a finger lands on the keys but its start never reaches them, half a second after it lifts (`StrayTouchLog`) |
-| `up` | n, key, liftKey, p, ms, travel, verdict (tap, slide (typed the key it lifted over), off (slid off, nothing typed), swipe, accent, trackpad, rolled, cancelled), path (24 points) | it lifts |
+| `up` | n, key, liftKey, p, ms, travel, verdict (tap, slide (typed the key it lifted over), off (slid off, nothing typed), swipe, accent, trackpad, dictate (space held, then let go), rolled, cancelled), path (24 points) | it lifts |
 | `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting; a finger becomes a swipe |
 | `key`, `act`, `cursor` | text, p and search (typed into emoji search); action and search; by | a character, another key, the space-bar trackpad |
 | `swipe` | n (gesture), points, trace (48 points), candidates (word, score), applied, decodeMs | a swipe decoded |
