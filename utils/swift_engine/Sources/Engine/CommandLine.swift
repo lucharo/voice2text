@@ -76,7 +76,7 @@ private func loadParakeet(models: URL?) async throws -> Parakeet {
 
 /// Carries on without those that could not be added: the model writes the same words.
 private func addShortWindows(to parakeet: Parakeet, under root: URL) async {
-  do { try await parakeet.addShortWindows(under: root) } catch {
+  do { try await Parakeet.addShortWindows(to: { parakeet }, under: root) } catch {
     FileHandle.standardError.write(Data("not every shorter window: \(error)\n".utf8))
   }
 }

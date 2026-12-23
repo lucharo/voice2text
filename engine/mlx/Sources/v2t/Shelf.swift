@@ -25,7 +25,7 @@ struct Shelf: Models {
         case .bark:
           guard #available(macOS 15, *) else { throw EngineError("Bark 3.0 Pro needs macOS 15 or later") }
           return withShortWindows(try await Parakeet(bark: Parakeet.barkFolder(under: models)), in: models)
-        case .qwen: return try await QwenSpeech(model: HubCache().folder(of: .qwenASR))
+        case .qwen: return try await QwenSpeech(model: HubCache().download(.qwenASR))
         case .nano: return try await CohereNano()
         }
       })
@@ -33,8 +33,9 @@ struct Shelf: Models {
 
   func cleanup(for settings: Settings) -> ModelChoice<any CleanupModel> {
     let (offered, notice) = settings.offeredCleanup, folder = folder
+    let isElsewhere = if case .ollama = offered { true } else { false }
     return ModelChoice(
-      offered.name, label: offered.label, notice: notice,
+      offered.name, label: offered.label, notice: notice, id: isElsewhere ? "\(offered.name) at \(settings.ollamaURL)" : nil,
       wake: { _ = await ($0 as? MLXCleanup)?.bringBack() },
       load: {
         let files: HubModel
@@ -49,7 +50,7 @@ struct Shelf: Models {
           guard #available(macOS 26, *) else { throw EngineError("Apple Intelligence needs macOS 26 or later") }
           return try AppleCleanup()
         }
-        let model = try await MLXCleanup(model: HubCache().folder(of: files))
+        let model = try await MLXCleanup(model: HubCache().download(files))
         try await model.prepare(mode: settings.cleanupMode, vocabulary: (try? UserDictionary.read(in: folder))?.terms ?? [])
         return model
       })
@@ -57,10 +58,13 @@ struct Shelf: Models {
 }
 
 /// The shorter windows make a short dictation quicker. macOS can take a minute to prepare them, so they come once the model
-/// is in use.
+/// is in use, and stop coming once it is not: another model may need its memory.
 private func withShortWindows(_ model: Parakeet, in models: URL) -> Parakeet {
+  let used: @Sendable () -> Parakeet? = { [weak model] in model }
   Task.detached(priority: .utility) {
-    do { try await model.addShortWindows(under: models) } catch { log("Dictations go on without the shorter windows: \(error)") }
+    do { try await Parakeet.addShortWindows(to: used, under: models) } catch {
+      log("Dictations go on without the shorter windows: \(error)")
+    }
   }
   return model
 }

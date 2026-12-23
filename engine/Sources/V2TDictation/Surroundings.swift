@@ -59,16 +59,20 @@ public struct ModelChoice<Model: Sendable>: Sendable {
   public let previews: Bool
   /// What to tell the user about it, such as that it stands in for one v2t no longer has.
   public let notice: String?
+  /// A loaded model goes on being used for as long as the settings choose one of the same id: its name, and what else it
+  /// was loaded with.
+  public let id: String
   public let load: @Sendable () async throws -> Model
   /// Brings its memory back while the user speaks, not after (#168).
   public let wake: @Sendable (Model) async -> Void
 
   public init(
-    _ name: String, label: String, previews: Bool = true, notice: String? = nil,
+    _ name: String, label: String, previews: Bool = true, notice: String? = nil, id: String? = nil,
     wake: @escaping @Sendable (Model) async -> Void = { _ in },
     load: @escaping @Sendable () async throws -> Model
   ) {
-    (self.name, self.label, self.previews, self.notice, self.wake, self.load) = (name, label, previews, notice, wake, load)
+    (self.name, self.label, self.previews, self.notice, self.id) = (name, label, previews, notice, id ?? name)
+    (self.wake, self.load) = (wake, load)
   }
 }
 
@@ -86,6 +90,8 @@ public struct Equipment: Sendable {
   public var cleaner: Task<any CleanupModel, any Error>?
   /// The models' full names, for the history.
   public var speechName = "", cleanerName = ""
+  /// `ModelChoice.id`.
+  var speechID = "", cleanerID = ""
   /// The names the menu shows.
   public var speechLabel = "", cleanerLabel = ""
   /// Whether the speech model is quick enough to show words before their piece is done.
