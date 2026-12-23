@@ -429,7 +429,8 @@ struct CleanupToggle: View {
   var body: some View {
     let rec = dictation.recommendation
     let kind = localCleanup.cleanup(for: rec)
-    Toggle(isOn: $cleanup) {
+    // where nothing can clean it reads off, whatever is saved for when something can
+    Toggle(isOn: kind == .dictionaryOnly ? .constant(false) : $cleanup) {
       Text("Tidy punctuation")
       // why it is greyed out; no line explaining the switch otherwise
       if kind == .dictionaryOnly {
