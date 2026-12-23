@@ -32,8 +32,8 @@ import V2TKeyboardCore
 
   /// The colour at each point of the keys, drawn as on an iPhone 17 Pro over the grey the system puts behind them.
   func picture(_ layout: KeyboardLayout, style: UIUserInterfaceStyle = .light, _ key: ReturnKey = ReturnKey(word: "return"),
-               touched: (KeyboardView) throws -> Void = { _ in }) rethrows -> (CGPoint) -> RGB {
-    let cg = try PadKeyboardRenderTests.render(layout, scale: 3, style: style, returnKey: key, touched: touched).cgImage!
+               touched: (KeyboardView) -> Void = { _ in }) -> (CGPoint) -> RGB {
+    let cg = PadKeyboardRenderTests.render(layout, scale: 3, style: style, returnKey: key, touched: touched).cgImage!
     let data = [UInt8](cg.dataProvider!.data! as Data), row = cg.bytesPerRow, pixel = cg.bitsPerPixel / 8
     return { p in
       let i = Int(p.y * 3) * row + Int(p.x * 3) * pixel
