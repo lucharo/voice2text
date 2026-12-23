@@ -10,10 +10,11 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`), the last recordings, and what the running engine says it does | Foundation, SQLite |
 | `V2TDictation` | from a key press to the pasted text (`v2t/app.py`); so far the hotkey, Esc and Cmd+Z | Foundation |
+| `V2TCommands` | `v2t history`, `dictionary`, `config`, `status`, `stop` and `agents` (`v2t/cli.py`); next those that need a model | Foundation, [ArgumentParser](https://github.com/apple/swift-argument-parser) |
 | `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey and the microphone; next the other models and pasting | Apple's frameworks |
 | [`V2TMLXCleanup`](mlx-cleanup), a package of its own | Qwen3.5 cleanup on the GPU | MLX |
 
-The first three import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
+All but `V2TMac` import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
 and `V2TPieces` (where a recording is cut, and decoding it while it is recorded).
 
@@ -48,6 +49,9 @@ goes by the keys and their times alone, so it answers at once however long the m
 `Microphone` hears one device at the rate that runs at and gives 16 kHz mono, so nothing has to guess the rate as Python's
 does (#241). When that device goes away in the middle of a dictation, the new default one takes over.
 
+A command prints what Python's does, byte for byte, but for the reasons it refuses arguments with, the order of the keys in
+JSON, and values in `config`, which are written as in `config.toml`. `config --json` does not have the lists of models yet.
+
 ## Tests
 
 ```bash
@@ -58,7 +62,7 @@ swift test --package-path engine
 on real audio beside Python.
 
 `Tests/V2TCoreTests/golden.json` holds what Python does with made-up inputs. After a change to the Python side rewrite it
-with `golden.py`, or `golden_store.py` for `V2TStoreTests`; `tests/test_swift_engine.py` fails until then.
+with `golden.py`, `golden_store.py` for `V2TStoreTests` or `golden_commands.py` for `V2TCommandsTests`; `tests/test_swift_engine.py` fails until then.
 
 The tests in which Python and Swift write the same files need `V2T_PYTHON`, a Python 3.11 or later with numpy. They are
 skipped without it.
