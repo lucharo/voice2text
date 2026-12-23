@@ -25,7 +25,7 @@ struct Dictation {
   /// Follows the recording to its end, then writes and pastes it. Gives a warning where the microphone seems to have heard no
   /// speech. Throws why nothing was pasted, or `CancellationError`.
   func write() async throws -> String? {
-    async let _ = equipment.wake()
+    async let _ = equipment.wake(cleans)
     var early = EarlyCleanup(), transcriber: PieceTranscriber?
     let speech = await equipment.speech.result
     if case .success(let model) = speech {

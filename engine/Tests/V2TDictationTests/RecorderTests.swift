@@ -296,6 +296,56 @@ import V2TCore
     }
   }
 
+  @Test func endsWithoutWaitingForACancelledOne() async throws {
+    try await withDesk { desk in
+      let speech = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { [listener = desk.listener] in
+            await speech.pass()
+            return listener
+          }))
+      try await desk.hold()
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      try await inTime("it ends") { await desk.finish() }
+      await speech.open()
+    }
+  }
+
+  @Test func recordsNothingOnceItIsDone() async throws {
+    try await withDesk { desk in
+      try await desk.reaches("idle")
+      try await inTime("it is done") { await withCheckedContinuation { done in desk.whenDone { done.resume() } } }
+      desk.hand.press()
+      await desk.finish()
+      #expect(desk.microphone.openAfterStops == [], "it was never open")
+    }
+  }
+
+  @Test func letsGoOfAReplacedModelWhileTheOtherStillLoads() async throws {
+    final class Model: @unchecked Sendable { weak var listener: Listener? }  // set before it is read
+    try await withDesk { desk in
+      let cleanup = Gate(), old = Model()
+      desk.use(
+        desk.equipment(
+          speech: Task {
+            let listener = Listener(Gate(open: true))
+            old.listener = listener
+            return listener
+          },
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await cleanup.pass()
+            return cleaner
+          }))
+      try await eventually("it is loaded") { desk.status["stt_loading"] == false && desk.status["cleanup_loading"] == true }
+      #expect(old.listener != nil)
+      desk.use(desk.equipment())
+      try await eventually("it is gone") { old.listener == nil }
+      await cleanup.open()
+    }
+  }
+
   @Test func givesALevelEvery20MillisecondsWhileItShows() {
     let take = Take(1, app: nil), block = [Float](repeating: 0.5, count: 160)
     #expect(take.hear(block) == nil && take.hear(block) == nil)

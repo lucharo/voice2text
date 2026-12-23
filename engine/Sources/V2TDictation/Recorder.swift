@@ -21,6 +21,8 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   private var take: Take?, writing: Task<Void, Never>?
   private var cancelled: Take?
   private var isStopping = false, hasStopped = false, whenDone: [@Sendable () -> Void] = []
+  /// Until then the second tap of two may come.
+  private var tapEnds = DispatchTime.now()
   private var state = State.idle, warning = "", partial = "", notice = "", hasOpenedSettings = false
 
   /// `isOver`: `KeyListener.end`.
@@ -42,34 +44,35 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   func change(_ make: @escaping @Sendable (Equipment, Task<Void, Never>?) -> Equipment) {
     queue.async { [self] in
       equipment = make(equipment, writing)
-      let equipment = equipment
-      isLoading = (true, equipment.cleaner != nil)
+      // each waits with its own model only: a replaced one must be free before the next is loaded
+      let speech = equipment.speech, cleaner = equipment.cleaner
+      isLoading = (true, cleaner != nil)
       Task {
-        let problem = await equipment.speech.problem
-        loaded(equipment, problem.map { "The speech model did not load: \($0)" }) {
-          ($0.isLoading.speech, $0.equipment.speechFailed) = (false, problem != nil)
+        let problem = await speech.problem
+        queue.async { [self] in
+          guard equipment.speech == speech else { return }
+          (isLoading.speech, equipment.speechFailed) = (false, problem != nil)
+          loaded(problem.map { "The speech model did not load: \($0)" })
         }
       }
       Task {
-        let problem = await equipment.cleaner?.problem
-        loaded(equipment, problem.map { "The cleanup model did not load: \($0)" }) {
-          ($0.isLoading.cleaner, $0.equipment.cleanerFailed) = (false, problem != nil)
+        let problem = await cleaner?.problem
+        queue.async { [self] in
+          guard equipment.cleaner == cleaner else { return }
+          (isLoading.cleaner, equipment.cleanerFailed) = (false, problem != nil)
+          loaded(problem.map { "The cleanup model did not load: \($0)" })
         }
       }
       publish(state == .error ? .idle : state)
     }
   }
 
-  private func loaded(_ equipment: Equipment, _ problem: String?, _ note: @escaping @Sendable (Recorder) -> Void) {
-    queue.async { [self] in
-      guard self.equipment.speech == equipment.speech, self.equipment.cleaner == equipment.cleaner else { return }
-      note(self)
-      if state == .idle, let problem { return publish(.error, problem) }
-      if state == .idle || state == .transcribing { publish(state) }  // which no longer says it loads
-    }
+  private func loaded(_ problem: String?) {
+    if state == .idle, let problem { return publish(.error, problem) }
+    if state == .idle || state == .transcribing { publish(state) }  // which no longer says it loads
   }
 
-  /// Does `action` once nothing is recorded, written or can come back.
+  /// Does `action` once nothing is recorded, written or can come back. From then on nothing is recorded.
   func whenDone(_ action: @escaping @Sendable () -> Void) {
     queue.async { [self] in
       whenDone.append(action)
@@ -78,7 +81,8 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   }
 
   private func checkDone() {
-    guard state == .idle || state == .error, take == nil, cancelled == nil else { return }
+    guard !whenDone.isEmpty, state == .idle || state == .error, take == nil, cancelled == nil, .now() >= tapEnds else { return }
+    isStopping = true
     for action in whenDone { action() }
     whenDone = []
   }
@@ -103,7 +107,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
           (self.take, writing) = (nil, nil)
         }
         publish(state)
-        done.resume(returning: writing)
+        done.resume(returning: writing?.isCancelled == true ? nil : writing)  // that may wait for a model to load
       }
     }
     await last?.value
@@ -123,6 +127,10 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       case .drop(let isTap):
         microphone.stop(keepOpenFor: isTap ? DictationKeys.doubleTap : 0)
         take = nil
+        if isTap {
+          tapEnds = .now() + DictationKeys.doubleTap
+          queue.asyncAfter(deadline: tapEnds) { [self] in checkDone() }
+        }
         checkDone()
       case .handsFree(let id):
         if take?.id != id { open(id) }
@@ -131,8 +139,9 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       case .stop: stop()
       case .cancel: cancel()
       case .undo(let id):
-        open(id, after: cancelled)
+        let earlier = cancelled
         cancelled = nil
+        open(id, after: earlier)
         take?.facts.isHandsFree = true
         show()
       case .forget:

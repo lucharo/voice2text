@@ -7,6 +7,7 @@ import V2TCore
 
 /// The models by the settings' names for them, each load written down.
 private final class Shelf: Models, @unchecked Sendable {
+  let cleanupGate = Gate(open: true)
   private let lock = NSLock(), desk: Desk
   private var log: [String] = [], isBroken = false
   init(_ desk: Desk) { self.desk = desk }
@@ -31,6 +32,7 @@ private final class Shelf: Models, @unchecked Sendable {
   }
   func cleanup(for settings: Settings) -> ModelChoice<any CleanupModel> {
     ModelChoice(settings.cleanupEngine, label: settings.cleanupEngine.uppercased()) { [self] in
+      await cleanupGate.pass()
       try load(settings.cleanupEngine)
       return desk.cleaner
     }
@@ -109,6 +111,69 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
       engine.request(.restart)
       engine.request(.end(.stop))
       #expect(try await running.value == .stop)
+    }
+  }
+
+  /// Asks for a restart and waits until the recorder knows.
+  private func askForARestart(_ desk: Desk, _ engine: Engine) async throws {
+    engine.request(.restart)
+    try "[transcription]\nbackend = \"whisper\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+    engine.request(.reload)
+    try await eventually("it goes on") { desk.status["stt"] == "WHISPER" }
+  }
+
+  @Test func aRestartWaitsForTheSecondTap() async throws {
+    try await withEngine { desk, _, engine, running in
+      try await desk.reaches("idle")
+      desk.hand.press()
+      try await askForARestart(desk, engine)
+      desk.hand.wait(0.1)
+      desk.hand.release()
+      desk.hand.wait(0.1)
+      desk.hand.tap()
+      try await desk.reaches("recording")
+      desk.microphone.send(speech(1...1))
+      desk.hand.wait(5)
+      desk.hand.tap()
+      #expect(try await inTime("it restarts") { try await running.value } == .restart)
+      #expect(desk.mac.pasted.count == 1)
+    }
+    try await withEngine { desk, _, engine, running in
+      try await desk.reaches("idle")
+      desk.hand.press()
+      try await askForARestart(desk, engine)
+      desk.hand.wait(0.1)
+      desk.hand.release()
+      #expect(try await inTime("it restarts when none comes") { try await running.value } == .restart)
+    }
+  }
+
+  @Test func aRestartComesAfterAnUndoWithoutAMicrophone() async throws {
+    try await withEngine { desk, _, engine, running in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      desk.hand.release()
+      try await askForARestart(desk, engine)
+      desk.microphone.fail("no access")
+      desk.hand.undo()
+      #expect(try await inTime("it restarts") { try await running.value } == .restart)
+    }
+  }
+
+  @Test func waitsForNoCleanupModelItDoesNotNeed() async throws {
+    try await withEngine { desk, shelf, engine, _ in
+      try await eventually("both are loaded") { shelf.loads.count == 2 }
+      await shelf.cleanupGate.close()
+      try "[cleanup]\nengine = \"ollama\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+      engine.request(.reload)
+      try await eventually("another loads") { desk.status["cleanup"] == "OLLAMA" }
+      desk.mac.bringToFront("Terminal")
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted == [text(1...1)] && desk.status["cleanup_loading"] == true)
+      await shelf.cleanupGate.open()
     }
   }
 
