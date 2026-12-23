@@ -31,7 +31,7 @@ enum DictateWith: String, CaseIterable, Sendable {
     switch self {
     case .holdSpace: "Hold space"
     case .micKey: "Mic key"
-    case .both: "Both"
+    case .both: "Space or mic key"
     }
   }
 }
