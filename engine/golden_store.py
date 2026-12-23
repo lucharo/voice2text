@@ -200,6 +200,11 @@ APP_MODES = [
     # of one app's lines the last is used
     ('[cleanup.apps]\nSlack = "none"\nMAIL = "cleanup"\nslack = "cleanup"\nmail = "none"\nNotes = "cleanup"\nNOTES = "none"\n', [], name, None)
     for name in ("Slack", "Mail", "Notes")
+] + [
+    ('[cleanup]\napps = {slack = "cleanup", Slack = "none", Mail = "none", mail = "cleanup"}\n', [], name, None)
+    for name in ("Slack", "Mail")
+] + [
+    ('[cleanup.apps]\n"Café" = "none"\n"Cafe\u0301" = "cleanup"\n', [], name, None) for name in ("Café", "Cafe\u0301")
 ]
 
 

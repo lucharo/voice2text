@@ -14,6 +14,7 @@ struct TOML {
   /// The file with \n line ends and one at the end.
   let text: String
   private let bytes: [UInt8]
+  private let root = Table(.header)
   private var headers: [(path: [String], isArray: Bool, line: Int)] = []
   /// `name` is the key's last part only.
   private var entries: [(path: [String], line: Int, name: Range<Int>, value: Range<Int>)] = []
@@ -23,7 +24,6 @@ struct TOML {
     text = lines.isEmpty || lines.hasSuffix("\n") ? lines : lines + "\n"
     bytes = Array(text.utf8)
     var reader = Reader(bytes)
-    let root = Table(.header)
     var table = root, path: [String] = [], section = 0
     while true {
       reader.skipSpaces()
@@ -40,7 +40,7 @@ struct TOML {
         try reader.expect("=")
         reader.skipSpaces()
         let start = reader.at
-        let value = try reader.value()
+        let value = try reader.node()
         try table.set(key, to: value, section: section, reader)
         entries.append((path + key, line, name, start..<reader.at))
       }
@@ -49,17 +49,8 @@ struct TOML {
     values = root.values()
   }
 
-  /// The keys of a table in the file's order; those of an inline table, which has none here, by the alphabet and first.
-  func keys(of path: [String]) -> [String] {
-    var table = JSONValue.object(values)
-    for part in path {
-      guard case .object(let inner) = table, let next = inner[part] else { return [] }
-      table = next
-    }
-    guard case .object(let all) = table else { return [] }
-    let placed = entries.filter { $0.path.dropLast() == path[...] }.map { $0.path.last! }
-    return all.keys.filter { !placed.contains($0) }.sorted() + placed
-  }
+  /// What a table holds, in the file's order and with every key as the file spells it.
+  func pairs(of path: [String]) -> [(key: String, value: JSONValue)] { root.table(at: path)?.pairs() ?? [] }
 
   /// The file with one value changed, its comment kept, or added at the end of its section, and the section at the end of
   /// the file. With `ignoringCase` any spelling of the key's last part is that key, and one of them is left.
@@ -104,7 +95,9 @@ struct TOML {
     return found.dropLast() == wanted.dropLast() && folded(a) == folded(b)
   }
 
-  static func folded(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+  static func folded(_ name: String) -> [UnicodeScalar] {
+    DictionaryText.folded(name.trimmingCharacters(in: .whitespacesAndNewlines))
+  }
 
   /// A key as the file spells it: bare where it can be.
   static func key(_ name: String) -> String {
@@ -133,46 +126,65 @@ struct TOML {
 /// A table being filled. TOML lets a table be opened once by a header, and dotted keys fill one only within the section
 /// that made it.
 private final class Table {
-  enum Origin: Equatable { case implied, header, dotted(section: Int) }
-  enum Node { case value(JSONValue), table(Table), tables([Table]) }
+  /// An `inline` table is closed where it ends.
+  enum Origin: Equatable { case implied, header, dotted(section: Int), inline }
+  enum Node {
+    case value(JSONValue), table(Table), tables([Table])
+    var value: JSONValue {
+      switch self {
+      case .value(let value): value
+      case .table(let table): .object(table.values())
+      case .tables(let tables): .list(tables.map { .object($0.values()) })
+      }
+    }
+  }
 
   var origin: Origin
   /// By a key's bytes: TOML takes "é" and "e" with an accent of its own for two keys, Swift's text for one.
   private var nodes: [[UInt8]: Node] = [:]
+  private var order: [[UInt8]] = []
   init(_ origin: Origin) { self.origin = origin }
 
-  func values() -> [String: JSONValue] {
-    var values: [String: JSONValue] = [:]
-    for (key, node) in nodes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
-      values[String(decoding: key, as: UTF8.self)] =
-        switch node {
-        case .value(let value): value
-        case .table(let table): .object(table.values())
-        case .tables(let tables): .list(tables.map { .object($0.values()) })
-        }
+  private subscript(key: [UInt8]) -> Node? {
+    get { nodes[key] }
+    set {
+      if nodes[key] == nil { order.append(key) }
+      nodes[key] = newValue
     }
-    return values
+  }
+
+  func pairs() -> [(key: String, value: JSONValue)] { order.map { (String(decoding: $0, as: UTF8.self), nodes[$0]!.value) } }
+
+  func values() -> [String: JSONValue] { Dictionary(pairs().map { ($0.key, $0.value) }, uniquingKeysWith: { _, last in last }) }
+
+  func table(at path: [String]) -> Table? {
+    var table = self
+    for part in path {
+      guard case .table(let next)? = table[Array(part.utf8)] else { return nil }
+      table = next
+    }
+    return table
   }
 
   func open(_ path: [String], asArray: Bool, _ reader: Reader) throws -> Table {
     var table = self
     for part in path.dropLast() {
       let key = Array(part.utf8)
-      switch table.nodes[key] {
+      switch table[key] {
       case nil:
         let new = Table(.implied)
-        table.nodes[key] = .table(new)
+        table[key] = .table(new)
         table = new
-      case .table(let next)?: table = next
+      case .table(let next)? where next.origin != .inline: table = next
       case .tables(let all)?: table = all.last!
-      case .value?: throw reader.error("\(part) is not a table")
+      default: throw reader.error("\(part) is not a table to add to")
       }
     }
     let name = path.last!, key = Array(name.utf8), new = Table(.header)
-    switch (table.nodes[key], asArray) {
-    case (nil, false): table.nodes[key] = .table(new)
-    case (nil, true): table.nodes[key] = .tables([new])
-    case (.tables(let all)?, true): table.nodes[key] = .tables(all + [new])
+    switch (table[key], asArray) {
+    case (nil, false): table[key] = .table(new)
+    case (nil, true): table[key] = .tables([new])
+    case (.tables(let all)?, true): table[key] = .tables(all + [new])
     case (.table(let implied)?, false) where implied.origin == .implied:
       implied.origin = .header
       return implied
@@ -181,14 +193,14 @@ private final class Table {
     return new
   }
 
-  func set(_ path: [String], to value: JSONValue, section: Int, _ reader: Reader) throws {
+  func set(_ path: [String], to node: Node, section: Int, _ reader: Reader) throws {
     var table = self
     for part in path.dropLast() {
       let key = Array(part.utf8)
-      switch table.nodes[key] {
+      switch table[key] {
       case nil:
         let new = Table(.dotted(section: section))
-        table.nodes[key] = .table(new)
+        table[key] = .table(new)
         table = new
       case .table(let next)? where next.origin == .implied || next.origin == .dotted(section: section):
         next.origin = .dotted(section: section)
@@ -197,8 +209,8 @@ private final class Table {
       }
     }
     let key = Array(path.last!.utf8)
-    guard table.nodes[key] == nil else { throw reader.error("\(path.last!) is there twice") }
-    table.nodes[key] = .value(value)
+    guard table[key] == nil else { throw reader.error("\(path.last!) is there twice") }
+    table[key] = node
   }
 }
 
@@ -288,7 +300,12 @@ private struct Reader {
     }
   }
 
-  mutating func value() throws -> JSONValue {
+  mutating func node() throws -> Table.Node {
+    if take("{") { return .table(try inlineTable()) }
+    return .value(try value())
+  }
+
+  private mutating func value() throws -> JSONValue {
     if take("\"\"\"") { return .text(try basic(multiline: true)) }
     if take("\"") { return .text(try basic(multiline: false)) }
     if take("'''") { return .text(try literal(multiline: true)) }
@@ -296,7 +313,6 @@ private struct Reader {
     if take("true") { return .bool(true) }
     if take("false") { return .bool(false) }
     if take("[") { return .list(try array()) }
-    if take("{") { return .object(try inlineTable()) }
     return try number()
   }
 
@@ -311,24 +327,25 @@ private struct Reader {
     while true {
       try skip(&self)
       if take("]") { return list }
-      list.append(try value())
+      list.append(try node().value)
       try skip(&self)
       if take("]") { return list }
       guard take(",") else { throw error("expected , or ]") }
     }
   }
 
-  private mutating func inlineTable() throws -> [String: JSONValue] {
-    let table = Table(.header)
+  private mutating func inlineTable() throws -> Table {
+    let table = Table(.inline)
     skipSpaces()
-    if take("}") { return [:] }
+    if take("}") { return table }
     while true {
       let path = try key().path
       try expect("=")
       skipSpaces()
-      try table.set(path, to: value(), section: 0, self)
+      let value = try node()
+      try table.set(path, to: value, section: 0, self)
       skipSpaces()
-      if take("}") { return table.values() }
+      if take("}") { return table }
       guard take(",") else { throw error("expected , or }") }
     }
   }

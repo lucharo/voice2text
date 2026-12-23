@@ -25,7 +25,7 @@ public struct Settings: Equatable, Sendable {
   /// `none` or `cleanup` by app name or bundle ID, as the user wrote it.
   public private(set) var appModes: [String: String] = [:]
   /// The same by the name in lower case. Of one app's lines the last is used.
-  private var modeByApp: [String: String] = [:]
+  private var modeByApp: [[UnicodeScalar]: String] = [:]
   public var hotkey = Hotkey.modifier("fn")
   public var sampleRate = 16_000
   public var pauseMusic = false
@@ -151,10 +151,10 @@ public struct Settings: Equatable, Sendable {
     }
     if let problem = WakePhrase.problem(with: wakePhrase) { throw SettingsError(problem) }
     guard let apps = try table("cleanup")["apps"] else { return }
-    guard case .object(let modes) = apps else { throw SettingsError("cleanup.apps must be a table of app = mode pairs") }
-    for app in file.keys(of: ["cleanup", "apps"]) {
+    guard case .object = apps else { throw SettingsError("cleanup.apps must be a table of app = mode pairs") }
+    for (app, mode) in file.pairs(of: ["cleanup", "apps"]) {
       guard !TOML.folded(app).isEmpty else { throw SettingsError("cleanup.apps keys must be app names or bundle IDs") }
-      guard case .text(let mode)? = modes[app], Self.appModeChoices.contains(mode) else {
+      guard case .text(let mode) = mode, Self.appModeChoices.contains(mode) else {
         throw SettingsError("invalid processing mode for \(app); choose: \(Self.appModeChoices.joined(separator: ", "))")
       }
       appModes[app] = mode
@@ -235,7 +235,11 @@ extension Settings {
     for app in [bundle, name].compactMap({ $0.map(TOML.folded) }) where !app.isEmpty {
       if let mode = modeByApp[app] { return (mode == "cleanup", .override) }
     }
-    if Self.rawBundles.contains(TOML.folded(bundle ?? "")) || Self.rawNames.contains(TOML.folded(name ?? "")) {
+    func isRaw(_ app: String?, _ known: Set<String>) -> Bool {
+      guard let app = app.map(TOML.folded) else { return false }
+      return known.contains { app.elementsEqual($0.unicodeScalars) }
+    }
+    if isRaw(bundle, Self.rawBundles) || isRaw(name, Self.rawNames) {
       return (false, .defaultApp)
     }
     return (true, .global)

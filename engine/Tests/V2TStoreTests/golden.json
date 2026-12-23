@@ -2047,6 +2047,38 @@
    "bundle": null,
    "cleans": false,
    "why": "override"
+  },
+  {
+   "text": "[cleanup]\napps = {slack = \"cleanup\", Slack = \"none\", Mail = \"none\", mail = \"cleanup\"}\n",
+   "set": [],
+   "name": "Slack",
+   "bundle": null,
+   "cleans": false,
+   "why": "override"
+  },
+  {
+   "text": "[cleanup]\napps = {slack = \"cleanup\", Slack = \"none\", Mail = \"none\", mail = \"cleanup\"}\n",
+   "set": [],
+   "name": "Mail",
+   "bundle": null,
+   "cleans": true,
+   "why": "override"
+  },
+  {
+   "text": "[cleanup.apps]\n\"Café\" = \"none\"\n\"Café\" = \"cleanup\"\n",
+   "set": [],
+   "name": "Café",
+   "bundle": null,
+   "cleans": false,
+   "why": "override"
+  },
+  {
+   "text": "[cleanup.apps]\n\"Café\" = \"none\"\n\"Café\" = \"cleanup\"\n",
+   "set": [],
+   "name": "Café",
+   "bundle": null,
+   "cleans": true,
+   "why": "override"
   }
  ],
  "raw_apps": {
