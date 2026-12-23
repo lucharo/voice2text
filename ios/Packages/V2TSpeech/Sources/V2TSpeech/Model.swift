@@ -8,14 +8,13 @@ extension SpeechEngine {
   /// iPhone 16 Pro (#52, #85, #67) and on FluidAudio's known limits. The v2t app's `Recommendation` adds the other
   /// model it offers, the cleanup, the tier and the words the user sees.
   public enum Model: String, Sendable, CaseIterable {
-    case nemotron, parakeet
-    /// Cohere Transcribe 2 Nano: no device's default, only for an app that offers it.
-    case cohereNano
+    case nemotron, parakeet, cohereNano
 
-    /// Nemotron on Apple Intelligence-compatible devices; Parakeet on the rest, because FluidAudio reports its int8
-    /// Unified encoders failing to load on the A16 chip (FluidAudio #828) and calls other earlier chips unverified.
+    /// Cohere Transcribe 2 Nano on Apple Intelligence-compatible devices, for fewer mistakes than Nemotron, the default
+    /// before it; Parakeet on the rest, because neither has run on an earlier chip, and FluidAudio reports its int8
+    /// Unified encoders (Nemotron's kind) failing to load on the A16 (FluidAudio #828).
     public static func forDevice(appleIntelligenceCompatible: Bool) -> Model {
-      appleIntelligenceCompatible ? .nemotron : .parakeet
+      appleIntelligenceCompatible ? .cohereNano : .parakeet
     }
 
     /// The model this device runs, from Apple's own Apple Intelligence eligibility check.
