@@ -79,6 +79,11 @@ import V2TSpeech
     defaults.removeObject(forKey: DictationChannel.keyboardLoadingKey)
   }
 
+  /// Whether to go on with this loader when the user has picked `model`: it holds that model, or still loads or
+  /// transcribes. Replaced in the middle, it would clear the mark the next loader's reads need, and its dictation's
+  /// text would be lost; the keyboard's next opening picks the new model up.
+  func serves(_ model: SpeechEngine.Model) -> Bool { speech == model || reading > 0 }
+
   private func markNow() { defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.keyboardLoadingKey) }
 
   /// Returns once the model is loaded, starting the load if it has not started.

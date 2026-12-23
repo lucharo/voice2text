@@ -1193,7 +1193,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     guard let picked = SpeechLoader.picked(defaults: defaults) else { return off("model not usable here") }
     // The user picked another model while this keyboard process still holds the last one: let go of it before the new
     // one loads, as the keyboard has no room for two.
-    if let held = Self.speech, held.speech != picked {
+    if let held = Self.speech, !held.serves(picked) {
       dictation.local = nil
       Self.speech = nil
     }

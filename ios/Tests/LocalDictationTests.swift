@@ -254,6 +254,23 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(SpeechLoader.picked(defaults: defaults) == expected)
   }
 
+  /// After another model is picked, the keyboard lets go of the one it holds, but only once that one's reads are over.
+  @Test func aModelNoLongerPickedIsKeptUntilItsReadsEnd() async throws {
+    let speech = WordsSpeech("hello", holdLoad: true)
+    let loader = SpeechLoader(model: speech, speech: .nemotron, language: { "en" }, defaults: defaults)
+
+    loader.preload()
+    let deadline = Date().addingTimeInterval(5)
+    while !(await speech.loadIsHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    let duringLoad = loader.serves(.cohereNano)
+    await speech.releaseLoad()
+    try await loader.ready()
+
+    #expect(duringLoad)
+    #expect(loader.serves(.cohereNano) == false)
+    #expect(loader.serves(.nemotron))
+  }
+
   /// While the keyboard loads the model it marks it, so the app's Delete waits; the mark goes when the load ends.
   @Test func theLoadIsMarkedWhileItRuns() async throws {
     let speech = WordsSpeech("hello", holdLoad: true)
