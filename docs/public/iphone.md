@@ -73,8 +73,8 @@ notes**), **My details** (your name, emails, phone numbers and address, for form
 **Developer**.
 
 <figure markdown>
-  ![The v2t app's Try tab: a card saying Speech is ready, speech stays on this iPhone, offline, then a large field reading Type, swipe, or hold space to dictate; at the bottom the tabs Try (a microphone beside a keyboard), History, Dictionary and Settings](images/iphone/setup.png){ width="300" }
-  <figcaption>The Try tab once setup is done. Screenshots on this page come from the iPhone Simulator.</figcaption>
+  ![The v2t app's Try tab: a card reading Finish adding the keyboard, Allow Full Access, then switch to v2t once, with a Set up button; a card saying Speech is ready, speech stays on this iPhone, offline; then a large field reading Type, swipe, or hold space to dictate; at the bottom the tabs Try (a microphone beside a keyboard), Notes, History, Dictionary and Settings](images/iphone/setup.png){ width="300" }
+  <figcaption>The Try tab with one step left: <strong>Set up</strong> finishes it. Screenshots on this page come from the iPhone Simulator.</figcaption>
 </figure>
 
 ## Dictate
@@ -131,7 +131,7 @@ suggestion bar shrinks the letters to the strip at any time. A number field alwa
 nothing of the dictation.
 
 <figure markdown>
-  ![The v2t keyboard: suggestion bar with the hide chevron at its right end, letter keys, and a bottom row of 123, globe, emoji, a wide space bar with a waveform in its middle and v2t in its corner, and return](images/iphone/keyboard.png){ width="320" }
+  ![The v2t keyboard: suggestion bar with a waveform and a clock at its left end and the hide chevron at its right, letter keys, and a bottom row of 123, emoji, a wide space bar with a waveform in its middle and v2t in its corner, and return](images/iphone/keyboard.png){ width="320" }
   <figcaption>The waveform on the space bar: hold it to dictate.</figcaption>
 </figure>
 
