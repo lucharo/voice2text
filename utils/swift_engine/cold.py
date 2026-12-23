@@ -82,8 +82,8 @@ def main() -> None:
     }
     for name, command in engines.items():
         first = start(command)  # Core ML keeps what it prepares for a new process path; no start-up anyone sees twice
-        if first.get("short_windows", 0) != (len(SHORT_WINDOWS) if short else 0) and name != "swift":
-            raise SystemExit(f"{name} did not load the shorter encoder windows Swift is given")
+        if first.get("short_windows", 0) != (len(SHORT_WINDOWS) if short else 0):
+            raise SystemExit(f"{name} did not load the same shorter encoder windows as the others")
     runs: dict[str, list[dict]] = {name: [] for name in engines}
     names = list(engines)
     for n in range(args.rounds):
