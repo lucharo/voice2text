@@ -21,9 +21,10 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
   }
 
   let loading = now()
-  let model = if let bark { try await loadBark(under: bark) } else { try await loadParakeet(models: models, short: short) }
+  let model = if let bark { try await loadBark(under: bark) } else { try await loadParakeet(models: models) }
+  let windows = if let root = bark ?? short { await addShortWindows(to: model, under: root) } else { 0 }
   await model.favour(terms)
-  var loadSeconds: Double? = now() - loading
+  var loaded: [String: Any]? = ["load_s": now() - loading, "short_windows": windows]
 
   func answer(_ request: Request) async throws -> [String: Any] {
     var line: [String: Any] = [:], text = request.text ?? ""
@@ -38,8 +39,8 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
       line.merge(try await clean(text)) { $1 }
       line["clean_s"] = now() - started
     }
-    line["load_s"] = loadSeconds
-    loadSeconds = nil
+    line.merge(loaded ?? [:]) { $1 }
+    loaded = nil
     line["peak_mem_gb"] = peakMemoryGB()
     return line
   }
@@ -57,18 +58,20 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
 
 private func loadBark(under root: URL) async throws -> Parakeet {
   guard #available(macOS 15, *) else { throw EngineError("Bark 3.0 Pro needs macOS 15") }
-  let model = try await Parakeet(bark: Parakeet.barkFolder(under: root))
-  try await model.addShortWindows(under: root)
-  return model
+  return try await Parakeet(bark: Parakeet.barkFolder(under: root))
 }
 
-private func loadParakeet(models: URL?, short: URL?) async throws -> Parakeet {
+private func loadParakeet(models: URL?) async throws -> Parakeet {
   let folder = if let models { models } else { try await Parakeet.folder() }
-  let parakeet = try Parakeet(models: folder)
-  if let short {
-    guard try await parakeet.addShortWindows(under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
+  return try Parakeet(models: folder)
+}
+
+/// How many shorter windows the model then has, 0 if one could not be added: without them it writes the same words.
+private func addShortWindows(to parakeet: Parakeet, under root: URL) async -> Int {
+  do { return try await parakeet.addShortWindows(under: root) } catch {
+    FileHandle.standardError.write(Data("without the shorter windows: \(error)\n".utf8))
+    return 0
   }
-  return parakeet
 }
 
 /// One line of `--serve`: an audio file to transcribe, or a text to clean as it is.
