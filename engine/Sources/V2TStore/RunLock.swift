@@ -34,9 +34,10 @@ public final class RunLock: Sendable {
 
   /// Does `work` if no engine runs. None can start before it is done.
   static func whileFree(in folder: StoreFolder, _ work: () -> Void) {
-    let file = open(path(in: folder), O_RDONLY | O_CLOEXEC)
-    defer { if file >= 0 { close(file) } }
-    if file < 0 || flock(file, LOCK_SH | LOCK_NB) == 0 { work() }
+    let file = open(path(in: folder), O_RDONLY | O_CREAT | O_CLOEXEC, 0o600)  // as the first engine may be starting
+    guard file >= 0 else { return }
+    defer { close(file) }
+    if flock(file, LOCK_SH | LOCK_NB) == 0 { work() }
   }
 
   /// The process number of the engine that runs, if one does.
