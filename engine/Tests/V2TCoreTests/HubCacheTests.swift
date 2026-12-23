@@ -125,6 +125,7 @@ private final class Seen: @unchecked Sendable {
     _ = try leave(weights.prefix(40_000), in: home)
     let folder = try await cache.download(model)
     #expect(try Data(contentsOf: folder.appendingPathComponent(model.files[1].path)) == weights)
+    #expect(Hub.with("no-ranges") { $0.asked } == [vocabURL, weightsURL + " bytes=40000-"])
   }
 }
 
