@@ -18,7 +18,10 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   let folder: StoreFolder, history: History, recordings: Recordings
 
   private var equipment: Equipment, isLoading = (speech: false, cleaner: false)
-  private var take: Take?, writing: Task<Void, Never>?
+  private var take: Take? { didSet { if take == nil { inUse = nil } } }
+  private var writing: Task<Void, Never>?
+  /// What `take` is written with, whatever the settings say since.
+  private var inUse: Equipment?
   private var cancelled: Take?
   private var isStopping = false, hasStopped = false, whenDone: [@Sendable () -> Void] = []
   /// Until then the second tap of two may come.
@@ -43,7 +46,11 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   /// The same, made from what is used now and the task that still writes with it: when that ends, its models are free.
   func change(_ make: @escaping @Sendable (Equipment, Task<Void, Never>?) -> Equipment) {
     queue.async { [self] in
-      equipment = make(equipment, writing)
+      let old = equipment
+      equipment = make(old, writing)
+      // one replaced before any dictation used it need not load any more
+      if old.speech != equipment.speech, old.speech != inUse?.speech { old.speech.cancel() }
+      if old.cleaner != equipment.cleaner, old.cleaner != inUse?.cleaner { old.cleaner?.cancel() }
       // each waits with its own model only: a replaced one must be free before the next is loaded
       let speech = equipment.speech, cleaner = equipment.cleaner
       isLoading = (true, cleaner != nil)
@@ -103,7 +110,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
         if let take, !take.isFinished {
           microphone.stop(keepOpenFor: 0)
           writing?.cancel()
-          take.finish()
+          take.finish(isCancelled: true)
           (self.take, writing) = (nil, nil)
         }
         publish(state)
@@ -180,6 +187,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     (cancelled, warning, partial, notice) = (nil, "", "", "")
     if equipment.settings.pauseMusic { desktop.pauseMusic() }
     publish(.recording)
+    inUse = equipment
     writing = Task(priority: .userInitiated) { [self, equipment] in await write(take, with: equipment) }
   }
 
@@ -194,7 +202,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     guard let take else { return }  // it had no text and is over already
     microphone.stop(keepOpenFor: 0)
     writing?.cancel()
-    take.finish()
+    take.finish(isCancelled: true)
     (cancelled, self.take) = (take, nil)
     desktop.resumeMusic()
     publish(.cancelled)

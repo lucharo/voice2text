@@ -54,6 +54,45 @@ import V2TCore
     }
   }
 
+  @Test func decodesNoMoreOfACancelledOne() async throws {
+    try await withDesk { desk in
+      let loading = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { [listener = desk.listener] () async throws -> any SpeechModel in
+            await loading.pass()
+            return listener
+          }))
+      await desk.speechGate.close()
+      try await desk.hold()
+      desk.microphone.send(speech(1...40))
+      await loading.open()
+      try await eventually("the first of its pieces is written") { await desk.listener.asked == 1 }
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      desk.hand.release()
+      await desk.speechGate.open()
+      try await desk.dictate(speech(50...50))
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(sentence(50))])
+      #expect(await desk.listener.asked == 2)
+    }
+  }
+
+  @Test func keepsNothingOfACancelledOneWithoutWords() async throws {
+    try await withDesk { desk in
+      await desk.speechGate.close()
+      try await desk.dictate([Float](repeating: 0.03, count: 32_000))
+      try await eventually("it is being written") { await desk.listener.asked == 1 }
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      await desk.speechGate.open()
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(sentence(1))])
+    }
+  }
+
   @Test func recordsHandsFreeAfterTwoTapsAndForgetsASingleOne() async throws {
     try await withDesk { desk in
       desk.hand.tap()
