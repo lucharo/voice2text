@@ -769,12 +769,20 @@ def set_values(pairs: list[tuple[str, str]]) -> Config:
             names = ", ".join(setting for setting, _ in pairs)
             raise SystemExit(f"could not write {names} to {path} without changing other settings")
         _config_parent(path)
-        fd, temp = tempfile.mkstemp(dir=path.parent)
+        _replace_private(path, text)
+    return cfg
+
+
+def _replace_private(path: Path, text: str) -> None:
+    """Write a file for this user only, whole or not at all: whoever reads it meanwhile gets the old one."""
+    fd, temp = tempfile.mkstemp(dir=path.parent)  # made with mode 0600
+    try:
         with os.fdopen(fd, "w") as handle:
             handle.write(text)
-        os.chmod(temp, 0o600)
         os.replace(temp, path)
-    return cfg
+    except BaseException:
+        os.unlink(temp)
+        raise
 
 
 # Quote-aware TOML table key segment and assignment line patterns.
@@ -1246,8 +1254,7 @@ def write_dictionary(terms: list[str], replacements: list[tuple[str, str]]) -> P
         if key not in seen:
             seen.add(key)
             lines.append(f"{heard} => {written}")
-    path.write_text("\n".join(lines) + "\n")
-    path.chmod(0o600)
+    _replace_private(path.resolve(), "\n".join(lines) + "\n")
     return path
 
 

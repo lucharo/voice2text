@@ -1,32 +1,44 @@
 import Foundation
+import V2TMac
 
 /// The command line shared by the speech-only tool and the one with cleanup. `clean` turns a transcript into the
 /// fields to add to its line. See README.md for the flags and the lines printed.
-public func runEngine(_ arguments: [String], clean: ((String) throws -> [String: Any])? = nil) throws {
-  var models: URL?, short: URL?, serve = false, files: [String] = []
+public func runEngine(_ arguments: [String], clean: ((String) throws -> [String: Any])? = nil) async throws {
+  var models: URL?, short: URL?, terms: [String] = [], serve = false, files: [String] = []
   var rest = arguments[...]
   while let argument = rest.popFirst() {
     switch argument {
     case "--models": models = rest.popFirst().map { URL(fileURLWithPath: $0) }
     case "--short": short = rest.popFirst().map { URL(fileURLWithPath: $0) }
+    case "--favour": terms = try String(contentsOfFile: rest.popFirst() ?? "", encoding: .utf8).split(separator: "\n").map(String.init)
     case "--serve": serve = true
     default: files.append(argument)
     }
   }
-  guard let models, serve || !files.isEmpty else {
-    throw EngineError("usage: --models FOLDER [--short ENCODER] (--serve | FILE...)")
+  guard serve || !files.isEmpty else {
+    throw EngineError("usage: [--models FOLDER] [--short ENCODER] [--favour TERMS] (--serve | FILE...)")
   }
 
+  let folder: URL
+  if let models { folder = models } else { folder = try await Parakeet.folder() }
   let loading = now()
-  let parakeet = try Parakeet(models: models, short: short)
+  let parakeet = try Parakeet(models: folder)
+  if var short {
+    if short.pathExtension != "mlmodelc" {
+      guard let made = try await Parakeet.shortEncoder(for: folder, under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
+      short = made
+    }
+    for window in ShortWindow.allCases { try await parakeet.add(window, from: short) }
+  }
+  await parakeet.favour(terms)
   var loadSeconds: Double? = now() - loading
 
-  func answer(_ request: Request) throws -> [String: Any] {
+  func answer(_ request: Request) async throws -> [String: Any] {
     var line: [String: Any] = [:], text = request.text ?? ""
     if let path = request.path {
       let audio = try readAudio(URL(fileURLWithPath: path))
       let started = now()
-      text = try parakeet.transcribe(audio)
+      text = try await parakeet.transcribe(audio)
       line = ["path": path, "text": text, "decode_s": now() - started, "audio_s": Double(audio.count) / 16_000]
     }
     if let clean {
@@ -40,15 +52,13 @@ public func runEngine(_ arguments: [String], clean: ((String) throws -> [String:
     return line
   }
 
-  for file in files { try autoreleasepool { try printLine(answer(Request(path: file))) } }
+  for file in files { try await printLine(answer(Request(path: file))) }
   guard serve else { return }
   while let line = readLine() {
-    try autoreleasepool {
-      do {
-        try printLine(answer(JSONDecoder().decode(Request.self, from: Data(line.utf8))), prefix: "@@ ")
-      } catch {
-        try printLine(["error": "\(error)"], prefix: "@@ ")
-      }
+    do {
+      try await printLine(answer(JSONDecoder().decode(Request.self, from: Data(line.utf8))), prefix: "@@ ")
+    } catch {
+      try printLine(["error": "\(error)"], prefix: "@@ ")
     }
   }
 }

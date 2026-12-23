@@ -12,6 +12,7 @@ Luis confirmed on 5 November 2026 that current user and maintainer documentation
 | `docs/public/iphone.md` | iPhone and iPad setup, dictation, mic switcher, Action button notes and device limits | evergreen | `ios/App/*`, `ios/Keyboard/*`, `ios/Shared/*` |
 | `docs/public/privacy.md` | Data use and local storage | evergreen | `ios/App/*`, `v2t/app.py` |
 | `docs/public/how-it-works.md` | On-device pipeline across Mac, iPhone/iPad and `v2t serve` | evergreen | `v2t/app.py`, `v2t/backends.py`, `v2t/coreml.py` |
+| `docs/public/engines.md` | Speech models, frameworks, chips, speed-ups and other platforms; what ships today and what is coming | evergreen | `v2t/backends.py`, `v2t/coreml.py`, `v2t/config.py`, `ios/Packages/V2TSpeech/*`, `engine/*`, `utils/asr_grid/plot_chips.py` |
 | `docs/public/faq.md` | Resolve common visible problems | evergreen | `v2t/app.py`, `v2t/config.py`, `v2t/native/Voice2Text.swift` |
 | `docs/public/reference/cli.md` | Supported commands, `v2t serve` API and flags | evergreen | `v2t/cli.py`, `v2t/serve.py` |
 | `docs/public/reference/config.md` | Configuration keys, per-app cleanup rules and defaults | evergreen | `v2t/config.py`, `v2t/backends.py` |

@@ -266,6 +266,8 @@ _Created: 2026-10-19 · Verified: 2026-10-19 · Scope: v0.5.15._
 
 ## Does v2t use the Neural Engine?
 
+**Superseded (noted 2026-12-23):** Parakeet v3 on Core ML is now the default; see `docs/public/engines.md`. The entry below is October's record.
+
 **Short answer:** Opt-in from 0.5.16 (`backend = "parakeet-coreml"`, #56), with no MLX; the
 default stays MLX (#59 proposes switching). Before #56: MLX uses only the GPU and CPU; the Neural Engine needs Core
 ML and a converted model (FluidInference's Parakeet v3 Core ML files, used by FluidAudio). All
@@ -566,7 +568,8 @@ takes the download from 0.53 to 0.45 GB. It is not timed on a phone. The encoder
 is where it belongs: its [model card](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) gives 41 ms
 there and 141 ms on the GPU of an M5 Pro.
 
-TestFlight builds offer it in **Settings › Developer › Speech model**, in verbatim mode; no device gets it by default.
+The iPhone app offers it in **Settings › Advanced › Speech model** on devices that can run Apple Intelligence, in
+verbatim mode; no device gets it by default.
 The app fetches 454 MB, only the files it loads: FluidAudio's own list adds 55 MB of word timings. With several
 languages ticked, Nano finds the one spoken.
 

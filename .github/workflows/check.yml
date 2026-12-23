@@ -32,7 +32,7 @@ jobs:
           uv run --no-project --python 3.12
           --with 'coremltools>=9' --with 'numpy<2.4' --with scipy --with sounddevice --with loguru
           --with 'kaldialign>=0.12' --with num2words --with regex --with soundfile
-          python -m unittest -v tests.test_smoke tests.test_agents tests.test_apple_cleanup tests.test_ci_lists tests.test_cleanup_eval tests.test_coreml_cleanup_job tests.test_cleanup_hillclimb tests.test_cleanup_judge tests.test_fetch_transit tests.test_grid_at tests.test_hotkeys tests.test_install_script tests.test_kb_local_dictation tests.test_kb_log_report tests.test_leaderboard tests.test_model_intake tests.test_notes_receiver tests.test_own_voice tests.test_phone_bench tests.test_phone_bench_models tests.test_prompt_search tests.test_qwen_coreml tests.test_serve tests.test_swift_engine tests.test_term_bias tests.test_voicearena
+          python -m unittest -v tests.test_smoke tests.test_agents tests.test_apple_cleanup tests.test_ci_lists tests.test_cleanup_eval tests.test_coreml_cleanup_job tests.test_cleanup_hillclimb tests.test_cleanup_judge tests.test_fetch_transit tests.test_grid_at tests.test_hotkeys tests.test_install_script tests.test_kb_local_dictation tests.test_kb_log_report tests.test_leaderboard tests.test_model_intake tests.test_notes_receiver tests.test_own_voice tests.test_phone_bench tests.test_phone_bench_models tests.test_prompt_search tests.test_qwen_coreml tests.test_serve tests.test_short_windows tests.test_swift_engine tests.test_term_bias tests.test_voicearena
       - name: App Store submission script (ios/tools/asc.py), against a fake App Store Connect
         run: uv run --no-project --python 3.12 --with 'pyjwt[crypto]==2.10.1' python -m unittest -v tests.test_asc
       - run: uv build
@@ -47,8 +47,12 @@ jobs:
       - run: swift --version
       - name: The cleanup rules and the cutting of recordings, shared with the iPhone app
         run: swift test --package-path ios/Packages/V2TKeyboardCore
+      # v2t's Python and the Swift engine take turns on the same files in V2TStoreTests
+      - run: sudo apt-get update && sudo apt-get install -y python3-numpy libsqlite3-dev
       - name: The shared engine package, against what Python does
         run: swift test --package-path engine
+        env:
+          V2T_PYTHON: /usr/bin/python3
 
   native:
     runs-on: macos-latest
@@ -58,5 +62,7 @@ jobs:
       - run: xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/*.swift v2t/native/dictionary/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework Carbon -framework CloudKit -framework CoreAudio -framework Security -framework ServiceManagement -framework SwiftUI
       - name: The Mac app's iCloud dictionary sync, against an in-memory iCloud
         run: zsh tests/native/run.zsh
+      - name: The speech model on Core ML (engine/, V2TMac), without its files
+        run: swift test --package-path engine --filter V2TMacTests
       - name: The Swift engine test tool (utils/swift_engine), without a model
         run: swift test --package-path utils/swift_engine

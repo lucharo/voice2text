@@ -2830,7 +2830,7 @@ class V2TSmokeTests(unittest.TestCase):
             stepped = pieces.step()
 
         folder.assert_called_once_with(None)
-        load.assert_called_once_with(Path("/models"), 0.0)
+        load.assert_called_once_with(Path("/models"), 0.0, short_windows=False)
         self.assertEqual(text, "core ml words")
         # the whole-file decode as one window; then one piece cut within 3 s of the
         # 12 s mark, known once 15 s are in
@@ -2908,7 +2908,7 @@ class V2TSmokeTests(unittest.TestCase):
         with mock.patch.object(coreml, "CoreMLParakeet") as load:
             backends.ParakeetCoreMLSTT("~/models/parakeet-coreml")
 
-        load.assert_called_once_with(Path.home() / "models/parakeet-coreml", 0.0)
+        load.assert_called_once_with(Path.home() / "models/parakeet-coreml", 0.0, short_windows=True)
 
     def test_parakeet_coreml_reads_bark_pro_from_its_compiled_copy_with_lead_silence(self):
         with (
@@ -2918,7 +2918,7 @@ class V2TSmokeTests(unittest.TestCase):
             backends.ParakeetCoreMLSTT("ConwayResearch/Underdog-Bark-3.0-Pro")
 
         folder.assert_called_once_with(repo="ConwayResearch/Underdog-Bark-3.0-Pro")
-        load.assert_called_once_with(Path("/bark"), 0.25)
+        load.assert_called_once_with(Path("/bark"), 0.25, short_windows=True)
 
     def test_parakeet_coreml_reads_its_own_repo_name_as_the_default(self):
         with (
@@ -2928,7 +2928,7 @@ class V2TSmokeTests(unittest.TestCase):
             backends.ParakeetCoreMLSTT("FluidInference/parakeet-tdt-0.6b-v3-coreml")
 
         folder.assert_called_once_with(None)
-        load.assert_called_once_with(Path("/fluid"), 0.0)
+        load.assert_called_once_with(Path("/fluid"), 0.0, short_windows=True)
 
     def test_coreml_lead_silence_goes_before_the_recording_once(self):
         sizes: list[int] = []
@@ -11002,10 +11002,10 @@ class V2TSmokeTests(unittest.TestCase):
             ):
                 model = coreml.CoreMLParakeet(folder)
                 pin.assert_called_once_with([decoder_bnns])
-                self.assertEqual(model._pinned.paths, [decoder_bnns])
+                self.assertEqual([pinned.paths for pinned in model._pinned], [[decoder_bnns]])
                 model.close()
             ok_lib.munlock.assert_called_once()
-            self.assertIsNone(model._pinned)
+            self.assertEqual(model._pinned, ())
 
             calls = []
             model.window = lambda pcm: calls.append(len(pcm)) or ""
@@ -11517,9 +11517,8 @@ class V2TSmokeTests(unittest.TestCase):
                 )
             self.assertEqual(proxy_calls, [(str(path_a), "CPU_AND_NE", "w5", {}, None)])
 
-            # CoreMLParakeet loads w5/w8 synchronously during __init__ (so STT_PRIMER finishes
-            # preparing them before exiting and _finish_stt_load guards them with lifecycle_lock),
-            # falls back cleanly to 15 s on error, and close() releases the handles.
+            # CoreMLParakeet loads w5/w8 in __init__ when asked to (tests/test_short_windows.py has
+            # the other way), falls back cleanly to 15 s on error, and close() releases the handles.
             loaded_fns: list[str] = []
 
             def fake_compiled_model(path: str, compute_units=None, function_name=None):

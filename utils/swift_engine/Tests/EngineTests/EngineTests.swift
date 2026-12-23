@@ -1,28 +1,33 @@
 import AVFoundation
-import CoreML
 import XCTest
 
 @testable import Engine
 
 final class EngineTests: XCTestCase {
-  func testTakesFramesFromAnArrayWithPaddedRows() throws {
-    var padded: [Float] = [1, 2, 3, -1, 4, 5, 6, -1]  // two channels of three frames, each row padded to four
-    try padded.withUnsafeMutableBytes { bytes in
-      let source = try MLMultiArray(
-        dataPointer: bytes.baseAddress!, shape: [1, 2, 3], dataType: .float32, strides: [8, 4, 1])
-      let taken = try pick(source, frames: 1..<3)
-      XCTAssertEqual(taken.shape, [1, 2, 2])
-      XCTAssertEqual((0..<4).map { taken[$0].floatValue }, [2, 3, 5, 6])
-      XCTAssertThrowsError(try pick(source, frames: 2..<4))
-    }
-  }
-
   func testReads16kHzFilesOnlyAndAveragesTheirChannels() throws {
     let left = (0..<16_000).map { Float($0 % 6_001 - 3_000) / 32_768 }, silent = [Float](repeating: 0, count: 16_000)
     XCTAssertEqual(try readAudio(wav([left], rate: 16_000)), left)
     XCTAssertEqual(try readAudio(wav([left, silent], rate: 16_000)), left.map { $0 / 2 })
     XCTAssertEqual(try readAudio(wav([[]], rate: 16_000)), [])
     XCTAssertThrowsError(try readAudio(wav([left], rate: 48_000)))
+  }
+
+  func testReadsA32BitFileToItsEnd() throws {
+    let samples = (0..<93_680).map { Float($0 % 6_001 - 3_000) / 32_768 }
+    func int(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) } }
+    func chunk(_ name: String, _ data: Data) -> Data { Data(name.utf8) + int(data.count) + data }
+    // as libsndfile writes it: format 3 (float), one channel, then `fact` and `PEAK` before the samples
+    let format = int(3 | 1 << 16) + int(16_000) + int(64_000) + int(4 | 32 << 16)
+    let peak = int(1) + int(0) + int(0) + int(0)
+    let body =
+      Data("WAVE".utf8) + chunk("fmt ", format) + chunk("fact", int(samples.count)) + chunk("PEAK", peak)
+      + chunk("data", samples.withUnsafeBytes { Data($0) })
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
+    addTeardownBlock { try FileManager.default.removeItem(at: url) }
+    try chunk("RIFF", body).write(to: url)
+    let read = try readAudio(url)
+    XCTAssertEqual(read.count, samples.count)
+    XCTAssertTrue(read == samples)
   }
 
   /// A 16-bit WAV of `channels`, deleted after the test.

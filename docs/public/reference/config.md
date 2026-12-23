@@ -139,6 +139,8 @@ The menu's **Transcription**, **Cleanup**, **For \<App\>** and **More › Settin
 
 Core ML also supports the English-only `ConwayResearch/Underdog-Bark-3.0-Pro` model, and MLX `parakeet` supports `littlebearlabs/parakeet-unified-en-0.6b-mlx` (English-only). See [Benchmarks](../benchmarks.md) before switching models.
 
+The coming Swift engine will not include `whisper`, `parakeet` (MLX) or Parakeet Unified. A file that names one of them will get the default model and a message saying so. Nothing changes until that engine ships; see [Speech engines and hardware](../engines.md#what-runs-where).
+
 ## Cleanup models { #cleanup-models }
 
 The MLX default is `lucharo/v2t-cleanup-0.8B-4bit`, Qwen3.5 0.8B fine-tuned for v2t's casual cleanup; `mlx-community/Qwen3.5-0.8B-4bit` was the default before it. The Ollama default is `qwen3:4b-instruct-2507-q4_K_M`; pull it with `ollama pull qwen3:4b-instruct-2507-q4_K_M` before use.
@@ -151,4 +153,4 @@ The default MLX pipeline runs locally. Choosing Ollama sends transcript text (an
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-12-13 · verified against code._
+_Last reviewed: 2026-12-23 · verified against code._
