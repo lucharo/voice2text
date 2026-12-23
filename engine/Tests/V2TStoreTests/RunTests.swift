@@ -142,7 +142,8 @@ private final class Listener {
   try withStore { folder in
     let file = folder.run.appendingPathComponent("last-error")
     folder.remember(problem: "it\n  broke")
-    #expect(try String(contentsOf: file, encoding: .utf8) == "it broke" && permissions(file) == 0o600)
+    let kept = try (String(contentsOf: file, encoding: .utf8), permissions(file))
+    #expect(kept == ("it broke", 0o600))
     folder.remember(problem: "")
     #expect(!FileManager.default.fileExists(atPath: file.path))
   }
