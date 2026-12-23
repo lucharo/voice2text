@@ -16,7 +16,7 @@ public actor Parakeet: SpeechModel {
   static let window = 240_000
 
   let preprocessor, encoder, decoder, jointModel: MLModel
-  /// The shorter windows in use, shortest first.
+  /// The shorter windows in use, shortest first: the order they are added in.
   private var shortEncoders: [(window: ShortWindow, model: MLModel)] = []
   private let models: URL, isBark: Bool
   let vocab: [Int: String]
@@ -78,7 +78,6 @@ public actor Parakeet: SpeechModel {
   private func use(_ window: ShortWindow, _ model: sending MLModel, _ files: PinnedFiles) {
     guard !uses(window) else { return }
     shortEncoders.append((window, model))
-    shortEncoders.sort { $0.window.covers < $1.window.covers }
     pinned.append(files)
   }
 
