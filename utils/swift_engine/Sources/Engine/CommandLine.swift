@@ -28,10 +28,10 @@ public func runEngine(
     if let speech { try await speech() } else if let bark { try await loadBark(under: bark) } else {
       try await loadParakeet(models: models)
     }
-  let windows =
-    if let parakeet = model as? Parakeet, let root = bark ?? short { await addShortWindows(to: parakeet, under: root) } else { 0 }
+  let parakeet = model as? Parakeet
+  if let parakeet, let root = bark ?? short { await addShortWindows(to: parakeet, under: root) }
   await model.favour(terms)
-  var loaded: [String: Any]? = ["load_s": now() - loading, "short_windows": windows]
+  var loaded: [String: Any]? = ["load_s": now() - loading, "short_windows": await parakeet?.shortWindows ?? 0]
 
   func answer(_ request: Request) async throws -> [String: Any] {
     var line: [String: Any] = [:], text = request.text ?? ""
@@ -73,11 +73,10 @@ private func loadParakeet(models: URL?) async throws -> Parakeet {
   return try Parakeet(models: folder)
 }
 
-/// How many shorter windows the model then has, 0 if one could not be added: without them it writes the same words.
-private func addShortWindows(to parakeet: Parakeet, under root: URL) async -> Int {
-  do { return try await parakeet.addShortWindows(under: root) } catch {
-    FileHandle.standardError.write(Data("without the shorter windows: \(error)\n".utf8))
-    return 0
+/// Carries on without those that could not be added: the model writes the same words.
+private func addShortWindows(to parakeet: Parakeet, under root: URL) async {
+  do { try await parakeet.addShortWindows(under: root) } catch {
+    FileHandle.standardError.write(Data("not every shorter window: \(error)\n".utf8))
   }
 }
 
