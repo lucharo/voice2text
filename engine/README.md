@@ -9,8 +9,9 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 |---|---|---|
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`) | Foundation, SQLite |
-| `V2TDictation` | from a key press to the pasted text (`v2t/app.py`); so far the hotkey, Esc and Cmd+Z | Foundation |
-| `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey and the microphone; next the other models and pasting | Apple's frameworks |
+| `V2TDictation` | from a key press to the pasted text (`v2t/app.py`): the hotkey, recording, live text, what happens to the text, start and stop | Foundation |
+| `V2TMac` | Parakeet v3, Bark 3.0 Pro and Cohere Nano on Core ML, Apple Intelligence, hearing the hotkey and the microphone, pasting | Apple's frameworks |
+| [`V2TMLXCleanup` and `V2TMLXSpeech`](mlx), a package of their own | Qwen3.5 cleanup and Qwen3-ASR on the GPU | MLX |
 
 The first three import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
@@ -20,14 +21,23 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
 
 - **`SpeechModel`**: `transcribe(samples)` for a file, `dictation()` for a recording still being made, `favour(terms)` for
   the dictionary's words.
-- **`CleanupModel`**: a model gives its own words for one chunk with `reply`; `clean(text, mode:, vocabulary:)` cuts the
-  dictation into chunks, applies the guards and reports what it did.
+- **`CleanupModel`**: `MLXCleanup` (Qwen3.5 0.8B, 2B or 4B), `AppleCleanup` or `OllamaCleanup`. A
+  model gives its own words for one chunk with `reply`; `clean(text, mode:, vocabulary:)` cuts the dictation into chunks,
+  applies the guards and reports what it did.
 - **`Parakeet.folder()`**: where the speech model is, downloaded there the first time. `HubCache` keeps models in Hugging
   Face's own cache, as the Python engine does, so neither downloads what the other has.
-- **`Parakeet.shortEncoder(for:under:)`** and **`add`**: the 5 s and 8 s windows, taken into use after the 15 s one is ready.
+- **`Parakeet.addShortWindows(under:)`**: adds the encoder's 5 s and 8 s windows, which make a short dictation quicker, while
+  the 15 s one is already in use. Call it once the model has loaded; if it throws, say so in the log and carry on.
   The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
+- **`Parakeet(bark:)`**, from **`Parakeet.barkFolder(under:)`**: Bark 3.0 Pro, a fine-tune of Parakeet v3 for English, on macOS
+  15 or later. Python downloads the 16-bit models and makes the encoder smaller itself; Swift downloads them ready made, from
+  [`lucharo/underdog-bark-3.0-pro-coreml-int8`](https://huggingface.co/lucharo/underdog-bark-3.0-pro-coreml-int8).
 - **`Parakeet.warmIfIdle()`**: called as a recording starts, it wakes a model that has not run for a minute. The weights
   Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
+- **`CohereNano`**: Cohere Transcribe 2 Nano through the iPhone app's own
+  [`V2TSpeech`](../ios/Packages/V2TSpeech), downloaded into FluidAudio's folder the first time.
+- **`QwenSpeech`**: Qwen3-ASR 1.7B, through [mlx-audio-swift](https://github.com/Blaizzy/mlx-audio-swift).
+- **`MLXCleanup.bringBack()`**: called as a recording starts, it reads back what macOS swapped out of the cleanup model.
 
 `UserDictionary` reads and writes the same `dictionary.txt` as Python, under the same lock. What its lines mean and how
 the replacements run is in `v2t/native/dictionary`, which the Mac and iPhone apps compile too; `Sources/V2TStore/Shared`
