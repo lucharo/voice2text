@@ -26,10 +26,10 @@ import V2TStore
     return event
   }
 
-  func fn(down: Bool) throws -> Bool {
+  func fn(down: Bool, on other: KeyListener? = nil) throws -> Bool {
     let event = try key(63, down: down, down ? .maskSecondaryFn : [])
     event.type = .flagsChanged
-    return listener.handle(.flagsChanged, event)
+    return (other ?? listener).handle(.flagsChanged, event)
   }
 
   @Test func showsAHeldKeyAndForgetsACancelledDictationWithNoOtherKey() async throws {
@@ -68,6 +68,17 @@ import V2TStore
     _ = try (fn(down: true), listener.handle(media, volumeUp(0x0A)), listener.handle(media, volumeUp(0x0B)), fn(down: false))
     _ = try (fn(down: true), listener.handle(media, volumeUp(0x0B)), fn(down: false))  // let go only: no key
     #expect(await next(4) == [.open(1), .drop(isTap: false), .open(2), .drop(isTap: true)])
+  }
+
+  @Test func aCommandMayBeAnsweredAtOnce() async throws {
+    final class Recorder: @unchecked Sendable { weak var listener: KeyListener? }
+    let recorder = Recorder(), (answers, sent) = AsyncStream.makeStream(of: Bool.self)
+    let listener = KeyListener(hotkey: try Hotkey("fn"), isPaused: { false }) {
+      if case .open(let id) = $0 { sent.yield(recorder.listener!.end(id)) }  // the microphone did not open
+    }
+    recorder.listener = listener
+    DispatchQueue.global().async { _ = try? fn(down: true, on: listener) }  // which never returns where the two wait for each other
+    #expect(await answers.first { _ in true } == true)
   }
 
   @Test func endsAHoldItMissedTheEndOf() async throws {

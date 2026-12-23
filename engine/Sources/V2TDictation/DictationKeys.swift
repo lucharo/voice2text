@@ -137,12 +137,14 @@ public struct DictationKeys: Sendable {
       return undoIsKept
     case (.up, _): return false
     case (.down, 53):
-      if !escapeIsKept { escapeIsKept = escape(at: event.at) }
+      // only its repeats follow an earlier press: that one's release may have been missed
+      if !event.isRepeat { escapeIsKept = escape(at: event.at) }
       return escapeIsKept
     case (.down, let code):
       dropPress()
-      if code == 6, !undoIsKept, event.flags & Hotkey.allModifiers == Modifier.command { undoIsKept = takeBack() }
-      return code == 6 && undoIsKept
+      guard code == 6 else { return false }
+      if !event.isRepeat { undoIsKept = event.flags & Hotkey.allModifiers == Modifier.command && takeBack() }
+      return undoIsKept
     }
   }
 

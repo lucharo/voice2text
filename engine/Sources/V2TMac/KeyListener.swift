@@ -9,13 +9,14 @@ public final class KeyListener: @unchecked Sendable {  // `lock` is held around 
   public static let ownKeys: Int64 = 0x7632_7400
 
   private let isPaused: @Sendable () -> Bool, send: @Sendable (DictationCommand) -> Void
-  private let lock = NSLock()
+  private let lock = NSLock(), sending = DispatchQueue(label: "v2t-keys-commands", qos: .userInteractive)
   private var keys: DictationKeys, tap: CFMachPort?
   private let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
   private var timerIsFor: Double?
 
-  /// `send` gets the commands in order and must return at once: macOS turns off a listener that keeps a key waiting.
-  /// `isPaused` is asked at a press of the hotkey, `StoreFolder.hotkeyIsPaused`.
+  /// `send` gets the commands one at a time and in order, on a queue of its own: it may take its time, which macOS does not
+  /// allow whoever keeps a key waiting, and may call `end`. `isPaused` is asked at a press of the hotkey,
+  /// `StoreFolder.hotkeyIsPaused`.
   public init(hotkey: Hotkey, isPaused: @escaping @Sendable () -> Bool, send: @escaping @Sendable (DictationCommand) -> Void) {
     (keys, self.isPaused, self.send) = (DictationKeys(hotkey: hotkey), isPaused, send)
     timer.setEventHandler { [weak self] in
@@ -101,7 +102,8 @@ public final class KeyListener: @unchecked Sendable {  // `lock` is held around 
 
   private func change(_ work: (inout DictationKeys) -> [DictationCommand]) {
     lock.withLock {
-      work(&keys).forEach(send)
+      let commands = work(&keys)
+      if !commands.isEmpty { sending.async { [send] in commands.forEach(send) } }
       guard keys.deadline != timerIsFor else { return }
       timerIsFor = keys.deadline
       timer.schedule(deadline: timerIsFor.map { .now() + max(0, $0 - Self.now) } ?? .distantFuture)

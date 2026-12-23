@@ -266,6 +266,17 @@ private final class Keyboard {
     #expect(chord.send(.up, u, command, at: 103).commands == [.stop])
   }
 
+  @Test func aFreshPressCountsWhereTheLastReleaseWasMissed() throws {
+    let board = try Keyboard()
+    _ = board.press(at: 100)
+    #expect(board.send(.down, escape, at: 101).commands == [.show, .cancel])
+    #expect(board.send(.down, z, command, at: 102).commands == [.undo(2)])
+    #expect(board.send(.down, escape, at: 103).commands == [.cancel])
+    #expect(board.send(.down, z, command, at: 104).commands == [.undo(3)])
+    #expect(!board.down(z, command, at: 105), "nothing to undo")
+    #expect(!board.down(z, command, repeats: true, at: 106))
+  }
+
   @Test func endsAHoldWhoseReleaseWasMissed() throws {
     let held = try Keyboard()
     _ = held.press(at: 100)
