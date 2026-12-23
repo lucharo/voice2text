@@ -568,8 +568,8 @@ takes the download from 0.53 to 0.45 GB. It is not timed on a phone. The encoder
 is where it belongs: its [model card](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) gives 41 ms
 there and 141 ms on the GPU of an M5 Pro.
 
-The iPhone app offers it in **Settings › Advanced › Speech model** on devices that can run Apple Intelligence, in
-verbatim mode; no device gets it by default.
+It is the iPhone app's default on devices that can run Apple Intelligence, in verbatim mode; Nemotron stays a choice in
+**Settings › Advanced › Speech model**, and people already on it keep it.
 The app fetches 454 MB, only the files it loads: FluidAudio's own list adds 55 MB of word timings. With several
 languages ticked, Nano finds the one spoken.
 

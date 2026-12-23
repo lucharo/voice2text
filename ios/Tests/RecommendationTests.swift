@@ -2,21 +2,21 @@ import Testing
 @testable import V2T
 
 struct RecommendationTests {
-  @Test func appleIntelligencePhonesGetNemotronAndAppleCleanup() {
+  @Test func appleIntelligencePhonesGetCohereNanoAndAppleCleanup() {
     let r = Recommendation.choose(for: .init(appleIntelligence: true, appleIntelligenceCompatible: true, model: "iPhone17,1"))
-    #expect([r.speech.rawValue, r.cleanup.rawValue] == ["nemotron", "appleIntelligence"])
+    #expect([r.speech.rawValue, r.cleanup.rawValue] == ["cohereNano", "appleIntelligence"])
     #expect(r.measured)
   }
 
   @Test func onlyTheMeasuredIPhone16ProCountsAsMeasured() {
     let r = Recommendation.choose(for: .init(appleIntelligence: true, appleIntelligenceCompatible: true, model: "iPhone16,1"))
-    #expect(r.speech.rawValue == "nemotron")
+    #expect(r.speech.rawValue == "cohereNano")
     #expect(!r.measured)
   }
 
-  @Test func appleIntelligenceTurnedOffKeepsNemotronWithoutCleanup() {
+  @Test func appleIntelligenceTurnedOffKeepsCohereNanoWithoutCleanup() {
     let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: true))
-    #expect([r.speech.rawValue, r.cleanup.rawValue] == ["nemotron", "dictionaryOnly"])
+    #expect([r.speech.rawValue, r.cleanup.rawValue] == ["cohereNano", "dictionaryOnly"])
   }
 
   @Test func accuracyCopyNamesEveryMeasuredSet() {
@@ -113,8 +113,8 @@ struct RecommendationTests {
   @Test func theReasonFollowsTheCleanupInUse() {
     for ai in [true, false] {
       let r = Recommendation.choose(for: .init(appleIntelligence: ai, appleIntelligenceCompatible: true))
-      #expect(r.reason(for: r.cleanup, speech: .nemotron) == r.reason)
-      let local = r.reason(for: .localModel, speech: .nemotron)
+      #expect(r.reason(for: r.cleanup, speech: .cohereNano) == r.reason)
+      let local = r.reason(for: .localModel, speech: .cohereNano)
       #expect(local.hasPrefix("Measured on an iPhone 16 Pro"))
       #expect(local.contains("Faster cleanup tidies punctuation on this iPhone"))
       #expect(!local.contains("Apple Intelligence is on") && !local.contains("so there is no cleanup"))
@@ -124,20 +124,20 @@ struct RecommendationTests {
     #expect(other.reason(for: .localModel, speech: .parakeet) == other.reason)
   }
 
-  /// With Cohere Nano in use the card gives its measurements, and still says what tidies the words.
+  /// With Nemotron in use the card gives its measurements, and still says what tidies the words.
   @Test func theReasonFollowsTheSpeechModelInUse() {
     let r = Recommendation.choose(for: .init(appleIntelligence: true, appleIntelligenceCompatible: true))
-    #expect(r.reason(for: .appleIntelligence, speech: .cohereNano)
-      == Recommendation.cohereNanoReason + " Apple Intelligence is on, so it tidies punctuation on the iPhone without a download.")
-    #expect(r.reason(for: .localModel, speech: .cohereNano).hasPrefix(Recommendation.cohereNanoReason + " Faster cleanup"))
+    #expect(r.reason(for: .appleIntelligence, speech: .nemotron)
+      == Recommendation.nemotronReason + " Apple Intelligence is on, so it tidies punctuation on the iPhone without a download.")
+    #expect(r.reason(for: .localModel, speech: .nemotron).hasPrefix(Recommendation.nemotronReason + " Faster cleanup"))
   }
 
-  /// Cohere Nano is a choice where the default is Nemotron; the other devices keep one model.
-  @Test func cohereNanoIsOfferedOnAppleIntelligenceDevicesOnly() {
+  /// Nemotron stays a choice where the default is Cohere Nano; the other devices keep one model.
+  @Test func nemotronIsOfferedOnAppleIntelligenceDevicesOnly() {
     let choices = [("iPhone17,1", true), ("iPhone14,5", false), ("iPhone13,3", false)].map {
       Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: $0.1, model: $0.0)).speechChoices
     }
 
-    #expect(choices == [[.nemotron, .cohereNano], [.parakeet], [.parakeet]])
+    #expect(choices == [[.cohereNano, .nemotron], [.parakeet], [.parakeet]])
   }
 }

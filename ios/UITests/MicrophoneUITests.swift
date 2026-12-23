@@ -114,7 +114,7 @@ import XCTest
   }
 
   /// Exercises the keyboard microphone picker across all three keyboard surfaces (dictation drawer, recording strip
-  /// and ready strip) and captures 2x Simulator screenshots without requiring a 627 MB speech model download (#248).
+  /// and ready strip) and captures 2x Simulator screenshots without requiring the speech model's download (#248).
   func testKeyboardMicPickerInDrawerRecordingAndReadyStrip() {
     continueAfterFailure = false
     let app = XCUIApplication.v2t()
