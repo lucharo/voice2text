@@ -1,11 +1,11 @@
-"""The Swift engine test tool (utils/swift_engine): its golden file still says what Python does."""
+"""The Swift engine (engine/): its golden file still says what Python does."""
 
 import json
 import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "utils/swift_engine"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 
 import golden  # noqa: E402
 

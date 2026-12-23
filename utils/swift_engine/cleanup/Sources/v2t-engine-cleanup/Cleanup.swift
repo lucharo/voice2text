@@ -6,6 +6,7 @@ import MLXLLM
 import MLXLMCommon
 import Tokenizers
 import V2TCleanup
+import V2TCore
 
 /// `MLXCleanup` of v2t/backends.py: the dictation in chunks through the model, its guards, and the prompt every
 /// chunk shares computed once per mode.

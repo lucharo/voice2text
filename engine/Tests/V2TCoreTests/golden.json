@@ -852,6 +852,192 @@
    ]
   }
  ],
+ "cleanup": [
+  {
+   "text": "um can we can we meet at noon to go over the uh budget for claude code",
+   "mode": "casual",
+   "vocabulary": [
+    "Claude Code"
+   ],
+   "chunks": [
+    "um can we can we meet at noon to go over the uh budget for claude code"
+   ],
+   "replies": [
+    {
+     "text": " Can we meet at noon to go over the budget for Claude Code?\n",
+     "limited": false
+    }
+   ],
+   "clean": "Can we meet at noon to go over the budget for Claude Code?",
+   "stats": {
+    "chunks": 1,
+    "guarded": 0,
+    "limited": 0,
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "text": "um can we can we meet at noon to go over the uh budget for claude code",
+   "mode": "casual",
+   "vocabulary": [],
+   "chunks": [
+    "um can we can we meet at noon to go over the uh budget for claude code"
+   ],
+   "replies": [
+    {
+     "text": "We should meet at noon to go over the budget for Claude Code, please.",
+     "limited": false
+    }
+   ],
+   "clean": "can We can we meet at noon to go over the budget for Claude Code,.",
+   "stats": {
+    "chunks": 1,
+    "guarded": 0,
+    "limited": 0,
+    "restored": 1,
+    "reverted": 2,
+    "removed": 1
+   }
+  },
+  {
+   "text": "um can we can we meet at noon to go over the uh budget for claude code",
+   "mode": "strict",
+   "vocabulary": [],
+   "chunks": [
+    "um can we can we meet at noon to go over the uh budget for claude code"
+   ],
+   "replies": [
+    {
+     "text": "Can we meet at noon to go over the budget for Claude Code?",
+     "limited": false
+    }
+   ],
+   "clean": "Can we meet at noon to go over the budget for Claude Code?",
+   "stats": {
+    "chunks": 1,
+    "guarded": 0,
+    "limited": 0,
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "text": "um can we can we meet at noon to go over the uh budget for claude code",
+   "mode": "strict",
+   "vocabulary": [],
+   "chunks": [
+    "um can we can we meet at noon to go over the uh budget for claude code"
+   ],
+   "replies": [
+    {
+     "text": "Yes.",
+     "limited": false
+    }
+   ],
+   "clean": "um can we can we meet at noon to go over the uh budget for claude code",
+   "stats": {
+    "chunks": 1,
+    "guarded": 1,
+    "limited": 0,
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "text": "um can we can we meet at noon to go over the uh budget for claude code",
+   "mode": "casual",
+   "vocabulary": [],
+   "chunks": [
+    "um can we can we meet at noon to go over the uh budget for claude code"
+   ],
+   "replies": [
+    {
+     "text": "  ",
+     "limited": false
+    }
+   ],
+   "clean": "um can we can we meet at noon to go over the uh budget for claude code",
+   "stats": {
+    "chunks": 1,
+    "guarded": 1,
+    "limited": 0,
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "text": "um can we can we meet at noon to go over the uh budget for claude code",
+   "mode": "casual",
+   "vocabulary": [],
+   "chunks": [
+    "um can we can we meet at noon to go over the uh budget for claude code"
+   ],
+   "replies": [
+    {
+     "text": "Can we meet at noon to go over the budget for",
+     "limited": true
+    }
+   ],
+   "clean": "um can we can we meet at noon to go over the uh budget for claude code",
+   "stats": {
+    "chunks": 1,
+    "guarded": 0,
+    "limited": 1,
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "text": "So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it.",
+   "mode": "strict",
+   "vocabulary": [],
+   "chunks": [
+    "So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it.",
+    "So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it."
+   ],
+   "replies": [
+    {
+     "text": "The plan the plan the plan",
+     "limited": true
+    },
+    {
+     "text": "The plan is to ship it on Friday and tell everyone about it. The plan is to ship it on Friday and tell everyone about it. The plan is to ship it on Friday and tell everyone about it.",
+     "limited": false
+    }
+   ],
+   "clean": "So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. So the plan is to ship it on Friday and tell everyone about it. The plan is to ship it on Friday and tell everyone about it. The plan is to ship it on Friday and tell everyone about it. The plan is to ship it on Friday and tell everyone about it.",
+   "stats": {
+    "chunks": 2,
+    "guarded": 0,
+    "limited": 1,
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "text": "",
+   "mode": "casual",
+   "vocabulary": [],
+   "chunks": [],
+   "replies": [],
+   "clean": "",
+   "stats": {
+    "chunks": 0,
+    "guarded": 0,
+    "limited": 0,
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  }
+ ],
  "vocab": {
   "4": "\u2581go",
   "5": "\u2581Hel",

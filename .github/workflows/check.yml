@@ -38,6 +38,18 @@ jobs:
       - run: uv build
       - run: uvx twine check dist/*
 
+  # The Mac engine's shared parts (engine/) import nothing of Apple's, so they are tested here and not on a Mac runner,
+  # of which there are few
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: swift --version
+      - name: The cleanup rules and the cutting of recordings, shared with the iPhone app
+        run: swift test --package-path ios/Packages/V2TKeyboardCore
+      - name: The shared engine package, against what Python does
+        run: swift test --package-path engine
+
   native:
     runs-on: macos-latest
     steps:
