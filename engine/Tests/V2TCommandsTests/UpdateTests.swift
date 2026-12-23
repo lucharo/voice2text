@@ -86,6 +86,7 @@ extension Desk {
   let requirement = try #require(desk.text("mac/codesign.log"))
   #expect(requirement.contains(#"leaf[subject.OU] = "7V3HZUL435""#) && requirement.contains(#"identifier "com.lucharo.voice2text""#))
   #expect(try await desk.update("--app-version", "1.3.0")["update"] == false, "the app has it already")
+  #expect(try await desk.update("--app-version", "1.10.0")["update"] == false, "the app is newer than the release")
 }
 
 @Test func homebrewUpdatesTheAppItInstalled() async throws {
