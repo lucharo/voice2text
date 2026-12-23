@@ -80,6 +80,19 @@ class AtRefTest(unittest.TestCase):
         self.assertIn("only parakeet-coreml", str(raised.exception))
 
     def test_race_refuses_a_swift_engine_with_other_windows_than_python(self):
+        python, old, swift = "parakeet-v3-coreml", "parakeet-v3-coreml@abc", "parakeet-v3-swift"
+
+        def check(**windows):
+            grid.check_same_windows({s: mock.Mock(windows=n) for s, n in zip((python, old, swift), windows.values()) if n is not None})
+
+        check(python=2, old=2, swift=2)
+        check(python=2, old=0, swift=None)  # what a race of two commits may be about
+        for different in ({"python": 0, "old": None, "swift": 2}, {"python": None, "old": 0, "swift": 2}):
+            with self.subTest(different), self.assertRaises(SystemExit) as raised:
+                check(**different)
+            self.assertIn("'parakeet-v3-swift': 2", str(raised.exception))
+
+    def test_race_checks_the_windows_before_it_times_anything(self):
         clip = {"id": "a", "path": "a.flac", "duration_s": 1.0, "lang": "en"}
 
         def loaded(windows):
@@ -90,11 +103,9 @@ class AtRefTest(unittest.TestCase):
             mock.patch.object(grid, "_bench_mod"),
             mock.patch.object(grid, "machine_state", return_value=""),
             mock.patch.dict(grid.RUNTIMES, {"parakeet-coreml": loaded(0), "swift-engine": loaded(2)}),
+            self.assertRaises(SystemExit),
         ):
-            with self.assertRaises(SystemExit) as raised:
-                grid.race(["parakeet-v3-coreml", "parakeet-v3-swift"], "ls-clean", None, "t")
-
-        self.assertIn("Python loaded 0 shorter encoder windows, the Swift engine 2", str(raised.exception))
+            grid.race(["parakeet-v3-coreml", "parakeet-v3-swift"], "ls-clean", None, "t")
 
 
 if __name__ == "__main__":
