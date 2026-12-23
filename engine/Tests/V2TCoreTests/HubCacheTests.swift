@@ -216,6 +216,24 @@ private final class Seen: @unchecked Sendable {
   }
 }
 
+@Test func leavesALinkAnotherProcessIsMaking() async throws {
+  try await withCache("linking") { cache, _ in
+    let link = try await cache.download(model).appendingPathComponent(model.files[1].path), files = FileManager.default
+    let target = try files.destinationOfSymbolicLink(atPath: link.path)
+    try files.removeItem(at: link)  // the file itself is there
+    let held = open(cache.root.appendingPathComponent(".locks/models--someone--a-model/\(large).lock").path, O_RDWR)
+    #expect(flock(held, LOCK_EX | LOCK_NB) == 0)
+    let seen = Seen()
+    let download = Task { try await cache.download(model) { seen.add($0) } }
+    while seen.values.isEmpty { await Task.yield() }
+    for _ in 0..<50 where seen.values.count == 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+    #expect(seen.values.count == 1)  // it waits, and makes no link of its own
+    try files.createSymbolicLink(atPath: link.path, withDestinationPath: target)
+    close(held)
+    #expect(try await cache.folder(of: model) == download.value)
+  }
+}
+
 @Test func looksWhereHuggingFacesLibraryLooks() {
   let home = FileManager.default.homeDirectoryForCurrentUser.path
   #expect(HubCache.root([:]).path == home + "/.cache/huggingface/hub")
