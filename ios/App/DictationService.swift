@@ -138,8 +138,7 @@ import V2TSpeech
     self.dictionary = dictionary
     let make = makeModel ?? { model in
       let models = Self.modelsDirectory(for: model)
-      let engine = SpeechEngine(speech: model, modelsDirectory: models) { Settings.shared.layoutLanguage.rawValue }
-      return (engine, .forDevice(model, modelsDirectory: models))
+      return (SpeechEngine(speech: model, modelsDirectory: models), .forDevice(model, modelsDirectory: models))
     }
     self.makeModel = make
     // tests that give their own store run the recommended model unless they name one

@@ -206,18 +206,17 @@ struct DeveloperPage: View {
 }
 
 /// The device's own speech model, or Cohere Nano to try. Nano got 3.95% of words wrong against Nemotron's 4.94% on 90
-/// real dictations, and took 0.27 s a clip against 0.10 s for Parakeet on an iPhone 16 Pro (internal/faq-evidence.md).
+/// real dictations, and took 0.27 s a clip against 0.10 s for Parakeet on an iPhone 16 Pro, before its faster decoder
+/// (internal/faq-evidence.md).
 struct SpeechTrialSection: View {
   @EnvironmentObject var dictation: DictationService
   /// The model picked while its switch is under way or has failed.
   @State private var picked: SpeechEngine.Model?
-  private let layout = Settings.shared.layoutLanguage
-  private let detects = Settings.shared.speechLanguage == "auto"
 
   var body: some View {
     Section {
       row(dictation.recommendation.speech, detail: "The one v2t uses")
-      row(.cohereNano, detail: "\(SpeechEngine.Model.cohereNano.downloadMB) MB · about 0.2 s slower")
+      row(.cohereNano, detail: "\(SpeechEngine.Model.cohereNano.downloadMB) MB · up to 0.2 s slower")
       switch dictation.switchState {
       case .downloading(let p)?: ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
       case .loading?: Text("Preparing it…").font(.footnote).foregroundStyle(.secondary)
@@ -231,9 +230,7 @@ struct SpeechTrialSection: View {
     } header: {
       Text("Speech model")
     } footer: {
-      // limits, not explanations
-      Text("With Cohere Nano, Dictate in the keyboard is off."
-        + (detects ? " It hears one language, your Layout's: \(layout.info.name)." : ""))
+      Text("With Cohere Nano, Dictate in the keyboard is off.")
     }
   }
 

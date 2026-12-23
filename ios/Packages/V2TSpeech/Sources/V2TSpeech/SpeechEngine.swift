@@ -33,20 +33,16 @@ public actor SpeechEngine {
   private var nemotronLanguage: NemotronUnifiedLanguage?
   private var parakeet: AsrManager?
   private var cohereNano: CoherePipeline.LoadedModels?
-  /// The language given to a model that cannot detect one, when asked for "auto".
-  private let mainLanguage: @Sendable () -> String
   public private(set) var state: State = .notDownloaded
   /// Bumped by unload(): work that awaited across it finds the number changed and drops its result.
   private var generation = 0
 
   /// `modelsDirectory`: where the model's files live (see `modelsDirectory(appGroup:)` to share them between the
   /// apps of one App Group); nil keeps FluidAudio's default. `ModelStore.forDevice` takes the same folder. A
-  /// named folder is kept out of device backups, as the model downloads again on request. `mainLanguage`: what
-  /// Cohere Nano hears when asked for "auto", since it has to be told the language.
-  public init(speech: Model, modelsDirectory: URL? = nil, mainLanguage: @escaping @Sendable () -> String = { "en" }) {
+  /// named folder is kept out of device backups, as the model downloads again on request.
+  public init(speech: Model, modelsDirectory: URL? = nil) {
     self.speech = speech
     self.modelsDirectory = modelsDirectory
-    self.mainLanguage = mainLanguage
     ModelRegistry.revisionOverrides = Self.pins
   }
 
@@ -213,7 +209,7 @@ public actor SpeechEngine {
       return try await m.transcribe(samples, decoderState: &st).text
     case .cohereNano:
       guard let m = cohereNano else { throw EngineError.notReady }
-      let lang = CohereAsrConfig.Language(rawValue: language == "auto" ? mainLanguage() : language) ?? .english
+      let lang = CohereAsrConfig.Language(rawValue: language)  // nil ("auto"): the model detects it
       // verbatim, as the other models write: its clean mode, which leaves out fillers and repeats, did worse on the
       // maintainer's own dictations (internal/faq-evidence.md)
       return try await CoherePipeline().transcribeLong(
