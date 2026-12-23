@@ -232,7 +232,8 @@ import V2TCore
       try await desk.reaches("loading-cleanup")
       await cleanup.open()
       try await desk.reaches("idle")
-      #expect(desk.mac.pasted.count == 1 && desk.status["cleanup_loading"] == false)
+      #expect(desk.mac.pasted.count == 1)
+      try await eventually("it no longer does") { desk.status["cleanup_loading"] == false }
     }
   }
 
@@ -341,6 +342,32 @@ import V2TCore
       try await desk.reaches("error")
       try await desk.dictate(speech(2...2))
       try await desk.reaches("error")
+    }
+  }
+
+  @Test func loadsTheModelsOfARecordingToTheEndWhateverIsChosenMeanwhile() async throws {
+    try await withDesk { desk in
+      let loading = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { [listener = desk.listener] in
+            await loading.pass()
+            try Task.checkCancellation()
+            return listener
+          },
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await loading.pass()
+            try Task.checkCancellation()
+            return cleaner
+          }))
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      desk.use(desk.equipment())
+      try await eventually("the others are loaded") { desk.status["stt_loading"] == false && desk.status["cleanup_loading"] == false }
+      await loading.open()
+      desk.hand.release()
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(sentence(1)), "outcome": "pasted", "processing_mode": "cleanup"])
     }
   }
 

@@ -236,7 +236,7 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
       }
       await shelf.cleanupGate.open()
       try await eventually("it is loaded") { desk.status["cleanup_loading"] == false }
-      #expect(shelf.loads.filter { $0 != "wake" }.suffix(2) == ["ollama", "apple"])
+      #expect(shelf.loads.filter { $0 != "wake" }.dropFirst(2) == ["ollama", "apple"])
     }
   }
 
