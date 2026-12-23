@@ -4,8 +4,8 @@ import Foundation
 /// run/recordings, and the newest as run/last-recording.wav too. v2t's Python keeps and finds the same files.
 public struct Recordings: Sendable {
   let folder: StoreFolder
-  private var kept: URL { folder.run.appendingPathComponent("recordings", isDirectory: true) }
-  private var last: URL { folder.run.appendingPathComponent("last-recording.wav") }
+  public var kept: URL { folder.run.appendingPathComponent("recordings", isDirectory: true) }
+  public var last: URL { folder.run.appendingPathComponent("last-recording.wav") }
 
   public init(in folder: StoreFolder) { self.folder = folder }
 
@@ -37,6 +37,12 @@ public struct Recordings: Sendable {
   public func name(_ file: URL, after row: Int64) throws {
     let name = "\(Name(file).time)-\(row).wav"
     try FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent().appendingPathComponent(name))
+  }
+
+  /// The audio of the dictation in a history row, made at `date`: another's could have that number, in a history begun anew.
+  public func file(of row: Int64, from date: Date) -> URL? {
+    let file = kept.appendingPathComponent("\(Self.stamp(date))-\(row).wav")
+    return FileManager.default.fileExists(atPath: file.path) ? file : nil
   }
 
   private func deleteAll() {
