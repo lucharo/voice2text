@@ -33,14 +33,14 @@ private struct Golden: Decodable {
       #expect(read.replacements.map { [$0.heard, $0.written] } == case_.replacements)
       for text in case_.texts {
         let (written, fired) = read.apply(to: text.spoken)
-        #expect(written == text.written)
+        #expect(Array(written.utf8) == Array(text.written.utf8))  // == takes two spellings of é for one
         #expect(fired == text.fired)
       }
       try UserDictionary.change(in: folder) {
         $0.terms += case_.add.terms
         $0.replacements += case_.add.replacements.map { ($0[0], $0[1]) }
       }
-      #expect(try String(contentsOf: folder.dictionary, encoding: .utf8) == case_.after)
+      #expect(try Data(contentsOf: folder.dictionary) == Data(case_.after.utf8))
       #expect(try permissions(folder.dictionary) == 0o600)
       #expect(try permissions(folder.home) == 0o700)
     }
@@ -70,6 +70,7 @@ private struct Golden: Decodable {
 
 @Test(.enabled(if: Python.path != nil)) func pythonAndSwiftAddWordsAtTheSameTimeAndLoseNone() throws {
   try withStore { folder in
+    try UserDictionary.change(in: folder) { $0.terms = (0..<100).map { "old\($0)" } }
     let python = try Python.start(
       """
       for n in range(200):
@@ -78,13 +79,16 @@ private struct Golden: Decodable {
               config.write_dictionary(terms + [f"python{n}"], replacements)
       """, home: folder.home)
     var swift = 0
+    var fewest = Int.max
     while python.isRunning || swift < 200 {
+      fewest = min(fewest, try UserDictionary.read(in: folder).terms.count)  // never a file half written
       try UserDictionary.change(in: folder) { $0.terms.append("swift\(swift)") }
       swift += 1
     }
     #expect(python.terminationStatus == 0)
+    #expect(fewest >= 100)
     let terms = try UserDictionary.read(in: folder).terms
-    #expect(Set(terms) == Set((0..<200).map { "python\($0)" } + (0..<swift).map { "swift\($0)" }))
+    #expect(Set(terms) == Set((0..<100).map { "old\($0)" } + (0..<200).map { "python\($0)" } + (0..<swift).map { "swift\($0)" }))
     #expect(try Python.run("print(len(config.read_dictionary()[0]))", home: folder.home) == "\(terms.count)\n")
   }
 }
