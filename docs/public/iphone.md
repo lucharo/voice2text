@@ -30,8 +30,7 @@
   (1st and 2nd generation) and iPad Pro 12.9-inch (3rd and 4th generation).
 - **Measured so far:** the speech and cleanup models on an iPhone 16 Pro (benchmark app), and the app itself on iPhone 16 Pro and iPhone 17 Pro. v2t has not been end-to-end tested on an iPad yet, and the project will claim full iPad support once an M-series iPad and an iPad mini (A17 Pro) pass an end-to-end test.
 
-The app picks the model for you. It asks iOS whether the device can run Apple Intelligence and makes
-one choice:
+The app picks the default for you, by asking iOS whether the device can run Apple Intelligence:
 
 | This device | Speech model | Cleanup |
 | --- | --- | --- |
@@ -43,8 +42,13 @@ Older phones get Parakeet, which makes a few more mistakes (see
 [Benchmarks](benchmarks.md#on-the-iphone)), because the int8 build of Nemotron's sibling model
 failed to load on the A16 chip (as in the iPhone 14 Pro and 15)
 ([FluidAudio #828](https://github.com/FluidInference/FluidAudio/issues/828)). Nemotron itself
-has not been tried there. iPads follow the same rule. The app's **Advanced** › **Speech model**
-section shows what your device got and why, says so when your iPhone model is untested, and links to
+has not been tried there. iPads follow the same rule.
+
+Where the default is Nemotron, **Advanced** › **Speech model** also offers Cohere Transcribe 2 Nano (454 MB). It got a
+fifth fewer words wrong on 90 real dictations, tested on a Mac, and takes up to 0.2 s longer. **Dictate in the keyboard**
+is off while you use it. Both models stay on the device, so you can switch back at once.
+
+The **Speech model** section shows what your device got and why, says so when your iPhone model is untested, and links to
 **How we chose this model**. When a better model comes out, a line at the top of the app offers it: tap
 **Switch**, and dictation keeps working on the old model until the new one has downloaded.
 
