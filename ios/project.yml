@@ -104,7 +104,9 @@ targets:
       - Keyboard
       - Shared
       - ../v2t/native/dictionary/PersonalDictionary.swift
-      - ../v2t/native/dictionary/SpelledAcronyms.swift  # PersonalDictionary.applyReplacements uses it
+      - ../v2t/native/dictionary/DictionaryText.swift  # this and the next two: PersonalDictionary uses them
+      - ../v2t/native/dictionary/FileLock.swift
+      - ../v2t/native/dictionary/SpelledAcronyms.swift
       - path: build/lexicons
         type: folder
         buildPhase: resources
