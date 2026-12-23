@@ -17,7 +17,8 @@ public actor Parakeet: SpeechModel {
 
   let preprocessor, encoder, decoder, jointModel: MLModel
   /// Each with the longest audio it covers and the frames it takes, in frames of 10 ms, shortest first.
-  var shortEncoders: [(covers: Int, takes: Int, model: MLModel)] = []
+  var shortEncoders: [ShortEncoder]
+  typealias ShortEncoder = (covers: Int, takes: Int, model: MLModel)
   let vocab: [Int: String]
   /// Samples of silence put before each piece.
   let lead: Int
@@ -26,21 +27,23 @@ public actor Parakeet: SpeechModel {
   private var lastUsed: ContinuousClock.Instant
 
   /// Ready for a recording of any length with the 15 s window alone; `add` brings the shorter ones.
-  public init(models: URL) throws { try self.init(models: models, cutter: .mac, lead: 0) }
+  public init(models: URL) throws { try self.init(models: models, cutter: .mac, lead: 0, shortEncoders: []) }
 
   /// Bark 3.0 Pro, from `barkFolder`. A quarter of a second of silence goes before each piece, as in its makers' tests, so
   /// its pieces are that much shorter than Parakeet's. Its 8 s window is a part of its encoder.
   @available(macOS 15, *)
   public init(bark: URL) throws {
-    try self.init(models: bark, cutter: PieceCutter(searchSeconds: 2.75), lead: 4_000)
     let short = try load(bark.appendingPathComponent("Encoder_v2.mlmodelc"), function: "short8")
-    shortEncoders = [(covers: 801, takes: 1501, model: short)]
+    try self.init(
+      models: bark, cutter: Self.barkCutter, lead: Self.barkLead, shortEncoders: [(covers: 801, takes: 1501, model: short)])
   }
 
-  private init(models: URL, cutter: PieceCutter, lead: Int) throws {
-    precondition(cutter.longestPiece + lead <= Self.window, "a piece must fit the window")
+  static let barkCutter = PieceCutter(searchSeconds: 2.75), barkLead = 4_000
+
+  private init(models: URL, cutter: PieceCutter, lead: Int, shortEncoders: [ShortEncoder]) throws {
     self.cutter = cutter
     self.lead = lead
+    self.shortEncoders = shortEncoders
     let others = PinnedFiles.mappedByCoreML()
     preprocessor = try load(models.appendingPathComponent("Preprocessor.mlmodelc"), .cpuOnly)
     encoder = try load(models.appendingPathComponent("Encoder_v2.mlmodelc"))
@@ -102,11 +105,7 @@ public actor Parakeet: SpeechModel {
 
   private func decode(_ samples: ArraySlice<Float>) throws -> String {
     defer { lastUsed = .now }
-    let audio = try zeros([1, Self.window])
-    samples.withUnsafeBufferPointer { from in
-      (floats(audio) + lead).update(from: from.baseAddress!, count: from.count)
-    }
-    let mel = try run(preprocessor, ["audio_signal": audio, "audio_length": int(lead + samples.count)])
+    let mel = try run(preprocessor, Self.sound(samples, after: lead))
     let length = try array(mel, "mel_length"), frames = length[0].intValue
     let features = try array(mel, "mel")
     let encoded: MLFeatureProvider
@@ -133,6 +132,16 @@ public actor Parakeet: SpeechModel {
       return State(predicted: try array(out, "decoder"), hidden: try array(out, "h_out"), cell: try array(out, "c_out"))
     }
     return detokenize(tokens, vocab)
+  }
+
+  /// What the preprocessor hears: `lead` samples of silence, the piece, and silence up to the whole window.
+  static func sound(_ piece: ArraySlice<Float>, after lead: Int) throws -> [String: MLMultiArray] {
+    guard lead + piece.count <= window else { throw EngineError("a piece of \(piece.count) samples does not fit the window") }
+    let audio = try zeros([1, window])
+    piece.withUnsafeBufferPointer { from in
+      if let start = from.baseAddress { (floats(audio) + lead).update(from: start, count: from.count) }
+    }
+    return ["audio_signal": audio, "audio_length": try int(lead + piece.count)]
   }
 
   /// What the prediction network said last, and its own state. `predicted` is read only after the first token.
