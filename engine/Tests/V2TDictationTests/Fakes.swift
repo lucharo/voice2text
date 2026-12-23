@@ -42,12 +42,14 @@ func text(_ sentences: ClosedRange<Int>) -> String { sentences.map(sentence).joi
 /// Writes down what `speech` says.
 actor Listener: SpeechModel {
   nonisolated let cutter = PieceCutter.mac, gate: Gate
-  private(set) var favoured: [String] = []
+  private(set) var favoured: [String] = [], asked = 0, answered = 0
   init(_ gate: Gate) { self.gate = gate }
 
   func favour(_ terms: [String]) { favoured = terms }
   func transcribe(_ samples: [Float]) async throws -> String {
+    asked += 1
     await gate.pass()
+    defer { answered += 1 }
     var said: [Int] = [], wasQuiet = true
     for sample in samples {
       if wasQuiet, abs(sample) > 0.05 { said.append(Int(((abs(sample) - 0.1) * 100).rounded())) }
