@@ -141,6 +141,30 @@ private final class Listener {
   }
 }
 
+@Test func startsWhileSomebodyLooksWhetherOneRuns() throws {
+  try withStore { folder in
+    try folder.makePrivate(folder.run)
+    let look = open(folder.run.appendingPathComponent("v2t.lock").path, O_RDWR | O_CREAT, 0o600)
+    #expect(flock(look, LOCK_SH | LOCK_NB) == 0)
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { close(look) }
+    #expect(try RunLock(in: folder) != nil)
+  }
+}
+
+@Test func noFirstEngineStartsWhileAnOldStatusIsDeleted() throws {
+  try withStore { folder in
+    RunLock.whileFree(in: folder) { Issue.record("no engine has ever run here") }
+    try folder.makePrivate(folder.run)
+    var isDone = false
+    RunLock.whileFree(in: folder) {
+      let first = try? RunLock(in: folder)
+      #expect(first == nil)
+      isDone = true
+    }
+    #expect(isDone)
+  }
+}
+
 @Test func runsOnlyWhereItCanSaySo() throws {
   try withStore { folder in
     try FileManager.default.createDirectory(at: folder.run, withIntermediateDirectories: true)

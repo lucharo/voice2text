@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import numpy as np  # noqa: E402
 
-from v2t import config, hotkeys, wake  # noqa: E402
+from v2t import backends, config, hotkeys, wake  # noqa: E402
 
 # (dictionary.txt or None for no file, terms added, replacements added, dictated texts)
 DICTIONARIES = [
@@ -235,6 +235,15 @@ def app_mode(text, changes, name, bundle) -> dict:
         return {"text": text, "set": changes, "name": name, "bundle": bundle, "cleans": mode == "cleanup", "why": why}
 
 
+def models() -> dict:
+    """What Python calls the models the Swift engine has too."""
+    offered = [c for c in backends.STT_CHOICES if c.backend not in ("parakeet", "whisper")]
+    offered += [c for c in backends.CLEANUP_CHOICES if c.backend != "off"]
+    engines = {**backends.STT, **backends.CLEANUP}
+    names = [choice.model or engines[choice.backend].default_model for choice in offered]
+    return {name: backends.short_model(name) for name in names}
+
+
 # phrase: transcripts of what the wake phrase's listener heard
 WAKE_PHRASES = {
     "start dictating": [
@@ -320,6 +329,7 @@ def golden() -> dict:
             "keys": hotkeys.KEY_CODES, "flags": hotkeys.MODIFIERS, "held": hotkeys.PRESETS,
             "reserved": hotkeys._RESERVED, "languages": sorted(config.LANGUAGES),
         },
+        "models": models(),
     }
 
 

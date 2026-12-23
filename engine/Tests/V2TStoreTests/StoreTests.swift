@@ -30,7 +30,7 @@ struct Golden: Decodable {
   }
   let wake_phrases: [WakePhrase], sounds: [Sound]
   let dictionaries: [Dictionary], histories: [History], settings: [Settings]
-  let app_modes: [AppMode], raw_apps: RawApps, hotkeys: Hotkeys
+  let app_modes: [AppMode], raw_apps: RawApps, hotkeys: Hotkeys, models: [String: String]
 
   static let shared = try! JSONDecoder().decode(
     Golden.self, from: Data(contentsOf: Bundle.module.url(forResource: "golden", withExtension: "json")!))
