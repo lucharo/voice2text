@@ -159,7 +159,7 @@ private struct Dice {
   }
   // tables opened, reopened and filled in every order
   let lines = [
-    "[a]", "[b]", "[a.b]", "[a.b.c]", "[[a]]", "[[a.b]]", "[b.a]", "a = 1", "b = 1", "c = 1", "a.b = 1", "a.b.c = 1", "b.c = 1", "b.a.c = 1",
+    "[a]", "[b]", "[a.b]", "[a.c]", "[a.b.c]", "[[a]]", "[[a.b]]", "[b.a]", "a = 1", "b = 1", "c = 1", "a.b = 1", "a.b.c = 1", "b.c = 1", "b.a.c = 1",
     "a = {b.c = 1}", "a = {b = 1, b.c = 2}", "a = [{b = 1}]", "a = []",
   ]
   for _ in 0..<3000 { files.append((0...dice.roll(5)).map { _ in lines[dice.roll(lines.count)] + "\n" }.joined()) }
