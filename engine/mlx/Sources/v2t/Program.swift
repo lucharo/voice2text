@@ -31,7 +31,8 @@ import V2TStore
       if ProcessInfo.processInfo.environment["V2T_LAUNCH_CONTEXT"] != "menubar" { await askForPermissions() }
 
       let engine = try Engine(
-        in: folder, version: version, models: Shelf(in: folder), microphone: Microphone(), desktop: MacDesktop(in: folder)
+        in: folder, version: version, models: Shelf(in: folder), microphone: Microphone(), ownMicrophone: Microphone(own: true),
+        desktop: MacDesktop(in: folder)
       ) { KeyListener(hotkey: $0, isPaused: $1, send: $2) }
       let end = try await engine.run()
       return withExtendedLifetime(lock) { end == .restart ? restart() : 0 }
