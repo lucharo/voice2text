@@ -57,7 +57,7 @@ import V2TCore
   @Test func recordsHandsFreeAfterTwoTapsAndForgetsASingleOne() async throws {
     try await withDesk { desk in
       desk.hand.tap()
-      try await eventually("the first tap is over") { desk.microphone.openAfterStops == [0.4] }
+      try await eventually("the first tap is over") { desk.microphone.openAfterStops == [DictationKeys.doubleTap] }
       #expect(desk.status["state"] == "idle" || desk.status == [:])
       desk.hand.press()
       try await eventually("the microphone is open") { desk.microphone.isOpen }
