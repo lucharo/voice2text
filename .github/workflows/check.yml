@@ -48,7 +48,7 @@ jobs:
       - name: The cleanup rules and the cutting of recordings, shared with the iPhone app
         run: swift test --package-path ios/Packages/V2TKeyboardCore
       # v2t's Python and the Swift engine take turns on the same files in V2TStoreTests
-      - run: sudo apt-get update && sudo apt-get install -y python3-numpy
+      - run: sudo apt-get update && sudo apt-get install -y python3-numpy libsqlite3-dev
       - name: The shared engine package, against what Python does
         run: swift test --package-path engine
         env:

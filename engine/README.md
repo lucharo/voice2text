@@ -6,7 +6,7 @@ yet: the app runs the Python engine until this one matches it.
 | Target | What goes in it | Imports |
 |---|---|---|
 | `V2TCore` | what every engine needs: the two model protocols, decoding, cleaning a dictation | Foundation |
-| `V2TStore` | the dictionary; next history and settings (`v2t/config.py`) | Foundation, then SQLite |
+| `V2TStore` | the dictionary and history; next settings (`v2t/config.py`) | Foundation, SQLite |
 | `V2TMac`, next | the models on Core ML and MLX, then recording, hotkeys and pasting | Apple's frameworks |
 
 The first two import nothing of Apple's beyond Foundation, and CI tests them on Linux. They take what the iPhone app
@@ -23,6 +23,9 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
 `UserDictionary` reads and writes the same `dictionary.txt` as Python, under the same lock. What its lines mean and how
 the replacements run is in `v2t/native/dictionary`, which the Mac and iPhone apps compile too; `Sources/V2TStore/Shared`
 links to those files.
+
+`History` adds and reads rows of the same `history.sqlite`, and imports what the older `transcriptions.jsonl` has gained,
+as Python does. A row and an import are each written whole or not at all.
 
 ## Tests
 
