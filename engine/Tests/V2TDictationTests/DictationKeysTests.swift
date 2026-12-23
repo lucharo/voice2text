@@ -51,6 +51,10 @@ private final class Keyboard {
     _ = board.press(at: 200)
     #expect(board.type(u, at: 200.7) == [.show])
     #expect(board.release(at: 201) == [.stop])
+
+    _ = (board.end(2), board.press(at: 300))
+    #expect(board.press(at: 300.4) == [], "held since the first")
+    #expect(board.release(at: 300.6) == [.show, .stop])
   }
 
   @Test func twoTapsRecordHandsFreeUntilTheNext() throws {
@@ -146,6 +150,11 @@ private final class Keyboard {
     #expect(board.undo(at: 104) == [.undo(4)])
 
     board = try cancelled()
+    _ = board.press(at: 102)
+    #expect(board.undo(at: 102.1) == [.drop(isTap: false), .undo(3)], "from the pill")
+    #expect(board.release(at: 102.2) == [])
+
+    board = try cancelled()
     _ = board.press(at: 105.8)
     #expect(board.send(.down, 126, fn, at: 106.1).commands == [.drop(isTap: false)], "not let go under a press")
     #expect(board.advance(to: 106.2) == [.forget])
@@ -169,9 +178,15 @@ private final class Keyboard {
     _ = (board.press(at: 100), board.release(at: 102))
     for at in [102.1, 102.3] { #expect(board.press(at: at) + board.release(at: at + 0.1) == []) }
     #expect(board.press(at: 103) + board.release(at: 104) == [])
-    _ = (board.press(at: 105), board.release(at: 105.1), board.press(at: 105.3))
+    _ = (board.press(at: 104.1), board.release(at: 104.2), board.press(at: 104.4))
     #expect(board.end(1))
-    #expect(board.release(at: 105.4) == [.handsFree(2)], "written by the second tap")
+    #expect(board.release(at: 104.5) == [.handsFree(2)], "written by the second tap")
+
+    let tapped = try Keyboard()
+    _ = (tapped.press(at: 100), tapped.release(at: 102))
+    for at in [102.1, 102.2] { _ = (tapped.press(at: at), tapped.release(at: at + 0.05)) }
+    _ = (tapped.end(1), tapped.press(at: 102.4))
+    #expect(tapped.release(at: 102.5) == [.drop(isTap: true)], "a third tap is a first one again")
   }
 
   @Test func triesAMicrophoneThatDidNotOpenOnceMoreOnTheSecondTap() throws {
@@ -213,9 +228,15 @@ private final class Keyboard {
     }
     #expect(board.type(m, control, at: 205) == [.stop])
 
-    _ = (board.end(3), board.down(m, control, at: 300))
-    let cancelled = board.send(.down, escape, control, at: 300.1)
+    _ = board.end(3)
+    #expect(board.type(m, control, at: 300.1) == [.open(4), .drop(isTap: true)], "a first tap")
+    _ = board.down(m, control, at: 300.2)
+    let cancelled = board.send(.down, escape, control, at: 300.25)
     #expect(cancelled.isKept && cancelled.commands == [.cancel])
+    #expect(board.send(.up, m, control, at: 300.3).commands == [])
+    #expect(board.send(.down, m, control, at: 300.4).commands == [.open(6)])
+    #expect(board.undo(at: 300.41) == [], "it records")
+    #expect(board.send(.up, m, control, at: 300.45).commands == [.drop(isTap: true)], "no tap before Esc counts")
   }
 
   @Test func keepsOnlyAnExactShortcutFromTheAppUpToItsRelease() throws {

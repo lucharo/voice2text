@@ -79,7 +79,8 @@ private func grow(_ file: URL, by text: String) throws {
     for n in 0..<50 { try history.append(["raw": .text("\(n) " + String(repeating: "word ", count: 500))]) }
     let before = try history.records()
     let database = try history.open()
-    try database.run("PRAGMA cache_size = 1")  // so that a write reaches the file before it is finished
+    // so that a write reaches the file before it is finished, which macOS's own SQLite does only when asked
+    for setting in ["cache_size", "cache_spill"] { try database.run("PRAGMA \(setting) = 1") }
     try database.run("BEGIN IMMEDIATE")
     try database.run("UPDATE transcriptions SET raw = 'lost' || raw")
 

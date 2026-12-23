@@ -175,7 +175,6 @@ public struct DictationKeys: Sendable {
   }
 
   private mutating func releaseChord(at now: Double) {
-    guard chordModifiers != nil else { return }
     chordModifiers = nil
     release(at: now)
   }
