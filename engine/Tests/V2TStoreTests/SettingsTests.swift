@@ -156,6 +156,12 @@ private struct Dice {
     string.append(contentsOf: text)
     files.append(String(string))
   }
+  // tables opened, reopened and filled in every order
+  let lines = [
+    "[a]", "[b]", "[a.b]", "[a.b.c]", "[[a]]", "[[a.b]]", "[b.a]", "a = 1", "b = 1", "c = 1", "a.b = 1", "a.b.c = 1", "b.c = 1", "b.a.c = 1",
+    "a = {b.c = 1}", "a = {b = 1, b.c = 2}", "a = [{b = 1}]", "a = []",
+  ]
+  for _ in 0..<3000 { files.append((0...dice.roll(5)).map { _ in lines[dice.roll(lines.count)] + "\n" }.joined()) }
   try withStore { folder in
     let cases = folder.home.appendingPathComponent("cases.json")
     try JSONEncoder().encode(files).write(to: cases)
@@ -176,8 +182,10 @@ private struct Dice {
       """, home: folder.home)
     let python = try JSONDecoder().decode([JSONValue?].self, from: Data(said.utf8))
     #expect(python.count == files.count)
-    #expect(python.filter { $0 != nil }.count > 300)
-    #expect(python.filter { $0 == nil }.count > 300)
+    for half in [python.prefix(3000), python.suffix(3000)] {
+      #expect(half.filter { $0 != nil }.count > 300)
+      #expect(half.filter { $0 == nil }.count > 300)
+    }
     for (file, wanted) in zip(files, python) {
       let read = try? TOML(file).values
       guard same(read.map(JSONValue.object), wanted) else {
