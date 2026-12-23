@@ -24,8 +24,9 @@ extension Desk {
   /// Until it has taken what was said so far.
   fileprivate func listens() { _ = recorder.wake.floor }
 
-  fileprivate func listen(_ isOn: Bool = true) {
+  fileprivate func listen(_ isOn: Bool = true, for phrase: String? = nil) {
     var settings = Settings()
+    if let phrase { (settings.wakePhrase, settings.mode) = (phrase, "strict") }
     (settings.wakeEnabled, settings.liveTranscript) = (isOn, true)
     use(equipment(settings))
   }
@@ -162,6 +163,49 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
       try await desk.reaches("idle")
       try desk.expect(["raw": .text(sentence(1))])
       try await eventually("it has stopped") { !desk.ownMicrophone.isOpen && desk.status["wake"] == nil }
+    }
+  }
+
+  @Test func hearsANewPhraseOnlyInWhatIsSaidFromThenOn() async throws {
+    try await withListener { desk in
+      await desk.speechGate.close()
+      desk.say(1...1)
+      desk.pause()
+      try await eventually("it is written down") { await desk.listener.asked == 1 }
+      desk.listen(for: "so this is")
+      try await eventually("the settings are in use") { desk.status["mode"] == "strict" }
+      desk.listens()
+      await desk.speechGate.open()
+      try await eventually("it has been") { await desk.listener.answered == 1 }
+      desk.say(2...2)
+      desk.pause()
+      try await desk.reaches("recording")
+      desk.say(3...3)
+      desk.pause(3)
+      try await desk.reaches("idle")
+      try desk.expect(["trigger": "wake", "raw": .text("sentence 2 of all the ones said. \(sentence(3))")])
+    }
+  }
+
+  @Test(arguments: [true, false])
+  func endsADictationWhoseMicrophoneHasGone(isStillOn: Bool) async throws {
+    try await withListener { desk in
+      desk.sayPhrase()
+      try await desk.reaches("recording")
+      desk.say(1...1)
+      if !isStillOn {
+        desk.listen(false, for: "dictate")
+        try await eventually("the settings are in use") { desk.status["mode"] == "strict" }
+      }
+      desk.listens()
+      desk.ownMicrophone.fail("This Mac has no microphone of its own")
+      desk.recorder.wake.keepOn(at: WakeListener.now + 11)
+      try await desk.reaches("idle")
+      try desk.expect(["trigger": "wake", "raw": .text(sentence(1))])
+
+      desk.ownMicrophone.fail(nil)
+      desk.recorder.wake.keepOn(at: WakeListener.now + 11)
+      try await eventually("it goes on as it is set") { desk.status["wake"] == (isStillOn ? "listening" : nil) }
     }
   }
 

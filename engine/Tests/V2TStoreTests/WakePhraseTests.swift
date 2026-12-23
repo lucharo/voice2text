@@ -12,6 +12,11 @@ import Testing
   }
 }
 
+/// Where Python takes a letter too many.
+@Test func removesNoMoreThanAPhraseWhoseLettersGrowInLowerCase() {
+  #expect(WakePhrase.remove("İ你好", from: "İ你好买奶") == "买奶")
+}
+
 @Test func findsSpeechInARoomAsPythonDoes() {
   for (n, sound) in Golden.shared.sounds.enumerated() {
     var finder = SpeechFinder(), found: [SpeechFinder.Speech] = []

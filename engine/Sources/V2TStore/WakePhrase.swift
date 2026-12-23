@@ -27,10 +27,9 @@ public enum WakePhrase {
     var end = 0
     if phrase.unicodeScalars.contains(where: isUnspaced) {
       var left = wanted.joined().unicodeScalars.count  // as many letters as the phrase has, misheard or not
-      for span in spans {
-        end = span.lowerBound + min(left, span.count)
-        left -= span.count
-        if left <= 0 { break }
+      for n in spans.joined() where left > 0 {
+        left -= scalars[n].properties.lowercaseMapping.unicodeScalars.count  // as `words` counts them: two for "İ"
+        end = n + 1
       }
       while end < scalars.count, isMark(scalars[end]) { end += 1 }  // written on the last letter
     } else {

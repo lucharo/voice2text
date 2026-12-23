@@ -40,6 +40,7 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
   /// Nil: for nothing any more, once a dictation from here is over.
   func listen(for phrase: String?, with model: Task<any SpeechModel, any Error>?) {
     queue.async { [self] in
+      if phrase != self.phrase { forget() }
       (self.phrase, self.model) = (phrase, model)
       settle()
     }
@@ -49,16 +50,16 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
   func rest(_ isResting: Bool) {
     queue.async { [self] in
       self.isResting = isResting
-      (checking, waiting) = (nil, nil)
-      finder.restart()
+      forget()
     }
   }
 
   /// Opens the microphone again where it has gone quiet without a word: the Mac slept, or its lid was closed. Call it now and
-  /// then.
+  /// then. To a dictation from here that was a silence, which ends it: the microphone may be gone for good, with its display.
   func keepOn(at now: Double = now) {
     queue.async { [self] in
-      guard phrase != nil, hear == nil, begun == nil, now - lastSign > 10 else { return }
+      guard phrase != nil || hear != nil, begun == nil, now - lastSign > 10 else { return }
+      hear?([Float](repeating: 0, count: 10 * 16_000))
       if state == .listening { microphone.stop(keepOpenFor: 0) }
       open()
     }
@@ -89,6 +90,12 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
   var floor: Double { queue.sync { finder.floor } }
 
   // MARK: on the queue
+
+  /// What was said so far is not the phrase.
+  private func forget() {
+    (checking, waiting) = (nil, nil)
+    finder.restart()
+  }
 
   private func settle() {
     guard hear == nil, begun == nil else { return }
