@@ -379,7 +379,7 @@ struct StorageRows: View {
     VStack(alignment: .leading, spacing: 4) {
       LabeledContent("Dictations", value: !history.hasFiles ? "None" : "\(history.items.count) · \(Self.size(history.bytes))")
         .accessibilityIdentifier("v2t.storage.history")
-      Text("Text only.")
+      Text("Text, and recordings not transcribed yet.")
         .font(.footnote).foregroundStyle(.secondary)
       Button("Clear History", role: .destructive) { confirmHistory = true }
         .disabled(!history.hasFiles)

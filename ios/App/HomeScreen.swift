@@ -731,7 +731,7 @@ struct CleanupModelSection: View {
       // only while the ticked model does not run: the switch on Dictation is off, or the keyboard dictates itself
       if !cleanup {
         Text("Tidy punctuation is off in Dictation.").accessibilityIdentifier("v2t.cleanupModel.offNote")
-      } else if local.picked, keyboardRecordsItself, SpeechLoader.runs(dictation.speech) {
+      } else if local.cleanup(for: rec) == .localModel, keyboardRecordsItself, SpeechLoader.runs(dictation.speech) {
         Text("Dictate in the keyboard can't run it, so you get the words as heard.")
           .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
       }
