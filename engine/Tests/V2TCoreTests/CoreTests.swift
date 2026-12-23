@@ -188,3 +188,29 @@ private actor Replying: CleanupModel {
   #expect(report == CleanupReport(chunks: 1, failed: 1))
   #expect(await model.chunks == [])
 }
+
+@Test func bringsBackEveryPageOfItsMemory() throws {
+  let page = Int(getpagesize())
+  let memory = UnsafeMutableRawBufferPointer.allocate(byteCount: 4 * page, alignment: page)
+  defer { memory.deallocate() }
+  memory.initializeMemory(as: UInt8.self, repeating: 0)
+  // from the middle of the first page into the last
+  let start = page / 2, part = UnsafeRawBufferPointer(rebasing: memory[start..<3 * page + 1])
+
+  var locked: [Range<Int>] = [], read: [Int] = []
+  func check(allowed: Bool) {
+    pageIn(part) { from, count in
+      let at = from - UnsafeRawPointer(memory.baseAddress!)
+      locked.append(at..<at + count)
+      return allowed
+    } read: {
+      read.append($0 - UnsafeRawPointer(memory.baseAddress!))
+      return 0
+    }
+  }
+  check(allowed: true)
+  #expect(locked == [0..<3 * page + 1] && read.isEmpty)
+
+  check(allowed: false)
+  #expect(read == [start, page, 2 * page, 3 * page])
+}
