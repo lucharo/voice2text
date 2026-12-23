@@ -87,8 +87,8 @@ public struct Equipment: Sendable {
   public var previews = true
   /// Then another try is worth it when the settings are read again.
   var speechFailed = false, cleanerFailed = false
-  /// Brings the models' memory back while the user speaks, not after (#168).
-  public var wake: @Sendable () async -> Void = {}
+  /// Brings the models' memory back while the user speaks, not after (#168): the cleanup model's too where it `cleans`.
+  public var wake: @Sendable (_ cleans: Bool) async -> Void = { _ in }
 
   public init(settings: Settings, speech: Task<any SpeechModel, any Error>, cleaner: Task<any CleanupModel, any Error>?) {
     (self.settings, self.speech, self.cleaner) = (settings, speech, cleaner)

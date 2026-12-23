@@ -100,9 +100,9 @@ public final class Engine: Sendable {
     var equipment = Equipment(settings: settings, speech: listener, cleaner: cleaner)
     (equipment.speechName, equipment.speechLabel, equipment.previews) = (speech.name, speech.label, speech.previews)
     (equipment.cleanerName, equipment.cleanerLabel) = (cleanup?.name ?? "", cleanup?.label ?? "")
-    equipment.wake = {
+    equipment.wake = { cleans in
       async let _: Void = { if let model = try? await listener.value { await speech.wake(model) } }()
-      if let cleanup, let model = try? await cleaner?.value { await cleanup.wake(model) }
+      if cleans, let cleanup, let model = try? await cleaner?.value { await cleanup.wake(model) }
     }
     return equipment
   }

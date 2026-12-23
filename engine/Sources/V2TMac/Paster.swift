@@ -52,15 +52,15 @@ public final class Paster: @unchecked Sendable {  // what changes is touched on 
     guard isWanted() else { return }
     clipboard.clearContents()
     let isWritten = clipboard.setString(text, forType: .string), until = DispatchTime.now() + restoreAfter
-    let replaced = Replaced(items: items, change: clipboard.changeCount, lease: lease, until: until)
-    self.replaced = replaced
+    let change = clipboard.changeCount
+    replaced = Replaced(items: items, change: change, lease: lease, until: until)
     guard isWritten else {
       restore()
       throw Failure(description: "could not write to the clipboard")
     }
     press()
     queue.asyncAfter(deadline: until) { [self] in
-      if self.replaced?.change == replaced.change { restore() }
+      if replaced?.change == change { restore() }
     }
   }
 
