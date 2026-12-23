@@ -76,7 +76,7 @@ def main() -> None:
         "python": python,
         "python_given_files": [*python, str(folder), str(short or "")],
         "swift": [
-            args.swift, "--models", str(folder), *(["--short", str(short)] if short else []),
+            args.swift, "--models", str(folder), *(["--short", str(short.parents[2])] if short else []),
             *(["--cleanup", args.cleanup] if args.cleanup else []), args.clip,
         ],
     }

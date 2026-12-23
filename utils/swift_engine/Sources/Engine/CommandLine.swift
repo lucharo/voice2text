@@ -17,7 +17,7 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
     }
   }
   guard serve || !files.isEmpty else {
-    throw EngineError("usage: [--bark FOLDER | [--models FOLDER] [--short ENCODER]] [--favour TERMS] (--serve | FILE...)")
+    throw EngineError("usage: [--bark FOLDER | [--models FOLDER] [--short ROOT]] [--favour TERMS] (--serve | FILE...)")
   }
 
   let loading = now()
@@ -57,18 +57,17 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
 
 private func loadBark(under root: URL) async throws -> Parakeet {
   guard #available(macOS 15, *) else { throw EngineError("Bark 3.0 Pro needs macOS 15") }
-  return try await Parakeet(bark: Parakeet.barkFolder(under: root))
+  let model = try await Parakeet(bark: Parakeet.barkFolder(under: root))
+  try await model.addShortWindows(under: root)
+  return model
 }
 
 private func loadParakeet(models: URL?, short: URL?) async throws -> Parakeet {
   let folder = if let models { models } else { try await Parakeet.folder() }
   let parakeet = try Parakeet(models: folder)
-  guard var short else { return parakeet }
-  if short.pathExtension != "mlmodelc" {
-    guard let made = try await Parakeet.shortEncoder(for: folder, under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
-    short = made
+  if let short {
+    guard try await parakeet.addShortWindows(under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
   }
-  for window in ShortWindow.allCases { try await parakeet.add(window, from: short) }
   return parakeet
 }
 
