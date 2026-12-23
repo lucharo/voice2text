@@ -87,18 +87,19 @@ public struct HubCache: Sendable {
     for file in model.files {
       let blob = blobs.appendingPathComponent(file.hash), link = folder.appendingPathComponent(file.path)
       if size(of: link) != file.size {
+        // held until the link is there too: another process may be making the same one
+        let lock = try await FileLock(root.appendingPathComponent(".locks/\(home(of: model).lastPathComponent)/\(file.hash).lock"))
+        defer { lock.release() }
         if size(of: blob) != file.size {
-          let lock = try await FileLock(root.appendingPathComponent(".locks/\(home(of: model).lastPathComponent)/\(file.hash).lock"))
-          defer { lock.release() }
-          if size(of: blob) != file.size {
-            let before = done
-            try await fetch(file, of: model, to: blob) { progress(before + $0) }
-          }
+          let before = done
+          try await fetch(file, of: model, to: blob) { progress(before + $0) }
         }
-        try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? files.removeItem(at: link)  // a link to a file that has gone, or a damaged copy
-        let up = String(repeating: "../", count: 2 + file.path.filter { $0 == "/" }.count)
-        try files.createSymbolicLink(atPath: link.path, withDestinationPath: up + "blobs/" + file.hash)
+        if size(of: link) != file.size {
+          try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+          try? files.removeItem(at: link)  // a link to a file that has gone, or a damaged copy
+          let up = String(repeating: "../", count: 2 + file.path.filter { $0 == "/" }.count)
+          try files.createSymbolicLink(atPath: link.path, withDestinationPath: up + "blobs/" + file.hash)
+        }
       }
       done += file.size
       progress(done)
