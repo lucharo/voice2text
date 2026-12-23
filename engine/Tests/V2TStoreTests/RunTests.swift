@@ -39,14 +39,14 @@ private func hum(_ level: Float, _ seconds: Double) -> [Float] {
     let run = folder.home.appendingPathComponent("run"), last = run.appendingPathComponent("last-recording.wav")
     func names() -> [String] { recordings.all().map(\.lastPathComponent) }
 
-    let first = try recordings.keep([0, 0.5, -0.5, 2, -2], from: date, count: 3)
+    let first = try #require(try recordings.keep([0, 0.5, -0.5, 2, -2], from: date, count: 3))
     #expect(names() == ["2026-12-06T18-09-36Z.wav"])
     try recordings.name(first, after: 12)
     _ = try recordings.keep([0.1], from: date, count: 3)
     _ = try recordings.keep([0.2], from: date, count: 3)
     #expect(names() == ["2026-12-06T18-09-36Z.wav", "2026-12-06T18-09-36Z_2.wav", "2026-12-06T18-09-36Z-12.wav"])
     try recordings.name(run.appendingPathComponent("recordings/2026-12-06T18-09-36Z_2.wav"), after: 113)
-    let newest = try recordings.keep([0.3], from: date + 1, count: 3)
+    let newest = try #require(try recordings.keep([0.3], from: date + 1, count: 3))
     #expect(names() == ["2026-12-06T18-09-36Z-12.wav", "2026-12-06T18-09-36Z-113.wav", "2026-12-06T18-09-37Z.wav"])
     #expect(try Data(contentsOf: last) == Data(contentsOf: newest))
     for (file, mode) in [(newest, 0o600), (last, 0o600), (run.appendingPathComponent("recordings"), 0o700)] {
@@ -55,7 +55,10 @@ private func hum(_ level: Float, _ seconds: Double) -> [Float] {
 
     _ = try recordings.keep([0.4], from: date + 2, count: 1)
     #expect(names() == ["2026-12-06T18-09-38Z.wav"])
-    recordings.deleteAll()
+    try recordings.name(recordings.all()[0], after: 114)
+    _ = try recordings.keep([0.5], from: date + 2, count: 1)
+    #expect(names() == ["2026-12-06T18-09-38Z.wav"], "the new one, though it has no row yet")
+    #expect(try recordings.keep([0.6], from: date + 3, count: 0) == nil)
     #expect(try FileManager.default.contentsOfDirectory(atPath: run.path) == [])
   }
 }
@@ -63,7 +66,7 @@ private func hum(_ level: Float, _ seconds: Double) -> [Float] {
 @Test(.enabled(if: Python.path != nil)) func pythonFindsARecordingSwiftKept() throws {
   try withStore { folder in
     let recordings = Recordings(in: folder)
-    try recordings.name(recordings.keep([0, 0.5, -0.5, 2, -2], from: Date(), count: 10), after: 7)
+    try recordings.name(#require(try recordings.keep([0, 0.5, -0.5, 2, -2], from: Date(), count: 10)), after: 7)
     let read = """
       import wave
       with wave.open(str(config.recording_for_id(7))) as f:
@@ -135,6 +138,15 @@ private final class Listener {
     first = nil
     first = try RunLock(in: folder)
     #expect(first != nil, "free again")
+  }
+}
+
+@Test func runsOnlyWhereItCanSaySo() throws {
+  try withStore { folder in
+    try FileManager.default.createDirectory(at: folder.run, withIntermediateDirectories: true)
+    let lock = folder.run.appendingPathComponent("v2t.lock").path
+    try FileManager.default.createSymbolicLink(atPath: lock, withDestinationPath: "/dev/null")  // which keeps no process ID
+    #expect(throws: POSIXError.self) { _ = try RunLock(in: folder) }
   }
 }
 

@@ -9,8 +9,13 @@ public struct Recordings: Sendable {
 
   public init(in folder: StoreFolder) { self.folder = folder }
 
-  /// Keeps a recording of 16 kHz samples made at `date`, and only the `count` newest with it.
-  public func keep(_ samples: [Float], from date: Date, count: Int) throws -> URL {
+  /// Keeps a recording of 16 kHz samples made at `date`, and of the others only the newest: `count` with it. With 0 it keeps
+  /// none, and deletes those there are.
+  public func keep(_ samples: [Float], from date: Date, count: Int) throws -> URL? {
+    guard count > 0 else {
+      deleteAll()
+      return nil
+    }
     try folder.makePrivate(folder.run)
     try folder.makePrivate(kept)
     let time = Self.stamp(date)
@@ -18,7 +23,7 @@ public struct Recordings: Sendable {
     let number = 1 + (all().map(Name.init).filter { $0.time == time && !$0.isRow }.map(\.number).max() ?? 0)
     let file = kept.appendingPathComponent(number == 1 ? "\(time).wav" : "\(time)_\(number).wav")
     try folder.write(Self.wav(samples), to: file)
-    for old in all().dropLast(count) { try? FileManager.default.removeItem(at: old) }
+    for old in all().filter({ $0.lastPathComponent != file.lastPathComponent }).dropLast(count - 1) { try? FileManager.default.removeItem(at: old) }
 
     // the same file under a second name, put in place of the last one at once
     let new = folder.run.appendingPathComponent("last-recording.wav.tmp")
@@ -34,8 +39,7 @@ public struct Recordings: Sendable {
     try FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent().appendingPathComponent(name))
   }
 
-  /// Deletes them all, for whoever turned keeping them off.
-  public func deleteAll() {
+  private func deleteAll() {
     for file in all() + [last] { try? FileManager.default.removeItem(at: file) }
     rmdir(kept.path)  // unless something else is in it
   }
