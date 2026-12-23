@@ -30,6 +30,12 @@ extension KeyboardViewDelegate {
   CATransaction.commit()
 }
 
+/// A key's letters. Core Animation draws them only when the turn's outermost transaction ends, which is after `atOnce`
+/// if anything else on screen changed before it in that turn, and would fade them in then.
+private final class KeyTextLayer: CATextLayer {
+  override func action(forKey event: String) -> (any CAAction)? { event == "contents" ? nil : super.action(forKey: event) }
+}
+
 /// The key area: keys drawn as Core Animation layers (no view per key, no SwiftUI on the touch path), key
 /// previews, long-press alternatives, swipe trails, held delete and the space-bar trackpad.
 final class KeyboardView: UIView {
@@ -188,7 +194,7 @@ final class KeyboardView: UIView {
       l.frame = k.frame
       l.cornerRadius = layout.field.isPad ? 10 : 8.5
       l.backgroundColor = keyColor(k).resolvedColor(with: traitCollection).cgColor
-      let t = CATextLayer()
+      let t = KeyTextLayer()
       t.contentsScale = scale
       t.alignmentMode = .center
       t.foregroundColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
@@ -228,7 +234,7 @@ final class KeyboardView: UIView {
   /// Small and secondary, like the language name Apple's space bar shows; not an accessibility element (the
   /// key is still read as "space").
   private func makeBrand(in size: CGSize, scale: CGFloat) -> CATextLayer {
-    let b = CATextLayer()
+    let b = KeyTextLayer()
     b.contentsScale = scale
     b.string = "v2t"
     b.font = UIFont.systemFont(ofSize: 11, weight: .medium)
@@ -256,7 +262,7 @@ final class KeyboardView: UIView {
 
   /// A pad digit's letters, under it, or beside it in landscape, where the key is too low for both.
   private func makePadLetters(_ letters: String, in size: CGSize, scale: CGFloat) -> CATextLayer {
-    let t = CATextLayer()
+    let t = KeyTextLayer()
     t.contentsScale = scale
     t.string = NSAttributedString(string: letters, attributes: [.font: UIFont.systemFont(ofSize: 10, weight: .semibold), .kern: 2,
                                                                 .foregroundColor: UIColor.label.resolvedColor(with: traitCollection)])
@@ -857,7 +863,7 @@ private extension CALayer {
 
 /// The balloon above a pressed key, and the row of long-press alternatives.
 final class PreviewLayer: CALayer {
-  private let text = CATextLayer()
+  private let text = KeyTextLayer()
   private var cells: [CATextLayer] = []
   /// Behind the choice under the finger.
   private let mark = CALayer()
@@ -935,7 +941,7 @@ final class PreviewLayer: CALayer {
     mark.frame = CGRect(x: 4 + CGFloat(chosen) * cellWidth, y: 5, width: cellWidth, height: h - 10)
     mark.isHidden = false
     for (i, a) in alts.enumerated() {
-      let c = CATextLayer()
+      let c = KeyTextLayer()
       c.contentsScale = UIScreen.main.scale
       c.alignmentMode = .center
       c.string = a
