@@ -153,6 +153,7 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
     }
   }
 
+  #if os(macOS)  // Linux gives an ignored signal to nobody
   @Test func hearsTheSignalsTheMacAppSends() async throws {
     try await withEngine { desk, _, _, running in
       try "[transcription]\nbackend = \"whisper\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
@@ -174,4 +175,5 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
       #expect(desk.mac.pasted.count == 1)
     }
   }
+  #endif
 }
