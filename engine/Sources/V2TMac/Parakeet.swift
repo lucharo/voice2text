@@ -18,15 +18,20 @@ public actor Parakeet: SpeechModel {
   var shortEncoders: [(frames: Int, model: MLModel)] = []
   let vocab: [Int: String]
   var favoured: FavouredTerms?
+  private let pinned: PinnedFiles
+  private var lastUsed: ContinuousClock.Instant
 
   /// Ready for a recording of any length with the 15 s window alone; `add` brings the shorter ones.
   public init(models: URL) throws {
+    let others = PinnedFiles.mappedByCoreML()
     preprocessor = try load(models.appendingPathComponent("Preprocessor.mlmodelc"), .cpuOnly)
     encoder = try load(models.appendingPathComponent("Encoder_v2.mlmodelc"))
     decoder = try load(models.appendingPathComponent("Decoder.mlmodelc"))
     jointModel = try load(models.appendingPathComponent("JointDecisionv3.mlmodelc"))
     let words = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: models.appendingPathComponent("parakeet_v3_vocab.json")))
     vocab = Dictionary(uniqueKeysWithValues: words.compactMap { key, word in Int(key).map { ($0, word) } })
+    pinned = PinnedFiles(PinnedFiles.mappedByCoreML().subtracting(others).sorted())
+    lastUsed = .now
   }
 
   /// Takes one more of the shorter windows into use, from the encoder `shortEncoder` found. The first time macOS prepares
@@ -59,9 +64,17 @@ public actor Parakeet: SpeechModel {
       .filter { !$0.isEmpty }.joined(separator: " ")
   }
 
+  /// Wakes the Neural Engine with a second of silence when the model has not run for a minute, and gives the time that
+  /// took. Called as a recording starts, so the wait is over before the words are needed.
+  @discardableResult public func warmIfIdle(_ idle: Duration = .seconds(60)) throws -> Duration? {
+    guard lastUsed.duration(to: .now) >= idle else { return nil }
+    return try ContinuousClock().measure { _ = try decode([Float](repeating: 0, count: 16_000)[...]) }
+  }
+
   public func favour(_ terms: [String]) { favoured = FavouredTerms(terms, vocab: vocab) }
 
   private func decode(_ samples: ArraySlice<Float>) throws -> String {
+    defer { lastUsed = .now }
     let audio = try zeros([1, Self.window])
     samples.withUnsafeBufferPointer { from in
       floats(audio).update(from: from.baseAddress!, count: from.count)

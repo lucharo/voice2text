@@ -23,6 +23,8 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   Face's own cache, as the Python engine does, so neither downloads what the other has.
 - **`Parakeet.shortEncoder(for:under:)`** and **`add`**: the 5 s and 8 s windows, taken into use after the 15 s one is ready.
   The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
+- **`Parakeet.warmIfIdle()`**: called as a recording starts, it wakes a model that has not run for a minute. The weights
+  Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
 
 ## Tests
 
