@@ -92,11 +92,14 @@ import V2TSpeech
     try await loading?.value
   }
 
-  /// The models a keyboard loads: int8 Core ML on the Neural Engine, which keeps their weights outside the keyboard's
-  /// memory. Nemotron inside a keyboard on an iPhone 16 Pro: 54 MB footprint after loading, 154 MB still available.
-  /// Cohere Nano added 12 to 49 MB to an app's footprint on the same phone (five loads); inside a keyboard its memory is
-  /// not measured yet, and the debug log's `local-dictation` line gives it. Parakeet devices keep opening the app.
-  static func runs(_ speech: SpeechEngine.Model) -> Bool { speech == .nemotron || speech == .cohereNano }
+  /// Memory a keyboard keeps free beside the model it loads, in MB.
+  static let spareMB = 32
+  /// What iOS still let a keyboard use beside its own 54 MB, in MB, on an iPhone 16 Pro.
+  static let keyboardMB = 154
+
+  /// Whether a keyboard has the memory for `speech`, whichever model it is. The app offers Dictate in the keyboard by
+  /// this; the keyboard then checks what it really has left (`hasRoom`).
+  static func runs(_ speech: SpeechEngine.Model) -> Bool { hasRoom(for: speech, availableMB: keyboardMB) }
 
   /// The model the app uses now, when the keyboard can load it too.
   static func picked(defaults: UserDefaults = Settings.shared.defaults) -> SpeechEngine.Model? {
@@ -104,7 +107,7 @@ import V2TSpeech
   }
 
   /// The keyboard's loader for the model the app downloaded, or nil when the keyboard should leave dictation to the
-  /// app: no App Group, the model's files incomplete, or a model the keyboard does not load.
+  /// app: no App Group, the model's files incomplete, or a model too big for a keyboard.
   static func forThisDevice(defaults: UserDefaults = Settings.shared.defaults) -> SpeechLoader? {
     guard let speech = picked(defaults: defaults), let models = SpeechEngine.modelsDirectory(appGroup: Settings.group),
           SpeechEngine.isComplete(speech)(SpeechEngine.modelFolder(for: speech, in: models)) else { return nil }
@@ -113,12 +116,12 @@ import V2TSpeech
 
   /// Memory the system still lets this process use, in MB: a keyboard over its limit is ended at once.
   static var availableMB: Int { Int(os_proc_available_memory() / 1_048_576) }
-  /// Nemotron's load added 32 MB to the keyboard's footprint; leave as much again spare.
-  static let neededMB = 64
 
-  /// Room to load the model. `os_proc_available_memory` answers 0 where the process has no memory limit (the
+  /// Room to load `speech`. `os_proc_available_memory` answers 0 where the process has no memory limit (the
   /// Simulator, an app run from Xcode's debugger); a keyboard on a phone always has one.
-  static var hasRoom: Bool { availableMB == 0 || availableMB >= neededMB }
+  static func hasRoom(for speech: SpeechEngine.Model, availableMB: Int = availableMB) -> Bool {
+    availableMB == 0 || availableMB >= speech.memoryMB + spareMB
+  }
 }
 
 /// One dictation's hold on the model's files, from the mic tap to its end, released once: pieces decoded while

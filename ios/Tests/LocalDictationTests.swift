@@ -244,14 +244,21 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(mic.begins == 1)
   }
 
-  /// The keyboard loads the model picked in the app, Nemotron or Cohere Nano; with Parakeet, or before the app has said
-  /// which, dictation goes through the app.
+  /// The keyboard loads whichever model is picked in the app if a keyboard has the memory for it. Parakeet needs far
+  /// more; with it, or before the app has said which, dictation goes through the app.
   @Test(arguments: [("nemotron", SpeechEngine.Model.nemotron), ("cohereNano", .cohereNano), ("parakeet", nil), ("newer", nil), (nil, nil)]
     as [(String?, SpeechEngine.Model?)])
   func theKeyboardLoadsTheModelPickedInTheApp(saved: String?, expected: SpeechEngine.Model?) {
     defaults.set(saved, forKey: DictationChannel.speechModelKey)
 
     #expect(SpeechLoader.picked(defaults: defaults) == expected)
+  }
+
+  /// A model loads only with its own memory free and some to spare; 0 is a process without a limit.
+  @Test func aModelLoadsOnlyWhereItsMemoryIsFree() {
+    let needed = SpeechEngine.Model.cohereNano.memoryMB + SpeechLoader.spareMB
+
+    #expect([needed, needed - 1, 0].map { SpeechLoader.hasRoom(for: .cohereNano, availableMB: $0) } == [true, false, true])
   }
 
   /// After another model is picked, the keyboard lets go of the one it holds, but only once that one's reads are over.

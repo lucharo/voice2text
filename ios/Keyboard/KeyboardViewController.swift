@@ -1198,7 +1198,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       Self.speech = nil
     }
     if Self.speech == nil {
-      guard SpeechLoader.hasRoom else { return off("memory") }
+      guard SpeechLoader.hasRoom(for: picked) else { return off("memory") }
       Self.speech = SpeechLoader.forThisDevice()
     }
     guard let speech = Self.speech else { return off("model not usable here") }
