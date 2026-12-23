@@ -11,7 +11,8 @@ import Foundation
 /// on run/live.sock for its pill. Nobody listening is normal.
 public final class LiveStatus: Sendable {
   private let folder: StoreFolder, out = socket(AF_UNIX, datagrams, 0)
-  private var file: URL { folder.run.appendingPathComponent("status.json") }
+  private var file: URL { Self.file(in: folder) }
+  private static func file(in folder: StoreFolder) -> URL { folder.run.appendingPathComponent("status.json") }
 
   public init(in folder: StoreFolder) { self.folder = folder }
 
@@ -22,6 +23,23 @@ public final class LiveStatus: Sendable {
     defer { send(json) }  // last: the app reads the file when it hears this
     try folder.makePrivate(folder.run)
     try folder.write(Data(json.utf8), to: file)
+  }
+
+  /// What the engine that runs says, nil where none does. What one that has gone left behind is deleted.
+  public static func read(in folder: StoreFolder) -> [String: JSONValue]? {
+    guard let text = try? String(contentsOf: file(in: folder), encoding: .utf8) else { return nil }
+    if case .object(let status)? = JSONValue(json: text), case .int(let pid)? = status["pid"],
+      RunLock.holder(in: folder).map(Int64.init) == pid
+    {
+      return status
+    }
+    clearOld(in: folder)
+    return nil
+  }
+
+  /// Deletes what an engine that has gone left behind.
+  public static func clearOld(in folder: StoreFolder) {
+    RunLock.whileFree(in: folder) { try? FileManager.default.removeItem(at: file(in: folder)) }
   }
 
   /// How loud it is now, for the pill's waveform: the RMS, of full scale 1.

@@ -36,6 +36,22 @@ public struct UserDictionary: Sendable {
     }
   }
 
+  /// Adds the entries of Wispr Flow's own dictionary, the most used first.
+  public mutating func add(wisprFlow file: URL) throws {
+    let rows = try Database(file, toRead: true).run(
+      "SELECT phrase, replacement FROM Dictionary WHERE isDeleted = 0 ORDER BY frequencyUsed DESC, phrase")
+    for row in rows {
+      let (phrase, replacement) = (Self.word(row["phrase"]), Self.word(row["replacement"]))
+      if phrase.isEmpty { continue }
+      if replacement.isEmpty || replacement == phrase { terms.append(phrase) } else { replacements.append((phrase, replacement)) }
+    }
+  }
+
+  private static func word(_ value: JSONValue?) -> String {
+    guard case .text(let text)? = value else { return "" }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   /// A cleaned dictation with its spelled-out acronyms joined and the replacements made, and those that changed it, as
   /// `heard => written`.
   public func apply(to text: String) -> (text: String, fired: [String]) {
