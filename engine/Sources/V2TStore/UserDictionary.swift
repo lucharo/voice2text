@@ -31,7 +31,7 @@ public struct UserDictionary: Sendable {
       var dictionary = UserDictionary(old)
       try edit(&dictionary)
       let new = dictionary.file(replacing: old)
-      try folder.write(new, to: folder.dictionary)
+      try folder.write(Data(new.utf8), to: folder.dictionary)
       return UserDictionary(new)
     }
   }
