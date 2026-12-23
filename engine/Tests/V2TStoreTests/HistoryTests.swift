@@ -112,7 +112,8 @@ private func grow(_ file: URL, by text: String) throws {
     let history = History(in: folder, version: "test")
     try history.append(row)
     let mine = try Python.run(schema, home: folder.home)
-    try withStore { other in #expect(try Python.run(pythonRow + "\n" + schema, home: other.home) == mine) }
+    let its = try withStore { other in try Python.run(pythonRow + "\n" + schema, home: other.home) }
+    #expect(mine == its)
 
     try Python.run(pythonRow, home: folder.home)
     try history.append(row)
