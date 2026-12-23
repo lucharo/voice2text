@@ -7,9 +7,9 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 
 | Target | What goes in it | Imports |
 |---|---|---|
-| `V2TCore` | what every engine needs: the two model protocols, decoding, the dictionary's words, cleaning a dictation | Foundation |
+| `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`) | Foundation, SQLite |
-| `V2TMac` | Parakeet v3 on Core ML; next its download, the other models, recording, hotkeys and pasting | Apple's frameworks |
+| `V2TMac` | Parakeet v3 on Core ML; next the other models, recording, hotkeys and pasting | Apple's frameworks |
 
 `V2TCore` and `V2TStore` import nothing of Apple's beyond Foundation, and CI tests them on Linux. They take what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
@@ -23,6 +23,10 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   dictation into chunks, applies the guards and reports what it did.
 - **`Parakeet.folder()`**: where the speech model is, downloaded there the first time. `HubCache` keeps models in Hugging
   Face's own cache, as the Python engine does, so neither downloads what the other has.
+- **`Parakeet.shortEncoder(for:under:)`** and **`add`**: the 5 s and 8 s windows, taken into use after the 15 s one is ready.
+  The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
+- **`Parakeet.warmIfIdle()`**: called as a recording starts, it wakes a model that has not run for a minute. The weights
+  Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
 
 `UserDictionary` reads and writes the same `dictionary.txt` as Python, under the same lock. What its lines mean and how
 the replacements run is in `v2t/native/dictionary`, which the Mac and iPhone apps compile too; `Sources/V2TStore/Shared`

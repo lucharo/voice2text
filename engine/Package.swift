@@ -28,7 +28,9 @@ let package = Package(
     .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
     .testTarget(name: "V2TStoreTests", dependencies: ["V2TStore"], resources: [.copy("golden.json")]),
     // the models on Core ML
-    .target(name: "V2TMac", dependencies: ["V2TCore", .product(name: "V2TPieces", package: "V2TKeyboardCore")]),
+    .target(
+      name: "V2TMac", dependencies: ["V2TCore", .product(name: "V2TPieces", package: "V2TKeyboardCore")],
+      resources: [.embedInCode("short-windows.lzma")]),
     .testTarget(name: "V2TMacTests", dependencies: ["V2TMac"]),
   ]
 )

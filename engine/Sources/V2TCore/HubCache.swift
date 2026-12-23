@@ -15,6 +15,11 @@ public struct HubModel: Sendable {
   public struct File: Sendable {
     public let path: String, size: Int, hash: String
     public init(_ path: String, _ size: Int, _ hash: String) { (self.path, self.size, self.hash) = (path, size, hash) }
+
+    /// Whether the file at `url` is there at its full size.
+    public func isWhole(at url: URL) -> Bool { V2TCore.size(of: url) == size }
+    /// Whether it is this very file, by its hash.
+    public func isIntact(at url: URL) throws -> Bool { try isWhole(at: url) && gitOrSHA256(of: url, like: hash) == hash }
   }
   public let repo: String, revision: String, files: [File]
   public init(repo: String, revision: String, files: [File]) {
@@ -24,7 +29,7 @@ public struct HubModel: Sendable {
   public var bytes: Int { files.reduce(0) { $0 + $1.size } }
 
   /// Whether `folder` holds every file, each at its full size.
-  public func isWhole(in folder: URL) -> Bool { files.allSatisfy { size(of: folder.appendingPathComponent($0.path)) == $0.size } }
+  public func isWhole(in folder: URL) -> Bool { files.allSatisfy { $0.isWhole(at: folder.appendingPathComponent($0.path)) } }
 }
 
 /// Hugging Face's cache on this machine, laid out as its Python library does, so a model downloaded by either is found by
@@ -136,7 +141,7 @@ public struct HubCache: Sendable {
           held = now
         }
       }
-      if try size(of: partial) == file.size && gitOrSHA256(of: partial, like: file.hash) == file.hash { break }
+      if try file.isIntact(at: partial) { break }
       try? files.removeItem(at: partial)
       if !resumed { throw Failure.damaged(file.path) }
     }
@@ -242,11 +247,11 @@ private final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable
   }
 }
 
-/// A lock file held by one process at a time, the kind Hugging Face's library takes for each file it downloads.
-private struct FileLock {
+/// A lock file held by one process at a time, the kind Python's engine and Hugging Face's library take.
+package struct FileLock {
   private let descriptor: Int32
 
-  init(_ url: URL) async throws {
+  package init(_ url: URL) async throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     descriptor = open(url.path, O_RDWR | O_CREAT, 0o644)
     guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
@@ -258,5 +263,5 @@ private struct FileLock {
     }
   }
 
-  func release() { close(descriptor) }
+  package func release() { close(descriptor) }
 }

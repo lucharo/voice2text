@@ -1,4 +1,4 @@
-import CoreML
+@preconcurrency import CoreML
 import Foundation
 import V2TCore
 import V2TPieces
@@ -12,33 +12,34 @@ public struct EngineError: Error, CustomStringConvertible {
 /// the rest on the CPU and Neural Engine, audio up to 5 s and 8 s through the shorter encoder windows when given.
 public actor Parakeet: SpeechModel {
   public nonisolated let cutter = PieceCutter.mac
-  static let window = 240_000, shortWindows = [("w5", 501), ("w8", 801)]  // coreml_windows.SHORT_WINDOWS
+  static let window = 240_000
 
   let preprocessor, encoder, decoder, jointModel: MLModel
-  let shortEncoders: [(frames: Int, model: MLModel)]
+  var shortEncoders: [(frames: Int, model: MLModel)] = []
   let vocab: [Int: String]
   var favoured: FavouredTerms?
+  private let pinned: PinnedFiles
+  private var lastUsed: ContinuousClock.Instant
 
-  /// `short`: the encoder with the shorter windows that v2t builds in Python (coreml_windows.ensure_short_encoder).
-  public init(models: URL, short: URL? = nil) throws {
-    func load(_ url: URL, _ units: MLComputeUnits = .cpuAndNeuralEngine, function: String? = nil) throws -> MLModel {
-      let configuration = MLModelConfiguration()
-      configuration.computeUnits = units
-      if let function {
-        guard #available(macOS 15, *) else { throw EngineError("the shorter windows need macOS 15") }
-        configuration.functionName = function
-      }
-      return try MLModel(contentsOf: url, configuration: configuration)
-    }
+  /// Ready for a recording of any length with the 15 s window alone; `add` brings the shorter ones.
+  public init(models: URL) throws {
+    let others = PinnedFiles.mappedByCoreML()
     preprocessor = try load(models.appendingPathComponent("Preprocessor.mlmodelc"), .cpuOnly)
     encoder = try load(models.appendingPathComponent("Encoder_v2.mlmodelc"))
     decoder = try load(models.appendingPathComponent("Decoder.mlmodelc"))
     jointModel = try load(models.appendingPathComponent("JointDecisionv3.mlmodelc"))
-    shortEncoders = try short.map { url in
-      try Self.shortWindows.map { (frames: $0.1, model: try load(url, function: $0.0)) }
-    } ?? []
     let words = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: models.appendingPathComponent("parakeet_v3_vocab.json")))
     vocab = Dictionary(uniqueKeysWithValues: words.compactMap { key, word in Int(key).map { ($0, word) } })
+    pinned = PinnedFiles(PinnedFiles.mappedByCoreML().subtracting(others).sorted())
+    lastUsed = .now
+  }
+
+  /// Takes one more of the shorter windows into use, from the encoder `shortEncoder` found. The first time macOS prepares
+  /// it for the Neural Engine, for up to a minute, which a dictation would wait for: another process does that first.
+  public func add(_ window: ShortWindow, from short: URL) throws {
+    guard !shortEncoders.contains(where: { $0.frames == window.frames }) else { return }
+    shortEncoders.append((window.frames, try load(short, function: window.rawValue)))
+    shortEncoders.sort { $0.frames < $1.frames }
   }
 
   /// The folder with the models: FluidAudio's own when it has them, as in v2t/coreml.py, else Hugging Face's cache, with
@@ -48,6 +49,14 @@ public actor Parakeet: SpeechModel {
     return try await HubCache().folder(of: .parakeet, elsewhere: fluidAudio, progress: progress)
   }
 
+  /// The encoder whose shorter windows make a short dictation quicker, for the models in `folder`: the one Python's engine
+  /// made under `root`, v2t's own folder for models, else made there now. Nil before macOS 15 and for another version of
+  /// the model, which then run every piece in the 15 s window.
+  public static func shortEncoder(for folder: URL, under root: URL) async throws -> URL? {
+    guard #available(macOS 15, *) else { return nil }
+    return try await ShortWindows.encoder(for: folder, under: root)
+  }
+
   /// Text for 16 kHz mono samples of any length, one window per piece.
   public func transcribe(_ samples: [Float]) throws -> String {
     try cutter.ranges(in: samples)
@@ -55,9 +64,17 @@ public actor Parakeet: SpeechModel {
       .filter { !$0.isEmpty }.joined(separator: " ")
   }
 
+  /// Wakes the Neural Engine with a second of silence when the model has not run for a minute, and gives the time that
+  /// took. Called as a recording starts, so the wait is over before the words are needed.
+  @discardableResult public func warmIfIdle(_ idle: Duration = .seconds(60)) throws -> Duration? {
+    guard lastUsed.duration(to: .now) >= idle else { return nil }
+    return try ContinuousClock().measure { _ = try decode([Float](repeating: 0, count: 16_000)[...]) }
+  }
+
   public func favour(_ terms: [String]) { favoured = FavouredTerms(terms, vocab: vocab) }
 
   private func decode(_ samples: ArraySlice<Float>) throws -> String {
+    defer { lastUsed = .now }
     let audio = try zeros([1, Self.window])
     samples.withUnsafeBufferPointer { from in
       floats(audio).update(from: from.baseAddress!, count: from.count)
@@ -97,6 +114,16 @@ public actor Parakeet: SpeechModel {
   private func run(_ model: MLModel, _ inputs: [String: MLMultiArray]) throws -> MLFeatureProvider {
     try model.prediction(from: MLDictionaryFeatureProvider(dictionary: inputs))
   }
+}
+
+private func load(_ url: URL, _ units: MLComputeUnits = .cpuAndNeuralEngine, function: String? = nil) throws -> MLModel {
+  let configuration = MLModelConfiguration()
+  configuration.computeUnits = units
+  if let function {
+    guard #available(macOS 15, *) else { throw EngineError("the shorter windows need macOS 15") }
+    configuration.functionName = function
+  }
+  return try MLModel(contentsOf: url, configuration: configuration)
 }
 
 private func array(_ output: MLFeatureProvider, _ name: String) throws -> MLMultiArray {
