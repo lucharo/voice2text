@@ -132,6 +132,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       case .cancel: cancel()
       case .undo(let id):
         open(id, after: cancelled)
+        cancelled = nil
         take?.facts.isHandsFree = true
         show()
       case .forget:
