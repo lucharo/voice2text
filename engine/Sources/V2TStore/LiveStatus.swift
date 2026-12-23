@@ -19,7 +19,7 @@ public final class LiveStatus: Sendable {
 
   public func publish(_ status: [String: JSONValue]) throws {
     let json = try JSONValue.object(status).json()
-    send(json)
+    defer { send(json) }  // last: the app reads the file when it hears this
     try folder.makePrivate(folder.run)
     try folder.write(Data(json.utf8), to: file)
   }

@@ -55,6 +55,9 @@ private func hum(_ level: Float, _ seconds: Double) -> [Float] {
 
     _ = try recordings.keep([0.4], from: date + 2, count: 1)
     #expect(names() == ["2026-12-06T18-09-38Z.wav"])
+    try recordings.name(recordings.all()[0], after: 114)
+    _ = try recordings.keep([0.5], from: date + 2, count: 1)
+    #expect(names() == ["2026-12-06T18-09-38Z.wav"], "the new one, though it has no row yet")
     recordings.deleteAll()
     #expect(try FileManager.default.contentsOfDirectory(atPath: run.path) == [])
   }
@@ -135,6 +138,15 @@ private final class Listener {
     first = nil
     first = try RunLock(in: folder)
     #expect(first != nil, "free again")
+  }
+}
+
+@Test func runsOnlyWhereItCanSaySo() throws {
+  try withStore { folder in
+    try FileManager.default.createDirectory(at: folder.run, withIntermediateDirectories: true)
+    let lock = folder.run.appendingPathComponent("v2t.lock").path
+    try FileManager.default.createSymbolicLink(atPath: lock, withDestinationPath: "/dev/null")  // which keeps no process ID
+    #expect(throws: POSIXError.self) { _ = try RunLock(in: folder) }
   }
 }
 
