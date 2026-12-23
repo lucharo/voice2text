@@ -208,6 +208,8 @@ final class Desk: @unchecked Sendable {
     return equipment
   }
   func use(_ equipment: Equipment) { recorder.use(equipment) }
+  func whenDone(_ action: @escaping @Sendable () -> Void) { recorder.whenDone(action) }
+  func finish() async { await recorder.finish() }
 
   /// Holds the hotkey until the recording shows.
   func hold() async throws {
@@ -246,6 +248,23 @@ func eventually(_ what: String, _ line: SourceLocation = #_sourceLocation, _ isS
     try #require(Date() < end, "never: \(what)", sourceLocation: line)
     try await Task.sleep(for: .milliseconds(2))
   }
+}
+
+/// What `work` gives, waited for as long as `eventually` waits.
+@discardableResult
+func inTime<Value: Sendable>(_ what: String, _ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+  let ending = Ending<Value>()
+  Task {
+    let result: Result<Value, any Error>
+    do { result = .success(try await work()) } catch { result = .failure(error) }
+    await ending.set(result)
+  }
+  try await eventually(what) { await ending.result != nil }
+  return try await ending.result!.get()
+}
+private actor Ending<Value: Sendable> {
+  private(set) var result: Result<Value, any Error>?
+  func set(_ result: Result<Value, any Error>) { self.result = result }
 }
 
 func withDesk(isBare: Bool = false, _ body: (Desk) async throws -> Void) async throws {
