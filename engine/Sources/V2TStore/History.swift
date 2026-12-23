@@ -43,10 +43,10 @@ public struct History: Sendable {
   func open() throws -> Database {
     try folder.makePrivate(folder.home)
     try folder.makePrivate(folder.history.deletingLastPathComponent())
-    let files = FileManager.default, path = folder.history.path
-    if !files.fileExists(atPath: path) { files.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]) }
-    try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)  // its journal gets the same
+    // SQLite makes the file: made here, it could replace one another writer has just made and filled
     let database = try Database(folder.history)
+    // SQLite gives its journal the same permissions
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: folder.history.path)
     if try Self.missing(in: database).count > 0 {
       try database.transaction {
         // again, now that nobody else writes
@@ -83,7 +83,10 @@ public struct History: Sendable {
     let path = folder.legacyHistory.path
     guard let size = try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int, try size > done() else { return }
     try database.transaction {
-      let start = try done(), data = try Data(contentsOf: folder.legacyHistory).dropFirst(start)
+      let start = try done(), legacy = try FileHandle(forReadingFrom: folder.legacyHistory)
+      defer { try? legacy.close() }
+      try legacy.seek(toOffset: UInt64(start))
+      let data = try legacy.readToEnd() ?? Data()
       guard let end = data.lastIndex(of: UInt8(ascii: "\n")) else { return }  // a line still being written waits
       for line in data[...end].split(separator: UInt8(ascii: "\n")) {
         guard case .object(var record)? = JSONValue(json: String(decoding: line, as: UTF8.self)),

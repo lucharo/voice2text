@@ -124,6 +124,18 @@ private func grow(_ file: URL, by text: String) throws {
   }
 }
 
+@Test func manyThatStartOneHistoryAtOnceLoseNothing() throws {
+  for _ in 0..<30 {
+    try withStore { folder in
+      DispatchQueue.concurrentPerform(iterations: 8) { n in
+        _ = try? History(in: folder, version: "test").append(["raw": .text("\(n)")])
+      }
+      let texts = try History(in: folder, version: "test").records().map { $0["raw"] }
+      #expect(Set(texts) == Set((0..<8).map { JSONValue.text("\($0)") }))
+    }
+  }
+}
+
 @Test(.enabled(if: Python.path != nil)) func pythonAndSwiftWriteOneHistoryAtTheSameTimeAndLoseNothing() throws {
   try withStore { folder in
     let old = (0..<300).map { #"{"ts": "2025", "raw": "old\#($0)"}"# + "\n" }.joined()
