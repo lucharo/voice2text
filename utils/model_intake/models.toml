@@ -539,6 +539,13 @@ precision = "int8 encoder, fp16 decoder"
 disk_gb = 0.530
 note = "FluidInference's Core ML port (q8/: cohere_encoder_v3, cohere_decoder_cache_external_v4, vocab.json) through FluidAudio's CoherePipeline, both on the Neural Engine, as a phone would ship it; told each clip's language, verbatim, no word timestamps."
 
+[systems.cohere-transcribe-2-nano-coreml-clean]
+model = "cohere-transcribe-2-nano"
+engine = "fluidaudio"
+precision = "int8 encoder, fp16 decoder"
+disk_gb = 0.530
+note = "As cohere-transcribe-2-nano-coreml in its clean mode (fillers and repeated words left out). Run on Voice Arena's clips only (leaderboard.py)."
+
 [systems.cohere-transcribe-2-nano-coreml-f16]
 model = "cohere-transcribe-2-nano"
 engine = "fluidaudio"

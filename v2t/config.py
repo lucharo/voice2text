@@ -84,6 +84,7 @@ _DEFAULT_RAW_BUNDLES: frozenset[str] = frozenset(
 class Config:
     backend: str = "parakeet-coreml"  # parakeet-coreml | parakeet | whisper | qwen3-asr
     stt_model: str = ""  # blank = the backend's own default
+    favour_dictionary: bool = False  # the speech model leans towards dictionary words (parakeet-coreml)
     live_transcript: bool = False  # experimental: streamed words in the pill while speaking
     preview: str = "backend"  # backend | nemotron: where the words while speaking come from
     preview_language: str = "auto"  # nemotron's language prompt (nemotron.LANGUAGES)
@@ -417,6 +418,7 @@ _SECTIONS = {
     "transcription": {
         "backend": "backend",
         "model": "stt_model",
+        "favour_dictionary": "favour_dictionary",
         "live_transcript": "live_transcript",
         "preview": "preview",
         "preview_language": "preview_language",
@@ -505,6 +507,7 @@ def _validate(cfg: Config) -> None:
     for attr in (
         "cleanup_enabled",
         "cleanup_per_app",
+        "favour_dictionary",
         "live_transcript",
         "pause_music",
         "save_history",
@@ -541,6 +544,8 @@ model = ""             # blank = backend default (Parakeet v3 Core ML files / pa
                        # with backend = "parakeet" is English-only and more accurate;
                        # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,
                        # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)
+favour_dictionary = false  # true: the speech model writes a dictionary word where the sound fits it
+                       # nearly as well as its own guess (parakeet-coreml only)
 live_transcript = false   # experimental: show the words in the pill while you speak
 preview = "backend"    # backend (default): those words come from the backend | nemotron: from
                        # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)
