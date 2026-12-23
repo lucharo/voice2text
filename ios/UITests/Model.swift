@@ -79,7 +79,7 @@ extension XCTestCase {
   }
 
   /// Taps Download when the model is not on the Simulator yet (the app never downloads it by itself, #124), then
-  /// waits for it to be ready: 627 MB once, so allow for a slow network.
+  /// waits for it to be ready: about 0.5 GB once, so allow for a slow network.
   @MainActor func downloadModelIfNeeded(_ app: XCUIApplication) {
     let download = app.buttons["v2t.model.download"]
     if !modelReady(app).waitForExistence(timeout: 5), download.waitForExistence(timeout: 30) { download.tap() }

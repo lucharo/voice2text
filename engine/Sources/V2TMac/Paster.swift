@@ -11,7 +11,8 @@ public final class Paster: @unchecked Sendable {  // what changes is touched on 
   }
   private let queue = DispatchQueue(label: "v2t.clipboard", qos: .userInteractive)
   private let clipboard: NSPasteboard, lock: URL, front: @Sendable () -> pid_t?, press: @Sendable () -> Void
-  /// An app reads the clipboard only when it gets to the Cmd+V, which took up to 1.7 s on a busy Mac (#276).
+  /// An app reads the clipboard only when it gets to the Cmd+V, which took up to 1.7 s on a busy Mac (#276). The next paste
+  /// does not wait for that, as in Python: every quick second dictation would be late for the sake of a rare slow app.
   private let restoreAfter: Double
   private var replaced: Replaced?
 

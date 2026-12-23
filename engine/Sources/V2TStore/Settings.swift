@@ -68,10 +68,24 @@ public struct Settings: Equatable, Sendable {
     }
   }
 
+  /// Writes the template, which explains every setting, unless there is a file.
+  public static func writeTemplate(in folder: StoreFolder) throws {
+    try folder.makePrivate(folder.home)
+    try folder.makePrivate(folder.run)
+    try FileLock.held(folder.configLock) {
+      guard !FileManager.default.fileExists(atPath: folder.config.path) else { return }
+      try folder.makeParent(of: folder.config)
+      try folder.write(Data(template.utf8), to: folder.config)
+    }
+  }
+
   private static func text(in folder: StoreFolder) throws -> String? {
     guard FileManager.default.fileExists(atPath: folder.config.path) else { return nil }
     return try String(contentsOf: folder.config, encoding: .utf8)
   }
+
+  /// The names of the settings, in the file's order.
+  public static var names: [String] { fields.map(\.key) + ["cleanup.apps"] }
 
   /// Every setting by the name the file gives it.
   public var values: [String: JSONValue] {
@@ -229,6 +243,9 @@ extension Settings {
     case defaultApp = "default-app"
   }
 
+  /// What the user chose for an app, by its name or bundle ID: `none`, `cleanup`, or nothing.
+  public func mode(ofApp app: String) -> String? { modeByApp[TOML.folded(app)] }
+
   /// Whether a dictation into an app is cleaned. A bundle ID the user named wins over a name.
   public func cleans(app name: String? = nil, bundle: String? = nil) -> (Bool, Reason) {
     guard cleanupEnabled else { return (false, .off) }
@@ -247,12 +264,12 @@ extension Settings {
   }
 
   /// v2t/config.py's DEFAULT_RAW_APPS, in lower case.
-  static let rawNames: Set<String> = [
+  public static let rawNames: Set<String> = [
       "alacritty", "claude", "code", "codex", "cursor", "fluide", "ghostty", "hyper", "iterm", "iterm2", "kitty",
       "rio", "sublime text", "tabby", "terminal", "visual studio code", "vs code", "warp", "wezterm", "windsurf",
       "xcode", "zed",
   ]
-  static let rawBundles: Set<String> = [
+  public static let rawBundles: Set<String> = [
       "co.zeit.hyper", "com.anthropic.claudefordesktop", "com.apple.dt.xcode", "com.apple.terminal",
       "com.exafunction.windsurf", "com.github.wez.wezterm", "com.googlecode.iterm2", "com.microsoft.vscode",
       "com.microsoft.vscodeinsiders", "com.mitchellh.ghostty", "com.openai.codex", "com.raphaelamorim.rio",

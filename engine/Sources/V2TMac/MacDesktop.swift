@@ -38,6 +38,7 @@ public final class MacDesktop: Desktop {
 
   public func pauseMusic() { music.pause() }
   public func resumeMusic() { music.resume() }
+  public func isInCall() -> Bool { Microphone.isUsedElsewhere() }
 
   /// A command on the PATH, or where Homebrew puts it: an app started from the Dock has no such PATH.
   static func find(_ command: String, path: String? = ProcessInfo.processInfo.environment["PATH"]) -> String? {

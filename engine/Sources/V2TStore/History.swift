@@ -122,6 +122,15 @@ public struct History: Sendable {
     return format.string(from: date)
   }
 
+  /// When a row says it was, nil where that is no time.
+  public static func date(of record: Record) -> Date? {
+    guard case .text(let text)? = record["ts"] else { return nil }
+    let format = ISO8601DateFormatter()
+    if let date = format.date(from: text) { return date }
+    format.formatOptions.insert(.withFractionalSeconds)
+    return format.date(from: text)
+  }
+
   /// gethostname, as Python asks: `ProcessInfo.hostName` may wait for the network.
   private static let host: String = {
     var name = [CChar](repeating: 0, count: 256)

@@ -16,17 +16,19 @@ public final class Engine: Sendable {
   private let asked: AsyncStream<Request>, ask: AsyncStream<Request>.Continuation, signals: Signals
   enum Request: Sendable { case reload, undo, restart, end(End) }
 
-  /// Throws where the settings do not load.
+  /// `ownMicrophone` is the Mac's own, to listen for the wake phrase with. Throws where the settings do not load.
   public init(
-    in folder: StoreFolder, version: String, models: any Models, microphone: any AudioInput, desktop: any Desktop, hearing: Hearing
+    in folder: StoreFolder, version: String, models: any Models, microphone: any AudioInput, ownMicrophone: any AudioInput,
+    desktop: any Desktop, hearing: Hearing
   ) throws {
     (self.folder, self.models) = (folder, models)
     (asked, ask) = AsyncStream.makeStream()
     signals = Signals { [ask] in ask.yield($0) }  // before the settings are read: the Mac app sends one when it has changed them
     let settings = try Settings.read(in: folder), link = Link()
     recorder = Recorder(
-      Self.equipment(settings, models), in: folder, version: version, microphone: microphone, desktop: desktop
-    ) { link.keys?.end($0) ?? false }
+      Self.equipment(settings, models), in: folder, version: version, microphone: microphone, ownMicrophone: ownMicrophone,
+      desktop: desktop
+    ) { link.keys }
     keys = hearing(settings.hotkey, { folder.hotkeyIsPaused }) { [recorder] in recorder.perform($0) }
     link.keys = keys
   }
@@ -35,7 +37,10 @@ public final class Engine: Sendable {
   public func run() async throws -> End {
     let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
     timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(500))
-    timer.setEventHandler { [keys] in keys.keepOn() }
+    timer.setEventHandler { [keys, recorder] in
+      keys.keepOn()
+      recorder.keepOn()
+    }
     timer.activate()
     defer { timer.cancel() }
     guard keys.start() else {
@@ -60,8 +65,8 @@ public final class Engine: Sendable {
 
   func request(_ request: Request) { ask.yield(request) }
 
-  /// Takes config.toml as it is now. Only a model that has changed is loaded again, once the old one is gone: a Mac with
-  /// 16 GB does not hold both.
+  /// Takes config.toml as it is now. Only a model that has changed is loaded again, once the old one is gone, even one that
+  /// was still loading: a Mac with 16 GB does not hold both.
   private func reload() {
     let settings: Settings
     do { settings = try Settings.read(in: folder) } catch {
@@ -79,7 +84,8 @@ public final class Engine: Sendable {
     var heard: Task<any SpeechModel, any Error>?, cleaned: Task<any CleanupModel, any Error>?
     if let old, old.speechName == speech.name, !old.speechFailed { heard = old.speech }
     if let old, old.cleanerName == cleanup?.name, !old.cleanerFailed { cleaned = old.cleaner }
-    let listener = heard ?? load(speech, after: writing), cleaner = cleanup.map { cleaned ?? load($0, after: writing) }
+    let listener = heard ?? load(speech, after: writing, old?.speech)
+    let cleaner = cleanup.map { cleaned ?? load($0, after: writing, old?.cleaner) }
     var equipment = Equipment(settings: settings, speech: listener, cleaner: cleaner)
     (equipment.speechName, equipment.speechLabel, equipment.previews) = (speech.name, speech.label, speech.previews)
     (equipment.cleanerName, equipment.cleanerLabel) = (cleanup?.name ?? "", cleanup?.label ?? "")
@@ -91,16 +97,24 @@ public final class Engine: Sendable {
     return equipment
   }
 
-  private static func load<Model>(_ choice: ModelChoice<Model>, after writing: Task<Void, Never>?) -> Task<Model, any Error> {
-    Task(priority: .userInitiated) {
+  private static func load<Model>(
+    _ choice: ModelChoice<Model>, after writing: Task<Void, Never>?, _ old: Task<Model, any Error>?
+  ) -> Task<Model, any Error> {
+    // a task of its own, which lets go of the old model as it ends
+    let isFree = Task(priority: .userInitiated) {
       await writing?.value
+      _ = await old?.result
+    }
+    return Task(priority: .userInitiated) {
+      await isFree.value
+      try Task.checkCancellation()
       let began = ProcessInfo.processInfo.systemUptime
       do {
         let model = try await choice.load()
         log("\(choice.label) loaded (\(String(format: "%.1fs", ProcessInfo.processInfo.systemUptime - began)))")
         return model
       } catch {
-        log("\(choice.label) did not load: \(error)")
+        if !Task.isCancelled { log("\(choice.label) did not load: \(error)") }
         throw error
       }
     }

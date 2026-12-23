@@ -43,7 +43,7 @@ struct Dictation {
     let kept = keep(samples, from: date), levels = AudioLevels(samples), seconds = Double(samples.count) / 16_000
     var row = levels.record
     row["ts"] = .text(History.time(date))
-    row["trigger"] = facts.isHandsFree ? "latched" : "hold"
+    row["trigger"] = take.phrase != nil ? "wake" : facts.isHandsFree ? "latched" : "hold"
     row["device"] = facts.microphone.map { .text($0) }
     row["input_switched_to"] = facts.switchedTo.map { .text($0) }
     row["sample_rate"] = 16_000
@@ -62,8 +62,11 @@ struct Dictation {
         guard case .failure(let error) = speech else { return nil }
         throw Problem(description: "The speech model did not load: \(error)")
       }
-      let raw = try await text(of: samples, from: transcriber, &row)
-      if raw.isEmpty {
+      let heard = try await text(of: samples, from: transcriber, &row), raw = said(heard)
+      if raw.isEmpty, !heard.isEmpty {
+        log("Only the wake phrase was said")
+        return nil
+      } else if raw.isEmpty {
         log("No speech detected")
         row["outcome"] = "error: no speech detected"
       } else {
@@ -84,34 +87,36 @@ struct Dictation {
 
   /// Transcribes piece by piece while it is recorded, shows the words so far, and cleans the sentences that are settled.
   private func follow(with model: any SpeechModel, _ early: inout EarlyCleanup) async -> PieceTranscriber {
-    let transcriber = model.dictation(), step = settings.liveTranscript ? 16_000 : 80_000
+    let transcriber = model.dictation { [take] in !take.isCancelled }, step = settings.liveTranscript ? 16_000 : 80_000
     var given = 0, settled = 0, shown = 0  // samples: handed over, in a finished piece, in the words last shown
     for await _ in take.news {
       let new = take.audio(from: given)
       given += new.count
       await transcriber.add(new)
-      let texts = await transcriber.pieceTexts, decoded = await transcriber.decodedSamples
+      let decoded = await transcriber.decodedSamples
+      var texts = await transcriber.pieceTexts
+      if let first = texts.first { texts[0] = said(first) }
       if decoded > settled {
         (settled, shown) = (decoded, decoded)
         recorder.say(.recording, of: take, partial: texts.joined(separator: " "))
         if cleans, let segment = early.stream.next(pieces: texts) { await early.clean(segment, with: self) }
-      } else if equipment.previews, given - shown >= step {
+      } else if equipment.previews, !take.isCancelled, given - shown >= step {
         shown = given
         if let rest = try? await model.transcribe(take.audio(from: settled)) {
-          recorder.say(.recording, of: take, partial: (texts + [rest]).joined(separator: " "))
+          recorder.say(.recording, of: take, partial: texts.isEmpty ? said(rest) : (texts + [rest]).joined(separator: " "))
         }
       }
     }
     return transcriber
   }
 
+  /// `text`, which begins the dictation, without the wake phrase that did.
+  private func said(_ text: String) -> String { take.phrase.map { WakePhrase.remove($0, from: text) } ?? text }
+
   /// The whole text, of which only the last piece is still to be done.
   private func text(of samples: [Float], from transcriber: PieceTranscriber, _ row: inout History.Record) async throws -> String {
-    let (text, report) = try await withTaskCancellationHandler {
-      try await transcriber.finish(samples)
-    } onCancel: {
-      Task { await transcriber.abandon() }
-    }
+    let (text, report) = try await transcriber.finish(samples)
+    try Task.checkCancellation()
     let took = take.sinceFinish
     row["streamed"] = .bool(report.piecesWhileRecording > 0 && !report.fellBack)
     row["stt_s"] = Self.rounded(took, 1000)
@@ -135,7 +140,7 @@ struct Dictation {
     let began = Self.now
     try await recorder.desktop.paste(text) { [take, recorder] in
       guard recorder.isOver(take.id) else { return false }  // Esc came first
-      take.facts.isPasted = true
+      take.note { $0.isPasted = true }
       recorder.say(.delivering, of: take)  // the pill fades as the text lands
       return true
     }
