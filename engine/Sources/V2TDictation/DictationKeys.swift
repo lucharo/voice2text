@@ -45,8 +45,8 @@ public struct DictationKeys: Sendable {
   /// How long a cancelled dictation can come back.
   public static let undoWindow = 5.0
 
-  /// Changes only while nothing is recorded.
-  public var hotkey: Hotkey
+  public private(set) var hotkey: Hotkey
+  private var next: Hotkey?
 
   private enum Key { case up, down(at: Double), spent }  // spent: down still, but letting go means nothing any more
   private enum Dictation { case none, opening, held, handsFree, processing }
@@ -59,6 +59,17 @@ public struct DictationKeys: Sendable {
   private var commands: [DictationCommand] = []
 
   public init(hotkey: Hotkey) { self.hotkey = hotkey }
+
+  /// Another hotkey, once the current one is up and nothing is recorded or written.
+  public mutating func use(_ hotkey: Hotkey) {
+    next = hotkey
+    changeHotkey()
+  }
+
+  private mutating func changeHotkey() {
+    guard let next, dictation == .none, case .up = key else { return }
+    (hotkey, self.next) = (next, nil)
+  }
 
   /// Whether the front app must not get this event, and what the recorder has to do. `isPaused`: Settings is recording a new
   /// shortcut, so the hotkey starts nothing.
@@ -92,6 +103,7 @@ public struct DictationKeys: Sendable {
   public mutating func end(_ id: Int) -> Bool {
     guard id == self.id, dictation != .none else { return false }
     dictation = .none
+    changeHotkey()
     return true
   }
 
@@ -109,6 +121,7 @@ public struct DictationKeys: Sendable {
 
   private mutating func takeCommands() -> [DictationCommand] {
     defer { commands = [] }
+    changeHotkey()
     return commands
   }
 

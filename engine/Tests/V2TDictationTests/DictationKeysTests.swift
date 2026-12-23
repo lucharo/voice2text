@@ -262,10 +262,21 @@ private final class Keyboard {
   @Test func keepsTheReleaseOfAShortcutSinceReplaced() throws {
     let board = try Keyboard("cmd+u")
     _ = board.down(u, command, at: 100)
-    board.keys.hotkey = try Hotkey("ctrl+m")
-    #expect(board.up(u, command, at: 100.1))
+    board.keys.use(try Hotkey("ctrl+m"))
+    #expect(board.down(u, command, repeats: true, at: 100.05) && board.up(u, command, at: 100.1))
     #expect(!board.down(u, command, at: 101))
     #expect(board.down(m, control, at: 102))
+  }
+
+  @Test func aHoldEndsWithTheHotkeyItBeganWith() throws {
+    let board = try Keyboard()
+    _ = board.press(at: 100)
+    board.keys.use(try Hotkey("ctrl+m"))
+    #expect(board.release(at: 101) == [.show, .stop])
+    #expect(!board.down(m, control, at: 101.5), "the text is still to come")
+    #expect(board.end(1))
+    #expect(board.press(at: 102) == [] && board.release(at: 103) == [])
+    #expect(board.down(m, control, at: 104))
   }
 
   @Test func theLateReleaseOfAReplacedShortcutEndsNoOtherHold() throws {
@@ -273,7 +284,7 @@ private final class Keyboard {
     _ = board.down(m, control, at: 100)
     #expect(board.send(.modifier, 59, at: 101).commands == [.show, .stop])
     _ = board.end(1)
-    board.keys.hotkey = try Hotkey("fn")
+    board.keys.use(try Hotkey("fn"))
     #expect(board.press(at: 102) == [.open(2)])
     let late = board.send(.up, m, fn, at: 103)
     #expect(late.isKept && late.commands == [.show])

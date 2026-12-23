@@ -9,9 +9,9 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 |---|---|---|
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`), the last recordings, and what the running engine says it does | Foundation, SQLite |
-| `V2TDictation` | from a key press to the pasted text (`v2t/app.py`); so far the hotkey, Esc and Cmd+Z | Foundation |
+| `V2TDictation` | from a key press to the pasted text (`v2t/app.py`): `Engine`, which the program runs | Foundation |
 | `V2TCommands` | `v2t history`, `dictionary`, `config`, `status`, `stop` and `agents` (`v2t/cli.py`); next those that need a model | Foundation, [ArgumentParser](https://github.com/apple/swift-argument-parser) |
-| `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey and the microphone; next the other models and pasting | Apple's frameworks |
+| `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey and the microphone, pasting, pausing music; next the other models | Apple's frameworks |
 | [`V2TMLXCleanup`](mlx-cleanup), a package of its own | Qwen3.5 cleanup on the GPU | MLX |
 
 All but `V2TMac` import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
@@ -48,6 +48,10 @@ goes by the keys and their times alone, so it answers at once however long the m
 
 `Microphone` hears one device at the rate that runs at and gives 16 kHz mono, so nothing has to guess the rate as Python's
 does (#241). When that device goes away in the middle of a dictation, the new default one takes over.
+
+`Engine` puts these together. It loads the `Models` it is given, hears the Mac app's signals as Python's does, and has the
+`Recorder` do what the keys ask. A `Dictation` is transcribed and cleaned while it is still being recorded. `Desktop` is the
+Mac around it, for the tests to replace: the app in front, the clipboard, the music.
 
 A command prints what Python's does, byte for byte, but for the reasons it refuses arguments with, the order of the keys in
 JSON, and values in `config`, which are written as in `config.toml`. `config --json` does not have the lists of models yet.
