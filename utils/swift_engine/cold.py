@@ -4,10 +4,10 @@
 
 PYTHON is an installed v2t's own interpreter, which then runs the Python side, twice over: `python` as it ships, and
 `python_given_files`, handed the two model paths as the Swift tool is and pinning no memory, so what is left between it
-and Swift is the language and its libraries. At every start the shipped one looks the models up and hashes the 594 MB
-encoder. Each round starts every engine once, the order rotated, so a loaded Mac slows all; ratios are the finding,
-not seconds. Python's side is the speech engine alone: the real one also imports the app around it. `--cleanup FOLDER`
-cleans the text too, with `--swift` the tool that can.
+and Swift is the language and its libraries. The shipped one looks the models up first. Each round starts every engine
+once, the order rotated, so a loaded Mac slows all; ratios are the finding, not seconds. Python's side is the speech
+engine alone: the real one also imports the app around it. `--cleanup FOLDER` cleans the text too, with `--swift` the
+tool that can.
 """
 
 from __future__ import annotations
