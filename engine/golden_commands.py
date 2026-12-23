@@ -68,6 +68,7 @@ CASES = [
         (["config", "--json", "--", "set", "cleanup.mode", "strict", "cleanup.apps.Slack", "none"], ""), (["config", "--init"], ""),
         (["config", "--json"], ""), (["status"], ""), (["config", "--json", "--", "set", "cleanup.enabled", "false"], ""), (["status"], ""),
     ]),
+    ({".v2t/config.toml": '[cleanup]\nmode = "loose"\n'}, [(["config", "--path"], ""), (["config", "--init"], "")]),  # one that does not load
     ({".v2t/run/last-error": "no|microphone\n", ".v2t/run/status.json": '{"pid": 4194304, "state": "idle"}'}, [(["status"], ""), (["stop"], "")]),
     ({CLAUDE: "Be brief."}, [
         (["agents"], ""), (["agents", "--json"], ""), (["agents", "install", "skills", "claude"], ""), (["agents", "install", "line", "claude"], ""),

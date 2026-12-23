@@ -967,6 +967,39 @@
   },
   {
    "files": {
+    ".v2t/config.toml": "[cleanup]\nmode = \"loose\"\n"
+   },
+   "commands": [
+    {
+     "args": [
+      "config",
+      "--path"
+     ],
+     "in": "",
+     "out": "home:    {home}/.v2t\nconfig:  {home}/.v2t/config.toml\nhistory: {home}/.v2t/history/history.sqlite\naudio:   {home}/.v2t/run/recordings  (recent recordings + last-recording.wav, if keep_last_audio)\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "[cleanup]\nmode = \"loose\"\n"
+     }
+    },
+    {
+     "args": [
+      "config",
+      "--init"
+     ],
+     "in": "",
+     "out": "wrote {home}/.v2t/config.toml\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "[cleanup]\nmode = \"loose\"\n"
+     }
+    }
+   ]
+  },
+  {
+   "files": {
     ".v2t/run/last-error": "no|microphone\n",
     ".v2t/run/status.json": "{\"pid\": 4194304, \"state\": \"idle\"}"
    },
