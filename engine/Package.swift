@@ -8,6 +8,7 @@ let package = Package(
   products: [
     .library(name: "V2TCore", targets: ["V2TCore"]),
     .library(name: "V2TStore", targets: ["V2TStore"]),
+    .library(name: "V2TMac", targets: ["V2TMac"]),
   ],
   dependencies: [
     // the cleanup prompt and word guard, and where a recording is cut, shared with the iPhone app
@@ -25,5 +26,13 @@ let package = Package(
     // Sources/V2TStore/Shared links to the files the Mac and iPhone apps compile, in v2t/native/dictionary
     .target(name: "V2TStore"),
     .testTarget(name: "V2TStoreTests", dependencies: ["V2TStore"], resources: [.copy("golden.json")]),
+    // the models on Core ML
+    .target(name: "V2TMac", dependencies: ["V2TCore", .product(name: "V2TPieces", package: "V2TKeyboardCore")]),
+    .testTarget(name: "V2TMacTests", dependencies: ["V2TMac"]),
   ]
 )
+
+#if !canImport(Darwin)
+  package.products.removeAll { $0.name == "V2TMac" }
+  package.targets.removeAll { $0.name.hasPrefix("V2TMac") }
+#endif

@@ -6,14 +6,12 @@ public protocol SpeechModel: Sendable {
   var cutter: PieceCutter { get }
   /// The text of 16 kHz mono samples of any length; a model with a window cuts them with `cutter.ranges`.
   func transcribe(_ samples: [Float]) async throws -> String
-  /// Words to prefer when the audio is close to them, as they should be written; an empty list prefers none.
+  /// Words to prefer when the audio is close to them, as they should be written; an empty list prefers none. A model that
+  /// cannot does nothing, and says so itself: a default here would win over an actor's own `favour` that is not `async`.
   func favour(_ terms: [String]) async
 }
 
 extension SpeechModel {
-  /// For a model that cannot prefer words.
-  public func favour(_ terms: [String]) async {}
-
   /// Decodes a dictation while it is recorded: give it the audio with `add`, and everything at the end with `finish`.
   public func dictation() -> PieceTranscriber {
     // no silence added to a short last piece: that is for FluidAudio, which refuses one
