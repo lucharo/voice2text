@@ -24,6 +24,8 @@ import ctypes
 import json
 import os
 import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, Iterable, NamedTuple
@@ -574,12 +576,149 @@ class _ShortEncoder(NamedTuple):
     input_frames: int | None = None
 
 
+def short_windows(folder: Path) -> list[tuple[str, int, int]]:
+    """The shorter encoder windows `folder`'s model has or can be given, shortest first:
+    each one's function name, the most mel frames it takes and the width it is fed. Bark 3.0
+    Pro's `short8` is built in; Parakeet v3's `w5` and `w8` are derived (coreml_windows)."""
+    builtin = coreml_windows.builtin_short_windows(folder)
+    if builtin or not coreml_windows.can_build_short_windows(folder):
+        return list(builtin)
+    return [(name, frames, frames) for name, frames in coreml_windows.SHORT_WINDOWS]
+
+
+def load_short_window(folder: Path, window: tuple[str, int, int]) -> tuple[_ShortEncoder, float]:
+    """One of `short_windows(folder)`, and the seconds Core ML took to load it."""
+    name, max_frames, input_frames = window
+    path = folder / FILES[1]
+    if not coreml_windows.builtin_short_windows(folder):
+        path = coreml_windows.ensure_short_encoder(folder)
+        if path is None:
+            raise RuntimeError("the shorter windows cannot be built")
+    ct, _ = _import_coreml_runtime()
+    began = time.perf_counter()
+    model = ct.models.CompiledMLModel(str(path), compute_units=ct.ComputeUnit.CPU_AND_NE, function_name=name)
+    return _ShortEncoder(max_frames, model, input_frames), time.perf_counter() - began
+
+
+# What the helper process of ShortWindows runs, and its exit code when Core ML had to prepare
+# the window: only a later load can tell whether macOS kept what was prepared.
+WINDOW_PRIMER = "import sys; from v2t import coreml; sys.exit(coreml.prime_short_window(*sys.argv[1:]))"
+HAD_TO_PREPARE = 3
+# Preparing one window asks for 1.2 to 1.5 GB of disk at once and keeps about 0.6 GB (the
+# Neural Engine compiler's log, an M1 Pro on macOS 27, 23 Dec 2026).
+WINDOW_DISK_BYTES = 1_500_000_000
+
+
+def prime_short_window(folder: str, name: str) -> int:
+    """Load one shorter window in this process; the exit code for WINDOW_PRIMER."""
+    window = next(window for window in short_windows(Path(folder)) if window[0] == name)
+    _, seconds = load_short_window(Path(folder), window)
+    return HAD_TO_PREPARE if seconds > PREPARED_S else 0
+
+
+def spare_disk_bytes() -> int | None:
+    """What macOS says it can give to files it could do without, where Core ML keeps its
+    prepared models: far less than what is free, as it clears them to keep room. On an M1 Pro
+    with 13.3 GB free of 494 GB it was 1.0 GB. None when macOS does not say."""
+    from Foundation import NSURL, NSURLVolumeAvailableCapacityForOpportunisticUsageKey
+
+    volume = NSURL.fileURLWithPath_("/Library/Caches")
+    ok, spare, _ = volume.getResourceValue_forKey_error_(
+        None, NSURLVolumeAvailableCapacityForOpportunisticUsageKey, None
+    )
+    return int(spare) if ok and spare is not None else None
+
+
+class ShortWindows:
+    """Adds the shorter windows to a CoreMLParakeet already in use, one at a time.
+
+    When macOS has cleared Core ML's cache, a window takes 24 to 40 s to prepare, in one call
+    that holds Python's GIL. So a helper process loads each first, and again if it had to
+    prepare it: `add` runs only once a helper has read the window from the cache, and then
+    takes a fraction of a second. Call `ready` now and then, and `add` when it says so and
+    nothing is being dictated. A window that cannot be had is left out, with a line in the
+    log: the 15 s one gives the same words.
+    """
+
+    def __init__(self, model: CoreMLParakeet):
+        from loguru import logger
+
+        self.log = logger
+        self.model = model
+        self.waiting = short_windows(model.folder)
+        self.helper: subprocess.Popen | None = None
+        self.prepared = False  # the helper before this one had to prepare the window
+
+    def ready(self) -> bool:
+        """Whether `add` can read the next window now; starts the helper that makes it so."""
+        if not self.waiting:
+            return False
+        if self.helper is None:
+            self._start_helper()
+            return False
+        code = self.helper.poll()
+        if code is None or code == 0:
+            return code == 0
+        if code == HAD_TO_PREPARE and not self.prepared:
+            self.prepared = True
+            self._start_helper()
+        elif code == HAD_TO_PREPARE:
+            self._give_up("macOS does not keep what Core ML prepares")
+        else:
+            self._give_up(f"the helper that prepares them exited with {code}")
+        return False
+
+    def _start_helper(self) -> None:
+        name = self.waiting[0][0]
+        spare = spare_disk_bytes()
+        if not self.prepared and spare is not None and spare < WINDOW_DISK_BYTES:
+            self._give_up(
+                f"the disk is nearly full: macOS can spare {spare / 1e9:.1f} GB "
+                f"and preparing one takes {WINDOW_DISK_BYTES / 1e9:.1f} GB"
+            )
+            return
+        try:
+            self.helper = subprocess.Popen(
+                [sys.executable, "-c", WINDOW_PRIMER, str(self.model.folder), name],
+                stdin=subprocess.DEVNULL,
+            )
+        except OSError as error:
+            self._give_up(str(error))
+            return
+        self.log.info(f"Preparing the shorter window {name} in a helper process (pid {self.helper.pid})")
+
+    def _give_up(self, why: str) -> None:
+        names = " and ".join(name for name, _, _ in self.waiting)
+        self.log.info(f"Leaving out the shorter windows ({names}): {why}. Short dictations take a little longer")
+        self.waiting, self.helper = [], None
+
+    def add(self) -> None:
+        """Load the window `ready` said yes to."""
+        try:
+            seconds = self.model.add_short_window(self.waiting[0])
+        except Exception as error:
+            self._give_up(str(error))
+            return
+        self.log.info(f"Core ML short window {self.waiting[0][0]} added in {seconds:.1f}s")
+        self.waiting, self.helper, self.prepared = self.waiting[1:], None, False
+
+    def close(self) -> None:
+        """End a helper still at work: the model is going."""
+        self.waiting = []
+        if self.helper is not None and self.helper.poll() is None:
+            self.helper.kill()
+            self.helper.wait()
+        self.helper = None
+
+
 class CoreMLParakeet:
     """Parakeet v3's four Core ML models; `decode(audio)` for 16 kHz float32 audio.
 
     The Preprocessor (log-mel) runs on the CPU, the encoder, decoder and joint on
     the CPU and Neural Engine. `lead_silence_s` of silence goes before each
-    recording (Bark 3.0 Pro's evaluated 0.25 s; none for Parakeet v3).
+    recording (Bark 3.0 Pro's evaluated 0.25 s; none for Parakeet v3). Without
+    `short_windows` only the 15 s encoder loads, which takes any recording: ShortWindows
+    adds the shorter ones, which only make it faster, once the model is in use.
     """
 
     lead = 0  # samples of silence before each recording
@@ -610,7 +749,8 @@ class CoreMLParakeet:
             ) from e
         # Every array handed to predict(), by address, kept until Core ML has let go (_predict).
         self._held: dict[int, np.ndarray] = {}
-        self._pinned: priority.PinnedFiles | None = None
+        self._pinned: tuple[priority.PinnedFiles, ...] = ()
+        self.folder = folder
         self._short_encs: tuple[_ShortEncoder, ...] = ()
         self._last_used = start
         logger.info(f"import {runtime_name} {time.perf_counter() - start:.1f}s")
@@ -640,73 +780,57 @@ class CoreMLParakeet:
                 "its cache: a first load, or macOS had cleared that cache"
             )
         if short_windows:
-            self._load_short_windows(folder, units.CPU_AND_NE, ct.models.CompiledMLModel)
+            self._load_short_windows()
         vocab = json.loads((folder / FILES[4]).read_text())
         self.vocab = {int(k): v for k, v in vocab.items()}
         self.lead = int(lead_silence_s * SAMPLE_RATE)
-        # Keep the compiled BNNS weight files Core ML mapped (~35.7 MB for Parakeet v3) wired in
-        # RAM so macOS cannot evict them under swap pressure (vmmap on an idle engine showed 16 KB
-        # resident out of 72.6 MB mapped files).
-        new_mapped = [path for path in priority.mapped_coreml_files() if path not in mapped_before]
-        self._pinned = priority.PinnedFiles.pin(new_mapped)
-        if self._pinned.bytes:
-            logger.info(
-                f"Pinned Core ML weights ({self._pinned.bytes / 2**20:.1f} MB in "
-                f"{len(self._pinned.paths)} files)"
-            )
+        self._pin_mapped_since(mapped_before)
 
-    def _load_short_windows(self, folder: Path, compute_units, loader) -> None:
-        """Build/load weight-shared shorter-window encoder functions synchronously.
-
-        Uses built-in multifunction functions when present (Bark 3.0 Pro's `short8` in
-        `Encoder_v2.mlmodelc`), else derives `w5`/`w8` locally from Parakeet v3's 15 s
-        encoder (`coreml_windows.ensure_short_encoder`). Runs inside __init__ so
-        STT_PRIMER prepares their Neural Engine cache in its helper subprocess and
-        _finish_stt_load loads the warm handles under lifecycle_lock (Core ML load holds
-        Python's GIL and must not overlap an active recording, #244).
-        """
+    def _load_short_windows(self) -> None:
+        """Load every shorter window now, building `w5`/`w8` first if they are not there."""
         from loguru import logger
 
+        loaded: list[_ShortEncoder] = []
+        took: list[tuple[str, float]] = []
         try:
-            builtin = coreml_windows.builtin_short_windows(folder)
-            if builtin:
-                enc_path = str(folder / FILES[1])
-                specs = [(enc_path, fn, max_f, in_f) for fn, max_f, in_f in builtin]
-            elif coreml_windows.can_build_short_windows(folder):
-                short_dir = coreml_windows.ensure_short_encoder(folder)
-                if short_dir is None:
-                    return
-                enc_path = str(short_dir)
-                specs = [(enc_path, fn, mf, mf) for fn, mf in coreml_windows.SHORT_WINDOWS]
-            else:
-                return
-
-            loaded: list[_ShortEncoder] = []
-            took: list[str] = []
-            prepared: list[str] = []
-            for path, func_name, max_frames, input_frames in specs:
-                began = time.perf_counter()
-                model = loader(
-                    path,
-                    compute_units=compute_units,
-                    function_name=func_name,
-                )
-                ended = time.perf_counter()
-                self._last_used = ended
-                seconds = ended - began
-                took.append(f"{func_name} {seconds:.1f}s")
-                if seconds > PREPARED_S:
-                    prepared.append(func_name)
-                loaded.append(_ShortEncoder(max_frames, model, input_frames))
-            self._short_encs = tuple(loaded)
-            logger.info("Core ML short windows: " + ", ".join(took))
-            if prepared:
-                logger.warning(
-                    f"Core ML prepared {', '.join(prepared)} for the Neural Engine instead of "
-                    "reading its cache: a first load, or macOS had cleared that cache"
-                )
+            for window in short_windows(self.folder):
+                encoder, seconds = load_short_window(self.folder, window)
+                loaded.append(encoder)
+                took.append((window[0], seconds))
         except Exception as e:
             logger.warning(f"Core ML short windows unavailable ({e}); using 15s window")
+            return
+        if not took:
+            return
+        self._last_used = time.perf_counter()
+        self._short_encs = tuple(loaded)
+        logger.info("Core ML short windows: " + ", ".join(f"{name} {s:.1f}s" for name, s in took))
+        if prepared := [name for name, s in took if s > PREPARED_S]:
+            logger.warning(
+                f"Core ML prepared {', '.join(prepared)} for the Neural Engine instead of "
+                "reading its cache: a first load, or macOS had cleared that cache"
+            )
+
+    def add_short_window(self, window: tuple[str, int, int]) -> float:
+        """Load one shorter window into a model already in use; the seconds it took."""
+        mapped_before = set(priority.mapped_coreml_files())
+        encoder, seconds = load_short_window(self.folder, window)
+        self._short_encs = tuple(sorted((*self._short_encs, encoder), key=lambda e: e.max_frames))
+        self._pin_mapped_since(mapped_before)
+        return seconds
+
+    def _pin_mapped_since(self, mapped_before: set[Path]) -> None:
+        """Keep the compiled BNNS weight files Core ML mapped (~35.7 MB for Parakeet v3) wired in
+        RAM so macOS cannot evict them under swap pressure (vmmap on an idle engine showed 16 KB
+        resident out of 72.6 MB mapped files)."""
+        pinned = priority.PinnedFiles.pin(
+            [path for path in priority.mapped_coreml_files() if path not in mapped_before]
+        )
+        self._pinned = (*self._pinned, pinned)
+        if pinned.bytes:
+            from loguru import logger
+
+            logger.info(f"Pinned Core ML weights ({pinned.bytes / 2**20:.1f} MB in {len(pinned.paths)} files)")
 
     def _encoder_for(self, mel_len: int) -> tuple[object, int | None]:
         """Smallest ready encoder window covering `mel_len` frames, else the 15 s default.
@@ -777,10 +901,9 @@ class CoreMLParakeet:
     def close(self) -> None:
         """Release the pinned Core ML BNNS weight mappings and any short-window handles."""
         self._short_encs = ()
-        pinned = getattr(self, "_pinned", None)
-        if pinned is not None:
-            self._pinned = None
+        for pinned in getattr(self, "_pinned", ()):
             pinned.close()
+        self._pinned = ()
 
     def __del__(self) -> None:
         self.close()

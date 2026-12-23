@@ -126,7 +126,7 @@ The first cleanup after hours of idle used to be the slow one: macOS had moved t
 
 ## Why does a restart sometimes take 20 seconds?
 
-macOS empties Core ML's cache by itself, and when it has, loading the speech model prepares it for the Neural Engine again: 12 to 28 s, in about half of one Mac's restarts. The hotkey works within a second anyway: a helper process does that preparation, and a dictation made meanwhile is pasted once the model is ready, with the menu reading **Ready · speech model loading…** ([#244](https://github.com/lucharo/voice2text/issues/244)). The log says `Core ML prepared Encoder_v2 for the Neural Engine` when it happens; with Core ML's cache intact the hotkey works about 0.5 s after the engine starts and everything is loaded by about 4 s.
+macOS empties Core ML's cache by itself, and when it has, loading the speech model prepares it for the Neural Engine again: 12 to 28 s, in about half of one Mac's restarts, and up to a minute on a busy Mac. The hotkey works within a second anyway: a helper process does that preparation, and a dictation made meanwhile is pasted once the model is ready, with the menu reading **Ready · speech model loading…** ([#244](https://github.com/lucharo/voice2text/issues/244)). It prepares only what every dictation needs. Two extras that shorten the wait after dictations of up to 8 s follow in the background, one at a time, with the same words either way; v2t leaves them out, and says so in the log, when macOS has under 1.5 GB of disk to spare. The log says `Core ML prepared Encoder_v2 for the Neural Engine` when it happens; with Core ML's cache intact the hotkey works about 0.5 s after the engine starts and everything is loaded by about 4 s.
 
 ---
 <!-- doc-audit:last-reviewed -->
