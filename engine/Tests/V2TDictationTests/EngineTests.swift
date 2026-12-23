@@ -25,7 +25,7 @@ private final class Shelf: Models, @unchecked Sendable {
   }
   func speech(for settings: Settings) -> ModelChoice<any SpeechModel> {
     let wake: @Sendable (any SpeechModel) async -> Void = { [self] _ in lock.withLock { log.append("wake") } }
-    return ModelChoice(settings.backend, label: settings.backend.uppercased(), wake: wake) { [self] in
+    return ModelChoice(settings.backend, label: settings.backend.uppercased(), notice: settings.offeredSpeech.notice, wake: wake) { [self] in
       try load(settings.backend)
       return desk.listener
     }
@@ -197,6 +197,20 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
         desk.status["cleanup"] == "OLLAMA" && desk.status["cleanup_loading"] == false && desk.status["stt_loading"] == false
       }
       #expect(shelf.loads.filter { $0 != "wake" }.sorted() == ["mlx", "ollama", "parakeet-coreml", "qwen3-asr"])
+    }
+  }
+
+  @Test func saysThatAModelStandsInUntilTheNextDictation() async throws {
+    try await withEngine { desk, _, engine, _ in
+      try await desk.reaches("idle")
+      #expect(desk.status["warning"] == "")
+      try "[transcription]\nbackend = \"whisper\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+      engine.request(.reload)
+      let notice = "v2t no longer has Whisper, so it uses Parakeet v3."
+      try await eventually("it says so") { desk.status["warning"] == .text(notice) }
+      try await desk.dictate(speech(1...1))
+      try await eventually("it is pasted") { desk.mac.pasted.count == 1 && desk.status["state"] == "idle" }
+      #expect(desk.status["warning"] == "")
     }
   }
 

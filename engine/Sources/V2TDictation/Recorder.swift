@@ -34,6 +34,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     history = History(in: folder, version: version)
     recordings = Recordings(in: folder)
     live = LiveStatus(in: folder)
+    warning = equipment.notice
     use(equipment)
   }
 
@@ -43,7 +44,9 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   /// The same, made from what is used now and the task that still writes with it: when that ends, its models are free.
   func change(_ make: @escaping @Sendable (Equipment, Task<Void, Never>?) -> Equipment) {
     queue.async { [self] in
+      let before = equipment.notice
       equipment = make(equipment, writing)
+      if equipment.notice != before { warning = equipment.notice }
       // each waits with its own model only: a replaced one must be free before the next is loaded
       let speech = equipment.speech, cleaner = equipment.cleaner
       isLoading = (true, cleaner != nil)

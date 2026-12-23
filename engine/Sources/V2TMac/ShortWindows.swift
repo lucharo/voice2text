@@ -1,15 +1,17 @@
 import Foundation
 import V2TCore
 
-/// The lengths of audio Parakeet's encoder can take beside its own 15 s, by their names in the file.
-public enum ShortWindow: String, Sendable, CaseIterable {
-  case fiveSeconds = "w5", eightSeconds = "w8"
-  var frames: Int { self == .fiveSeconds ? 501 : 801 }
+/// A length of audio an encoder can take beside its own 15 s: its name in the file, the longest audio it covers and what it
+/// is fed, in frames of 10 ms.
+struct ShortWindow {
+  let name: String, covers: Int, takes: Int
+  static let parakeet = [ShortWindow(name: "w5", covers: 501, takes: 501), ShortWindow(name: "w8", covers: 801, takes: 801)]
+  static let bark = [ShortWindow(name: "short8", covers: 801, takes: 1501)]
 }
 
-/// Where the encoder with the shorter windows comes from: it runs on the 15 s encoder's own weights. v2t/coreml_windows.py
-/// writes them from the 15 s encoder; `short_windows.py` packs what that gives into `short-windows.lzma`, all but the
-/// 594 MB of weights, which here are a link to the downloaded ones.
+/// Where Parakeet v3's encoder with the shorter windows comes from: it runs on the 15 s encoder's own weights.
+/// v2t/coreml_windows.py writes them from the 15 s encoder; `short_windows.py` packs what that gives into
+/// `short-windows.lzma`, all but the 594 MB of weights, which here are a link to the downloaded ones.
 enum ShortWindows {
   /// `coreml_windows.source_fingerprint` of the downloaded encoder: the name of the folder, which Python's engine shares.
   static let fingerprint = "3767d0ed02446d44e241acb9bcb05d7cdf1303423a063de315a2cecd801cc98d"
@@ -48,6 +50,18 @@ enum ShortWindows {
     try? files.removeItem(at: folder)  // half of one, or one whose weights have gone
     try files.moveItem(at: made, to: folder)
     return folder
+  }
+
+  /// Refuses where the disk is nearly full. Preparing one window for the Neural Engine writes 1.2 to 1.5 GB at once and
+  /// keeps 0.6 GB, which macOS then clears first. `spare` is what macOS says it can give to files it could do without, or nil.
+  static func checkRoom(spare: Int64?) throws {
+    guard let spare, spare < 1_500_000_000 else { return }
+    throw EngineError("the disk is nearly full: macOS can spare \(spare / 1_000_000) MB and preparing a window takes 1500 MB")
+  }
+
+  static var spareDisk: Int64? {
+    try? URL(filePath: "/Library/Caches").resourceValues(forKeys: [.volumeAvailableCapacityForOpportunisticUsageKey])
+      .volumeAvailableCapacityForOpportunisticUsage
   }
 
   /// The packed files by their paths.

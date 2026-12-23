@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
   name: "V2TEngine",
-  platforms: [.macOS(.v13)],
+  platforms: [.macOS(.v14)],
   products: [
     .library(name: "V2TCore", targets: ["V2TCore"]),
     .library(name: "V2TStore", targets: ["V2TStore"]),
@@ -49,7 +49,11 @@ let package = Package(
   ]
 )
 
-#if !canImport(Darwin)
+#if canImport(Darwin)
+  // the iPhone app's speech models, through FluidAudio
+  package.dependencies.append(.package(path: "../ios/Packages/V2TSpeech"))
+  package.targets.first { $0.name == "V2TMac" }?.dependencies.append(.product(name: "V2TSpeech", package: "V2TSpeech"))
+#else
   // Apple's CryptoKit, elsewhere
   package.dependencies.append(.package(url: "https://github.com/apple/swift-crypto", from: "5.0.0"))
   package.targets.first { $0.name == "V2TCore" }?.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))

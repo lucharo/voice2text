@@ -1,3 +1,4 @@
+import V2TCleanup
 import V2TCore
 import V2TStore
 
@@ -49,15 +50,18 @@ public struct ModelChoice<Model: Sendable>: Sendable {
   public let name: String, label: String
   /// Whether a speech model is quick enough to show words before their piece is done.
   public let previews: Bool
+  /// What to tell the user about it, such as that it stands in for one v2t no longer has.
+  public let notice: String?
   public let load: @Sendable () async throws -> Model
   /// Brings its memory back while the user speaks, not after (#168).
   public let wake: @Sendable (Model) async -> Void
 
   public init(
-    _ name: String, label: String, previews: Bool = true, wake: @escaping @Sendable (Model) async -> Void = { _ in },
+    _ name: String, label: String, previews: Bool = true, notice: String? = nil,
+    wake: @escaping @Sendable (Model) async -> Void = { _ in },
     load: @escaping @Sendable () async throws -> Model
   ) {
-    (self.name, self.label, self.previews, self.wake, self.load) = (name, label, previews, wake, load)
+    (self.name, self.label, self.previews, self.notice, self.wake, self.load) = (name, label, previews, notice, wake, load)
   }
 }
 
@@ -79,6 +83,8 @@ public struct Equipment: Sendable {
   public var speechLabel = "", cleanerLabel = ""
   /// Whether the speech model is quick enough to show words before their piece is done.
   public var previews = true
+  /// What to tell the user about the models.
+  var notice = ""
   /// Then another try is worth it when the settings are read again.
   var speechFailed = false, cleanerFailed = false
   /// Brings the models' memory back while the user speaks, not after (#168): the cleanup model's too where it `cleans`.
@@ -87,4 +93,8 @@ public struct Equipment: Sendable {
   public init(settings: Settings, speech: Task<any SpeechModel, any Error>, cleaner: Task<any CleanupModel, any Error>?) {
     (self.settings, self.speech, self.cleaner) = (settings, speech, cleaner)
   }
+}
+
+extension Settings {
+  public var cleanupMode: CleanupMode { CleanupMode(rawValue: mode) ?? .casual }
 }
