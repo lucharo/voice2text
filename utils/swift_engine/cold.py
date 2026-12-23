@@ -6,7 +6,8 @@ PYTHON is an installed v2t's own interpreter, which then runs the Python side, t
 `python_given_files`, handed the two model paths as the Swift tool is and pinning no memory, so what is left between it
 and Swift is the language and its libraries. At every start the shipped one looks the models up and hashes the 594 MB
 encoder. Each round starts every engine once, the order rotated, so a loaded Mac slows all; ratios are the finding,
-not seconds. Python's side is the speech engine alone: the real one also imports the app around it.
+not seconds. Python's side is the speech engine alone: the real one also imports the app around it. `--cleanup FOLDER`
+cleans the text too, with `--swift` the tool that can.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ PYTHON_ENGINE = """\
 import json, sys, wave
 from pathlib import Path
 import numpy as np
-clip, models, short = [*sys.argv[1:], "", ""][:3]
+clip, cleanup, models, short = [*sys.argv[1:], "", ""][:4]
 if models:
     from v2t import coreml_windows, priority
     coreml_windows.ensure_short_encoder = lambda folder: Path(short) if short else None
@@ -34,7 +35,11 @@ with wave.open(clip) as file:
     assert (file.getframerate(), file.getnchannels(), file.getsampwidth()) == (16000, 1, 2)
     audio = np.frombuffer(file.readframes(file.getnframes()), np.int16).astype(np.float32) / 32768
 engine = ParakeetCoreMLSTT(models)
-print(json.dumps({"text": engine.decode(audio), "short_windows": len(engine.coreml._short_encs)}), flush=True)
+text = engine.decode(audio)
+if cleanup:
+    from v2t.backends import MLXCleanup
+    text = MLXCleanup(cleanup).cleanup(text, "casual")[0]
+print(json.dumps({"text": text, "short_windows": len(engine.coreml._short_encs)}), flush=True)
 """
 
 
@@ -57,6 +62,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--swift", required=True)
     parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--cleanup", default="")
     parser.add_argument("clip")
     args = parser.parse_args()
 
@@ -65,11 +71,14 @@ def main() -> None:
 
     folder = model_folder()
     short = ensure_short_encoder(folder)
-    python = [sys.executable, "-c", PYTHON_ENGINE, args.clip]
+    python = [sys.executable, "-c", PYTHON_ENGINE, args.clip, args.cleanup]
     engines = {
         "python": python,
         "python_given_files": [*python, str(folder), str(short or "")],
-        "swift": [args.swift, "--models", str(folder), *(["--short", str(short)] if short else []), args.clip],
+        "swift": [
+            args.swift, "--models", str(folder), *(["--short", str(short)] if short else []),
+            *(["--cleanup", args.cleanup] if args.cleanup else []), args.clip,
+        ],
     }
     for name, command in engines.items():
         first = start(command)  # Core ML keeps what it prepares for a new process path; no start-up anyone sees twice
@@ -91,7 +100,7 @@ def main() -> None:
     print(json.dumps({
         **{name: {f: median(rows, f) for f in ("first_text_s", "peak_gb")} for name, rows in runs.items()},
         "swift_to_python": ratio("python"), "swift_to_python_given_files": ratio("python_given_files"),
-        "same_text": len({r["text"] for rows in runs.values() for r in rows}) == 1,
+        "same_text": len({r.get("clean", r["text"]) for rows in runs.values() for r in rows}) == 1,
         "rounds": args.rounds, "load": [round(x) for x in os.getloadavg()],
     }))
 
