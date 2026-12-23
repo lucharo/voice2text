@@ -39,7 +39,7 @@ extension Desk {
   #expect(
     try desk.row("cleanup", "mlx:\(large)") == [
       "id": .text("mlx:\(large)"), "label": "Qwen3.5 4B", "size_gb": 3.02, "downloaded": false, "available": true, "current": false,
-      "chosen": false, "note": "downloads 3 GB on first use", "download_dir": .text(folder.path), "requires": "",
+      "chosen": false, "note": "downloads 3 GB on first use", "download_dir": "{home}/hub/model", "requires": "",
       "set": pairs(("cleanup.enabled", "true"), ("cleanup.engine", "mlx"), ("cleanup.model", large)),
     ])
   let nano = try desk.row("transcription", "cohere-nano"), apple = try desk.row("cleanup", "apple"), ollama = try desk.row("cleanup", "ollama")
