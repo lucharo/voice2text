@@ -301,6 +301,9 @@ pre:focus-visible, .table-box:focus-visible { outline-offset: -2px }
 .article tr + tr, .article tbody { border-top: 1px solid var(--line) }
 .article td + td, .article th + th { border-left: 1px solid var(--line) }
 .article td:first-child { min-width: 113px }
+@media (max-width: 600px) {
+  .article .tight-table :is(th, td) { padding: 10px 8px; min-width: 0; font-size: 13px }
+}
 .codebox { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; margin: 20px 0; background: var(--code); border-color: var(--line); color: var(--code-ink) }
 .codebox pre { padding: 16px 18px; font-size: 13.5px; overflow-wrap: normal }
 .codebox .copy { margin: 12px 10px 0 0; color: var(--muted) }

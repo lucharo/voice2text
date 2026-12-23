@@ -1,7 +1,9 @@
 # The Mac engine in Swift
 
 Takes over from v2t's Python part by part ([#370](https://github.com/lucharo/voice2text/issues/370)). Nothing here ships
-yet: the app runs the Python engine until this one matches it.
+yet: the app runs the Python engine until this one matches it. It will offer Parakeet v3 (the default), Qwen3-ASR 1.7B,
+Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
+[Speech engines and hardware](https://v2t.luischav.es/engines/).
 
 | Target | What goes in it | Imports |
 |---|---|---|

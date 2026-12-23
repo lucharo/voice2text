@@ -68,11 +68,11 @@ No settings change. To locate the text cursor in Chromium browsers and Electron 
 
 Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which could keep busy pages using extra CPU and could flip VS Code into Screen Reader Optimized mode on a second dictation. From 0.7.0 ([#267](https://github.com/lucharo/voice2text/issues/267), [#268](https://github.com/lucharo/voice2text/pull/268)), `v2t` checks whether a text cursor is already readable first — skipping native apps and apps where another assistive tool already enabled the tree — holds the Electron flag across back-to-back dictations without re-writing `true`, and switches it back off after 60 s idle or when `v2t` quits. Browsers' flag switches off as soon as each dictation ends.
 
-<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-14; Verified 2026-12-14 against #92, #129, #208 and the Benchmarks page (frontier charts). -->
+<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-23; Verified 2026-12-23 against internal/faq-evidence.md (own dictations, 22 Dec) and #370; the rest 2026-12-14 against #92, #129, #208 and the Benchmarks page (frontier charts). -->
 
 ## Which model should I choose?
 
-Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when getting your own terms right matters more than a wait of 2 to 3 s, and Bark 3.0 Pro if you only dictate in English. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, with [every speech model on one Mac](benchmarks.md#frontier) on one chart, and [Configuration](reference/config.md) lists the available backends.
+Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when fewer mistakes matter more than the wait: on 90 of the maintainer's dictations it got 2.5% of words wrong against 5.2% for Parakeet v3, and took about four times as long. Pick Bark 3.0 Pro if you only dictate in English. [Speech engines and hardware](engines.md) explains the choice, and which models the coming Swift engine will keep. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, with [every speech model on one Mac](benchmarks.md#frontier) on one chart, and [Configuration](reference/config.md) lists the available backends.
 
 On a Mac with Apple Intelligence on, the **Cleanup** menu also offers **Apple Intelligence (on this Mac)**: on an M1 Pro it formatted best of the cleanup models (25.65% formatted WER against 28.24% for the default) and kept 99.21% of words, but took 1.19 s per clip against 0.17 s, and downloads nothing ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
 
@@ -84,13 +84,13 @@ Well down to moderate noise, and worse on a loud Underground platform. [Benchmar
 
 ## What models does v2t use on an iPhone? { #what-would-v2t-on-an-iphone-use }
 
-iPhones that can run Apple Intelligence use **NVIDIA Nemotron Unified ASR 0.6B** on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3**, with dictionary replacements. From app 1.3, either can download **Faster cleanup** (Qwen2.5 0.5B, 584 MB) in **Settings › Advanced › Cleanup model**: about twice as fast as Apple Intelligence, but it leaves more filler words in. Liquid AI's LFM2.5-350M was tried too and rewrote 21.5% of what was said, against 3.4% for Qwen2.5 0.5B ([#67](https://github.com/lucharo/voice2text/issues/67)). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
+iPhones that can run Apple Intelligence use **NVIDIA Nemotron Unified ASR 0.6B** on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3**, with dictionary replacements. Where Nemotron is the default, **Settings › Advanced › Speech model** also offers **Cohere Transcribe 2 Nano** (454 MB): a fifth fewer words wrong on 90 real dictations, tested on a Mac, for up to 0.2 s more wait. From app 1.3, either can download **Faster cleanup** (Qwen2.5 0.5B, 584 MB) in **Settings › Advanced › Cleanup model**: about twice as fast as Apple Intelligence, but it leaves more filler words in. Liquid AI's LFM2.5-350M was tried too and rewrote 21.5% of what was said, against 3.4% for Qwen2.5 0.5B ([#67](https://github.com/lucharo/voice2text/issues/67)). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
 
 <!-- FAQ dates: Created 2026-12-16; Updated 2026-12-16; Verified 2026-12-16 against #92 Stage 4 (M4 Pro 666-846 ms vs 59-129 ms MLX) and #343/#350. -->
 
 ## Can cleanup run on the Neural Engine, like speech? { #cleanup-on-the-neural-engine }
 
-On an iPhone, yes (app 1.3 and later): **Faster cleanup** runs Qwen2.5 0.5B on the Neural Engine so cleanup stays fast and works in the background where iOS gives apps no GPU (see [What models does v2t use on an iPhone?](#what-would-v2t-on-an-iphone-use)). On a Mac, no: Core ML builds of the same cleanup model ran 6.5 to 14.3 times slower than the MLX 4-bit version v2t uses (666–846 ms against 59–129 ms on an M4 Pro), so Mac cleanup stays on MLX ([#92](https://github.com/lucharo/voice2text/issues/92)).
+On an iPhone, yes (app 1.3 and later): **Faster cleanup** runs Qwen2.5 0.5B on the Neural Engine so cleanup stays fast and works in the background where iOS gives apps no GPU (see [What models does v2t use on an iPhone?](#what-would-v2t-on-an-iphone-use)). On a Mac, no: Core ML builds of the same cleanup model ran 6.5 to 14.3 times slower than the MLX 4-bit version v2t uses (666–846 ms against 59–129 ms on an M4 Pro), so Mac cleanup stays on MLX ([#92](https://github.com/lucharo/voice2text/issues/92)). [Neural Engine or GPU?](engines.md#neural-engine-or-gpu) has the chart.
 
 ## Are there separate iPhone transcription and cleanup results?
 
@@ -130,4 +130,4 @@ macOS empties Core ML's cache by itself, and when it has, loading the speech mod
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-12-13 · verified against code._
+_Last reviewed: 2026-12-23 · verified against code._
