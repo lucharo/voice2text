@@ -91,6 +91,12 @@ struct Golden: Decodable {
   }
 }
 
+@Test func saysWhereItsSkillsBelong() throws {
+  let nowhere = try Desk()["skills"]
+  let problem = #expect(throws: ValidationError.self) { try Skill.all(in: nowhere) }
+  #expect(problem?.message == "v2t's skills are not where they belong, in \(nowhere.path)")
+}
+
 @Test func leavesInstructionsItCannotReadAlone() throws {
   let desk = try Desk([".claude/CLAUDE.md": "mine\n"]), files = FileManager.default, file = desk[".claude/CLAUDE.md"].path
   try files.setAttributes([.posixPermissions: 0], ofItemAtPath: file)

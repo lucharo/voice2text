@@ -100,7 +100,9 @@ struct Skill {
   var name: String { folder.lastPathComponent }
 
   static func all(in folder: URL) throws -> [Skill] {
-    let inside = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+    guard let inside = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else {
+      throw ValidationError("v2t's skills are not where they belong, in \(folder.path)")
+    }
     return inside.filter { $0.files != nil }.sorted { $0.lastPathComponent < $1.lastPathComponent }.map(Skill.init)
   }
 
