@@ -25,6 +25,46 @@ public protocol Desktop: Sendable {
   /// Pauses what plays, if anything does, and `resumeMusic` plays it on. Both return at once.
   func pauseMusic()
   func resumeMusic()
+  /// Before v2t ends: whatever is still to be put back is.
+  func settle()
+}
+
+/// Where the keys come from.
+public protocol HotkeySource: AnyObject, Sendable {
+  /// False where macOS does not let v2t hear them.
+  func start() -> Bool
+  func stop()
+  /// Hears them again where macOS stopped that without saying so.
+  func keepOn()
+  /// Another hotkey, once nothing is recorded or written.
+  func use(_ hotkey: Hotkey)
+  func undo()
+  /// Dictation `id` is over; false where it was cancelled, and then nothing may be pasted.
+  func end(_ id: Int) -> Bool
+}
+
+/// A model v2t can run, not loaded yet.
+public struct ModelChoice<Model: Sendable>: Sendable {
+  /// Its full name for the history, and the one the menu shows.
+  public let name: String, label: String
+  /// Whether a speech model is quick enough to show words before their piece is done.
+  public let previews: Bool
+  public let load: @Sendable () async throws -> Model
+  /// Brings its memory back while the user speaks, not after (#168).
+  public let wake: @Sendable (Model) async -> Void
+
+  public init(
+    _ name: String, label: String, previews: Bool = true, wake: @escaping @Sendable (Model) async -> Void = { _ in },
+    load: @escaping @Sendable () async throws -> Model
+  ) {
+    (self.name, self.label, self.previews, self.wake, self.load) = (name, label, previews, wake, load)
+  }
+}
+
+/// The models there are.
+public protocol Models: Sendable {
+  func speech(for settings: Settings) -> ModelChoice<any SpeechModel>
+  func cleanup(for settings: Settings) -> ModelChoice<any CleanupModel>
 }
 
 /// The models dictations use, each perhaps still loading, and the settings they were chosen by.
@@ -39,6 +79,8 @@ public struct Equipment: Sendable {
   public var speechLabel = "", cleanerLabel = ""
   /// Whether the speech model is quick enough to show words before their piece is done.
   public var previews = true
+  /// Then another try is worth it when the settings are read again.
+  var speechFailed = false, cleanerFailed = false
   /// Brings the models' memory back while the user speaks, not after (#168).
   public var wake: @Sendable () async -> Void = {}
 

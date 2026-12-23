@@ -42,6 +42,14 @@ public struct StoreFolder: Sendable {
     else { return false }
     return kill(app, 0) == 0  // else an app that has quit since
   }
+  /// Why v2t did not start or stopped, for the Mac app; empty where all is well.
+  public func remember(problem: String) {
+    let file = run.appendingPathComponent("last-error")
+    guard !problem.isEmpty else { return _ = try? FileManager.default.removeItem(at: file) }
+    try? makePrivate(run)
+    try? write(Data(problem.split(whereSeparator: \.isWhitespace).joined(separator: " ").utf8), to: file)
+  }
+
   /// Held around every read, change and write of the settings, by v2t's Python too.
   var configLock: URL { run.appendingPathComponent("config.lock") }
 

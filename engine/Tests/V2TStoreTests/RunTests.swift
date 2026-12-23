@@ -119,3 +119,26 @@ private final class Listener {
     return String(decoding: bytes.prefix(max(0, count)), as: UTF8.self)
   }
 }
+
+@Test func onlyOneEngineRuns() throws {
+  try withStore { folder in
+    let file = folder.run.appendingPathComponent("v2t.lock")
+    try withExtendedLifetime(try #require(try RunLock(in: folder))) {
+      let me = "\(ProcessInfo.processInfo.processIdentifier)"
+      #expect(try String(contentsOf: file, encoding: .utf8) == me)
+      #expect(try RunLock(in: folder) == nil)
+      if Python.path != nil { #expect(try Python.run("print(config.running_pid())", home: folder.home) == "\(me)\n") }
+    }
+    #expect(try RunLock(in: folder) != nil)
+  }
+}
+
+@Test func remembersWhyItDidNotStart() throws {
+  try withStore { folder in
+    let file = folder.run.appendingPathComponent("last-error")
+    folder.remember(problem: "it\n  broke")
+    #expect(try String(contentsOf: file, encoding: .utf8) == "it broke" && permissions(file) == 0o600)
+    folder.remember(problem: "")
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+  }
+}

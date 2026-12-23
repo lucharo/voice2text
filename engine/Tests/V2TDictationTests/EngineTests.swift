@@ -1,0 +1,177 @@
+import Foundation
+import Testing
+import V2TCore
+
+@testable import V2TDictation
+@testable import V2TStore
+
+/// The models by the settings' names for them, each load written down.
+private final class Shelf: Models, @unchecked Sendable {
+  private let lock = NSLock(), desk: Desk
+  private var log: [String] = [], isBroken = false
+  init(_ desk: Desk) { self.desk = desk }
+
+  var loads: [String] { lock.withLock { log } }
+  func breakDown(_ isBroken: Bool) { lock.withLock { self.isBroken = isBroken } }
+
+  private func load(_ name: String) throws {
+    // whether the last dictation is still to be pasted with the model before
+    let isEarly = desk.mac.pastes.begun > desk.mac.pasted.count
+    try lock.withLock {
+      log.append(isEarly ? "\(name) too early" : name)
+      if isBroken { throw Failed(description: "no disk") }
+    }
+  }
+  func speech(for settings: Settings) -> ModelChoice<any SpeechModel> {
+    let wake: @Sendable (any SpeechModel) async -> Void = { [self] _ in lock.withLock { log.append("wake") } }
+    return ModelChoice(settings.backend, label: settings.backend.uppercased(), wake: wake) { [self] in
+      try load(settings.backend)
+      return desk.listener
+    }
+  }
+  func cleanup(for settings: Settings) -> ModelChoice<any CleanupModel> {
+    ModelChoice(settings.cleanupEngine, label: settings.cleanupEngine.uppercased()) { [self] in
+      try load(settings.cleanupEngine)
+      return desk.cleaner
+    }
+  }
+}
+
+private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error>) async throws -> Void) async throws {
+  try await withDesk(isBare: true) { desk in
+    let shelf = Shelf(desk), hand = desk.hand
+    let engine = try Engine(in: desk.folder, version: "1.2.3", models: shelf, microphone: desk.microphone, desktop: desk.mac) {
+      hotkey, _, send in
+      hand.use(hotkey)
+      hand.send = send
+      return hand
+    }
+    let running = Task { try await engine.run() }
+    try await eventually("it listens") { hand.isListening }
+    try await body(desk, shelf, engine, running)
+    engine.request(.end(.stop))
+    _ = try await running.value
+  }
+}
+
+/// One at a time: they get the process's signals.
+@Suite(.serialized) struct EngineTests {
+  @Test func dictatesUntilItIsStopped() async throws {
+    try await withEngine { desk, shelf, engine, running in
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted.count == 1 && desk.status["stt"] == "PARAKEET-COREML" && desk.status["cleanup"] == "MLX")
+      #expect(shelf.loads.sorted() == ["mlx", "parakeet-coreml", "wake"])
+      engine.request(.end(.stop))
+      #expect(try await running.value == .stop)
+      #expect(!desk.hand.isListening && desk.status == [:] && desk.mac.events.last == "settle")
+    }
+  }
+
+  @Test func aStopDropsARecordingButPastesWhatWasReleased() async throws {
+    try await withEngine { desk, _, engine, running in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      engine.request(.end(.stop))
+      #expect(try await running.value == .stop)
+      #expect(!desk.microphone.isOpen && desk.mac.pastes.begun == 0)
+      #expect(try desk.rows().isEmpty)
+    }
+    try await withEngine { desk, _, engine, running in
+      await desk.mac.gate.close()
+      try await desk.dictate(speech(1...1))
+      try await eventually("it is about to be pasted") { desk.mac.pastes.begun == 1 }
+      engine.request(.end(.stop))
+      try await desk.reaches("stopping")
+      await desk.mac.gate.open()
+      #expect(try await running.value == .stop)
+      #expect(desk.mac.pasted.count == 1 && desk.status == [:])
+      try desk.expect(["outcome": "pasted"])
+    }
+  }
+
+  @Test func aRestartWaitsForTheDictationAndAStopDoesNot() async throws {
+    try await withEngine { desk, _, engine, running in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      engine.request(.restart)
+      engine.request(.undo)  // which does nothing now, but comes after it
+      desk.hand.release()
+      #expect(try await running.value == .restart)
+      #expect(desk.mac.pasted.count == 1)
+    }
+    try await withEngine { desk, _, engine, running in
+      try await desk.hold()
+      engine.request(.restart)
+      engine.request(.end(.stop))
+      #expect(try await running.value == .stop)
+    }
+  }
+
+  @Test func takesNewSettingsAndLoadsOnlyAModelThatChanged() async throws {
+    try await withEngine { desk, shelf, engine, _ in
+      await desk.mac.gate.close()
+      try await desk.dictate(speech(1...1))
+      try await eventually("it is about to be pasted") { desk.mac.pastes.begun == 1 }
+      let settings = "[transcription]\nbackend = \"qwen3-asr\"\n[hotkey]\nkey = \"ctrl+m\"\n"
+      try settings.write(to: desk.folder.config, atomically: true, encoding: .utf8)
+      engine.request(.reload)
+      try await eventually("it knows") { desk.status["stt"] == "QWEN3-ASR" }
+      await desk.mac.gate.open()
+      try await eventually("it is loaded") { desk.status["stt_loading"] == false }
+      #expect(shelf.loads.filter { $0 != "wake" }.sorted() == ["mlx", "parakeet-coreml", "qwen3-asr"])
+      #expect(try desk.hand.hotkey == Hotkey("ctrl+m"))
+    }
+  }
+
+  @Test func keepsTheOldSettingsWhereTheNewOnesDoNotLoad() async throws {
+    try await withEngine { desk, _, engine, _ in
+      try await desk.reaches("idle")
+      try "[behavior\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+      engine.request(.reload)
+      try await eventually("it says so") {
+        if case .text(let warning)? = desk.status["warning"] { warning.hasPrefix("config.toml does not load") } else { false }
+      }
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted.count == 1)
+    }
+  }
+
+  @Test func triesAModelThatDidNotLoadAgainWithTheSettings() async throws {
+    try await withEngine { desk, shelf, engine, _ in
+      try await eventually("both are loaded") { shelf.loads.count == 2 && desk.status["stt_loading"] == false }
+      shelf.breakDown(true)
+      try "[transcription]\nbackend = \"qwen3-asr\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+      engine.request(.reload)
+      try await desk.reaches("error")
+      #expect(desk.status["error"] == "The speech model did not load: no disk")
+      shelf.breakDown(false)
+      engine.request(.reload)
+      try await eventually("it is loaded") { desk.status["state"] == "idle" && desk.status["stt_loading"] == false }
+      #expect(shelf.loads.suffix(2) == ["qwen3-asr", "qwen3-asr"])
+    }
+  }
+
+  @Test func hearsTheSignalsTheMacAppSends() async throws {
+    try await withEngine { desk, _, _, running in
+      try "[transcription]\nbackend = \"whisper\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+      try await eventually("it takes the settings") {
+        kill(getpid(), SIGHUP)
+        return desk.status["stt"] == "WHISPER"
+      }
+      try await eventually("nothing loads") { desk.status["state"] == "idle" && desk.status["stt_loading"] == false }
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      desk.hand.release()
+      kill(getpid(), SIGUSR1)
+      try await desk.reaches("recording")
+      kill(getpid(), SIGUSR2)
+      desk.hand.tap()
+      #expect(try await running.value == .restart)
+      #expect(desk.mac.pasted.count == 1)
+    }
+  }
+}

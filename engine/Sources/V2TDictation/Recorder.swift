@@ -10,7 +10,7 @@ import V2TStore
 /// What was said is never lost: a dictation that could not be written or pasted is in the history with the reason, and its
 /// audio among the kept recordings.
 public final class Recorder: @unchecked Sendable {  // what changes is touched on `queue` only
-  enum State: String { case idle, recording, transcribing, cleaning, delivering, cancelled, error }
+  enum State: String { case idle, recording, transcribing, cleaning, delivering, cancelled, error, stopping }
 
   private let queue = DispatchQueue(label: "v2t.recorder", qos: .userInteractive)
   private let microphone: any AudioInput, live: LiveStatus
@@ -20,6 +20,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   private var equipment: Equipment, isLoading = (speech: false, cleaner: false)
   private var take: Take?, writing: Task<Void, Never>?
   private var cancelled: Take?
+  private var isStopping = false, hasStopped = false, whenDone: [@Sendable () -> Void] = []
   private var state = State.idle, warning = "", partial = "", notice = "", hasOpenedSettings = false
 
   /// `isOver`: `KeyListener.end`.
@@ -35,27 +36,82 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   }
 
   /// Other settings or models, from the next dictation on. One released before they have loaded waits for them.
-  public func use(_ equipment: Equipment) {
+  public func use(_ equipment: Equipment) { change { _, _ in equipment } }
+
+  /// The same, made from what is used now and the task that still writes with it: when that ends, its models are free.
+  func change(_ make: @escaping @Sendable (Equipment, Task<Void, Never>?) -> Equipment) {
     queue.async { [self] in
-      self.equipment = equipment
+      equipment = make(equipment, writing)
+      let equipment = equipment
       isLoading = (true, equipment.cleaner != nil)
       Task {
-        _ = await equipment.speech.result
-        loaded(equipment) { $0.speech = false }
+        let problem = await equipment.speech.problem
+        loaded(equipment, problem.map { "The speech model did not load: \($0)" }) {
+          ($0.isLoading.speech, $0.equipment.speechFailed) = (false, problem != nil)
+        }
       }
       Task {
-        _ = await equipment.cleaner?.result
-        loaded(equipment) { $0.cleaner = false }
+        let problem = await equipment.cleaner?.problem
+        loaded(equipment, problem.map { "The cleanup model did not load: \($0)" }) {
+          ($0.isLoading.cleaner, $0.equipment.cleanerFailed) = (false, problem != nil)
+        }
       }
+      publish(state == .error ? .idle : state)
+    }
+  }
+
+  private func loaded(_ equipment: Equipment, _ problem: String?, _ note: @escaping @Sendable (Recorder) -> Void) {
+    queue.async { [self] in
+      guard self.equipment.speech == equipment.speech, self.equipment.cleaner == equipment.cleaner else { return }
+      note(self)
+      if state == .idle, let problem { return publish(.error, problem) }
+      if state == .idle || state == .transcribing { publish(state) }  // which no longer says it loads
+    }
+  }
+
+  /// Does `action` once nothing is recorded, written or can come back.
+  func whenDone(_ action: @escaping @Sendable () -> Void) {
+    queue.async { [self] in
+      whenDone.append(action)
+      checkDone()
+    }
+  }
+
+  private func checkDone() {
+    guard state == .idle || state == .error, take == nil, cancelled == nil else { return }
+    for action in whenDone { action() }
+    whenDone = []
+  }
+
+  /// Says why a setting did not take.
+  func report(_ problem: String) {
+    queue.async { [self] in
+      warning = problem
       if state == .idle { publish(.idle) }
     }
   }
 
-  private func loaded(_ equipment: Equipment, _ change: @escaping @Sendable (inout (speech: Bool, cleaner: Bool)) -> Void) {
-    queue.async { [self] in
-      guard self.equipment.speech == equipment.speech, self.equipment.cleaner == equipment.cleaner else { return }
-      change(&isLoading)
-      if state == .idle || state == .transcribing { publish(state) }  // which no longer says it loads
+  /// The end: what is being recorded is dropped, what was released is still pasted.
+  func finish() async {
+    let last = await withCheckedContinuation { done in
+      queue.async { [self] in
+        isStopping = true
+        if let take, !take.isFinished {
+          microphone.stop(keepOpenFor: 0)
+          writing?.cancel()
+          take.finish()
+          (self.take, writing) = (nil, nil)
+        }
+        publish(state)
+        done.resume(returning: writing)
+      }
+    }
+    await last?.value
+    desktop.resumeMusic()
+    desktop.settle()
+    queue.sync {
+      hasStopped = true
+      live.clear()
     }
   }
 
@@ -67,6 +123,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       case .drop(let isTap):
         microphone.stop(keepOpenFor: isTap ? DictationKeys.doubleTap : 0)
         take = nil
+        checkDone()
       case .handsFree(let id):
         if take?.id != id { open(id) }
         take?.facts.isHandsFree = true
@@ -87,6 +144,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   // MARK: on the queue
 
   private func open(_ id: Int, after earlier: Take? = nil) {
+    guard !isStopping else { return }
     let new = Take(id, app: desktop.frontApp(), after: earlier)
     do {
       let name = try microphone.start(
@@ -145,8 +203,10 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     }
   }
 
-  private func publish(_ state: State, _ error: String = "") {
-    self.state = state
+  private func publish(_ new: State, _ error: String = "") {
+    guard !hasStopped else { return }
+    state = isStopping ? .stopping : new
+    defer { checkDone() }
     let settings = equipment.settings, isWaiting = state == .transcribing && (isLoading.speech || isLoading.cleaner)
     var status: [String: JSONValue] = [
       "pid": .int(Int64(ProcessInfo.processInfo.processIdentifier)),
@@ -218,5 +278,12 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       self.warning = warning ?? ""
       publish(problem.isEmpty ? .idle : .error, problem)
     }
+  }
+}
+
+extension Task where Failure == any Error {
+  /// Why it failed, once it is over.
+  fileprivate var problem: (any Error)? {
+    get async { if case .failure(let error) = await result { error } else { nil } }
   }
 }

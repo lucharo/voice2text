@@ -52,6 +52,8 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
     tell.finish()
   }
 
+  var isFinished: Bool { lock.withLock { finished > 0 } }
+
   /// Seconds since then: what the user has waited.
   var sinceFinish: Double { ProcessInfo.processInfo.systemUptime - lock.withLock { finished } }
 }

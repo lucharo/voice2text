@@ -4,7 +4,7 @@ import V2TStore
 
 /// Hears every key on the Mac for the hotkey, Esc and Cmd+Z, and keeps those that are v2t's from the front app (`_listener`
 /// in v2t/app.py).
-public final class KeyListener: @unchecked Sendable {  // `lock` is held around all that changes
+public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` is held around all that changes
   /// Marks the keys v2t presses itself, as when it pastes: "v2t\0" as a number, the one Python uses.
   public static let ownKeys: Int64 = 0x7632_7400
 
@@ -60,11 +60,8 @@ public final class KeyListener: @unchecked Sendable {  // `lock` is held around 
     if let tap = lock.withLock({ tap }), !CGEvent.tapIsEnabled(tap: tap) { turnOn() }
   }
 
-  /// Changes only while nothing is recorded.
-  public var hotkey: Hotkey {
-    get { lock.withLock { keys.hotkey } }
-    set { lock.withLock { keys.hotkey = newValue } }
-  }
+  /// Another hotkey, once nothing is recorded or written.
+  public func use(_ hotkey: Hotkey) { lock.withLock { keys.use(hotkey) } }
 
   /// Undo from the pill or the menu.
   public func undo() { change { $0.undo(at: Self.now) } }
