@@ -9,9 +9,10 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 |---|---|---|
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`) | Foundation, SQLite |
-| `V2TMac` | Parakeet v3 on Core ML; next the other models, recording, hotkeys and pasting | Apple's frameworks |
+| `V2TDictation` | from a key press to the pasted text (`v2t/app.py`); so far the hotkey, Esc and Cmd+Z | Foundation |
+| `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey; next the other models, recording and pasting | Apple's frameworks |
 
-`V2TCore` and `V2TStore` import nothing of Apple's beyond Foundation, and CI tests them on Linux. They take what the iPhone app
+The first three import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
 and `V2TPieces` (where a recording is cut, and decoding it while it is recorded).
 
@@ -37,6 +38,10 @@ as Python does. A row and an import are each written whole or not at all.
 
 `Settings` reads the same `config.toml` and changes only a setting's own line, so comments and unknown settings stay. It also
 says whether a dictation into an app is cleaned. `TOML.swift` reads TOML 1.0 as Python's `tomllib` does.
+
+`DictationKeys` turns key events into what the recorder has to do, and says which of them the front app must not get. It
+goes by the keys and their times alone, so it answers at once however long the microphone takes to open. `KeyListener` in
+`V2TMac` feeds it the Mac's keys, which takes the Accessibility permission.
 
 ## Tests
 

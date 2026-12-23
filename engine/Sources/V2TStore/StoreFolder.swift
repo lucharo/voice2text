@@ -35,6 +35,13 @@ public struct StoreFolder: Sendable {
 
   /// What the running engine keeps: its state, its locks, recent recordings.
   var run: URL { home.appendingPathComponent("run", isDirectory: true) }
+  /// Whether the Mac app is recording a new shortcut: it then leaves its process number here, and the hotkey starts nothing.
+  public var hotkeyIsPaused: Bool {
+    guard let text = try? String(contentsOf: run.appendingPathComponent("hotkey-paused"), encoding: .utf8),
+      let app = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), app > 0
+    else { return false }
+    return kill(app, 0) == 0  // else an app that has quit since
+  }
   /// Held around every read, change and write of the settings, by v2t's Python too.
   var configLock: URL { run.appendingPathComponent("config.lock") }
 
