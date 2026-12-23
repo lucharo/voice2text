@@ -1174,9 +1174,12 @@ class SwiftEngine(FluidAudio):
 def check_same_windows(engines: dict) -> None:
     """Stop a race of the Swift engine against Python where the two hold different shorter
     encoder windows: that would time the windows, not the languages."""
-    windows = [engines[s].windows for s in ("parakeet-v3-coreml", "parakeet-v3-swift") if s in engines]
-    if len(set(windows)) > 1:
-        raise SystemExit(f"Python loaded {windows[0]} shorter encoder windows, the Swift engine {windows[1]}")
+    windows = {
+        system: engine.windows for system, engine in engines.items()
+        if split_system(system)[0] in ("parakeet-v3-coreml", "parakeet-v3-swift")
+    }
+    if "parakeet-v3-swift" in windows and len(set(windows.values())) > 1:
+        raise SystemExit(f"not the same number of shorter encoder windows: {windows}")
 
 
 class Bark:
