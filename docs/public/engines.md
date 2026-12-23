@@ -29,7 +29,7 @@ The **Neural Engine** is the part of Apple's chips built to run models. The **GP
     - **Speech models:** Parakeet v3, Qwen3-ASR 1.7B, Bark 3.0 Pro and Cohere Transcribe 2 Nano, which is new on the Mac.
     - **Left behind:** Whisper turbo, Parakeet Unified and the MLX build of Parakeet v3. If your settings name one of them, v2t will use the default and tell you.
     - **macOS:** it will need macOS 14. Today's app runs on macOS 13.
-    - **Install:** no Python. That is the main gain. In a test on an M1 Max, Swift wrote the same words as Python on 539 of 540 clips, started 0.3 s sooner and transcribed no faster in any way you would notice ([#370](https://github.com/lucharo/voice2text/issues/370)).
+    - **Install:** no Python. That is the main gain. In a test on an M1 Max, Swift wrote the same words as Python on all 540 clips (one had different punctuation), started 0.3 s sooner and transcribed no faster in any way you would notice ([#370](https://github.com/lucharo/voice2text/issues/370)).
 
 ## Which speech model to pick { #speech-engines }
 
@@ -78,7 +78,7 @@ So on a Mac, speech runs on the Neural Engine, which leaves the GPU free for cle
 - **Transcribing while you speak.** v2t cuts the recording at quiet moments, so only the last piece is left when you let go. One ten-minute dictation took 0.19 s instead of 9 s (M4 Pro).
 - **Shorter windows.** Parakeet reads a fixed 15 s of sound, however little you said. On macOS 15 and later v2t adds 5 s and 8 s windows. Dictations up to 3 s went from 36 to 18 ms, with the same words (M4 Pro).
 - **Drafting.** Cleanup mostly repeats what you said, so v2t guesses the next words from your dictation and the model checks several at once. That took cleanup from 195 to 89 ms (M4 Pro).
-- **Your dictionary inside the speech model.** Parakeet on the Mac writes a dictionary word where it fits the sound nearly as well as its own guess. This one buys accuracy: 88% of dictionary words came out right, up from 76%, for 2 ms a clip (M1 Max).
+- **Your dictionary inside the speech model.** Parakeet on the Mac writes a dictionary word where it fits the sound nearly as well as its own guess. This one buys accuracy, not speed. On 91 of the maintainer's dictations, 88% of dictionary words came out right in the pasted text, up from 76%, for 2 ms more a clip (M1 Max). "Right" means as Wispr Flow, another dictation app, wrote them.
 
 ??? note "Two smaller gains"
 
@@ -95,10 +95,10 @@ So on a Mac, speech runs on the Neural Engine, which leaves the GPU free for cle
 
 Linux and Windows are not started, but the Swift engine is built to keep them possible.
 
-- **Shared:** cutting recordings, the dictionary, the cleanup rules and history live in [one package](https://github.com/lucharo/voice2text/tree/main/engine) that needs nothing only Apple has, and is tested on Linux.
+- **Shared:** cutting recordings, the dictionary, the cleanup rules and history live in [shared packages](https://github.com/lucharo/voice2text/tree/main/engine) that need nothing only Apple has, and are tested on Linux.
 - **Needed for each system:** its own way to run the speech model, record, listen for the hotkey, paste and show a menu.
 
-transcribe.cpp is the candidate for running the speech model. Its makers list Parakeet v3 and Cohere Transcribe 2 Nano, on NVIDIA (CUDA) and AMD (ROCm) graphics cards, on others through Vulkan, and on the CPU. We have not measured it.
+transcribe.cpp is the candidate for running the speech model. Its makers list Parakeet v3 and Cohere Transcribe 2 Nano. On Linux it runs on NVIDIA (CUDA) and AMD (ROCm) graphics cards. On Linux and Windows it runs on others through Vulkan, and on the CPU. We have not measured it.
 
 ---
 <!-- doc-audit:last-reviewed -->
