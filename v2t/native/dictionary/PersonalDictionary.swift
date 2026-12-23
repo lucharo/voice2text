@@ -63,7 +63,7 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
   /// inside `transaction`, before it writes a download, so a download of a line a failed write meant to leave
   /// can never take that note's time, even if the sync then fails to save its state.
   func committedChanges() throws -> [String: [Change]] {
-    let all = changes, onDisk = Self.entryLines(text)
+    let all = changes, onDisk = DictionaryText.entryLines(text)
     var kept: [String: [Change]] = [:]
     for (k, notes) in all {
       if let note = notes.last(where: { $0.line == onDisk[k] }) { kept[k] = [note] }
@@ -103,13 +103,13 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
       let trim = { (l: Substring) in l.trimmingCharacters(in: .whitespaces) }
       let lines = { (t: String) in t.split(whereSeparator: \.isNewline).map(trim) }
       let before = Set(lines(snapshot)), mine = Set(lines(draft)), current = Set(lines(text))
-      let was = Self.entryLines(snapshot), drafted = Self.entryLines(draft), onDisk = Self.entryLines(text)
+      let was = DictionaryText.entryLines(snapshot), drafted = DictionaryText.entryLines(draft), onDisk = DictionaryText.entryLines(text)
       let touched = Set(was.keys).union(drafted.keys).filter { was[$0] != drafted[$0] }
       var placed = Set<String>()
       var out: [String] = []
       for raw in draft.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
         let line = trim(raw)
-        guard let item = Self.item(line) else {
+        guard let item = DictionaryText.item(line) else {
           // a comment both copies had that the file lost meanwhile
           if !line.isEmpty, before.contains(line), !current.contains(line) { continue }
           out.append(String(raw)); continue
@@ -123,7 +123,7 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
       }
       let added = lines(text).filter { line in
         guard !line.isEmpty, !before.contains(line), !mine.contains(line) else { return false }
-        guard let item = Self.item(line) else { return true }
+        guard let item = DictionaryText.item(line) else { return true }
         return !touched.contains(item.key) && !placed.contains(item.key)
       }
       var t = out.joined(separator: "\n")
@@ -139,7 +139,7 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
     var coordinationError: NSError?
     NSFileCoordinator().coordinate(writingItemAt: file, options: .forMerging, error: &coordinationError) { _ in
       result = Result {
-        try Self.flocked(lockFile) {
+        try FileLock.held(lockFile) {
           reload()  // under the lock, so an entry another writer saved meanwhile is kept
           return try body()
         }
@@ -149,23 +149,12 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
     return try result!.get()
   }
 
-  /// Runs `body` holding an exclusive flock(2) on `lockFile` (created readable by this user only), or just runs it.
-  static func flocked<T>(_ lockFile: URL?, _ body: () throws -> T) throws -> T {
-    guard let lockFile else { return try body() }
-    try FileManager.default.createDirectory(at: lockFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let fd = open(lockFile.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-    guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    defer { close(fd) }  // closing releases the lock
-    guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    return try body()
-  }
-
   /// Writes the file; call inside `transaction`. Each entry the write adds, edits or deletes is noted in
   /// `changes` first, unless `asChanges` is false: the app's iCloud sync writes its download that way.
   func write(_ newText: String, asChanges: Bool = true) throws {
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     if asChanges && recordsChanges {
-      let old = Self.entryLines(text), new = Self.entryLines(newText)
+      let old = DictionaryText.entryLines(text), new = DictionaryText.entryLines(newText)
       let keys = Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }
       if !keys.isEmpty {
         var c = changes
@@ -177,46 +166,9 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
     text = newText
   }
 
-  /// One usable line of the file: a term, or a replacement. Comments, blanks and a replacement missing a side
-  /// are not items, as in the Mac app.
-  struct Item: Identifiable, Equatable {
-    enum Kind: Equatable { case term(String), replacement(heard: String, written: String) }
-    /// The line as stored, which identifies it for removal.
-    let line: String
-    let kind: Kind
-    var id: String { line }
-    /// Lines with one key are one entry, as `addTerm` and `addReplacement` judge duplicates: a term by its text, a
-    /// replacement by what is heard, both ignoring case. Only the first line of a key is used, for dictation and
-    /// for iCloud sync alike, so a device that downloads the dictionary behaves as the one that wrote it.
-    var key: String {
-      switch kind {
-      case .term(let t): "term:" + t.lowercased()
-      case .replacement(let heard, _): "replace:" + heard.lowercased()
-      }
-    }
-  }
+  typealias Item = DictionaryText.Item
 
-  var items: [Item] { text.split(whereSeparator: \.isNewline).compactMap(Self.item) }
-
-  /// One line of the file as an item, nil for a comment, a blank or a replacement missing a side.
-  static func item(_ raw: some StringProtocol) -> Item? {
-    let line = raw.trimmingCharacters(in: .whitespaces)
-    if line.isEmpty || line.hasPrefix("#") { return nil }
-    guard let r = line.range(of: "=>") else { return Item(line: line, kind: .term(line)) }
-    let heard = line[..<r.lowerBound].trimmingCharacters(in: .whitespaces)
-    let written = line[r.upperBound...].trimmingCharacters(in: .whitespaces)
-    return heard.isEmpty || written.isEmpty ? nil : Item(line: line, kind: .replacement(heard: heard, written: written))
-  }
-
-  /// Each entry's line by key; of two lines with one key, the first, as everywhere else.
-  static func entryLines(_ text: String) -> [String: String] {
-    var out: [String: String] = [:]
-    for raw in text.split(whereSeparator: \.isNewline) {
-      guard let item = item(raw) else { continue }
-      if out[item.key] == nil { out[item.key] = item.line }
-    }
-    return out
-  }
+  var items: [Item] { DictionaryText.items(text) }
 
   var entries: (terms: [String], replacements: [(heard: String, written: String)]) {
     var terms: [String] = [], reps: [(String, String)] = []
@@ -322,25 +274,6 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
     Set(keyboardWords.flatMap { $0.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "'" || $0 == "’") }.map(String.init) })
   }
 
-  /// Each replacement applies to the text the previous ones left, so their order matters. iCloud sync gives each
-  /// device the same rules but not the same file order, so the order is fixed here instead: the longest heard
-  /// side first, so "new york => NYC" wins over "york => Yorkshire", then alphabetically. The Mac orders them the
-  /// same way (v2t/config.py `ordered_replacements`), so length and order are counted as Python counts them: in
-  /// Unicode scalars and by their values, not in characters ("á" written as "a" and an accent is two). A heard
-  /// side written as spelled-out letters also matches them joined (`SpelledAcronyms.heardPattern`), since the
-  /// dictation's own spelled-out acronyms are joined before this runs, as on the Mac (`apply_replacements`).
-  func applyReplacements(_ input: String) -> String {
-    var out = input
-    let ordered = entries.replacements.sorted { a, b in
-      let (x, y) = (a.heard.unicodeScalars, b.heard.unicodeScalars)
-      if x.count != y.count { return x.count > y.count }
-      return a.heard.lowercased().unicodeScalars.map(\.value).lexicographicallyPrecedes(b.heard.lowercased().unicodeScalars.map(\.value))
-    }
-    for (heard, written) in ordered {
-      let pattern = "(?<!\\w)" + SpelledAcronyms.heardPattern(heard) + "(?!\\w)"
-      guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
-      out = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: NSRegularExpression.escapedTemplate(for: written))
-    }
-    return out
-  }
+  /// The replacements applied to a dictation (`DictionaryText.apply`).
+  func applyReplacements(_ input: String) -> String { DictionaryText.apply(entries.replacements, to: input).text }
 }

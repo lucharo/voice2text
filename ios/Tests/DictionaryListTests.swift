@@ -3,7 +3,7 @@ import Testing
 
 /// What the Dictionary tab lists: each kind in its own section, in the chosen order, narrowed by the search.
 @MainActor struct DictionaryListTests {
-  let items = ["zeta", "Alpha", "mike => Mic", "beta", "Ay => A", "kilo => K"].compactMap(PersonalDictionary.item)
+  let items = ["zeta", "Alpha", "mike => Mic", "beta", "Ay => A", "kilo => K"].compactMap(DictionaryText.item)
 
   func names(_ e: DictionaryEntries) -> [[String]] { [e.terms.map(\.line), e.replacements.map(\.line)] }
 

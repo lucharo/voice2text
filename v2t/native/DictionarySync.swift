@@ -183,7 +183,7 @@ import Security
     guard enabled else { status = .off; return nil }  // turned off while fetching
     // the local half under the lock `v2t dictionary add` also takes (config.dictionary_lock), so neither writes
     // over entries the other added meanwhile; a hand edit takes no lock, and `write` checks the file is unchanged
-    let local: (records: DictionaryMerge.Records, again: Bool)? = try Self.locked(lockFile) {
+    let local: (records: DictionaryMerge.Records, again: Bool)? = try FileLock.held(lockFile) {
       let read = try Self.read(file)
       // an unreadable state counts as none: a first sync, which the merge treats apart
       let state = (try? Data(contentsOf: stateFile)).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
@@ -228,16 +228,6 @@ import Security
 
   /// The lock shared with `v2t dictionary` (v2t/config.py `dictionary_lock`), next to dictionary.txt itself.
   var lockFile: URL { file.deletingLastPathComponent().appendingPathComponent("dictionary.lock") }
-
-  /// Runs `body` holding an exclusive flock(2) on `lockFile`, which it creates readable by this user only.
-  static func locked<T>(_ lockFile: URL, _ body: () throws -> T) throws -> T {
-    try FileManager.default.createDirectory(at: lockFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let fd = open(lockFile.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-    guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    defer { close(fd) }  // closing releases the lock
-    guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    return try body()
-  }
 
   private func save(_ state: State) throws {
     let encoder = JSONEncoder()
