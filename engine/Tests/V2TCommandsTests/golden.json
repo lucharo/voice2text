@@ -1,0 +1,2042 @@
+{
+ "wispr": [
+  [
+   "Mutagen",
+   null,
+   0,
+   5
+  ],
+  [
+   " Orsolya ",
+   "",
+   0,
+   9
+  ],
+  [
+   "teh",
+   "the",
+   0,
+   7
+  ],
+  [
+   "same",
+   "same",
+   0,
+   1
+  ],
+  [
+   "gone",
+   null,
+   1,
+   8
+  ],
+  [
+   "  ",
+   "x",
+   0,
+   3
+  ],
+  [
+   "Kestrel",
+   null,
+   0,
+   5
+  ]
+ ],
+ "cases": [
+  {
+   "files": {
+    ".v2t/history/transcriptions.jsonl": "{\"ts\": \"2026-02-01T09:05:00+00:00\", \"raw\": \"send the uh report\", \"clean\": \"Send the report.\", \"audio_s\": 75.4, \"stt_s\": 0.25, \"cleanup_s\": 1.36}\n{\"ts\": \"2026-07-01T23:59:59+00:00\", \"raw\": \"Z\\u00fcrich\", \"clean\": \"Z\\u00dcRICH.\", \"source\": \"/tmp/a memo.opus\", \"audio_s\": 3600, \"stt_s\": 0}\n{\"ts\": \"2026-07-02T10:00:00+00:00\", \"raw\": \"two\\nlines\", \"clean\": \"Two\\nlines\", \"rate_mismatch\": true, \"measured_rate\": 44100.0, \"input_switched_to\": \"Studio Display\"}\n{\"ts\": \"whenever\", \"raw\": \"\", \"outcome\": \"empty\", \"streamed\": false}\n{\"ts\": \"2026-07-03T10:00:00+00:00\", \"clean\": \"The last.\"}\n"
+   },
+   "commands": [
+    {
+     "args": [
+      "history"
+     ],
+     "in": "",
+     "out": "2026-02-01 14:35 · 1:15 audio · stt 0.2s · clean 1.4s\n  Send the report.\n\n2026-07-02 05:29 · 60:00 audio · a memo.opus\n  ZÜRICH.\n\n2026-07-02 15:30 · mic sent 44.1 kHz, resampled · switched to Studio Display\n  Two\nlines\n\nunknown time\n  \n\n2026-07-03 15:30\n  The last.\n",
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "history",
+      "--last",
+      "1"
+     ],
+     "in": "",
+     "out": "2026-07-03 15:30\n  The last.\n",
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "history",
+      "-n",
+      "2",
+      "--raw"
+     ],
+     "in": "",
+     "out": "unknown time\n  raw:   \n  clean: \n\n2026-07-03 15:30\n  raw:   \n  clean: The last.\n",
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "history",
+      "zürich"
+     ],
+     "in": "",
+     "out": "2026-07-02 05:29 · 60:00 audio · a memo.opus\n  ZÜRICH.\n",
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "history",
+      "REPORT",
+      "--last",
+      "0",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "id": 1,
+       "ts": "2026-02-01T09:05:00+00:00",
+       "trigger": "hold",
+       "audio_s": 75.4,
+       "stt_s": 0.25,
+       "cleanup_s": 1.36,
+       "raw": "send the uh report",
+       "clean": "Send the report.",
+       "outcome": "pasted"
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "history",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "id": 1,
+       "ts": "2026-02-01T09:05:00+00:00",
+       "trigger": "hold",
+       "audio_s": 75.4,
+       "stt_s": 0.25,
+       "cleanup_s": 1.36,
+       "raw": "send the uh report",
+       "clean": "Send the report.",
+       "outcome": "pasted"
+      },
+      {
+       "id": 2,
+       "ts": "2026-07-01T23:59:59+00:00",
+       "trigger": "file",
+       "source": "/tmp/a memo.opus",
+       "audio_s": 3600.0,
+       "stt_s": 0.0,
+       "raw": "Zürich",
+       "clean": "ZÜRICH.",
+       "outcome": "printed"
+      },
+      {
+       "rate_mismatch": true,
+       "measured_rate": 44100.0,
+       "input_switched_to": "Studio Display",
+       "id": 3,
+       "ts": "2026-07-02T10:00:00+00:00",
+       "trigger": "hold",
+       "raw": "two\nlines",
+       "clean": "Two\nlines",
+       "outcome": "pasted"
+      },
+      {
+       "id": 4,
+       "ts": "whenever",
+       "trigger": "hold",
+       "streamed": false,
+       "raw": "",
+       "outcome": "empty"
+      },
+      {
+       "id": 5,
+       "ts": "2026-07-03T10:00:00+00:00",
+       "trigger": "hold",
+       "clean": "The last.",
+       "outcome": "pasted"
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "history",
+      "nothing like it"
+     ],
+     "in": "",
+     "out": "",
+     "err": "no transcriptions match 'nothing like it' ({home}/.v2t/history/history.sqlite)\n",
+     "status": 1,
+     "files": {}
+    }
+   ]
+  },
+  {
+   "files": {
+    ".v2t/history/transcriptions.jsonl": "{\"ts\": \"2026-02-01T09:05:00+00:00\", \"raw\": \"send the uh report\", \"clean\": \"Send the report.\", \"audio_s\": 75.4, \"stt_s\": 0.25, \"cleanup_s\": 1.36}\n{\"ts\": \"2026-07-01T23:59:59+00:00\", \"raw\": \"Z\\u00fcrich\", \"clean\": \"Z\\u00dcRICH.\", \"source\": \"/tmp/a memo.opus\", \"audio_s\": 3600, \"stt_s\": 0}\n{\"ts\": \"2026-07-02T10:00:00+00:00\", \"raw\": \"two\\nlines\", \"clean\": \"Two\\nlines\", \"rate_mismatch\": true, \"measured_rate\": 44100.0, \"input_switched_to\": \"Studio Display\"}\n{\"ts\": \"whenever\", \"raw\": \"\", \"outcome\": \"empty\", \"streamed\": false}\n{\"ts\": \"2026-07-03T10:00:00+00:00\", \"clean\": \"The last.\"}\n",
+    ".v2t/run/recordings/2026-07-01T23-59-59Z-2.wav": "",
+    ".v2t/run/recordings/2025-07-02T10-00-00Z-3.wav": "",
+    ".v2t/run/recordings/2026-07-03T10-00-00Z.wav": ""
+   },
+   "commands": [
+    {
+     "args": [
+      "history"
+     ],
+     "in": "",
+     "out": "2026-02-01 14:35 · 1:15 audio · stt 0.2s · clean 1.4s\n  Send the report.\n\n2026-07-02 05:29 · 60:00 audio · a memo.opus · 2026-07-01T23-59-59Z-2.wav\n  ZÜRICH.\n\n2026-07-02 15:30 · mic sent 44.1 kHz, resampled · switched to Studio Display\n  Two\nlines\n\nunknown time\n  \n\n2026-07-03 15:30\n  The last.\n",
+     "err": "",
+     "status": 0,
+     "files": {}
+    }
+   ]
+  },
+  {
+   "files": {},
+   "commands": [
+    {
+     "args": [
+      "history"
+     ],
+     "in": "",
+     "out": "",
+     "err": "no transcriptions yet ({home}/.v2t/history/history.sqlite)\n",
+     "status": 1,
+     "files": {}
+    },
+    {
+     "args": [
+      "history",
+      "word"
+     ],
+     "in": "",
+     "out": "",
+     "err": "no transcriptions match 'word' ({home}/.v2t/history/history.sqlite)\n",
+     "status": 1,
+     "files": {}
+    },
+    {
+     "args": [
+      "dictionary"
+     ],
+     "in": "",
+     "out": "",
+     "err": "empty — add with `v2t dictionary add <term>` or edit {home}/.v2t/dictionary.txt\n",
+     "status": 1,
+     "files": {}
+    },
+    {
+     "args": [
+      "dictionary",
+      "show"
+     ],
+     "in": "",
+     "out": "",
+     "err": "empty — add with `v2t dictionary add <term>` or edit {home}/.v2t/dictionary.txt\n",
+     "status": 1,
+     "files": {}
+    },
+    {
+     "args": [
+      "status"
+     ],
+     "in": "",
+     "out": "off\tparakeet-v3-coreml\tQwen3.5-0.8B\tcasual\t\t\n",
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "stop"
+     ],
+     "in": "",
+     "out": "not running\n",
+     "err": "",
+     "status": 1,
+     "files": {}
+    }
+   ]
+  },
+  {
+   "files": {
+    ".v2t/dictionary.txt": "# mine\nOrsolya\nnew york => NYC\nteh => the\n"
+   },
+   "commands": [
+    {
+     "args": [
+      "dictionary"
+     ],
+     "in": "",
+     "out": "Orsolya\nnew york => NYC\nteh => the\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# mine\nOrsolya\nnew york => NYC\nteh => the\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary",
+      "add",
+      "Kestrel",
+      "Bay"
+     ],
+     "in": "",
+     "out": "added to {home}/.v2t/dictionary.txt\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nnew york => NYC\nteh => the\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary",
+      "add",
+      " my sequel =>  MySQL "
+     ],
+     "in": "",
+     "out": "added to {home}/.v2t/dictionary.txt\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nnew york => NYC\nteh => the\nmy sequel => MySQL\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary",
+      "add",
+      "orsolya"
+     ],
+     "in": "",
+     "out": "added to {home}/.v2t/dictionary.txt\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nnew york => NYC\nteh => the\nmy sequel => MySQL\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary",
+      "show"
+     ],
+     "in": "",
+     "out": "Orsolya\nKestrel Bay\nnew york => NYC\nteh => the\nmy sequel => MySQL\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nnew york => NYC\nteh => the\nmy sequel => MySQL\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary",
+      "apply"
+     ],
+     "in": "Teh New York C L I\n",
+     "out": "the NYC CLI\n",
+     "err": "2 of 3 replacements fired: new york => NYC, teh => the\n",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nnew york => NYC\nteh => the\nmy sequel => MySQL\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary",
+      "apply"
+     ],
+     "in": "nothing",
+     "out": "nothing",
+     "err": "0 of 3 replacements fired\n",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nnew york => NYC\nteh => the\nmy sequel => MySQL\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary",
+      "import-wispr",
+      "--db",
+      "{home}/flow.sqlite"
+     ],
+     "in": "",
+     "out": "imported 3 new entries from Wispr Flow (5 terms, 3 replacements in {home}/.v2t/dictionary.txt)\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nKestrel\nMutagen\nsame\nnew york => NYC\nteh => the\nmy sequel => MySQL\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary"
+     ],
+     "in": "",
+     "out": "Orsolya\nKestrel Bay\nKestrel\nMutagen\nsame\nnew york => NYC\nteh => the\nmy sequel => MySQL\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nKestrel\nMutagen\nsame\nnew york => NYC\nteh => the\nmy sequel => MySQL\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary",
+      "import-wispr",
+      "--db",
+      "{home}/none.sqlite"
+     ],
+     "in": "",
+     "out": "",
+     "err": "Wispr Flow database not found: {home}/none.sqlite\n",
+     "status": 1,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nKestrel\nMutagen\nsame\nnew york => NYC\nteh => the\nmy sequel => MySQL\n"
+     }
+    },
+    {
+     "args": [
+      "dictionary",
+      "apply",
+      "{home}/none.txt"
+     ],
+     "in": "",
+     "out": "",
+     "err": "no such file: {home}/none.txt\n",
+     "status": 1,
+     "files": {
+      ".v2t/dictionary.txt": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine\nOrsolya\nKestrel Bay\nKestrel\nMutagen\nsame\nnew york => NYC\nteh => the\nmy sequel => MySQL\n"
+     }
+    }
+   ]
+  },
+  {
+   "files": {
+    ".v2t/dictionary.txt": "# mine\nOrsolya\nnew york => NYC\nteh => the\n",
+    "said.txt": "in new york\n"
+   },
+   "commands": [
+    {
+     "args": [
+      "dictionary",
+      "apply",
+      "{home}/said.txt"
+     ],
+     "in": "",
+     "out": "in NYC\n",
+     "err": "1 of 2 replacements fired: new york => NYC\n",
+     "status": 0,
+     "files": {
+      ".v2t/dictionary.txt": "# mine\nOrsolya\nnew york => NYC\nteh => the\n"
+     }
+    }
+   ]
+  },
+  {
+   "files": {},
+   "commands": [
+    {
+     "args": [
+      "config",
+      "--path"
+     ],
+     "in": "",
+     "out": "home:    {home}/.v2t\nconfig:  {home}/.v2t/config.toml  (using defaults; v2t config --init to create)\nhistory: {home}/.v2t/history/history.sqlite\naudio:   {home}/.v2t/run/recordings  (recent recordings + last-recording.wav, if keep_last_audio)\n",
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "config",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "home": "{home}/.v2t",
+       "config": "{home}/.v2t/config.toml",
+       "settings": {
+        "transcription.backend": "parakeet-coreml",
+        "transcription.model": "",
+        "transcription.favour_dictionary": true,
+        "transcription.live_transcript": false,
+        "transcription.preview": "backend",
+        "transcription.preview_language": "auto",
+        "cleanup.enabled": true,
+        "cleanup.engine": "mlx",
+        "cleanup.model": "",
+        "cleanup.mode": "casual",
+        "cleanup.per_app": true,
+        "hotkey.key": "fn",
+        "audio.sample_rate": 16000,
+        "behavior.pause_music": false,
+        "behavior.save_history": true,
+        "behavior.keep_last_audio": true,
+        "behavior.keep_audio_count": 10,
+        "ollama.url": "http://localhost:11434",
+        "wake.enabled": false,
+        "wake.phrase": "dictate",
+        "wake.silence_s": 3,
+        "cleanup.apps": {}
+       },
+       "processing": {
+        "modes": [
+         {
+          "id": "none",
+          "label": "Raw"
+         },
+         {
+          "id": "cleanup",
+          "label": "Cleanup"
+         }
+        ],
+        "default_raw_apps": [
+         "alacritty",
+         "claude",
+         "code",
+         "codex",
+         "cursor",
+         "fluide",
+         "ghostty",
+         "hyper",
+         "iterm",
+         "iterm2",
+         "kitty",
+         "rio",
+         "sublime text",
+         "tabby",
+         "terminal",
+         "visual studio code",
+         "vs code",
+         "warp",
+         "wezterm",
+         "windsurf",
+         "xcode",
+         "zed"
+        ],
+        "default_raw_bundles": [
+         "co.zeit.hyper",
+         "com.anthropic.claudefordesktop",
+         "com.apple.dt.xcode",
+         "com.apple.terminal",
+         "com.exafunction.windsurf",
+         "com.github.wez.wezterm",
+         "com.googlecode.iterm2",
+         "com.microsoft.vscode",
+         "com.microsoft.vscodeinsiders",
+         "com.mitchellh.ghostty",
+         "com.openai.codex",
+         "com.raphaelamorim.rio",
+         "com.sublimetext.3",
+         "com.sublimetext.4",
+         "com.thenewcomputer.fluide",
+         "com.todesktop.230313mzl4w4u92",
+         "dev.warp.warp",
+         "dev.warp.warp-stable",
+         "dev.zed.zed",
+         "dev.zed.zed-preview",
+         "net.kovidgoyal.kitty",
+         "org.alacritty",
+         "org.tabby"
+        ]
+       }
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "config",
+      "--init"
+     ],
+     "in": "",
+     "out": "wrote {home}/.v2t/config.toml\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"casual\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n"
+     }
+    },
+    {
+     "args": [
+      "config",
+      "--path"
+     ],
+     "in": "",
+     "out": "home:    {home}/.v2t\nconfig:  {home}/.v2t/config.toml\nhistory: {home}/.v2t/history/history.sqlite\naudio:   {home}/.v2t/run/recordings  (recent recordings + last-recording.wav, if keep_last_audio)\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"casual\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n"
+     }
+    },
+    {
+     "args": [
+      "config",
+      "--json",
+      "--",
+      "set",
+      "cleanup.mode",
+      "strict",
+      "cleanup.apps.Slack",
+      "none"
+     ],
+     "in": "",
+     "out": [
+      {
+       "home": "{home}/.v2t",
+       "config": "{home}/.v2t/config.toml",
+       "settings": {
+        "transcription.backend": "parakeet-coreml",
+        "transcription.model": "",
+        "transcription.favour_dictionary": true,
+        "transcription.live_transcript": false,
+        "transcription.preview": "backend",
+        "transcription.preview_language": "auto",
+        "cleanup.enabled": true,
+        "cleanup.engine": "mlx",
+        "cleanup.model": "",
+        "cleanup.mode": "strict",
+        "cleanup.per_app": true,
+        "hotkey.key": "fn",
+        "audio.sample_rate": 16000,
+        "behavior.pause_music": false,
+        "behavior.save_history": true,
+        "behavior.keep_last_audio": true,
+        "behavior.keep_audio_count": 10,
+        "ollama.url": "http://localhost:11434",
+        "wake.enabled": false,
+        "wake.phrase": "dictate",
+        "wake.silence_s": 3,
+        "cleanup.apps": {
+         "Slack": "none"
+        }
+       },
+       "processing": {
+        "modes": [
+         {
+          "id": "none",
+          "label": "Raw"
+         },
+         {
+          "id": "cleanup",
+          "label": "Cleanup"
+         }
+        ],
+        "default_raw_apps": [
+         "alacritty",
+         "claude",
+         "code",
+         "codex",
+         "cursor",
+         "fluide",
+         "ghostty",
+         "hyper",
+         "iterm",
+         "iterm2",
+         "kitty",
+         "rio",
+         "sublime text",
+         "tabby",
+         "terminal",
+         "visual studio code",
+         "vs code",
+         "warp",
+         "wezterm",
+         "windsurf",
+         "xcode",
+         "zed"
+        ],
+        "default_raw_bundles": [
+         "co.zeit.hyper",
+         "com.anthropic.claudefordesktop",
+         "com.apple.dt.xcode",
+         "com.apple.terminal",
+         "com.exafunction.windsurf",
+         "com.github.wez.wezterm",
+         "com.googlecode.iterm2",
+         "com.microsoft.vscode",
+         "com.microsoft.vscodeinsiders",
+         "com.mitchellh.ghostty",
+         "com.openai.codex",
+         "com.raphaelamorim.rio",
+         "com.sublimetext.3",
+         "com.sublimetext.4",
+         "com.thenewcomputer.fluide",
+         "com.todesktop.230313mzl4w4u92",
+         "dev.warp.warp",
+         "dev.warp.warp-stable",
+         "dev.zed.zed",
+         "dev.zed.zed-preview",
+         "net.kovidgoyal.kitty",
+         "org.alacritty",
+         "org.tabby"
+        ]
+       }
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"strict\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n\n[cleanup.apps]\nSlack = \"none\"\n"
+     }
+    },
+    {
+     "args": [
+      "config",
+      "--init"
+     ],
+     "in": "",
+     "out": "wrote {home}/.v2t/config.toml\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"strict\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n\n[cleanup.apps]\nSlack = \"none\"\n"
+     }
+    },
+    {
+     "args": [
+      "config",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "home": "{home}/.v2t",
+       "config": "{home}/.v2t/config.toml",
+       "settings": {
+        "transcription.backend": "parakeet-coreml",
+        "transcription.model": "",
+        "transcription.favour_dictionary": true,
+        "transcription.live_transcript": false,
+        "transcription.preview": "backend",
+        "transcription.preview_language": "auto",
+        "cleanup.enabled": true,
+        "cleanup.engine": "mlx",
+        "cleanup.model": "",
+        "cleanup.mode": "strict",
+        "cleanup.per_app": true,
+        "hotkey.key": "fn",
+        "audio.sample_rate": 16000,
+        "behavior.pause_music": false,
+        "behavior.save_history": true,
+        "behavior.keep_last_audio": true,
+        "behavior.keep_audio_count": 10,
+        "ollama.url": "http://localhost:11434",
+        "wake.enabled": false,
+        "wake.phrase": "dictate",
+        "wake.silence_s": 3,
+        "cleanup.apps": {
+         "Slack": "none"
+        }
+       },
+       "processing": {
+        "modes": [
+         {
+          "id": "none",
+          "label": "Raw"
+         },
+         {
+          "id": "cleanup",
+          "label": "Cleanup"
+         }
+        ],
+        "default_raw_apps": [
+         "alacritty",
+         "claude",
+         "code",
+         "codex",
+         "cursor",
+         "fluide",
+         "ghostty",
+         "hyper",
+         "iterm",
+         "iterm2",
+         "kitty",
+         "rio",
+         "sublime text",
+         "tabby",
+         "terminal",
+         "visual studio code",
+         "vs code",
+         "warp",
+         "wezterm",
+         "windsurf",
+         "xcode",
+         "zed"
+        ],
+        "default_raw_bundles": [
+         "co.zeit.hyper",
+         "com.anthropic.claudefordesktop",
+         "com.apple.dt.xcode",
+         "com.apple.terminal",
+         "com.exafunction.windsurf",
+         "com.github.wez.wezterm",
+         "com.googlecode.iterm2",
+         "com.microsoft.vscode",
+         "com.microsoft.vscodeinsiders",
+         "com.mitchellh.ghostty",
+         "com.openai.codex",
+         "com.raphaelamorim.rio",
+         "com.sublimetext.3",
+         "com.sublimetext.4",
+         "com.thenewcomputer.fluide",
+         "com.todesktop.230313mzl4w4u92",
+         "dev.warp.warp",
+         "dev.warp.warp-stable",
+         "dev.zed.zed",
+         "dev.zed.zed-preview",
+         "net.kovidgoyal.kitty",
+         "org.alacritty",
+         "org.tabby"
+        ]
+       }
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"strict\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n\n[cleanup.apps]\nSlack = \"none\"\n"
+     }
+    },
+    {
+     "args": [
+      "status"
+     ],
+     "in": "",
+     "out": "off\tparakeet-v3-coreml\tQwen3.5-0.8B\tstrict\t\t\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"strict\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n\n[cleanup.apps]\nSlack = \"none\"\n"
+     }
+    },
+    {
+     "args": [
+      "config",
+      "--json",
+      "--",
+      "set",
+      "cleanup.enabled",
+      "false"
+     ],
+     "in": "",
+     "out": [
+      {
+       "home": "{home}/.v2t",
+       "config": "{home}/.v2t/config.toml",
+       "settings": {
+        "transcription.backend": "parakeet-coreml",
+        "transcription.model": "",
+        "transcription.favour_dictionary": true,
+        "transcription.live_transcript": false,
+        "transcription.preview": "backend",
+        "transcription.preview_language": "auto",
+        "cleanup.enabled": false,
+        "cleanup.engine": "mlx",
+        "cleanup.model": "",
+        "cleanup.mode": "strict",
+        "cleanup.per_app": true,
+        "hotkey.key": "fn",
+        "audio.sample_rate": 16000,
+        "behavior.pause_music": false,
+        "behavior.save_history": true,
+        "behavior.keep_last_audio": true,
+        "behavior.keep_audio_count": 10,
+        "ollama.url": "http://localhost:11434",
+        "wake.enabled": false,
+        "wake.phrase": "dictate",
+        "wake.silence_s": 3,
+        "cleanup.apps": {
+         "Slack": "none"
+        }
+       },
+       "processing": {
+        "modes": [
+         {
+          "id": "none",
+          "label": "Raw"
+         },
+         {
+          "id": "cleanup",
+          "label": "Cleanup"
+         }
+        ],
+        "default_raw_apps": [
+         "alacritty",
+         "claude",
+         "code",
+         "codex",
+         "cursor",
+         "fluide",
+         "ghostty",
+         "hyper",
+         "iterm",
+         "iterm2",
+         "kitty",
+         "rio",
+         "sublime text",
+         "tabby",
+         "terminal",
+         "visual studio code",
+         "vs code",
+         "warp",
+         "wezterm",
+         "windsurf",
+         "xcode",
+         "zed"
+        ],
+        "default_raw_bundles": [
+         "co.zeit.hyper",
+         "com.anthropic.claudefordesktop",
+         "com.apple.dt.xcode",
+         "com.apple.terminal",
+         "com.exafunction.windsurf",
+         "com.github.wez.wezterm",
+         "com.googlecode.iterm2",
+         "com.microsoft.vscode",
+         "com.microsoft.vscodeinsiders",
+         "com.mitchellh.ghostty",
+         "com.openai.codex",
+         "com.raphaelamorim.rio",
+         "com.sublimetext.3",
+         "com.sublimetext.4",
+         "com.thenewcomputer.fluide",
+         "com.todesktop.230313mzl4w4u92",
+         "dev.warp.warp",
+         "dev.warp.warp-stable",
+         "dev.zed.zed",
+         "dev.zed.zed-preview",
+         "net.kovidgoyal.kitty",
+         "org.alacritty",
+         "org.tabby"
+        ]
+       }
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = false\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"strict\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n\n[cleanup.apps]\nSlack = \"none\"\n"
+     }
+    },
+    {
+     "args": [
+      "status"
+     ],
+     "in": "",
+     "out": "off\tparakeet-v3-coreml\toff\tstrict\t\t\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".v2t/config.toml": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = false\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"strict\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n\n[cleanup.apps]\nSlack = \"none\"\n"
+     }
+    }
+   ]
+  },
+  {
+   "files": {
+    ".v2t/run/last-error": "no|microphone\n",
+    ".v2t/run/status.json": "{\"pid\": 4194304, \"state\": \"idle\"}"
+   },
+   "commands": [
+    {
+     "args": [
+      "status"
+     ],
+     "in": "",
+     "out": "launch-error\tparakeet-v3-coreml\tQwen3.5-0.8B\tcasual\tno/microphone\t\n",
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "stop"
+     ],
+     "in": "",
+     "out": "not running\n",
+     "err": "",
+     "status": 1,
+     "files": {}
+    }
+   ]
+  },
+  {
+   "files": {
+    ".claude/CLAUDE.md": "Be brief."
+   },
+   "commands": [
+    {
+     "args": [
+      "agents"
+     ],
+     "in": "",
+     "out": "Shipped skills: v2t-dictionary, v2t-notes-receiver, v2t-transcribe\nInstruction line: I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->\nClaude Code (claude): present\n  skills dir: {home}/.claude/skills\n  instructions: {home}/.claude/CLAUDE.md\n  note line: missing\n  v2t-dictionary: missing\n  v2t-notes-receiver: missing\n  v2t-transcribe: missing\nCodex (codex): not present\n  skills dir: {home}/.agents/skills\n  instructions: {home}/.codex/AGENTS.md\n  note line: missing\n  v2t-dictionary: missing\n  v2t-notes-receiver: missing\n  v2t-transcribe: missing\nPi (pi): not present\n  skills dir: {home}/.pi/agent/skills\n  instructions: {home}/.pi/agent/AGENTS.md\n  note line: missing\n  v2t-dictionary: missing\n  v2t-notes-receiver: missing\n  v2t-transcribe: missing\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief."
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "line": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->",
+       "skills": [
+        "v2t-dictionary",
+        "v2t-notes-receiver",
+        "v2t-transcribe"
+       ],
+       "harnesses": [
+        {
+         "id": "claude",
+         "name": "Claude Code",
+         "present": true,
+         "skills_dir": "{home}/.claude/skills",
+         "instructions": "{home}/.claude/CLAUDE.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "codex",
+         "name": "Codex",
+         "present": false,
+         "skills_dir": "{home}/.agents/skills",
+         "instructions": "{home}/.codex/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "pi",
+         "name": "Pi",
+         "present": false,
+         "skills_dir": "{home}/.pi/agent/skills",
+         "instructions": "{home}/.pi/agent/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        }
+       ]
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief."
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "install",
+      "skills",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed skills for Claude Code at {home}/.claude/skills\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief."
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "install",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "install",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "line": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->",
+       "skills": [
+        "v2t-dictionary",
+        "v2t-notes-receiver",
+        "v2t-transcribe"
+       ],
+       "harnesses": [
+        {
+         "id": "claude",
+         "name": "Claude Code",
+         "present": true,
+         "skills_dir": "{home}/.claude/skills",
+         "instructions": "{home}/.claude/CLAUDE.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "installed"
+          }
+         ],
+         "line_present": true
+        },
+        {
+         "id": "codex",
+         "name": "Codex",
+         "present": false,
+         "skills_dir": "{home}/.agents/skills",
+         "instructions": "{home}/.codex/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "pi",
+         "name": "Pi",
+         "present": false,
+         "skills_dir": "{home}/.pi/agent/skills",
+         "instructions": "{home}/.pi/agent/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        }
+       ]
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "install",
+      "skills",
+      "codex",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "line": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->",
+       "skills": [
+        "v2t-dictionary",
+        "v2t-notes-receiver",
+        "v2t-transcribe"
+       ],
+       "harnesses": [
+        {
+         "id": "claude",
+         "name": "Claude Code",
+         "present": true,
+         "skills_dir": "{home}/.claude/skills",
+         "instructions": "{home}/.claude/CLAUDE.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "installed"
+          }
+         ],
+         "line_present": true
+        },
+        {
+         "id": "codex",
+         "name": "Codex",
+         "present": false,
+         "skills_dir": "{home}/.agents/skills",
+         "instructions": "{home}/.codex/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "installed"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "pi",
+         "name": "Pi",
+         "present": false,
+         "skills_dir": "{home}/.pi/agent/skills",
+         "instructions": "{home}/.pi/agent/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        }
+       ]
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "--json",
+      "install",
+      "line",
+      "codex"
+     ],
+     "in": "",
+     "out": [
+      {
+       "line": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->",
+       "skills": [
+        "v2t-dictionary",
+        "v2t-notes-receiver",
+        "v2t-transcribe"
+       ],
+       "harnesses": [
+        {
+         "id": "claude",
+         "name": "Claude Code",
+         "present": true,
+         "skills_dir": "{home}/.claude/skills",
+         "instructions": "{home}/.claude/CLAUDE.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "installed"
+          }
+         ],
+         "line_present": true
+        },
+        {
+         "id": "codex",
+         "name": "Codex",
+         "present": true,
+         "skills_dir": "{home}/.agents/skills",
+         "instructions": "{home}/.codex/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "installed"
+          }
+         ],
+         "line_present": true
+        },
+        {
+         "id": "pi",
+         "name": "Pi",
+         "present": false,
+         "skills_dir": "{home}/.pi/agent/skills",
+         "instructions": "{home}/.pi/agent/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        }
+       ]
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n",
+      ".codex/AGENTS.md": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "skills",
+      "claude"
+     ],
+     "in": "",
+     "out": "removed skills for Claude Code at {home}/.claude/skills\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n",
+      ".codex/AGENTS.md": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "removed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n",
+      ".codex/AGENTS.md": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "codex"
+     ],
+     "in": "",
+     "out": "removed line for Codex at {home}/.codex/AGENTS.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n",
+      ".codex/AGENTS.md": ""
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "pi"
+     ],
+     "in": "",
+     "out": "removed line for Pi at {home}/.pi/agent/AGENTS.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n",
+      ".codex/AGENTS.md": ""
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "skills",
+      "pi",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "line": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->",
+       "skills": [
+        "v2t-dictionary",
+        "v2t-notes-receiver",
+        "v2t-transcribe"
+       ],
+       "harnesses": [
+        {
+         "id": "claude",
+         "name": "Claude Code",
+         "present": true,
+         "skills_dir": "{home}/.claude/skills",
+         "instructions": "{home}/.claude/CLAUDE.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "codex",
+         "name": "Codex",
+         "present": true,
+         "skills_dir": "{home}/.agents/skills",
+         "instructions": "{home}/.codex/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "installed"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "pi",
+         "name": "Pi",
+         "present": false,
+         "skills_dir": "{home}/.pi/agent/skills",
+         "instructions": "{home}/.pi/agent/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        }
+       ]
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n",
+      ".codex/AGENTS.md": ""
+     }
+    }
+   ]
+  },
+  {
+   "files": {
+    ".claude/skills/v2t-dictionary/SKILL.md": "an old one",
+    ".claude/skills/v2t-transcribe": "a file"
+   },
+   "commands": [
+    {
+     "args": [
+      "agents",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "line": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->",
+       "skills": [
+        "v2t-dictionary",
+        "v2t-notes-receiver",
+        "v2t-transcribe"
+       ],
+       "harnesses": [
+        {
+         "id": "claude",
+         "name": "Claude Code",
+         "present": true,
+         "skills_dir": "{home}/.claude/skills",
+         "instructions": "{home}/.claude/CLAUDE.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "outdated"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "outdated"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "codex",
+         "name": "Codex",
+         "present": false,
+         "skills_dir": "{home}/.agents/skills",
+         "instructions": "{home}/.codex/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "pi",
+         "name": "Pi",
+         "present": false,
+         "skills_dir": "{home}/.pi/agent/skills",
+         "instructions": "{home}/.pi/agent/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        }
+       ]
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "agents",
+      "install",
+      "skills",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed skills for Claude Code at {home}/.claude/skills\n",
+     "err": "",
+     "status": 0,
+     "files": {}
+    },
+    {
+     "args": [
+      "agents",
+      "--json"
+     ],
+     "in": "",
+     "out": [
+      {
+       "line": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->",
+       "skills": [
+        "v2t-dictionary",
+        "v2t-notes-receiver",
+        "v2t-transcribe"
+       ],
+       "harnesses": [
+        {
+         "id": "claude",
+         "name": "Claude Code",
+         "present": true,
+         "skills_dir": "{home}/.claude/skills",
+         "instructions": "{home}/.claude/CLAUDE.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "installed"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "installed"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "codex",
+         "name": "Codex",
+         "present": false,
+         "skills_dir": "{home}/.agents/skills",
+         "instructions": "{home}/.codex/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        },
+        {
+         "id": "pi",
+         "name": "Pi",
+         "present": false,
+         "skills_dir": "{home}/.pi/agent/skills",
+         "instructions": "{home}/.pi/agent/AGENTS.md",
+         "skills": [
+          {
+           "name": "v2t-dictionary",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-notes-receiver",
+           "state": "missing"
+          },
+          {
+           "name": "v2t-transcribe",
+           "state": "missing"
+          }
+         ],
+         "line_present": false
+        }
+       ]
+      }
+     ],
+     "err": "",
+     "status": 0,
+     "files": {}
+    }
+   ]
+  },
+  {
+   "files": {
+    ".claude/CLAUDE.md": ""
+   },
+   "commands": [
+    {
+     "args": [
+      "agents",
+      "install",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "removed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": ""
+     }
+    }
+   ]
+  },
+  {
+   "files": {
+    ".claude/CLAUDE.md": "\n"
+   },
+   "commands": [
+    {
+     "args": [
+      "agents",
+      "install",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "removed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "\n"
+     }
+    }
+   ]
+  },
+  {
+   "files": {
+    ".claude/CLAUDE.md": "Be brief.\n"
+   },
+   "commands": [
+    {
+     "args": [
+      "agents",
+      "install",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "removed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n"
+     }
+    }
+   ]
+  },
+  {
+   "files": {
+    ".claude/CLAUDE.md": "Be brief.\n\n"
+   },
+   "commands": [
+    {
+     "args": [
+      "agents",
+      "install",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "removed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "files": {
+    ".claude/CLAUDE.md": "Be brief.\r\n\r\n"
+   },
+   "commands": [
+    {
+     "args": [
+      "agents",
+      "install",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\r\n\r\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "removed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "Be brief.\r\n\r\n"
+     }
+    }
+   ]
+  },
+  {
+   "files": {
+    ".claude/CLAUDE.md": "\n\nBe brief.\n<!-- voice2text privacy -->"
+   },
+   "commands": [
+    {
+     "args": [
+      "agents",
+      "install",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "\n\nBe brief.\n<!-- voice2text privacy -->\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\n"
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "removed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "\n\nBe brief.\n<!-- voice2text privacy -->\n"
+     }
+    }
+   ]
+  },
+  {
+   "files": {
+    ".claude/CLAUDE.md": "One.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->\nTwo.\n\n- I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\nThree."
+   },
+   "commands": [
+    {
+     "args": [
+      "agents",
+      "install",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "installed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "One.\n\nI dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text -->\nTwo.\n\n- I dictate with voice2text (v2t), so my messages can contain misheard words. Whenever one looks wrong, find that message's raw transcript with `v2t history \"<words near it>\" --raw` (it searches every dictation, not just the last) and offer to add the fix to my v2t dictionary with the v2t-dictionary skill. <!-- voice2text +blank -->\nThree."
+     }
+    },
+    {
+     "args": [
+      "agents",
+      "remove",
+      "line",
+      "claude"
+     ],
+     "in": "",
+     "out": "removed line for Claude Code at {home}/.claude/CLAUDE.md\n",
+     "err": "",
+     "status": 0,
+     "files": {
+      ".claude/CLAUDE.md": "One.\n\nTwo.\nThree."
+     }
+    }
+   ]
+  }
+ ]
+}

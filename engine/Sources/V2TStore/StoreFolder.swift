@@ -6,22 +6,22 @@ public struct StoreFolder: Sendable {
   public let home: URL
   /// $V2T_CONFIG, else config.toml in `home`.
   public let config: URL
+  /// The user's own folder.
+  public let user: URL
 
   public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
+    let home = environment["HOME"] ?? ""
+    let user = home.isEmpty ? FileManager.default.homeDirectoryForCurrentUser : URL(fileURLWithPath: home, isDirectory: true)
     func named(_ name: String) -> URL? {
       guard let path = environment[name], !path.isEmpty else { return nil }
       guard path == "~" || path.hasPrefix("~/") else { return URL(fileURLWithPath: path) }
-      return Self.user(environment).appendingPathComponent(String(path.dropFirst(2)))
+      return user.appendingPathComponent(String(path.dropFirst(2)))
     }
-    home =
+    self.user = user
+    self.home =
       named("V2T_HOME") ?? named("XDG_CONFIG_HOME")?.appendingPathComponent("v2t", isDirectory: true)
-      ?? Self.user(environment).appendingPathComponent(".v2t", isDirectory: true)
-    config = named("V2T_CONFIG") ?? home.appendingPathComponent("config.toml")
-  }
-
-  private static func user(_ environment: [String: String]) -> URL {
-    if let home = environment["HOME"], !home.isEmpty { return URL(fileURLWithPath: home, isDirectory: true) }
-    return FileManager.default.homeDirectoryForCurrentUser
+      ?? user.appendingPathComponent(".v2t", isDirectory: true)
+    config = named("V2T_CONFIG") ?? self.home.appendingPathComponent("config.toml")
   }
 
   public var dictionary: URL { home.appendingPathComponent("dictionary.txt") }
@@ -42,23 +42,29 @@ public struct StoreFolder: Sendable {
     else { return false }
     return kill(app, 0) == 0  // else an app that has quit since
   }
+  private var lastError: URL { run.appendingPathComponent("last-error") }
   /// Why v2t did not start or stopped, for the Mac app; empty where all is well.
+  public var problem: String {
+    ((try? String(contentsOf: lastError, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+  }
   public func remember(problem: String) {
-    let file = run.appendingPathComponent("last-error")
-    guard !problem.isEmpty else { return _ = try? FileManager.default.removeItem(at: file) }
+    guard !problem.isEmpty else { return _ = try? FileManager.default.removeItem(at: lastError) }
     try? makePrivate(run)
-    try? write(Data(problem.split(whereSeparator: \.isWhitespace).joined(separator: " ").utf8), to: file)
+    try? write(Data(problem.split(whereSeparator: \.isWhitespace).joined(separator: " ").utf8), to: lastError)
   }
 
   /// Held around every read, change and write of the settings, by v2t's Python too.
   var configLock: URL { run.appendingPathComponent("config.lock") }
 
-  /// Writes a file only this user can read, all of it or none: a write cut short leaves the old file. A symlink, as to
-  /// someone's dotfiles, keeps pointing where it did.
-  func write(_ data: Data, to file: URL) throws {
+  /// Writes a file only this user can read.
+  func write(_ data: Data, to file: URL) throws { try Self.replace(file, with: data, permissions: 0o600) }
+
+  /// Writes all of a file or none: a write cut short leaves the old one. A symlink, as to someone's dotfiles, keeps
+  /// pointing where it did.
+  public static func replace(_ file: URL, with data: Data, permissions: Int) throws {
     let target = file.resolvingSymlinksInPath(), folder = target.deletingLastPathComponent()
     let new = folder.appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString)")
-    guard FileManager.default.createFile(atPath: new.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+    guard FileManager.default.createFile(atPath: new.path, contents: data, attributes: [.posixPermissions: permissions]) else {
       throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: new.path])
     }
     guard rename(new.path, target.path) == 0 else {

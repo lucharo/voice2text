@@ -2247,5 +2247,15 @@
    "sv",
    "uk"
   ]
+ },
+ "models": {
+  "FluidInference/parakeet-tdt-0.6b-v3-coreml": "parakeet-v3-coreml",
+  "mlx-community/Qwen3-ASR-1.7B-8bit": "qwen3-asr",
+  "ConwayResearch/Underdog-Bark-3.0-Pro": "bark-3.0-pro",
+  "mlx-community/Qwen3.5-0.8B-4bit": "Qwen3.5-0.8B",
+  "mlx-community/Qwen3.5-2B-4bit": "Qwen3.5-2B",
+  "mlx-community/Qwen3.5-4B-4bit": "Qwen3.5-4B",
+  "qwen3:4b-instruct-2507-q4_K_M": "qwen3:4b",
+  "apple-intelligence": "Apple Intelligence"
  }
 }
