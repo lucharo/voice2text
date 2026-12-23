@@ -33,7 +33,7 @@ public final class Microphone: @unchecked Sendable {  // what changes is touched
       let device = try InputDevice.defaultID()
       if input?.id != device || input?.isAlive != true {
         close()
-        input = try InputDevice(device, ears: ears) { [weak self] in self?.control.async { self?.replaceLostInput() } }
+        input = try InputDevice(device, ears: ears, lost: replaceOnceLost)
       }
       self.switched = switched
       ears.hear = hear
@@ -61,11 +61,17 @@ public final class Microphone: @unchecked Sendable {  // what changes is touched
     DispatchQueue.global(qos: .userInitiated).async { input.close() }  // about 0.1 s, and nothing here waits for it
   }
 
+  private var replaceOnceLost: @Sendable () -> Void {
+    { [weak self] in
+      guard let self else { return }
+      control.async { self.replaceLostInput() }
+    }
+  }
+
   /// A microphone switched off: the dictation goes on with the one macOS has moved to, now or once it has.
   private func replaceLostInput() {
     guard let switched, let lost = input, !lost.isAlive, let device = try? InputDevice.defaultID(), device != lost.id else { return }
-    guard let next = try? InputDevice(device, ears: ears, lost: { [weak self] in self?.control.async { self?.replaceLostInput() } })
-    else { return }
+    guard let next = try? InputDevice(device, ears: ears, lost: replaceOnceLost) else { return }
     close()
     input = next
     switched(next.name)
