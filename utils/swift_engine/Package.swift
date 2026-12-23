@@ -1,0 +1,15 @@
+// swift-tools-version: 5.9
+// Today's default Mac speech engine (v2t/coreml.py) in Swift, to compare with the Python one (#370). Core ML only,
+// no packages, macOS 13 like the Mac app; the shorter encoder windows need macOS 15, as in Python. Not shipped.
+import PackageDescription
+
+let package = Package(
+  name: "v2t-engine",
+  platforms: [.macOS(.v13)],
+  products: [.library(name: "Engine", targets: ["Engine"])],
+  targets: [
+    .target(name: "Engine"),
+    .executableTarget(name: "v2t-engine", dependencies: ["Engine"]),
+    .testTarget(name: "EngineTests", dependencies: ["Engine"], resources: [.copy("golden.json")]),
+  ]
+)
