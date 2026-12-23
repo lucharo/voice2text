@@ -46,6 +46,7 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
       #expect(desk.status["hands_free"] == true)
       desk.say(1...20)
       desk.pause(2)  // of the three that end it
+      try await eventually("it has written that down") { desk.status["partial"].map { "\($0)".contains("sentence 20 ") } == true }
       desk.say(21...21)
       desk.pause(3)
       try await desk.reaches("idle")
@@ -107,9 +108,9 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
       try await desk.hold()
       desk.sayPhrase()
       desk.listens()
-      #expect(await desk.listener.asked == 0)
       desk.hand.escape()
       try await desk.reaches("cancelled")
+      #expect(await desk.listener.asked == 0)
 
       desk.ownMicrophone.send(speech(1...1) + speech(wakePhrase...wakePhrase))
       desk.pause()
@@ -131,6 +132,7 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
       try await eventually("its words, not the phrase") { desk.status["partial"] == .text(sentence(1)) }
       desk.hand.escape()
       try await desk.reaches("cancelled")
+      #expect(desk.microphone.openAfterStops == [], "that is another's")
       desk.hand.undo()
       try await desk.reaches("recording")
       desk.say(2...2)
