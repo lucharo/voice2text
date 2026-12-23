@@ -70,6 +70,21 @@ import V2TStore
     #expect(await next(4) == [.open(1), .drop(isTap: false), .open(2), .drop(isTap: true)])
   }
 
+  @Test func stopsOnceItHasSentWhatTheKeysAsked() throws {
+    final class Commands: @unchecked Sendable {  // written before `stop` returns, read after
+      var all: [DictationCommand] = []
+    }
+    let commands = Commands(), isStopping = DispatchSemaphore(value: 0)
+    let listener = KeyListener(hotkey: try Hotkey("ctrl+m"), isPaused: { false }) {
+      if case .open = $0 { isStopping.wait() }
+      commands.all.append($0)
+    }
+    _ = try (listener.handle(.keyDown, key(46, .maskControl)), listener.handle(.keyUp, key(46, down: false, .maskControl)))
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { isStopping.signal() }
+    listener.stop()
+    #expect(commands.all == [.open(1), .drop(isTap: true)])
+  }
+
   @Test func aCommandMayBeAnsweredAtOnce() async throws {
     final class Recorder: @unchecked Sendable { weak var listener: KeyListener? }
     let recorder = Recorder(), (answers, sent) = AsyncStream.makeStream(of: Bool.self)

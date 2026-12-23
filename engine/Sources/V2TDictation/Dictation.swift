@@ -132,7 +132,7 @@ struct Dictation {
     let began = Self.now
     try await recorder.desktop.paste(text) { [take, recorder] in
       guard recorder.isOver(take.id) else { return false }  // Esc came first
-      take.facts.isPasted = true
+      take.note { $0.isPasted = true }
       recorder.say(.delivering, of: take)  // the pill fades as the text lands
       return true
     }

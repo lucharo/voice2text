@@ -53,6 +53,7 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
 
   public func stop() {
     if let tap = lock.withLock({ tap }) { CFMachPortInvalidate(tap) }
+    sending.sync {}
   }
 
   /// Turns the listener back on where macOS turned it off without saying so. Call it now and then.

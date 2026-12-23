@@ -394,10 +394,20 @@ import V2TCore
     }
   }
 
+  @Test func forgetsNothingNotedAtTheSameTime() {
+    let take = Take(1, app: nil)
+    DispatchQueue.concurrentPerform(iterations: 2) { who in
+      for count in 1...20_000 {
+        if who == 0 { take.note { $0.switchedTo = "\(count)" } } else { take.note { $0.microphone = "\(count)" } }
+      }
+    }
+    #expect(take.facts.switchedTo == "20000" && take.facts.microphone == "20000")
+  }
+
   @Test func givesALevelEvery20MillisecondsWhileItShows() {
     let take = Take(1, app: nil), block = [Float](repeating: 0.5, count: 160)
     #expect(take.hear(block) == nil && take.hear(block) == nil)
-    take.facts.isShown = true
+    take.note { $0.isShown = true }
     #expect(take.hear([0.25, -0.25] + [Float](repeating: 0, count: 158)) == nil)
     #expect(take.hear(block) == 0.5)
     #expect(take.hear([Float](repeating: 0, count: 320)) == 0)
