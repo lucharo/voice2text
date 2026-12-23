@@ -837,6 +837,8 @@ class ParakeetCoreML:
         finally:
             if package != "v2t":
                 os.environ["V2T_HOME"] = home
+        # none where Core ML did not load them: v2t goes on without
+        self.windows = len(getattr(self.model, "_short_encs", ()))
 
     def run(self, clip: dict) -> dict:
         audio = load_audio(clip["path"])
@@ -1159,7 +1161,7 @@ class SwiftEngine(FluidAudio):
 
         folder = model_folder()
         short = ensure_short_encoder(folder)
-        self.windows = len(SHORT_WINDOWS) if short else 0
+        self.windows = len(SHORT_WINDOWS) if short else 0  # `race` checks that Python loaded as many
         return ["--serve", "--models", folder, *(["--short", short.parents[2]] if short else [])]
 
     def _ask(self, path: str, lang: str, retry: bool = True) -> dict:
@@ -1167,6 +1169,14 @@ class SwiftEngine(FluidAudio):
         if reply.get("short_windows", self.windows) != self.windows:  # said once per start; it runs without them
             raise SystemExit("the Swift engine did not load the shorter encoder windows Python has")
         return reply
+
+
+def check_same_windows(engines: dict) -> None:
+    """Stop a race of the Swift engine against Python where the two hold different shorter
+    encoder windows: that would time the windows, not the languages."""
+    windows = [engines[s].windows for s in ("parakeet-v3-coreml", "parakeet-v3-swift") if s in engines]
+    if len(set(windows)) > 1:
+        raise SystemExit(f"Python loaded {windows[0]} shorter encoder windows, the Swift engine {windows[1]}")
 
 
 class Bark:
@@ -1558,6 +1568,7 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
         )
         load_s[system] = round(time.perf_counter() - t0, 3)
         print(f"  {system} loaded in {load_s[system]:.1f}s")
+    check_same_windows(engines)
     warm = min(clips, key=lambda c: c["duration_s"])
     for engine in engines.values():
         engine.run(warm)
