@@ -362,8 +362,10 @@ import V2TCore
           }))
       try await desk.hold()
       desk.microphone.send(speech(1...1))
-      desk.use(desk.equipment())
-      try await eventually("the others are loaded") { desk.status["stt_loading"] == false && desk.status["cleanup_loading"] == false }
+      var settings = Settings()
+      settings.mode = "strict"
+      desk.use(desk.equipment(settings))
+      try await eventually("the others are chosen") { desk.status["mode"] == "strict" }
       await loading.open()
       desk.hand.release()
       try await desk.reaches("idle")
