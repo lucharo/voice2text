@@ -272,7 +272,7 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
   let held = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
   let lock = sync.lockFile, path = file
   Thread.detachNewThread {
-    try? DictionarySync.locked(lock) {
+    try? FileLock.held(lock) {
       held.signal()
       let before = (try? String(contentsOf: path, encoding: .utf8)) ?? ""
       Thread.sleep(forTimeInterval: 0.3)
