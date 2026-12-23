@@ -104,6 +104,12 @@ private actor Replying: CleanupModel {
   }
 }
 
+@Test func givesAPieceTooShortToHearSilenceAfterIt() {
+  #expect(padded([0.5, 0.25]) == [0.5, 0.25] + [Float](repeating: 0, count: 7_998))
+  let piece = [Float](repeating: 0.5, count: 8_001)
+  #expect(padded(piece[...]) == piece)
+}
+
 @Test func decodesTokensAsPythonDoes() {
   let golden = Golden.shared, vocab = Dictionary(uniqueKeysWithValues: golden.vocab.map { (Int($0)!, $1) })
   for spoken in golden.tdt {

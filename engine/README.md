@@ -8,7 +8,7 @@ yet: the app runs the Python engine until this one matches it.
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`) | Foundation, SQLite |
 | `V2TMac` | Parakeet v3 and Bark 3.0 Pro on Core ML; next the other models, recording, hotkeys and pasting | Apple's frameworks |
-| [`V2TMLXCleanup`](mlx-cleanup), a package of its own | Qwen3.5 cleanup on the GPU | MLX |
+| [`V2TMLXCleanup` and `V2TMLXSpeech`](mlx), a package of their own | Qwen3.5 cleanup and Qwen3-ASR on the GPU | MLX |
 
 `V2TCore` and `V2TStore` import nothing of Apple's beyond Foundation, and CI tests them on Linux. They take what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
@@ -29,7 +29,8 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   [`lucharo/underdog-bark-3.0-pro-coreml-int8`](https://huggingface.co/lucharo/underdog-bark-3.0-pro-coreml-int8).
 - **`Parakeet.warmIfIdle()`**: called as a recording starts, it wakes a model that has not run for a minute. The weights
   Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
-- **`MLXCleanup.bringBack()`**: called at the same moment, it reads back what macOS swapped out of the cleanup model.
+- **`QwenSpeech`**: Qwen3-ASR 1.7B, through [mlx-audio-swift](https://github.com/Blaizzy/mlx-audio-swift).
+- **`MLXCleanup.bringBack()`**: called as a recording starts, it reads back what macOS swapped out of the cleanup model.
 
 `UserDictionary` reads and writes the same `dictionary.txt` as Python, under the same lock. What its lines mean and how
 the replacements run is in `v2t/native/dictionary`, which the Mac and iPhone apps compile too; `Sources/V2TStore/Shared`

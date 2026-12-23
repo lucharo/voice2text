@@ -11,6 +11,18 @@ extension HubModel {
       File("tokenizer_config.json", 1_139, "a068e2468cff426a9b105006e74e044030a6faf4"),
     ])
 
+  /// Qwen3-ASR 1.7B, 8-bit, on MLX (Apache-2.0): `QWEN_ASR_DEFAULT` in v2t/backends.py. Only the files it runs from, of
+  /// huggingface.co/api/models/mlx-community/Qwen3-ASR-1.7B-8bit/tree/main, 23 Dec 2026.
+  public static let qwenASR = HubModel(
+    repo: "mlx-community/Qwen3-ASR-1.7B-8bit", revision: "a8379a2e2f9e313c9292cdf1af4055ab56d50d55",
+    files: [
+      File("config.json", 7_188, "888cc7fae19ea9ede543b1ae82e9c78aa06104ca"),
+      File("merges.txt", 1_671_853, "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"),
+      File("model.safetensors", 2_463_307_541, "bf304b009cc7eca79283056f787b44c952d24ac22cec787b39732bba3c23c13c"),
+      File("tokenizer_config.json", 12_487, "b93109843922a40c6654c5449d3bf95372267c66"),
+      File("vocab.json", 2_776_833, "4783fe10ac3adce15ac8f358ef5462739852c569"),
+    ])
+
   /// Parakeet v3 on Core ML (CC-BY-4.0), the files `coreml.FILES` names in v2t/coreml.py. From
   /// huggingface.co/api/models/FluidInference/parakeet-tdt-0.6b-v3-coreml/tree/main?recursive=true, 23 Dec 2026.
   public static let parakeet = HubModel(
