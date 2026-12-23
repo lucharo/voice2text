@@ -11,6 +11,7 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`), the last recordings, and what the running engine says it does | Foundation, SQLite |
 | `V2TDictation` | from a key press to the pasted text (`v2t/app.py`): `Engine`, which the program runs | Foundation |
 | `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey and the microphone, pasting, pausing music; next the other models | Apple's frameworks |
+| [`V2TMLXCleanup`](mlx-cleanup), a package of its own | Qwen3.5 cleanup on the GPU | MLX |
 
 The first three import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
@@ -28,6 +29,7 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
 - **`Parakeet.warmIfIdle()`**: called as a recording starts, it wakes a model that has not run for a minute. The weights
   Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
+- **`MLXCleanup.bringBack()`**: called at the same moment, it reads back what macOS swapped out of the cleanup model.
 
 `UserDictionary` reads and writes the same `dictionary.txt` as Python, under the same lock. What its lines mean and how
 the replacements run is in `v2t/native/dictionary`, which the Mac and iPhone apps compile too; `Sources/V2TStore/Shared`
