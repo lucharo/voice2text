@@ -90,7 +90,8 @@ private actor Replying: CleanupModel {
     let ends = recording.ends
     #expect(await model.lengths == zip(ends, [0] + ends).map { $0 - $1 })
     #expect(text == ends.indices.map { "piece \($0 + 1)" }.joined(separator: " "))
-    #expect(report == .init(piecesWhileRecording: ends.count - 1, piecesAtFinish: 1))
+    #expect([report.piecesWhileRecording, report.piecesAtFinish] == [ends.count - 1, 1])
+    #expect(!report.fellBack)
   }
 }
 
