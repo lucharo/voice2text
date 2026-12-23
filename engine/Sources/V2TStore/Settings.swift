@@ -96,7 +96,8 @@ public struct Settings: Equatable, Sendable {
   }
 
   static let fields: KeyValuePairs<String, Field> = [
-    "transcription.backend": .text(\.backend, choices: ["parakeet", "parakeet-coreml", "qwen3-asr", "whisper"]),
+    // `parakeet` (on MLX) and `whisper` only Python has: `offeredSpeech` says what runs instead
+    "transcription.backend": .text(\.backend, choices: ["cohere-nano", "parakeet", "parakeet-coreml", "qwen3-asr", "whisper"]),
     "transcription.model": .text(\.speechModel),
     "transcription.favour_dictionary": .flag(\.favourDictionary),
     "transcription.live_transcript": .flag(\.liveTranscript),

@@ -9,6 +9,7 @@ let package = Package(
   products: [
     .library(name: "V2TMLXCleanup", targets: ["V2TMLXCleanup"]),
     .library(name: "V2TMLXSpeech", targets: ["V2TMLXSpeech"]),
+    .executable(name: "v2t", targets: ["v2t"]),
   ],
   dependencies: [
     .package(path: ".."),
@@ -39,6 +40,16 @@ let package = Package(
         .product(name: "V2TPieces", package: "V2TKeyboardCore"),
         .product(name: "MLXAudioSTT", package: "mlx-audio-swift"),
         .product(name: "MLX", package: "mlx-swift"),
+      ]),
+    // the engine itself, here because it needs every model
+    .executableTarget(
+      name: "v2t",
+      dependencies: [
+        "V2TMLXCleanup", "V2TMLXSpeech",
+        .product(name: "V2TCore", package: "engine"),
+        .product(name: "V2TStore", package: "engine"),
+        .product(name: "V2TDictation", package: "engine"),
+        .product(name: "V2TMac", package: "engine"),
       ]),
   ],
   swiftLanguageModes: [.v5]

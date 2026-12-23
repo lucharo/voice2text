@@ -12,6 +12,7 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 | `V2TDictation` | from a key press to the pasted text (`v2t/app.py`): the hotkey, recording, live text, what happens to the text, start and stop | Foundation |
 | `V2TMac` | Parakeet v3, Bark 3.0 Pro and Cohere Nano on Core ML, Apple Intelligence, hearing the hotkey and the microphone, pasting | Apple's frameworks |
 | [`V2TMLXCleanup` and `V2TMLXSpeech`](mlx), a package of their own | Qwen3.5 cleanup and Qwen3-ASR on the GPU | MLX |
+| [`v2t`](mlx/Sources/v2t), in that package too | the program the Mac app will start: it picks the models and runs `V2TDictation.Engine` | all of them |
 
 The first three import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)

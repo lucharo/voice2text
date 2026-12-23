@@ -48,7 +48,7 @@ struct Dictation {
     row["input_switched_to"] = facts.switchedTo.map { .text($0) }
     row["sample_rate"] = 16_000
     row["audio_s"] = Self.rounded(seconds, 100)
-    row["backend"] = .text(settings.backend)
+    row["backend"] = .text(settings.offeredSpeech.model.backend)
     row["model"] = .text(equipment.speechName)
 
     let warning = levels.warning(seconds: seconds, microphone: facts.switchedTo ?? facts.microphone)
@@ -163,7 +163,7 @@ struct Dictation {
     }
     let began = Self.now
     if !rest.isEmpty {
-      let last = await model.clean(rest, mode: mode, vocabulary: dictionary?.terms ?? [])
+      let last = await model.clean(rest, mode: settings.cleanupMode, vocabulary: dictionary?.terms ?? [])
       parts.append(last.text)
       report += last.report
     }
@@ -175,11 +175,9 @@ struct Dictation {
     row["cleanup_limited"] = .int(Int64(report.limited))
     row["cleanup_s"] = Self.rounded(took, 1000)
     let asHeard = report.guarded + report.limited + report.failed
-    log("Cleaned (\(Self.seconds(took))): \(report.chunks) chunks, of which \(asHeard) stay as heard")
+    log("Cleaned (\(Self.seconds(took))): \(report.chunks) chunks, of which \(asHeard) stay as heard\(report.failure.map { " (\($0))" } ?? "")")
     return parts.joined(separator: " ")
   }
-
-  fileprivate var mode: CleanupMode { CleanupMode(rawValue: settings.mode) ?? .casual }
 
   // MARK: what is kept
 
@@ -214,7 +212,7 @@ private struct EarlyCleanup {
   mutating func clean(_ segment: String, with dictation: Dictation) async {
     guard let model = try? await dictation.equipment.cleaner?.value else { return parts.append(segment) }
     let began = Dictation.now
-    let cleaned = await model.clean(segment, mode: dictation.mode, vocabulary: dictation.dictionary?.terms ?? [])
+    let cleaned = await model.clean(segment, mode: dictation.equipment.settings.cleanupMode, vocabulary: dictation.dictionary?.terms ?? [])
     seconds += Dictation.now - began
     parts.append(cleaned.text)
     report += cleaned.report
@@ -222,4 +220,5 @@ private struct EarlyCleanup {
 }
 
 /// For v2t.log, which holds no dictated text.
-func log(_ text: String) { FileHandle.standardError.write(Data("\(History.time()) \(text)\n".utf8)) }
+/// Into the engine's log, which is its standard error.
+public func log(_ text: String) { FileHandle.standardError.write(Data("\(History.time()) \(text)\n".utf8)) }
