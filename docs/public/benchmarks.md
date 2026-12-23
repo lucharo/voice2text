@@ -153,6 +153,16 @@ gives those numbers.
 
 All phone speech and cleanup benchmarks ran on an iPhone 16 Pro (benchmark app, plus 330 real dictations up to 17.8 min logged in [#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816), where speech wait stayed flat at **0.16–0.20 s** and Apple Intelligence cleanup took **1.65–2.82 s** median, ~90% of the Done-to-text wait). The iOS app was also tried on an iPhone 17 Pro. See [iPhone and iPad](iphone.md) for setup and device limits. These measurements do not establish performance on other devices or newer app builds.
 
+Speech on that iPhone, 150 clips per column ([#85](https://github.com/lucharo/voice2text/issues/85),
+[#275](https://github.com/lucharo/voice2text/issues/275)). The wait is the median time from the end of a clip to its text,
+before any cleanup:
+
+| Speech model | Words wrong, clear English | Harder English | Spanish | Wait |
+| --- | --- | --- | --- | --- |
+| NVIDIA Parakeet TDT 0.6B v3 | 1.9% | 3.9% | 4.0% | 0.10 s |
+| NVIDIA Nemotron Unified 0.6B | 1.7% | 3.4% | 3.4% | 0.11 s |
+| Cohere Transcribe 2 Nano | 1.5% | 3.4% | 3.6% | 0.27 s |
+
 ## In noise: the Tube and the street { #in-noise }
 
 To test transit noise, 150 LibriSpeech clips were mixed with recorded noise at six levels, from

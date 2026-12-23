@@ -58,15 +58,15 @@ import XCTest
     }
   }
 
-  /// Advanced lists the speech models this device can pick: Cohere Nano, the default, and Nemotron, or only the card on Parakeet.
+  /// Advanced lists the speech models this device can pick: Cohere Nano, the default, and Nemotron, or Parakeet alone, as plain text.
   func testAdvancedOffersNemotronBesideCohereNano() throws {
     openAdvanced(app)
     let own = app.buttons["v2t.speechModel.cohereNano"], nemotron = app.buttons["v2t.speechModel.nemotron"]
     reveal(nemotron, in: app)
-    let parakeet = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'FluidAudio reports'")).firstMatch
+    let parakeet = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'NVIDIA Parakeet'")).firstMatch
     try XCTSkipIf(parakeet.exists, "this Simulator can't run Apple Intelligence, so it has one model")
     XCTAssertTrue(nemotron.exists && own.exists, app.debugDescription)
-    XCTAssertTrue(own.label.contains("454 MB · v2t's default"), own.label)
+    XCTAssertTrue(own.label.contains("v2t's default · 454 MB"), own.label)
     XCTAssertNotEqual(own.isSelected, nemotron.isSelected)
     shot("settings-advanced-speech-model")
   }

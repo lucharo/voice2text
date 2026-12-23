@@ -2,7 +2,7 @@ import FluidAudio
 import Foundation
 
 struct NemotronBackend: SpeechBackend {
-  static let displayName = "NVIDIA Nemotron-Labs Unified ASR 0.6B (int8)"
+  static let displayName = "NVIDIA Nemotron Unified 0.6B"
   static let downloadMB = 627  // int8 encoder, decoder, joint, vocab at the pinned revision
   static let memoryMB = 32  // inside a keyboard on an iPhone 16 Pro: the Neural Engine keeps the weights outside it
   static let pin = (repository: "FluidInference/nemotron-labs-unified-asr-0.6b-coreml", revision: "bd13ddde81d3134719c520845346b3252daf3175")

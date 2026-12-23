@@ -34,8 +34,8 @@ import XCTest
     let delete = app.buttons["v2t.storage.deleteModel"]
     reveal(delete, in: app)
     XCTAssertTrue(delete.waitForExistence(timeout: 5) && delete.isEnabled, app.debugDescription)
-    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == 'Text only. A recording is kept only until it is transcribed.'")).firstMatch.exists)
-    // the card above Storage links to how the default model was chosen
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == 'Text only.'")).firstMatch.exists)
+    // the section above Storage links to how the default model was chosen
     XCTAssertTrue(app.descendants(matching: .any)["v2t.model.evaluation"].exists, app.debugDescription)
     shot("30-storage-with-model")
     let clear = app.buttons["v2t.storage.clearHistory"]

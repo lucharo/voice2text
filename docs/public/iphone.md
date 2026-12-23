@@ -41,13 +41,13 @@ The app picks the default for you, by asking iOS whether the device can run Appl
 Older phones get Parakeet, which makes a few more mistakes (see
 [Benchmarks](benchmarks.md#on-the-iphone)): Cohere Nano has not been tried on their chips. iPads follow the same rule.
 
-Where the default is Cohere Nano, **Advanced** › **Speech model** also offers NVIDIA Nemotron-Labs Unified ASR 0.6B
+Where the default is Cohere Nano, **Advanced** › **Speech model** also offers NVIDIA Nemotron Unified 0.6B
 (627 MB), the default before it. Nemotron is up to 0.2 s quicker, but on 90 real dictations, tested on a Mac, a fifth
 fewer of Cohere Nano's words differed from Wispr Flow's transcript. Wispr Flow makes mistakes too, so read that as a
 comparison, not a count of errors. Both models stay on the device, so you can switch back at once. If you already
 dictate on Nemotron, an update leaves you on it.
 
-The **Speech model** section shows what your device got and why, says so when your iPhone model is untested, and links to
+The **Speech model** section ticks the model in use, says so when your iPhone model is untested, and links to
 **How we chose this model**. When a better model comes out, a line at the top of the app offers it: tap
 **Switch**, and dictation keeps working on the old model until the new one has downloaded.
 
@@ -223,7 +223,7 @@ flowchart LR
   ([#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816)), speech
   transcription stays at **0.16–0.20 s** after Done while cleanup takes **1.65–2.82 s** median
   (about 90% of the wait). Turn it off with **Tidy punctuation**; the switch is greyed out
-  when Apple Intelligence is off or not ready, or when the device can't run it.
+  when Apple Intelligence is off or not ready, or when the device can't run it, and the line under it says what to do.
 - **Faster cleanup**, in **Advanced** › **Cleanup model**, is a second choice beside Apple
   Intelligence, which stays the default: a small open model (Qwen2.5 0.5B, 584 MB download) that
   cleans on the Neural Engine. On the same iPhone 16 Pro over 188 real dictations it took **1.13 s**
@@ -264,8 +264,8 @@ flowchart LR
   shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it.
 
 <figure markdown>
-  ![The end of the speech model card with How we chose this model, then Storage: the speech model at 1.86 GB with Delete speech model, and Dictations with the line Text only. A recording is kept only until it is transcribed, then Clear History](images/iphone/storage.png){ width="340" }
-  <figcaption>Settings › Advanced: Storage, under the speech model card. Sizes are the Simulator's; a phone's may differ.</figcaption>
+  ![The end of the speech model section with How we chose this model, then Storage: the speech model at 1.86 GB with Delete speech model, and Dictations with the line Text only. A recording is kept only until it is transcribed, then Clear History](images/iphone/storage.png){ width="340" }
+  <figcaption>Settings › Advanced: Storage, under the speech model. Sizes are the Simulator's; a phone's may differ.</figcaption>
 </figure>
 
 <figure markdown>
