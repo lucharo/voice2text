@@ -106,6 +106,11 @@ private final class Desk: @unchecked Sendable {
     let engine = Process()
     engine.executableURL = URL(fileURLWithPath: "/bin/sleep")
     engine.arguments = ["60"]
+    // Swift's own threads block signals, and on Linux a child is born with what its thread blocks
+    var term = sigset_t()
+    sigemptyset(&term)
+    sigaddset(&term, SIGTERM)
+    pthread_sigmask(SIG_UNBLOCK, &term, nil)
     try engine.run()
     defer { engine.terminate() }
     let pid = engine.processIdentifier
