@@ -537,7 +537,7 @@ but not its Voice Arena ZER (53.6% either way), so it keeps the shipped prompt.
   The text changes mostly at the end of a clip, where Nemotron used to drop the full stop or question mark: 396 of its 601
   texts ended in one before and 492 do now (Parakeet: 543 and 555). The first load after a fresh start took 28 s before and
   after with Nemotron, 56 and 31 s with Parakeet. Not repeated on an iPhone.
-- **Nano's decoder v5 against v4**, both int8, on FluidAudio 0.18.8: the same words within 0.03 points on FLEURS Spanish and
+- **Nano's int8 v5 decoder against its fp16 v4**, both behind the int8 encoder, on FluidAudio 0.18.8: the same words within 0.03 points on FLEURS Spanish and
   Voice Arena (301 clips, 2 worse and none better), with a decode 0.69 times as long (median of the clips' ratios, the two decoders in turn on each clip). Every Nano row above ran v4.
   With no language given (`"lang": "auto"`) it finds the language itself: ls-clean 1.45 → 1.45%, ls-other 3.27 → 3.35%,
   fleurs-es 3.62 → 3.72%, Voice Arena 2.17 → 2.14%. On 1.5 and 3 s cuts of 75 English and 75 Spanish clips, no text

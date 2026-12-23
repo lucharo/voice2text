@@ -89,6 +89,54 @@ final class StubModel: SpeechModel, @unchecked Sendable {
     #expect(FileManager.default.fileExists(atPath: new.modelFolder.path))
   }
 
+  /// A model on trial (Settings › Developer) keeps the device's own model beside it, and nothing offers to leave the
+  /// trial but the page it started on.
+  @Test func aTrialKeepsBothModelsAndGoesBack() async throws {
+    let own = try store("nemotron", onDevice: true), nano = try store("nano", onDevice: true)
+    Settings(defaults: defaults).debuggingInstall = "this install"
+    let d = service(own, speech: .nemotron) { $0 == .cohereNano ? (StubModel(), nano) : (StubModel(), own) }
+
+    await d.tryModel(.cohereNano)
+
+    #expect(d.speech == .cohereNano)
+    #expect(d.betterModel == nil)
+    #expect(defaults.string(forKey: DictationChannel.speechModelKey) == "cohereNano")
+    #expect(own.isOnDevice && nano.isOnDevice)
+
+    await d.tryModel(.nemotron)
+
+    #expect(d.speech == .nemotron)
+    #expect(d.switchState == nil)
+    #expect(own.isOnDevice && nano.isOnDevice)
+  }
+
+  /// A build without the Developer page (the App Store's) offers the device's own model again.
+  @Test func aTrialLeftOnIsOfferedAWayBackWithoutTheDeveloperPage() throws {
+    let d = service(try store("nano", onDevice: true), speech: .cohereNano) { _ in fatalError("no switch here") }
+
+    #expect(d.betterModel == .nemotron)
+  }
+
+  /// Deleting the models during a trial ends it: the download offered next is the device's own model.
+  @Test func deletingTheModelsEndsATrial() async throws {
+    let own = try store("nemotron", onDevice: false)
+    let d = service(try store("nano", onDevice: true), speech: .cohereNano) { _ in (StubModel(), own) }
+
+    await d.deleteModel()
+
+    #expect(d.speech == .nemotron)
+    #expect(d.modelOnDevice == false)
+    #expect(defaults.string(forKey: DictationChannel.speechModelKey) == "nemotron")
+  }
+
+  func service(_ store: ModelStore, speech: SpeechEngine.Model,
+               makeModel: @escaping (SpeechEngine.Model) -> (any SpeechModel, ModelStore)) -> DictationService {
+    let rec = Recommendation(speech: .nemotron, cleanup: Recommendation.current.cleanup, reason: "", measured: true)
+    return DictationService(recommendation: rec, history: History(file: dir.appending(path: "h.json")),
+                            dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: SilentAudio(),
+                            store: store, engine: StubModel(), speech: speech, makeModel: makeModel, defaults: defaults)
+  }
+
   /// A failed download leaves the old model in use and says why; the notice can be tapped again.
   @Test func aFailedSwitchKeepsTheOldModel() async throws {
     var rec = Recommendation.current

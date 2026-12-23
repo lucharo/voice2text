@@ -5,6 +5,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- In TestFlight builds, **Settings › Developer › Speech model** has Cohere Nano to try beside the iPhone's own model: a 454 MB download, a fifth fewer words wrong on 90 real dictations (4.0% against 4.9%, on a Mac), and up to 0.2 s slower. **Dictate in the keyboard** is off while it's on. Both models stay on the iPhone, so you can switch back at once.
 - The iPhone's speech model leaves out the full stop or question mark at the end less often.
 - Setup asks for the microphone, on a step of its own, so the first tap on the mic key can record. While the microphone is off, **Try** says so with a button to iOS Settings, and the screen the mic key opens says why it isn't recording.
 - Small fixes in setup: **Skip** on adding the keyboard no longer skips the speech download too. **Permissions** no longer says the keyboard is on after you remove it. **Spell exactly** says when dictation ignores it because **Tidy punctuation** is off. The keyboard no longer names the last session's microphone after iOS closes v2t.
