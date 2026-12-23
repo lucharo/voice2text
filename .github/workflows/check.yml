@@ -1,8 +1,17 @@
 name: check
 
 on:
+  # A branch is checked through its pull request; checking its pushes as well ran every commit twice, and the
+  # account's few macOS runners then had an hour of runs waiting (22 Dec 2026)
   push:
+    branches: [main]
+    tags: ["**"]
   pull_request:
+
+# A new commit on a pull request stops the run for the old one. Runs on main and on tags always finish.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   smoke:
@@ -23,7 +32,7 @@ jobs:
           uv run --no-project --python 3.12
           --with 'coremltools>=9' --with 'numpy<2.4' --with scipy --with sounddevice --with loguru
           --with 'kaldialign>=0.12' --with num2words --with regex --with soundfile
-          python -m unittest -v tests.test_smoke tests.test_agents tests.test_apple_cleanup tests.test_ci_lists tests.test_cleanup_eval tests.test_coreml_cleanup_job tests.test_cleanup_hillclimb tests.test_cleanup_judge tests.test_fetch_transit tests.test_grid_at tests.test_hotkeys tests.test_install_script tests.test_kb_local_dictation tests.test_kb_log_report tests.test_leaderboard tests.test_model_intake tests.test_notes_receiver tests.test_own_voice tests.test_phone_bench tests.test_phone_bench_models tests.test_prompt_search tests.test_qwen_coreml tests.test_serve tests.test_voicearena
+          python -m unittest -v tests.test_smoke tests.test_agents tests.test_apple_cleanup tests.test_ci_lists tests.test_cleanup_eval tests.test_coreml_cleanup_job tests.test_cleanup_hillclimb tests.test_cleanup_judge tests.test_fetch_transit tests.test_grid_at tests.test_hotkeys tests.test_install_script tests.test_kb_local_dictation tests.test_kb_log_report tests.test_leaderboard tests.test_model_intake tests.test_notes_receiver tests.test_own_voice tests.test_phone_bench tests.test_phone_bench_models tests.test_prompt_search tests.test_qwen_coreml tests.test_serve tests.test_term_bias tests.test_voicearena
       - name: App Store submission script (ios/tools/asc.py), against a fake App Store Connect
         run: uv run --no-project --python 3.12 --with 'pyjwt[crypto]==2.10.1' python -m unittest -v tests.test_asc
       - run: uv build

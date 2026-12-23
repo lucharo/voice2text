@@ -496,6 +496,45 @@ to 27.7% at −10 dB. The models cope better with the noise than with the denois
 
 _Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets on Max._
 
+## Can the speech model itself favour the words in my dictionary?
+
+**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, off by default). On
+91 of the maintainer's dictations with 326 terms loaded, terms right in the pasted text rose from 75.6% to 88.4% (65
+to 76 of 86 uses; 12.8 points, 95% interval 5.7 to 25.5, resampling dictations; 9 dictations gained, none lost). That
+is after his dictionary replacements, which already fix some misses; the speech model alone went from 57.0% to 74.4%.
+On 450 public clips where nobody says the terms, word error rate did not move (1.71, 4.10 and 3.43% on LibriSpeech
+clean, other and FLEURS Spanish) and one clip changed ("mal" became "Marx"). Decoding makes 5% more model calls, 81 ms
+a clip against 79 ms.
+
+The joint model returns its 64 likeliest tokens at each step, and in a stricter check, word by word in place, 34 of 36
+misses could be spelled entirely from them. v2t looks for the cheapest whole term from each step and writes it when it
+gives up at most 4.5 logits in all. FluidAudio's own rule, 4.5 added to every token that continues a term, reached
+67.4% with 50 terms (the speech model alone; v2t's rule also got 67.4% with those 50) but added 0.87, 1.58 and 0.68
+points of errors on the three public sets, because it starts terms it cannot finish.
+
+Qwen3-ASR given 50 terms as context reached 88.2% on another 62 dictations, where Parakeet got 64.0%, at a median wait
+of 2.73 s against 0.42 s (#70), so the two studies compare only loosely.
+
+**What it does not show.** The reference is Wispr Flow's text, not a hand-corrected transcript. The setting also wrote
+13 terms where that text has none; read against the sentence, all but one looked right, but nobody listened. 4.5 was chosen on
+these same dictations (it is also FluidAudio's default). Chosen on a random half and scored on the other half instead,
+over 1,000 splits, pasted terms came out 85.3 to 89.3% right, depending on whether the choice went by fewest errors,
+most terms right or terms right less terms never said. Bark 3.0 Pro's joint
+returns no candidates, so the setting does nothing there. The iPhone app does not have it: Nemotron's joint returns 64
+candidates too, but FluidAudio's vocabulary bonus does not cover `UnifiedAsrManager`, the route the app uses, and
+nothing was tried there.
+
+### Sources
+
+- [`v2t/term_bias.py`](../v2t/term_bias.py) and `tdt_greedy` in [`v2t/coreml.py`](../v2t/coreml.py), from
+  [#399](https://github.com/lucharo/voice2text/pull/399).
+- [`utils/asr_grid/dictionary_bias.py`](../utils/asr_grid/dictionary_bias.py) `probe` and `run`, on Max, 22 Dec 2026.
+- FluidAudio [#1246](https://github.com/FluidInference/FluidAudio/pull/1246) and
+  [#1257](https://github.com/FluidInference/FluidAudio/pull/1257).
+- [#70](https://github.com/lucharo/voice2text/issues/70), Qwen3-ASR with dictionary context.
+
+_Created: 2026-12-22 · Verified: 2026-12-22 on Max with the code of #399._
+
 ## Where is Cohere Transcribe 2 Nano on the Pareto, and can v2t use it?
 
 **Short answer:** It is on the size frontier. Over LibriSpeech clean, LibriSpeech other and FLEURS
@@ -617,6 +656,35 @@ at 151 clips: neighbouring rows overlap. The full table, figure and method are i
 - [#220](https://github.com/lucharo/voice2text/issues/220), the Voice Arena judge.
 
 _Created: 2026-12-13 · Verified: 2026-12-17 against `~/.v2t/eval/voicearena/board.json` on the M1 and voicearena.com._
+
+## Is Cohere Transcribe 2 Nano better for dictation than the model the iPhone runs?
+
+**Short answer:** Yes, on Voice Arena's 151 public clips. The iPhone app runs Nemotron Unified (Core ML, int8), whose
+drafts need no edit 45.0% of the time. Nano's Core ML port, the 0.53 GB int8 build a phone would load, gets 51.7%: 6.6
+points more, paired over the same clips (95% interval 0.7 to 13.2; 17 drafts better, 7 worse). In its clean mode, which
+leaves out fillers, it gets 53.6%: 8.6 points more (2.0 to 15.2; 20 better, 7 worse). Characters edited fall from 1.66% to 1.34%
+and 1.19%. Nemotron and Parakeet v3, the Mac's default, tie (45.0 and 45.7%).
+
+| Model, Core ML | Needs no edit (95% CI) | Characters edited |
+|---|--:|--:|
+| Nemotron Unified, int8 | 45.0% (37.1 to 53.0) | 1.66% |
+| Parakeet v3 | 45.7% (37.7 to 53.6) | 1.86% |
+| Cohere Transcribe 2 Nano, int8 | 51.7% (43.7 to 59.6) | 1.34% |
+| Cohere Transcribe 2 Nano, int8, clean mode | 53.6% (45.7 to 61.6) | 1.19% |
+
+**What it does not show.** The clips are other people reading English prompts, scored by one judge (Claude Opus 5.5).
+On short read speech the two models tie (mean word error rate 2.83% for Nemotron and 2.80% for Nano, separate phone
+runs). The drafts were made on a Mac from the same Core ML files, not on a phone. The one phone timing of Nano is against
+Parakeet (0.27 s against 0.10 s a clip, in the Pareto entry above). Nano is told the language: it cannot detect it.
+
+### Sources
+
+- `utils/asr_grid/leaderboard.py board` and the paired comparison over `~/.v2t/eval/voicearena/scored-asr-{nemotron-unified-int8,cohere-transcribe-2-nano-coreml,cohere-transcribe-2-nano-coreml-clean}.csv`
+  on the M1; drafts from `grid.py run --set voicearena` on Max, FluidAudio 21da845.
+- [#399](https://github.com/lucharo/voice2text/pull/399); [#85](https://github.com/lucharo/voice2text/issues/85) for Nemotron on
+  the phone.
+
+_Created: 2026-12-22 · Verified: 2026-12-22 against the scored files._
 
 ## Which Macs were the benchmarks run on?
 
