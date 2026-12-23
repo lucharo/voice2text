@@ -1,5 +1,7 @@
 import CoreML
 import Foundation
+import V2TCore
+import V2TPieces
 
 public struct EngineError: Error, CustomStringConvertible {
   public let description: String
@@ -39,7 +41,7 @@ public final class Parakeet {
 
   /// Text for 16 kHz mono samples of any length, one window per piece.
   public func transcribe(_ samples: [Float]) throws -> String {
-    try pieces(samples)
+    try PieceCutter.mac.ranges(in: samples)
       .map { piece in try autoreleasepool { try decode(samples[piece]) } }
       .filter { !$0.isEmpty }.joined(separator: " ")
   }

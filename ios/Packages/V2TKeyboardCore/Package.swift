@@ -5,7 +5,7 @@ import PackageDescription
 
 let package = Package(
   name: "V2TKeyboardCore",
-  platforms: [.iOS("26.0"), .macOS("15.0")],
+  platforms: [.iOS("26.0"), .macOS("13.0")],
   products: [
     .library(name: "V2TKeyboardCore", targets: ["V2TKeyboardCore"]),
     .library(name: "V2TCleanup", targets: ["V2TCleanup"]),
@@ -22,3 +22,9 @@ let package = Package(
     .testTarget(name: "V2TPiecesTests", dependencies: ["V2TPieces"]),
   ]
 )
+
+#if !canImport(Darwin)
+  // On Linux only what the Mac engine shares is built (engine/); the keyboard draws with CoreGraphics.
+  package.products.removeAll { $0.name == "V2TKeyboardCore" }
+  package.targets.removeAll { $0.name.hasPrefix("V2TKeyboardCore") }
+#endif

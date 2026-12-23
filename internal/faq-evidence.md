@@ -498,7 +498,7 @@ _Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets o
 
 ## Can the speech model itself favour the words in my dictionary?
 
-**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, off by default). On
+**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, on by default since 23 Dec 2026). On
 91 of the maintainer's dictations with 326 terms loaded, terms right in the pasted text rose from 75.6% to 88.4% (65
 to 76 of 86 uses; 12.8 points, 95% interval 5.7 to 25.5, resampling dictations; 9 dictations gained, none lost). That
 is after his dictionary replacements, which already fix some misses; the speech model alone went from 57.0% to 74.4%.

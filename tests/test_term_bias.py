@@ -106,7 +106,7 @@ class RuleTests(unittest.TestCase):
 class WiringTests(unittest.TestCase):
     """The setting and the dictionary reach the speech model everywhere v2t transcribes."""
 
-    ON = '[transcription]\nfavour_dictionary = true\n'
+    OFF = '[transcription]\nfavour_dictionary = false\n'
 
     def setUp(self):
         home = tempfile.TemporaryDirectory()
@@ -150,16 +150,16 @@ class WiringTests(unittest.TestCase):
         # Bark 3.0 Pro's joint gives no other candidates: it decodes as before
         self.assertEqual(texts, ["clawed code", "claude code", "clawed code", "clawed code"])
 
-    def test_the_setting_is_off_until_turned_on_and_takes_only_true_or_false(self):
-        self.assertIs(config.load().favour_dictionary, False)
-        config.write_config(self.ON)
+    def test_the_setting_is_on_until_turned_off_and_takes_only_true_or_false(self):
         self.assertIs(config.load().favour_dictionary, True)
+        config.write_config(self.OFF)
+        self.assertIs(config.load().favour_dictionary, False)
         config.write_config('[transcription]\nfavour_dictionary = "yes"\n')
         with self.assertRaises(SystemExit):
             config.load()
 
     def test_the_app_hands_over_the_dictionary_as_written_and_each_edit(self):
-        voice = app.VoiceToText(config.Config(cleanup_enabled=False, favour_dictionary=True))
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
         with mock.patch.object(backends, "make_stt", return_value=self.stt), mock.patch.object(voice, "_set_state"):
             voice.refresh_dictionary()  # before the model loads, as warmup does
             voice._load_stt()
@@ -175,19 +175,19 @@ class WiringTests(unittest.TestCase):
         voice.cfg = config.load()
         voice.stt, voice.vocabulary = self.stt, ["Kat"]
         with mock.patch.object(voice, "_set_state"), mock.patch.object(app.os, "execv") as restart:
-            for value in ("true", "false"):
+            for value in ("false", "true"):
                 config.set_values([("transcription.favour_dictionary", value)])
                 voice.request_reload()
                 self.assertTrue(voice._begin_reload())
                 voice._apply_settings()
 
-        self.assertEqual(self.favoured(), [["Kat"], []])
+        self.assertEqual(self.favoured(), [[], ["Kat"]])
         restart.assert_not_called()
 
-    def test_v2t_transcribe_favours_the_dictionary_when_the_setting_is_on(self):
+    def test_v2t_transcribe_favours_the_dictionary_unless_the_setting_is_off(self):
         clip = self.home / "clip.wav"
         clip.touch()
-        for text in ("", self.ON):
+        for text in ("", self.OFF):
             config.write_config(text)
             with (
                 mock.patch.object(backends, "make_stt", return_value=self.stt),
@@ -197,7 +197,7 @@ class WiringTests(unittest.TestCase):
             ):
                 self.assertEqual(cli.cmd_transcribe([str(clip)]), 0)
 
-        self.assertEqual(self.favoured(), [[], ["Kat", "Claude"]])
+        self.assertEqual(self.favoured(), [["Kat", "Claude"], []])
 
     def test_a_speech_model_that_cannot_favour_words_is_left_alone(self):
         backends.favour_dictionary(types.SimpleNamespace(), True, ["Kat"], [])
