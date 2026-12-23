@@ -29,6 +29,9 @@ let package = Package(
 )
 
 #if !canImport(Darwin)
+  // Apple's CryptoKit, elsewhere
+  package.dependencies.append(.package(url: "https://github.com/apple/swift-crypto", from: "5.0.0"))
+  package.targets.first { $0.name == "V2TCore" }?.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))
   package.products.removeAll { $0.name == "V2TMac" }
   package.targets.removeAll { $0.name.hasPrefix("V2TMac") }
 #endif
