@@ -95,7 +95,7 @@ So on a Mac, speech runs on the Neural Engine, which leaves the GPU free for cle
 
 Linux and Windows are not started, but the Swift engine is built to keep them possible.
 
-- **Shared:** cutting recordings, the dictionary, the cleanup rules and history live in [shared packages](https://github.com/lucharo/voice2text/tree/main/engine) that need nothing only Apple has, and are tested on Linux.
+- **Shared:** cutting recordings, the dictionary, the cleanup rules, your settings and history live in [shared packages](https://github.com/lucharo/voice2text/tree/main/engine) that need nothing only Apple has, and are tested on Linux.
 - **Needed for each system:** its own way to run the speech model, record, listen for the hotkey, paste and show a menu.
 
 transcribe.cpp is the candidate for running the speech model. Its makers list Parakeet v3 and Cohere Transcribe 2 Nano. On Linux it runs on NVIDIA (CUDA) and AMD (ROCm) graphics cards. On Linux and Windows it runs on others through Vulkan, and on the CPU. We have not measured it.
