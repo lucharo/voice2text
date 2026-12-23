@@ -87,10 +87,11 @@ private actor Replying: CleanupModel {
       await dictation.add(Array(samples[start..<min(start + 50_000, samples.count)]))
     }
     let (text, report) = try await dictation.finish(samples)
-    let ends = recording.ends
-    #expect(await model.lengths == zip(ends, [0] + ends).map { $0 - $1 })
+    let ends = recording.ends, lengths: [Int] = zip(ends, [0] + ends).map { $0 - $1 }
+    #expect(await model.lengths == lengths)
     #expect(text == ends.indices.map { "piece \($0 + 1)" }.joined(separator: " "))
-    #expect([report.piecesWhileRecording, report.piecesAtFinish] == [ends.count - 1, 1])
+    #expect(report.piecesWhileRecording == ends.count - 1)
+    #expect(report.piecesAtFinish == 1)
     #expect(!report.fellBack)
   }
 }
