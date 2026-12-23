@@ -96,7 +96,9 @@ private func pairs(_ set: [[String]]) -> [(setting: String, value: String)] { se
     #expect(settings.appModes == ["python": "none", "Swift": "cleanup"])
     let text = try String(contentsOf: folder.config, encoding: .utf8)
     // every comment of the template, in place
-    func comments(_ text: String) -> [Substring] { text.split(separator: "\n").compactMap { $0.firstIndex(of: "#").map($0.suffix) } }
+    func comments(_ text: String) -> [Substring] {
+      text.split(separator: "\n").compactMap { line in line.firstIndex(of: "#").map { line[$0...] } }
+    }
     #expect(comments(text) == comments(Settings.template))
   }
 }
