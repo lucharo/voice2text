@@ -49,6 +49,18 @@ struct TOML {
     values = root.values()
   }
 
+  /// The keys of a table in the file's order; those of an inline table, which has none here, by the alphabet and first.
+  func keys(of path: [String]) -> [String] {
+    var table = JSONValue.object(values)
+    for part in path {
+      guard case .object(let inner) = table, let next = inner[part] else { return [] }
+      table = next
+    }
+    guard case .object(let all) = table else { return [] }
+    let placed = entries.filter { $0.path.dropLast() == path[...] }.map { $0.path.last! }
+    return all.keys.filter { !placed.contains($0) }.sorted() + placed
+  }
+
   /// The file with one value changed, its comment kept, or added at the end of its section, and the section at the end of
   /// the file. With `ignoringCase` any spelling of the key's last part is that key, and one of them is left.
   func setting(_ path: [String], to literal: String, ignoringCase: Bool = false) -> String {

@@ -24,7 +24,8 @@ private func pairs(_ set: [[String]]) -> [(setting: String, value: String)] { se
 @Test func saysWhichAppsGetTheirWordsAsSpoken() throws {
   for case_ in Golden.shared.app_modes {
     try withStore { folder in
-      let settings = try Settings.set(pairs(case_.set), in: folder)
+      if let text = case_.text { try Data(text.utf8).write(to: folder.config) }
+      let settings = try case_.set.isEmpty ? Settings.read(in: folder) : Settings.set(pairs(case_.set), in: folder)
       let (cleans, why) = settings.cleans(app: case_.name, bundle: case_.bundle)
       #expect(cleans == case_.cleans && why.rawValue == case_.why, "\(case_)")
     }

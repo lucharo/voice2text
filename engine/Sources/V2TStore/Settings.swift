@@ -23,7 +23,9 @@ public struct Settings: Equatable, Sendable {
   public var mode = "casual"
   public var cleanupPerApp = true
   /// `none` or `cleanup` by app name or bundle ID, as the user wrote it.
-  public var appModes: [String: String] = [:]
+  public private(set) var appModes: [String: String] = [:]
+  /// The same by the name in lower case. Of one app's lines the last is used.
+  private var modeByApp: [String: String] = [:]
   public var hotkey = Hotkey.modifier("fn")
   public var sampleRate = 16_000
   public var pauseMusic = false
@@ -39,7 +41,7 @@ public struct Settings: Equatable, Sendable {
 
   /// The settings as they are now, the defaults without a file. Keys v2t does not know are left alone.
   public static func read(in folder: StoreFolder) throws -> Settings {
-    try Settings(TOML(text(in: folder) ?? "").values)
+    try Settings(TOML(text(in: folder) ?? ""))
   }
 
   /// Changes settings, `cleanup.mode` to `strict`, all of them or none, and returns what the file now says. Only their own
@@ -51,13 +53,15 @@ public struct Settings: Equatable, Sendable {
     try folder.makePrivate(folder.run)
     return try FileLock.held(folder.configLock) {
       var file = try TOML(text(in: folder) ?? template), wanted = file.values
-      for change in changes { try change.make(in: &wanted) }
-      let settings = try Settings(wanted)
-      for change in changes { file = try TOML(change.make(in: file)) }
+      for change in changes {
+        try change.make(in: &wanted)
+        file = try TOML(change.make(in: file))
+      }
       guard file.values == wanted else {
         let names = changes.map { $0.path.joined(separator: ".") }.joined(separator: ", ")
         throw SettingsError("could not write \(names) to \(folder.config.path) without changing other settings")
       }
+      let settings = try Settings(file)
       try folder.makeParent(of: folder.config)
       try folder.write(file.text, to: folder.config)
       return settings
@@ -122,9 +126,9 @@ public struct Settings: Equatable, Sendable {
   ]
 
   /// The defaults with what a file says over them.
-  init(_ file: [String: JSONValue]) throws {
+  init(_ file: TOML) throws {
     func table(_ name: String) throws -> [String: JSONValue] {
-      guard let value = file[name] else { return [:] }
+      guard let value = file.values[name] else { return [:] }
       guard case .object(let table) = value else { throw SettingsError("\(name) must be a [\(name)] table") }
       return table
     }
@@ -148,12 +152,13 @@ public struct Settings: Equatable, Sendable {
     if let problem = WakePhrase.problem(with: wakePhrase) { throw SettingsError(problem) }
     guard let apps = try table("cleanup")["apps"] else { return }
     guard case .object(let modes) = apps else { throw SettingsError("cleanup.apps must be a table of app = mode pairs") }
-    for (app, mode) in modes {
+    for app in file.keys(of: ["cleanup", "apps"]) {
       guard !TOML.folded(app).isEmpty else { throw SettingsError("cleanup.apps keys must be app names or bundle IDs") }
-      guard case .text(let mode) = mode, Self.appModeChoices.contains(mode) else {
+      guard case .text(let mode)? = modes[app], Self.appModeChoices.contains(mode) else {
         throw SettingsError("invalid processing mode for \(app); choose: \(Self.appModeChoices.joined(separator: ", "))")
       }
       appModes[app] = mode
+      modeByApp[TOML.folded(app)] = mode
     }
   }
 }
@@ -228,7 +233,7 @@ extension Settings {
     guard cleanupEnabled else { return (false, .off) }
     guard cleanupPerApp else { return (true, .global) }
     for app in [bundle, name].compactMap({ $0.map(TOML.folded) }) where !app.isEmpty {
-      if let mode = appModes.first(where: { TOML.folded($0.key) == app })?.value { return (mode == "cleanup", .override) }
+      if let mode = modeByApp[app] { return (mode == "cleanup", .override) }
     }
     if Self.rawBundles.contains(TOML.folded(bundle ?? "")) || Self.rawNames.contains(TOML.folded(name ?? "")) {
       return (false, .defaultApp)

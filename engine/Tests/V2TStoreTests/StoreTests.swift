@@ -14,7 +14,7 @@ struct Golden: Decodable {
     let grown: [String], after: [[V2TStore.History.Record]], added: [V2TStore.History.Record], records: [V2TStore.History.Record]
   }
   struct Settings: Decodable { let text: String?, set: [[String]], values: V2TStore.History.Record?, after: String? }
-  struct AppMode: Decodable { let set: [[String]], name: String?, bundle: String?, cleans: Bool, why: String }
+  struct AppMode: Decodable { let text: String?, set: [[String]], name: String?, bundle: String?, cleans: Bool, why: String }
   struct RawApps: Decodable { let names: Set<String>, bundles: Set<String> }
   struct Hotkeys: Decodable {
     let keys: [String: Int], flags: [String: UInt64], held: [String], reserved: [String: String], languages: [String]

@@ -183,9 +183,9 @@ SETTINGS = [
     )],
 ]
 
-# (settings, app name, bundle ID): whether a dictation there is cleaned
+# (config.toml or None for no file, settings, app name, bundle ID): whether a dictation there is cleaned
 APP_MODES = [
-    (changes, name, bundle)
+    (None, changes, name, bundle)
     for changes in (
         [], [("cleanup.enabled", "false")], [("cleanup.per_app", "false")],
         [("cleanup.apps.ghostty", "cleanup"), ("cleanup.apps.Mail", "cleanup"), ("cleanup.apps.COM.apple.mail", "none")],
@@ -194,6 +194,10 @@ APP_MODES = [
         ("Ghostty", None), (" ghostty ", "x.y"), ("Mail", "com.apple.mail"), (None, "com.apple.Terminal"), ("Mail", None),
         (None, None), ("", ""),
     )
+] + [
+    # of one app's lines the last is used
+    ('[cleanup.apps]\nSlack = "none"\nMAIL = "cleanup"\nslack = "cleanup"\nmail = "none"\nNotes = "cleanup"\nNOTES = "none"\n', [], name, None)
+    for name in ("Slack", "Mail", "Notes")
 ]
 
 
@@ -212,11 +216,14 @@ def settings(text, pairs) -> dict:
         return {"text": text, "set": pairs, "values": values, "after": after}
 
 
-def app_mode(changes, name, bundle) -> dict:
+def app_mode(text, changes, name, bundle) -> dict:
     with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"V2T_HOME": home}):
         os.environ.pop("V2T_CONFIG", None)
-        mode, why = config.processing_mode_for_app(config.set_values(changes), name, bundle)
-        return {"set": changes, "name": name, "bundle": bundle, "cleans": mode == "cleanup", "why": why}
+        if text is not None:
+            config.config_path().write_text(text)
+        values = config.set_values(changes) if changes else config.load()
+        mode, why = config.processing_mode_for_app(values, name, bundle)
+        return {"text": text, "set": changes, "name": name, "bundle": bundle, "cleans": mode == "cleanup", "why": why}
 
 
 def golden() -> dict:
