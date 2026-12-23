@@ -147,7 +147,7 @@ private final class Keyboard {
 
     board = try cancelled()
     _ = board.press(at: 105.8)
-    #expect(board.type(126, at: 106.1) == [.drop(isTap: false)], "not let go under a press")
+    #expect(board.send(.down, 126, fn, at: 106.1).commands == [.drop(isTap: false)], "not let go under a press")
     #expect(board.advance(to: 106.2) == [.forget])
 
     board = try cancelled()
@@ -304,7 +304,11 @@ private final class Keyboard {
         #expect(board.end(writing))
         writing = 0
         continue
-      default: commands = board.advance(to: now)
+      case 6: commands = board.advance(to: now)
+      default:  // a quick tap of the hotkey
+        let (kind, code): (KeyEvent.Kind, Int) = hotkey == "cmd+u" ? (.down, u) : (.modifier, hotkey == "fn" ? 63 : 55)
+        commands = board.send(kind, code, fn | command, at: now).commands
+          + board.send(kind == .down ? .up : kind, code, at: now + 0.05).commands
       }
       for command in commands {
         seen[String("\(command)".prefix { $0 != "(" }), default: 0] += 1
