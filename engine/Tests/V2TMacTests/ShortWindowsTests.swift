@@ -54,7 +54,8 @@ private func withModel(program: String = "hello\n", _ body: (_ models: URL, _ ro
 
 @Test func leavesAnotherVersionOfTheEncoderAlone() throws {
   try withModel(program: "hullo\n") { models, root in
-    #expect(try ShortWindows.encoder(for: models, of: model, under: root) == nil)
+    let made = try ShortWindows.encoder(for: models, of: model, under: root)
+    #expect(made == nil)
     #expect(!FileManager.default.fileExists(atPath: root.path))
   }
 }
