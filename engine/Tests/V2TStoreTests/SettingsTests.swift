@@ -80,6 +80,22 @@ private func pairs(_ set: [[String]]) -> [(setting: String, value: String)] { se
   }
 }
 
+@Test func theTemplateWaitsForSettingsBeingWritten() throws {
+  try withStore { folder in
+    let mine = "[cleanup]\nmode = \"strict\"\n", done = DispatchSemaphore(value: 0)
+    try FileLock.held(folder.configLock) {
+      Thread.detachNewThread {
+        try? Settings.writeTemplate(in: folder)
+        done.signal()
+      }
+      #expect(done.wait(timeout: .now() + 0.3) == .timedOut)
+      try mine.write(to: folder.config, atomically: true, encoding: .utf8)
+    }
+    #expect(done.wait(timeout: .now() + 20) == .success)
+    #expect(try String(contentsOf: folder.config, encoding: .utf8) == mine)
+  }
+}
+
 @Test(.enabled(if: Python.path != nil)) func pythonAndSwiftChangeSettingsAtTheSameTimeAndLoseNeither() throws {
   try withStore { folder in
     let python = try Python.start(

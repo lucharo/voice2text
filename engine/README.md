@@ -10,7 +10,7 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`), the last recordings, and what the running engine says it does | Foundation, SQLite |
 | `V2TDictation` | from a key press to the pasted text (`v2t/app.py`): `Engine`, which the program runs | Foundation |
-| `V2TCommands` | the `v2t` commands (`v2t/cli.py`): `history`, `dictionary`, `config`, `status`, `stop`, `agents`, `transcribe` and `serve` | Foundation, [ArgumentParser](https://github.com/apple/swift-argument-parser) |
+| `V2TCommands` | the `v2t` commands (`v2t/cli.py`): `history`, `dictionary`, `config`, `status`, `stop`, `agents`, `transcribe`, `serve` and `update` | Foundation, [ArgumentParser](https://github.com/apple/swift-argument-parser) |
 | `V2TMac` | Parakeet v3, Bark 3.0 Pro and Cohere Nano on Core ML, Apple Intelligence, hearing the hotkey and the microphone, pasting, pausing music | Apple's frameworks |
 | [`V2TMLXCleanup` and `V2TMLXSpeech`](mlx), a package of their own | Qwen3.5 cleanup and Qwen3-ASR on the GPU | MLX |
 | [`v2t`](mlx/Sources/v2t), in that package too | the program the Mac app will start: it picks the models and runs `V2TDictation.Engine` | all of them |
@@ -62,8 +62,14 @@ does (#241). When that device goes away in the middle of a dictation, the new de
 `Recorder` do what the keys ask. A `Dictation` is transcribed and cleaned while it is still being recorded. `Desktop` is the
 Mac around it, for the tests to replace: the app in front, the clipboard, the music.
 
+`WakeListener` listens for the wake phrase through the Mac's own microphone, when the settings ask for it. `SpeechFinder`
+cuts out what is said after a pause, and the speech model in use writes that down; `WakePhrase` says whether it opens with
+the phrase. The dictation that starts then ends by itself after a silence.
+
 A command prints what Python's does, byte for byte, but for the reasons it refuses arguments with, the order of the keys in
-JSON, and values in `config`, which are written as in `config.toml`. `config --json` does not have the lists of models yet.
+JSON, and values in `config`, which are written as in `config.toml`.
+`config --json` has the Mac app's lists of models, those Swift offers. `v2t update` asks GitHub, not PyPI: the app holds the
+engine, so they are one version.
 
 `v2t transcribe` reads 16-bit WAV files at 16 kHz itself and hands anything else to ffmpeg. A file that cannot be read does
 not lose the others, and a cleanup model that fails leaves the words as they were heard. `v2t serve` answers on this Mac

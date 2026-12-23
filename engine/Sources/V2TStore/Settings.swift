@@ -70,9 +70,13 @@ public struct Settings: Equatable, Sendable {
 
   /// Writes the template, which explains every setting, unless there is a file.
   public static func writeTemplate(in folder: StoreFolder) throws {
-    try folder.makeParent(of: folder.config)
-    guard try text(in: folder) == nil else { return }
-    try folder.write(Data(template.utf8), to: folder.config)
+    try folder.makePrivate(folder.home)
+    try folder.makePrivate(folder.run)
+    try FileLock.held(folder.configLock) {
+      guard !FileManager.default.fileExists(atPath: folder.config.path) else { return }
+      try folder.makeParent(of: folder.config)
+      try folder.write(Data(template.utf8), to: folder.config)
+    }
   }
 
   private static func text(in folder: StoreFolder) throws -> String? {

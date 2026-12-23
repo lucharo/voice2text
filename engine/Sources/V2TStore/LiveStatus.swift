@@ -33,8 +33,13 @@ public final class LiveStatus: Sendable {
     {
       return status
     }
-    try? FileManager.default.removeItem(at: file(in: folder))
+    clearOld(in: folder)
     return nil
+  }
+
+  /// Deletes what an engine that has gone left behind.
+  public static func clearOld(in folder: StoreFolder) {
+    RunLock.whileFree(in: folder) { try? FileManager.default.removeItem(at: file(in: folder)) }
   }
 
   /// How loud it is now, for the pill's waveform: the RMS, of full scale 1.

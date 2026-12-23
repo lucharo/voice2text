@@ -56,6 +56,18 @@ final class StubModel: SpeechModel, @unchecked Sendable {
     #expect(DictationService.modelInUse(best: .nemotron, saved: .parakeet) { _ in false } == .nemotron)
   }
 
+  /// Someone who dictated on Nemotron, the default before Cohere Nano, stays on it after the update, and no notice asks
+  /// them to switch: Nano is the default for new users.
+  @Test func anUpdateLeavesNemotronUsersOnNemotron() throws {
+    #expect(DictationService.modelInUse(best: .cohereNano, saved: .nemotron) { $0 == .nemotron } == .nemotron)
+
+    let rec = Recommendation.choose(for: .init(appleIntelligence: true, appleIntelligenceCompatible: true))
+    let d = service(try store("nemotron", onDevice: true), speech: .nemotron, recommendation: rec) { _ in fatalError("no switch here") }
+
+    #expect(d.recommendation.speech == .cohereNano)
+    #expect(d.betterModel == nil)
+  }
+
   @Test func thePermissionsRowCountsTheMicrophone() {
     #expect(PermissionsPage.summary(keyboardSeen: nil, microphone: .granted) == "Needs you")
     #expect(PermissionsPage.summary(keyboardSeen: .now, microphone: .denied) == "Needs you")
@@ -128,9 +140,9 @@ final class StubModel: SpeechModel, @unchecked Sendable {
     #expect(defaults.string(forKey: DictationChannel.speechModelKey) == "nemotron")
   }
 
-  func service(_ store: ModelStore, speech: SpeechEngine.Model, tier: Recommendation.Tier = .full,
+  func service(_ store: ModelStore, speech: SpeechEngine.Model, tier: Recommendation.Tier = .full, recommendation: Recommendation? = nil,
                makeModel: @escaping (SpeechEngine.Model) -> (any SpeechModel, ModelStore)) -> DictationService {
-    let rec = Recommendation(speech: .nemotron, cleanup: Recommendation.current.cleanup, reason: "", measured: true, tier: tier)
+    let rec = recommendation ?? Recommendation(speech: .nemotron, cleanup: Recommendation.current.cleanup, reason: "", measured: true, tier: tier)
     return DictationService(recommendation: rec, history: History(file: dir.appending(path: "h.json")),
                             dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: SilentAudio(),
                             store: store, engine: StubModel(), speech: speech, makeModel: makeModel, defaults: defaults)

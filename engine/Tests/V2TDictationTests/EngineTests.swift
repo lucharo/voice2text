@@ -9,7 +9,7 @@ import V2TCore
 private final class Shelf: Models, @unchecked Sendable {
   let cleanupGate = Gate(open: true)
   private let lock = NSLock(), desk: Desk
-  private var log: [String] = [], isBroken = false
+  private var log: [String] = [], isBroken = false, cleanersLoading = 0
   init(_ desk: Desk) { self.desk = desk }
 
   var loads: [String] { lock.withLock { log } }
@@ -32,6 +32,11 @@ private final class Shelf: Models, @unchecked Sendable {
   }
   func cleanup(for settings: Settings) -> ModelChoice<any CleanupModel> {
     ModelChoice(settings.cleanupEngine, label: settings.cleanupEngine.uppercased()) { [self] in
+      lock.withLock {
+        cleanersLoading += 1
+        if cleanersLoading > 1 { log.append("two at once") }
+      }
+      defer { lock.withLock { cleanersLoading -= 1 } }
       await cleanupGate.pass()
       try load(settings.cleanupEngine)
       return desk.cleaner
@@ -42,8 +47,10 @@ private final class Shelf: Models, @unchecked Sendable {
 private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error>) async throws -> Void) async throws {
   try await withDesk(isBare: true) { desk in
     let shelf = Shelf(desk), hand = desk.hand
-    let engine = try Engine(in: desk.folder, version: "1.2.3", models: shelf, microphone: desk.microphone, desktop: desk.mac) {
-      hotkey, _, send in
+    let engine = try Engine(
+      in: desk.folder, version: "1.2.3", models: shelf, microphone: desk.microphone, ownMicrophone: desk.ownMicrophone,
+      desktop: desk.mac
+    ) { hotkey, _, send in
       hand.use(hotkey)
       hand.send = send
       return hand
@@ -211,6 +218,41 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
       try await desk.dictate(speech(1...1))
       try await eventually("it is pasted") { desk.mac.pasted.count == 1 && desk.status["state"] == "idle" }
       #expect(desk.status["warning"] == "")
+    }
+  }
+
+  @Test func loadsOnlyTheLastOfTwoChoices() async throws {
+    try await withEngine { desk, shelf, engine, _ in
+      try await eventually("both are loaded") { shelf.loads.count == 2 }
+      await desk.mac.gate.close()
+      try await desk.dictate(speech(1...1))
+      try await eventually("it is about to be pasted") { desk.mac.pastes.begun == 1 }
+      for model in ["whisper", "qwen3-asr"] {
+        try "[transcription]\nbackend = \"\(model)\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+        engine.request(.reload)
+        try await eventually("it knows") { desk.status["stt"] == .text(model.uppercased()) }
+      }
+      await desk.mac.gate.open()
+      try await eventually("it is loaded") { desk.status["stt_loading"] == false }
+      #expect(shelf.loads.filter { $0 != "wake" }.sorted() == ["mlx", "parakeet-coreml", "qwen3-asr"])
+    }
+  }
+
+  @Test func loadsAModelOnceTheOneItReplacesHasLoaded() async throws {
+    try await withEngine { desk, shelf, engine, _ in
+      try await eventually("both are loaded") { shelf.loads.count == 2 }
+      await shelf.cleanupGate.close()
+      for model in ["ollama", "apple"] {
+        try "[cleanup]\nengine = \"\(model)\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+        engine.request(.reload)
+        try await eventually("it knows") { desk.status["cleanup"] == .text(model.uppercased()) }
+        desk.mac.bringToFront("Terminal")  // where a dictation is not cleaned
+        try await desk.dictate(speech(1...1))
+        try await desk.reaches("idle")
+      }
+      await shelf.cleanupGate.open()
+      try await eventually("it is loaded") { desk.status["cleanup_loading"] == false }
+      #expect(shelf.loads.filter { $0 != "wake" }.dropFirst(2) == ["ollama", "apple"])
     }
   }
 

@@ -22,6 +22,8 @@ public enum DictationCommand: Equatable, Sendable {
   case drop(isTap: Bool)
   /// Show this dictation as hands-free, recording first where it is not open yet.
   case handsFree(Int)
+  /// The wake phrase was said: a hands-free one that begins with it.
+  case wake(Int)
   /// Stop recording and write what was said.
   case stop
   /// Esc: stop whatever goes on, and keep the audio in case it is wanted back.
@@ -95,6 +97,26 @@ public struct DictationKeys: Sendable {
     settle(at: now)
     dropPress()
     takeBack()
+    return takeCommands()
+  }
+
+  /// The wake phrase was said: a hands-free dictation starts, unless one goes on.
+  public mutating func wake(at now: Double) -> [DictationCommand] {
+    settle(at: now)
+    guard dictation == .none else { return takeCommands() }
+    id += 1
+    (dictation, undoUntil) = (.handsFree, nil)
+    commands.append(.wake(id))
+    return takeCommands()
+  }
+
+  /// Nobody has spoken for a while in dictation `id`, which is hands-free: that ends it as the hotkey does.
+  public mutating func fallSilent(_ id: Int, at now: Double) -> [DictationCommand] {
+    settle(at: now)
+    if id == self.id, dictation == .handsFree {
+      dictation = .processing
+      commands.append(.stop)
+    }
     return takeCommands()
   }
 

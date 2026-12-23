@@ -26,6 +26,8 @@ public protocol Desktop: Sendable {
   /// Pauses what plays, if anything does, and `resumeMusic` plays it on. Both return at once.
   func pauseMusic()
   func resumeMusic()
+  /// Whether another app listens to a microphone: a call.
+  func isInCall() -> Bool
   /// Before v2t ends: whatever is still to be put back is.
   func settle()
 }
@@ -34,12 +36,17 @@ public protocol Desktop: Sendable {
 public protocol HotkeySource: AnyObject, Sendable {
   /// False where macOS does not let v2t hear them.
   func start() -> Bool
+  /// Returns once the commands of every key until then are given.
   func stop()
   /// Hears them again where macOS stopped that without saying so.
   func keepOn()
   /// Another hotkey, once nothing is recorded or written.
   func use(_ hotkey: Hotkey)
   func undo()
+  /// The wake phrase was said. False where a dictation goes on, and then none starts.
+  func wake() -> Bool
+  /// Dictation `id`, a hands-free one, has heard nobody for a while.
+  func fallSilent(_ id: Int)
   /// Dictation `id` is over; false where it was cancelled, and then nothing may be pasted.
   func end(_ id: Int) -> Bool
 }

@@ -15,7 +15,7 @@ v2t aims to be a cross-platform speech-to-text engine that runs really small mod
 | --- | --- | --- | --- |
 | **Mac, today** | Parakeet v3 | Core ML | Neural Engine |
 | **Mac, coming** | Parakeet v3 stays the default | Core ML | Neural Engine |
-| **iPhone and iPad, today** | Nemotron Unified, or Parakeet v3 on older iPhones | Core ML, through FluidAudio | Neural Engine |
+| **iPhone and iPad, today** | Cohere Transcribe 2 Nano, or Parakeet v3 on older iPhones | Core ML, through FluidAudio | Neural Engine |
 | **Linux and Windows, not started** | Not chosen | transcribe.cpp is the candidate | GPU or CPU |
 
 </div>
@@ -38,8 +38,8 @@ The **Neural Engine** is the part of Apple's chips built to run models. The **GP
 | **Parakeet v3** | Mac default, older iPhones | You want the shortest wait, in any of 25 European languages |
 | **Qwen3-ASR 1.7B** | Mac | Fewer mistakes matter more to you than a wait about four times as long |
 | **Bark 3.0 Pro** | Mac | You dictate only in English, often in noise |
-| **Nemotron Unified** | iPhone default | Your iPhone can run Apple Intelligence |
-| **Cohere Transcribe 2 Nano** | iPhone, coming to the Mac | You want fewer mistakes than Nemotron makes, for up to 0.2 s more |
+| **Cohere Transcribe 2 Nano** | iPhone default, coming to the Mac | Your iPhone can run Apple Intelligence |
+| **Nemotron Unified** | iPhone | You want the text up to 0.2 s sooner than Cohere Nano, for a few more mistakes |
 
 [Benchmarks](benchmarks.md#landscape) has the measurements, and [Configuration](reference/config.md#transcription-backends) lists every Mac model and how to switch.
 

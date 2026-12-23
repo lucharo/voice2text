@@ -19,6 +19,16 @@ struct Golden: Decodable {
   struct Hotkeys: Decodable {
     let keys: [String: Int], flags: [String: UInt64], held: [String], reserved: [String: String], languages: [String]
   }
+  struct WakePhrase: Decodable {
+    struct Text: Decodable { let text: String, opens: Bool, rest: String }
+    let phrase: String, texts: [Text]
+  }
+  struct Sound: Decodable {
+    struct Part: Decodable { let seconds: Double, loud: Float, on: String }
+    struct Speech: Decodable { let from: Int, to: Int, floor: Double }
+    let block: Int, parts: [Part], found: [Speech]
+  }
+  let wake_phrases: [WakePhrase], sounds: [Sound]
   let dictionaries: [Dictionary], histories: [History], settings: [Settings]
   let app_modes: [AppMode], raw_apps: RawApps, hotkeys: Hotkeys, models: [String: String]
 
