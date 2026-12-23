@@ -1,4 +1,4 @@
-"""What v2t/config.py makes of a few made-up dictionaries, for the Swift engine's tests to match (V2TStoreTests).
+"""What v2t/config.py makes of made-up dictionaries and histories, for the Swift engine's tests to match (V2TStoreTests).
 
     uv run --no-project --python 3.12 --with 'numpy<2.4' python engine/golden_store.py
 
@@ -78,8 +78,43 @@ def dictionary(text, terms, replacements, dictated) -> dict:
         }
 
 
+GIVEN = {"ts": "2026-02-01T00:00:00+00:00", "host": "a-mac", "version": "1.0"}
+# transcriptions.jsonl, a line a time as the file grew, then the rows added
+HISTORIES = [
+    ([], [GIVEN, {**GIVEN, "raw": "one", "clean": "One.", "streamed": True, "audio_s": 2, "rms": 0.25, "stt_s": None}]),
+    (
+        [
+            '{"ts": "2026-01-01T00:00:00+00:00", "raw": "héllo", "clean": "Héllo.", "audio_s": 1.5}\n'
+            '{"ts": "2026-01-01T00:01:00+00:00", "source": "/a.wav", "raw": "file", "streamed": false, "peak": NaN}\n'
+            'not json\n[1]\n\n{"raw": "no time"}\n{"ts": "", "raw": "empty time"}\n'
+            '{"ts": "2026-01-01T00:02:00+00:00", "trigger": "latched", "outcome": "error: x", "mood": {"a": [1, null]}}\n'
+            '{"ts": "2026-01-01T00:03:00+00:00", "raw": "still being wr',
+            'itten"}\n',
+            '{"ts": "2026-01-01T00:04:00+00:00", "raw": "\\u00e9 \\"quoted\\" \\ud83d\\ude00", "id": 99}\n',
+        ],
+        [{**GIVEN, "raw": "it's; DROP TABLE\u0000 x", "new_field": "kept", "again": [1.5, True], "cleanup_chunks": 3}],
+    ),
+]
+
+
+def history(grown, added) -> dict:
+    with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"V2T_HOME": home}):
+        config.ensure_dirs()
+        after = []
+        for piece in grown:
+            with config.legacy_history_path().open("a") as f:
+                f.write(piece)
+            after.append(config.read_history())
+        for record in added:
+            config.append_history(record)
+        return {"grown": grown, "after": after, "added": added, "records": config.read_history()}
+
+
 def golden() -> dict:
-    return {"dictionaries": [dictionary(*case) for case in DICTIONARIES]}
+    return {
+        "dictionaries": [dictionary(*case) for case in DICTIONARIES],
+        "histories": [history(*case) for case in HISTORIES],
+    }
 
 
 if __name__ == "__main__":
