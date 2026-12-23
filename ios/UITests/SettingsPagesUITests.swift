@@ -99,6 +99,36 @@ import XCTest
     XCTAssertEqual(app.buttons["v2t.keyboard.open"].label, "Keyboard, Español")
   }
 
+  /// What starts a dictation is kept, and the mic key's side is asked only when there is a mic key.
+  func testDictateWithOffersTheMicKeyAndItsSide() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad's keys are fixed")
+    app.launchEnvironment["V2T_DICTATE_WITH"] = nil  // the app's own setting
+    app.launch()
+    let with = app.buttons["settings.dictateWith"].firstMatch, side = app.buttons["settings.micKeySide"].firstMatch
+    func pick(_ choice: String, in row: XCUIElement) {
+      row.tap()
+      app.buttons[choice].firstMatch.tap()
+    }
+    openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
+    reveal(with, in: app)
+    pick("Hold space", in: with)  // whatever an earlier run left
+    XCTAssertTrue(side.waitForNonExistence(timeout: 3), "a side for a mic key that is not there")
+    shot("settings-keyboard-dictate-with")
+    pick("Both", in: with)
+    XCTAssertTrue(side.waitForExistence(timeout: 3), app.debugDescription)
+    pick("Right of space", in: side)
+    shot("settings-keyboard-dictate-with-both")
+
+    app.launch()  // kept
+    openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
+    reveal(with, in: app)
+    XCTAssertTrue(with.label.contains("Both"), with.label)
+    XCTAssertTrue(side.label.contains("Right of space"), side.label)
+    pick("Left of space", in: side)
+    pick("Hold space", in: with)
+    XCTAssertTrue(side.waitForNonExistence(timeout: 3))
+  }
+
   /// Learn from typing is at the foot of the Dictionary tab, and no longer anywhere in Settings.
   func testLearnFromTypingIsOnTheDictionaryTab() {
     openTab(app, "Dictionary")

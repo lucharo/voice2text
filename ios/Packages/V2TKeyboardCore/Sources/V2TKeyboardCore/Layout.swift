@@ -64,6 +64,12 @@ public enum KeyboardForm: Sendable {
   }
 }
 
+/// Where the iPhone's mic key sits: beside return, on the other side of space, or nowhere, its width going to space
+/// (a web address, with no space bar to hold, shows it even so). The iPad's has a place of its own.
+public enum MicKeyPlace: Sendable {
+  case right, left, off
+}
+
 /// What a field asks its keyboard for (UIKeyboardType), as Apple's iPhone keyboard answers it (measured on iOS 27.2):
 /// keys of its own on the letters page's bottom row, or a pad of digits. The numbers page is the same in every
 /// field. The iPad's layouts take no notice of it.
@@ -190,7 +196,7 @@ public struct KeyboardLayout: Sendable {
 
   public init(width: CGFloat, page: KeyboardPage = .letters, language: KeyboardLanguage = .english,
               form: KeyboardForm = .phone, landscape: Bool = false, currency: String? = nil, nextKeyboardKey: Bool = true,
-              field: KeyboardField = .standard, region: String? = nil, decimalSeparator: String? = nil) {
+              micKey: MicKeyPlace = .right, field: KeyboardField = .standard, region: String? = nil, decimalSeparator: String? = nil) {
     let field = form == .phone ? field : .standard
     let page = field.isPad ? .numbers : page
     self.width = width
@@ -217,7 +223,7 @@ public struct KeyboardLayout: Sendable {
                                       separator: field == .decimalPad ? (decimalSeparator ?? ".") : nil)
     case .phone:
       (keys, u) = Self.buildPhone(width: width, page: page, language: language, currency: currency, m: m, globe: nextKeyboardKey,
-                                  field: field, domains: Domains(region: region))
+                                  mic: micKey, field: field, domains: Domains(region: region))
     case .padFull where page == .letters: (keys, u) = Self.buildFull(width: width, language: language, m: m, globe: nextKeyboardKey)
     case .pad, .padFull: (keys, u) = Self.buildPad(width: width, page: page, language: language, currency: currency, m: m, globe: nextKeyboardKey)
     }
@@ -257,7 +263,7 @@ public struct KeyboardLayout: Sendable {
   }
 
   static func buildPhone(width: CGFloat, page: KeyboardPage, language: KeyboardLanguage, currency: String, m: Metrics, globe: Bool,
-                         field: KeyboardField, domains: Domains) -> ([Key], CGFloat) {
+                         mic: MicKeyPlace, field: KeyboardField, domains: Domains) -> ([Key], CGFloat) {
     let sideInset = m.sideInset, gap = m.gap, keyHeight = m.keyHeight
     func y(_ row: Int) -> CGFloat { m.topInset + CGFloat(row) * m.rowPitch }
     let u = (width - 2 * sideInset - 9 * gap) / 10
@@ -292,7 +298,7 @@ public struct KeyboardLayout: Sendable {
     keys.append(Key(id: "delete", action: .delete, label: "delete", frame: CGRect(x: width - sideInset - side, y: y(2), width: side, height: keyHeight), alternatives: [], row: 2))
 
     // bottom row as Apple's iOS 27 keyboard: page switch, emoji (after the globe when iOS asks for one), space,
-    // mic, return. An address field's own keys follow space, or stand in for it
+    // mic, return; or the mic before space, or none. An address field's own keys follow space, or stand in for it
     let small = 1.2 * u, ret = 1.6 * u
     let pageKey: (KeyAction, String) = page == .letters ? (.page(.numbers), "123") : (.page(.letters), "ABC")
     /// A nil width shares what the row has left with the others.
@@ -307,8 +313,11 @@ public struct KeyboardLayout: Sendable {
     case .twitter: middle = [space, mark("@", small), mark("#", small)]
     case .standard, .numberPad, .decimalPad: middle = [space]
     }
+    // with no space bar to hold, the mic key is the way to dictate
+    let mic = mic == .off && !middle.contains { $0.action == .space } ? .left : mic
+    let micKey: [Slot] = [("mic", .mic, "mic", small, nil)]
     let bottom: [Slot] = [("page", pageKey.0, pageKey.1, small, nil)] + Self.switchKeys(globe: globe, small).map { ($0.0, $0.1, $0.2, $0.3, nil) }
-      + middle + [("mic", .mic, "mic", small, nil)]
+      + (mic == .left ? micKey : []) + middle + (mic == .right ? micKey : [])
       + (page == .letters && field == .twitter ? [] : [("return", .returnKey, language.info.returnKey, ret, nil)])
     let fixed = bottom.compactMap(\.width).reduce(0, +) + CGFloat(bottom.count - 1) * gap
     let share = (width - 2 * sideInset - fixed) / CGFloat(bottom.count(where: { $0.width == nil }))
