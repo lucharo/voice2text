@@ -3,7 +3,7 @@ import V2TMac
 
 /// The command line shared by the speech-only tool and the one with cleanup. `clean` turns a transcript into the
 /// fields to add to its line. See README.md for the flags and the lines printed.
-public func runEngine(_ arguments: [String], clean: ((String) throws -> [String: Any])? = nil) async throws {
+public func runEngine(_ arguments: [String], clean: ((String) async throws -> [String: Any])? = nil) async throws {
   var models: URL?, short: URL?, terms: [String] = [], serve = false, files: [String] = []
   var rest = arguments[...]
   while let argument = rest.popFirst() {
@@ -43,7 +43,7 @@ public func runEngine(_ arguments: [String], clean: ((String) throws -> [String:
     }
     if let clean {
       let started = now()
-      line.merge(try clean(text)) { $1 }
+      line.merge(try await clean(text)) { $1 }
       line["clean_s"] = now() - started
     }
     line["load_s"] = loadSeconds
