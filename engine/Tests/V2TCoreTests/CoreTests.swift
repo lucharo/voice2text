@@ -62,10 +62,12 @@ private actor Counting: SpeechModel {
 /// Gives `replies` in order; past the last one it fails.
 private actor Replying: CleanupModel {
   let replies: [CleanupReply]
-  var chunks: [String] = []
+  var chunks: [String] = [], modes: Set<CleanupMode> = [], vocabularies: Set<[String]> = []
   init(_ replies: [CleanupReply]) { self.replies = replies }
   func reply(to chunk: String, mode: CleanupMode, vocabulary: [String]) throws -> CleanupReply {
     chunks.append(chunk)
+    modes.insert(mode)
+    vocabularies.insert(vocabulary)
     guard chunks.count <= replies.count else { throw CocoaError(.featureUnsupported) }
     return replies[chunks.count - 1]
   }
@@ -125,6 +127,8 @@ private actor Replying: CleanupModel {
     let (text, report) = await model.clean(dictated.text, mode: mode, vocabulary: dictated.vocabulary)
     #expect(text == dictated.clean)
     #expect(await model.chunks == dictated.chunks)
+    #expect(await model.modes == (dictated.chunks.isEmpty ? [] : [mode]))
+    #expect(await model.vocabularies == (dictated.chunks.isEmpty ? [] : [dictated.vocabulary]))
     #expect(
       [
         "chunks": report.chunks, "limited": report.limited, "guarded": report.guarded, "restored": report.words.restored,
