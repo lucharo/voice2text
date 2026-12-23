@@ -80,15 +80,20 @@ def main() -> None:
             *(["--cleanup", args.cleanup] if args.cleanup else []), args.clip,
         ],
     }
-    for name, command in engines.items():
-        first = start(command)  # Core ML keeps what it prepares for a new process path; no start-up anyone sees twice
-        if first.get("short_windows", 0) != (len(SHORT_WINDOWS) if short else 0):
+
+    def launch(name: str) -> dict:
+        row = start(engines[name])
+        if row["short_windows"] != (len(SHORT_WINDOWS) if short else 0):
             raise SystemExit(f"{name} did not load the same shorter encoder windows as the others")
+        return row
+
+    for name in engines:
+        launch(name)  # Core ML keeps what it prepares for a new process path; no start-up anyone sees twice
     runs: dict[str, list[dict]] = {name: [] for name in engines}
     names = list(engines)
     for n in range(args.rounds):
         for name in names[n % len(names):] + names[: n % len(names)]:
-            runs[name].append(start(engines[name]))
+            runs[name].append(launch(name))
 
     def median(rows: list[dict], field: str) -> float:
         return round(statistics.median(r[field] for r in rows), 3)

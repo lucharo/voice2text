@@ -1155,11 +1155,18 @@ class SwiftEngine(FluidAudio):
     def _arguments(self) -> list:
         sys.path.insert(0, str(REPO))
         from v2t.coreml import model_folder
-        from v2t.coreml_windows import ensure_short_encoder
+        from v2t.coreml_windows import SHORT_WINDOWS, ensure_short_encoder
 
         folder = model_folder()
         short = ensure_short_encoder(folder)
+        self.windows = len(SHORT_WINDOWS) if short else 0
         return ["--serve", "--models", folder, *(["--short", short.parents[2]] if short else [])]
+
+    def _ask(self, path: str, lang: str, retry: bool = True) -> dict:
+        reply = super()._ask(path, lang, retry)
+        if reply.get("short_windows", self.windows) != self.windows:  # said once per start; it runs without them
+            raise SystemExit("the Swift engine did not load the shorter encoder windows Python has")
+        return reply
 
 
 class Bark:
