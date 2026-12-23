@@ -52,16 +52,21 @@ public struct ModelChoice<Model: Sendable>: Sendable {
   public let previews: Bool
   /// What to tell the user about it, such as that it stands in for one v2t no longer has.
   public let notice: String?
+  /// What this Mac lacks for it, such as "needs macOS 15".
+  public let needs: String?
+  /// Where its files are. Nil where v2t does not download it.
+  public let files: @Sendable () -> ModelFiles?
   public let load: @Sendable () async throws -> Model
   /// Brings its memory back while the user speaks, not after (#168).
   public let wake: @Sendable (Model) async -> Void
 
   public init(
-    _ name: String, label: String, previews: Bool = true, notice: String? = nil,
-    wake: @escaping @Sendable (Model) async -> Void = { _ in },
+    _ name: String, label: String, previews: Bool = true, notice: String? = nil, needs: String? = nil,
+    files: @escaping @Sendable () -> ModelFiles? = { nil }, wake: @escaping @Sendable (Model) async -> Void = { _ in },
     load: @escaping @Sendable () async throws -> Model
   ) {
-    (self.name, self.label, self.previews, self.notice, self.wake, self.load) = (name, label, previews, notice, wake, load)
+    (self.name, self.label, self.previews, self.notice, self.needs) = (name, label, previews, notice, needs)
+    (self.files, self.wake, self.load) = (files, wake, load)
   }
 }
 

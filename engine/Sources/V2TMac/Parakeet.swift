@@ -87,16 +87,20 @@ public actor Parakeet: SpeechModel {
   /// The folder with the models: FluidAudio's own when it has them, as in v2t/coreml.py, else Hugging Face's cache, with
   /// 0.63 GB downloaded the first time. `progress` gets the bytes there so far, out of `HubModel.parakeet.bytes`.
   public static func folder(progress: @escaping @Sendable (Int) -> Void = { _ in }) async throws -> URL {
-    let fluidAudio = URL.applicationSupportDirectory.appending(path: "FluidAudio/Models/parakeet-tdt-0.6b-v3")
-    return try await HubCache().folder(of: .parakeet, elsewhere: fluidAudio, progress: progress)
+    try await HubCache().folder(of: .parakeet, elsewhere: fluidAudio, progress: progress)
   }
+  /// Whether they are there.
+  public static var files: ModelFiles { HubCache().files(of: .parakeet, elsewhere: fluidAudio) }
+  private static var fluidAudio: URL { .applicationSupportDirectory.appending(path: "FluidAudio/Models/parakeet-tdt-0.6b-v3") }
 
   /// The folder with Bark 3.0 Pro's models: the one Python's engine built under `root`, v2t's own folder for models, else
   /// Hugging Face's cache, with 0.64 GB downloaded the first time.
   public static func barkFolder(under root: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }) async throws -> URL {
-    let built = root.appending(path: "underdog-bark-3.0-pro-coreml")
-    return try await HubCache().folder(of: .bark, elsewhere: built, progress: progress)
+    try await HubCache().folder(of: .bark, elsewhere: builtBark(under: root), progress: progress)
   }
+  /// Whether they are there.
+  public static func barkFiles(under root: URL) -> ModelFiles { HubCache().files(of: .bark, elsewhere: builtBark(under: root)) }
+  private static func builtBark(under root: URL) -> URL { root.appending(path: "underdog-bark-3.0-pro-coreml") }
 
   /// Text for 16 kHz mono samples of any length, one window per piece.
   public func transcribe(_ samples: [Float]) throws -> String {

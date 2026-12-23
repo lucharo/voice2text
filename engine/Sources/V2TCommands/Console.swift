@@ -3,20 +3,37 @@ import Foundation
 import V2TDictation
 import V2TStore
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 /// What the commands read and write besides their arguments. The tests put their own in its place.
 public struct Console: Sendable {
   @TaskLocal public static var current = Console()
 
   public var folder = StoreFolder()
   /// The skills v2t gives to coding agents, a folder each. The program says where they are.
-  public var skills = Bundle.main.bundleURL.appendingPathComponent("skills", isDirectory: true)
+  public var skills = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("skills", isDirectory: true)
   public var timeZone = TimeZone.current
   /// The models, for the commands that need one, and the version of v2t the history names. The program says both.
   public var models: (@Sendable (StoreFolder) -> any Models)?
   public var version = "dev"
+  /// Ollama's own folder for models.
+  public var ollama =
+    ProcessInfo.processInfo.environment["OLLAMA_MODELS"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+    ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ollama/models")
   /// Where ffmpeg may be: an app's own PATH does not have Homebrew's.
   public var toolFolders =
     (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin"]
+  /// This program, and what `v2t update` needs: where the app may be, best first, where Homebrew notes that it installed it,
+  /// macOS's own tools, and how a page or file is fetched.
+  public var program = Bundle.main.executableURL ?? Bundle.main.bundleURL
+  public var applications = [
+    URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+  ]
+  public var caskrooms = ["/opt/homebrew/Caskroom/voice2text", "/usr/local/Caskroom/voice2text"]
+  public var macTools = URL(fileURLWithPath: "/usr/bin")
+  public var download: @Sendable (_ from: URL, _ to: URL) async throws -> Void = Self.fetch
   /// Puts text on the clipboard. Nil where the output goes to a program, which has the text already.
   public var copy: (@Sendable (String) -> Bool)? = isatty(STDOUT_FILENO) == 1 ? Self.pbcopy : nil
   public var input: @Sendable () -> Data = { FileHandle.standardInput.readDataToEndOfFile() }
@@ -41,6 +58,15 @@ public struct Console: Sendable {
     return process.terminationStatus == 0
   }
 
+  private static let fetch: @Sendable (URL, URL) async throws -> Void = { from, to in
+    var request = URLRequest(url: from)
+    request.setValue("voice2text", forHTTPHeaderField: "User-Agent")  // GitHub wants one
+    let (file, answer) = try await URLSession.shared.download(for: request)
+    let status = (answer as? HTTPURLResponse)?.statusCode ?? 0
+    guard status == 200 else { throw Updates.Problem(description: "\(from.host ?? "the server") answered \(status)") }
+    try FileManager.default.moveItem(at: file, to: to)
+  }
+
   func say(_ line: String) { output(line + "\n") }
   func warn(_ line: String) { errors(line + "\n") }
   /// Says why a command found nothing to do, and ends it with status 1.
@@ -54,6 +80,6 @@ public struct Console: Sendable {
 public enum Commands {
   public static let all: [any ParsableCommand.Type] = [
     HistoryCommand.self, DictionaryCommand.self, ConfigCommand.self, StatusCommand.self, StopCommand.self, AgentsCommand.self,
-    TranscribeCommand.self, ServeCommand.self,
+    TranscribeCommand.self, ServeCommand.self, UpdateCommand.self,
   ]
 }

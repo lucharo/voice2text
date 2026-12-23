@@ -15,6 +15,15 @@ struct Shelf: Models {
     let (offered, notice) = settings.offeredSpeech, models = folder.home.appendingPathComponent("models", isDirectory: true)
     return ModelChoice(
       offered.name, label: offered.label, previews: offered != .qwen, notice: notice,
+      needs: offered == .bark && !hasMacOS15 ? "needs macOS 15" : nil,
+      files: {
+        switch offered {
+        case .parakeet: Parakeet.files
+        case .bark: Parakeet.barkFiles(under: models)
+        case .qwen: HubCache().files(of: .qwenASR)
+        case .nano: CohereNano.files
+        }
+      },
       wake: { model in
         guard let parakeet = model as? Parakeet, let time = try? await parakeet.warmIfIdle() else { return }
         log("The speech model had not run for a while: woken in \(time)")
@@ -25,36 +34,42 @@ struct Shelf: Models {
         case .bark:
           guard #available(macOS 15, *) else { throw EngineError("Bark 3.0 Pro needs macOS 15 or later") }
           return withShortWindows(try await Parakeet(bark: Parakeet.barkFolder(under: models)), in: models)
-        case .qwen: return try await QwenSpeech(model: HubCache().folder(of: .qwenASR))
+        case .qwen: return try await QwenSpeech(model: HubCache().download(.qwenASR))
         case .nano: return try await CohereNano()
         }
       })
   }
 
   func cleanup(for settings: Settings) -> ModelChoice<any CleanupModel> {
-    let (offered, notice) = settings.offeredCleanup, folder = folder
+    let (offered, notice) = settings.offeredCleanup, folder = folder, files: HubModel
+    switch offered {
+    case .qwenSmall: files = .qwen35
+    case .qwenMiddle: files = .qwen35_2B
+    case .qwenLarge: files = .qwen35_4B
+    case .ollama(let tag):
+      return ModelChoice(offered.name, label: offered.label, notice: notice) {
+        guard let server = URL(string: settings.ollamaURL) else { throw EngineError("ollama.url is not an address: \(settings.ollamaURL)") }
+        return OllamaCleanup(model: tag, server: server)
+      }
+    case .apple:
+      return ModelChoice(offered.name, label: offered.label, notice: notice) {
+        guard #available(macOS 26, *) else { throw EngineError("Apple Intelligence needs macOS 26 or later") }
+        return try AppleCleanup()
+      }
+    }
     return ModelChoice(
       offered.name, label: offered.label, notice: notice,
+      files: { HubCache().files(of: files) },
       wake: { _ = await ($0 as? MLXCleanup)?.bringBack() },
       load: {
-        let files: HubModel
-        switch offered {
-        case .qwenSmall: files = .qwen35
-        case .qwenMiddle: files = .qwen35_2B
-        case .qwenLarge: files = .qwen35_4B
-        case .ollama(let tag):
-          guard let server = URL(string: settings.ollamaURL) else { throw EngineError("ollama.url is not an address: \(settings.ollamaURL)") }
-          return OllamaCleanup(model: tag, server: server)
-        case .apple:
-          guard #available(macOS 26, *) else { throw EngineError("Apple Intelligence needs macOS 26 or later") }
-          return try AppleCleanup()
-        }
-        let model = try await MLXCleanup(model: HubCache().folder(of: files))
+        let model = try await MLXCleanup(model: HubCache().download(files))
         try await model.prepare(mode: settings.cleanupMode, vocabulary: (try? UserDictionary.read(in: folder))?.terms ?? [])
         return model
       })
   }
 }
+
+private var hasMacOS15: Bool { if #available(macOS 15, *) { true } else { false } }
 
 /// The shorter windows make a short dictation quicker. macOS can take a minute to prepare them, so they come once the model
 /// is in use.

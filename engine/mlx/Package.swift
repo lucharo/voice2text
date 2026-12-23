@@ -14,6 +14,7 @@ let package = Package(
   dependencies: [
     .package(path: ".."),
     .package(path: "../../ios/Packages/V2TKeyboardCore"),
+    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
     // the versions the phone bench measured Qwen3.5 with (utils/phone_bench/project.yml)
     .package(url: "https://github.com/ml-explore/mlx-swift-lm", revision: "efcedcd4cd245eb03b65050a6bd2c103d7252d42", traits: []),
     .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.32.3"),
@@ -46,8 +47,10 @@ let package = Package(
       name: "v2t",
       dependencies: [
         "V2TMLXCleanup", "V2TMLXSpeech",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "V2TCore", package: "engine"),
         .product(name: "V2TStore", package: "engine"),
+        .product(name: "V2TCommands", package: "engine"),
         .product(name: "V2TDictation", package: "engine"),
         .product(name: "V2TMac", package: "engine"),
       ]),

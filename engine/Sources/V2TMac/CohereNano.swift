@@ -1,3 +1,4 @@
+import Foundation
 import V2TCore
 import V2TPieces
 import V2TSpeech
@@ -17,6 +18,12 @@ public struct CohereNano: SpeechModel {
     try await engine.prepare(language: language, allowDownload: true) {
       if case .downloading(let share) = $0 { progress(share) }
     }
+  }
+
+  /// Where its files are.
+  public static var files: ModelFiles {
+    let model = SpeechEngine.Model.cohereNano, folder = SpeechEngine.modelFolder(for: model)
+    return ModelFiles(areThere: SpeechEngine.isComplete(model)(folder), folder: folder, bytes: model.downloadMB * 1_000_000)
   }
 
   /// Nano takes no words to prefer; the dictionary's replacements still apply to its text.
