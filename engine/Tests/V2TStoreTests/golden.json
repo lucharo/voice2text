@@ -1829,6 +1829,10 @@
      "cleanup"
     ],
     [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
      "cleanup.apps.COM.apple.mail",
      "none"
     ]
@@ -1842,6 +1846,10 @@
    "set": [
     [
      "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
      "cleanup"
     ],
     [
@@ -1861,6 +1869,10 @@
      "cleanup"
     ],
     [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
      "cleanup.apps.COM.apple.mail",
      "none"
     ]
@@ -1874,6 +1886,10 @@
    "set": [
     [
      "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
      "cleanup"
     ],
     [
@@ -1893,6 +1909,10 @@
      "cleanup"
     ],
     [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
      "cleanup.apps.COM.apple.mail",
      "none"
     ]
@@ -1900,12 +1920,16 @@
    "name": "Mail",
    "bundle": null,
    "cleans": true,
-   "why": "global"
+   "why": "override"
   },
   {
    "set": [
     [
      "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
      "cleanup"
     ],
     [
@@ -1922,6 +1946,10 @@
    "set": [
     [
      "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
      "cleanup"
     ],
     [

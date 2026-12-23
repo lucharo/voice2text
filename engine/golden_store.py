@@ -188,7 +188,7 @@ APP_MODES = [
     (changes, name, bundle)
     for changes in (
         [], [("cleanup.enabled", "false")], [("cleanup.per_app", "false")],
-        [("cleanup.apps.ghostty", "cleanup"), ("cleanup.apps.COM.apple.mail", "none")],
+        [("cleanup.apps.ghostty", "cleanup"), ("cleanup.apps.Mail", "cleanup"), ("cleanup.apps.COM.apple.mail", "none")],
     )
     for name, bundle in (
         ("Ghostty", None), (" ghostty ", "x.y"), ("Mail", "com.apple.mail"), (None, "com.apple.Terminal"), ("Mail", None),
