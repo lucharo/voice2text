@@ -72,7 +72,8 @@ actor Cleaner: CleanupModel {
 }
 
 final class Microphone: AudioInput, @unchecked Sendable {
-  private let lock = NSLock(), name: String
+  private let lock = NSLock()
+  private var name: String
   private var hear: (@Sendable ([Float]) -> Void)?, switched: (@Sendable (String) -> Void)?
   private var problem: String?, stops: [Double] = []
 
@@ -101,6 +102,8 @@ final class Microphone: AudioInput, @unchecked Sendable {
       hear?(Array(samples[start..<min(start + 1600, samples.count)]))
     }
   }
+  /// Another is there from its next start on.
+  func become(_ name: String) { lock.withLock { self.name = name } }
   func move(to name: String) { lock.withLock { switched }?(name) }
 }
 

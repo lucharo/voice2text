@@ -87,7 +87,7 @@ struct Dictation {
 
   /// Transcribes piece by piece while it is recorded, shows the words so far, and cleans the sentences that are settled.
   private func follow(with model: any SpeechModel, _ early: inout EarlyCleanup) async -> PieceTranscriber {
-    let transcriber = model.dictation(), step = settings.liveTranscript ? 16_000 : 80_000
+    let transcriber = model.dictation { [take] in !take.isCancelled }, step = settings.liveTranscript ? 16_000 : 80_000
     var given = 0, settled = 0, shown = 0  // samples: handed over, in a finished piece, in the words last shown
     for await _ in take.news {
       let new = take.audio(from: given)
@@ -100,7 +100,7 @@ struct Dictation {
         (settled, shown) = (decoded, decoded)
         recorder.say(.recording, of: take, partial: texts.joined(separator: " "))
         if cleans, let segment = early.stream.next(pieces: texts) { await early.clean(segment, with: self) }
-      } else if equipment.previews, given - shown >= step {
+      } else if equipment.previews, !take.isCancelled, given - shown >= step {
         shown = given
         if let rest = try? await model.transcribe(take.audio(from: settled)) {
           recorder.say(.recording, of: take, partial: texts.isEmpty ? said(rest) : (texts + [rest]).joined(separator: " "))
@@ -115,11 +115,8 @@ struct Dictation {
 
   /// The whole text, of which only the last piece is still to be done.
   private func text(of samples: [Float], from transcriber: PieceTranscriber, _ row: inout History.Record) async throws -> String {
-    let (text, report) = try await withTaskCancellationHandler {
-      try await transcriber.finish(samples)
-    } onCancel: {
-      Task { await transcriber.abandon() }
-    }
+    let (text, report) = try await transcriber.finish(samples)
+    try Task.checkCancellation()
     let took = take.sinceFinish
     row["streamed"] = .bool(report.piecesWhileRecording > 0 && !report.fellBack)
     row["stt_s"] = Self.rounded(took, 1000)

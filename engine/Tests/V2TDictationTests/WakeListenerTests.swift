@@ -24,8 +24,9 @@ extension Desk {
   /// Until it has taken what was said so far.
   fileprivate func listens() { _ = recorder.wake.floor }
 
-  fileprivate func listen(_ isOn: Bool = true, for phrase: String? = nil) {
+  fileprivate func listen(_ isOn: Bool = true, for phrase: String? = nil, untilSilentFor seconds: Int = 3) {
     var settings = Settings()
+    settings.wakeSilenceSeconds = seconds
     if let phrase { (settings.wakePhrase, settings.mode) = (phrase, "strict") }
     (settings.wakeEnabled, settings.liveTranscript) = (isOn, true)
     use(equipment(settings))
@@ -206,6 +207,49 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
       desk.ownMicrophone.fail(nil)
       desk.recorder.wake.keepOn(at: WakeListener.now + 11)
       try await eventually("it goes on as it is set") { desk.status["wake"] == (isStillOn ? "listening" : nil) }
+    }
+  }
+
+  @Test func leavesOutThePhraseItHeardWhateverItIsNow() async throws {
+    try await withListener { desk in
+      let send = desk.hand.send
+      desk.hand.send = { command in
+        if case .wake = command { desk.listen(for: "so this is") }
+        send(command)
+      }
+      desk.sayPhrase()
+      try await desk.reaches("recording")
+      desk.say(1...1)
+      desk.pause(3)
+      try await desk.reaches("idle")
+      #expect(desk.status["mode"] == "strict")
+      try desk.expect(["trigger": "wake", "raw": .text(sentence(1))])
+    }
+  }
+
+  @Test(arguments: [3, 20])
+  func aDictationGoesOnWithTheMicrophoneThatReplacesItsOwn(silence: Int) async throws {
+    try await withDesk { desk in
+      desk.listen(untilSilentFor: silence)
+      try await desk.isListening()
+      desk.pause()
+      desk.sayPhrase()
+      try await desk.reaches("recording")
+      desk.say(1...1)
+      desk.listens()
+      desk.ownMicrophone.become("Studio Display Microphone")
+      desk.recorder.wake.keepOn(at: WakeListener.now + 11)
+      if silence > 10 {
+        try await eventually("it says so") { desk.status["notice"] == "Switched to Studio Display Microphone" }
+        desk.say(2...2)
+        desk.listens()
+        desk.hand.tap()
+      }
+      try await desk.reaches("idle")
+      try desk.expect([
+        "device": "MacBook Pro Microphone", "input_switched_to": silence > 10 ? "Studio Display Microphone" : nil,
+        "raw": .text(text(1...(silence > 10 ? 2 : 1))),
+      ])
     }
   }
 

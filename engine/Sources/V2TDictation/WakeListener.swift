@@ -24,10 +24,10 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
   private var finder = SpeechFinder(), isResting = false
   /// The last seconds, up to what `finder` has heard.
   private var recent: [Float] = []
-  /// Speech being written down, the last that came meanwhile, and what opened with the phrase.
-  private var checking: SpeechFinder.Speech?, waiting: SpeechFinder.Speech?, begun: SpeechFinder.Speech?
+  /// Speech being written down, the last that came meanwhile, and what opened with the phrase, which may be another by now.
+  private var checking: SpeechFinder.Speech?, waiting: SpeechFinder.Speech?, begun: (speech: SpeechFinder.Speech, phrase: String)?
   /// Who records the dictation the phrase started.
-  private var hear: (@Sendable ([Float]) -> Void)?
+  private var hear: (@Sendable ([Float]) -> Void)?, switched: (@Sendable (String) -> Void)?
 
   /// `begin` starts a dictation that records from here, unless another goes on. `changed` hears how the listening goes.
   init(
@@ -71,20 +71,23 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
     try queue.sync {
       guard state == .listening else { throw Closed() }
       if let begun {
-        hear(Array(recent.suffix(finder.heard - begun.range.lowerBound)))
-        finder.settle(at: begun.floor)  // what was said since has filled the last seconds
+        hear(Array(recent.suffix(finder.heard - begun.speech.range.lowerBound)))
+        finder.settle(at: begun.speech.floor)  // what was said since has filled the last seconds
       }
-      (self.hear, begun) = (hear, nil)
+      (self.hear, self.switched, begun) = (hear, switched, nil)
       return name
     }
   }
 
   func stop(keepOpenFor seconds: Double) {
     queue.sync {
-      hear = nil
+      (hear, switched) = (nil, nil)
       settle()
     }
   }
+
+  /// The phrase that starts a dictation now.
+  var heard: String? { queue.sync { begun?.phrase } }
 
   /// The room's own noise, in dB of full scale.
   var floor: Double { queue.sync { finder.floor } }
@@ -111,11 +114,13 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
   private func open() {
     lastSign = Self.now
     do {
+      let old = name
       name = try microphone.start(
         hear: { [weak self] samples in
           guard let self else { return }
           queue.async { self.take(samples) }
         }, switched: { _ in })
+      if name != old { switched?(name) }
       if state != .listening { log("Listening for the wake phrase through \(name)") }
       become(.listening)
     } catch {
@@ -165,7 +170,7 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
     checking = nil
     if let phrase, WakePhrase.opens(text, with: phrase), finder.heard - speech.range.upperBound <= Self.stale, !isInCall(), begin() {
       log("Heard the wake phrase")
-      (begun, waiting) = (speech, nil)
+      (begun, waiting) = ((speech, phrase), nil)
     } else {
       check()
     }

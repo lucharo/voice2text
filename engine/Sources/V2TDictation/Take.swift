@@ -16,7 +16,7 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
 
   private let lock = NSLock(), tell: AsyncStream<Void>.Continuation
   private var samples: [Float], told = 0, now = Facts()
-  private var loudest: Float = 0, sinceLevel = 0, finished = 0.0
+  private var loudest: Float = 0, sinceLevel = 0, finished = 0.0, cancelled = false
   /// Samples until silence ends it, how many of them have passed, and what is louder than silence.
   private var silence: (limit: Int, passed: Int, level: Double)?
 
@@ -66,13 +66,14 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
     }
   }
 
-  /// No more audio comes.
-  func finish() {
-    lock.withLock { finished = ProcessInfo.processInfo.systemUptime }
+  /// No more audio comes. `isCancelled`: nor is it written.
+  func finish(isCancelled: Bool = false) {
+    lock.withLock { (finished, cancelled) = (ProcessInfo.processInfo.systemUptime, isCancelled) }
     tell.finish()
   }
 
   var isFinished: Bool { lock.withLock { finished > 0 } }
+  var isCancelled: Bool { lock.withLock { cancelled } }
 
   /// Seconds since then: what the user has waited.
   var sinceFinish: Double { ProcessInfo.processInfo.systemUptime - lock.withLock { finished } }
