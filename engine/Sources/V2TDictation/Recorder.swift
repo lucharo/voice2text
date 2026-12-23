@@ -1,0 +1,219 @@
+import Foundation
+import V2TCleanup
+import V2TCore
+import V2TPieces
+import V2TStore
+
+/// Does what the keys ask: records, transcribes while it records, cleans, pastes, and says all along what it is doing
+/// (`start_recording` to `_deliver` in v2t/app.py).
+///
+/// What was said is never lost: a dictation that could not be written or pasted is in the history with the reason, and its
+/// audio among the kept recordings.
+public final class Recorder: @unchecked Sendable {  // what changes is touched on `queue` only
+  enum State: String { case idle, recording, transcribing, cleaning, delivering, cancelled, error }
+
+  private let queue = DispatchQueue(label: "v2t.recorder", qos: .userInteractive)
+  private let microphone: any AudioInput, live: LiveStatus
+  let desktop: any Desktop, isOver: @Sendable (Int) -> Bool
+  let folder: StoreFolder, history: History, recordings: Recordings
+
+  private var equipment: Equipment, isLoading = (speech: false, cleaner: false)
+  private var take: Take?, writing: Task<Void, Never>?
+  private var cancelled: Take?
+  private var state = State.idle, warning = "", partial = "", notice = "", hasOpenedSettings = false
+
+  /// `isOver`: `KeyListener.end`.
+  public init(
+    _ equipment: Equipment, in folder: StoreFolder, version: String, microphone: any AudioInput, desktop: any Desktop,
+    isOver: @escaping @Sendable (Int) -> Bool
+  ) {
+    (self.equipment, self.folder, self.microphone, self.desktop, self.isOver) = (equipment, folder, microphone, desktop, isOver)
+    history = History(in: folder, version: version)
+    recordings = Recordings(in: folder)
+    live = LiveStatus(in: folder)
+    use(equipment)
+  }
+
+  /// Other settings or models, from the next dictation on. One released before they have loaded waits for them.
+  public func use(_ equipment: Equipment) {
+    queue.async { [self] in
+      self.equipment = equipment
+      isLoading = (true, equipment.cleaner != nil)
+      Task {
+        _ = await equipment.speech.result
+        loaded(equipment) { $0.speech = false }
+      }
+      Task {
+        _ = await equipment.cleaner?.result
+        loaded(equipment) { $0.cleaner = false }
+      }
+      if state == .idle { publish(.idle) }
+    }
+  }
+
+  private func loaded(_ equipment: Equipment, _ change: @escaping @Sendable (inout (speech: Bool, cleaner: Bool)) -> Void) {
+    queue.async { [self] in
+      guard self.equipment.speech == equipment.speech, self.equipment.cleaner == equipment.cleaner else { return }
+      change(&isLoading)
+      if state == .idle || state == .transcribing { publish(state) }  // which no longer says it loads
+    }
+  }
+
+  public func perform(_ command: DictationCommand) {
+    queue.async { [self] in
+      switch command {
+      case .open(let id): open(id)
+      case .show: show()
+      case .drop(let isTap):
+        microphone.stop(keepOpenFor: isTap ? DictationKeys.doubleTap : 0)
+        take = nil
+      case .handsFree(let id):
+        if take?.id != id { open(id) }
+        take?.facts.isHandsFree = true
+        show()
+      case .stop: stop()
+      case .cancel: cancel()
+      case .undo(let id):
+        open(id, after: cancelled)
+        take?.facts.isHandsFree = true
+        show()
+      case .forget:
+        cancelled = nil
+        publish(.idle)
+      }
+    }
+  }
+
+  // MARK: on the queue
+
+  private func open(_ id: Int, after earlier: Take? = nil) {
+    let new = Take(id, app: desktop.frontApp(), after: earlier)
+    do {
+      let name = try microphone.start(
+        hear: { [live] in if let level = new.hear($0) { live.level(level) } },
+        switched: { [weak self] name in self?.queue.async { self?.moved(new, to: name) } })
+      new.facts.microphone = name
+      take = new
+    } catch {
+      take = nil
+      _ = isOver(id)
+      let why = "Microphone unavailable: \(error.localizedDescription)."
+      publish(.error, "\(why) If you just granted Microphone permission, restart v2t.")
+      openMicrophoneSettings()
+    }
+  }
+
+  private func show() {
+    guard let take, !take.facts.isShown else { return }
+    take.facts.isShown = true
+    (cancelled, warning, partial, notice) = (nil, "", "", "")
+    if equipment.settings.pauseMusic { desktop.pauseMusic() }
+    publish(.recording)
+    writing = Task(priority: .userInitiated) { [self, equipment] in await write(take, with: equipment) }
+  }
+
+  private func stop() {
+    guard let take else { return }
+    microphone.stop(keepOpenFor: 0)
+    take.finish()
+    if isLoading.speech || isLoading.cleaner { publish(.transcribing) }  // which says what it waits for
+  }
+
+  private func cancel() {
+    guard let take else { return }  // it had no text and is over already
+    microphone.stop(keepOpenFor: 0)
+    writing?.cancel()
+    take.finish()
+    (cancelled, self.take) = (take, nil)
+    desktop.resumeMusic()
+    publish(.cancelled)
+  }
+
+  private func moved(_ take: Take, to name: String) {
+    take.facts.switchedTo = name
+    guard take === self.take, take.facts.isShown else { return }
+    let text = "Switched to \(name)"
+    notice = text
+    publish(.recording)
+    queue.asyncAfter(deadline: .now() + 4) { [self] in
+      guard notice == text else { return }
+      notice = ""
+      if state == .recording { publish(.recording) }
+    }
+  }
+
+  private func publish(_ state: State, _ error: String = "") {
+    self.state = state
+    let settings = equipment.settings, isWaiting = state == .transcribing && (isLoading.speech || isLoading.cleaner)
+    var status: [String: JSONValue] = [
+      "pid": .int(Int64(ProcessInfo.processInfo.processIdentifier)),
+      "state": .text(isWaiting ? isLoading.speech ? "loading-stt" : "loading-cleanup" : state.rawValue),
+      "stt": .text(equipment.speechLabel), "cleanup": .text(equipment.cleaner == nil ? "off" : equipment.cleanerLabel),
+      "mode": .text(settings.mode), "streaming": true, "live_transcript": .bool(settings.liveTranscript),
+      "reload": true, "restart_signal": "USR2",  // the signals this engine takes, for the app
+      "stt_loading": .bool(isLoading.speech), "cleanup_loading": .bool(isLoading.cleaner),
+      "config": .text(folder.config.path), "error": .text(error), "warning": .text(warning),
+    ]
+    if state == .recording {
+      status["hands_free"] = .bool(take?.facts.isHandsFree == true)
+      if !notice.isEmpty { status["notice"] = .text(notice) }
+      if !partial.isEmpty {
+        let words = partial.split(whereSeparator: \.isWhitespace)
+        status["words"] = .int(Int64(words.count))
+        status["partial"] = .text(Self.end(of: words))
+      }
+    }
+    do { try live.publish(status) } catch { log("Could not write the status: \(error)") }
+  }
+
+  /// The last 80 characters, from the start of a word.
+  private static func end(of words: [Substring]) -> String {
+    let text = words.joined(separator: " ")
+    guard text.count > 80 else { return text }
+    let end = text.suffix(80)
+    return String(end[(end.firstIndex(of: " ").map(end.index(after:)) ?? end.startIndex)...])
+  }
+
+  // MARK: writing a dictation, in a task of its own
+
+  func openMicrophoneSettings() {
+    queue.async { [self] in
+      if !hasOpenedSettings { desktop.openMicrophoneSettings() }
+      hasOpenedSettings = true  // once is enough
+    }
+  }
+
+  /// Says what goes on with `take`, unless another has begun or it was cancelled.
+  func say(_ state: State, of take: Take, partial: String? = nil) {
+    queue.async { [self] in
+      guard take === self.take, partial == nil || self.state == .recording else { return }
+      if let partial { self.partial = partial }
+      publish(state)
+    }
+  }
+
+  private func write(_ take: Take, with equipment: Equipment) async {
+    #if os(macOS)
+      let activity = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Voice2Text dictation")
+      defer { ProcessInfo.processInfo.endActivity(activity) }
+    #endif
+    var problem = "", warning: String?
+    do {
+      warning = try await Dictation(take: take, equipment: equipment, recorder: self).write()
+    } catch is CancellationError {
+      return  // `cancel` has seen to the rest
+    } catch {
+      problem = "\(error)"
+      log("Dictation failed: \(error)")
+    }
+    queue.async { [self, problem, warning] in
+      if !take.facts.isPasted, !isOver(take.id) { return }  // Esc came first, and its command is on the way
+      if self.take === take { self.take = nil }
+      guard self.take?.facts.isShown != true else { return }  // the next one is under way
+      desktop.resumeMusic()
+      self.warning = warning ?? ""
+      publish(problem.isEmpty ? .idle : .error, problem)
+    }
+  }
+}

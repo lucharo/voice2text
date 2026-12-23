@@ -18,6 +18,7 @@ public actor Parakeet: SpeechModel {
   var shortEncoders: [(frames: Int, model: MLModel)] = []
   let vocab: [Int: String]
   var favoured: FavouredTerms?
+  private var terms: [String] = []
   private let pinned: PinnedFiles
   private var lastUsed: ContinuousClock.Instant
 
@@ -71,7 +72,11 @@ public actor Parakeet: SpeechModel {
     return try ContinuousClock().measure { _ = try decode([Float](repeating: 0, count: 16_000)[...]) }
   }
 
-  public func favour(_ terms: [String]) { favoured = FavouredTerms(terms, vocab: vocab) }
+  /// Called before every dictation; only other terms than the last take any time.
+  public func favour(_ terms: [String]) {
+    guard terms != self.terms else { return }
+    (self.terms, favoured) = (terms, FavouredTerms(terms, vocab: vocab))
+  }
 
   private func decode(_ samples: ArraySlice<Float>) throws -> String {
     defer { lastUsed = .now }

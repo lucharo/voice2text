@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreAudio
+import V2TDictation
 
 /// The Mac's microphone, heard at 16 kHz in one channel: what the speech models take.
 ///
@@ -8,7 +9,7 @@ import CoreAudio
 /// device goes away in the middle of a dictation, the new default one takes over.
 ///
 /// `start` can take seconds with a Bluetooth microphone: call it where nothing waits.
-public final class Microphone: @unchecked Sendable {  // what changes is touched on `control` only, but for `ears`
+public final class Microphone: AudioInput, @unchecked Sendable {  // what changes is touched on `control` only, but for `ears`
   public struct Failure: LocalizedError {
     public let errorDescription: String?
     init(_ text: String, _ status: OSStatus = noErr) { errorDescription = status == noErr ? text : "\(text) (Core Audio error \(status))" }

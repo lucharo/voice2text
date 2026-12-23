@@ -19,6 +19,24 @@ public protocol CleanupModel: Sendable {
 public struct CleanupReport: Equatable, Sendable {
   public var chunks = 0, limited = 0, guarded = 0, failed = 0
   public var words = SpokenWordCounts()
+
+  public init() {}
+
+  public static func += (all: inout CleanupReport, part: CleanupReport) {
+    all.chunks += part.chunks
+    all.limited += part.limited
+    all.guarded += part.guarded
+    all.failed += part.failed
+    all.words += part.words
+  }
+}
+
+extension SpokenWordCounts {
+  static func += (all: inout SpokenWordCounts, part: SpokenWordCounts) {
+    all.restored += part.restored
+    all.reverted += part.reverted
+    all.removed += part.removed
+  }
 }
 
 extension CleanupModel {
@@ -47,9 +65,7 @@ extension CleanupModel {
       } else if casual {
         let kept = keepSpokenWords(raw: chunk, clean: written, vocabulary: vocabulary, disfluencies: true)
         parts.append(kept.text)
-        report.words.restored += kept.counts.restored
-        report.words.reverted += kept.counts.reverted
-        report.words.removed += kept.counts.removed
+        report.words += kept.counts
       } else {
         parts.append(written)
       }
