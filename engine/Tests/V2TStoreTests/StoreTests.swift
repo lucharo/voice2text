@@ -13,7 +13,14 @@ struct Golden: Decodable {
   struct History: Decodable {
     let grown: [String], after: [[V2TStore.History.Record]], added: [V2TStore.History.Record], records: [V2TStore.History.Record]
   }
-  let dictionaries: [Dictionary], histories: [History]
+  struct Settings: Decodable { let text: String?, set: [[String]], values: V2TStore.History.Record?, after: String? }
+  struct AppMode: Decodable { let text: String?, set: [[String]], name: String?, bundle: String?, cleans: Bool, why: String }
+  struct RawApps: Decodable { let names: Set<String>, bundles: Set<String> }
+  struct Hotkeys: Decodable {
+    let keys: [String: Int], flags: [String: UInt64], held: [String], reserved: [String: String], languages: [String]
+  }
+  let dictionaries: [Dictionary], histories: [History], settings: [Settings]
+  let app_modes: [AppMode], raw_apps: RawApps, hotkeys: Hotkeys
 
   static let shared = try! JSONDecoder().decode(
     Golden.self, from: Data(contentsOf: Bundle.module.url(forResource: "golden", withExtension: "json")!))
@@ -25,6 +32,9 @@ struct Golden: Decodable {
   #expect(home(["HOME": "/me", "XDG_CONFIG_HOME": "/xdg", "V2T_HOME": ""]) == "/xdg/v2t")
   #expect(home(["HOME": "/me"]) == "/me/.v2t")
   #expect(home(["HOME": "/me", "V2T_HOME": "~/voice"]) == "/me/voice")
+  func config(_ environment: [String: String]) -> String { StoreFolder(environment: environment).config.path }
+  #expect(config(["HOME": "/me"]) == "/me/.v2t/config.toml")
+  #expect(config(["HOME": "/me", "V2T_CONFIG": "~/dotfiles/v2t.toml"]) == "/me/dotfiles/v2t.toml")
 }
 
 @Test func readsAppliesAndRewritesADictionaryAsPythonDoes() throws {

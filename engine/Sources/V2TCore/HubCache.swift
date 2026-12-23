@@ -247,11 +247,11 @@ private final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable
   }
 }
 
-/// A lock file held by one process at a time, the kind Hugging Face's library takes for each file it downloads.
-private struct FileLock {
+/// A lock file held by one process at a time, the kind Python's engine and Hugging Face's library take.
+package struct FileLock {
   private let descriptor: Int32
 
-  init(_ url: URL) async throws {
+  package init(_ url: URL) async throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     descriptor = open(url.path, O_RDWR | O_CREAT, 0o644)
     guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
@@ -263,5 +263,5 @@ private struct FileLock {
     }
   }
 
-  func release() { close(descriptor) }
+  package func release() { close(descriptor) }
 }

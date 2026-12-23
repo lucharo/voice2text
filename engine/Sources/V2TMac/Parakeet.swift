@@ -9,20 +9,38 @@ public struct EngineError: Error, CustomStringConvertible {
 }
 
 /// Parakeet v3's four Core ML models, run as v2t/coreml.py's `CoreMLParakeet` runs them: the preprocessor on the CPU,
-/// the rest on the CPU and Neural Engine, audio up to 5 s and 8 s through the shorter encoder windows when given.
+/// the rest on the CPU and Neural Engine, audio up to 5 s and 8 s through the shorter encoder windows when given. Bark
+/// 3.0 Pro, a fine-tune of it for English, runs the same way: `init(bark:)`.
 public actor Parakeet: SpeechModel {
-  public nonisolated let cutter = PieceCutter.mac
+  public nonisolated let cutter: PieceCutter
   static let window = 240_000
 
   let preprocessor, encoder, decoder, jointModel: MLModel
-  var shortEncoders: [(frames: Int, model: MLModel)] = []
+  /// Each with the longest audio it covers and the frames it takes, in frames of 10 ms, shortest first.
+  var shortEncoders: [(covers: Int, takes: Int, model: MLModel)] = []
   let vocab: [Int: String]
+  /// Samples of silence put before each piece.
+  let lead: Int
   var favoured: FavouredTerms?
   private let pinned: PinnedFiles
   private var lastUsed: ContinuousClock.Instant
 
   /// Ready for a recording of any length with the 15 s window alone; `add` brings the shorter ones.
-  public init(models: URL) throws {
+  public init(models: URL) throws { try self.init(models: models, cutter: .mac, lead: 0) }
+
+  /// Bark 3.0 Pro, from `barkFolder`. A quarter of a second of silence goes before each piece, as in its makers' tests, so
+  /// its pieces are that much shorter than Parakeet's. Its 8 s window is a part of its encoder.
+  @available(macOS 15, *)
+  public init(bark: URL) throws {
+    try self.init(models: bark, cutter: PieceCutter(searchSeconds: 2.75), lead: 4_000)
+    let short = try load(bark.appendingPathComponent("Encoder_v2.mlmodelc"), function: "short8")
+    shortEncoders = [(covers: 801, takes: 1501, model: short)]
+  }
+
+  private init(models: URL, cutter: PieceCutter, lead: Int) throws {
+    precondition(cutter.longestPiece + lead <= Self.window, "a piece must fit the window")
+    self.cutter = cutter
+    self.lead = lead
     let others = PinnedFiles.mappedByCoreML()
     preprocessor = try load(models.appendingPathComponent("Preprocessor.mlmodelc"), .cpuOnly)
     encoder = try load(models.appendingPathComponent("Encoder_v2.mlmodelc"))
@@ -37,9 +55,9 @@ public actor Parakeet: SpeechModel {
   /// Takes one more of the shorter windows into use, from the encoder `shortEncoder` found. The first time macOS prepares
   /// it for the Neural Engine, for up to a minute, which a dictation would wait for: another process does that first.
   public func add(_ window: ShortWindow, from short: URL) throws {
-    guard !shortEncoders.contains(where: { $0.frames == window.frames }) else { return }
-    shortEncoders.append((window.frames, try load(short, function: window.rawValue)))
-    shortEncoders.sort { $0.frames < $1.frames }
+    guard !shortEncoders.contains(where: { $0.covers == window.frames }) else { return }
+    shortEncoders.append((window.frames, window.frames, try load(short, function: window.rawValue)))
+    shortEncoders.sort { $0.covers < $1.covers }
   }
 
   /// The folder with the models: FluidAudio's own when it has them, as in v2t/coreml.py, else Hugging Face's cache, with
@@ -49,12 +67,19 @@ public actor Parakeet: SpeechModel {
     return try await HubCache().folder(of: .parakeet, elsewhere: fluidAudio, progress: progress)
   }
 
+  /// The folder with Bark 3.0 Pro's models: the one Python's engine built under `root`, v2t's own folder for models, else
+  /// Hugging Face's cache, with 0.64 GB downloaded the first time.
+  public static func barkFolder(under root: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }) async throws -> URL {
+    let built = root.appending(path: "underdog-bark-3.0-pro-coreml")
+    return try await HubCache().folder(of: .bark, elsewhere: built, progress: progress)
+  }
+
   /// The encoder whose shorter windows make a short dictation quicker, for the models in `folder`: the one Python's engine
   /// made under `root`, v2t's own folder for models, else made there now. Nil before macOS 15 and for another version of
   /// the model, which then run every piece in the 15 s window.
-  public static func shortEncoder(for folder: URL, under root: URL) throws -> URL? {
+  public static func shortEncoder(for folder: URL, under root: URL) async throws -> URL? {
     guard #available(macOS 15, *) else { return nil }
-    return try ShortWindows.encoder(for: folder, under: root)
+    return try await ShortWindows.encoder(for: folder, under: root)
   }
 
   /// Text for 16 kHz mono samples of any length, one window per piece.
@@ -71,20 +96,22 @@ public actor Parakeet: SpeechModel {
     return try ContinuousClock().measure { _ = try decode([Float](repeating: 0, count: 16_000)[...]) }
   }
 
-  public func favour(_ terms: [String]) { favoured = FavouredTerms(terms, vocab: vocab) }
+  /// Bark favours nothing: its joint model names only its best token.
+  public func favour(_ terms: [String]) { favoured = namesCandidates ? FavouredTerms(terms, vocab: vocab) : nil }
+  private var namesCandidates: Bool { jointModel.modelDescription.outputDescriptionsByName["top_k_ids"] != nil }
 
   private func decode(_ samples: ArraySlice<Float>) throws -> String {
     defer { lastUsed = .now }
     let audio = try zeros([1, Self.window])
     samples.withUnsafeBufferPointer { from in
-      floats(audio).update(from: from.baseAddress!, count: from.count)
+      (floats(audio) + lead).update(from: from.baseAddress!, count: from.count)
     }
-    let mel = try run(preprocessor, ["audio_signal": audio, "audio_length": int(samples.count)])
+    let mel = try run(preprocessor, ["audio_signal": audio, "audio_length": int(lead + samples.count)])
     let length = try array(mel, "mel_length"), frames = length[0].intValue
     let features = try array(mel, "mel")
     let encoded: MLFeatureProvider
-    if let short = shortEncoders.first(where: { frames <= $0.frames }) {
-      encoded = try run(short.model, ["mel": pick(features, frames: 0..<short.frames), "mel_length": length])
+    if let short = shortEncoders.first(where: { frames <= $0.covers }) {
+      encoded = try run(short.model, ["mel": pick(features, frames: 0..<short.takes), "mel_length": length])
     } else {
       encoded = try run(encoder, ["mel": features, "mel_length": length])
     }
