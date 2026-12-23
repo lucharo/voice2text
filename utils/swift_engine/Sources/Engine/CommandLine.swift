@@ -25,7 +25,7 @@ public func runEngine(_ arguments: [String], clean: ((String) throws -> [String:
   let parakeet = try Parakeet(models: folder)
   if var short {
     if short.pathExtension != "mlmodelc" {
-      guard let made = try Parakeet.shortEncoder(for: folder, under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
+      guard let made = try await Parakeet.shortEncoder(for: folder, under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
       short = made
     }
     for window in ShortWindow.allCases { try await parakeet.add(window, from: short) }

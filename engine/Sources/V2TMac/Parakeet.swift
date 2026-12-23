@@ -52,9 +52,9 @@ public actor Parakeet: SpeechModel {
   /// The encoder whose shorter windows make a short dictation quicker, for the models in `folder`: the one Python's engine
   /// made under `root`, v2t's own folder for models, else made there now. Nil before macOS 15 and for another version of
   /// the model, which then run every piece in the 15 s window.
-  public static func shortEncoder(for folder: URL, under root: URL) throws -> URL? {
+  public static func shortEncoder(for folder: URL, under root: URL) async throws -> URL? {
     guard #available(macOS 15, *) else { return nil }
-    return try ShortWindows.encoder(for: folder, under: root)
+    return try await ShortWindows.encoder(for: folder, under: root)
   }
 
   /// Text for 16 kHz mono samples of any length, one window per piece.
