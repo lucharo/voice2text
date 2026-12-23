@@ -268,6 +268,18 @@ private final class Keyboard {
     #expect(board.down(m, control, at: 102))
   }
 
+  @Test func theLateReleaseOfAReplacedShortcutEndsNoOtherHold() throws {
+    let board = try Keyboard("ctrl+m")
+    _ = board.down(m, control, at: 100)
+    #expect(board.send(.modifier, 59, at: 101).commands == [.show, .stop])
+    _ = board.end(1)
+    board.keys.hotkey = try Hotkey("fn")
+    #expect(board.press(at: 102) == [.open(2)])
+    let late = board.send(.up, m, fn, at: 103)
+    #expect(late.isKept && late.commands == [.show])
+    #expect(board.release(at: 104) == [.stop])
+  }
+
   @Test func leavesTheHotkeyToSettingsWhileItRecordsAShortcut() throws {
     let held = try Keyboard()
     held.isPaused = true
@@ -296,6 +308,14 @@ private final class Keyboard {
     #expect(board.send(.down, z, command, at: 104).commands == [.undo(3)])
     #expect(!board.down(z, command, at: 105), "nothing to undo")
     #expect(!board.down(z, command, repeats: true, at: 106))
+  }
+
+  @Test func aReleaseWhosePressWasMissedIsTheApps() throws {
+    let board = try Keyboard()
+    _ = (board.press(at: 100), board.down(escape, at: 101))
+    #expect(board.up(escape, at: 101.1) && !board.up(escape, at: 102))
+    _ = board.down(z, command, at: 103)
+    #expect(board.up(z, command, at: 103.1) && !board.up(z, command, at: 104))
   }
 
   @Test func endsAHoldWhoseReleaseWasMissed() throws {
