@@ -55,9 +55,9 @@ public struct UserDictionary: Sendable {
     where line.drop(while: \.isWhitespace).hasPrefix("#") && !header.contains(line) {
       lines.append(String(line))
     }
-    var seen = Set<String>()
-    lines += terms.filter { seen.insert($0.lowercased()).inserted }
-    lines += replacements.map { "\($0.heard) => \($0.written)" }.filter { seen.insert($0.lowercased()).inserted }
+    var seen = Set<[UnicodeScalar]>()
+    lines += terms.filter { seen.insert(DictionaryText.folded($0)).inserted }
+    lines += replacements.map { "\($0.heard) => \($0.written)" }.filter { seen.insert(DictionaryText.folded($0)).inserted }
     return lines.joined(separator: "\n") + "\n"
   }
 

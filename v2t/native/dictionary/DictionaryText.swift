@@ -55,20 +55,24 @@ enum DictionaryText {
   /// (`SpelledAcronyms.heardPattern`), since the dictation's own spelled-out acronyms are joined before this runs, as in
   /// Python (`apply_replacements`).
   static func apply(_ replacements: [(heard: String, written: String)], to input: String) -> (text: String, fired: [String]) {
-    var seen = Set<String>()
-    let ordered = replacements.filter { seen.insert($0.heard.lowercased()).inserted }.sorted { a, b in
+    var seen = Set<[UnicodeScalar]>()
+    let ordered = replacements.filter { seen.insert(folded($0.heard)).inserted }.sorted { a, b in
       let (x, y) = (a.heard.unicodeScalars, b.heard.unicodeScalars)
       if x.count != y.count { return x.count > y.count }
-      return a.heard.lowercased().unicodeScalars.map(\.value).lexicographicallyPrecedes(b.heard.lowercased().unicodeScalars.map(\.value))
+      return folded(a.heard).lexicographicallyPrecedes(folded(b.heard))
     }
     var out = input, fired: [String] = []
     for (heard, written) in ordered {
       let pattern = "(?<!\\w)" + SpelledAcronyms.heardPattern(heard) + "(?!\\w)"
       guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
       let changed = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: NSRegularExpression.escapedTemplate(for: written))
-      if changed != out { fired.append("\(heard) => \(written)") }
+      if !changed.unicodeScalars.elementsEqual(out.unicodeScalars) { fired.append("\(heard) => \(written)") }
       out = changed
     }
     return (out, fired)
   }
+
+  /// A word ignoring case, one code point at a time as Python compares text: Swift takes "é" and "e" with an accent of
+  /// its own for the same.
+  static func folded(_ word: String) -> [UnicodeScalar] { Array(word.lowercased().unicodeScalars) }
 }

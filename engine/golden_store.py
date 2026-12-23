@@ -51,6 +51,9 @@ DICTIONARIES = [
     ),
     # the longest heard side first, counted in code points; then alphabetically
     ("ab => 1\nba => 2\nabc => 3\n1 => ab\nfjord => Fjord\ncafe\u0301 => latte\n", [], [], ["abc ab ba 1", "fjord cafe\u0301"]),
+    # an accent as a letter of its own or on its letter: two entries, as Python sees them
+    ("Zo\u00eb\nZoe\u0308\nblas\u00e9 => one\nblase\u0301 => two\nn\u0303 => \u00f1\n", ["zo\u00eb", "Rene\u0301", "Ren\u00e9"], [],
+     ["blas\u00e9 blase\u0301", "n\u0303"]),
     ("日本 => Japan\n東京\nñandú => rhea\n", ["東京"], [], ["日本 の Ñandú", "日本語"]),
 ]
 

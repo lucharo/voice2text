@@ -272,6 +272,53 @@
    "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nab => 1\nba => 2\nabc => 3\n1 => ab\nfjord => Fjord\ncafé => latte\n"
   },
   {
+   "text": "Zoë\nZoë\nblasé => one\nblasé => two\nñ => ñ\n",
+   "terms": [
+    "Zoë",
+    "Zoë"
+   ],
+   "replacements": [
+    [
+     "blasé",
+     "one"
+    ],
+    [
+     "blasé",
+     "two"
+    ],
+    [
+     "ñ",
+     "ñ"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "blasé blasé",
+     "written": "one two",
+     "fired": [
+      "blasé => two",
+      "blasé => one"
+     ]
+    },
+    {
+     "spoken": "ñ",
+     "written": "ñ",
+     "fired": [
+      "ñ => ñ"
+     ]
+    }
+   ],
+   "add": {
+    "terms": [
+     "zoë",
+     "René",
+     "René"
+    ],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nZoë\nZoë\nRené\nRené\nblasé => one\nblasé => two\nñ => ñ\n"
+  },
+  {
    "text": "日本 => Japan\n東京\nñandú => rhea\n",
    "terms": [
     "東京"
