@@ -14,6 +14,13 @@ extension Desk {
     say(wakePhrase...wakePhrase)
     pause()
   }
+  /// Until the pill shows `words`. The room goes on meanwhile, louder than silence, as the words come with the next sound.
+  fileprivate func shows(_ words: String) async throws {
+    try await eventually("it shows \(words)") {
+      ownMicrophone.send([Float](repeating: 0.03, count: 1600))
+      return status["partial"].map { "\($0)".contains(words) } == true
+    }
+  }
   /// Until it has taken what was said so far.
   fileprivate func listens() { _ = recorder.wake.floor }
 
@@ -45,8 +52,8 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
       try await desk.reaches("recording")
       #expect(desk.status["hands_free"] == true)
       desk.say(1...20)
+      try await desk.shows("sentence 20 ")
       desk.pause(2)  // of the three that end it
-      try await eventually("it has written that down") { desk.status["partial"].map { "\($0)".contains("sentence 20 ") } == true }
       desk.say(21...21)
       desk.pause(3)
       try await desk.reaches("idle")
@@ -129,7 +136,8 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
       desk.sayPhrase()
       try await desk.reaches("recording")
       desk.say(1...1)
-      try await eventually("its words, not the phrase") { desk.status["partial"] == .text(sentence(1)) }
+      try await desk.shows("sentence 1 ")
+      #expect(desk.status["partial"] == .text(sentence(1)), "its words, not the phrase")
       desk.hand.escape()
       try await desk.reaches("cancelled")
       #expect(desk.microphone.openAfterStops == [], "that is another's")
