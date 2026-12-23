@@ -244,6 +244,16 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(mic.begins == 1)
   }
 
+  /// The keyboard loads the model picked in the app, Nemotron or Cohere Nano; with Parakeet, or before the app has said
+  /// which, dictation goes through the app.
+  @Test(arguments: [("nemotron", SpeechEngine.Model.nemotron), ("cohereNano", .cohereNano), ("parakeet", nil), ("newer", nil), (nil, nil)]
+    as [(String?, SpeechEngine.Model?)])
+  func theKeyboardLoadsTheModelPickedInTheApp(saved: String?, expected: SpeechEngine.Model?) {
+    defaults.set(saved, forKey: DictationChannel.speechModelKey)
+
+    #expect(SpeechLoader.picked(defaults: defaults) == expected)
+  }
+
   /// While the keyboard loads the model it marks it, so the app's Delete waits; the mark goes when the load ends.
   @Test func theLoadIsMarkedWhileItRuns() async throws {
     let speech = WordsSpeech("hello", holdLoad: true)

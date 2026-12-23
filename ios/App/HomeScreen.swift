@@ -623,7 +623,7 @@ struct AdvancedPage: View {
       Section("Microphone") {
         WarmLengthRow()
         MicrophoneRow()
-        if dictation.speech == .nemotron {
+        if SpeechLoader.runs(dictation.speech) {
           Toggle("Dictate in the keyboard", isOn: $keyboardRecordsItself)
             .accessibilityIdentifier("v2t.keyboardRecordsItself")
         }
@@ -662,9 +662,6 @@ struct SpeechModelSection: View {
       ModelCard()
     } header: {
       Text("Speech model")
-    } footer: {
-      // a limit, not an explanation
-      if choices.contains(.cohereNano) { Text("With Cohere Nano, Dictate in the keyboard is off.") }
     }
   }
 
@@ -745,7 +742,7 @@ struct CleanupModelSection: View {
       Text("Cleanup model")
     } footer: {
       // a limit, not an explanation: kept
-      if dictation.speech == .nemotron {
+      if SpeechLoader.runs(dictation.speech) {
         Text("With faster cleanup picked, Dictate in the keyboard gives the words as heard, plus your dictionary's replacements: the keyboard can't run it.")
           .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
       }

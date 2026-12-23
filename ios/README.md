@@ -84,7 +84,7 @@ keyboard its own audio engine, so it records through a hidden web view (WebKit c
 it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
 while iOS keeps the keyboard running. The same pieces while recording, cleanup and dictionary replacements apply,
 and nothing leaves the device. Either way the keyboard needs Full Access: without it the mic key only says so. Only
-Nemotron devices dictate this way; elsewhere, and whenever the keyboard cannot record (the model not downloaded or
+Nemotron and Cohere Nano dictate this way; with Parakeet, and whenever the keyboard cannot record (the model not downloaded or
 failing to load, Lockdown Mode or WebKit refusing the microphone, "This iPhone" chosen while another input takes
 over), the app records:
 
@@ -359,8 +359,8 @@ and deletes the old model's folder. A failed download leaves the old model in us
 
 Devices whose default is Nemotron can pick Cohere Transcribe 2 Nano instead, in **Settings › Advanced › Speech model**
 (`Recommendation.speechChoices`; numbers in `internal/faq-evidence.md`). It uses the same switch but keeps both models'
-files, so going back is quick. With several languages ticked, Nano finds the one spoken. The keyboard can load only
-Nemotron, so with Nano it records through the app. Deleting the speech model deletes both, and the next download is the
+files, so going back is quick. With several languages ticked, Nano finds the one spoken. The keyboard loads
+either for **Dictate in the keyboard**, one at a time (`SpeechLoader.runs`). Deleting the speech model deletes both, and the next download is the
 device's default.
 
 Model files come from Hugging Face at pinned revisions (`Packages/V2TSpeech/Sources/V2TSpeech/SpeechEngine.swift`).

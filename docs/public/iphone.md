@@ -45,8 +45,8 @@ failed to load on the A16 chip (as in the iPhone 14 Pro and 15)
 has not been tried there. iPads follow the same rule.
 
 Where the default is Nemotron, **Advanced** › **Speech model** also offers Cohere Transcribe 2 Nano (454 MB). It got a
-fifth fewer words wrong on 90 real dictations, tested on a Mac, and takes up to 0.2 s longer. **Dictate in the keyboard**
-is off while you use it. Both models stay on the device, so you can switch back at once.
+fifth fewer words wrong on 90 real dictations, tested on a Mac, and takes up to 0.2 s longer.
+Both models stay on the device, so you can switch back at once.
 
 The **Speech model** section shows what your device got and why, says so when your iPhone model is untested, and links to
 **How we chose this model**. When a better model comes out, a line at the top of the app offers it: tap
@@ -94,7 +94,7 @@ already listening: go back to your app (tap ◀ at the top left, or swipe right 
 edge) and keep talking. iOS gives v2t no way to send you back. From then on the session stays on,
 and the keyboard records without leaving your app. It needs Full Access for this.
 
-If you use the Nemotron speech model, **Settings › Advanced › Dictate in the keyboard** lets you
+If you use the Nemotron or Cohere speech model, **Settings › Advanced › Dictate in the keyboard** lets you
 start and finish a dictation in the same field with **Keep the mic ready** off. If the keyboard
 can't use the microphone, it opens v2t as above. If you lock the screen or leave the app during
 an in-keyboard recording, the recording stops and is kept in History.

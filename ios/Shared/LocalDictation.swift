@@ -7,6 +7,8 @@ import V2TSpeech
 /// for it. Loading only ever reads the files the app downloaded; it never downloads.
 @MainActor final class SpeechLoader {
   let model: any SpeechModel
+  /// Which model that is, to notice the user picking another one while this keyboard process still holds it.
+  let speech: SpeechEngine.Model
   private let language: () -> String
   private var loading: Task<Void, Error>?
   private(set) var isReady = false
@@ -19,9 +21,10 @@ import V2TSpeech
   /// load of any length keeps Delete waiting while a keyboard that ended mid-use stops refreshing and goes stale.
   private let markRefresh: TimeInterval
 
-  init(model: any SpeechModel, language: @escaping () -> String = { Settings.shared.speechLanguage },
+  init(model: any SpeechModel, speech: SpeechEngine.Model = .nemotron, language: @escaping () -> String = { Settings.shared.speechLanguage },
        defaults: UserDefaults = Settings.shared.defaults, markRefresh: TimeInterval = 30) {
     self.model = model
+    self.speech = speech
     self.language = language
     self.defaults = defaults
     self.markRefresh = markRefresh
@@ -84,15 +87,23 @@ import V2TSpeech
     try await loading?.value
   }
 
+  /// The models a keyboard loads: int8 Core ML on the Neural Engine, which keeps their weights outside the keyboard's
+  /// memory. Nemotron inside a keyboard on an iPhone 16 Pro: 54 MB footprint after loading, 154 MB still available.
+  /// Cohere Nano added 12 to 49 MB to an app's footprint on the same phone (five loads); inside a keyboard its memory is
+  /// not measured yet, and the debug log's `local-dictation` line gives it. Parakeet devices keep opening the app.
+  static func runs(_ speech: SpeechEngine.Model) -> Bool { speech == .nemotron || speech == .cohereNano }
+
+  /// The model the app uses now, when the keyboard can load it too.
+  static func picked(defaults: UserDefaults = Settings.shared.defaults) -> SpeechEngine.Model? {
+    SpeechEngine.Model(rawValue: defaults.string(forKey: DictationChannel.speechModelKey) ?? "").flatMap { runs($0) ? $0 : nil }
+  }
+
   /// The keyboard's loader for the model the app downloaded, or nil when the keyboard should leave dictation to the
-  /// app: no App Group, the model's files incomplete, or a model the keyboard was never measured with. Only Nemotron (int8 Core ML on the Neural Engine, which keeps its
-  /// weights outside the keyboard's memory) was measured inside a keyboard: 54 MB footprint after loading on an
-  /// iPhone 16 Pro, with 154 MB available. Parakeet devices keep opening the app.
+  /// app: no App Group, the model's files incomplete, or a model the keyboard does not load.
   static func forThisDevice(defaults: UserDefaults = Settings.shared.defaults) -> SpeechLoader? {
-    guard let speech = SpeechEngine.Model(rawValue: defaults.string(forKey: DictationChannel.speechModelKey) ?? ""),
-          speech == .nemotron, let models = SpeechEngine.modelsDirectory(appGroup: Settings.group),
+    guard let speech = picked(defaults: defaults), let models = SpeechEngine.modelsDirectory(appGroup: Settings.group),
           SpeechEngine.isComplete(speech)(SpeechEngine.modelFolder(for: speech, in: models)) else { return nil }
-    return SpeechLoader(model: SpeechEngine(speech: speech, modelsDirectory: models))
+    return SpeechLoader(model: SpeechEngine(speech: speech, modelsDirectory: models), speech: speech)
   }
 
   /// Memory the system still lets this process use, in MB: a keyboard over its limit is ended at once.

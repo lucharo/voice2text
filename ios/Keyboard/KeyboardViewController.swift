@@ -1190,9 +1190,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     guard Settings.shared.keyboardRecordsItself else { return off("records through v2t") }
     let defaults = Settings.shared.defaults
     guard !defaults.bool(forKey: DictationChannel.modelMissingKey) else { return off("no model") }
-    // The selected model can change while this keyboard process still holds a loaded Nemotron.
-    guard defaults.string(forKey: DictationChannel.speechModelKey) == SpeechEngine.Model.nemotron.rawValue else {
-      return off("model not usable here")
+    guard let picked = SpeechLoader.picked(defaults: defaults) else { return off("model not usable here") }
+    // The user picked another model while this keyboard process still holds the last one: let go of it before the new
+    // one loads, as the keyboard has no room for two.
+    if let held = Self.speech, held.speech != picked {
+      dictation.local = nil
+      Self.speech = nil
     }
     if Self.speech == nil {
       guard SpeechLoader.hasRoom else { return off("memory") }
@@ -1235,6 +1238,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if let l = Self.speech?.loadSeconds { fields.append(.init("load_s", .d(l))) }
     // whether Apple Intelligence answers inside the keyboard, where cleanup runs for this path
     fields.append(.init("ai_available", .b(AppleIntelligenceStatus.current.available)))
+    if let speech = Self.speech { fields.append(.init("model", .s(speech.speech.rawValue))) }
     dlog("local-dictation", fields)
   }
 
