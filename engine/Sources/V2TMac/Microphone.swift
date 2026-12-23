@@ -9,14 +9,13 @@ import V2TDictation
 /// device goes away in the middle of a dictation, the new default one takes over.
 ///
 /// `start` can take seconds with a Bluetooth microphone: call it where nothing waits.
-public final class Microphone: AudioInput, @unchecked Sendable {  // what changes is touched on `control` only, but for `ears`
+public final class Microphone: AudioInput, @unchecked Sendable {  // what changes is touched on `control` only
   public struct Failure: LocalizedError {
     public let errorDescription: String?
     init(_ text: String, _ status: OSStatus = noErr) { errorDescription = status == noErr ? text : "\(text) (Core Audio error \(status))" }
   }
 
   private let control = DispatchQueue(label: "v2t.microphone", qos: .userInteractive)
-  private let ears = Ears()
   private var input: InputDevice?, switched: (@Sendable (String) -> Void)?, closing: DispatchWorkItem?
   private var defaultChanged: PropertyListener?
 
@@ -34,10 +33,10 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
       let device = try InputDevice.defaultID()
       if input?.id != device || input?.isAlive != true {
         close()
-        input = try InputDevice(device, ears: ears, lost: replaceOnceLost)
+        input = try InputDevice(device, lost: replaceOnceLost)
       }
       self.switched = switched
-      ears.hear = hear
+      input!.ears.hear = hear
       return input!.name
     }
   }
@@ -46,8 +45,8 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
 
   /// Hears nothing more, from here on. The device stays open for `seconds`, so that a `start` by then has no wait.
   public func stop(keepOpenFor seconds: Double = 0) {
-    ears.hear = nil
     control.sync {
+      input?.ears.hear = nil
       switched = nil
       closing?.cancel()
       let work = DispatchWorkItem { [weak self] in self?.close() }
@@ -59,6 +58,7 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
   private func close() {
     guard let input else { return }
     self.input = nil
+    input.ears.hear = nil  // it runs on for a moment, and the next dictation may have begun by then
     DispatchQueue.global(qos: .userInitiated).async { input.close() }  // about 0.1 s, and nothing here waits for it
   }
 
@@ -72,14 +72,16 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
   /// A microphone switched off: the dictation goes on with the one macOS has moved to, now or once it has.
   private func replaceLostInput() {
     guard let switched, let lost = input, !lost.isAlive, let device = try? InputDevice.defaultID(), device != lost.id else { return }
-    guard let next = try? InputDevice(device, ears: ears, lost: replaceOnceLost) else { return }
+    guard let next = try? InputDevice(device, lost: replaceOnceLost) else { return }
+    let hear = lost.ears.hear
     close()
+    next.ears.hear = hear
     input = next
     switched(next.name)
   }
 }
 
-/// Who gets the audio now. Its lock lets a `stop` wait for a block already on its way.
+/// Who gets a device's audio now. Its lock lets a `stop` wait for a block already on its way.
 private final class Ears: @unchecked Sendable {
   private let lock = NSLock()
   private var current: (@Sendable ([Float]) -> Void)?
@@ -93,7 +95,7 @@ private final class Ears: @unchecked Sendable {
 
 /// One device, open.
 private final class InputDevice: @unchecked Sendable {  // `converter` is touched on `audio` only
-  let id: AudioDeviceID, name: String
+  let id: AudioDeviceID, name: String, ears = Ears()
   private let audio = DispatchQueue(label: "v2t.microphone.audio", qos: .userInteractive)
   private var converter: SpeechAudio?, process: AudioDeviceIOProcID?, listeners: [PropertyListener] = []
 
@@ -104,7 +106,7 @@ private final class InputDevice: @unchecked Sendable {  // `converter` is touche
     return id
   }
 
-  init(_ id: AudioDeviceID, ears: Ears, lost: @escaping @Sendable () -> Void) throws {
+  init(_ id: AudioDeviceID, lost: @escaping @Sendable () -> Void) throws {
     self.id = id
     var name: Unmanaged<CFString>?
     _ = read(id, kAudioObjectPropertyName, into: &name)
@@ -118,7 +120,7 @@ private final class InputDevice: @unchecked Sendable {  // `converter` is touche
       },
       PropertyListener(id, kAudioDevicePropertyDeviceIsAlive, on: audio, lost),
     ]
-    var status = AudioDeviceCreateIOProcIDWithBlock(&process, id, audio) { [weak self] _, input, _, _, _ in
+    var status = AudioDeviceCreateIOProcIDWithBlock(&process, id, audio) { [weak self, ears] _, input, _, _, _ in
       if let samples = self?.converter?.convert(input), !samples.isEmpty { ears(samples) }
     }
     if status == noErr { status = AudioDeviceStart(id, process) }
