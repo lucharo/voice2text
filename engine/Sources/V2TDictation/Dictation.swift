@@ -25,7 +25,7 @@ struct Dictation {
   /// Follows the recording to its end, then writes and pastes it. Gives a warning where the microphone seems to have heard no
   /// speech. Throws why nothing was pasted, or `CancellationError`.
   func write() async throws -> String? {
-    async let _ = equipment.wake()
+    async let _ = equipment.wake(cleans)
     var early = EarlyCleanup(), transcriber: PieceTranscriber?
     let speech = await equipment.speech.result
     if case .success(let model) = speech {
@@ -182,11 +182,7 @@ struct Dictation {
   // MARK: what is kept
 
   private func keep(_ samples: [Float], from date: Date) -> URL? {
-    guard settings.keepLastAudio, settings.keepAudioCount > 0 else {
-      recorder.recordings.deleteAll()
-      return nil
-    }
-    do { return try recorder.recordings.keep(samples, from: date, count: settings.keepAudioCount) } catch {
+    do { return try recorder.recordings.keep(samples, from: date, count: settings.keepLastAudio ? settings.keepAudioCount : 0) } catch {
       log("Could not keep the recording's audio: \(error)")
       return nil
     }
