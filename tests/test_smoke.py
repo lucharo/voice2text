@@ -2387,6 +2387,20 @@ class V2TSmokeTests(unittest.TestCase):
             (3, 1120000, 0),
         )
 
+    def test_a_cut_finds_the_quietest_moment_of_a_faint_pause_after_loud_speech(self):
+        # the pause's energy is a billionth of the speech's before it, too little for float32 sums to hold
+        rng = np.random.default_rng(1)
+        audio = rng.normal(0, 0.2, 40 * 16000).astype(np.float32)
+        audio[26 * 16000 : 29 * 16000] = rng.normal(0, 0.0005, 3 * 16000)
+        audio[28 * 16000 : 28 * 16000 + 1600] = 0.0
+        decoded: list[int] = []
+        pieces = backends.PieceDecoder(lambda piece: decoded.append(piece.size) or "", 16000)
+        pieces.add(audio)
+
+        pieces.finish()
+
+        self.assertEqual(decoded, [28 * 16000 + 800, 12 * 16000 - 800])
+
     def test_a_piece_with_no_words_leaves_no_gap_in_the_text(self):
         replies = iter(["first", "  ", "third"])
         pieces = backends.PieceDecoder(lambda piece: next(replies), 16000)
@@ -11444,7 +11458,14 @@ class V2TSmokeTests(unittest.TestCase):
                 path_a = coreml_windows.ensure_short_encoder(folder)
                 self.assertIsNotNone(path_a)
                 self.assertEqual(len(compile_calls), 1)
-                # Second call for model A hits cache without recompiling.
+                # Second call for model A hits cache without recompiling or reading its weights again.
+                with mock.patch.object(
+                    coreml_windows, "_file_sha256", side_effect=AssertionError("read the weights")
+                ):
+                    self.assertEqual(coreml_windows.ensure_short_encoder(folder), path_a)
+                self.assertEqual(len(compile_calls), 1)
+                # A damaged record only costs a read.
+                (cache_root / "source-weights.json").write_text("[]", encoding="utf-8")
                 self.assertEqual(coreml_windows.ensure_short_encoder(folder), path_a)
                 self.assertEqual(len(compile_calls), 1)
                 # Model B builds into its own immutable directory; model A stays intact.
@@ -11459,13 +11480,23 @@ class V2TSmokeTests(unittest.TestCase):
                 self.assertTrue(
                     os.path.samefile(src_enc_b / "weights" / "weight.bin", path_b / "weights" / "weight.bin")
                 )
+                # New weights of the same size at the same path are read again, so they get their own copy.
+                active_weights[0] = b"weights-data-555"
+                source = src_enc_b / "weights" / "weight.bin"
+                staged = root / "new-weights.bin"
+                staged.write_bytes(active_weights[0])
+                os.replace(staged, source)
+                path_c = coreml_windows.ensure_short_encoder(folder_b)
+                self.assertNotIn(path_c, (path_a, path_b))
+                self.assertEqual((path_c / "weights" / "weight.bin").read_bytes(), active_weights[0])
+                self.assertEqual(len(compile_calls), 3)
                 # Changing model.mil produces a fresh fingerprint and cache path.
                 (src_enc_b / "model.mil").write_text(
                     coreml_windows._HEADER_SIG + "\n// changed\n", encoding="utf-8"
                 )
                 path_b2 = coreml_windows.ensure_short_encoder(folder_b)
-                self.assertNotEqual(path_b2, path_b)
-                self.assertEqual(len(compile_calls), 3)
+                self.assertNotIn(path_b2, (path_b, path_c))
+                self.assertEqual(len(compile_calls), 4)
 
             # Direct _MLModelProxy runtime forwards function_name without importing coremltools.
             proxy_calls: list[tuple] = []
