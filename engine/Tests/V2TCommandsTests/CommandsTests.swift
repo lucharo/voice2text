@@ -116,8 +116,9 @@ private final class Desk: @unchecked Sendable {
     let pid = engine.processIdentifier
     // the engine holds this lock; here the test does so for it
     let lock = try FileHandle(forUpdating: desk[".v2t/run/v2t.lock"])
-    #expect(flock(lock.fileDescriptor, LOCK_EX | LOCK_NB) == 0)
     try lock.write(contentsOf: Data("\(pid)".utf8))
+    #expect(RunLock.holder(in: desk.store) == nil, "one that has ended leaves its number")
+    #expect(flock(lock.fileDescriptor, LOCK_EX | LOCK_NB) == 0)
     try LiveStatus(in: desk.store).publish([
       "pid": .int(Int64(pid)), "state": "recording", "stt": "a|b", "cleanup": "off", "mode": "casual", "warning": "low\n input",
     ])
@@ -130,9 +131,11 @@ private final class Desk: @unchecked Sendable {
 }
 
 @Test func leavesInstructionsItCannotReadAlone() throws {
-  let desk = try Desk([".claude/CLAUDE.md/a folder": "x"])
+  let desk = try Desk([".claude/CLAUDE.md": "mine\n"]), files = FileManager.default, file = desk[".claude/CLAUDE.md"].path
+  try files.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
   #expect(throws: (any Error).self) { try desk.run(["agents", "install", "line", "claude"]) }
-  #expect(desk.text(".claude/CLAUDE.md/a folder") == "x")
+  try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+  #expect(desk.text(".claude/CLAUDE.md") == "mine\n")
 }
 
 /// Someone's dotfiles: the note goes into the file a symlink leads to, which keeps its permissions and odd bytes.
