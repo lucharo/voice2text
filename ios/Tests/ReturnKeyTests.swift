@@ -31,8 +31,9 @@ import V2TKeyboardCore
   typealias RGB = [Int]
 
   /// The colour at each point of the keys, drawn as on an iPhone 17 Pro over the grey the system puts behind them.
-  func picture(_ layout: KeyboardLayout, style: UIUserInterfaceStyle = .light, _ key: ReturnKey = ReturnKey(word: "return")) -> (CGPoint) -> RGB {
-    let cg = PadKeyboardRenderTests.render(layout, scale: 3, style: style, returnKey: key).cgImage!
+  func picture(_ layout: KeyboardLayout, style: UIUserInterfaceStyle = .light, _ key: ReturnKey = ReturnKey(word: "return"),
+               touched: (KeyboardView) throws -> Void = { _ in }) rethrows -> (CGPoint) -> RGB {
+    let cg = try PadKeyboardRenderTests.render(layout, scale: 3, style: style, returnKey: key, touched: touched).cgImage!
     let data = [UInt8](cg.dataProvider!.data! as Data), row = cg.bytesPerRow, pixel = cg.bitsPerPixel / 8
     return { p in
       let i = Int(p.y * 3) * row + Int(p.x * 3) * pixel
@@ -69,6 +70,32 @@ import V2TKeyboardCore
     #expect(!drawn(on: frame, in: picture).isNull)
   }
 
+  /// Under a finger Apple's blue key is a plain one, the others darken, and one that waits stays as it is.
+  @Test(arguments: [
+    (UIUserInterfaceStyle.light, ReturnKey(word: "go", symbol: "arrow.right", finishes: true), [255, 255, 255], [0, 0, 0]),
+    (.dark, ReturnKey(word: "go", symbol: "arrow.right", finishes: true), [69, 69, 69], [255, 255, 255]),
+    (.light, ReturnKey(word: "next", symbol: "arrow.right"), [197, 198, 204], [0, 0, 0]),
+    (.light, ReturnKey(word: "go", symbol: "arrow.right", finishes: true, waits: true), [192, 193, 197], [173, 174, 177]),
+  ])
+  func aPressedReturnLooksAsApples(style: UIUserInterfaceStyle, key: ReturnKey, colour: [Int], arrow: [Int]) throws {
+    let layout = KeyboardLayout(width: 402)
+    let frame = try #require(layout.keys.first { $0.action == .returnKey }).frame
+    let own = CGPoint(x: frame.minX + 6, y: frame.midY), shaft = CGPoint(x: frame.midX, y: frame.midY - 1.7)
+    let finger = KeyboardFeelTests.Finger()
+    finger.point = CGPoint(x: frame.midX, y: frame.midY)
+    let pressed = picture(layout, style: style, key) { view in
+      view.touchesBegan([finger], with: nil)
+      view.setShift(.on, manual: false)  // the letters are drawn again meanwhile
+    }
+    #expect(near(pressed(own), colour) && near(pressed(shaft), arrow), "\(pressed(own)) \(pressed(shaft))")
+    let before = picture(layout, style: style, key)
+    let after = picture(layout, style: style, key) { view in
+      view.touchesBegan([finger], with: nil)
+      view.touchesEnded([finger], with: nil)
+    }
+    #expect(after(own) == before(own) && after(shaft) == before(shaft), "\(after(own)) \(after(shaft))")
+  }
+
   /// Apple's: 17.3 by 14.3 points for "go", its middle 1.7 above the key's; 19.7 wide for a new line.
   @Test func theSymbolsAreApplesSize() throws {
     let layout = KeyboardLayout(width: 402)
@@ -99,8 +126,15 @@ import V2TKeyboardCore
       #expect(texts.map { $0.string as? String } == letters)
       #expect(texts.allSatisfy { $0.foregroundColor == UIColor.label.resolvedColor(with: traits).cgColor && $0.backgroundColor == nil })
       let marks = (menu.sublayers ?? []).filter { $0.backgroundColor != nil && !$0.isHidden }
-      #expect(marks.map(\.backgroundColor) == [UIColor(white: 0.89, alpha: 1).cgColor])
+      #expect(marks.count == 1)
       #expect(marks.first?.frame.midX == texts[chosen].frame.midX)
+    }
+    // over Apple's white and dark menus, its mark is these greys
+    for (style, behind, grey) in [(UIUserInterfaceStyle.light, 255.0, [226, 226, 229]), (.dark, 93, [102, 102, 104])] {
+      menu.showAlternatives(letters, chosen: 0, start: 0, over: key, in: reach, traits: UITraitCollection(userInterfaceStyle: style))
+      let mark = try #require((menu.sublayers ?? []).first { $0.backgroundColor != nil && !$0.isHidden }?.backgroundColor?.components)
+      let seen = mark.prefix(3).map { Int((255 * $0 * mark[3] + behind * (1 - mark[3])).rounded()) }
+      #expect(near(seen, grey), "\(seen)")
     }
     menu.show(text: "e", over: key, in: reach, traits: traits)
     #expect(!(menu.sublayers ?? []).contains { $0.backgroundColor != nil && !$0.isHidden }, "a letter's balloon has no mark")

@@ -8,7 +8,7 @@ import V2TKeyboardCore
 /// installed Simulator runtime offers no iPad device, so this is how the iPad keyboard gets looked at.
 @MainActor struct PadKeyboardRenderTests {
   static func render(_ layout: KeyboardLayout, shift: ShiftState = .off, scale: CGFloat = 2, style: UIUserInterfaceStyle = .unspecified,
-                     returnKey: ReturnKey = ReturnKey(word: "return")) -> UIImage {
+                     returnKey: ReturnKey = ReturnKey(word: "return"), touched: (KeyboardView) throws -> Void = { _ in }) rethrows -> UIImage {
     let v = KeyboardView(layout: layout)
     v.overrideUserInterfaceStyle = style
     v.returnKey = returnKey
@@ -16,6 +16,7 @@ import V2TKeyboardCore
     v.frame = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
     v.backgroundColor = Palette.background
     v.layoutIfNeeded()
+    try touched(v)
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
     return UIGraphicsImageRenderer(size: v.bounds.size, format: format).image { ctx in v.layer.render(in: ctx.cgContext) }

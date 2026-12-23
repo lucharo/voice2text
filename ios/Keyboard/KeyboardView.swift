@@ -173,7 +173,7 @@ final class KeyboardView: UIView {
   private func keyColor(_ k: Key) -> UIColor {
     if k.action == .mic { return Palette.record }
     if k.action == .returnKey, returnKey.waits { return Palette.waiting }
-    if k.action == .returnKey, returnKey.finishes { return Palette.finish }
+    if k.action == .returnKey, returnKey.finishes, !returnPressed { return Palette.finish }
     if layout.field.isPad, k.row == 3, k.id != "numbers-0" { return .clear }  // Apple's pad draws no key behind these
     return isSpecial(k) ? Palette.specialKey : Palette.key
   }
@@ -186,6 +186,7 @@ final class KeyboardView: UIView {
     glyphs = [:]
     brandLayer = nil
     spaceArrows = []
+    returnPressed = false
     tracks.values.forEach { $0.dictatesFrom = nil }  // its key is gone
     atOnce { spaceHint.isHidden = true }
     let scale = window?.screen.scale ?? UIScreen.main.scale
@@ -365,7 +366,7 @@ final class KeyboardView: UIView {
     case .mic: .white
     case .space: .secondaryLabel
     case .returnKey where returnKey.waits: .label.withAlphaComponent(0.1)
-    case .returnKey where returnKey.finishes: .white
+    case .returnKey where returnKey.finishes && !returnPressed: .white
     default: .label
     }
   }
@@ -406,10 +407,18 @@ final class KeyboardView: UIView {
     }
   }
 
+  /// A finger is on the return key: Apple's blue one is a plain key meanwhile, and one that waits does not change.
+  private var returnPressed = false
+
   private func setPressed(_ k: Key, _ on: Bool) {
+    if k.action == .returnKey { returnPressed = on }
     guard let l = keyLayers[k.id] else { return }
-    let pressed = k.action == .mic ? Palette.recordPressed : Palette.pressed
-    atOnce { l.backgroundColor = (on ? pressed : keyColor(k)).resolvedColor(with: traitCollection).cgColor }
+    let coloured = k.action == .returnKey && (returnKey.finishes || returnKey.waits)
+    let pressed = k.action == .mic ? Palette.recordPressed : coloured ? keyColor(k) : Palette.pressed
+    atOnce {
+      l.backgroundColor = (on ? pressed : keyColor(k)).resolvedColor(with: traitCollection).cgColor
+      if coloured, let symbol = symbol(for: k) { symbolLayers[k.id]?.show(glyph(symbol, size: label(for: k).1, color: ink(k))) }
+    }
   }
 
   // MARK: touches
@@ -937,7 +946,7 @@ final class PreviewLayer: CALayer {
     frame = CGRect(x: x, y: max(reach.minY, key.minY - h - 4), width: w, height: h)
     shadowPath = UIBezierPath(roundedRect: self.bounds, cornerRadius: cornerRadius).cgPath
     backgroundColor = Palette.key.resolvedColor(with: traits).cgColor
-    mark.backgroundColor = Palette.underBalloon.resolvedColor(with: traits).cgColor
+    mark.backgroundColor = UIColor.systemFill.resolvedColor(with: traits).cgColor
     mark.frame = CGRect(x: 4 + CGFloat(chosen) * cellWidth, y: 5, width: cellWidth, height: h - 10)
     mark.isHidden = false
     for (i, a) in alts.enumerated() {
