@@ -91,7 +91,10 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     do {
       let name = try microphone.start(
         hear: { [live] in if let level = new.hear($0) { live.level(level) } },
-        switched: { [weak self] name in self?.queue.async { self?.moved(new, to: name) } })
+        switched: { [weak self] name in
+          guard let self else { return }
+          queue.async { self.moved(new, to: name) }
+        })
       new.facts.microphone = name
       take = new
     } catch {
