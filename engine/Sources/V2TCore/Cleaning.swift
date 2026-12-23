@@ -22,8 +22,12 @@ public struct CleanupReport: Equatable, Sendable {
   /// Why the last chunk that failed did, for the log.
   public var failure: String?
 
-  public init(chunks: Int = 0, limited: Int = 0, guarded: Int = 0, failed: Int = 0, words: SpokenWordCounts = SpokenWordCounts()) {
-    (self.chunks, self.limited, self.guarded, self.failed, self.words) = (chunks, limited, guarded, failed, words)
+  public init(
+    chunks: Int = 0, limited: Int = 0, guarded: Int = 0, failed: Int = 0,
+    words: SpokenWordCounts = SpokenWordCounts(), failure: String? = nil
+  ) {
+    (self.chunks, self.limited, self.guarded, self.failed) = (chunks, limited, guarded, failed)
+    (self.words, self.failure) = (words, failure)
   }
 
   public static func += (all: inout CleanupReport, part: CleanupReport) {
