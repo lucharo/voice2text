@@ -8,6 +8,9 @@ import V2TDictation
 /// audio came at, as Python does since PortAudio moves an open stream to another device without a word (#241). When the
 /// device goes away in the middle of a dictation, the new default one takes over.
 ///
+/// Or it is the Mac's own, whatever the default is: to open a Bluetooth headset's would turn the music that plays on it into a
+/// phone call's.
+///
 /// `start` can take seconds with a Bluetooth microphone: call it where nothing waits.
 public final class Microphone: AudioInput, @unchecked Sendable {  // what changes is touched on `control` only
   public struct Failure: LocalizedError {
@@ -18,8 +21,12 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
   private let control = DispatchQueue(label: "v2t.microphone", qos: .userInteractive)
   private var input: InputDevice?, switched: (@Sendable (String) -> Void)?, closing: DispatchWorkItem?
   private var defaultChanged: PropertyListener?
+  private let isOwn: Bool
 
-  public init() {
+  /// `own`: the Mac's own microphone, not the default input.
+  public init(own: Bool = false) {
+    isOwn = own
+    if own { return }
     defaultChanged = PropertyListener(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, on: control) {
       [weak self] in self?.replaceLostInput()
     }
@@ -30,7 +37,7 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
   public func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String) -> Void) throws -> String {
     try control.sync {
       closing?.cancel()
-      let device = try InputDevice.defaultID()
+      let device = try isOwn ? InputDevice.ownID() : InputDevice.defaultID()
       if input?.id != device || input?.isAlive != true {
         close()
         input = try InputDevice(device, lost: replaceOnceLost)
@@ -71,13 +78,25 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
 
   /// A microphone switched off: the dictation goes on with the one macOS has moved to, now or once it has.
   private func replaceLostInput() {
-    guard let switched, let lost = input, !lost.isAlive, let device = try? InputDevice.defaultID(), device != lost.id else { return }
+    guard !isOwn, let switched, let lost = input, !lost.isAlive, let device = try? InputDevice.defaultID(), device != lost.id else { return }
     guard let next = try? InputDevice(device, lost: replaceOnceLost) else { return }
     let hear = lost.ears.hear
     close()
     next.ears.hear = hear
     input = next
     switched(next.name)
+  }
+}
+
+extension Microphone {
+  /// Whether another program hears a microphone now, as in a call. Before macOS 14.4 there is no telling, and it is false.
+  static func isUsedElsewhere() -> Bool {
+    let own = [getpid(), getppid()]  // the Mac app, and this
+    return objects(kAudioHardwarePropertyProcessObjectList).contains { process in
+      var pid: pid_t = 0, hears: UInt32 = 0
+      return read(process, kAudioProcessPropertyIsRunningInput, into: &hears) == noErr && hears != 0
+        && read(process, kAudioProcessPropertyPID, into: &pid) == noErr && !own.contains(pid)
+    }
   }
 }
 
@@ -106,11 +125,24 @@ private final class InputDevice: @unchecked Sendable {  // `converter` is touche
     return id
   }
 
-  init(_ id: AudioDeviceID, lost: @escaping @Sendable () -> Void) throws {
-    self.id = id
+  /// A Mac mini has none, unless its display does.
+  static func ownID() throws -> AudioDeviceID {
+    let device = objects(kAudioHardwarePropertyDevices).first { id in
+      let name = name(of: id)?.lowercased() ?? ""
+      return ["macbook", "built-in", "imac", "studio display"].contains(where: name.contains) && format(of: id).mChannelsPerFrame > 0
+    }
+    guard let device else { throw Microphone.Failure("This Mac has no microphone of its own") }
+    return device
+  }
+
+  private static func name(of id: AudioDeviceID) -> String? {
     var name: Unmanaged<CFString>?
     _ = read(id, kAudioObjectPropertyName, into: &name)
-    self.name = name.map { $0.takeRetainedValue() as String } ?? "The microphone"
+    return name.map { $0.takeRetainedValue() as String }
+  }
+
+  init(_ id: AudioDeviceID, lost: @escaping @Sendable () -> Void) throws {
+    (self.id, name) = (id, Self.name(of: id) ?? "The microphone")
 
     converter = SpeechAudio(from: Self.format(of: id))
     listeners = [
@@ -211,4 +243,16 @@ private func read<Value>(
   var address = AudioObjectPropertyAddress(mSelector: property, mScope: scope, mElement: kAudioObjectPropertyElementMain)
   var size = UInt32(MemoryLayout<Value>.size)
   return withUnsafeMutableBytes(of: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0.baseAddress!) }
+}
+
+/// A list Core Audio itself keeps, such as its devices.
+private func objects(_ property: AudioObjectPropertySelector) -> [AudioObjectID] {
+  let system = AudioObjectID(kAudioObjectSystemObject)
+  var address = AudioObjectPropertyAddress(
+    mSelector: property, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+  var size: UInt32 = 0
+  guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return [] }
+  var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+  guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
+  return Array(objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
 }

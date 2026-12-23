@@ -62,6 +62,10 @@ does (#241). When that device goes away in the middle of a dictation, the new de
 `Recorder` do what the keys ask. A `Dictation` is transcribed and cleaned while it is still being recorded. `Desktop` is the
 Mac around it, for the tests to replace: the app in front, the clipboard, the music.
 
+`WakeListener` listens for the wake phrase through the Mac's own microphone, when the settings ask for it. `SpeechFinder`
+cuts out what is said after a pause, and the speech model in use writes that down; `WakePhrase` says whether it opens with
+the phrase. The dictation that starts then ends by itself after a silence.
+
 A command prints what Python's does, byte for byte, but for the reasons it refuses arguments with, the order of the keys in
 JSON, and values in `config`, which are written as in `config.toml`. `config --json` does not have the lists of models yet.
 

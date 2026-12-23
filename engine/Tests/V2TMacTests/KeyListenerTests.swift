@@ -70,6 +70,21 @@ import V2TStore
     #expect(await next(4) == [.open(1), .drop(isTap: false), .open(2), .drop(isTap: true)])
   }
 
+  @Test func stopsOnceItHasSentWhatTheKeysAsked() throws {
+    final class Commands: @unchecked Sendable {  // written before `stop` returns, read after
+      var all: [DictationCommand] = []
+    }
+    let commands = Commands(), isStopping = DispatchSemaphore(value: 0)
+    let listener = KeyListener(hotkey: try Hotkey("ctrl+m"), isPaused: { false }) {
+      if case .open = $0 { isStopping.wait() }
+      commands.all.append($0)
+    }
+    _ = try (listener.handle(.keyDown, key(46, .maskControl)), listener.handle(.keyUp, key(46, down: false, .maskControl)))
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { isStopping.signal() }
+    listener.stop()
+    #expect(commands.all == [.open(1), .drop(isTap: true)])
+  }
+
   @Test func aCommandMayBeAnsweredAtOnce() async throws {
     final class Recorder: @unchecked Sendable { weak var listener: KeyListener? }
     let recorder = Recorder(), (answers, sent) = AsyncStream.makeStream(of: Bool.self)
@@ -79,6 +94,16 @@ import V2TStore
     recorder.listener = listener
     DispatchQueue.global().async { _ = try? fn(down: true, on: listener) }  // which never returns where the two wait for each other
     #expect(await answers.first { _ in true } == true)
+  }
+
+  @Test func theWakePhraseStartsOneUnlessTheKeyHas() async throws {
+    #expect(listener.wake() && !listener.wake())
+    listener.fallSilent(1)
+    #expect(await next(2) == [.wake(1), .stop])
+    #expect(listener.end(1))
+    _ = try fn(down: true)
+    #expect(!listener.wake())
+    #expect(await next(1) == [.open(2)])
   }
 
   @Test func endsAHoldItMissedTheEndOf() async throws {
