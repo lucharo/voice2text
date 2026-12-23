@@ -15,9 +15,9 @@ import Testing
     return url.path
   }
   func mapped() -> Set<String> { Set(PinnedFiles.mappedByCoreML().filter { $0.contains("v2t-pinned") }.map { URL(fileURLWithPath: $0).lastPathComponent }) }
-  let small = try file("small", 20_000), large = try file("large", 50_000), last = try file("last", 10_000)
+  let small = try file("small", 20_000), large = try file("large", 50_000), last = try file("last", 10_000), over = try file("over", 1)
 
-  var pinned: PinnedFiles? = PinnedFiles([small, large, folder.path + "/gone", try file("empty", 0), last], limit: 30_000)
+  var pinned: PinnedFiles? = PinnedFiles([small, large, folder.path + "/gone", try file("empty", 0), last, over], limit: 30_000)
   #expect(pinned?.paths == [small, last])
   #expect(pinned?.bytes == 30_000)
   #expect(mapped() == ["small", "last"])
