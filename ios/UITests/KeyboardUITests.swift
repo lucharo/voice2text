@@ -138,6 +138,28 @@ import XCTest
     XCTAssertEqual(settledText { $0 == "50" }, "50")
   }
 
+  /// The Dictionary tab's search field, which takes return only once it has text.
+  func testReturnInASearchFieldWaitsForText() {
+    launch()
+    app.tabBars.buttons["Dictionary"].tap()
+    let search = app.searchFields.firstMatch
+    if !search.waitForExistence(timeout: 3) { app.swipeDown() }
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    search.tap()
+    for _ in 0..<5 where !key("letters-q").waitForExistence(timeout: 3) {
+      let globe = app.buttons["Next keyboard"]
+      if globe.exists { globe.tap() }
+    }
+    XCTAssertEqual(key("return").label, "search")
+    XCTAssertFalse(key("return").isEnabled)
+    shot("search-field-empty")
+    type("a")
+    XCTAssertTrue(key("return").wait(for: \.isEnabled, toEqual: true, timeout: 5))
+    shot("search-field-typed")
+    key("delete").tap()
+    XCTAssertTrue(key("return").wait(for: \.isEnabled, toEqual: false, timeout: 5))
+  }
+
   func testDeleteAfterAutocorrectOffersTheOriginalBack() {
     launch()
     showKeyboard()

@@ -253,7 +253,7 @@ flowchart LR
 - **Languages**, in **Settings** › **Keyboard**: tick each language you speak and type in, from English, Español and
   Français. One language sets speech, the keys and suggestions to it; with several, speech detects which one you
   speak, the keyboard suggests in all of them, and **Keys** picks which language's keys show. Every language is
-  QWERTY: Español adds ñ, and each names the space and return keys in its own words. Hold a letter for its accents
+  QWERTY: Español adds ñ, and the iPad's return key is named in the language's own words. Hold a letter for its accents
   (é, ç, ñ).
 - **Storage**, in **Advanced**, shows the space the speech model and your dictations take, with **Delete speech
   model** and **Clear History**. History keeps text only. A recording is kept only until it is

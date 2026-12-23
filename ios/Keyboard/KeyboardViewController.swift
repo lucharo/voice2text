@@ -652,7 +652,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                         .init("autocorrect", .b(t.autocorrect)), .init("capitalization", .s("\(t.capitalization)")),
                         .init("return", .i((p.returnKeyType ?? .default).rawValue))])
     }
-    keyboardView.returnLabel = Self.returnLabel(p.returnKeyType ?? .default, language)
     let numeric = [.numberPad, .decimalPad, .numbersAndPunctuation, .phonePad, .asciiCapableNumberPad].contains(type)
     fieldNumeric = numeric
     field = Self.field(type)
@@ -666,17 +665,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
-  static func returnLabel(_ t: UIReturnKeyType, _ lang: KeyboardLanguage) -> String {
-    let names = lang.info.returnActions  // go, search, send, next, done, join
-    switch t {
-    case .go: return names[0]
-    case .search, .google, .yahoo: return names[1]
-    case .send: return names[2]
-    case .next: return names[3]
-    case .done: return names[4]
-    case .join: return names[5]
-    default: return lang.info.returnKey
-    }
+  /// The return key this field asks for. After a letter, called only once the letter is on its way (`refreshBar`).
+  private func syncReturnKey() {
+    keyboardView.returnKey = ReturnKey(textDocumentProxy.returnKeyType ?? .default, language, isPad: keyboardView.layout.form.isPad,
+                                       waits: returnKeyWaits)
+  }
+
+  /// The field takes return only once it has text, as a search or message field may ask.
+  private var returnKeyWaits: Bool {
+    emojiSearch == nil && !keyboardView.layout.form.isPad && textDocumentProxy.enablesReturnKeyAutomatically == true
+      && !textDocumentProxy.hasText
   }
 
   /// Runs an engine edit without treating the resulting text change as the host's. Logs how long our own
@@ -805,6 +803,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// The bar's words, from the text as it is now.
   private func refreshBar() {
     barIsStale = false
+    syncReturnKey()
     let r0 = CACurrentMediaTime()
     let suggestions = engine.suggestions()
     let r1 = CACurrentMediaTime()
@@ -868,7 +867,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     switch action {
     case .space:
       edit(returnToLetters: true) { $0.space(now: CACurrentMediaTime()) }
-    case .returnKey: edit { $0.returnKey() }
+    case .returnKey: if !returnKeyWaits { edit { $0.returnKey() } }
     case .shift: engine.shiftTap(now: CACurrentMediaTime()); refreshKeys(); refreshBarAfterSending()
     case .capsLock: engine.capsLockTap(); refresh()
     case .tab: edit { $0.character("\t") }
