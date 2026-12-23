@@ -667,7 +667,7 @@ struct SpeechModelSection: View {
 
   private func row(_ model: SpeechEngine.Model) -> some View {
     ModelChoiceRow(title: model.displayName,
-                   detail: model == .cohereNano ? "\(model.downloadMB) MB · fewer mistakes, up to 0.2 s slower" : "v2t's default",
+                   detail: "\(model.downloadMB) MB · " + (model == dictation.recommendation.speech ? "v2t's default" : "up to 0.2 s faster, more mistakes"),
                    selected: dictation.speech == model) { use(model) }
       .disabled(dictation.switchState?.isPreparing == true)
       .accessibilityIdentifier("v2t.speechModel.\(model.rawValue)")
