@@ -8,7 +8,7 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 | Target | What goes in it | Imports |
 |---|---|---|
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
-| `V2TStore` | the settings, dictionary and history (`v2t/config.py`) | Foundation, SQLite |
+| `V2TStore` | the settings, dictionary and history (`v2t/config.py`), the last recordings, and what the running engine says it does | Foundation, SQLite |
 | `V2TDictation` | from a key press to the pasted text (`v2t/app.py`); so far the hotkey, Esc and Cmd+Z | Foundation |
 | `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey and the microphone; next the other models and pasting | Apple's frameworks |
 
