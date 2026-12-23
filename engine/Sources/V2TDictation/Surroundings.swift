@@ -19,7 +19,7 @@ public struct FrontApp: Equatable, Sendable {
 public protocol Desktop: Sendable {
   func frontApp() -> FrontApp?
   /// Pastes into the app in front. Asks `isWanted` when nothing is left to wait for, and pastes nothing on false.
-  func paste(_ text: String, isWanted: @Sendable () -> Bool) async throws
+  func paste(_ text: String, isWanted: @escaping @Sendable () -> Bool) async throws
   func notify(_ title: String, _ text: String)
   func openMicrophoneSettings()
   /// Pauses what plays, if anything does, and `resumeMusic` plays it on. Both return at once.

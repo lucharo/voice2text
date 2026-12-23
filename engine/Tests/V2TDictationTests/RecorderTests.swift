@@ -112,7 +112,7 @@ private final class Mac: Desktop, @unchecked Sendable {
   func failToPaste(_ problem: String) { lock.withLock { self.problem = problem } }
 
   func frontApp() -> FrontApp? { lock.withLock { front } }
-  func paste(_ text: String, isWanted: @Sendable () -> Bool) async throws {
+  func paste(_ text: String, isWanted: @escaping @Sendable () -> Bool) async throws {
     lock.withLock { asked += 1 }
     await gate.pass()
     if let problem = lock.withLock({ problem }) { throw Failed(description: problem) }
