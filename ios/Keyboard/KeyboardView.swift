@@ -30,6 +30,12 @@ extension KeyboardViewDelegate {
   CATransaction.commit()
 }
 
+/// A key's letters. Core Animation draws them only when the turn's outermost transaction ends, which is after `atOnce`
+/// if anything else on screen changed before it in that turn, and would fade them in then.
+private final class KeyTextLayer: CATextLayer {
+  override func action(forKey event: String) -> (any CAAction)? { event == "contents" ? nil : super.action(forKey: event) }
+}
+
 /// The key area: keys drawn as Core Animation layers (no view per key, no SwiftUI on the touch path), key
 /// previews, long-press alternatives, swipe trails, held delete and the space-bar trackpad.
 final class KeyboardView: UIView {
@@ -43,7 +49,13 @@ final class KeyboardView: UIView {
     (shift, shiftManual) = (s, manual)
     relabel()
   }
-  var returnLabel = "return" { didSet { if returnLabel != oldValue { relabel() } } }
+  var returnKey = ReturnKey(word: "return") {
+    didSet {
+      guard returnKey != oldValue else { return }
+      relabel()
+      if let k = layout.keys.first(where: { $0.action == .returnKey }) { setPressed(k, false) }
+    }
+  }
   /// Holding space and letting go dictates; holding and sliding still moves the cursor. The space bar carries the waveform.
   var spaceDictates = false { didSet { if spaceDictates != oldValue { rebuild() } } }
   /// How long space is held before letting go dictates: shorter than the cursor's own 0.45 s, which would make every
@@ -160,6 +172,8 @@ final class KeyboardView: UIView {
   /// A key's resting colour: the mic key is red, with a white waveform, so it stands out (#111).
   private func keyColor(_ k: Key) -> UIColor {
     if k.action == .mic { return Palette.record }
+    if k.action == .returnKey, returnKey.waits { return Palette.waiting }
+    if k.action == .returnKey, returnKey.finishes, !returnPressed { return Palette.finish }
     if layout.field.isPad, k.row == 3, k.id != "numbers-0" { return .clear }  // Apple's pad draws no key behind these
     return isSpecial(k) ? Palette.specialKey : Palette.key
   }
@@ -172,6 +186,7 @@ final class KeyboardView: UIView {
     glyphs = [:]
     brandLayer = nil
     spaceArrows = []
+    returnPressed = false
     tracks.values.forEach { $0.dictatesFrom = nil }  // its key is gone
     atOnce { spaceHint.isHidden = true }
     let scale = window?.screen.scale ?? UIScreen.main.scale
@@ -180,7 +195,7 @@ final class KeyboardView: UIView {
       l.frame = k.frame
       l.cornerRadius = layout.field.isPad ? 10 : 8.5
       l.backgroundColor = keyColor(k).resolvedColor(with: traitCollection).cgColor
-      let t = CATextLayer()
+      let t = KeyTextLayer()
       t.contentsScale = scale
       t.alignmentMode = .center
       t.foregroundColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
@@ -220,7 +235,7 @@ final class KeyboardView: UIView {
   /// Small and secondary, like the language name Apple's space bar shows; not an accessibility element (the
   /// key is still read as "space").
   private func makeBrand(in size: CGSize, scale: CGFloat) -> CATextLayer {
-    let b = CATextLayer()
+    let b = KeyTextLayer()
     b.contentsScale = scale
     b.string = "v2t"
     b.font = UIFont.systemFont(ofSize: 11, weight: .medium)
@@ -248,7 +263,7 @@ final class KeyboardView: UIView {
 
   /// A pad digit's letters, under it, or beside it in landscape, where the key is too low for both.
   private func makePadLetters(_ letters: String, in size: CGSize, scale: CGFloat) -> CATextLayer {
-    let t = CATextLayer()
+    let t = KeyTextLayer()
     t.contentsScale = scale
     t.string = NSAttributedString(string: letters, attributes: [.font: UIFont.systemFont(ofSize: 10, weight: .semibold), .kern: 2,
                                                                 .foregroundColor: UIColor.label.resolvedColor(with: traitCollection)])
@@ -281,9 +296,13 @@ final class KeyboardView: UIView {
       if let symbol = symbol(for: k), let sym = symbolLayers[k.id] {
         t.string = nil
         if k.action == .space, tracks.values.contains(where: { $0.dictatesFrom != nil }) { continue }  // red just now
-        sym.show(glyph(symbol, size: size, color: k.action == .mic ? .white : k.action == .space ? .secondaryLabel : .label))
-        sym.frame = CGRect(origin: .zero, size: k.frame.size)
-        if let e = keyElements.first(where: { $0.key?.id == k.id }) { e.accessibilityLabel = spoken(k) }
+        sym.show(glyph(symbol, size: size, color: ink(k)))
+        // Apple's arrows, tick and glass sit a little above the middle of the key; its return arrow does not
+        sym.frame = CGRect(x: 0, y: k.action == .returnKey && symbol != ReturnKey.newline ? -1.7 : 0, width: k.frame.width, height: k.frame.height)
+        if let e = keyElements.first(where: { $0.key?.id == k.id }) {
+          e.accessibilityLabel = spoken(k)
+          if k.action == .returnKey { e.accessibilityTraits = returnKey.waits ? [.keyboardKey, .notEnabled] : .keyboardKey }
+        }
         if k.action == .shift {
           keyLayers[k.id]?.backgroundColor = (shift == .off ? Palette.specialKey : Palette.key).resolvedColor(with: traitCollection).cgColor
         }
@@ -309,7 +328,7 @@ final class KeyboardView: UIView {
     case .shift: shift == .locked ? "caps lock" : "shift"
     case .delete: "delete"
     case .space: "space"
-    case .returnKey: returnLabel
+    case .returnKey: returnKey.word
     case .mic: "dictate"
     case .emoji: "emoji"
     case .nextKeyboard: "next keyboard"
@@ -325,7 +344,7 @@ final class KeyboardView: UIView {
     switch k.action {
     case .shift: shift == .locked ? "capslock.fill" : (shift == .on ? "shift.fill" : "shift")
     case .delete: "delete.left"
-    case .returnKey where returnLabel == "return" || returnLabel == "intro": "return.left"
+    case .returnKey: returnKey.symbol
     case .mic: V2TMark.name
     case .space where spaceDictates: V2TMark.name
     case .emoji: "face.smiling"
@@ -341,6 +360,16 @@ final class KeyboardView: UIView {
   /// least twice a sentence), inside the key's own frame, and drawing every special key's symbol again each time
   /// took that frame's time for nothing. Cleared with the layers in `rebuild` (a new layout, light or dark).
   private var glyphs: [String: UIImage] = [:]
+
+  private func ink(_ k: Key) -> UIColor {
+    switch k.action {
+    case .mic: .white
+    case .space: .secondaryLabel
+    case .returnKey where returnKey.waits: .label.withAlphaComponent(0.1)
+    case .returnKey where returnKey.finishes && !returnPressed: .white
+    default: .label
+    }
+  }
 
   private func glyph(_ symbol: String, size: CGFloat, color: UIColor) -> UIImage {
     let color = color.resolvedColor(with: traitCollection)
@@ -365,9 +394,9 @@ final class KeyboardView: UIView {
     case .character(let c) where c.count > 1: return (c, 17)  // a domain
     case .character: return (k.output(shift: shift, manual: shiftManual)!, layout.form.isPad ? (layout.metrics.keyHeight > 60 ? 28 : 24) : (layout.page == .letters && shift == .off ? 25 : 22))
     case .shift: return (shift == .locked ? "⇪" : "⇧", layout.form.isPad ? 22 : 19)
-    case .delete: return ("⌫", layout.form.isPad ? 22 : 19)
+    case .delete: return ("⌫", layout.form.isPad ? 22 : layout.field.isPad ? 23 : 19)
     case .space: return ("", 16)  // Apple's space bar carries no label
-    case .returnKey: return (returnLabel, layout.form.isPad ? 20 : 16)
+    case .returnKey: return (returnKey.word, layout.form.isPad ? 20 : 19)
     case .mic: return ("🎙", 20)
     case .emoji: return ("☺", 19)
     case .nextKeyboard: return ("🌐", 19)
@@ -378,10 +407,18 @@ final class KeyboardView: UIView {
     }
   }
 
+  /// A finger is on the return key: Apple's blue one is a plain key meanwhile, and one that waits does not change.
+  private var returnPressed = false
+
   private func setPressed(_ k: Key, _ on: Bool) {
+    if k.action == .returnKey { returnPressed = on }
     guard let l = keyLayers[k.id] else { return }
-    let pressed = k.action == .mic ? Palette.recordPressed : Palette.pressed
-    atOnce { l.backgroundColor = (on ? pressed : keyColor(k)).resolvedColor(with: traitCollection).cgColor }
+    let coloured = k.action == .returnKey && (returnKey.finishes || returnKey.waits)
+    let pressed = k.action == .mic ? Palette.recordPressed : coloured ? keyColor(k) : Palette.pressed
+    atOnce {
+      l.backgroundColor = (on ? pressed : keyColor(k)).resolvedColor(with: traitCollection).cgColor
+      if coloured, let symbol = symbol(for: k) { symbolLayers[k.id]?.show(glyph(symbol, size: label(for: k).1, color: ink(k))) }
+    }
   }
 
   // MARK: touches
@@ -813,6 +850,10 @@ enum Palette {
   static let pressed = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : UIColor(red: 197 / 255, green: 198 / 255, blue: 204 / 255, alpha: 1) }
   /// A letter key under its balloon: Apple's, sampled from a recording of both keyboards (sim_kb_feel.py).
   static let underBalloon = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.405, alpha: 1) : UIColor(white: 0.89, alpha: 1) }
+  /// A return key that finishes the field, and one that waits for the field to have text: Apple's, sampled from its
+  /// iOS 27.2 keyboard. `systemBlue` is another blue there.
+  static let finish = UIColor(red: 0, green: 122 / 255, blue: 1, alpha: 1)
+  static let waiting = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.4) : UIColor(white: 0, alpha: 0.145) }
   /// The mic key's red, Apple's record red, and a darker red while it is pressed.
   static let record = UIColor.systemRed
   static let recordPressed = UIColor { UIColor.systemRed.resolvedColor(with: $0).withAlphaComponent(0.7) }
@@ -831,8 +872,10 @@ private extension CALayer {
 
 /// The balloon above a pressed key, and the row of long-press alternatives.
 final class PreviewLayer: CALayer {
-  private let text = CATextLayer()
+  private let text = KeyTextLayer()
   private var cells: [CATextLayer] = []
+  /// Behind the choice under the finger.
+  private let mark = CALayer()
   private var cellWidth: CGFloat = 0
   private var originX: CGFloat = 0
 
@@ -844,7 +887,9 @@ final class PreviewLayer: CALayer {
     shadowRadius = 9
     shadowOffset = CGSize(width: 0, height: 3)
     text.alignmentMode = .center
+    mark.cornerRadius = 8
     addSublayer(text)
+    addSublayer(mark)
   }
   override init(layer: Any) { super.init(layer: layer) }
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -867,6 +912,7 @@ final class PreviewLayer: CALayer {
     text.foregroundColor = UIColor.label.resolvedColor(with: traits).cgColor
     text.frame = CGRect(x: 0, y: (h - line) * 0.6, width: w, height: line)
     text.isHidden = false
+    mark.isHidden = true
     isHidden = false
   }
 
@@ -900,17 +946,18 @@ final class PreviewLayer: CALayer {
     frame = CGRect(x: x, y: max(reach.minY, key.minY - h - 4), width: w, height: h)
     shadowPath = UIBezierPath(roundedRect: self.bounds, cornerRadius: cornerRadius).cgPath
     backgroundColor = Palette.key.resolvedColor(with: traits).cgColor
+    mark.backgroundColor = UIColor.systemFill.resolvedColor(with: traits).cgColor
+    mark.frame = CGRect(x: 4 + CGFloat(chosen) * cellWidth, y: 5, width: cellWidth, height: h - 10)
+    mark.isHidden = false
     for (i, a) in alts.enumerated() {
-      let c = CATextLayer()
+      let c = KeyTextLayer()
       c.contentsScale = UIScreen.main.scale
       c.alignmentMode = .center
       c.string = a
       let size: CGFloat = words ? 16 : 26
       c.font = UIFont.systemFont(ofSize: size)
       c.fontSize = size
-      c.cornerRadius = 7
-      c.foregroundColor = (i == chosen ? UIColor.white : UIColor.label.resolvedColor(with: traits)).cgColor
-      c.backgroundColor = i == chosen ? UIColor.systemBlue.cgColor : nil
+      c.foregroundColor = UIColor.label.resolvedColor(with: traits).cgColor
       c.frame = CGRect(x: 4 + CGFloat(i) * cellWidth, y: words ? 14 : 6, width: cellWidth, height: words ? 22 : 38)
       addSublayer(c)
       cells.append(c)

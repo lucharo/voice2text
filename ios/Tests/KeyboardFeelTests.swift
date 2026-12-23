@@ -53,6 +53,17 @@ import UIKit
     }
   }
 
+  /// Something else on screen changed first in the same turn, as when a letter is typed.
+  @Test func lettersChangeAtOnceAfterAnotherChange() async throws {
+    try await shown { view in
+      let other = CALayer()
+      view.superview?.layer.addSublayer(other)
+      view.setShift(.off, manual: false)
+      CATransaction.flush()
+      #expect(animated(view.layer) == [])
+    }
+  }
+
   // MARK: the balloon
 
   /// A finger at a key's centre.
