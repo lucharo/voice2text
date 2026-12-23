@@ -4,13 +4,16 @@ import Testing
 @testable import V2TStore
 
 /// golden.json holds what v2t's Python does with the same made-up files (golden_store.py).
-private struct Golden: Decodable {
+struct Golden: Decodable {
   struct Dictionary: Decodable {
     struct Text: Decodable { let spoken: String, written: String, fired: [String] }
     struct Entries: Decodable { let terms: [String], replacements: [[String]] }
     let text: String?, terms: [String], replacements: [[String]], texts: [Text], add: Entries, after: String
   }
-  let dictionaries: [Dictionary]
+  struct History: Decodable {
+    let grown: [String], after: [[V2TStore.History.Record]], added: [V2TStore.History.Record], records: [V2TStore.History.Record]
+  }
+  let dictionaries: [Dictionary], histories: [History]
 
   static let shared = try! JSONDecoder().decode(
     Golden.self, from: Data(contentsOf: Bundle.module.url(forResource: "golden", withExtension: "json")!))

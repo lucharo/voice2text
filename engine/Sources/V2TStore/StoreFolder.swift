@@ -25,6 +25,11 @@ public struct StoreFolder: Sendable {
   /// Held around every read, change and write of the dictionary, by v2t's Python and the app's iCloud sync too.
   var dictionaryLock: URL { home.appendingPathComponent("dictionary.lock") }
 
+  /// One row per dictation or transcribed file.
+  public var history: URL { home.appendingPathComponent("history/history.sqlite") }
+  /// The history written before the database, imported into it.
+  var legacyHistory: URL { home.appendingPathComponent("history/transcriptions.jsonl") }
+
   /// Writes a file only this user can read, all of it or none: a write cut short leaves the old file. A symlink, as to
   /// someone's dotfiles, keeps pointing where it did.
   func write(_ text: String, to file: URL) throws {

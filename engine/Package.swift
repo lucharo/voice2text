@@ -15,7 +15,7 @@ let package = Package(
     .package(path: "../ios/Packages/V2TKeyboardCore")
   ],
   targets: [
-    // These two use Foundation only: CI builds and tests them on Linux too
+    // These use Foundation and SQLite only: CI builds and tests them on Linux too
     .target(
       name: "V2TCore",
       dependencies: [
@@ -24,7 +24,8 @@ let package = Package(
       ]),
     .testTarget(name: "V2TCoreTests", dependencies: ["V2TCore"], resources: [.copy("golden.json")]),
     // Sources/V2TStore/Shared links to the files the Mac and iPhone apps compile, in v2t/native/dictionary
-    .target(name: "V2TStore"),
+    .target(name: "V2TStore", dependencies: ["CSQLite"]),
+    .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
     .testTarget(name: "V2TStoreTests", dependencies: ["V2TStore"], resources: [.copy("golden.json")]),
     // the models on Core ML
     .target(name: "V2TMac", dependencies: ["V2TCore", .product(name: "V2TPieces", package: "V2TKeyboardCore")]),

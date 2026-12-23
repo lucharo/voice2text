@@ -356,5 +356,247 @@
    },
    "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n東京\n日本 => Japan\nñandú => rhea\n"
   }
+ ],
+ "histories": [
+  {
+   "grown": [],
+   "after": [],
+   "added": [
+    {
+     "ts": "2026-02-01T00:00:00+00:00",
+     "host": "a-mac",
+     "version": "1.0"
+    },
+    {
+     "ts": "2026-02-01T00:00:00+00:00",
+     "host": "a-mac",
+     "version": "1.0",
+     "raw": "one",
+     "clean": "One.",
+     "streamed": true,
+     "audio_s": 2,
+     "rms": 0.25,
+     "stt_s": null
+    }
+   ],
+   "records": [
+    {
+     "id": 1,
+     "ts": "2026-02-01T00:00:00+00:00",
+     "host": "a-mac",
+     "version": "1.0"
+    },
+    {
+     "id": 2,
+     "ts": "2026-02-01T00:00:00+00:00",
+     "audio_s": 2.0,
+     "rms": 0.25,
+     "streamed": true,
+     "raw": "one",
+     "clean": "One.",
+     "host": "a-mac",
+     "version": "1.0"
+    }
+   ]
+  },
+  {
+   "grown": [
+    "{\"ts\": \"2026-01-01T00:00:00+00:00\", \"raw\": \"héllo\", \"clean\": \"Héllo.\", \"audio_s\": 1.5}\n{\"ts\": \"2026-01-01T00:01:00+00:00\", \"source\": \"/a.wav\", \"raw\": \"file\", \"streamed\": false, \"peak\": NaN}\nnot json\n[1]\n\n{\"raw\": \"no time\"}\n{\"ts\": \"\", \"raw\": \"empty time\"}\n{\"ts\": \"2026-01-01T00:02:00+00:00\", \"trigger\": \"latched\", \"outcome\": \"error: x\", \"mood\": {\"a\": [1, null]}}\n{\"ts\": \"2026-01-01T00:03:00+00:00\", \"raw\": \"still being wr",
+    "itten\"}\n",
+    "{\"ts\": \"2026-01-01T00:04:00+00:00\", \"raw\": \"\\u00e9 \\\"quoted\\\" \\ud83d\\ude00\", \"id\": 99}\n"
+   ],
+   "after": [
+    [
+     {
+      "id": 1,
+      "ts": "2026-01-01T00:00:00+00:00",
+      "trigger": "hold",
+      "audio_s": 1.5,
+      "raw": "héllo",
+      "clean": "Héllo.",
+      "outcome": "pasted"
+     },
+     {
+      "id": 2,
+      "ts": "2026-01-01T00:01:00+00:00",
+      "trigger": "file",
+      "source": "/a.wav",
+      "streamed": false,
+      "raw": "file",
+      "outcome": "printed"
+     },
+     {
+      "mood": {
+       "a": [
+        1,
+        null
+       ]
+      },
+      "id": 3,
+      "ts": "2026-01-01T00:02:00+00:00",
+      "trigger": "latched",
+      "outcome": "error: x"
+     }
+    ],
+    [
+     {
+      "id": 1,
+      "ts": "2026-01-01T00:00:00+00:00",
+      "trigger": "hold",
+      "audio_s": 1.5,
+      "raw": "héllo",
+      "clean": "Héllo.",
+      "outcome": "pasted"
+     },
+     {
+      "id": 2,
+      "ts": "2026-01-01T00:01:00+00:00",
+      "trigger": "file",
+      "source": "/a.wav",
+      "streamed": false,
+      "raw": "file",
+      "outcome": "printed"
+     },
+     {
+      "mood": {
+       "a": [
+        1,
+        null
+       ]
+      },
+      "id": 3,
+      "ts": "2026-01-01T00:02:00+00:00",
+      "trigger": "latched",
+      "outcome": "error: x"
+     },
+     {
+      "id": 4,
+      "ts": "2026-01-01T00:03:00+00:00",
+      "trigger": "hold",
+      "raw": "still being written",
+      "outcome": "pasted"
+     }
+    ],
+    [
+     {
+      "id": 1,
+      "ts": "2026-01-01T00:00:00+00:00",
+      "trigger": "hold",
+      "audio_s": 1.5,
+      "raw": "héllo",
+      "clean": "Héllo.",
+      "outcome": "pasted"
+     },
+     {
+      "id": 2,
+      "ts": "2026-01-01T00:01:00+00:00",
+      "trigger": "file",
+      "source": "/a.wav",
+      "streamed": false,
+      "raw": "file",
+      "outcome": "printed"
+     },
+     {
+      "mood": {
+       "a": [
+        1,
+        null
+       ]
+      },
+      "id": 3,
+      "ts": "2026-01-01T00:02:00+00:00",
+      "trigger": "latched",
+      "outcome": "error: x"
+     },
+     {
+      "id": 4,
+      "ts": "2026-01-01T00:03:00+00:00",
+      "trigger": "hold",
+      "raw": "still being written",
+      "outcome": "pasted"
+     },
+     {
+      "id": 5,
+      "ts": "2026-01-01T00:04:00+00:00",
+      "trigger": "hold",
+      "raw": "é \"quoted\" 😀",
+      "outcome": "pasted"
+     }
+    ]
+   ],
+   "added": [
+    {
+     "ts": "2026-02-01T00:00:00+00:00",
+     "host": "a-mac",
+     "version": "1.0",
+     "raw": "it's; DROP TABLE\u0000 x",
+     "new_field": "kept",
+     "again": [
+      1.5,
+      true
+     ],
+     "cleanup_chunks": 3
+    }
+   ],
+   "records": [
+    {
+     "id": 1,
+     "ts": "2026-01-01T00:00:00+00:00",
+     "trigger": "hold",
+     "audio_s": 1.5,
+     "raw": "héllo",
+     "clean": "Héllo.",
+     "outcome": "pasted"
+    },
+    {
+     "id": 2,
+     "ts": "2026-01-01T00:01:00+00:00",
+     "trigger": "file",
+     "source": "/a.wav",
+     "streamed": false,
+     "raw": "file",
+     "outcome": "printed"
+    },
+    {
+     "mood": {
+      "a": [
+       1,
+       null
+      ]
+     },
+     "id": 3,
+     "ts": "2026-01-01T00:02:00+00:00",
+     "trigger": "latched",
+     "outcome": "error: x"
+    },
+    {
+     "id": 4,
+     "ts": "2026-01-01T00:03:00+00:00",
+     "trigger": "hold",
+     "raw": "still being written",
+     "outcome": "pasted"
+    },
+    {
+     "id": 5,
+     "ts": "2026-01-01T00:04:00+00:00",
+     "trigger": "hold",
+     "raw": "é \"quoted\" 😀",
+     "outcome": "pasted"
+    },
+    {
+     "new_field": "kept",
+     "again": [
+      1.5,
+      true
+     ],
+     "id": 6,
+     "ts": "2026-02-01T00:00:00+00:00",
+     "cleanup_chunks": 3,
+     "raw": "it's; DROP TABLE\u0000 x",
+     "host": "a-mac",
+     "version": "1.0"
+    }
+   ]
+  }
  ]
 }

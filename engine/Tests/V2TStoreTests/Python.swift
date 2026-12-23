@@ -32,11 +32,11 @@ enum Python {
 }
 
 /// A v2t folder of the test's own, never the user's.
-func withStore(_ body: (StoreFolder) throws -> Void) throws {
+@discardableResult func withStore<T>(_ body: (StoreFolder) throws -> T) throws -> T {
   let home = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-store-\(UUID().uuidString)", isDirectory: true)
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
-  try body(StoreFolder(environment: ["V2T_HOME": home.path]))
+  return try body(StoreFolder(environment: ["V2T_HOME": home.path]))
 }
 
 func permissions(_ file: URL) throws -> Int? {
