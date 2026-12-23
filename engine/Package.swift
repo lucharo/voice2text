@@ -8,6 +8,7 @@ let package = Package(
   products: [
     .library(name: "V2TCore", targets: ["V2TCore"]),
     .library(name: "V2TStore", targets: ["V2TStore"]),
+    .library(name: "V2TDictation", targets: ["V2TDictation"]),
     .library(name: "V2TMac", targets: ["V2TMac"]),
   ],
   dependencies: [
@@ -26,6 +27,8 @@ let package = Package(
     // Sources/V2TStore/Shared links to the files the Mac and iPhone apps compile, in v2t/native/dictionary
     .target(name: "V2TStore", dependencies: ["CSQLite"]),
     .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
+    .target(name: "V2TDictation", dependencies: ["V2TStore"]),
+    .testTarget(name: "V2TDictationTests", dependencies: ["V2TDictation"]),
     .testTarget(name: "V2TStoreTests", dependencies: ["V2TStore"], resources: [.copy("golden.json")]),
     // the models on Core ML
     .target(
