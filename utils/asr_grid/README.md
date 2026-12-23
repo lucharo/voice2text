@@ -251,6 +251,7 @@ V2T_HOME=$(mktemp -d) .venv/bin/python utils/asr_grid/cleanup_race.py   # Qwen3.
 uv run --script utils/asr_grid/plot_frontier.py            # the Benchmarks page's before/after frontiers
 .venv/bin/python utils/asr_grid/grid.py agree --system nemotron-unified-stream-1.12 --against nemotron-unified
 .venv/bin/python utils/asr_grid/plot_wait.py               # the README's wait-vs-length chart
+python3 utils/asr_grid/plot_chips.py                       # the engines page's Neural Engine and GPU chart
 uv run --script utils/asr_grid/plot_pareto.py              # WER vs size and vs wait, short sets
 ~/.v2t/eval/grid-envs/transformers/bin/python utils/asr_grid/grid.py run --system cohere-transcribe-2-nano --set transit-0db
 bash utils/asr_grid/run_transit.sh                         # every transit and Tube cell, one at a time
