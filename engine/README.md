@@ -6,7 +6,7 @@ yet: the app runs the Python engine until this one matches it.
 | Target | What goes in it | Imports |
 |---|---|---|
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
-| `V2TStore`, next | settings, history and the dictionary (`v2t/config.py`) | Foundation, SQLite |
+| `V2TStore` | the dictionary; next history and settings (`v2t/config.py`) | Foundation, then SQLite |
 | `V2TMac` | Parakeet v3 on Core ML; next the other models, recording, hotkeys and pasting | Apple's frameworks |
 | `V2TMLXCleanup`, in [`mlx-cleanup`](mlx-cleanup) | cleanup with Qwen3.5 on MLX; a package of its own, for macOS 14 and `xcodebuild` | MLX |
 
@@ -28,6 +28,10 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
 - **`MLXCleanup.bringBack()`**: called at the same moment, it reads back what macOS swapped out of the cleanup model.
 
+`UserDictionary` reads and writes the same `dictionary.txt` as Python, under the same lock. What its lines mean and how
+the replacements run is in `v2t/native/dictionary`, which the Mac and iPhone apps compile too; `Sources/V2TStore/Shared`
+links to those files.
+
 ## Tests
 
 ```bash
@@ -38,4 +42,7 @@ swift test --package-path engine
 on real audio beside Python.
 
 `Tests/V2TCoreTests/golden.json` holds what Python does with made-up inputs. After a change to the Python side rewrite it
-with `golden.py`; `tests/test_swift_engine.py` fails until then.
+with `golden.py`, or `golden_store.py` for `V2TStoreTests`; `tests/test_swift_engine.py` fails until then.
+
+The tests in which Python and Swift write the same files need `V2T_PYTHON`, a Python 3.11 or later with numpy. They are
+skipped without it.
