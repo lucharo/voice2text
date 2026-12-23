@@ -41,6 +41,13 @@ public actor Parakeet: SpeechModel {
     vocab = Dictionary(uniqueKeysWithValues: words.compactMap { key, word in Int(key).map { ($0, word) } })
   }
 
+  /// The folder with the models: FluidAudio's own when it has them, as in v2t/coreml.py, else Hugging Face's cache, with
+  /// 0.63 GB downloaded the first time. `progress` gets the bytes there so far, out of `HubModel.parakeet.bytes`.
+  public static func folder(progress: @escaping @Sendable (Int) -> Void = { _ in }) async throws -> URL {
+    let fluidAudio = URL.applicationSupportDirectory.appending(path: "FluidAudio/Models/parakeet-tdt-0.6b-v3")
+    return try await HubCache().folder(of: .parakeet, elsewhere: fluidAudio, progress: progress)
+  }
+
   /// Text for 16 kHz mono samples of any length, one window per piece.
   public func transcribe(_ samples: [Float]) throws -> String {
     try cutter.ranges(in: samples)

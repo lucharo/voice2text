@@ -15,12 +15,14 @@ public func runEngine(_ arguments: [String], clean: ((String) throws -> [String:
     default: files.append(argument)
     }
   }
-  guard let models, serve || !files.isEmpty else {
-    throw EngineError("usage: --models FOLDER [--short ENCODER] [--favour TERMS] (--serve | FILE...)")
+  guard serve || !files.isEmpty else {
+    throw EngineError("usage: [--models FOLDER] [--short ENCODER] [--favour TERMS] (--serve | FILE...)")
   }
 
+  let folder: URL
+  if let models { folder = models } else { folder = try await Parakeet.folder() }
   let loading = now()
-  let parakeet = try Parakeet(models: models, short: short)
+  let parakeet = try Parakeet(models: folder, short: short)
   await parakeet.favour(terms)
   var loadSeconds: Double? = now() - loading
 

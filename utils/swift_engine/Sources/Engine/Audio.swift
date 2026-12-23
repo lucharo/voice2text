@@ -11,10 +11,15 @@ public func readAudio(_ url: URL) throws -> [Float] {
   guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
     throw EngineError("cannot read \(url.lastPathComponent)")
   }
-  try file.read(into: buffer)
-  let channels = (0..<Int(format.channelCount)).map {
-    UnsafeBufferPointer(start: buffer.floatChannelData![$0], count: Int(buffer.frameLength))
+  var channels = [[Float]](repeating: [], count: Int(format.channelCount))
+  // one read can stop short of the end: up to 45 ms short in a 32-bit WAV from libsndfile
+  while file.framePosition < file.length {
+    try file.read(into: buffer)
+    guard buffer.frameLength > 0 else { break }
+    for at in channels.indices {
+      channels[at] += UnsafeBufferPointer(start: buffer.floatChannelData![at], count: Int(buffer.frameLength))
+    }
   }
-  if channels.count == 1 { return Array(channels[0]) }
+  if channels.count == 1 { return channels[0] }
   return channels[0].indices.map { at in channels.reduce(0) { $0 + $1[at] } / Float(channels.count) }
 }

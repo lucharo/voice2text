@@ -7,6 +7,7 @@ let package = Package(
   platforms: [.macOS(.v13)],
   products: [
     .library(name: "V2TCore", targets: ["V2TCore"]),
+    .library(name: "V2TStore", targets: ["V2TStore"]),
     .library(name: "V2TMac", targets: ["V2TMac"]),
   ],
   dependencies: [
@@ -14,7 +15,7 @@ let package = Package(
     .package(path: "../ios/Packages/V2TKeyboardCore")
   ],
   targets: [
-    // Foundation only: CI builds and tests it on Linux too
+    // These use Foundation and SQLite only: CI builds and tests them on Linux too
     .target(
       name: "V2TCore",
       dependencies: [
@@ -22,6 +23,10 @@ let package = Package(
         .product(name: "V2TPieces", package: "V2TKeyboardCore"),
       ]),
     .testTarget(name: "V2TCoreTests", dependencies: ["V2TCore"], resources: [.copy("golden.json")]),
+    // Sources/V2TStore/Shared links to the files the Mac and iPhone apps compile, in v2t/native/dictionary
+    .target(name: "V2TStore", dependencies: ["CSQLite"]),
+    .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
+    .testTarget(name: "V2TStoreTests", dependencies: ["V2TStore"], resources: [.copy("golden.json")]),
     // the models on Core ML
     .target(name: "V2TMac", dependencies: ["V2TCore", .product(name: "V2TPieces", package: "V2TKeyboardCore")]),
     .testTarget(name: "V2TMacTests", dependencies: ["V2TMac"]),
@@ -29,6 +34,9 @@ let package = Package(
 )
 
 #if !canImport(Darwin)
+  // Apple's CryptoKit, elsewhere
+  package.dependencies.append(.package(url: "https://github.com/apple/swift-crypto", from: "5.0.0"))
+  package.targets.first { $0.name == "V2TCore" }?.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))
   package.products.removeAll { $0.name == "V2TMac" }
   package.targets.removeAll { $0.name.hasPrefix("V2TMac") }
 #endif

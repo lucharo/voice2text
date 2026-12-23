@@ -22,7 +22,7 @@ enum DictionaryMerge {
   }
 
   /// The file's entries by key; of two lines with one key, the first counts, as the first is what `remove` drops.
-  static func entries(_ text: String) -> [String: String] { PersonalDictionary.entryLines(text) }
+  static func entries(_ text: String) -> [String: String] { DictionaryText.entryLines(text) }
 
   /// The time of an entry this device had before it ever synced: older than any change made anywhere, so a
   /// deletion or edit already in iCloud wins over it, while an entry iCloud has never seen still goes up.
@@ -80,7 +80,7 @@ enum DictionaryMerge {
     var placed = Set<String>()
     var out: [String] = []
     for raw in lines {
-      guard let item = PersonalDictionary.item(raw) else { out.append(raw); continue }
+      guard let item = DictionaryText.item(raw) else { out.append(raw); continue }
       let k = item.key
       guard let line = wanted[k] else { continue }
       // a second line with the same key is the user's own duplicate: left as it is

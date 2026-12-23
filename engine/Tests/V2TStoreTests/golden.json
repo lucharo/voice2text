@@ -1,0 +1,2251 @@
+{
+ "dictionaries": [
+  {
+   "text": null,
+   "terms": [],
+   "replacements": [],
+   "texts": [
+    {
+     "spoken": "to zürich",
+     "written": "to zürich",
+     "fired": []
+    }
+   ],
+   "add": {
+    "terms": [
+     "Zürich"
+    ],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nZürich\n"
+  },
+  {
+   "text": "",
+   "terms": [],
+   "replacements": [],
+   "texts": [
+    {
+     "spoken": "Teh end of teh tether",
+     "written": "Teh end of teh tether",
+     "fired": []
+    }
+   ],
+   "add": {
+    "terms": [],
+    "replacements": [
+     [
+      "teh",
+      "the"
+     ]
+    ]
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nteh => the\n"
+  },
+  {
+   "text": "# mine: keep this\n\nOrsolya\n  Kestrel Bay  \norsolya\n#Term\nnew york => NYC\nYork => Yorkshire\nNEW YORK => New York City\n => nothing\nnothing =>\na => b => c\n   # indented\n",
+   "terms": [
+    "Orsolya",
+    "Kestrel Bay",
+    "orsolya"
+   ],
+   "replacements": [
+    [
+     "new york",
+     "NYC"
+    ],
+    [
+     "York",
+     "Yorkshire"
+    ],
+    [
+     "NEW YORK",
+     "New York City"
+    ],
+    [
+     "a",
+     "b => c"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "In New York, near york and Yorkers.",
+     "written": "In NYC, near Yorkshire and Yorkers.",
+     "fired": [
+      "new york => NYC",
+      "York => Yorkshire"
+     ]
+    },
+    {
+     "spoken": "a kestrel bay",
+     "written": "b => c kestrel bay",
+     "fired": [
+      "a => b => c"
+     ]
+    },
+    {
+     "spoken": "a",
+     "written": "b => c",
+     "fired": [
+      "a => b => c"
+     ]
+    },
+    {
+     "spoken": "",
+     "written": "",
+     "fired": []
+    }
+   ],
+   "add": {
+    "terms": [
+     "ORSOLYA",
+     "Fjord"
+    ],
+    "replacements": [
+     [
+      "york",
+      "yorkshire"
+     ],
+     [
+      "new york",
+      "nyc"
+     ],
+     [
+      "kestrel",
+      "Kestrel"
+     ]
+    ]
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine: keep this\n#Term\n   # indented\nOrsolya\nKestrel Bay\nFjord\nnew york => NYC\nYork => Yorkshire\nNEW YORK => New York City\na => b => c\nkestrel => Kestrel\n"
+  },
+  {
+   "text": "\r\nWindows\r\nlines => rows\r\n",
+   "terms": [
+    "Windows"
+   ],
+   "replacements": [
+    [
+     "lines",
+     "rows"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "two lines, underlines, lines2, LINES",
+     "written": "two rows, underlines, lines2, rows",
+     "fired": [
+      "lines => rows"
+     ]
+    }
+   ],
+   "add": {
+    "terms": [],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nWindows\nlines => rows\n"
+  },
+  {
+   "text": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# after the header\nTailscale\na b testing => A/B testing\nU.S. => United States\nc++ => C++\ncost => $1 \\1 \\\\g<0>\nk8s => Kubernetes\n",
+   "terms": [
+    "Tailscale"
+   ],
+   "replacements": [
+    [
+     "a b testing",
+     "A/B testing"
+    ],
+    [
+     "U.S.",
+     "United States"
+    ],
+    [
+     "c++",
+     "C++"
+    ],
+    [
+     "cost",
+     "$1 \\1 \\\\g<0>"
+    ],
+    [
+     "k8s",
+     "Kubernetes"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "the C L I and an A B testing plan in the U.S. office",
+     "written": "the CLI and an A/B testing plan in the United States office",
+     "fired": [
+      "a b testing => A/B testing",
+      "U.S. => United States"
+     ]
+    },
+    {
+     "spoken": "an a b testing, AB testing and a-b testing",
+     "written": "an A/B testing, A/B testing and a-b testing",
+     "fired": [
+      "a b testing => A/B testing"
+     ]
+    },
+    {
+     "spoken": "I S S H into the U.S. Congress. See the F.A.Q.",
+     "written": "I SSH into the United States Congress. See the FAQ.",
+     "fired": [
+      "U.S. => United States"
+     ]
+    },
+    {
+     "spoken": "the cost of c++ on K8S",
+     "written": "the $1 \\1 \\\\g<0> of C++ on Kubernetes",
+     "fired": [
+      "cost => $1 \\1 \\\\g<0>",
+      "c++ => C++",
+      "k8s => Kubernetes"
+     ]
+    }
+   ],
+   "add": {
+    "terms": [
+     "Mutagen"
+    ],
+    "replacements": [
+     [
+      "c++",
+      "C++"
+     ]
+    ]
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# after the header\nTailscale\nMutagen\na b testing => A/B testing\nU.S. => United States\nc++ => C++\ncost => $1 \\1 \\\\g<0>\nk8s => Kubernetes\n"
+  },
+  {
+   "text": "ab => 1\nba => 2\nabc => 3\n1 => ab\nfjord => Fjord\ncafé => latte\n",
+   "terms": [],
+   "replacements": [
+    [
+     "ab",
+     "1"
+    ],
+    [
+     "ba",
+     "2"
+    ],
+    [
+     "abc",
+     "3"
+    ],
+    [
+     "1",
+     "ab"
+    ],
+    [
+     "fjord",
+     "Fjord"
+    ],
+    [
+     "café",
+     "latte"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "abc ab ba 1",
+     "written": "3 ab 2 ab",
+     "fired": [
+      "abc => 3",
+      "ab => 1",
+      "ba => 2",
+      "1 => ab"
+     ]
+    },
+    {
+     "spoken": "fjord café",
+     "written": "Fjord latte",
+     "fired": [
+      "café => latte",
+      "fjord => Fjord"
+     ]
+    }
+   ],
+   "add": {
+    "terms": [],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nab => 1\nba => 2\nabc => 3\n1 => ab\nfjord => Fjord\ncafé => latte\n"
+  },
+  {
+   "text": "Zoë\nZoë\nblasé => one\nblasé => two\nñ => ñ\n",
+   "terms": [
+    "Zoë",
+    "Zoë"
+   ],
+   "replacements": [
+    [
+     "blasé",
+     "one"
+    ],
+    [
+     "blasé",
+     "two"
+    ],
+    [
+     "ñ",
+     "ñ"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "blasé blasé",
+     "written": "one two",
+     "fired": [
+      "blasé => two",
+      "blasé => one"
+     ]
+    },
+    {
+     "spoken": "ñ",
+     "written": "ñ",
+     "fired": [
+      "ñ => ñ"
+     ]
+    }
+   ],
+   "add": {
+    "terms": [
+     "zoë",
+     "René",
+     "René"
+    ],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nZoë\nZoë\nRené\nRené\nblasé => one\nblasé => two\nñ => ñ\n"
+  },
+  {
+   "text": "日本 => Japan\n東京\nñandú => rhea\n",
+   "terms": [
+    "東京"
+   ],
+   "replacements": [
+    [
+     "日本",
+     "Japan"
+    ],
+    [
+     "ñandú",
+     "rhea"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "日本 の Ñandú",
+     "written": "Japan の rhea",
+     "fired": [
+      "ñandú => rhea",
+      "日本 => Japan"
+     ]
+    },
+    {
+     "spoken": "日本語",
+     "written": "日本語",
+     "fired": []
+    }
+   ],
+   "add": {
+    "terms": [
+     "東京"
+    ],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n東京\n日本 => Japan\nñandú => rhea\n"
+  }
+ ],
+ "histories": [
+  {
+   "grown": [],
+   "after": [],
+   "added": [
+    {
+     "ts": "2026-02-01T00:00:00+00:00",
+     "host": "a-mac",
+     "version": "1.0"
+    },
+    {
+     "ts": "2026-02-01T00:00:00+00:00",
+     "host": "a-mac",
+     "version": "1.0",
+     "raw": "one",
+     "clean": "One.",
+     "streamed": true,
+     "audio_s": 2,
+     "rms": 0.25,
+     "stt_s": null
+    }
+   ],
+   "records": [
+    {
+     "id": 1,
+     "ts": "2026-02-01T00:00:00+00:00",
+     "host": "a-mac",
+     "version": "1.0"
+    },
+    {
+     "id": 2,
+     "ts": "2026-02-01T00:00:00+00:00",
+     "audio_s": 2.0,
+     "rms": 0.25,
+     "streamed": true,
+     "raw": "one",
+     "clean": "One.",
+     "host": "a-mac",
+     "version": "1.0"
+    }
+   ]
+  },
+  {
+   "grown": [
+    "{\"ts\": \"2026-01-01T00:00:00+00:00\", \"raw\": \"héllo\", \"clean\": \"Héllo.\", \"audio_s\": 1.5}\n{\"ts\": \"2026-01-01T00:01:00+00:00\", \"source\": \"/a.wav\", \"raw\": \"file\", \"streamed\": false, \"peak\": NaN}\nnot json\n[1]\n\n{\"raw\": \"no time\"}\n{\"ts\": \"\", \"raw\": \"empty time\"}\n{\"ts\": \"2026-01-01T00:02:00+00:00\", \"trigger\": \"latched\", \"outcome\": \"error: x\", \"mood\": {\"a\": [1, null]}}\n{\"ts\": \"2026-01-01T00:03:00+00:00\", \"raw\": \"still being wr",
+    "itten\"}\n",
+    "{\"ts\": \"2026-01-01T00:04:00+00:00\", \"raw\": \"\\u00e9 \\\"quoted\\\" \\ud83d\\ude00\", \"id\": 99}\n"
+   ],
+   "after": [
+    [
+     {
+      "id": 1,
+      "ts": "2026-01-01T00:00:00+00:00",
+      "trigger": "hold",
+      "audio_s": 1.5,
+      "raw": "héllo",
+      "clean": "Héllo.",
+      "outcome": "pasted"
+     },
+     {
+      "id": 2,
+      "ts": "2026-01-01T00:01:00+00:00",
+      "trigger": "file",
+      "source": "/a.wav",
+      "streamed": false,
+      "raw": "file",
+      "outcome": "printed"
+     },
+     {
+      "mood": {
+       "a": [
+        1,
+        null
+       ]
+      },
+      "id": 3,
+      "ts": "2026-01-01T00:02:00+00:00",
+      "trigger": "latched",
+      "outcome": "error: x"
+     }
+    ],
+    [
+     {
+      "id": 1,
+      "ts": "2026-01-01T00:00:00+00:00",
+      "trigger": "hold",
+      "audio_s": 1.5,
+      "raw": "héllo",
+      "clean": "Héllo.",
+      "outcome": "pasted"
+     },
+     {
+      "id": 2,
+      "ts": "2026-01-01T00:01:00+00:00",
+      "trigger": "file",
+      "source": "/a.wav",
+      "streamed": false,
+      "raw": "file",
+      "outcome": "printed"
+     },
+     {
+      "mood": {
+       "a": [
+        1,
+        null
+       ]
+      },
+      "id": 3,
+      "ts": "2026-01-01T00:02:00+00:00",
+      "trigger": "latched",
+      "outcome": "error: x"
+     },
+     {
+      "id": 4,
+      "ts": "2026-01-01T00:03:00+00:00",
+      "trigger": "hold",
+      "raw": "still being written",
+      "outcome": "pasted"
+     }
+    ],
+    [
+     {
+      "id": 1,
+      "ts": "2026-01-01T00:00:00+00:00",
+      "trigger": "hold",
+      "audio_s": 1.5,
+      "raw": "héllo",
+      "clean": "Héllo.",
+      "outcome": "pasted"
+     },
+     {
+      "id": 2,
+      "ts": "2026-01-01T00:01:00+00:00",
+      "trigger": "file",
+      "source": "/a.wav",
+      "streamed": false,
+      "raw": "file",
+      "outcome": "printed"
+     },
+     {
+      "mood": {
+       "a": [
+        1,
+        null
+       ]
+      },
+      "id": 3,
+      "ts": "2026-01-01T00:02:00+00:00",
+      "trigger": "latched",
+      "outcome": "error: x"
+     },
+     {
+      "id": 4,
+      "ts": "2026-01-01T00:03:00+00:00",
+      "trigger": "hold",
+      "raw": "still being written",
+      "outcome": "pasted"
+     },
+     {
+      "id": 5,
+      "ts": "2026-01-01T00:04:00+00:00",
+      "trigger": "hold",
+      "raw": "é \"quoted\" 😀",
+      "outcome": "pasted"
+     }
+    ]
+   ],
+   "added": [
+    {
+     "ts": "2026-02-01T00:00:00+00:00",
+     "host": "a-mac",
+     "version": "1.0",
+     "raw": "it's; DROP TABLE\u0000 x",
+     "new_field": "kept",
+     "again": [
+      1.5,
+      true
+     ],
+     "cleanup_chunks": 3
+    }
+   ],
+   "records": [
+    {
+     "id": 1,
+     "ts": "2026-01-01T00:00:00+00:00",
+     "trigger": "hold",
+     "audio_s": 1.5,
+     "raw": "héllo",
+     "clean": "Héllo.",
+     "outcome": "pasted"
+    },
+    {
+     "id": 2,
+     "ts": "2026-01-01T00:01:00+00:00",
+     "trigger": "file",
+     "source": "/a.wav",
+     "streamed": false,
+     "raw": "file",
+     "outcome": "printed"
+    },
+    {
+     "mood": {
+      "a": [
+       1,
+       null
+      ]
+     },
+     "id": 3,
+     "ts": "2026-01-01T00:02:00+00:00",
+     "trigger": "latched",
+     "outcome": "error: x"
+    },
+    {
+     "id": 4,
+     "ts": "2026-01-01T00:03:00+00:00",
+     "trigger": "hold",
+     "raw": "still being written",
+     "outcome": "pasted"
+    },
+    {
+     "id": 5,
+     "ts": "2026-01-01T00:04:00+00:00",
+     "trigger": "hold",
+     "raw": "é \"quoted\" 😀",
+     "outcome": "pasted"
+    },
+    {
+     "new_field": "kept",
+     "again": [
+      1.5,
+      true
+     ],
+     "id": 6,
+     "ts": "2026-02-01T00:00:00+00:00",
+     "cleanup_chunks": 3,
+     "raw": "it's; DROP TABLE\u0000 x",
+     "host": "a-mac",
+     "version": "1.0"
+    }
+   ]
+  }
+ ],
+ "settings": [
+  {
+   "text": null,
+   "set": [],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": null
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.mode",
+     "strict"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "strict",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"strict\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.apps.Slack",
+     "none"
+    ],
+    [
+     "transcription.favour_dictionary",
+     "false"
+    ],
+    [
+     "behavior.keep_audio_count",
+     "0"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": false,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 0,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {
+     "Slack": "none"
+    }
+   },
+   "after": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = false  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"casual\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 0  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n\n[cleanup.apps]\nSlack = \"none\"\n"
+  },
+  {
+   "text": "",
+   "set": [
+    [
+     "transcription.model",
+     "/models/whisper-🎙️-\"ünï\"\\x\t"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "/models/whisper-🎙️-\"ünï\"\\x\t",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "[transcription]\nmodel = \"/models/whisper-🎙️-\\\"ünï\\\"\\\\x\\t\"\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"",
+   "set": [
+    [
+     "cleanup.engine",
+     "ollama"
+    ],
+    [
+     "cleanup.mode",
+     "strict"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "ollama",
+    "cleanup.model": "",
+    "cleanup.mode": "strict",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "[cleanup]\nmode = \"strict\"\nengine = \"ollama\"\n"
+  },
+  {
+   "text": "\r\n[hotkey]\r\nkey = \"fn\"\r\n\r\n",
+   "set": [
+    [
+     "hotkey.key",
+     "Shift + Command+U"
+    ],
+    [
+     "audio.sample_rate",
+     "48000"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "shift+cmd+u",
+    "audio.sample_rate": 48000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "\n[hotkey]\nkey = \"shift+cmd+u\"\n\n[audio]\nsample_rate = 48000\n"
+  },
+  {
+   "text": "[transcription]\nfavour_dictionary = false\nfuture = {a = 1, b.c = [true]}\n[wake]\nphrase = \"hey 你好\"\n",
+   "set": [
+    [
+     "wake.silence_s",
+     "60"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": false,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "hey 你好",
+    "wake.silence_s": 60,
+    "cleanup.apps": {}
+   },
+   "after": "[transcription]\nfavour_dictionary = false\nfuture = {a = 1, b.c = [true]}\n[wake]\nphrase = \"hey 你好\"\nsilence_s = 60\n"
+  },
+  {
+   "text": "['cleanup']\n\"mode\" = 'casual' # c\n",
+   "set": [
+    [
+     "cleanup.mode",
+     "strict"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "strict",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "['cleanup']\n\"mode\" = \"strict\" # c\n"
+  },
+  {
+   "text": "[mine]\n\"é\" = 1\n\"é\" = 2\n",
+   "set": [
+    [
+     "cleanup.mode",
+     "strict"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "strict",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "[mine]\n\"é\" = 1\n\"é\" = 2\n\n[cleanup]\nmode = \"strict\"\n"
+  },
+  {
+   "text": "[ cleanup . apps ]\nSlack = \"none\"\n",
+   "set": [
+    [
+     "cleanup.enabled",
+     "false"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": false,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {
+     "Slack": "none"
+    }
+   },
+   "after": "[ cleanup . apps ]\nSlack = \"none\"\n\n[cleanup]\nenabled = false\n"
+  },
+  {
+   "text": "# top\n[cleanup] # See [cleanup.apps]\nmode = \"casual\"\nnotes = \"\"\"\nmode = \"strict\"\n[hotkey]\n\"\"\"\n# the end of cleanup\n\n\n[\"profile.name\"]\nmode = \"strict\"\nwhen = 2026-12-23T10:00:00\n[[extra]]\nmode = \"keep\"\n[hotkey]\nkey = 'fn'    # held\n",
+   "set": [
+    [
+     "cleanup.mode",
+     "strict"
+    ],
+    [
+     "cleanup.enabled",
+     "false"
+    ],
+    [
+     "hotkey.key",
+     "ctrl+alt+f20"
+    ],
+    [
+     "ollama.url",
+     "http://x"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": false,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "strict",
+    "cleanup.per_app": true,
+    "hotkey.key": "ctrl+alt+f20",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://x",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "# top\n[cleanup] # See [cleanup.apps]\nmode = \"strict\"\nnotes = \"\"\"\nmode = \"strict\"\n[hotkey]\n\"\"\"\n# the end of cleanup\nenabled = false\n\n\n[\"profile.name\"]\nmode = \"strict\"\nwhen = 2026-12-23T10:00:00\n[[extra]]\nmode = \"keep\"\n[hotkey]\nkey = \"ctrl+alt+f20\"    # held\n\n[ollama]\nurl = \"http://x\"\n"
+  },
+  {
+   "text": "[cleanup]\nenabled = true  # keep this\nper_app = true\n\n[cleanup.apps]\nghostty = \"cleanup\"\n  \"Visual Studio Code\" = \"none\"   # mine\n\"com.apple.Terminal\" = 'cleanup'\n\n[mine]\nother = [1, 2.5,\n  \"x\"]  # a list\n",
+   "set": [
+    [
+     "cleanup.apps.Ghostty",
+     "none"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {
+     "Visual Studio Code": "none",
+     "com.apple.Terminal": "cleanup",
+     "Ghostty": "none"
+    }
+   },
+   "after": "[cleanup]\nenabled = true  # keep this\nper_app = true\n\n[cleanup.apps]\nGhostty = \"none\"\n  \"Visual Studio Code\" = \"none\"   # mine\n\"com.apple.Terminal\" = 'cleanup'\n\n[mine]\nother = [1, 2.5,\n  \"x\"]  # a list\n"
+  },
+  {
+   "text": "[cleanup]\nenabled = true  # keep this\nper_app = true\n\n[cleanup.apps]\nghostty = \"cleanup\"\n  \"Visual Studio Code\" = \"none\"   # mine\n\"com.apple.Terminal\" = 'cleanup'\n\n[mine]\nother = [1, 2.5,\n  \"x\"]  # a list\n",
+   "set": [
+    [
+     "cleanup.apps.visual studio code",
+     "default"
+    ],
+    [
+     "cleanup.apps.com.apple.Terminal",
+     ""
+    ],
+    [
+     "cleanup.apps.Mail.app",
+     "cleanup"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {
+     "ghostty": "cleanup",
+     "Mail.app": "cleanup"
+    }
+   },
+   "after": "[cleanup]\nenabled = true  # keep this\nper_app = true\n\n[cleanup.apps]\nghostty = \"cleanup\"\n\"Mail.app\" = \"cleanup\"\n\n[mine]\nother = [1, 2.5,\n  \"x\"]  # a list\n"
+  },
+  {
+   "text": "[cleanup]\nenabled = true  # keep this\nper_app = true\n\n[cleanup.apps]\nghostty = \"cleanup\"\n  \"Visual Studio Code\" = \"none\"   # mine\n\"com.apple.Terminal\" = 'cleanup'\n\n[mine]\nother = [1, 2.5,\n  \"x\"]  # a list\n",
+   "set": [
+    [
+     "cleanup.apps.ghostty",
+     "default"
+    ],
+    [
+     "cleanup.apps.visual studio code",
+     "default"
+    ],
+    [
+     "cleanup.apps.com.apple.Terminal",
+     "default"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "[cleanup]\nenabled = true  # keep this\nper_app = true\n\n[cleanup.apps]\n\n[mine]\nother = [1, 2.5,\n  \"x\"]  # a list\n"
+  },
+  {
+   "text": "[cleanup]\nenabled = true  # keep this\nper_app = true\n\n[cleanup.apps]\nghostty = \"cleanup\"\n  \"Visual Studio Code\" = \"none\"   # mine\n\"com.apple.Terminal\" = 'cleanup'\n\n[mine]\nother = [1, 2.5,\n  \"x\"]  # a list\n",
+   "set": [
+    [
+     "cleanup.apps.Nothing",
+     "default"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {
+     "ghostty": "cleanup",
+     "Visual Studio Code": "none",
+     "com.apple.Terminal": "cleanup"
+    }
+   },
+   "after": "[cleanup]\nenabled = true  # keep this\nper_app = true\n\n[cleanup.apps]\nghostty = \"cleanup\"\n  \"Visual Studio Code\" = \"none\"   # mine\n\"com.apple.Terminal\" = 'cleanup'\n\n[mine]\nother = [1, 2.5,\n  \"x\"]  # a list\n"
+  },
+  {
+   "text": "[cleanup.apps]\nSlack = \"none\"\nslack = \"none\"\nMail = \"none\"\nSLACK = \"none\"\n",
+   "set": [
+    [
+     "cleanup.apps.Slack",
+     "cleanup"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {
+     "Mail": "none",
+     "Slack": "cleanup"
+    }
+   },
+   "after": "[cleanup.apps]\nSlack = \"cleanup\"\nMail = \"none\"\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"stricts\"\n",
+   "set": [
+    [
+     "cleanup.mode",
+     "strict"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "strict",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "[cleanup]\nmode = \"strict\"\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"stricts\"\n",
+   "set": [
+    [
+     "hotkey.key",
+     "cmd_r"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"stricts\"\n"
+  },
+  {
+   "text": "[cleanup.apps]\nSlack = \"bogus\"\n",
+   "set": [
+    [
+     "cleanup.apps.Slack",
+     "default"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "[cleanup.apps]\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "cleanup.mode",
+     "loose"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "cleanup.enabled",
+     "yes"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "cleanup.nothing",
+     "1"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "nothing",
+     "1"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "cleanup.enabled",
+     "false"
+    ],
+    [
+     "audio.sample_rate",
+     "0"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "audio.sample_rate",
+     "fast"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "wake.silence_s",
+     "61"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "wake.silence_s",
+     "0"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "behavior.keep_audio_count",
+     "-1"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "wake.phrase",
+     "one two three four five"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "wake.phrase",
+     "?!"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "wake.phrase",
+     "开始听写我的声音吧"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "hotkey.key",
+     "u"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "hotkey.key",
+     "shift+u"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "hotkey.key",
+     "cmd+cmd+u"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "hotkey.key",
+     "cmd+v"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "hotkey.key",
+     ""
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "hotkey.key",
+     "cmd+"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "transcription.preview_language",
+     "xx"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "cleanup.apps.Slack",
+     "magic"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "cleanup.apps. ",
+     "none"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \"casual\"  # c\n",
+   "set": [
+    [
+     "transcription.backend",
+     "bark"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \"casual\"  # c\n"
+  },
+  {
+   "text": "cleanup = {mode = \"casual\"}\n",
+   "set": [
+    [
+     "cleanup.engine",
+     "ollama"
+    ]
+   ],
+   "values": null,
+   "after": "cleanup = {mode = \"casual\"}\n"
+  },
+  {
+   "text": "[cleanup]\nmode = \n",
+   "set": [
+    [
+     "cleanup.mode",
+     "strict"
+    ]
+   ],
+   "values": null,
+   "after": "[cleanup]\nmode = \n"
+  },
+  {
+   "text": "[cleanup]\nenabled = 1\n",
+   "set": [],
+   "values": null,
+   "after": "[cleanup]\nenabled = 1\n"
+  },
+  {
+   "text": "[audio]\nsample_rate = 16000.0\n",
+   "set": [],
+   "values": null,
+   "after": "[audio]\nsample_rate = 16000.0\n"
+  },
+  {
+   "text": "[audio]\nsample_rate = true\n",
+   "set": [],
+   "values": null,
+   "after": "[audio]\nsample_rate = true\n"
+  },
+  {
+   "text": "[ollama]\nurl = 5\n",
+   "set": [],
+   "values": null,
+   "after": "[ollama]\nurl = 5\n"
+  },
+  {
+   "text": "[hotkey]\nkey = 5\n",
+   "set": [],
+   "values": null,
+   "after": "[hotkey]\nkey = 5\n"
+  },
+  {
+   "text": "[cleanup]\napps = \"none\"\n",
+   "set": [],
+   "values": null,
+   "after": "[cleanup]\napps = \"none\"\n"
+  },
+  {
+   "text": "[cleanup.apps]\n\" \" = \"none\"\n",
+   "set": [],
+   "values": null,
+   "after": "[cleanup.apps]\n\" \" = \"none\"\n"
+  },
+  {
+   "text": "[cleanup.apps]\nSlack = 1\n",
+   "set": [],
+   "values": null,
+   "after": "[cleanup.apps]\nSlack = 1\n"
+  },
+  {
+   "text": "[behavior]\nkeep_last_audio = \"true\"\n",
+   "set": [],
+   "values": null,
+   "after": "[behavior]\nkeep_last_audio = \"true\"\n"
+  },
+  {
+   "text": "[transcription]\nmodel = 2026-01-01\n",
+   "set": [],
+   "values": null,
+   "after": "[transcription]\nmodel = 2026-01-01\n"
+  },
+  {
+   "text": "[wake]\nphrase = \"café olé, 2½\"\n",
+   "set": [],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "café olé, 2½",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "[wake]\nphrase = \"café olé, 2½\"\n"
+  }
+ ],
+ "app_modes": [
+  {
+   "text": null,
+   "set": [],
+   "name": "Ghostty",
+   "bundle": null,
+   "cleans": false,
+   "why": "default-app"
+  },
+  {
+   "text": null,
+   "set": [],
+   "name": " ghostty ",
+   "bundle": "x.y",
+   "cleans": false,
+   "why": "default-app"
+  },
+  {
+   "text": null,
+   "set": [],
+   "name": "Mail",
+   "bundle": "com.apple.mail",
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [],
+   "name": null,
+   "bundle": "com.apple.Terminal",
+   "cleans": false,
+   "why": "default-app"
+  },
+  {
+   "text": null,
+   "set": [],
+   "name": "Mail",
+   "bundle": null,
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [],
+   "name": null,
+   "bundle": null,
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [],
+   "name": "",
+   "bundle": "",
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.enabled",
+     "false"
+    ]
+   ],
+   "name": "Ghostty",
+   "bundle": null,
+   "cleans": false,
+   "why": "off"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.enabled",
+     "false"
+    ]
+   ],
+   "name": " ghostty ",
+   "bundle": "x.y",
+   "cleans": false,
+   "why": "off"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.enabled",
+     "false"
+    ]
+   ],
+   "name": "Mail",
+   "bundle": "com.apple.mail",
+   "cleans": false,
+   "why": "off"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.enabled",
+     "false"
+    ]
+   ],
+   "name": null,
+   "bundle": "com.apple.Terminal",
+   "cleans": false,
+   "why": "off"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.enabled",
+     "false"
+    ]
+   ],
+   "name": "Mail",
+   "bundle": null,
+   "cleans": false,
+   "why": "off"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.enabled",
+     "false"
+    ]
+   ],
+   "name": null,
+   "bundle": null,
+   "cleans": false,
+   "why": "off"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.enabled",
+     "false"
+    ]
+   ],
+   "name": "",
+   "bundle": "",
+   "cleans": false,
+   "why": "off"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.per_app",
+     "false"
+    ]
+   ],
+   "name": "Ghostty",
+   "bundle": null,
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.per_app",
+     "false"
+    ]
+   ],
+   "name": " ghostty ",
+   "bundle": "x.y",
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.per_app",
+     "false"
+    ]
+   ],
+   "name": "Mail",
+   "bundle": "com.apple.mail",
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.per_app",
+     "false"
+    ]
+   ],
+   "name": null,
+   "bundle": "com.apple.Terminal",
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.per_app",
+     "false"
+    ]
+   ],
+   "name": "Mail",
+   "bundle": null,
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.per_app",
+     "false"
+    ]
+   ],
+   "name": null,
+   "bundle": null,
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.per_app",
+     "false"
+    ]
+   ],
+   "name": "",
+   "bundle": "",
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.COM.apple.mail",
+     "none"
+    ]
+   ],
+   "name": "Ghostty",
+   "bundle": null,
+   "cleans": true,
+   "why": "override"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.COM.apple.mail",
+     "none"
+    ]
+   ],
+   "name": " ghostty ",
+   "bundle": "x.y",
+   "cleans": true,
+   "why": "override"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.COM.apple.mail",
+     "none"
+    ]
+   ],
+   "name": "Mail",
+   "bundle": "com.apple.mail",
+   "cleans": false,
+   "why": "override"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.COM.apple.mail",
+     "none"
+    ]
+   ],
+   "name": null,
+   "bundle": "com.apple.Terminal",
+   "cleans": false,
+   "why": "default-app"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.COM.apple.mail",
+     "none"
+    ]
+   ],
+   "name": "Mail",
+   "bundle": null,
+   "cleans": true,
+   "why": "override"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.COM.apple.mail",
+     "none"
+    ]
+   ],
+   "name": null,
+   "bundle": null,
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "cleanup.apps.ghostty",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.Mail",
+     "cleanup"
+    ],
+    [
+     "cleanup.apps.COM.apple.mail",
+     "none"
+    ]
+   ],
+   "name": "",
+   "bundle": "",
+   "cleans": true,
+   "why": "global"
+  },
+  {
+   "text": "[cleanup.apps]\nSlack = \"none\"\nMAIL = \"cleanup\"\nslack = \"cleanup\"\nmail = \"none\"\nNotes = \"cleanup\"\nNOTES = \"none\"\n",
+   "set": [],
+   "name": "Slack",
+   "bundle": null,
+   "cleans": true,
+   "why": "override"
+  },
+  {
+   "text": "[cleanup.apps]\nSlack = \"none\"\nMAIL = \"cleanup\"\nslack = \"cleanup\"\nmail = \"none\"\nNotes = \"cleanup\"\nNOTES = \"none\"\n",
+   "set": [],
+   "name": "Mail",
+   "bundle": null,
+   "cleans": false,
+   "why": "override"
+  },
+  {
+   "text": "[cleanup.apps]\nSlack = \"none\"\nMAIL = \"cleanup\"\nslack = \"cleanup\"\nmail = \"none\"\nNotes = \"cleanup\"\nNOTES = \"none\"\n",
+   "set": [],
+   "name": "Notes",
+   "bundle": null,
+   "cleans": false,
+   "why": "override"
+  },
+  {
+   "text": "[cleanup]\napps = {slack = \"cleanup\", Slack = \"none\", Mail = \"none\", mail = \"cleanup\"}\n",
+   "set": [],
+   "name": "Slack",
+   "bundle": null,
+   "cleans": false,
+   "why": "override"
+  },
+  {
+   "text": "[cleanup]\napps = {slack = \"cleanup\", Slack = \"none\", Mail = \"none\", mail = \"cleanup\"}\n",
+   "set": [],
+   "name": "Mail",
+   "bundle": null,
+   "cleans": true,
+   "why": "override"
+  },
+  {
+   "text": "[cleanup.apps]\n\"Café\" = \"none\"\n\"Café\" = \"cleanup\"\n",
+   "set": [],
+   "name": "Café",
+   "bundle": null,
+   "cleans": false,
+   "why": "override"
+  },
+  {
+   "text": "[cleanup.apps]\n\"Café\" = \"none\"\n\"Café\" = \"cleanup\"\n",
+   "set": [],
+   "name": "Café",
+   "bundle": null,
+   "cleans": true,
+   "why": "override"
+  }
+ ],
+ "raw_apps": {
+  "names": [
+   "alacritty",
+   "claude",
+   "code",
+   "codex",
+   "cursor",
+   "fluide",
+   "ghostty",
+   "hyper",
+   "iterm",
+   "iterm2",
+   "kitty",
+   "rio",
+   "sublime text",
+   "tabby",
+   "terminal",
+   "visual studio code",
+   "vs code",
+   "warp",
+   "wezterm",
+   "windsurf",
+   "xcode",
+   "zed"
+  ],
+  "bundles": [
+   "co.zeit.hyper",
+   "com.anthropic.claudefordesktop",
+   "com.apple.dt.xcode",
+   "com.apple.terminal",
+   "com.exafunction.windsurf",
+   "com.github.wez.wezterm",
+   "com.googlecode.iterm2",
+   "com.microsoft.vscode",
+   "com.microsoft.vscodeinsiders",
+   "com.mitchellh.ghostty",
+   "com.openai.codex",
+   "com.raphaelamorim.rio",
+   "com.sublimetext.3",
+   "com.sublimetext.4",
+   "com.thenewcomputer.fluide",
+   "com.todesktop.230313mzl4w4u92",
+   "dev.warp.warp",
+   "dev.warp.warp-stable",
+   "dev.zed.zed",
+   "dev.zed.zed-preview",
+   "net.kovidgoyal.kitty",
+   "org.alacritty",
+   "org.tabby"
+  ]
+ },
+ "hotkeys": {
+  "keys": {
+   "a": 0,
+   "s": 1,
+   "d": 2,
+   "f": 3,
+   "h": 4,
+   "g": 5,
+   "z": 6,
+   "x": 7,
+   "c": 8,
+   "v": 9,
+   "b": 11,
+   "q": 12,
+   "w": 13,
+   "e": 14,
+   "r": 15,
+   "y": 16,
+   "t": 17,
+   "o": 31,
+   "u": 32,
+   "i": 34,
+   "p": 35,
+   "l": 37,
+   "j": 38,
+   "k": 40,
+   "n": 45,
+   "m": 46,
+   "1": 18,
+   "2": 19,
+   "3": 20,
+   "4": 21,
+   "6": 22,
+   "5": 23,
+   "9": 25,
+   "7": 26,
+   "8": 28,
+   "0": 29,
+   "f1": 122,
+   "f2": 120,
+   "f3": 99,
+   "f4": 118,
+   "f5": 96,
+   "f6": 97,
+   "f7": 98,
+   "f8": 100,
+   "f9": 101,
+   "f10": 109,
+   "f11": 103,
+   "f12": 111,
+   "f13": 105,
+   "f14": 107,
+   "f15": 113,
+   "f16": 106,
+   "f17": 64,
+   "f18": 79,
+   "f19": 80,
+   "f20": 90,
+   "space": 49,
+   "tab": 48,
+   "return": 36,
+   "delete": 51,
+   "left": 123,
+   "right": 124,
+   "down": 125,
+   "up": 126
+  },
+  "flags": {
+   "ctrl": 262144,
+   "alt": 524288,
+   "shift": 131072,
+   "cmd": 1048576
+  },
+  "held": [
+   "fn",
+   "cmd_r",
+   "cmd_l",
+   "alt_r",
+   "alt_l",
+   "ctrl_r",
+   "ctrl_l"
+  ],
+  "reserved": {
+   "cmd+v": "paste",
+   "cmd+z": "undo",
+   "ctrl+alt+v": "Voice2Text history"
+  },
+  "languages": [
+   "auto",
+   "bg",
+   "cs",
+   "da",
+   "de",
+   "el",
+   "en",
+   "es",
+   "et",
+   "fi",
+   "fr",
+   "hr",
+   "hu",
+   "it",
+   "lt",
+   "lv",
+   "mt",
+   "nl",
+   "pl",
+   "pt",
+   "ro",
+   "ru",
+   "sk",
+   "sl",
+   "sv",
+   "uk"
+  ]
+ }
+}
