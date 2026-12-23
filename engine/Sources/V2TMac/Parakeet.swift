@@ -54,12 +54,11 @@ public actor Parakeet: SpeechModel {
   /// Brings the shorter windows into use one by one, which make a short dictation quicker and change no words. macOS takes
   /// up to a minute to prepare each for the Neural Engine the first time; dictations go on meanwhile, in the 15 s window.
   /// Parakeet's come from the encoder Python's engine made under `root`, v2t's own folder for models, else made there now.
-  /// Gives how many there are: none before macOS 15, or for another version of the model. An error leaves out those not in
-  /// use yet.
-  @discardableResult public nonisolated func addShortWindows(under root: URL) async throws -> Int {
-    guard #available(macOS 15, *) else { return 0 }
+  /// There are none before macOS 15, or for another version of the model. An error leaves out those not in use yet.
+  public nonisolated func addShortWindows(under root: URL) async throws {
+    guard #available(macOS 15, *) else { return }
     let own = models.appending(path: "Encoder_v2.mlmodelc")
-    guard let short = isBark ? own : try await ShortWindows.encoder(for: models, under: root) else { return 0 }
+    guard let short = isBark ? own : try await ShortWindows.encoder(for: models, under: root) else { return }
     let windows = isBark ? ShortWindow.bark : ShortWindow.parakeet
     for window in windows {
       guard await !uses(window) else { continue }
@@ -71,8 +70,10 @@ public actor Parakeet: SpeechModel {
       let model = try await MLModel.load(contentsOf: short, configuration: configuration)
       await use(window, model, PinnedFiles(PinnedFiles.mappedByCoreML().subtracting(others).sorted()))
     }
-    return windows.count
   }
+
+  /// How many shorter windows it has so far.
+  public var shortWindows: Int { shortEncoders.count }
 
   private func uses(_ window: ShortWindow) -> Bool { shortEncoders.contains { $0.window.name == window.name } }
 
