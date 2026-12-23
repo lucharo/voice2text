@@ -20,7 +20,7 @@ final class StubModel: SpeechModel, @unchecked Sendable {
 }
 
 /// A speech model whose download waits until the test ends it.
-actor HeldModel: SpeechModel {
+actor HeldDownload: SpeechModel {
   private var download: CheckedContinuation<Void, Never>?
   private var watcher: CheckedContinuation<Void, Never>?
   func prepare(language: String, allowDownload: Bool, progress: @escaping @Sendable (SpeechEngine.State) -> Void) async throws {
@@ -147,7 +147,7 @@ actor HeldModel: SpeechModel {
   /// While Nemotron is fetched its row says how far it is, and dictation stays on Nano until it is ready.
   @Test func aSwitchSaysWhichModelItIsFetching() async throws {
     let nano = try store("nano", onDevice: true), nemotron = try store("nemotron", onDevice: true)
-    let held = HeldModel()
+    let held = HeldDownload()
     let d = service(nano, speech: .cohereNano) { _ in (held, nemotron) }
 
     let picked = Task { await d.pickModel(.nemotron) }
