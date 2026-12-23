@@ -79,6 +79,23 @@ class AtRefTest(unittest.TestCase):
 
         self.assertIn("only parakeet-coreml", str(raised.exception))
 
+    def test_race_refuses_a_swift_engine_with_other_windows_than_python(self):
+        clip = {"id": "a", "path": "a.flac", "duration_s": 1.0, "lang": "en"}
+
+        def loaded(windows):
+            return lambda *_: mock.Mock(windows=windows, run=mock.Mock(side_effect=AssertionError("it raced")))
+
+        with (
+            mock.patch.object(grid, "read_jsonl", return_value=[clip]),
+            mock.patch.object(grid, "_bench_mod"),
+            mock.patch.object(grid, "machine_state", return_value=""),
+            mock.patch.dict(grid.RUNTIMES, {"parakeet-coreml": loaded(0), "swift-engine": loaded(2)}),
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                grid.race(["parakeet-v3-coreml", "parakeet-v3-swift"], "ls-clean", None, "t")
+
+        self.assertIn("Python loaded 0 shorter encoder windows, the Swift engine 2", str(raised.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
