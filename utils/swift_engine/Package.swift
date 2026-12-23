@@ -7,13 +7,9 @@ let package = Package(
   name: "v2t-engine",
   platforms: [.macOS(.v13)],
   products: [.library(name: "Engine", targets: ["Engine"])],
-  dependencies: [.package(path: "../../engine"), .package(path: "../../ios/Packages/V2TKeyboardCore")],
+  dependencies: [.package(path: "../../engine")],
   targets: [
-    .target(
-      name: "Engine",
-      dependencies: [
-        .product(name: "V2TCore", package: "engine"), .product(name: "V2TPieces", package: "V2TKeyboardCore"),
-      ]),
+    .target(name: "Engine", dependencies: [.product(name: "V2TMac", package: "engine")]),
     .executableTarget(name: "v2t-engine", dependencies: ["Engine"]),
     .testTarget(name: "EngineTests", dependencies: ["Engine"]),
   ]

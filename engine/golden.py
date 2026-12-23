@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from v2t.backends import PieceDecoder, _ChunkedCleanup, lookup_decode  # noqa: E402
 from v2t.coreml import BLANK, PIECE_S, PIECE_SEARCH_S, SAMPLE_RATE, detokenize, tdt_greedy  # noqa: E402
+from v2t.term_bias import TermBias  # noqa: E402
 
 # (samples, loudest value) stretches of noise, 0 for digital silence
 RECORDINGS = [
@@ -61,6 +62,50 @@ DICTATED = [
     ("i think we should i think we could push it", "casual", [], [("I think we could push it.", False)]),  # few words, all said
     ("open cloud code now", "casual", ["Claude Code"], [("Open Claude Code now.", False)]),  # misheard
     ("", "casual", [], []),
+]
+# A vocabulary for the dictionary's words, starting words with a space as FluidAudio's file does; "" is the blank.
+PIECES = [" cl", "awed", "aude", " and", " an", "th", "ropic", " code", "s", " kat", " cat", " sat", " uh", " ab",
+          " cloud", " Caf", "e\u0301", "\u00e9", " ", "kat", "<unk>", " c", "+", "3", "x"]
+CLAUDE = [{" cl": 9, " and": 1}, {"awed": 9, "aude": 7}, {" code": 9}]
+KAT = {" cat": 9, " kat": 8}
+AFTER_AUDE = {"": 9, "after": {"aude": {" code": 9}, "awed": {" cat": 9}}}
+# (each frame's logit by piece, or by the piece before it; dictionary; most logits given up; whether a token stays on
+# its frame instead of taking one)
+FAVOURED = [
+    (CLAUDE, [], 4.5, False),
+    (CLAUDE, ["Claude"], 4.5, False),
+    (CLAUDE, ["Claude Code", "Claude"], 4.5, False),
+    ([{" cloud": 9, " cl": 6}, {"": 9, "after": {" cl": {"awed": 9, "aude": 6}}}], ["Claude"], 6, False),  # exactly 3 + 3
+    ([{" cloud": 9, " cl": 6}, {"": 9, "after": {" cl": {"awed": 9, "aude": 6}}}], ["Claude"], 5.9, False),
+    ([{" and": 9, " an": 8}, {" cl": 9, "th": 8.5}, {"awed": 9, "aude": 1}], ["Anthropic"], 4.5, False),  # cannot be finished
+    ([KAT, {"s": 9}], ["Kat"], 4.5, False),  # inside a longer word
+    ([KAT, {" sat": 9}], ["Kat"], 4.5, False),
+    ([KAT, {"<unk>": 9}], ["Kat"], 4.5, False),  # a token that spells nothing ends the word
+    ([KAT, {"s": 9, "<unk>": 8}], ["Kat<unk>"], 4.5, False),  # nor can a term be spelled with one
+    ([KAT, {"3": 9}], ["Kat"], 4.5, False),
+    ([{" cl": 9}, {"": 9, " and": 1}, {"awed": 9, "aude": 7}], ["Claude"], 4.5, False),  # silence inside, ends with the audio
+    ([{" cl": 9}, *[{"": 9}] * 50, {"awed": 9, "aude": 7}], ["Claude"], 4.5, False),
+    ([{" cl": 9}, *[{"": 9}] * 70, {"awed": 9, "aude": 7}], ["Claude"], 4.5, False),  # further than one search goes
+    ([*CLAUDE[:2], AFTER_AUDE], [], 4.5, False),
+    ([*CLAUDE[:2], AFTER_AUDE], ["Claude"], 4.5, False),  # goes on from the term as written
+    ([KAT, {"": 9}], ["Kat"], 4.5, True),  # written once, though it would fit again and again
+    ([KAT, *CLAUDE[:2]], ["Kat", "Claude"], 4.5, False),
+    ([{" and": 9, "after": {"": {" uh": 9}, " uh": KAT}}, {"": 9}], ["Kat"], 4.5, True),  # the frame's third token is its last
+    # a term's own third token on a frame moves it on, so " sat" is never heard
+    ([{"": 9, "after": {"": {" cl": 9}, " cl": {"awed": 9, "aude": 7}, "aude": {" code": 9}, " code": {" sat": 9}}}, {"": 9}],
+     ["Claude Code"], 4.5, True),
+    # ...but silence inside the term starts the count again, so here it is
+    ([{"": 9, "after": {"": {" cl": 9}, " cl": {"awed": 9, "aude": 7}}},
+      {"": 9, "after": {"aude": {" code": 9}, " code": {" sat": 9}}}, {"": 9}], ["Claude Code"], 4.5, True),
+    ([{" and": 9, " ab": 8}], ["AB"], 4.5, False),  # too short to favour
+    ([{" and": 9, " c": 8}, {"+": 9}, {"+": 9}], ["C++"], 4.5, False),
+    ([{" and": 9, " c": 8}, {"3": 9}, {"x": 9}], ["C3x"], 4.5, False),
+    ([{" cat": 9, " Caf": 8}, {"s": 9, "\u00e9": 8}], ["Cafe\u0301"], 4.5, False),  # an accent written the other way
+    ([{" cat": 9, " Caf": 8}, {"s": 9, "e\u0301": 8}], ["CAF\u00c9"], 4.5, False),
+    ([{" cat": 9, " ": 8}, {"s": 9, "kat": 8}], ["Kat"], 4.5, False),  # a bare space starts no term
+    ([{" cl": 9, " kat": 8.5}, {"s": 9, "aude": 7}, {"": 9}], ["Claude", "Kats"], 4.5, False),  # the cheaper of two
+    # both give up 3; the one found first is written
+    ([{" uh": 9, " kat": 8, " cat": 7}, {"th": 9, "3": 8, "s": 7}, {"": 9}], ["Cat3", "Kats"], 4.5, False),
 ]
 VOCAB = {4: "\u2581go", 5: "\u2581Hel", 6: "lo", 7: ",", 8: "\u2581wor", 9: "ld"}
 
@@ -143,6 +188,29 @@ def cleaned(text, mode, vocabulary, replies) -> dict:
     }
 
 
+def favoured(frames, terms, limit, stays) -> dict:
+    """What is written, and the frames the model was asked about in turn."""
+    asked: list[int] = []
+
+    def joint(t, before):
+        asked.append(t)
+        frame = frames[t].get("after", {}).get(before, frames[t])
+        scores = {PIECES.index(piece) if piece else BLANK: score for piece, score in frame.items() if piece != "after"}
+        ids = sorted(scores, key=lambda i: -scores[i])
+        return ids[0], 0 if stays and ids[0] != BLANK else 1, ids, [scores[i] for i in ids]
+
+    def predict(token, _):
+        piece = "" if token == BLANK else PIECES[token]
+        return piece, piece
+
+    vocab = dict(enumerate(PIECES))
+    tokens = tdt_greedy(len(frames), joint, predict, "", max_symbols=3, bias=TermBias(terms, vocab, limit))
+    return {
+        "frames": [{"scores": {k: v for k, v in f.items() if k != "after"}, "after": f.get("after", {})} for f in frames],
+        "terms": terms, "limit": limit, "stays": stays, "tokens": tokens, "text": detokenize(tokens, vocab), "asked": asked,
+    }
+
+
 def golden() -> dict:
     tdt = [(answers, *decoded(answers)) for answers in SPOKEN]
     return {
@@ -151,11 +219,18 @@ def golden() -> dict:
             {"answers": answers, "tokens": tokens, "fed": fed, "text": detokenize(tokens, VOCAB)}
             for answers, tokens, fed in tdt
         ],
+        "favoured": [favoured(*case) for case in FAVOURED],
+        "pieces_favoured": PIECES,
         "lookup": [looked_up(*case) for case in CLEANED],
         "cleanup": [cleaned(*case) for case in DICTATED],
         "vocab": {str(token): piece for token, piece in VOCAB.items()},
     }
 
 
+def lines(value) -> str:
+    """A list with one case a line."""
+    return "[\n" + ",\n".join(json.dumps(case) for case in value) + "\n]" if isinstance(value, list) else json.dumps(value)
+
+
 if __name__ == "__main__":
-    GOLDEN.write_text(json.dumps(golden(), indent=1) + "\n")
+    GOLDEN.write_text("{\n" + ",\n".join(f'"{name}": {lines(value)}' for name, value in golden().items()) + "\n}\n")

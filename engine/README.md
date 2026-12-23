@@ -5,11 +5,11 @@ yet: the app runs the Python engine until this one matches it.
 
 | Target | What goes in it | Imports |
 |---|---|---|
-| `V2TCore` | what every engine needs: the two model protocols, decoding, cleaning a dictation | Foundation |
+| `V2TCore` | what every engine needs: the two model protocols, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the dictionary and history; next settings (`v2t/config.py`) | Foundation, SQLite |
-| `V2TMac`, next | the models on Core ML and MLX, then recording, hotkeys and pasting | Apple's frameworks |
+| `V2TMac` | Parakeet v3 on Core ML; next its download, the other models, recording, hotkeys and pasting | Apple's frameworks |
 
-The first two import nothing of Apple's beyond Foundation, and CI tests them on Linux. They take what the iPhone app
+`V2TCore` and `V2TStore` import nothing of Apple's beyond Foundation, and CI tests them on Linux. They take what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
 and `V2TPieces` (where a recording is cut, and decoding it while it is recorded).
 
@@ -32,6 +32,9 @@ as Python does. A row and an import are each written whole or not at all.
 ```bash
 swift test --package-path engine
 ```
+
+`V2TMac` is built and tested on a Mac only, without the model's files; [`utils/swift_engine`](../utils/swift_engine) runs it
+on real audio beside Python.
 
 `Tests/V2TCoreTests/golden.json` holds what Python does with made-up inputs. After a change to the Python side rewrite it
 with `golden.py`, or `golden_store.py` for `V2TStoreTests`; `tests/test_swift_engine.py` fails until then.

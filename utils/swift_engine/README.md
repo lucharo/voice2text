@@ -5,18 +5,19 @@ measure what replacing the Python engine would gain. Nothing here is shipped or 
 
 | Folder | What it is | Needs |
 |---|---|---|
-| `Sources/Engine` | `v2t/coreml.py`'s models on Core ML; the parts that need no model are in [`engine`](../../engine/README.md) | macOS 13 |
+| `Sources/Engine` | the command line, around the speech model in [`engine`](../../engine/README.md) | macOS 13 |
 | `Sources/v2t-engine` | the speech-only tool | the same |
 | `cleanup` | the tool with cleanup, on `mlx-swift-lm` and the iPhone app's `V2TCleanup` | macOS 14, Xcode |
 
 ```bash
 swift build -c release --package-path utils/swift_engine
 swift test --package-path utils/swift_engine          # no model needed
-utils/swift_engine/.build/release/v2t-engine --models MODELS [--short ENCODER] clip.wav
+utils/swift_engine/.build/release/v2t-engine --models MODELS [--short ENCODER] [--favour TERMS.txt] clip.wav
 ```
 
 `MODELS` is the folder Python reads (`v2t.coreml.model_folder()`). `ENCODER` holds the encoder's 5 s and 8 s windows,
 which Python builds once (`v2t.coreml_windows.ensure_short_encoder()`); without it every piece runs the 15 s window.
+`TERMS.txt` holds dictionary words to favour, one a line.
 Each file prints one JSON line: `text`, `decode_s`, `audio_s`, `peak_mem_gb`, and `load_s` on the first. With `--serve`
 the tool stays loaded and answers `{"path": …}` lines, which is how `grid.py` runs it as `parakeet-v3-swift`.
 
