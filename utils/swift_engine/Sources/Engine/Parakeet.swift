@@ -3,7 +3,7 @@ import Foundation
 
 public struct EngineError: Error, CustomStringConvertible {
   public let description: String
-  init(_ description: String) { self.description = description }
+  public init(_ description: String) { self.description = description }
 }
 
 /// Parakeet v3's four Core ML models, run as v2t/coreml.py's `CoreMLParakeet` runs them: the preprocessor on the CPU,

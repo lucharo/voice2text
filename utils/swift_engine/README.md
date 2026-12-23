@@ -34,7 +34,9 @@ xcodebuild build -scheme v2t-engine-cleanup -configuration Release -destination 
   [--mode casual] [--vocabulary TERMS.txt] clip.wav
 ```
 
-It adds `clean`, `clean_s` and `stats` to each line, and `--serve` also takes `{"text": …}` to clean a text as it is.
+It adds `clean`, `clean_s` and `stats` to each line, and `--serve` also takes `{"text": …}` to clean a text as it is. `cleanup/race.py`
+compares its texts and time with Python's; MLX's own versions disagree on near ties, so read a difference beside the
+one between two of them.
 
 `Tests/EngineTests/golden.json` holds what Python does with made-up inputs; `golden.py` rewrites it after a change to
 the Python side, and `tests/test_swift_engine.py` fails until it is run.
