@@ -34,7 +34,7 @@ public struct StoreFolder: Sendable {
   var legacyHistory: URL { home.appendingPathComponent("history/transcriptions.jsonl") }
 
   /// What the running engine keeps: its state, its locks, recent recordings.
-  var run: URL { home.appendingPathComponent("run", isDirectory: true) }
+  package var run: URL { home.appendingPathComponent("run", isDirectory: true) }
   /// Whether the Mac app is recording a new shortcut: it then leaves its process number here, and the hotkey starts nothing.
   public var hotkeyIsPaused: Bool {
     guard let text = try? String(contentsOf: run.appendingPathComponent("hotkey-paused"), encoding: .utf8),
@@ -57,7 +57,7 @@ public struct StoreFolder: Sendable {
   var configLock: URL { run.appendingPathComponent("config.lock") }
 
   /// Writes a file only this user can read.
-  func write(_ data: Data, to file: URL) throws { try Self.replace(file, with: data, permissions: 0o600) }
+  package func write(_ data: Data, to file: URL) throws { try Self.replace(file, with: data, permissions: 0o600) }
 
   /// Writes all of a file or none: a write cut short leaves the old one. A symlink, as to someone's dotfiles, keeps
   /// pointing where it did.
@@ -83,7 +83,7 @@ public struct StoreFolder: Sendable {
   }
 
   /// Makes v2t's folder, or one in it, readable by this user only.
-  func makePrivate(_ folder: URL) throws {
+  package func makePrivate(_ folder: URL) throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
   }

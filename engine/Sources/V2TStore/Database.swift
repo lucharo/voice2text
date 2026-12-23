@@ -99,7 +99,7 @@ extension JSONValue {
   }
 
   /// Nil when `text` is not JSON. Takes the NaN that Python writes for a number it could not work out.
-  init?(json text: String) {
+  package init?(json text: String) {
     let decoder = JSONDecoder()
     decoder.allowsJSON5 = true
     guard let value = try? decoder.decode(JSONValue.self, from: Data(text.utf8)) else { return nil }

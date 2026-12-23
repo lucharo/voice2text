@@ -1,4 +1,5 @@
 import Foundation
+import V2TCore
 import V2TStore
 
 /// Newer releases of v2t: whether there is one, and how the app on this Mac becomes it (v2t/update.py). The app holds the
@@ -39,9 +40,8 @@ struct Updates {
   func release(at now: Double = Date().timeIntervalSince1970) async throws -> [String: JSONValue] {
     try console.folder.makePrivate(console.folder.run)
     // the menu and a terminal may ask at once: one asks GitHub, the other reads its answer
-    let lock = open(console.folder.run.appendingPathComponent("update-check.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-    defer { close(lock) }
-    while flock(lock, LOCK_EX | LOCK_NB) != 0, errno == EWOULDBLOCK || errno == EINTR { try await Task.sleep(for: .milliseconds(50)) }
+    let lock = try await FileLock(console.folder.run.appendingPathComponent("update-check.lock"))
+    defer { lock.release() }
 
     let cache = console.folder.run.appendingPathComponent("update-check.json")
     var known: [String: JSONValue] = [:]

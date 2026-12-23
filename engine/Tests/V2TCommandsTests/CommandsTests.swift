@@ -92,6 +92,12 @@ struct Golden: Decodable {
   }
 }
 
+@Test func clearsWhatAnEngineThatCrashedLeft() throws {
+  let desk = try Desk([".v2t/run/v2t.lock": "4194304", ".v2t/run/status.json": #"{"pid": 4194304, "state": "recording"}"#])
+  #expect(try desk.run(["stop"]).status == 1)
+  #expect(desk.text(".v2t/run/status.json") == nil)
+}
+
 @Test func leavesInstructionsItCannotReadAlone() throws {
   let desk = try Desk([".claude/CLAUDE.md": "mine\n"]), files = FileManager.default, file = desk[".claude/CLAUDE.md"].path
   try files.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
