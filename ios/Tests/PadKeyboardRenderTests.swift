@@ -10,7 +10,10 @@ import V2TKeyboardCore
   static func render(_ layout: KeyboardLayout, shift: ShiftState = .off, scale: CGFloat = 2, style: UIUserInterfaceStyle = .unspecified,
                      returnKey: ReturnKey = ReturnKey(word: "return"), touched: (KeyboardView) -> Void = { _ in }) -> UIImage {
     let v = KeyboardView(layout: layout)
-    v.overrideUserInterfaceStyle = style
+    let window = UIWindow()  // a view outside a window never turns dark
+    window.overrideUserInterfaceStyle = style
+    window.addSubview(v)
+    defer { withExtendedLifetime(window) {} }
     v.returnKey = returnKey
     v.setShift(shift, manual: false)
     v.frame = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)

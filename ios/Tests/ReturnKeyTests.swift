@@ -83,11 +83,13 @@ import V2TKeyboardCore
     let own = CGPoint(x: frame.minX + 6, y: frame.midY), shaft = CGPoint(x: frame.midX, y: frame.midY - 1.7)
     let finger = KeyboardFeelTests.Finger()
     finger.point = CGPoint(x: frame.midX, y: frame.midY)
-    let pressed = picture(layout, style: style, key) { view in
-      view.touchesBegan([finger], with: nil)
-      view.setShift(.on, manual: false)  // the letters are drawn again meanwhile
+    for drawnAgain in [false, true] {
+      let pressed = picture(layout, style: style, key) { view in
+        view.touchesBegan([finger], with: nil)
+        if drawnAgain { view.setShift(.on, manual: false) }  // which draws every key's label
+      }
+      #expect(near(pressed(own), colour) && near(pressed(shaft), arrow), "\(drawnAgain): \(pressed(own)) \(pressed(shaft))")
     }
-    #expect(near(pressed(own), colour) && near(pressed(shaft), arrow), "\(pressed(own)) \(pressed(shaft))")
     let before = picture(layout, style: style, key)
     let after = picture(layout, style: style, key) { view in
       view.touchesBegan([finger], with: nil)
@@ -129,12 +131,12 @@ import V2TKeyboardCore
       #expect(marks.count == 1)
       #expect(marks.first?.frame.midX == texts[chosen].frame.midX)
     }
-    // The tint, checked over the menus Apple's was sampled on: its dark menu is glass, lighter or darker with what is
-    // behind it, so ours has another grey and the same step up from it.
-    for (style, behind, grey) in [(UIUserInterfaceStyle.light, 255.0, [226, 226, 229]), (.dark, 93, [102, 102, 104])] {
+    // The tint, checked over the menus Apple's was sampled on, and over our own dark one: Apple's is glass, lighter or
+    // darker with what is behind it, so ours has another grey and the same step up from it.
+    for (style, behind, grey) in [(UIUserInterfaceStyle.light, 255.0, [226, 226, 229]), (.dark, 93, [102, 102, 104]), (.dark, 69, [87, 87, 90])] {
       menu.showAlternatives(letters, chosen: 0, start: 0, over: key, in: reach, traits: UITraitCollection(userInterfaceStyle: style))
-      let mark = try #require((menu.sublayers ?? []).first { $0.backgroundColor != nil && !$0.isHidden }?.backgroundColor?.components)
-      let seen = mark.prefix(3).map { Int((255 * $0 * mark[3] + behind * (1 - mark[3])).rounded()) }
+      let mark = CIColor(color: UIColor(cgColor: try #require((menu.sublayers ?? []).first { $0.backgroundColor != nil && !$0.isHidden }?.backgroundColor)))
+      let seen = [mark.red, mark.green, mark.blue].map { Int((255 * $0 * mark.alpha + behind * (1 - mark.alpha)).rounded()) }
       #expect(near(seen, grey), "\(seen)")
     }
     menu.show(text: "e", over: key, in: reach, traits: traits)
