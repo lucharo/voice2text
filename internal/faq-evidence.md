@@ -561,7 +561,7 @@ percentile 0.51 s against 0.25 s), so on the phone it is about 2.6 times slower.
 0.71 GB with Parakeet. The phone ran hot: iOS reported its thermal state as serious for 82% of Nano's
 clips and 89% of Parakeet's, so these are hot-phone times for both.
 
-A newer decoder (v5, int8, in FluidAudio 0.18.8) decodes in 0.69 times the time on the Mac for the same words, and
+A newer decoder (v5, int8 where v4 was fp16, in FluidAudio 0.18.8) decodes in 0.69 times the time on the Mac for the same words, and
 takes the download from 0.53 to 0.45 GB. It is not timed on a phone. The encoder still runs on the Neural Engine, which
 is where it belongs: its [model card](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) gives 41 ms
 there and 141 ms on the GPU of an M5 Pro.

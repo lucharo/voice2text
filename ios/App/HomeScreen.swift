@@ -215,7 +215,7 @@ struct SpeechTrialSection: View {
 
   var body: some View {
     Section {
-      row(dictation.recommendation.speech, detail: "The one v2t uses")
+      row(dictation.recommendation.speech, detail: "v2t's default")
       row(.cohereNano, detail: "\(SpeechEngine.Model.cohereNano.downloadMB) MB · up to 0.2 s slower")
       switch dictation.switchState {
       case .downloading(let p)?: ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
