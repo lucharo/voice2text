@@ -26,6 +26,7 @@ All keys are optional. File settings override the defaults below; command-line o
 [transcription]
 backend = "parakeet-coreml"
 model = ""
+favour_dictionary = false
 live_transcript = false
 preview = "backend"
 preview_language = "auto"
@@ -54,6 +55,11 @@ save_history = true
 keep_last_audio = true
 keep_audio_count = 10
 
+[wake]
+enabled = false
+phrase = "dictate"
+silence_s = 3
+
 [ollama]
 url = "http://localhost:11434"
 ```
@@ -62,22 +68,45 @@ url = "http://localhost:11434"
 | --- | --- | --- |
 | `transcription.backend` | See [backends](#transcription-backends) | Choose the speech engine |
 | `transcription.model` | Model ID; Core ML also accepts a folder | Blank uses the backend's default |
+| `transcription.favour_dictionary` | Boolean | Experimental: `parakeet-coreml` writes a [dictionary](../guide.md#dictionary) word where the sound fits it nearly as well as its own guess (default `false`) |
 | `transcription.live_transcript` | Boolean | Experimental live words in the dictation bubble |
 | `transcription.preview` | `backend`, `nemotron` | Source of preview words; does not change final text |
 | `transcription.preview_language` | `auto` or a code listed below | Language hint for the Nemotron preview |
-| `cleanup.enabled` | Boolean | Enable the cleanup model (new menu-app setups start with `false`) |
+| `cleanup.enabled` | Boolean | Enable the cleanup model (default `true`) |
 | `cleanup.engine` | `mlx`, `ollama`, `apple` | Local in-process MLX, an Ollama server, or Apple Intelligence on this Mac |
 | `cleanup.model` | Model ID or Ollama tag | Blank uses the engine's default |
 | `cleanup.mode` | `casual`, `strict` | [Cleanup behaviour](../guide.md#casual-or-strict-cleanup) |
 | `cleanup.per_app` | Boolean | Pick raw (`none`) vs `cleanup` by frontmost app when cleanup is enabled (default `true`) |
 | `cleanup.apps.<app>` | `none`, `cleanup` (or `default` in `v2t config set` to clear) | Override processing mode for an app name or bundle ID (case-insensitive) |
-| `hotkey.key` | `fn`, `cmd_r`, `cmd_l`, `alt_r`, `alt_l`, `ctrl_r`, `ctrl_l` | Dictation key |
+| `hotkey.key` | `fn`, `cmd_r`, `cmd_l`, `alt_r`, `alt_l`, `ctrl_r`, `ctrl_l`, or a [custom shortcut](#dictation-shortcut) | Dictation key |
 | `audio.sample_rate` | Positive integer in Hz | Recording sample rate |
 | `behavior.pause_music` | Boolean | Pause media; requires `nowplaying-cli` |
 | `behavior.save_history` | Boolean | Save [transcription history](../guide.md#history) |
 | `behavior.keep_last_audio` | Boolean | Keep recent recordings (`run/recordings/` and `run/last-recording.wav`) |
 | `behavior.keep_audio_count` | Non-negative integer | How many recent recordings to keep (default `10`; `0` keeps none) |
+| `wake.enabled` | Boolean | Start a hands-free dictation when you say the phrase; listens through the Mac's own microphone |
+| `wake.phrase` | Text | What to say (default `dictate`) |
+| `wake.silence_s` | 1 to 60 | Seconds of silence that end such a dictation (default `3`) |
 | `ollama.url` | URL | Ollama endpoint |
+
+### Dictation shortcut
+
+Choose **General → Dictation → Key → Custom Shortcut…** in the Mac app, or set it from the terminal:
+
+```bash
+v2t config set hotkey.key 'cmd+u'
+# or:
+v2t config set hotkey.key 'ctrl+m'
+```
+
+Use one or more of `cmd`, `ctrl`, and `alt` (Option), with optional `shift`, plus a letter, number, `f1`–`f20`,
+`space`, `tab`, `return`, `delete`, or `left` / `right` / `up` / `down`. Letter and number names refer to US-layout
+key positions. You can hold the combination to dictate and release either the main key or a modifier to finish.
+Double-tap the combination for hands-free dictation; tap it once more to stop.
+
+While Voice2Text is on, the exact shortcut takes precedence over the same shortcut in other apps. macOS may still
+keep some system shortcuts for itself. `cmd+v`, `cmd+z`, and `ctrl+alt+v` are reserved for paste, undo, and recent dictations.
+Select **fn (Globe)** or run `v2t config set hotkey.key fn` to restore the default.
 
 ### Per-app defaults
 

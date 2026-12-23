@@ -6,11 +6,12 @@ import XCTest
   let app = XCUIApplication()
   var headline: XCUIElement { app.staticTexts["v2t.about.headline"] }
 
-  /// Onboarding (#283) opens by itself on the first launch: what v2t is, then the keyboard step; Skip leads to the
-  /// home screen, and it never opens by itself again.
+  /// Onboarding (#283) opens by itself on the first launch: what v2t is, then the keyboard, the microphone
+  /// and the download, each with its own Skip but the microphone's, which iOS asks about. It never opens by itself again.
   func testOnboardingOpensOnTheFirstLaunchOnly() {
     continueAfterFailure = false
     app.launchEnvironment["V2T_FIRST_LAUNCH"] = "1"  // as just installed
+    app.resetAuthorizationStatus(for: .microphone)
     app.launch()
     let title = app.staticTexts["v2t.onboarding.title"]
     XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
@@ -20,7 +21,17 @@ import XCTest
     XCTAssertTrue(app.buttons["Open Settings"].exists, app.debugDescription)
     shot("06-onboarding-keyboard")
 
-    app.buttons["v2t.onboarding.skip"].tap()
+    let skip = app.buttons["v2t.onboarding.skip"], next = app.buttons["v2t.onboarding.next"]
+    skip.tap()
+    XCTAssertTrue(app.staticTexts["Turn on the microphone"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(skip.exists)
+    shot("06b-onboarding-microphone")
+    next.tap()
+    let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
+    XCTAssertTrue(allow.waitForExistence(timeout: 10))
+    shot("06c-onboarding-microphone-asked")
+    allow.tap()
+    if app.staticTexts["Download speech"].waitForExistence(timeout: 5) { skip.tap() }  // not once it is on the Simulator
 
     XCTAssertTrue(title.waitForNonExistence(timeout: 5))
     XCTAssertTrue(app.textFields["v2t.try"].waitForExistence(timeout: 5), "Skip did not lead to the home screen")
@@ -62,9 +73,9 @@ import XCTest
     // UI tests run a debug build in the Simulator; either name is this build told apart from the App Store's
     XCTAssertTrue(label.hasSuffix(", debug build") || label.hasSuffix(", Simulator"), label)
     shot("08-home-version-line")
-    openAdvanced(app)
+    openDeveloper(app)
     let log = app.switches["settings.debugLog"]
     reveal(log, in: app)
-    XCTAssertTrue(log.exists, "such a build shows Debugging: \(app.debugDescription)")
+    XCTAssertTrue(log.exists, "such a build shows Developer: \(app.debugDescription)")
   }
 }

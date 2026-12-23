@@ -8,11 +8,23 @@ extension XCTestCase {
 
   /// Whether the home screen reads the keyboard as on (it has opened with Full Access): its Set up row is gone.
   @MainActor func keyboardIsOn(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
-    // the home screen's Set up row shows until the keyboard has opened with Full Access; the Permissions row's value
+    // the home screen's Set up row shows until the keyboard has opened with Full Access; Settings' Finish setting up row
     // also counts the microphone, so it is not the keyboard's signal
     XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: timeout), app.debugDescription)
     XCTAssertTrue(app.descendants(matching: .any)["v2t.speech"].waitForExistence(timeout: 5), app.debugDescription)
     return !app.buttons["v2t.setUp"].waitForExistence(timeout: 2)
+  }
+
+  /// One entry on the Dictionary tab: a field holding the word, or either side of a replacement.
+  @MainActor func dictionaryEntry(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+    app.textFields.matching(NSPredicate(format: "value == %@", text)).firstMatch
+  }
+
+  /// Adds a word or `heard => written` through the Dictionary tab's one add field.
+  @MainActor func addToDictionary(_ entry: String, app: XCUIApplication) {
+    let field = app.textFields["v2t.dict.add"]
+    typeWithAppleKeyboard(entry, into: field, app: app)
+    field.typeText("\n")
   }
 
   /// Opens one of the home screen's tabs (#283): Try, History, Dictionary or Settings.
@@ -28,7 +40,7 @@ extension XCTestCase {
     XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: 5), app.debugDescription)
   }
 
-  /// The Settings tab's first page, coming back from Advanced or a page under it if the tab was left there.
+  /// The Settings tab's first page, coming back from a page under it if the tab was left there.
   @MainActor func openSettings(_ app: XCUIApplication) {
     openTab(app, "Settings")
     for _ in 0..<3 where !app.navigationBars["Settings"].waitForExistence(timeout: 1) {
@@ -37,16 +49,25 @@ extension XCTestCase {
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), app.debugDescription)
   }
 
-  /// Opens Advanced from the Settings tab: the microphone's timeout and choice, the skin tone, the model, Storage
-  /// and, in a test build, Debugging. The tab keeps the page it was left on.
-  @MainActor func openAdvanced(_ app: XCUIApplication) {
+  /// Opens the page under the Settings row `id`, titled `title`. The tab keeps the page it was left on.
+  @MainActor func openSettingsPage(_ app: XCUIApplication, _ id: String, title: String) {
     openTab(app, "Settings")
-    if app.navigationBars["Advanced"].waitForExistence(timeout: 1) { return }
-    let row = app.buttons["v2t.advanced.open"]
+    if app.navigationBars[title].waitForExistence(timeout: 1) { return }
+    openSettings(app)
+    let row = app.buttons[id]
     for _ in 0..<10 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
     row.tap()
-    XCTAssertTrue(app.navigationBars["Advanced"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), app.debugDescription)
   }
+
+  /// Settings › Dictation: Keep the mic ready and cleanup.
+  @MainActor func openDictation(_ app: XCUIApplication) { openSettingsPage(app, "v2t.dictation.open", title: "Dictation") }
+
+  /// Settings › Advanced: Permissions, the microphone's timeout and choice, the models and Storage.
+  @MainActor func openAdvanced(_ app: XCUIApplication) { openSettingsPage(app, "v2t.advanced.open", title: "Advanced") }
+
+  /// Settings › Developer, in a test build: the keyboard debug log and the typing exercise.
+  @MainActor func openDeveloper(_ app: XCUIApplication) { openSettingsPage(app, "v2t.developer.open", title: "Developer") }
 
   /// How many dictations History holds, from the count under its title (none shows when it is empty).
   @MainActor func historyCount(_ app: XCUIApplication) -> Int {

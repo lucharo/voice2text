@@ -34,6 +34,27 @@ struct SwipeDecoderTests {
     return acc
   }
 
+  @Test func changingLayoutReusesTheWordIndexButNotKeyPositions() throws {
+    let lex = try Fixtures.lexicon("es")
+    let phone = SwipeDecoder(lexicon: lex, layout: KeyboardLayout(width: 402))
+    let pad = KeyboardLayout(width: 1024, language: .spanish, form: .padFull, landscape: true)
+    let resized = SwipeDecoder(lexicon: lex, layout: pad)
+
+    // Keep both buffers alive: rebuilding the same entries in the same order is still a full scan.
+    let shared = phone.buckets.withUnsafeBufferPointer { a in
+      resized.buckets.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress }
+    }
+    #expect(shared)
+    var rng = SeededRandom(state: 2)
+    // Avoid exact ties between neighbouring keys at a key centre.
+    let trace = try #require(syntheticTrace("mañana", layout: pad, jitter: 0.25, rng: &rng))
+    let fresh = SwipeDecoder(lexicon: try Fixtures.lexicon("es"), layout: pad)
+    let expected = fresh.decode(trace)
+    #expect(!expected.isEmpty)
+    #expect(phone.decode(trace) != expected)
+    #expect(resized.decode(trace) == expected)
+  }
+
   @Test func cleanTracesDecodeToTheirWord() throws {
     let en = try Fixtures.english.get()
     let layout = KeyboardLayout(width: 402, language: .english)

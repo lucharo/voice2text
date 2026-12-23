@@ -17,6 +17,12 @@ import XCTest
     if let skinTone { app.launchEnvironment["V2T_SKIN_TONE"] = String(skinTone) }
     if let globe { app.launchEnvironment["V2T_PREVIEW_GLOBE"] = globe }
     app.launch()
+    // a fresh Simulator clone has not added the keyboard yet: add it once, as KeyboardUITests does
+    if !keyboardIsOn(app, timeout: 5) {
+      app.terminate()
+      allowFullAccess()
+      app.launch()
+    }
     _ = modelReady(app).waitForExistence(timeout: 120)
     XCTAssertTrue(field.waitForExistence(timeout: 10))
     field.tap()
@@ -254,6 +260,135 @@ import XCTest
     waitForText("🫱🏻\u{200D}🫲🏿")
     XCTAssertFalse(app.descendants(matching: .any)["emoji.pair"].exists)
     XCTAssertTrue(emoji("🫱🏻\u{200D}🫲🏿").waitForExistence(timeout: 3), "the grid still shows the yellow 🤝")
+  }
+
+  // MARK: browsing every emoji (#384)
+
+  var panel: XCUIElement { app.descendants(matching: .any)["v2t.emoji"] }
+  var header: String { app.staticTexts["emoji.header"].label }
+  var expand: XCUIElement { app.buttons["emoji.expand"] }
+
+  /// Waits for the panel's top edge to settle where `want` says, the keyboard's height being the host's to change.
+  func waitForPanelTop(_ want: (CGFloat) -> Bool, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+    let deadline = Date().addingTimeInterval(3)
+    while !want(panel.frame.minY), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+    XCTAssertTrue(want(panel.frame.minY), "\(message): the panel's top is at \(panel.frame.minY)", file: file, line: line)
+  }
+
+  /// A swipe up on the grid expands the panel into a taller browser that scrolls up and down, each category
+  /// under its name, on the category that was in view; the category buttons jump through it, an emoji types,
+  /// search opens and comes back to it, and a swipe down from the search row puts the strip back. The
+  /// chevron does the same as the swipes.
+  func testSwipingUpBrowsesEveryEmojiByCategory() {
+    launch(globe: "0")
+    key("emoji").tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 3))
+    app.buttons["emoji.category.smileys"].tap()
+    XCTAssertEqual(expand.label, "Show all emoji")
+    let stripTop = panel.frame.minY, stripHeight = app.descendants(matching: .any)["emoji.grid"].frame.height
+    shot("64-emoji-strip")
+
+    app.descendants(matching: .any)["emoji.grid"].swipeUp()
+    waitForPanelTop({ $0 < stripTop - 100 }, "the swipe up did not make the keyboard taller")
+    XCTAssertEqual(expand.label, "Show fewer emoji")
+    XCTAssertEqual(header, "SMILEYS & PEOPLE", "expanding left the category that was in view")
+    let grid = app.descendants(matching: .any)["emoji.grid"]
+    XCTAssertGreaterThan(grid.frame.height, stripHeight + 100)
+    XCTAssertTrue(emoji("😀").isHittable)
+    shot("65-emoji-browse")
+
+    app.buttons["emoji.category.animals"].tap()
+    XCTAssertEqual(header, "ANIMALS & NATURE")
+    XCTAssertTrue(emoji("🐵").isHittable, "the animals button did not bring the first animal into view")
+    XCTAssertEqual(emoji("🐵").frame.minY, grid.frame.minY, accuracy: 2, "the first animal is not at the grid's top")
+    shot("66-emoji-browse-animals")
+    emoji("🐵").tap()
+    waitForText("🐵")
+    // the category's own title sits just above its first row: pulled down a little, it shows there
+    let top = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+    top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    let title = app.staticTexts["emoji.section.animals"]
+    XCTAssertTrue(title.waitForExistence(timeout: 3), "the category has no title in the grid")
+    XCTAssertLessThanOrEqual(title.frame.maxY, emoji("🐵").frame.minY + 1)
+    XCTAssertTrue(expand.label == "Show fewer emoji", "a pull down in the middle of the list collapsed the browser")
+    shot("68-emoji-browse-title")
+
+    // it scrolls up and down, and the name above follows: animals and nature is 18 rows, more than one swipe
+    for _ in 0..<8 where ["SMILEYS & PEOPLE", "ANIMALS & NATURE"].contains(header) {
+      grid.swipeUp()
+      RunLoop.current.run(until: Date().addingTimeInterval(1))  // the fling settles
+    }
+    XCTAssertFalse(["SMILEYS & PEOPLE", "ANIMALS & NATURE"].contains(header), "the grid did not scroll down the categories")
+    XCTAssertEqual(expand.label, "Show fewer emoji", "scrolling up the list collapsed the browser")
+
+    app.buttons["emoji.search.open"].tap()  // search from the browser, and back to it
+    XCTAssertTrue(key("letters-p").waitForExistence(timeout: 3))
+    app.buttons["emoji.search.back"].tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 3))
+    waitForPanelTop({ $0 < stripTop - 100 }, "search did not come back to the browser")
+
+    // a drag of 120 pt down from the search row (swipeDown on the 36 pt row moves too little to count)
+    let row = app.buttons["emoji.search.open"].coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+    row.press(forDuration: 0.05, thenDragTo: row.withOffset(CGVector(dx: 0, dy: 120)), withVelocity: .fast, thenHoldForDuration: 0)
+    waitForPanelTop({ abs($0 - stripTop) < 2 }, "the swipe down did not collapse the browser")
+    XCTAssertEqual(expand.label, "Show all emoji")
+    XCTAssertEqual(grid.frame.height, stripHeight, accuracy: 1)
+
+    expand.tap()  // the swipes' visible twin
+    waitForPanelTop({ $0 < stripTop - 100 }, "the chevron did not expand the panel")
+    expand.tap()
+    waitForPanelTop({ abs($0 - stripTop) < 2 }, "the chevron did not collapse the panel")
+    app.buttons["emoji.abc"].tap()
+    XCTAssertTrue(key("letters-q").isHittable)
+  }
+
+  /// With recents, a pull down from the top of the expanded grid collapses it back onto the recents, not the
+  /// first category (roborev 20410: the overscroll above the first row named smileys).
+  func testPullingDownOverTheRecentsCollapsesOntoThem() {
+    launch(globe: "0")
+    key("emoji").tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 3))
+    app.buttons["emoji.category.smileys"].tap()
+    emoji("😀").tap()  // a recent
+    waitForText("😀")
+    app.buttons["emoji.abc"].tap()
+    key("emoji").tap()
+    XCTAssertEqual(header, "FREQUENTLY USED")
+    let stripTop = panel.frame.minY
+    expand.tap()
+    waitForPanelTop({ $0 < stripTop - 100 }, "the chevron did not expand the panel")
+    XCTAssertEqual(header, "FREQUENTLY USED")
+    let grid = app.descendants(matching: .any)["emoji.grid"]
+    // a slow pull of 200 pt from the first rows, held a moment before letting go, as a hand pulls a sheet down
+    let top = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+    top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 200)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    waitForPanelTop({ abs($0 - stripTop) < 2 }, "the pull down did not collapse the browser")
+    XCTAssertEqual(header, "FREQUENTLY USED", "collapsing left the recents")
+    XCTAssertTrue(app.buttons["emoji.category.recents"].isSelected)
+  }
+
+  /// In the browser a long press on 👋 still offers its skin tones, and the one picked types.
+  func testSkinTonesWorkInTheBrowser() throws {
+    launch(globe: "0", skinTone: 0)
+    key("emoji").tap()
+    XCTAssertTrue(panel.waitForExistence(timeout: 3))
+    expand.tap()
+    app.buttons["emoji.category.smileys"].tap()
+    let grid = app.descendants(matching: .any)["emoji.grid"]
+    func wave() -> XCUIElement? {
+      let all = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", Self.waves.map { "emoji.\($0)" }))
+      return (0..<all.count).map { all.element(boundBy: $0) }.first { $0.isHittable && $0.frame.minY > grid.frame.minY + 60 }
+    }
+    let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+    for _ in 0..<30 where wave() == nil {  // drag up 120 pt at a time and hold, so it does not fling past
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+    let found = try XCTUnwrap(wave(), "👋 never scrolled into view; the header reads \(header)")
+    found.press(forDuration: 0.8)
+    XCTAssertTrue(app.descendants(matching: .any)["emoji.tones"].waitForExistence(timeout: 3))
+    shot("67-emoji-browse-tones")
+    app.descendants(matching: .any)["emoji.tone.3"].tap()  // 👋🏽
+    waitForText("👋🏽")
   }
 
   // MARK: emoji search in a numbers field (#138)

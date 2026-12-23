@@ -13,6 +13,14 @@ struct LexiconTests {
     #expect(Lexicon.fold("cómo-sí") == Array("comosi".utf8))
   }
 
+  /// A letter with no base letter is spelled out, as a typist without its key writes it, never dropped.
+  @Test func spellsOutLettersWithNoBaseLetter() {
+    #expect(Lexicon.fold("Straße") == Array("strasse".utf8))
+    #expect(Lexicon.fold("cœur") == Array("coeur".utf8))
+    #expect(Lexicon.fold("Łódź") == Array("lodz".utf8))
+    #expect(Lexicon.foldExtends("Straße", Array("stras".utf8)))
+  }
+
   @Test func exactRangeListsEveryWordOfAKeyCommonestFirst() {
     #expect(words(small.exactRange(Array("como".utf8)), small) == ["como", "cómo"])
     #expect(words(small.exactRange(Array("ano".utf8)), small) == ["año", "ano"])

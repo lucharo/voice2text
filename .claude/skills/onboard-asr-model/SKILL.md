@@ -70,6 +70,7 @@ Where a model sits for dictation, raw and cleaned, comes from Voice Arena's 151 
 - After approval and judging, run `voicearena.py report --scored scored-asr-<s>+casual@0.8b.csv` and
   `leaderboard.py board` there, or copy the new `scored-asr-*.csv` files and their `.csv.judge.json` sidecars
   back to Max alongside the matching drafts first. Leave the cache on the judging Mac for reruns.
+- Run `leaderboard.py apps` before `board` to refresh the dictation apps' published scores (`voicearena_apps.csv`).
 - Write up: the table and figure in `utils/asr_grid/README.md`'s "Dictation leaderboard" section, and the FAQ.
 
 ## 6. Port it to the app runtime

@@ -7,6 +7,43 @@ are separate tests.
 
 <noscript><p><a href="../assets/benchmarks.json">Download the recorded benchmark data (JSON).</a></p></noscript>
 
+## Dictation: drafts you can send as they are { #dictation-leaderboard }
+
+How many dictated drafts need no edit before you send them, on Voice Arena's 151 public Dictation Bench
+clips: emails, chat messages, notes, code requests and AI prompts read aloud by 71 people, with
+self-corrections ("seven thousand, wait no, four thousand"), restarts and fillers. A judge model
+compares each draft with what the speaker meant and makes the fewest edits it needs. v2t's setups beside
+the 22 dictation apps [Voice Arena publishes](https://voicearena.com/dictation-bench), on 150 of the same clips.
+
+<div class="v2t-lb" data-v2t-leaderboard data-source="../assets/dictation-leaderboard.json" markdown="0"><p class="bench-loading" role="status">Loading the leaderboard…</p></div>
+
+- **v2t's default (Parakeet v3) leaves 46% of drafts needing no edit, 48% with its cleanup.** The most
+  accurate model we measured, Cohere Transcribe 2 (2B, not a v2t option), reaches 65% with its own clean mode.
+- **21 of the 22 apps score higher than v2t's default on drafts needing no edit**, and 17 higher than Cohere Transcribe 2;
+  Superwhisper (S2) leads at 90%, Wispr Flow (Canto-2) has 87% and Apple Dictation 35%. On characters edited, 10 of the 22 need fewer edits
+  than our best setup.
+- **The two sources are not measured identically.** Voice Arena counts a draft as needing no edit when 3 of
+  its 5 judges agree, where we use one judge; it drove each app on a Mac through a virtual microphone,
+  where we read the clips as files; and its waits are each app's own, measured on its Mac over its network,
+  where ours are the model's time on an M1 Max.
+
+- **Open source here means the app and the models it runs are both public**: Elchi and FluidVoice.
+  Blurt's code is public, but it sends every dictation to AssemblyAI's cloud models, so it counts as closed.
+
+### Quality against wait { #dictation-pareto }
+
+Every setup with a known wait: v2t's setups and the seven apps whose published wait matches the version
+scored above. Circles are open source (filled for v2t's setups, hollow for apps), solid squares closed source; the solid
+line joins the open-source best trade-offs and the dashed line the closed-source ones.
+
+<div class="v2t-lb" data-v2t-leaderboard data-view="pareto" data-source="../assets/dictation-leaderboard.json" markdown="0"><p class="bench-loading" role="status">Loading the charts…</p></div>
+
+<noscript><p><a href="../assets/dictation-leaderboard.json">Download the leaderboard data (JSON).</a></p></noscript>
+
+Data: [`dictation-leaderboard.json`](assets/dictation-leaderboard.json), written by
+`utils/asr_grid/leaderboard.py site`; method and the full table in
+[Dictation leaderboard](https://github.com/lucharo/voice2text/blob/main/utils/asr_grid/README.md#dictation-leaderboard).
+
 ## Mac speech model intake notebook { #marimo-notebook }
 
 Explore all 32 recorded Mac speech-to-text runs across 16 models and 7 engines (accuracy vs wait,
@@ -82,7 +119,7 @@ trade-offs: nothing to its lower left exists.
   past the new 8 s window, the wait barely moved (0.98 of before).
 - **More accuracy still costs about six times the wait.** Cohere Transcribe 2B (not a v2t option) and
   Parakeet Unified make a quarter to a third fewer errors, at 175 to 184 ms and 4 to 6.5 times the disk. Most other
-  gaps are inside the 95% ranges, so they are ties.
+  gaps are smaller than each model's own 95% range, too close to call from this chart.
 - **Bark 3.0 Pro's after point is an estimate**: its October wait on this Mac times the ratio #341
   measured on an M1 Pro. Its disk change is measured: 1.23 to 0.63 GB, the same as the default.
 

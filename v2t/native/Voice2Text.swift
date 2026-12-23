@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import SQLite3
+import os
 
 @main
 struct Voice2TextApp {
@@ -87,6 +88,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// dictionary.txt kept in step with the iPhone and iPad through iCloud (DictionarySync.swift, #190).
     @MainActor private lazy var dictionarySync = DictionarySync.forThisApp(file: home.appendingPathComponent("dictionary.txt"))
     private var settingsReadForWindowAt: Date?
+    private var inputDeviceReadAt: Date?
     private var liveSource: DispatchSourceRead?
     private var liveSocketID: (device: dev_t, inode: ino_t)?
     private var menuIsOpen = false
@@ -512,31 +514,41 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return environment
     }
 
-    /// Runs `v2t config <arguments> --json` (about 60 ms) and takes the settings it
-    /// prints; when a `set` is refused (a bad value) the engine's message goes to the log.
+    /// Runs `v2t config <arguments> --json` (about 60 ms) and takes the settings it prints.
+    /// Returns nil on success, or the engine's rejection to show in the editor.
     @discardableResult
-    private func runConfig(_ arguments: [String]) -> Bool {
-        guard let python = pythonExecutable else { settings = [:]; return false }
+    private func runConfig(_ arguments: [String]) -> String? {
+        guard let python = pythonExecutable else { settings = [:]; return "The dictation engine isn’t installed." }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = ["-m", "v2t", "config"] + arguments + ["--json"]
+        // The editor's literal text must be a setting value, never another config option.
+        process.arguments = ["-m", "v2t", "config", "--json"] + (arguments.isEmpty ? [] : ["--"] + arguments)
         process.environment = engineEnvironment(python: python)
         let output = Pipe(), errors = Pipe()
         process.standardOutput = output
         process.standardError = errors
-        do { try process.run() } catch { return false }
+        do { try process.run() } catch { return error.localizedDescription }
+        // The engine can echo invalid input to stderr. Drain both pipes so a large paste can't stall it.
+        let errorData = OSAllocatedUnfairLock(initialState: Data())
+        let errorRead = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: errorRead) {
+            let data = errors.fileHandleForReading.readDataToEndOfFile()
+            errorData.withLock { $0 = data }
+        }
         let data = output.fileHandleForReading.readDataToEndOfFile()
-        let message = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         process.waitUntilExit()
+        errorRead.wait()
+        let message = (errorData.withLock { String(data: $0, encoding: .utf8) } ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard process.terminationStatus == 0,
               let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let read = value["settings"] as? [String: Any], let path = value["config"] as? String
         else {
             // An engine older than the menu has no --json: no Settings row, no log line.
             if !arguments.isEmpty {
-                appendLog("config \(arguments.joined(separator: " ")) refused: \(message.trimmingCharacters(in: .whitespacesAndNewlines))")
+                appendLog("config \(arguments.joined(separator: " ")) refused: \(message)")
             }
-            return false
+            return message.isEmpty ? "Could not read settings from the dictation engine." : message
         }
         settings = read
         models = CleanupRows.filtered(value["models"] as? [String: Any] ?? [:]) { AppleIntelligence.availability }
@@ -544,7 +556,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         modelsReadAt = Date()
         configFile = URL(fileURLWithPath: path)
         configDate = modified(configFile)
-        return true
+        return nil
     }
 
     /// Read fresh each time: a URL caches its resource values, so a hand edit would go unseen.
@@ -560,8 +572,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `representedObject` is [key, value, key, value, …]: a model picker row sets
     /// a backend and its model in one write.
     @objc private func chooseSetting(_ sender: NSMenuItem) {
-        guard let pairs = sender.representedObject as? [String], pairs.count >= 2, pairs.count % 2 == 0 else { return }
-        guard runConfig(["set"] + pairs) else { NSSound.beep(); return }
+        guard let pairs = sender.representedObject as? [String] else { return }
+        if setSettings(pairs) != nil { NSSound.beep() }
+    }
+
+    /// One path for both menu and window changes; only the editor shows the returned error inline.
+    private func setSettings(_ pairs: [String]) -> String? {
+        guard pairs.count >= 2, pairs.count % 2 == 0 else { return "No setting value was supplied." }
+        if let error = runConfig(["set"] + pairs) { return error }
         // SIGHUP asks the engine to apply config.toml once nothing is in hand, so a
         // dictation is never cut off: it swaps only what changed (one model, the
         // hotkey) in place; an engine older than `restart_signal` restarts itself.
@@ -572,6 +590,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         rendered = ""
         render()
+        return nil
     }
 
     /// The change saved while the engine restarted reaches the replacement, which
@@ -1140,7 +1159,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let tiles = NSMenuItem()
         tiles.view = MenuTilesView(tiles: [
             ("clock.arrow.circlepath", "History", #selector(openHistory)),
-            ("character.book.closed", "Dictionary", #selector(openDictionary)),
+            ("character.book.closed", "Dictionary", #selector(openDictionaryPage)),
             ("doc.text", "Log", #selector(openLog)),
             ("macwindow", "Open", #selector(openWindow)),
         ], target: self)
@@ -1725,17 +1744,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         perAppRow.submenu = perAppRulesMenu()
         submenu.addItem(perAppRow)
         submenu.addItem(.separator())
-        let keys = NSMenu()
-        let hotkey = settings["hotkey.key"] as? String
-        for (value, title) in Self.hotkeys {
-            let item = NSMenuItem(title: title, action: #selector(chooseSetting(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = ["hotkey.key", value]
-            item.state = value == hotkey ? .on : .off
-            keys.addItem(item)
-        }
-        let hotkeyRow = NSMenuItem(title: "Hotkey", action: nil, keyEquivalent: "")
-        hotkeyRow.submenu = keys
+        let hotkey = AppState.hotkeyLabel(settings["hotkey.key"] as? String ?? "fn")
+        let hotkeyRow = NSMenuItem(title: "Hotkey: \(hotkey) · Edit in General…",
+                                   action: #selector(openGeneral), keyEquivalent: "")
+        hotkeyRow.target = self
         submenu.addItem(hotkeyRow)
         submenu.addItem(.separator())
         toggle("Save History", "behavior.save_history")
@@ -1758,11 +1770,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         return submenu
     }
-
-    private static let hotkeys = [
-        ("fn", "fn (Globe)"), ("cmd_r", "Right Command"), ("cmd_l", "Left Command"),
-        ("alt_r", "Right Option"), ("alt_l", "Left Option"), ("ctrl_r", "Right Control"), ("ctrl_l", "Left Control"),
-    ]
 
     private func configMenu() -> NSMenu {
         let submenu = NSMenu()
@@ -1814,7 +1821,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         open.arguments = ["-t", file.path]
         try? open.run()
     }
+    @objc private func openGeneral() { showWindow(.general, activate: true) }
     @objc private func openHistory() { showWindow(.history, activate: true) }
+    @objc private func openDictionaryPage() { showWindow(.dictionary, activate: true) }
     @objc private func openWindow() { showWindow(nil, activate: true) }
 
     // MARK: The window
@@ -1823,12 +1832,13 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func connectAppState() {
         appState.historyFile = home.appendingPathComponent("history/history.sqlite")
         appState.choose = { [weak self] pairs in
-            guard let self else { return }
-            // the same path as a menu row: chooseSetting reads the pairs from the item
-            let row = NSMenuItem()
-            row.representedObject = pairs
-            self.chooseSetting(row)
+            if self?.setSettings(pairs) != nil { NSSound.beep() }
         }
+        appState.saveHotkey = { [weak self] literal in
+            guard let self else { return "Could not save the shortcut." }
+            return self.setSettings(["hotkey.key", literal])
+        }
+        appState.pauseHotkey = { [weak self] paused in self?.setHotkeyPaused(paused) }
         appState.start = { [weak self] in
             guard let self else { return }
             if self.externalEngine.isStale { self.takeOverExternalEngine() }
@@ -1845,10 +1855,25 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appState.requestMicrophone = { [weak self] in self?.openMicrophone() }
         appState.requestAccessibility = { [weak self] in self?.openAccessibility() }
         appState.openKeyboardSettings = { [weak self] in self?.openKeyboardSettings() }
+        appState.choosePill = { [weak self] raw in
+            guard let self, let style = PillStyle(rawValue: raw) else { return }
+            self.pill.style = style
+            self.rendered = ""
+            self.refresh()  // as the menu's Pill submenu: a dictation in progress reappears in the new style
+        }
+        appState.openSoundSettings = { [weak self] in self?.openSoundInputSettings() }
+        appState.openDictionaryFile = { [weak self] in self?.openDictionary() }
+        appState.setDictionarySync = { [weak self] on in
+            MainActor.assumeIsolated { self?.dictionarySync.enabled = on }
+        }
+        // the Mac's sync dates changes from the file itself, so the window notes none of its own
+        appState.dictionary = PersonalDictionary(file: home.appendingPathComponent("dictionary.txt"), writer: "mac",
+                                                 recordsChanges: false,
+                                                 lockFile: home.appendingPathComponent("dictionary.lock"))
         appState.finishOnboarding = { [weak self] in
             UserDefaults.standard.set(true, forKey: "onboardingDone")
             self?.appState.onboarding = nil
-            self?.appState.section = .models
+            self?.appState.section = .general
             self?.appWindow.resizeForMain()
             self?.rendered = ""
             self?.render()
@@ -1903,6 +1928,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         runConfig([])  // a model pulled or downloaded since changes no config.toml date
         settingsReadForWindowAt = Date()
         appWindow.show(section, activate: activate)
+        loadInputDevice()
+        inputDeviceReadAt = Date()
         syncAppState()
     }
 
@@ -1920,6 +1947,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settingsReadForWindowAt = Date()
             runConfig([])
         }
+        // General names the microphone: re-read it while the window shows, as the menu does when it opens, so a
+        // change made in Sound Settings shows within a few seconds
+        if shown, Date().timeIntervalSince(inputDeviceReadAt ?? .distantPast) > 3 {
+            inputDeviceReadAt = Date()
+            loadInputDevice()
+        }
         // the window's model rows and download progress treat a speech model still loading
         // behind a live hotkey (#244) as loading, as before the hotkey went live first
         let windowPhase = phase == "idle" && status["stt_loading"] as? Bool == true ? "loading-stt" : phase
@@ -1936,6 +1969,19 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.cleanupEngine, settings["cleanup.engine"] as? String ?? "")
         assign(\.cleanupModel, settings["cleanup.model"] as? String ?? "")
         assign(\.hotkey, settings["hotkey.key"] as? String ?? "fn")
+        assign(\.pillStyle, pill.style.rawValue)
+        assign(\.inputDevice, currentInputDevice ?? "")
+        assign(\.liveWords, settings["transcription.live_transcript"] as? Bool ?? false)
+        assign(\.wakeEnabled, settings["wake.enabled"] as? Bool ?? false)
+        assign(\.wakePhrase, settings["wake.phrase"] as? String ?? "dictate")
+        assign(\.wakeSilence, settings["wake.silence_s"] as? Int ?? 3)
+        assign(\.wakeUnavailable, status["wake"] as? String == "unavailable")
+        assign(\.handsFree, phase == "recording" && status["hands_free"] as? Bool == true)
+        MainActor.assumeIsolated {
+            assign(\.dictionarySyncAvailable, dictionarySync.status != .unavailable)
+            assign(\.dictionarySyncOn, dictionarySync.enabled)
+            assign(\.dictionarySyncLine, dictionarySync.describe())
+        }
         if shown { assign(\.globeKeyConflict, globeKeyOpensSomething) }
         assign(\.speech, (models["transcription"] as? [[String: Any]] ?? []).map(ModelRow.init))
         assign(\.cleanup, (models["cleanup"] as? [[String: Any]] ?? []).map(ModelRow.init))
@@ -1987,6 +2033,17 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSWorkspace.shared.open(url)
     }
+    /// The engine skips its hotkey while run/hotkey-paused names this live app (v2t/app.py hotkey_paused).
+    private func setHotkeyPaused(_ paused: Bool) {
+        let marker = home.appendingPathComponent("run/hotkey-paused")
+        if paused {
+            try? FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? "\(ProcessInfo.processInfo.processIdentifier)\n".write(to: marker, atomically: true, encoding: .utf8)
+        } else {
+            try? FileManager.default.removeItem(at: marker)
+        }
+    }
+
     @objc private func openLog() { NSWorkspace.shared.open(home.appendingPathComponent("run/v2t.log")) }
 
     @objc private func toggleStartAtLogin() {

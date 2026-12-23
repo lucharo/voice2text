@@ -43,6 +43,22 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue.map(\.rawValue), forKey: "suggestionLanguages") }
   }
 
+  /// The languages ticked in Settings › Keyboard; nil before the first tick, when `pickedLanguages` reads them
+  /// from the speech language as earlier versions saved it.
+  var keyboardLanguages: [KeyboardLanguage]? {
+    get {
+      let saved = defaults.stringArray(forKey: "keyboardLanguages")?.compactMap(KeyboardLanguage.init(rawValue:)) ?? []
+      return saved.isEmpty ? nil : saved
+    }
+    set { defaults.set(newValue?.map(\.rawValue), forKey: "keyboardLanguages") }
+  }
+
+  /// The languages you speak and type in: those ticked, or before the first tick what earlier versions saved
+  /// (detecting speech meant English and Español; otherwise the one speech language).
+  var pickedLanguages: [KeyboardLanguage] {
+    keyboardLanguages ?? (speechLanguage == "auto" ? [.english, .spanish] : [KeyboardLanguage(rawValue: speechLanguage) ?? .english])
+  }
+
   var learnedWords: Set<String> { Set(defaults.stringArray(forKey: "learnedWords") ?? []) }
 
   func learn(_ word: String) { _ = try? learn([word]) }
@@ -90,7 +106,7 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue.rawValue, forKey: "microphoneChoice") }
   }
 
-  /// Speech language for transcription: "en", "es" or "auto".
+  /// Speech language for transcription: a language's code ("en", "fr") or "auto" to detect it.
   var speechLanguage: String {
     get { defaults.string(forKey: "speechLanguage") ?? "en" }
     set { defaults.set(newValue, forKey: "speechLanguage") }
@@ -98,7 +114,8 @@ final class Settings: @unchecked Sendable {
 
   /// When the keyboard last opened with Full Access. iOS gives an app no public way to ask whether its
   /// keyboard is added or has Full Access, and a keyboard without Full Access cannot write to the App
-  /// Group, so this is the only signal: set means both setup steps were done at least once.
+  /// Group, so this is the only signal that both setup steps were done. The app clears it once it learns that
+  /// either was undone (`KeyboardSetup`).
   var keyboardFullAccessSeen: Date? {
     get { (defaults.object(forKey: "keyboardFullAccessSeen") as? Double).map(Date.init(timeIntervalSince1970:)) }
     set { defaults.set(newValue?.timeIntervalSince1970, forKey: "keyboardFullAccessSeen") }
@@ -119,6 +136,13 @@ final class Settings: @unchecked Sendable {
   var keyboardRecordsItself: Bool {
     get { defaults.bool(forKey: Self.keyboardRecordsItselfKey) }
     set { defaults.set(newValue, forKey: Self.keyboardRecordsItselfKey) }
+  }
+
+  /// UI tests: the keyboard opens on the letters whatever it was left on (#375), so one test's strip does not open
+  /// the next test's keyboard.
+  var keyboardOpensOnLetters: Bool {
+    get { defaults.bool(forKey: "keyboardOpensOnLetters") }
+    set { defaults.set(newValue, forKey: "keyboardOpensOnLetters") }
   }
 
   var previewRecording: String? {
@@ -152,6 +176,12 @@ final class Settings: @unchecked Sendable {
   var iCloudSyncEnabled: Bool {
     get { defaults.object(forKey: "iCloudSync") as? Bool ?? true }
     set { defaults.set(newValue, forKey: "iCloudSync") }
+  }
+
+  /// When the app's last iCloud sync of the dictionary finished without an error; nil before the first.
+  var iCloudLastSynced: Date? {
+    get { defaults.object(forKey: "iCloudLastSynced") as? Date }
+    set { defaults.set(newValue, forKey: "iCloudLastSynced") }
   }
 
   /// A timing run's typing exercise turned the debug log on (it was off); the app's switch clears it. The run turns
@@ -191,6 +221,24 @@ final class Settings: @unchecked Sendable {
   var localCleanupUsable: Bool {
     get { defaults.bool(forKey: Self.localCleanupUsableKey) }
     set { defaults.set(newValue, forKey: Self.localCleanupUsableKey) }
+  }
+
+  /// When Record a Voice Note last started a note from outside the app (the Action button, Siri or Shortcuts; iOS does
+  /// not say which). Set, it has been set up at least once, so the hint in an empty Notes goes (#365).
+  static let noteShortcutRanKey = "noteShortcutRan"
+  var noteShortcutRan: Date? {
+    get { (defaults.object(forKey: Self.noteShortcutRanKey) as? Double).map(Date.init(timeIntervalSince1970:)) }
+    set { defaults.set(newValue?.timeIntervalSince1970, forKey: Self.noteShortcutRanKey) }
+  }
+
+  /// Post each saved note to `noteWebhookAddress` (#364). Off until turned on. The address may hold a secret, as Slack's do.
+  var noteWebhookOn: Bool {
+    get { defaults.bool(forKey: "noteWebhookOn") }
+    set { defaults.set(newValue, forKey: "noteWebhookOn") }
+  }
+  var noteWebhookAddress: String {
+    get { defaults.string(forKey: "noteWebhookAddress") ?? "" }
+    set { defaults.set(newValue, forKey: "noteWebhookAddress") }
   }
 
   /// Learn personal word and next-word counts on this device from what the user types (#191).

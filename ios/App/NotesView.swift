@@ -4,27 +4,32 @@ struct NotesView: View {
   @Environment(NoteCapture.self) private var capture
   @Environment(\.calendar) private var calendar
   @State private var deletionError = false
+  @AppStorage(Settings.noteShortcutRanKey, store: Settings.shared.defaults) private var shortcutRan: Double?
 
   var body: some View {
     List {
-      if capture.startedAt != nil || capture.saving || capture.hasUnfinishedNote || capture.message != nil {
-        Section { recordingStatus }
+      if capture.saving || capture.hasUnfinishedNote || capture.message != nil {
+        Section { unsaved }
       }
       if let error = capture.store.readError { Text(error).foregroundStyle(.secondary) }
       if capture.store.notes.isEmpty, capture.startedAt == nil, !capture.saving, !capture.hasUnfinishedNote {
         ContentUnavailableView("No notes yet", systemImage: "note.text",
                                description: Text("Tap the microphone to record a note."))
           .listRowSeparator(.hidden)
+        if ActionButton.isOnThisDevice, shortcutRan == nil {
+          NavigationLink("Record with the Action button") { ActionButtonSetupView() }
+            .accessibilityIdentifier("v2t.notes.actionButton")
+        }
       }
       ForEach(days, id: \.date) { day in
         Section(dayTitle(day.date)) {
           ForEach(day.notes) { note in
-            NavigationLink { SavedNoteView(note: note) } label: {
-              Text(note.text).lineLimit(2).padding(.vertical, 4)
+            NavigationLink { SavedNoteView(saved: note) } label: {
+              NoteRow(note: note)
             }
             .swipeActions(allowsFullSwipe: false) {
               Button("Delete", systemImage: "trash", role: .destructive) {
-                do { try capture.store.delete(note.id) } catch { deletionError = true }
+                do { try capture.delete(note.id) } catch { deletionError = true }
               }
             }
           }
@@ -40,15 +45,13 @@ struct NotesView: View {
       }
     }
     .task { capture.store.load() }
+    .onDisappear { capture.clearMessage() }
     .alert("Couldn't delete the note", isPresented: $deletionError) { Button("OK", role: .cancel) {} }
   }
 
-  @ViewBuilder private var recordingStatus: some View {
-    if let started = capture.startedAt {
-      Label("Recording note", systemImage: "mic.fill").font(.headline)
-      Text(started, style: .timer).monospacedDigit()
-      Button("Stop and save", systemImage: "stop.fill") { Task { await capture.stopInApp() } }
-    } else if capture.saving {
+  /// Only what is not in the list yet: a note being saved, and why one couldn't be.
+  @ViewBuilder private var unsaved: some View {
+    if capture.saving {
       ProgressView("Saving note…")
     } else {
       if let message = capture.message { Text(message).foregroundStyle(.secondary) }
@@ -68,4 +71,35 @@ struct NotesView: View {
     if calendar.isDateInYesterday(date) { return "Yesterday" }
     return date.formatted(date: .abbreviated, time: .omitted)
   }
+}
+
+/// A voice note in the list: its words, then its sound, length and time. A note from before v2t kept the sound shows the
+/// time alone.
+private struct NoteRow: View {
+  let note: VoiceNote
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(note.text).lineLimit(2)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) { sound; Spacer(); time }
+        VStack(alignment: .leading, spacing: 4) { HStack(spacing: 8) { sound }; time }
+      }
+      .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+      if note.sending == .waiting {
+        Label("Waiting to send", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+    .padding(.vertical, 4)
+    .accessibilityElement(children: .combine)
+  }
+
+  @ViewBuilder private var sound: some View {
+    if let sound = note.sound {
+      StillWave(levels: sound.levels.map { Float($0) / 100 }).frame(width: 84, height: 16)
+      Text(NoteSound.clock(sound.length)).accessibilityLabel(NoteSound.spoken(sound.length))
+    }
+  }
+
+  private var time: some View { Text(note.date.formatted(date: .omitted, time: .shortened)) }
 }

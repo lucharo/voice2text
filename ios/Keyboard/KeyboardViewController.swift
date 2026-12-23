@@ -27,8 +27,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var debugSkip: String?
   /// The bar as last logged, so only changes are written.
   private var loggedBar: [String] = []
-  /// The fields a dictation went into: from then on the log keeps no text read back from them (the text before the
-  /// cursor, the bar's words, picked words), since that text holds the dictated words.
+  /// The fields a dictation or an entry of My details went into: from then on the log keeps no text read back from
+  /// them (the text before the cursor, the bar's words, picked words), since that text holds those words.
   private var dictatedFields = Set<UUID>()
   /// A key was typed since the keyboard opened or the host app changed the text or moved the cursor. Until then
   /// the bar's words come from text the keyboard did not type (a dictation before the keyboard reopened, a paste),
@@ -36,8 +36,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var typedSinceHost = false
   /// True while nothing read back from the current field may be logged.
   private var fieldRedacted: Bool {
-    !typedSinceHost || engine.holdsReadBackText || documentID.map(dictatedFields.contains) ?? false
+    !typedSinceHost || engine.holdsReadBackText || documentID.map(dictatedFields.contains) ?? false || fillingDetail
   }
+  /// An entry of My details is going in: the log records its length only, even in a field with no identifier.
+  private var fillingDetail = false
   /// The field's identifier, nil while the keyboard closes. Swift declares `documentIdentifier` non-optional, but
   /// iOS hands back nil then, and reading it straight crashes the keyboard (as the debug log UI test found).
   private var documentID: UUID? { (textDocumentProxy as? NSObject)?.value(forKey: "documentIdentifier") as? UUID }
@@ -81,10 +83,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private lazy var tonedEmoji: [String: Emoji] = EmojiData.toned(EmojiStore.categories())
   private var barHeightConstraint: NSLayoutConstraint?
   /// The suggestion bar's height, taller while emoji search uses its place, and by the search field's row while
-  /// the emoji panel covers it.
+  /// the emoji panel covers it (more while the panel browses every emoji).
   private var barHeight: CGFloat {
     if emojiSearch != nil { return EmojiSearchBar.height }
-    return emojiPanel == nil ? SuggestionBar.height : SuggestionBar.height + EmojiPanel.searchHeight
+    if keyboardView.layout.field.isPad, detailsKind == nil, emojiPanel == nil { return 0 }  // Apple's number pad has no bar
+    return emojiPanel == nil ? SuggestionBar.height : SuggestionBar.height + EmojiPanel.searchHeight + emojiBrowseHeight
+  }
+
+  /// What the expanded emoji panel adds to the keyboard's height (#384).
+  private var emojiBrowseHeight: CGFloat {
+    guard let p = emojiPanel, p.expanded else { return 0 }
+    let screen = view.window?.windowScene?.screen.bounds.height ?? 0
+    return EmojiPanel.browseExtra(panel: SuggestionBar.height + EmojiPanel.searchHeight + keyboardView.layout.height, screenHeight: screen)
   }
 
   override func viewDidLoad() {
@@ -145,6 +155,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     keyboardView.clipsToBounds = false
     bar.onPick = { [weak self] word, slot in
       guard let self else { return }
+      guard !barIsStale else { return refreshBar() }  // the word tapped was for the text before the last key
       let emoji = engine.emojiSuggestion == word
       dlog("pick", [.init("slot", .i(slot))] + (fieldRedacted ? [] : [.init("word", .s(word))]) + [.init("emoji", .b(emoji))])
       edit("pick") { $0.pick(word) }
@@ -153,6 +164,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     bar.onDismiss = { [weak self] in self?.dismissKeyboard() }
     bar.onHistory = { [weak self] in self?.showHistory(true) }
     bar.showsHistory = true
+    bar.onStrip = { [weak self] in self?.showHistory(true, ready: true) }
+    bar.onDetail = { [weak self] i in self?.fillDetail(i) }
     bar.showsDismiss = !layout.form.isPad
     panel.onStop = { [weak self] in
       guard let self else { return }
@@ -190,8 +203,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let stray = StrayTouchLog(target: nil, action: nil)
     stray.keys = keyboardView
     stray.onStray = { [weak self] p, hit in self?.dlog("stray", [.init("p", .pt(p)), .init("in", .s(hit))]) }
-    stray.keysTook = { [weak kv = keyboardView] in kv?.took($0) ?? true }
-    stray.logContext = { [weak self] in (self?.debugLog?.isOn == true, self?.debugLog?.generation.current) }
     stray.onLost = { [weak self] p, cancelled, holders, generation in
       self?.dlog("lost", [.init("p", .pt(p)), .init("cancelled", .b(cancelled)), .init("by", .s(holders.joined(separator: " ")))],
                  generation: generation)
@@ -244,6 +255,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     emojiSearch?.refresh()
     dictation.attach()
     panel.canChooseMicrophone = hasFullAccess || Settings.shared.previewRecording != nil
+    if Settings.shared.keyboardOpensOnLetters { opensAsDictation = false }
+    // a number field keeps its digits; a dictation on screen, or a strip already up after one, stays as it is
+    if Settings.shared.previewRecording == nil, opensAsDictation, !fieldNumeric, panel.isHidden, historyPanel == nil {
+      showHistory(true, ready: true)
+      historyPanel?.status = "Ready to dictate"
+    }
     if let p = Settings.shared.previewRecording {
       if p == "ready" {
         showHistory(true, ready: true)  // UI tests: the keyboard as it stays after a dictation (#282)
@@ -257,11 +274,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     // tells the app's setup list the keyboard is on with Full Access; without it the keyboard cannot write here
     if hasFullAccess { Settings.shared.keyboardFullAccessSeen = Date() }
+    else { DictationChannel.post(DictationChannel.keyboardLacksFullAccess) }
   }
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     releaseEdgeTouches()
+    if hasFullAccess { haptics.prepare() }  // the first key's tap comes with the key too
     setUpLocalDictation()
   }
 
@@ -298,23 +317,41 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     super.viewDidLayoutSubviews()
     let current = keyboardView.layout, wanted = makeLayout(width: view.bounds.width, page: current.page)
     if view.bounds.width > 0, abs(current.width - view.bounds.width) > 0.5 || current.form != wanted.form || current.metrics != wanted.metrics
-      || current.nextKeyboardKey != wanted.nextKeyboardKey {
-      relayout(page: current.page)
+      || current.field != wanted.field || current.nextKeyboardKey != wanted.nextKeyboardKey {
+      refresh(page: current.page)
     }
   }
 
   /// The full keyboard on a 13-inch iPad, the iPad keyboard on other iPads (not their phone-sized floating
-  /// keyboard), taller in landscape; the iPhone keyboard everywhere else.
+  /// keyboard), taller in landscape; the iPhone keyboard everywhere else, lower in landscape on an iPhone and with the
+  /// field's own keys.
   private func makeLayout(width: CGFloat, page: KeyboardPage) -> KeyboardLayout {
-    var landscape = width > 1100, shortSide = width
+    let iPad = traitCollection.userInterfaceIdiom == .pad
+    var landscape = width > (iPad ? 1100 : 500), shortSide = width
     if let screen = view.window?.windowScene?.screen {
       landscape = screen.bounds.width > screen.bounds.height
       shortSide = min(screen.bounds.width, screen.bounds.height)
     }
-    let form = KeyboardForm.choose(isPad: traitCollection.userInterfaceIdiom == .pad, width: width, screenShortSide: shortSide)
+    let form = KeyboardForm.choose(isPad: iPad, width: width, screenShortSide: shortSide)
     // iOS draws its own globe below the keyboard on Face ID iPhones; the emoji key then takes our globe's slot
-    return KeyboardLayout(width: width, page: page, language: language, form: form, landscape: form.isPad && landscape,
-                          currency: Locale.current.currencySymbol, nextKeyboardKey: Settings.shared.previewGlobeKey ?? needsInputModeSwitchKey)
+    return KeyboardLayout(width: width, page: page, language: language, form: form, landscape: landscape && form.isPad == iPad,
+                          currency: Locale.current.currencySymbol, nextKeyboardKey: Settings.shared.previewGlobeKey ?? needsInputModeSwitchKey,
+                          field: keysField, region: Locale.current.region?.identifier, decimalSeparator: Locale.current.decimalSeparator)
+  }
+
+  /// What the keys follow: the field, or letters and a space bar while emoji search owns them.
+  private var keysField: KeyboardField { emojiSearch == nil ? field : .standard }
+
+  static func field(_ type: UIKeyboardType) -> KeyboardField {
+    switch type {
+    case .emailAddress: .email
+    case .URL: .web
+    case .webSearch: .webSearch
+    case .twitter: .twitter
+    case .numberPad, .asciiCapableNumberPad: .numberPad
+    case .decimalPad: .decimalPad
+    default: .standard
+    }
   }
 
   /// Words autocorrect never changes: the ones the user kept, v2t's dictionary and the system's (contact
@@ -347,6 +384,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private func reloadSettings() {
     loadSystemLexicon()
     let settings = Settings.shared
+    myDetails = MyDetails.load(from: settings.defaults)
     engine.learned = userWords()
     applyPersonalLearning(reload: true)
     let wanted = settings.suggestionLanguages.map(\.rawValue)
@@ -399,6 +437,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
+  /// Change the keys only. The caller refreshes suggestions once the edit and layout are both final.
   private func relayout(page: KeyboardPage) {
     let layout = makeLayout(width: view.bounds.width, page: page)
     dlog("page", [.init("page", .s("\(page)")), .init("form", .s("\(layout.form)")), .init("width", .d(Double(layout.width)))])
@@ -412,7 +451,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       engine.replaceLayout(with: Suggester(lexicons: engine.suggester.lexicons, layout: layout))
       decoders = engine.suggester.lexicons.map { SwipeDecoder(lexicon: $0, layout: layout) }
     }
-    refresh()
   }
 
   override func textDidChange(_ textInput: UITextInput?) {
@@ -588,6 +626,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // Never count words typed in password, one-time-code, payment or secure fields (#191).
     let allowPersonal = hasFullAccess && Settings.shared.personalLearningEnabled && Self.unloggedReason(p) == nil
     engine.recordPersonal = allowPersonal
+    detailsKind = MyDetails.kind(for: p.textContentType ?? nil)
     if !allowPersonal { engine.discardPendingPersonal() }
     applyDebugSkip()
     if let log = debugLog, log.isOn, let id = documentID, id != loggedField {
@@ -599,27 +638,34 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     keyboardView.returnLabel = Self.returnLabel(p.returnKeyType ?? .default, language)
     let numeric = [.numberPad, .decimalPad, .numbersAndPunctuation, .phonePad, .asciiCapableNumberPad].contains(type)
     fieldNumeric = numeric
-    if let page = KeyboardPage.forField(numeric: numeric, current: keyboardView.layout.page, emojiSearch: emojiSearch != nil) {
+    field = Self.field(type)
+    let shown = keyboardView.layout
+    if let page = KeyboardPage.forField(numeric: numeric, current: shown.page, emojiSearch: emojiSearch != nil) {
       relayout(page: page)
+    } else if !shown.form.isPad, shown.field != keysField {
+      relayout(page: shown.field.isPad && !numeric ? .letters : shown.page)
+    } else if barHeightConstraint?.constant != barHeight {
+      updateHeight()  // another number pad, with details to offer or without
     }
   }
 
   static func returnLabel(_ t: UIReturnKeyType, _ lang: KeyboardLanguage) -> String {
-    let es = lang == .spanish
+    let names = lang.info.returnActions  // go, search, send, next, done, join
     switch t {
-    case .go: return es ? "ir" : "go"
-    case .search, .google, .yahoo: return es ? "buscar" : "search"
-    case .send: return es ? "enviar" : "send"
-    case .next: return es ? "siguiente" : "next"
-    case .done: return es ? "OK" : "done"
-    case .join: return es ? "unirse" : "join"
-    default: return es ? "intro" : "return"
+    case .go: return names[0]
+    case .search, .google, .yahoo: return names[1]
+    case .send: return names[2]
+    case .next: return names[3]
+    case .done: return names[4]
+    case .join: return names[5]
+    default: return lang.info.returnKey
     }
   }
 
   /// Runs an engine edit without treating the resulting text change as the host's. Logs how long our own
   /// handling took (engine, proxy calls, suggestion refresh): `log stream --predicate 'category == "latency"'`.
-  private func edit(_ name: String = "key", lift: TimeInterval? = nil, _ body: (TypingEngine) -> Void) {
+  private func edit(_ name: String = "key", lift: TimeInterval? = nil, returnToLetters: Bool = false,
+                    _ body: (TypingEngine) -> Void) {
     let t0 = CACurrentMediaTime()
     if name != "swipe-apply" { inputEpoch += 1 }  // a swipe's own word leaves the next queued swipe valid
     bar.clearNotice()  // typing again (by touch or VoiceOver): the suggestions come back
@@ -627,21 +673,44 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     body(engine)
     engineEditing = false
     let t1 = CACurrentMediaTime()
-    refresh()
-    let t2 = CACurrentMediaTime()
-    latencyLog.log("\(name, privacy: .public) \(String(format: "%.2f", (t2 - t0) * 1000), privacy: .public) ms")
-    // the debug log's timing of this edit: the engine and the document, the bar's words, the bold slot, the whole
-    // of it with the keys and the bar redrawn; then when the next frame shows it (#226)
+    refreshKeys(page: returnToLetters && keyboardView.layout.page != .letters ? .letters : nil)
+    let keysMs = (CACurrentMediaTime() - t0) * 1000
     if let log = debugLog, log.isOn {
-      log.log("kt", [.init("kind", .s(name)), .init("engine", .d((t1 - t0) * 1000)), .init("bar", .d(refreshTimes.bar)),
-                     .init("bold", .d(refreshTimes.bold)), .init("ms", .d((t2 - t0) * 1000))])
+      // when the next frame shows the edit (#226)
       frameProbe.arm(kind: name, lift: lift ?? (name == "key" ? keyboardView.lastLift : nil), edited: t0) { [weak self] f in
         self?.dlog("frame", [.init("kind", .s(f.kind)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(f.fromEdit)),
                              .init("commit", f.commit.map { .d($0) } ?? .null), .init("tick", .d(f.tick)), .init("vsync", .d(f.vsync)),
                              .init("period", .d(f.period))])
       }
     }
+    afterSending { [weak self] in
+      guard let self else { return }
+      let b0 = CACurrentMediaTime()
+      let refreshed = self.barIsStale  // edits sent together share one search
+      if refreshed { self.refreshBar() }
+      let ms = keysMs + (CACurrentMediaTime() - b0) * 1000
+      latencyLog.log("\(name, privacy: .public) \(String(format: "%.2f", ms), privacy: .public) ms")
+      // the debug log's timing of this edit: the engine and the document, the bar's words, the bold slot, and all of
+      // it with the keys and the bar redrawn; the letter waits for `sent` only
+      let bar: [LogField] = refreshed ? [.init("bar", .d(self.refreshTimes.bar)), .init("bold", .d(self.refreshTimes.bold))] : []
+      self.dlog("kt", [.init("kind", .s(name)), .init("engine", .d((t1 - t0) * 1000)), .init("sent", .d(keysMs))] + bar + [.init("ms", .d(ms))])
+    }
   }
+
+  /// Runs `body` once iOS has sent the edit to the app. `insertText` only queues its text: the app gets it when the
+  /// keyboard's main thread is back in its run loop, so work done in the same turn as the insert holds the letter back
+  /// (on the Simulator, 400 ms of it put the letter on screen 415 ms later).
+  private func afterSending(_ body: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.async { MainActor.assumeIsolated(body) }
+  }
+
+  /// The bar's words, once a letter typed in the same turn (a slide from shift or 123) is on its way.
+  private func refreshBarAfterSending() {
+    afterSending { [weak self] in if self?.barIsStale == true { self?.refreshBar() } }
+  }
+
+  /// The bar shows the words from before the last edit, and is due a refresh.
+  private var barIsStale = false
 
   /// How long the last refresh took to find the bar's words and the bold slot, in ms, for the debug log.
   private var refreshTimes = (bar: 0.0, bold: 0.0)
@@ -651,7 +720,42 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// Whether the field held text at the last refresh, and whether its keyboard type is a numeric one: what
   /// `KeyboardPage.afterHostEdit` needs when the host changes the text.
   private var hostText = HostTextWatch()
+
+  // MARK: My details (#382)
+
+  /// Your name, emails, phones and address, as the app keeps them; read again each time the keyboard shows.
+  private var myDetails = MyDetails()
+  /// What the field asks for, from its content type; nil for a field that asks for none of them.
+  private var detailsKind: MyDetails.Kind?
+  /// The entries the bar offers now, in the order its taps report them.
+  private var detailsOffered: [String] = []
+
+  /// The text before the cursor on its line: what a filled entry replaces.
+  private var typedLine: String {
+    String((textDocumentProxy.documentContextBeforeInput ?? "").split(separator: "\n", omittingEmptySubsequences: false).last ?? "")
+  }
+
+  /// None while text follows the cursor on its line or is selected: a tap would replace only what comes before.
+  private func offeredDetails() -> [String] {
+    let after = textDocumentProxy.documentContextAfterInput ?? ""
+    guard let kind = detailsKind, emojiSearch == nil, after.prefix(while: { !$0.isNewline }).isEmpty,
+          (textDocumentProxy.selectedText ?? "").isEmpty else { return [] }
+    return myDetails.offers(for: kind, typed: typedLine)
+  }
+
+  /// Puts entry `i` in the field, in place of what was typed of it on this line.
+  private func fillDetail(_ i: Int) {
+    guard detailsOffered.indices.contains(i) else { return }
+    let value = detailsOffered[i], typed = typedLine
+    dlog("detail", [.init("slot", .i(i))])  // which slot only: never the entry
+    if let id = documentID { dictatedFields.insert(id) }
+    fillingDetail = true
+    edit("detail") { $0.replaceTyped(typed.count, with: value) }
+    afterSending { [weak self] in self?.fillingDetail = false }  // once the bar that follows it is logged
+  }
+
   private var fieldNumeric = false
+  private var field = KeyboardField.standard
 
   /// The app emptied a field that had text (a sent message, a typing exercise's next sentence): back to
   /// letters. Called from both host callbacks, before either refreshes, since iOS sends them in either order.
@@ -663,17 +767,34 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
-  private func refresh() {
+  private func refresh(page: KeyboardPage? = nil) {
+    refreshKeys(page: page)
+    refreshBar()
+  }
+
+  /// The keys: their page, and the shift the next letter is typed with.
+  private func refreshKeys(page: KeyboardPage? = nil) {
+    if let page { relayout(page: page) }
     hostText.note(hasText: textDocumentProxy.hasText)
     // search has its own shift, off unless tapped, and types the shifted mark only (EmojiIndex folds case)
-    keyboardView.shift = emojiSearch == nil ? engine.shift : (searchShift ? .on : .off)
-    keyboardView.shiftManual = emojiSearch == nil ? engine.shiftManual : true
+    if emojiSearch == nil {
+      keyboardView.setShift(engine.shift, manual: engine.shiftManual)
+    } else {
+      keyboardView.setShift(searchShift ? .on : .off, manual: true)
+    }
+    barIsStale = true
+  }
+
+  /// The bar's words, from the text as it is now.
+  private func refreshBar() {
+    barIsStale = false
     let r0 = CACurrentMediaTime()
     let suggestions = engine.suggestions()
     let r1 = CACurrentMediaTime()
     let pending = engine.pendingAutocorrection
     refreshTimes = ((r1 - r0) * 1000, (CACurrentMediaTime() - r1) * 1000)
-    bar.show(suggestions, pending: pending)
+    detailsOffered = offeredDetails()
+    if detailsOffered.isEmpty { bar.show(suggestions, pending: pending) } else { bar.showDetails(detailsOffered) }
     bar.showsDebugDot = debugLog?.isOn == true  // off once the 24 hours are up, and in fields it skips
     if let log = debugLog, log.isOn {
       let words = suggestions.map(\.word) + [pending ?? ""]
@@ -690,7 +811,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   func keyboardViewKeyDown(_ v: KeyboardView) {
     bar.clearNotice()  // any key touch, shift and page keys too, brings the suggestions back
-    if hasFullAccess { haptics.impactOccurred(intensity: 0.6) }
+    if hasFullAccess {
+      haptics.impactOccurred(intensity: 0.6)
+      haptics.prepare()  // for the next key: an unprepared engine starts up first, and the tap is felt late
+    }
     UIDevice.current.playInputClick()
   }
 
@@ -699,13 +823,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     dlog("key", [.init("text", .s(text)), .init("p", point.map { .pt($0) } ?? .null), .init("search", .b(emojiSearch != nil))])
     if let s = emojiSearch {
       s.type(text)
-      if searchShift { searchShift = false; refresh() }
-      if v.layout.page != .letters, text == "'" { relayout(page: .letters) }  // as when typing the document
+      let back = v.layout.page != .letters && text == "'"
+      if searchShift || back {
+        searchShift = false
+        refresh(page: back ? .letters : nil)
+      }
       return
     }
-    edit { $0.character(text, at: point, now: CACurrentMediaTime()) }
-    // after a sentence-ending mark on the numbers page, go back to letters as Apple does
-    if v.layout.page != .letters, text == " " || text == "'" { relayout(page: .letters) }
+    edit(returnToLetters: text == " " || text == "'") { $0.character(text, at: point, now: CACurrentMediaTime()) }
   }
 
   func keyboardView(_ v: KeyboardView, action: KeyAction) {
@@ -715,7 +840,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       switch action {
       case .space:
         s.type(" ")
-        if v.layout.page != .letters { relayout(page: .letters) }  // as when typing the document
+        if v.layout.page != .letters { refresh(page: .letters) }  // as when typing the document
         return
       case .returnKey, .emoji: endEmojiSearch(); return
       case .shift: searchShift.toggle(); refresh(); return  // its own shift: "!" on the full iPad keyboard
@@ -725,13 +850,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     switch action {
     case .space:
-      edit { $0.space(now: CACurrentMediaTime()) }
-      if v.layout.page != .letters { relayout(page: .letters) }
+      edit(returnToLetters: true) { $0.space(now: CACurrentMediaTime()) }
     case .returnKey: edit { $0.returnKey() }
-    case .shift: engine.shiftTap(now: CACurrentMediaTime()); refresh()
+    case .shift: engine.shiftTap(now: CACurrentMediaTime()); refreshKeys(); refreshBarAfterSending()
     case .capsLock: engine.capsLockTap(); refresh()
     case .tab: edit { $0.character("\t") }
-    case .page(let p): relayout(page: p)
+    case .page(let p): refreshKeys(page: p); refreshBarAfterSending()
     case .mic: startDictation()
     case .emoji: showEmoji(true)
     case .nextKeyboard: advanceToNextInputMode()
@@ -760,7 +884,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     textDocumentProxy.adjustTextPosition(byCharacterOffset: by)
     engineEditing = false
     engine.resync()
-    refresh()
+    refreshKeys()
+    refreshBarAfterSending()
   }
 
   func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint], gesture: Int) {
@@ -805,12 +930,20 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   /// The ready strip's status while its clock has the list open, so ✕ goes back to the strip as it was.
   private var listFromReady: String??
 
+  /// The keyboard opens as it was left (#375): the ready strip once it has shown, the letters once its keyboard
+  /// key brings them back. Kept in the keyboard's own defaults, which need no Full Access.
+  private var opensAsDictation: Bool {
+    get { UserDefaults.standard.bool(forKey: "opensAsDictation") }
+    set { UserDefaults.standard.set(newValue, forKey: "opensAsDictation") }
+  }
+
   /// Shows the recent dictations over the bar and the keys (the bar's clock, or a held mic key), or the ready strip
   /// after a dictation (`ready`), or takes them away.
   private func showHistory(_ on: Bool, ready: Bool = false) {
     historyPanel?.removeFromSuperview()
     historyPanel = nil
     if !on || ready { listFromReady = nil }
+    if on, ready { opensAsDictation = true }
     if on {
       if emojiPanel != nil { showEmoji(false) }
       if emojiSearch != nil { endEmojiSearch(); showEmoji(false) }
@@ -831,8 +964,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       p.onClose = { [weak self] in self?.closeList() }
       p.onLetters = { [weak self] in
         guard let self else { return }
+        opensAsDictation = false
         showHistory(false)
-        if keyboardView.layout.page != .letters { relayout(page: .letters) }  // the keyboard key means letters, from any page
+        if keyboardView.layout.page != .letters { refresh(page: .letters) }  // the keyboard key means letters, from any page
       }
       p.onDictate = { [weak self] in self?.startDictation() }
       p.onOpenList = { [weak self] in
@@ -933,10 +1067,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     p.onDelete = { [weak self] in self?.edit("delete") { $0.delete() } }
     p.onSearch = { [weak self] in self?.startEmojiSearch() }
+    p.onExpand = { [weak self] _ in
+      guard let self else { return }
+      if hasFullAccess { haptics.impactOccurred(intensity: 0.6) }
+      resizeBar()
+      view.layoutIfNeeded()  // the panel gets its new size now and keeps its category in view
+    }
     p.onLetters = { [weak self] in
       guard let self else { return }
-      showEmoji(false)
       if keyboardView.layout.page != .letters { relayout(page: .letters) }  // ABC means letters, from any page
+      showEmoji(false)  // resizing the bar refreshes suggestions
     }
     p.translatesAutoresizingMaskIntoConstraints = false
     view.insertSubview(p, belowSubview: panel)  // dictation's panel still covers everything
@@ -976,7 +1116,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     emojiPanel?.isHidden = true
     bar.isHidden = true
     keyboardView.isHidden = false  // the keys come back to type the search
-    if keyboardView.layout.page != .letters { relayout(page: .letters) }
+    if keyboardView.layout.page != .letters || keyboardView.layout.field != .standard { relayout(page: .letters) }
     resizeBar()
     keyboardView.accessibilityElementsHidden = false
     UIAccessibility.post(notification: .screenChanged, argument: s)
@@ -994,12 +1134,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   }
 
   private func resizeBar() {
-    barHeightConstraint?.constant = barHeight
     updateHeight()
     refresh()
   }
 
   private func updateHeight() {
+    // the bar's own height too: the expanded emoji panel's share of it follows the screen, which a rotation changes
+    barHeightConstraint?.constant = barHeight
+    bar.alpha = barHeight == 0 ? 0 : 1  // its words would show above a number pad's keys
     if panel.isCompact, !panel.isHidden {
       heightConstraint?.constant = panel.preferredCompactHeight
     } else if let h = historyPanel, h.ready {
@@ -1089,6 +1231,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   private func startDictation() {
     if historyPanel != nil { showHistory(false) }
+    // without it iOS keeps the keyboard from the microphone and from the v2t app
+    guard hasFullAccess else { return bar.showNotice("Allow Full Access in Settings to dictate", for: 4) }
     // a new request, whether or not its listening state is ever seen here (the app hand-off): no old timing
     waitTimer.reset()
     dictation.toggle()
@@ -1230,6 +1374,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     init(_ p: FrameProbe) { probe = p }
     @objc func tick(_ l: CADisplayLink) { probe?.tick(l) }
   }
+}
+
+/// `playInputClick` sounds only while an input view that asks for clicks is on screen (UIDevice.h), and iOS makes the
+/// keyboard's own input view a plain UIInputView. Whether it sounds is still Settings › Sounds & Haptics › Keyboard
+/// Feedback, as for Apple's keyboard.
+extension UIInputView: @retroactive UIInputViewAudioFeedback {
+  public var enableInputClicksWhenVisible: Bool { true }
 }
 
 /// UITextDocumentProxy as the engine's TextProxy.

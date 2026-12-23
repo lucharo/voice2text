@@ -3,8 +3,8 @@ import XCTest
 extension XCTestCase {
   /// The home screen's Set up opens onboarding's keyboard step, whose Open Settings leads to Keyboards › v2t › Allow
   /// Full Access, as a user would. On the iOS 27.1 Simulator the link opens Settings' top level rather than v2t's own page, so
-  /// both routes are handled.
-  @MainActor func allowFullAccess() {
+  /// both routes are handled. `on: false` turns it off again.
+  @MainActor func allowFullAccess(_ on: Bool = true) {
     let app = XCUIApplication.v2t()
     app.launch()
     let setUp = app.buttons["v2t.setUp"]
@@ -14,12 +14,11 @@ extension XCTestCase {
       XCTAssertTrue(open.waitForExistence(timeout: 5) && open.label == "Open Settings", app.debugDescription)
       open.tap()
     } else {
-      // the keyboard has opened with Full Access before: Permissions keeps Open Settings
-      openSettings(app)
-      let row = app.buttons["v2t.permissions.open"]
-      for _ in 0..<10 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
-      row.tap()
-      app.buttons["Open Settings"].tap()
+      // the keyboard has opened with Full Access before: Advanced keeps the permissions and Open Settings
+      openAdvanced(app)
+      let open = app.buttons["v2t.permissions.settings"]
+      reveal(open, in: app)
+      open.tap()
     }
     let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
     XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30))  // Settings opens slowly on a busy Mac
@@ -45,12 +44,12 @@ extension XCTestCase {
     if added.waitForExistence(timeout: 5), (added.value as? String) != "1" { added.switches.firstMatch.exists ? added.switches.firstMatch.tap() : added.tap() }
     let toggle = settings.switches["Allow Full Access"].firstMatch
     XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-    if (toggle.value as? String) != "1" {
+    if ((toggle.value as? String) == "1") != on {
       toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
       let allow = settings.alerts.buttons["Allow"].firstMatch
-      if allow.waitForExistence(timeout: 5) { allow.tap() }
+      if on, allow.waitForExistence(timeout: 5) { allow.tap() }
     }
-    shot("10-full-access")
+    if on { shot("10-full-access") }
     settings.terminate()
   }
 }

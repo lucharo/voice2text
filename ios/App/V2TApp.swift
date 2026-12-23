@@ -11,6 +11,7 @@ import V2TKeyboardCore
 final class AppDelegate: NSObject, UIApplicationDelegate {
   /// The sync a push runs, set at launch; nil in the UI tests that run without iCloud.
   static var iCloud: ICloudSync?
+  static var noteWebhook: NoteWebhook?
 
   func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
     application.registerForRemoteNotifications()  // at every launch: CloudKit sends the pushes, so the token goes nowhere else
@@ -20,6 +21,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
   func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
     let id = CKNotification(fromRemoteNotificationDictionary: userInfo)?.subscriptionID
     return await Self.iCloud?.handlePush(subscriptionID: id) ?? .noData
+  }
+
+  /// iOS finished sending notes while v2t was not running and woke it to hear how they went.
+  func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                   completionHandler: @escaping () -> Void) {
+    guard identifier == NoteWebhook.sessionID, let webhook = Self.noteWebhook else { return completionHandler() }
+    webhook.eventsDelivered = completionHandler
   }
 }
 
@@ -36,6 +44,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     if let layout = ProcessInfo.processInfo.environment["V2T_LAYOUT"], let l = KeyboardLanguage(rawValue: layout) {
       Settings.shared.layoutLanguage = l
       Settings.shared.defaults.removeObject(forKey: "learnedWords")  // each UI test starts with nothing learned
+      // and with a new install's suggestions and speech language, whatever a Languages pick before it left
+      for key in ["suggestionLanguages", "speechLanguage", "keyboardLanguages"] { Settings.shared.defaults.removeObject(forKey: key) }
+      // or with the languages a test ticks (V2T_LANGUAGES, "fr" or "en,fr"), as Settings › Keyboard › Languages ticks them
+      if let ticked = ProcessInfo.processInfo.environment["V2T_LANGUAGES"]?.split(separator: ",").compactMap({ KeyboardLanguage(rawValue: String($0)) }), !ticked.isEmpty {
+        Settings.shared.keyboardLanguages = ticked
+        Settings.shared.suggestionLanguages = [l] + ticked.filter { $0 != l }
+      }
     }
     let env = ProcessInfo.processInfo.environment
     // the keyboard UI tests start with an empty dictionary and personal counts: a word an earlier test kept ("Teh")
@@ -58,7 +73,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     #endif
     Settings.shared.previewRecording = env["V2T_PREVIEW_RECORDING"]  // never left on after a UI test
+    // UI tests start with details of their own (V2T_MY_DETAILS: JSON as MyDetails keeps it; "" for none)
+    if let seed = env["V2T_MY_DETAILS"] {
+      (seed.isEmpty ? MyDetails() : (try? JSONDecoder().decode(MyDetails.self, from: Data(seed.utf8))) ?? MyDetails()).save()
+    }
     Settings.shared.keyboardFixtureAudio = env["V2T_KEYBOARD_FIXTURE_AUDIO"]
+    Settings.shared.keyboardOpensOnLetters = env["V2T_KEYBOARD_OPENS_ON_LETTERS"] == "1"
     if let recordsItself = env["V2T_KEYBOARD_RECORDS_ITSELF"] {
       Settings.shared.keyboardRecordsItself = recordsItself == "1"
     }
@@ -80,6 +100,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
       Settings.shared.aboutShown = first != "1"
       if first == "1" { Settings.shared.keyboardFullAccessSeen = nil }  // as just installed: the keyboard never opened
     }
+    // UI tests see Notes and Settings before the Action button's shortcut has run ("0"), or after ("1")
+    if let ran = env["V2T_NOTE_SHORTCUT_RAN"] { Settings.shared.noteShortcutRan = ran == "1" ? .now : nil }
     if let sentence = env["V2T_SPEAK_LOOP"] { SpokenClip.shared = SpokenClip(sentence: sentence) }
     // tools/fetch_kb_log.sh: devicectl may not read the App Group on a phone ("outside the directories the container
     // access policy allows"), only the app's own container, so the app copies the log there first, marked with the
@@ -109,13 +131,33 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     _dictionary = StateObject(wrappedValue: d)
     let service = DictationService(recommendation: .current, history: h, dictionary: d)
     _dictation = StateObject(wrappedValue: service)
-    let capture = NoteCapture(dictation: service)
+    let store = NoteStore()
+    #if targetEnvironment(simulator)
+    // UI tests start with notes of their own (V2T_NOTES: a JSON array as NoteStore keeps it) and sending off. In the
+    // Simulator's real file, so a launch iOS makes by itself, when an upload ends, opens them too
+    if let seed = env["V2T_NOTES"] {
+      store.replaceFile(with: Data(seed.utf8))
+      Settings.shared.noteWebhookOn = false
+      Settings.shared.noteWebhookAddress = ""
+    }
+    #endif
+    let webhook = NoteWebhook(store: store)
+    AppDelegate.noteWebhook = webhook
+    let capture = NoteCapture(dictation: service, store: store, webhook: webhook)
     _notes = State(initialValue: capture)
     AppDependencyManager.shared.add(dependency: capture)
     let sync = ICloudSync(dictionary: d)
     _iCloud = StateObject(wrappedValue: sync)
     // UI tests that start with nothing learned run without iCloud (below)
     if env["V2T_LAYOUT"] == nil { AppDelegate.iCloud = sync }
+    #if DEBUG
+    // screenshots of the Dictionary tab: a dictionary file to start from and an iCloud state to show
+    if let seed = env["V2T_SEED_DICTIONARY"], let text = try? String(contentsOfFile: seed, encoding: .utf8) { try? d.save(text) }
+    if let state = env["V2T_ICLOUD_PREVIEW"] {
+      sync.preview(state == "off" ? .off : state == "failed" ? .failed("The network connection was lost.") : .synced,
+                   lastSynced: Date().addingTimeInterval(-120))
+    }
+    #endif
   }
 
   var body: some Scene {
@@ -129,7 +171,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         .environmentObject(iCloud)
         // UI tests that start with nothing learned (V2T_LAYOUT) run without iCloud: the Simulator's store keeps
         // what an earlier test synced and would bring it back
-        .task { if ProcessInfo.processInfo.environment["V2T_LAYOUT"] == nil { iCloud.start() } }
+        .task {
+          let env = ProcessInfo.processInfo.environment
+          if env["V2T_LAYOUT"] == nil, env["V2T_ICLOUD_PREVIEW"] == nil { iCloud.start() }
+        }
         .onOpenURL { url in
           if url.scheme == "v2t", url.host == "dictate" { dictation.handleKeyboardLaunch() }
         }
@@ -145,9 +190,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 struct HomeView: View {
   @EnvironmentObject var dictation: DictationService
   @EnvironmentObject var history: History
+  @Environment(NoteCapture.self) private var notes
   @Environment(\.scenePhase) private var scenePhase
   @State private var tryText = ""
-  @State private var keyboardSeen = Settings.shared.keyboardFullAccessSeen
+  @State private var keyboardSeen = KeyboardSetup.fullAccessSeen()
+  /// The keyboard opened without Full Access: setup is no longer done.
+  @State private var lostFullAccess: DarwinObserver?
   /// Onboarding over the home screen, once after install (#283).
   @State private var showAbout = !Settings.shared.aboutShown
   /// Where onboarding opens: the welcome after install, the keyboard step from the home screen's Set up.
@@ -163,20 +211,31 @@ struct HomeView: View {
     }
     .onChange(of: scenePhase) { _, phase in
       guard phase == .active else { return }
-      keyboardSeen = Settings.shared.keyboardFullAccessSeen
+      keyboardSeen = KeyboardSetup.fullAccessSeen()
       dictation.refreshRecommendation()
       dictation.refreshModelStorage()
       history.takeKeyboardDictations()
       dictation.transcribeUnfinished()  // a dictation the keyboard kept but could not finish (#273)
+      Task { await notes.webhook?.sendWaiting() }
     }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
+    .onAppear {
+      guard lostFullAccess == nil else { return }
+      lostFullAccess = DictationChannel.observe(DictationChannel.keyboardLacksFullAccess) {
+        keyboardSeen = KeyboardSetup.fullAccessLost(known: keyboardSeen)
+      }
+    }
     .task {
       build = await DebuggingVisibility.settle(launch: build, install: DebuggingVisibility.install(of: Bundle.main.bundleURL),
                                                settings: .shared)
     }
     .fullScreenCover(isPresented: $dictation.cameFromKeyboard) { KeyboardHandoffView() }
+    .fullScreenCover(isPresented: Binding(get: { notes.showsRecorder && !dictation.cameFromKeyboard }, set: { _ in })) {
+      NoteRecorderView()
+    }
     // the keyboard's mic opened v2t before it was ever opened: recording comes first, onboarding waits for a later launch
-    .fullScreenCover(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard }, set: { showAbout = $0 })) {
+    .fullScreenCover(isPresented: Binding(get: { showAbout && !dictation.cameFromKeyboard && !notes.showsRecorder },
+                                          set: { showAbout = $0 })) {
       OnboardingView(start: onboardingStart) {
         Settings.shared.aboutShown = true
         keyboardSeen = Settings.shared.keyboardFullAccessSeen
@@ -271,18 +330,12 @@ struct MicrophoneRow: View {
       get: { dictation.microphoneChoice },
       set: { dictation.chooseMicrophone($0) }
     )
-    VStack(alignment: .leading, spacing: 2) {
-      Picker("Microphone", selection: choice) {
-        Text("This \(dictation.recommendation.deviceName)").tag(MicrophoneChoice.iPhone)
-        Text("Connected headset").tag(MicrophoneChoice.connected)
-      }
-      .accessibilityIdentifier("v2t.microphoneChoice")
-      .disabled(!dictation.canChangeMicrophone)
-      Text(dictation.microphoneChoice == .iPhone
-        ? "Speak towards your \(dictation.recommendation.deviceName). AirPods and other headphones keep playing music in full quality."
-        : "Uses AirPods or a wired headset when one is connected. With AirPods, music drops to call quality while the mic is ready.")
-        .font(.footnote).foregroundStyle(.secondary)
+    Picker("Microphone", selection: choice) {
+      Text("This \(dictation.recommendation.deviceName)").tag(MicrophoneChoice.iPhone)
+      Text("Connected headset").tag(MicrophoneChoice.connected)
     }
+    .accessibilityIdentifier("v2t.microphoneChoice")
+    .disabled(!dictation.canChangeMicrophone)
     .onAppear { dictation.refreshMicrophoneChoice() }
   }
 }
@@ -344,7 +397,15 @@ struct KeyboardHandoffView: View {
   /// The mic opened v2t with no speech model on the device: this screen offers the download instead of recording.
   @State private var neededModel = false
   var body: some View {
-    Group { if dictation.recommendation.tier == .notSupported { notSupported } else if neededModel { modelNeeded } else { handoff } }
+    // centred, and scrolling once the largest text sizes make it taller than the screen
+    GeometryReader { screen in
+      ScrollView {
+        Group { if dictation.recommendation.tier == .notSupported { notSupported } else if neededModel { modelNeeded }
+          else if let problem = dictation.microphoneProblem { microphoneNeeded(problem) } else { handoff } }
+          .frame(maxWidth: .infinity, minHeight: screen.size.height)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+    }
       .onAppear { neededModel = !dictation.canDictate }
       // the model can fail to load after this screen appeared (damaged files): stop telling the user to keep
       // talking, and show Try again instead
@@ -392,6 +453,31 @@ struct KeyboardHandoffView: View {
     .accessibilityIdentifier("v2t.handoff.modelNeeded")
   }
 
+  /// Dictation could not start, or waits on iOS's alert: why, and what to do about it.
+  private func microphoneNeeded(_ problem: DictationService.MicrophoneProblem) -> some View {
+    let (title, detail) = switch problem {
+    case .asking: ("Allow the microphone", "v2t needs it to hear you. Audio never leaves this \(dictation.recommendation.deviceName).")
+    case .denied: ("The microphone is off", "Open Settings and turn on Microphone for v2t. Then go back to your app and tap the mic again.")
+    case .failed: ("The microphone didn't start", "A call or another app may be using it. End that, then try again.")
+    }
+    return VStack(spacing: 24) {
+      Spacer()
+      Image(systemName: problem == .asking ? "mic" : "mic.slash").font(.system(size: 64)).foregroundStyle(.secondary)
+      Text(title).font(.largeTitle.bold()).multilineTextAlignment(.center)
+      Text(detail).multilineTextAlignment(.center).foregroundStyle(.secondary).padding(.horizontal, 32)
+      switch problem {
+      case .asking: EmptyView()
+      case .denied: OpenSettingsButton().buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+      case .failed:
+        Button("Try again") { dictation.handleKeyboardLaunch() }
+          .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+      }
+      Spacer()
+      Button("Close") { dictation.cameFromKeyboard = false }.padding(.bottom, 32)
+    }
+    .accessibilityIdentifier("v2t.handoff.microphoneNeeded")
+  }
+
   private var handoff: some View {
     VStack(spacing: 24) {
       Spacer()
@@ -405,7 +491,11 @@ struct KeyboardHandoffView: View {
           .font(.title3.weight(.medium))
         Group {
           Text("Tap\u{00A0}◀\u{00A0}at the top left, or swipe right along the bottom edge.")
-          Text(dictation.state == .listening ? "Then tap Done on the v2t keyboard." : "The keyboard's mic now records without coming here.")
+          if dictation.state == .listening {
+            Text("Then tap ✓ on the v2t keyboard.").accessibilityLabel("Then tap Done on the v2t keyboard.")
+          } else {
+            Text("The keyboard's mic now records without coming here.")
+          }
         }
         .foregroundStyle(.secondary)
       }
@@ -418,107 +508,12 @@ struct KeyboardHandoffView: View {
       }
       .padding(.bottom, 32)
     }
-    // no session (it timed out or was turned off, or the microphone never started): the screen's "keyboard
-    // records in place" does not hold, so close it, also when it opens that way. Not when the model is what is
-    // missing: then this cover switches to the download (or Try again) screen instead.
+    // no session (it timed out or was turned off): the screen's "keyboard records in place" does not hold, so close
+    // it, also when it opens that way. Not when the model or the microphone is what is missing: then this cover
+    // switches to the screen that says so instead.
     .onChange(of: dictation.state, initial: true) { _, state in
-      if state == .needsApp, dictation.canDictate { dictation.cameFromKeyboard = false }
+      if state == .needsApp, dictation.canDictate, dictation.microphoneProblem == nil { dictation.cameFromKeyboard = false }
     }
-  }
-}
-
-/// Words to spell exactly, and replacements, as two lists with an add row each. Same file and format as the
-/// Mac app; "Edit as text" opens the file itself.
-struct DictionaryView: View {
-  @EnvironmentObject var dictionary: PersonalDictionary
-  @EnvironmentObject var iCloud: ICloudSync
-  @Environment(\.scenePhase) private var scenePhase
-  @State private var term = ""
-  @State private var heard = ""
-  @State private var written = ""
-  @State private var error: String?
-
-  var body: some View {
-    let items = dictionary.items
-    List {
-      Section {
-        ForEach(items.filter { if case .term = $0.kind { true } else { false } }) { item in
-          Text(item.line)
-        }
-        .onDelete { remove($0, from: items.filter { if case .term = $0.kind { true } else { false } }) }
-        HStack {
-          TextField("Add a name or word", text: $term)
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .onSubmit(addTerm)
-            .accessibilityIdentifier("v2t.dict.term")
-          Button("Add", action: addTerm).disabled(term.trimmingCharacters(in: .whitespaces).isEmpty)
-            .accessibilityIdentifier("v2t.dict.addTerm")
-        }
-      } header: { Text("Spell exactly") } footer: {
-        Text("Names, products or jargon the recogniser gets wrong. Cleanup spells them as written here, and the keyboard never autocorrects them. A word you keep on the keyboard over its correction is added here.")
-      }
-
-      Section {
-        ForEach(items.filter { if case .replacement = $0.kind { true } else { false } }) { item in
-          if case .replacement(let h, let w) = item.kind {
-            HStack { Text(h); Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityLabel("becomes"); Text(w) }
-          }
-        }
-        .onDelete { remove($0, from: items.filter { if case .replacement = $0.kind { true } else { false } }) }
-        HStack {
-          TextField("Heard", text: $heard).textInputAutocapitalization(.never).autocorrectionDisabled()
-            .accessibilityIdentifier("v2t.dict.heard")
-          Image(systemName: "arrow.right").foregroundStyle(.secondary)
-          TextField("Written", text: $written).textInputAutocapitalization(.never).autocorrectionDisabled()
-            .onSubmit(addReplacement)
-            .accessibilityIdentifier("v2t.dict.written")
-          Button("Add", action: addReplacement)
-            .disabled(heard.trimmingCharacters(in: .whitespaces).isEmpty || written.trimmingCharacters(in: .whitespaces).isEmpty)
-            .accessibilityIdentifier("v2t.dict.addReplacement")
-        }
-      } header: { Text("Replace") } footer: {
-        Text("Applied to every dictation after cleanup, whole words, any capitalisation.")
-      }
-
-      Section { NavigationLink("Edit as text") { DictionaryTextView() } }
-      Section { ICloudSyncRow() }
-    }
-    .navigationTitle("Dictionary")
-    .onAppear { dictionary.reload() }
-    // back from another app, where the keyboard may have added a word (the text editor keeps its own draft)
-    .onChange(of: scenePhase) { _, phase in if phase == .active { dictionary.reload() } }
-    .alert("Couldn't add that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-      Button("OK", role: .cancel) {}
-    } message: { Text(error ?? "") }
-  }
-
-  func addTerm() {
-    do { try dictionary.addTerm(term); term = ""; iCloud.sync() } catch { self.error = error.localizedDescription }
-  }
-
-  func addReplacement() {
-    do { try dictionary.addReplacement(heard: heard, written: written); heard = ""; written = ""; iCloud.sync() } catch { self.error = error.localizedDescription }
-  }
-
-  func remove(_ offsets: IndexSet, from items: [PersonalDictionary.Item]) {
-    for i in offsets { try? dictionary.remove(items[i].line) }
-    iCloud.sync()
-  }
-}
-
-/// The dictionary file as text, for pasting a list from the Mac app.
-struct DictionaryTextView: View {
-  @EnvironmentObject var dictionary: PersonalDictionary
-  @EnvironmentObject var iCloud: ICloudSync
-  @State private var draft = ""
-  @State private var snapshot = ""
-  var body: some View {
-    TextEditor(text: $draft)
-      .font(.body.monospaced())
-      .padding(.horizontal, 8)
-      .navigationTitle("Dictionary file")
-      .onAppear { dictionary.reload(); draft = dictionary.text; snapshot = draft }
-      .onDisappear { try? dictionary.saveEdit(draft, from: snapshot); iCloud.sync() }
   }
 }
 
@@ -542,8 +537,8 @@ struct WarmLengthRow: View {
 }
 
 
-/// The opt-in keyboard debug log (#162): the switch, when it turns itself off, Export and Clear log. A section of
-/// the home page, shown only where `DebuggingVisibility` says.
+/// The opt-in keyboard debug log (#162): the switch, when it turns itself off, Export and Clear log, then the typing
+/// exercise. Settings › Developer, shown only where `DebuggingVisibility` says.
 struct KeyboardLogSection: View {
   @State private var until = KeyboardLogSection.activeUntil
   @State private var keptOn = Settings.shared.keyboardDebugLogKeptOn

@@ -55,10 +55,25 @@ import V2TSpeech
   /// The speech model dictation runs on: the recommended one, or one already on the device while the recommended
   /// one is not (an update brought a better model). The old one keeps working until the user switches (#283).
   @Published private(set) var speech: SpeechEngine.Model
-  /// The recommended model when it is not the one in use: the home screen offers it in one tap.
-  var betterModel: SpeechEngine.Model? { recommendation.tier == .notSupported || speech == recommendation.speech ? nil : recommendation.speech }
-  /// The switch to `betterModel` under way: its download and first load, while the old model keeps dictating.
+  /// The recommended model when it is not the one in use: the home screen offers it in one tap. Not over a model on
+  /// trial, unless this build has no Developer page to leave the trial from.
+  var betterModel: SpeechEngine.Model? {
+    guard recommendation.tier != .notSupported, speech != recommendation.speech else { return nil }
+    return speech.onTrial && Settings(defaults: defaults).debuggingInstall != nil ? nil : recommendation.speech
+  }
+  /// The switch to another model under way: its download and first load, while the old model keeps dictating.
   @Published private(set) var switchState: SpeechEngine.State?
+  /// Why the microphone is not recording, for the screen the keyboard's mic opens; nil while nothing is wrong.
+  @Published private(set) var microphoneProblem: MicrophoneProblem?
+  enum MicrophoneProblem {
+    /// iOS's alert is up.
+    case asking
+    /// Turned off for v2t in Settings.
+    case denied
+    /// It would not start: a call or another app holds it.
+    case failed
+  }
+  var microphoneDenied: Bool { recorder.permission == .denied }
   let history: History
   let dictionary: PersonalDictionary
   private var engine: any SpeechModel
@@ -101,9 +116,13 @@ import V2TSpeech
   /// Cleans the current recording's settled sentences while it is recorded, when cleanup is on.
   private var liveCleanup: LiveCleanup?
   /// The stopped dictation being transcribed now, so Cancel or the end of the session can stop it.
-  private var finishing: (id: Int, task: Task<Void, Never>, live: LiveTranscription?, cleanup: LiveCleanup?)?
+  private var finishing: Finish?
+  /// Dictations cancelled while recording and still transcribed for History after a newer one stopped (#378): the
+  /// end of the session stops them too, but the keyboard's Cancel after Done only stops `finishing`.
+  private var earlierFinishes: [Finish] = []
+  private typealias Finish = (id: Int, task: Task<Void, Never>, live: LiveTranscription?, cleanup: LiveCleanup?)
   /// Keeps background execution alive while `finish()` completes after "Stop after each recording" cools down audio.
-  private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+  private(set) var backgroundTask: UIBackgroundTaskIdentifier = .invalid  // read by tests
 
   /// `recorder`, `store`, `engine`, `defaults` and `now` are for unit tests; the app records from the
   /// microphone (or the UI tests' fixture clip) and transcribes with FluidAudio.
@@ -203,11 +222,28 @@ import V2TSpeech
       && !deletingModel && !noteUsesModel
   }
 
-  /// Downloads and loads the better model while the old one keeps dictating, then swaps to it and deletes the old
-  /// one's files. One tap from the home screen's notice (#283).
+  /// Moves to the better model for good, deleting the old one's files. One tap from the home screen's notice (#283).
   func switchToBetterModel() async {
-    guard let better = betterModel, switchState == nil || switchState?.isFailed == true else { return }
-    let (newEngine, newStore) = makeModel(better)
+    guard let better = betterModel else { return }
+    let old = store
+    guard await switchModel(to: better) else { return }
+    try? FileManager.default.removeItem(at: old.modelFolder)
+    refreshModelStorage()
+  }
+
+  /// Moves to a model on trial or back, from the Developer page. Both models' files stay, so going back is quick.
+  func tryModel(_ model: SpeechEngine.Model) async {
+    if model == speech, switchState?.isFailed == true { switchState = nil }
+    guard model != speech else { return }
+    _ = await switchModel(to: model)
+    refreshModelStorage()  // a failed download's files count too
+  }
+
+  /// Downloads and loads `model` while the one in use keeps dictating, then swaps to it. False when that failed
+  /// (`switchState` says why) or another switch is under way.
+  private func switchModel(to model: SpeechEngine.Model) async -> Bool {
+    guard switchState == nil || switchState?.isFailed == true else { return false }
+    let (newEngine, newStore) = makeModel(model)
     switchState = .loading
     do {
       try await newEngine.prepare(language: Settings.shared.speechLanguage, allowDownload: true) { s in
@@ -215,21 +251,20 @@ import V2TSpeech
       }
     } catch {
       switchState = .failed(error.localizedDescription)
-      return
+      return false
     }
     // a dictation that started during the download finishes on the old model first
     while !modelIdle { try? await Task.sleep(for: .milliseconds(200)) }
-    let old = (engine, store)
+    let old = engine
     engine = newEngine
     store = newStore
-    speech = better
+    speech = model
     store.markLoaded()
     modelLoadedBefore = true
     engineState = .ready
     switchState = nil
-    await old.0.unload()
-    try? FileManager.default.removeItem(at: old.1.modelFolder)
-    refreshModelStorage()
+    await old.unload()
+    return true
   }
 
   // MARK: model
@@ -284,8 +319,8 @@ import V2TSpeech
 
   /// Any speech-model files left (a partial download, or what a failed delete left behind) can be deleted.
   var canDeleteModel: Bool {
-    modelBytes > 0 && !deletingModel && !noteUsesModel && pendingTranscriptions == 0 && resuming == nil && !engineState.isPreparing && state != .listening
-      && state != .transcribing
+    modelBytes > 0 && !deletingModel && !noteUsesModel && pendingTranscriptions == 0 && resuming == nil && !engineState.isPreparing
+      && switchState?.isPreparing != true && state != .listening && state != .transcribing
   }
 
   /// Shown when Delete is tapped while the keyboard reads the model's files for a dictation of its own (#243).
@@ -305,6 +340,11 @@ import V2TSpeech
     await engine.unload()
     engineState = .notDownloaded
     do { try store.delete() } catch { storageError = "Couldn't delete the model: \(error.localizedDescription)" }
+    // a trial ends with its files: the next download is the device's own model
+    if speech.onTrial {
+      speech = recommendation.speech
+      (engine, store) = makeModel(speech)
+    }
     refreshModelStorage()
   }
 
@@ -347,13 +387,34 @@ import V2TSpeech
 
   // MARK: session
 
-  /// Opens the microphone session and keeps it warm (call while the app is in front).
-  func warmUp() {
+  /// Opens the microphone session and keeps it warm, asking for the microphone first if nobody has (call while the
+  /// app is in front).
+  func warmUp() { withPermission { self.openSession() } }
+
+  /// Runs `body` once the user has answered iOS's microphone alert, at once if they already had.
+  private func withPermission(_ body: @escaping () -> Void) {
+    guard microphoneProblem != .asking else { return }
+    guard recorder.permission == .undetermined else { body(); return }
+    microphoneProblem = .asking
+    Task {
+      await recorder.askPermission()
+      microphoneProblem = nil
+      body()
+    }
+  }
+
+  private func openSession() {
     guard !noteUsesModel else { return }
+    guard !microphoneDenied else {
+      microphoneProblem = .denied
+      publish(.needsApp)
+      return
+    }
     do {
       let choice = Settings(defaults: defaults).microphoneChoice
       if microphoneChoice != choice { microphoneChoice = choice }
       try recorder.warmUp()
+      microphoneProblem = nil
       appliedMicrophoneChoice = choice
       publishMicrophone()
       extendWarmth()
@@ -366,6 +427,7 @@ import V2TSpeech
       beat()
     } catch {
       appliedMicrophoneChoice = nil
+      microphoneProblem = .failed
       publish(.needsApp)
     }
   }
@@ -373,6 +435,8 @@ import V2TSpeech
   func coolDown() {
     if let noteInterrupted { noteInterrupted(); return }
     cancelTranscription()  // a dictation still transcribing ends with the session: nothing keeps decoding
+    earlierFinishes.forEach(abandon)
+    earlierFinishes = []
     stopMeter()
     live?.abandon()
     live = nil
@@ -392,12 +456,15 @@ import V2TSpeech
   /// as off. With no dictation under way the session ends as coolDown does.
   func audioLost() {  // internal for tests: the notifications that call it are system-wide
     if state == .listening { stop() }
-    guard state == .transcribing || state == .cleaningUp else { coolDown(); return }
+    let busy = state == .transcribing || state == .cleaningUp
+    // a dictation cancelled while recording leaves the keyboard idle but is still transcribed for History (#378)
+    guard busy || pendingTranscriptions > 0 else { coolDown(); return }
     // the active audio session was what kept v2t running in the background: hold on until the text is typed
     if backgroundTask == .invalid { beginFinishBackgroundTask() }
     recorder.coolDown()
     appliedMicrophoneChoice = nil
     publishMicrophone()
+    if !busy { publish(.needsApp) }
   }
 
   private func handleAudioLoss() {
@@ -473,14 +540,18 @@ import V2TSpeech
   func handleKeyboardLaunch() {
     cameFromKeyboard = true
     guard canDictate else { return }  // the hand-off screen offers the download or Try again, or says it is unsupported
-    if !recorder.running { warmUp() }
-    start()
+    withPermission {
+      guard self.cameFromKeyboard else { return }  // the hand-off closed while iOS asked
+      self.microphoneProblem = nil  // an earlier try's: a note may hold the microphone now
+      if !self.recorder.running { self.openSession() }
+      self.start()
+    }
   }
 
   func start() {
     guard !noteUsesModel, state == .idle || state == .needsApp else { return }
     guard canDictate, !deletingModel else { return }  // nothing to transcribe with: the keyboard opens the app instead
-    if !recorder.running { warmUp() }
+    if !recorder.running { openSession() }
     guard recorder.running else { return }
     applyMicrophoneChoice()  // apply any choice saved while transcribing or before this recording (#248)
     guard recorder.running else { return }
@@ -519,6 +590,7 @@ import V2TSpeech
       releaseNoteModel()
       throw NoteCapture.Error.microphoneUnavailable
     }
+    cameFromKeyboard = false  // the keyboard's dictation is over, and its screen would hide the note's
     noteInterrupted = interrupted
     stopHeartbeat()
     recorder.begin()
@@ -541,6 +613,8 @@ import V2TSpeech
     guard await noteModelIsReady() else { throw NoteCapture.Error.modelUnavailable }
     return try await PieceTranscriber { [engine] in try await engine.transcribe($0, language: language) }.finish(samples).text
   }
+
+  var noteLevel: Float { DictationChannel.meterLevel(rms: recorder.level) }
 
   func endNoteAudio() -> [Float] {
     let samples = recorder.end()
@@ -594,7 +668,10 @@ import V2TSpeech
         publishMicrophone()
       }
     }
-    publish(.transcribing)
+    // the keyboard's Cancel while recording moves the request on before Stop: that dictation is only kept in History,
+    // so the keyboard is free for the next one at once, not after its transcription and cleanup (#378)
+    let cancelled = (defaults.string(forKey: DictationChannel.requestIdKey) ?? "") != requestId
+    publish(!cancelled ? .transcribing : recorder.running ? .idle : .needsApp)
     extendWarmth()
     let id = recording, request = requestId, live = live, language = language, liveCleanup = liveCleanup
     self.live = nil
@@ -604,8 +681,17 @@ import V2TSpeech
       await finish(samples, id: id, request: request, language: language, live: live, liveCleanup: liveCleanup, stoppedAt: stoppedAt)
       pendingTranscriptions -= 1
       if finishing?.id == id { finishing = nil }
+      earlierFinishes.removeAll { $0.id == id }
+      if pendingTranscriptions == 0 { endFinishBackgroundTask() }  // the last of several to finish
     }
+    if let earlier = finishing { earlierFinishes.append(earlier) }
     finishing = (id, task, live, liveCleanup)
+  }
+
+  private func abandon(_ f: Finish) {
+    f.task.cancel()
+    f.live?.abandon()
+    f.cleanup?.abandon()
   }
 
   /// The keyboard's Cancel after Done, or the session ending: the dictation being transcribed stops after the
@@ -613,9 +699,7 @@ import V2TSpeech
   func cancelTranscription() {
     guard let f = finishing else { return }
     finishing = nil
-    f.task.cancel()
-    f.live?.abandon()
-    f.cleanup?.abandon()
+    abandon(f)
     dictationLog.log("transcription cancelled")
     if f.id == recording {
       if warmMinutes < 0, recorder.running {
@@ -624,7 +708,7 @@ import V2TSpeech
         publishMicrophone()
       }
       if !recorder.running { stopHeartbeat() }
-      endFinishBackgroundTask()
+      if earlierFinishes.isEmpty { endFinishBackgroundTask() }  // one cancelled while recording still needs the time
       if state == .transcribing || state == .cleaningUp {
         publish(recorder.running ? .idle : .needsApp)
         if state == .idle { applyMicrophoneChoice() }
@@ -671,11 +755,12 @@ import V2TSpeech
           publishMicrophone()
         }
         if !recorder.running { stopHeartbeat() }
-        if state == .transcribing || state == .cleaningUp {
+        // a cancelled dictation left the state idle at Stop; the session cooled down since says so too
+        if state == .transcribing || state == .cleaningUp || (state == .idle && !recorder.running) {
           publish(recorder.running ? .idle : .needsApp)
           if state == .idle { applyMicrophoneChoice() }
         }
-        endFinishBackgroundTask()
+        if earlierFinishes.isEmpty { endFinishBackgroundTask() }
       }
     }
     guard samples.count > Self.minimumSamples else { return }

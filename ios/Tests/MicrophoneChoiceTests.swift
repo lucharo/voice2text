@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 import Testing
 import UIKit
@@ -13,6 +14,13 @@ final class SpyAudio: AudioSource, @unchecked Sendable {
   var recordedSamples: [Float] = [Float](repeating: 0.2, count: 16_000)
   var failWarmUp = false
   var failSwitch = false
+  private(set) var permission: AVAudioApplication.recordPermission
+  private let answer: AVAudioApplication.recordPermission
+  /// `answer`: what the user says when asked for the microphone.
+  init(_ permission: AVAudioApplication.recordPermission = .granted, answer: AVAudioApplication.recordPermission = .granted) {
+    (self.permission, self.answer) = (permission, answer)
+  }
+  func askPermission() async { permission = answer }
   struct Refused: Error {}
   func warmUp() throws {
     calls.append("warmUp")

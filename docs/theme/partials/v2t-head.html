@@ -1,0 +1,13 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+{% if page and page.meta and page.meta.description %}<meta name="description" content="{{ page.meta.description }}">{% elif config.site_description %}<meta name="description" content="{{ config.site_description }}">{% endif %}
+{% if config.site_author %}<meta name="author" content="{{ config.site_author }}">{% endif %}
+{% if page and page.canonical_url %}<link rel="canonical" href="{{ page.canonical_url }}">{% endif %}
+{% if page and page.previous_page %}<link rel="prev" href="{{ page.previous_page.url | url }}">{% endif %}
+{% if page and page.next_page %}<link rel="next" href="{{ page.next_page.url | url }}">{% endif %}
+<link rel="icon" href="{{ config.theme.favicon | url }}">
+{% if page and page.meta and page.meta.title %}<title>{{ page.meta.title }} - {{ config.site_name }}</title>{% elif page and page.title and not page.is_homepage %}<title>{{ page.title | striptags }} - {{ config.site_name }}</title>{% else %}<title>{{ config.site_name }}</title>{% endif %}
+{% for script in config.extra_javascript %}{{ script | script_tag }}
+{% endfor %}{% for path in config.extra_css %}<link rel="stylesheet" href="{{ path | url }}">
+{% endfor %}

@@ -15,10 +15,24 @@ final class SuggestionBar: UIView {
   var showsDismiss = true { didSet { dismiss.isHidden = !showsDismiss; dismissDivider.isHidden = !showsDismiss; setNeedsLayout() } }
   /// Opens the recent dictations (#278).
   var onHistory: (() -> Void)?
-  /// A clock at the bar's leading end that opens the recent dictations.
-  var showsHistory = false { didSet { history.isHidden = !showsHistory; historyDivider.isHidden = !showsHistory; setNeedsLayout() } }
+  /// At the bar's leading end, a waveform that shrinks the keyboard to the dictation strip (#375), then a clock that
+  /// opens the recent dictations.
+  var showsHistory = false {
+    didSet { strip.isHidden = !showsHistory; history.isHidden = !showsHistory; historyDivider.isHidden = !showsHistory; setNeedsLayout() }
+  }
   private let history = UIButton(type: .system)
+  var onStrip: (() -> Void)?
+  private let strip = UIButton(type: .system)
   private let historyDivider = UIView()
+
+  /// An entry of My details was tapped (#382): its index among those shown.
+  var onDetail: ((Int) -> Void)?
+  /// My details as chips, in place of the slots, in a field that asks for them.
+  private let chipsScroll = UIScrollView()
+  private let chips = UIStackView()
+  private var chipValues: [String] = []
+  /// Each chip at most as wide as the bar shows, so a long entry (a whole address) loses its middle, not its end.
+  private var chipWidths: [NSLayoutConstraint] = []
 
   private let slots = (0..<3).map { _ in UIButton(type: .system) }
   private let dividers = (0..<2).map { _ in UIView() }
@@ -41,7 +55,8 @@ final class SuggestionBar: UIView {
       s.setTitleColor(.label, for: .normal)
       s.accessibilityIdentifier = "v2t.suggestion.\(i)"
       s.addAction(UIAction { [weak self] _ in
-        guard let self, i < self.words.count else { return }
+        guard let self else { return }
+        guard i < self.words.count else { return }
         self.onPick?(self.words[i], i)
       }, for: .touchUpInside)
       addSubview(s)
@@ -55,6 +70,20 @@ final class SuggestionBar: UIView {
     historyDivider.isHidden = true
     history.addAction(UIAction { [weak self] _ in self?.onHistory?() }, for: .touchUpInside)
     addSubview(history)
+    strip.setImage(UIImage(systemName: "waveform", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)), for: .normal)
+    strip.tintColor = .secondaryLabel
+    strip.accessibilityIdentifier = "v2t.bar.strip"
+    strip.accessibilityLabel = "Dictation mode"
+    strip.isHidden = true
+    strip.addAction(UIAction { [weak self] _ in self?.onStrip?() }, for: .touchUpInside)
+    addSubview(strip)
+    chips.axis = .horizontal
+    chips.spacing = 8
+    chips.alignment = .center
+    chipsScroll.showsHorizontalScrollIndicator = false
+    chipsScroll.isHidden = true
+    chipsScroll.addSubview(chips)
+    addSubview(chipsScroll)
     for d in dividers + [dismissDivider, historyDivider] {
       d.backgroundColor = .separator
       addSubview(d)
@@ -77,6 +106,8 @@ final class SuggestionBar: UIView {
     notice.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
     notice.textColor = .secondaryLabel
     notice.textAlignment = .center
+    notice.adjustsFontSizeToFitWidth = true
+    notice.minimumScaleFactor = 0.7
     notice.isHidden = true
     notice.accessibilityIdentifier = "v2t.notice"
     addSubview(notice)
@@ -104,7 +135,7 @@ final class SuggestionBar: UIView {
   private func setNotice(visible: Bool) {
     if visible { notice.isHidden = false }
     notice.alpha = visible ? 1 : 0
-    for v in slots as [UIView] + dividers + [history, historyDivider] { v.alpha = visible ? 0 : 1 }  // hidden slots take no taps
+    for v in slots as [UIView] + dividers + [history, historyDivider, chipsScroll] { v.alpha = visible ? 0 : 1 }  // hidden slots take no taps
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -113,14 +144,20 @@ final class SuggestionBar: UIView {
     super.layoutSubviews()
     let inset: CGFloat = 4, hairline = 1 / UIScreen.main.scale
     let end = showsDismiss ? bounds.width - Self.dismissWidth : bounds.width - inset
-    let start = showsHistory ? Self.dismissWidth : inset
-    history.frame = CGRect(x: 0, y: 0, width: Self.dismissWidth, height: bounds.height)
+    let start = showsHistory ? 2 * Self.dismissWidth : inset
+    strip.frame = CGRect(x: 0, y: 0, width: Self.dismissWidth, height: bounds.height)
+    history.frame = CGRect(x: Self.dismissWidth, y: 0, width: Self.dismissWidth, height: bounds.height)
     historyDivider.frame = CGRect(x: start, y: 11, width: hairline, height: 22)
     let w = (end - start) / 3
     for (i, s) in slots.enumerated() { s.frame = CGRect(x: start + CGFloat(i) * w, y: 0, width: w, height: bounds.height) }
     for (i, d) in dividers.enumerated() { d.frame = CGRect(x: start + CGFloat(i + 1) * w, y: 11, width: hairline, height: 22) }
     dismissDivider.frame = CGRect(x: end, y: 11, width: hairline, height: 22)
     dismiss.frame = CGRect(x: end, y: 0, width: Self.dismissWidth, height: bounds.height)
+    chipsScroll.frame = CGRect(x: start + 6, y: 0, width: end - start - 12, height: bounds.height)
+    for c in chipWidths { c.constant = max(0, chipsScroll.frame.width) }
+    let size = chips.systemLayoutSizeFitting(CGSize(width: UIView.layoutFittingCompressedSize.width, height: bounds.height))
+    chips.frame = CGRect(x: 0, y: 0, width: size.width, height: bounds.height)
+    chipsScroll.contentSize = chips.frame.size
     // a badge at the chevron's top right, clear of the keyboard's rounded corners and of the words; without
     // the chevron, at the bar's right edge, centred
     debugDot.frame = showsDismiss
@@ -132,9 +169,17 @@ final class SuggestionBar: UIView {
 
   /// Shows up to three suggestions: the word as typed in quotes (when it is not the best guess), then the
   /// best guess in the middle, as Apple's bar does. `pending` is the word a space would put in, shown bold.
+  /// The words change at once: a system button otherwise fades from its old title to its new one, on every key typed.
   func show(_ suggestions: [Suggestion], pending: String?) {
-    let ordered = suggestions  // the engine puts the word as typed first, then the best guesses
+    UIView.performWithoutAnimation {
+      setSlots(suggestions, pending: pending)
+      slots.forEach { $0.layoutIfNeeded() }  // the fade starts at the button's next layout: make that this one
+    }
+  }
+
+  private func setSlots(_ ordered: [Suggestion], pending: String?) {  // the word as typed first, then the best guesses
     words = ordered.map(\.word)
+    showSlots()
     for (i, s) in slots.enumerated() {
       guard i < ordered.count else { s.setTitle(nil, for: .normal); s.isEnabled = false; continue }
       let sug = ordered[i]
@@ -149,5 +194,42 @@ final class SuggestionBar: UIView {
       }
       s.isEnabled = true
     }
+  }
+
+  /// My details (#382) as chips with a person icon, in place of the slots, scrolling when they overflow.
+  func showDetails(_ values: [String]) {
+    guard chipsScroll.isHidden || values != chipValues else { return }
+    chipValues = values
+    for v in slots as [UIView] + dividers { v.isHidden = true }
+    chipsScroll.isHidden = false
+    chips.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    chipWidths = []
+    for (i, value) in values.enumerated() {
+      var c = UIButton.Configuration.gray()
+      c.cornerStyle = .capsule
+      c.image = UIImage(systemName: "person.crop.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14))
+      c.imagePadding = 6
+      c.baseForegroundColor = .label
+      c.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 12)
+      var t = AttributeContainer()
+      t.font = UIFont.systemFont(ofSize: 15)
+      c.attributedTitle = AttributedString(value, attributes: t)
+      c.titleLineBreakMode = .byTruncatingMiddle
+      let b = UIButton(configuration: c)
+      b.accessibilityIdentifier = "v2t.detail.\(i)"
+      let width = b.widthAnchor.constraint(lessThanOrEqualToConstant: max(0, chipsScroll.frame.width))
+      width.isActive = true
+      chipWidths.append(width)
+      b.addAction(UIAction { [weak self] _ in self?.onDetail?(i) }, for: .touchUpInside)
+      chips.addArrangedSubview(b)
+    }
+    chipsScroll.contentOffset = .zero
+    setNeedsLayout()
+  }
+
+  /// The word slots again, after My details showed in their place.
+  private func showSlots() {
+    chipsScroll.isHidden = true
+    for v in slots as [UIView] + dividers { v.isHidden = false }
   }
 }

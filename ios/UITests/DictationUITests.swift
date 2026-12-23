@@ -22,18 +22,15 @@ import XCTest
 
     // a replacement the dictation must pass through: "simulator" is in the fixture clip
     openTab(app, "Dictionary")
-    if !app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 2) {
-      typeWithAppleKeyboard("simulator", into: app.textFields["v2t.dict.heard"], app: app)
-      app.textFields["v2t.dict.written"].tap()
-      app.textFields["v2t.dict.written"].typeText("iPhone Simulator")
-      app.buttons["v2t.dict.addReplacement"].tap()
+    if !dictionaryEntry(app, "iPhone Simulator").waitForExistence(timeout: 2) {
+      addToDictionary("simulator => iPhone Simulator", app: app)
     }
-    XCTAssertTrue(app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 5))
+    XCTAssertTrue(dictionaryEntry(app, "iPhone Simulator").waitForExistence(timeout: 5))
     app.terminate()
     app.launch()
     XCTAssertTrue(ready.waitForExistence(timeout: 120))
 
-    openSettings(app)
+    openDictation(app)
 
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
@@ -139,22 +136,19 @@ import XCTest
     let inKeyboard = app.switches["v2t.keyboardRecordsItself"].firstMatch
     reveal(inKeyboard, in: app)
     XCTAssertEqual(inKeyboard.value as? String, "0")
-    inKeyboard.tap()
+    inKeyboard.switches.firstMatch.tap()  // the switch itself: a tap on the row's middle lands on its title
     XCTAssertEqual(inKeyboard.value as? String, "1")
     // Use the preference set by the switch on subsequent launches, as a regular install would.
     app.launchEnvironment.removeValue(forKey: "V2T_KEYBOARD_RECORDS_ITSELF")
     openTab(app, "Dictionary")
-    if !app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 2) {
-      typeWithAppleKeyboard("simulator", into: app.textFields["v2t.dict.heard"], app: app)
-      app.textFields["v2t.dict.written"].tap()
-      app.textFields["v2t.dict.written"].typeText("iPhone Simulator")
-      app.buttons["v2t.dict.addReplacement"].tap()
+    if !dictionaryEntry(app, "iPhone Simulator").waitForExistence(timeout: 2) {
+      addToDictionary("simulator => iPhone Simulator", app: app)
     }
-    XCTAssertTrue(app.staticTexts["iPhone Simulator"].waitForExistence(timeout: 5))
+    XCTAssertTrue(dictionaryEntry(app, "iPhone Simulator").waitForExistence(timeout: 5))
     app.terminate()
     app.launch()  // no mic session: the switch stays off
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
-    openSettings(app)
+    openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is on; this test is for the keyboard on its own")
@@ -272,19 +266,6 @@ import XCTest
     shot("33-history-kept-after-leaving")
   }
 
-  /// Raises the v2t keyboard on `field`, stepping past Apple's keyboard and its one-time tips, as a user would.
-  private func v2tKeyboard(on field: XCUIElement, in app: XCUIApplication) {
-    let q = app.descendants(matching: .any)["key.letters-q"]
-    for _ in 0..<2 where !q.exists {
-      field.tap()
-      for _ in 0..<5 where !q.waitForExistence(timeout: 3) {
-        if app.buttons["Continue"].exists { app.buttons["Continue"].tap(); continue }
-        if app.buttons["Next keyboard"].exists { app.buttons["Next keyboard"].tap() }
-      }
-    }
-    XCTAssertTrue(app.descendants(matching: .any)["key.mic"].waitForExistence(timeout: 10), app.debugDescription)
-  }
-
   /// With v2t's mic session off, the keyboard's mic opens v2t, which starts recording in its session (#280): a
   /// keyboard cannot keep recording once the screen locks or its app goes to the background, so it no longer
   /// records by itself unless asked to in Advanced.
@@ -301,7 +282,7 @@ import XCTest
     app.terminate()
     app.launch()  // no mic session
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
-    openSettings(app)
+    openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     XCTAssertEqual("\(warm.value ?? "")", "0", "the mic session is on; this test is for the mic key with it off")
@@ -333,7 +314,7 @@ import XCTest
     app.launch()
     downloadModelIfNeeded(app)
     XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
-    openSettings(app)
+    openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     func isOn() -> Bool { "\(warm.value ?? "")" == "1" }

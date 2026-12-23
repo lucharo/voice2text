@@ -64,6 +64,7 @@ TRANSIT = ("transit-*", "tube-*")
 BOOTSTRAP = 2000  # resamples for each labelled row's 95% interval
 WISPR = EVAL / "wisprflow"
 VOICEARENA = Path(os.environ.get("V2T_VOICEARENA", EVAL / "voicearena")).expanduser()  # voicearena.py
+DEFAULT = "parakeet-v3-coreml"  # what v2t ships on the Mac: the report compares every system with it
 SAMPLE = 150
 SEED = 20260929
 SAMPLE_RATE = 16000
@@ -231,6 +232,12 @@ SYSTEMS = {
     "cohere-transcribe-2-nano-coreml": (
         "fluidaudio",
         "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=q8",
+        "offline",
+    ),
+    # ...the INT8 one in its clean mode, as the transformers rows above have it
+    "cohere-transcribe-2-nano-coreml-clean": (
+        "fluidaudio",
+        "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=q8&transcript=clean",
         "offline",
     ),
     "cohere-transcribe-2-nano-coreml-f16": (
@@ -558,6 +565,26 @@ def interval(counts: list[tuple[int, int]], n: int = BOOTSTRAP) -> tuple[float, 
         vals.append(sum(e for e, _ in pick) / words if words else float("nan"))
     vals.sort()
     return vals[int(0.025 * n)], vals[int(0.975 * n) - 1]
+
+
+def paired(ours, theirs, per, n: int = BOOTSTRAP) -> tuple[float, float, float]:
+    """(difference, low, high) between two systems on the same clips: sum(ours)/sum(per) minus
+    sum(theirs)/sum(per), and its 95% interval from resampling whole clips. Both systems keep the
+    clips each draw picked, so what makes a clip hard for both cancels out; comparing their two
+    separate intervals does not do that, and calls real differences ties."""
+    diff, per = np.asarray(ours, float) - np.asarray(theirs, float), np.asarray(per, float)
+    if len(per) < 2 or not per.sum():
+        nan = float("nan")
+        return (diff.sum() / per.sum() if per.sum() else nan), nan, nan
+    picks = np.random.default_rng(SEED).integers(0, len(per), (n, len(per)))
+    below = per[picks].sum(axis=1)
+    low, high = np.percentile(diff[picks].sum(axis=1)[below > 0] / below[below > 0], [2.5, 97.5])
+    return float(diff.sum() / per.sum()), float(low), float(high)
+
+
+def points(change: tuple[float, float, float]) -> str:
+    """A `paired` difference of two rates, in percentage points."""
+    return "–" if change[1] != change[1] else "{:+.2f} ({:+.2f} to {:+.2f})".format(*(100 * c for c in change))
 
 
 def fleurs_set(sample: int | None = SAMPLE) -> list[dict]:
@@ -1008,7 +1035,8 @@ class FluidAudio:
     `repo#key=value&...` sets the request: `precision` (fp16, int8), `lang` (a
     Nemotron Unified language prompt; unset = the clip's own language, `auto` =
     the model's language ID), `context` (a streaming encoder's left,chunk,right in
-    80 ms frames). A Parakeet repo runs FluidAudio's Parakeet v3 (Encoder_v2, int8)
+    80 ms frames), `transcript` (Cohere's `clean` mode; unset = verbatim). A Parakeet
+    repo runs FluidAudio's Parakeet v3 (Encoder_v2, int8)
     from FluidAudio's own folder, the files v2t's `parakeet-coreml` reads; a Cohere
     repo runs Cohere Transcribe 2 Nano from COHERE_NANO_DIR/<precision> (q8, f16). Timings
     are the helper's: the decode with the audio already in memory, as
@@ -1876,6 +1904,11 @@ def score_set(set_name: str) -> list[dict]:
                 if words[system]
                 else float("nan"),
                 "wer_95": interval(units[system]),  # (nan, nan) for the unlabelled sets
+                "vs_default": paired(
+                    [e for e, _ in units[system]], [e for e, _ in units[DEFAULT]], [w for _, w in units[system]]
+                )
+                if units.get(DEFAULT) and system != DEFAULT
+                else None,
                 "waits": waits,
                 "wait_p50": q(waits, 0.5) if waits else float("nan"),
                 "wait_p90": q(waits, 0.9) if waits else float("nan"),
@@ -1967,7 +2000,9 @@ def report() -> None:
         "",
         "WER: labelled sets against their references, counted the Open ASR Leaderboard's way "
         "(utils/asr_grid/oasr), with the 95% interval from resampling clips (calls for "
-        "earnings22-aa); `wispr` against the leave-one-out "
+        f"earnings22-aa). Against default: the difference from `{DEFAULT}` in points, with the 95% interval "
+        "of that difference on the same clips; a difference is real when its interval leaves out zero, "
+        "whatever the two systems' own intervals do. `wispr` against the leave-one-out "
         "consensus of the other systems (agreement, not truth). Wait: "
         "seconds from release to final text. RTF: compute / audio. Peak: max of MLX peak "
         "and process physical footprint on the worst clip, weights included (cells from 2026-10-14 on). "
@@ -1981,8 +2016,8 @@ def report() -> None:
             "",
             f"## {set_path.stem} ({rows[0]['n']} clips)",
             "",
-            "| system | mode | WER | 95% | wait p50 | p90 | max | RTF | peak | load (cold / warm) | machine |",
-            "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|---|",
+            "| system | mode | WER | 95% | against default | wait p50 | p90 | max | RTF | peak | load (cold / warm) | machine |",
+            "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|",
         ]
         for r in rows:
             peak = "–" if r["peak_gb"] is None else f"{r['peak_gb']:.2f} GB"
@@ -1997,7 +2032,8 @@ def report() -> None:
                 load_cell = "–"
             mach_cell = r.get("machine") or "–"
             lines.append(
-                f"| {r['system']} | {r['mode']} | {r['wer']:.1%} | {band} | {r['wait_p50']:.2f}s "
+                f"| {r['system']} | {r['mode']} | {r['wer']:.1%} | {band} "
+                f"| {points(r['vs_default']) if r['vs_default'] else '–'} | {r['wait_p50']:.2f}s "
                 f"| {r['wait_p90']:.2f}s | {r['wait_max']:.2f}s | {r['rtf']:.3f} | {peak} "
                 f"| {load_cell} | {mach_cell} |"
             )

@@ -1,7 +1,7 @@
 """Does cleaning settled sentences while recording change how good the cleanup is?
 
 Maintainer-only, and it costs money: utils/asr_grid/cleanup_judge.py's judge (gpt-6.1-sol on Azure,
-AZURE_OPENAI_API_KEY) scores the batch and streaming texts that bench_streaming.py wrote to
+AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY) scores the batch and streaming texts that bench_streaming.py wrote to
 ``~/.v2t/eval/cleanup-stream/results.jsonl``, beside each dictation's raw transcript from history,
 shuffled and unlabelled, on the same five criteria. Dictations whose two texts are identical tie by
 definition and are not sent.
@@ -38,7 +38,7 @@ def main() -> int:
     if path.exists():
         rows = (json.loads(line) for line in path.read_text().splitlines() if line)
         cached = {r["key"]: r for r in rows if "texts" in r}
-    key, spent = cj.azure_key(), 0.0
+    server, spent = cj.azure(), 0.0
     identical = sum(r["identical"] for r in results)
     judged, rejected = [], 0  # judged: (batch scores, stream scores, best arm)
     with path.open("a") as f:
@@ -50,7 +50,7 @@ def main() -> int:
             if k not in cached:
                 order = random.Random(k).sample(ARMS, 2)  # shuffled, the same on a rerun
                 labels = ["A", "B"]
-                grades, usage = cj.ask(key, raw[r["id"]], [(lab, texts[a]) for lab, a in zip(labels, order)])
+                grades, usage = cj.ask(server, raw[r["id"]], [(lab, texts[a]) for lab, a in zip(labels, order)])
                 spent += cj.cost(usage)
                 problem = cj.check(grades, labels)
                 if problem:

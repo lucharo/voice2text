@@ -18,7 +18,7 @@ import XCTest
     downloadModelIfNeeded(app)
 
     // the mic session on, as for a user who dictates from other apps
-    openSettings(app)
+    openDictation(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     func isOn() -> Bool { "\(warm.value ?? "")" == "1" }

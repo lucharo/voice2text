@@ -16,8 +16,11 @@ final class FixtureAudio: AudioSource, @unchecked Sendable {
     samples = Array(UnsafeBufferPointer(start: ch[0], count: Int(buf.frameLength)))
   }
   private var began: Date?
-  /// V2T_FIXTURE_MIC_FAILS: the microphone refuses to start, as when another app holds it.
-  private let fails = ProcessInfo.processInfo.environment["V2T_FIXTURE_MIC_FAILS"] != nil
+  /// V2T_FIXTURE_MIC_FAILS: the microphone refuses to start, as when another app holds it; "denied", as when the user
+  /// has turned it off for v2t.
+  private let failure = ProcessInfo.processInfo.environment["V2T_FIXTURE_MIC_FAILS"]
+  private var fails: Bool { failure != nil }
+  var permission: AVAudioApplication.recordPermission { failure == "denied" ? .denied : .granted }
   func warmUp() throws {
     if fails { throw NSError(domain: "FixtureAudio", code: 1, userInfo: [NSLocalizedDescriptionKey: "microphone unavailable (test)"]) }
     lock.lock(); choice = Settings.shared.microphoneChoice; lock.unlock()

@@ -165,7 +165,7 @@ voice2text`: the shell carries no user paths and finds `~/.v2t` and that interpr
 and its menu says "v2t is not installed" with the command to run when it cannot. `v2t menubar
 install` still compiles a local copy into `~/Applications` when a signing identity is available,
 but refuses once the cask is installed, because two copies share one bundle ID and take each other's
-permissions (see the next question). On the GSK-managed Mac the notarised cask launches and
+permissions (see the next question). On a managed work Mac the notarised cask launches and
 endpoint security (defendpointd) logs no rule match for it. If endpoint security refuses the
 notarised app, the block is on the publisher team, which only the
 device administrator can allow-list.
@@ -202,7 +202,7 @@ for the Accessibility switch instead of failing, so you no longer press Start tw
 - The unified log shows the cause: `log show --predicate 'subsystem == "com.apple.TCC"'` prints
   `Failed to match existing code requirement` with each copy's `binary_path`.
 
-_Verified: 2026-09-28 · Scope: v0.4.1. Diagnosed on the GSK Mac, where a 0.3.0 ad-hoc build in
+_Verified: 2026-09-28 · Scope: v0.4.1. Diagnosed on the work Mac, where a 0.3.0 ad-hoc build in
 `~/Applications` was taking the cask's grants._
 
 ## Where does the app icon come from?
@@ -496,11 +496,52 @@ to 27.7% at −10 dB. The models cope better with the noise than with the denois
 
 _Created: 2026-12-10 · Verified: 2026-12-10 against the 150-clip transit sets on Max._
 
+## Can the speech model itself favour the words in my dictionary?
+
+**Short answer:** Yes, on the Mac with Parakeet v3 on Core ML (`transcription.favour_dictionary`, off by default). On
+91 of the maintainer's dictations with 326 terms loaded, terms right in the pasted text rose from 75.6% to 88.4% (65
+to 76 of 86 uses; 12.8 points, 95% interval 5.7 to 25.5, resampling dictations; 9 dictations gained, none lost). That
+is after his dictionary replacements, which already fix some misses; the speech model alone went from 57.0% to 74.4%.
+On 450 public clips where nobody says the terms, word error rate did not move (1.71, 4.10 and 3.43% on LibriSpeech
+clean, other and FLEURS Spanish) and one clip changed ("mal" became "Marx"). Decoding makes 5% more model calls, 81 ms
+a clip against 79 ms.
+
+The joint model returns its 64 likeliest tokens at each step, and in a stricter check, word by word in place, 34 of 36
+misses could be spelled entirely from them. v2t looks for the cheapest whole term from each step and writes it when it
+gives up at most 4.5 logits in all. FluidAudio's own rule, 4.5 added to every token that continues a term, reached
+67.4% with 50 terms (the speech model alone; v2t's rule also got 67.4% with those 50) but added 0.87, 1.58 and 0.68
+points of errors on the three public sets, because it starts terms it cannot finish.
+
+Qwen3-ASR given 50 terms as context reached 88.2% on another 62 dictations, where Parakeet got 64.0%, at a median wait
+of 2.73 s against 0.42 s (#70), so the two studies compare only loosely.
+
+**What it does not show.** The reference is Wispr Flow's text, not a hand-corrected transcript. The setting also wrote
+13 terms where that text has none; read against the sentence, all but one looked right, but nobody listened. 4.5 was chosen on
+these same dictations (it is also FluidAudio's default). Chosen on a random half and scored on the other half instead,
+over 1,000 splits, pasted terms came out 85.3 to 89.3% right, depending on whether the choice went by fewest errors,
+most terms right or terms right less terms never said. Bark 3.0 Pro's joint
+returns no candidates, so the setting does nothing there. The iPhone app does not have it: Nemotron's joint returns 64
+candidates too, but FluidAudio's vocabulary bonus does not cover `UnifiedAsrManager`, the route the app uses, and
+nothing was tried there.
+
+### Sources
+
+- [`v2t/term_bias.py`](../v2t/term_bias.py) and `tdt_greedy` in [`v2t/coreml.py`](../v2t/coreml.py), from
+  [#399](https://github.com/lucharo/voice2text/pull/399).
+- [`utils/asr_grid/dictionary_bias.py`](../utils/asr_grid/dictionary_bias.py) `probe` and `run`, on Max, 22 Dec 2026.
+- FluidAudio [#1246](https://github.com/FluidInference/FluidAudio/pull/1246) and
+  [#1257](https://github.com/FluidInference/FluidAudio/pull/1257).
+- [#70](https://github.com/lucharo/voice2text/issues/70), Qwen3-ASR with dictionary context.
+
+_Created: 2026-12-22 · Verified: 2026-12-22 on Max with the code of #399._
+
 ## Where is Cohere Transcribe 2 Nano on the Pareto, and can v2t use it?
 
 **Short answer:** It is on the size frontier. Over LibriSpeech clean, LibriSpeech other and FLEURS
 Spanish (150 clips each, run on Max), its mean error is 2.74% at 0.91 GB, against Parakeet v3 Core ML's
-3.08% at 0.63 GB. On each set the gap is inside the 95% intervals. It is about twice as slow: a median
+3.08% at 0.63 GB. Compared on the same clips, it makes 0.83 points fewer errors than Parakeet on LibriSpeech other (95%
+interval 0.04 to 1.62) and ties it on the other two sets and overall (0.27 fewer, −0.12 to 0.65).
+It is about twice as slow: a median
 wait of 0.29 s against 0.15 s, through transformers on the Mac's GPU. In real Tube noise it is the best
 on-device model (34.7% against Parakeet's 43.6% at −10 dB) and ties Wispr Flow's cloud.
 
@@ -520,6 +561,15 @@ percentile 0.51 s against 0.25 s), so on the phone it is about 2.6 times slower.
 0.71 GB with Parakeet. The phone ran hot: iOS reported its thermal state as serious for 82% of Nano's
 clips and 89% of Parakeet's, so these are hot-phone times for both.
 
+A newer decoder (v5, int8 where v4 was fp16, in FluidAudio 0.18.8) decodes in 0.69 times the time on the Mac for the same words, and
+takes the download from 0.53 to 0.45 GB. It is not timed on a phone. The encoder still runs on the Neural Engine, which
+is where it belongs: its [model card](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) gives 41 ms
+there and 141 ms on the GPU of an M5 Pro.
+
+TestFlight builds offer it in **Settings › Developer › Speech model**, in verbatim mode; no device gets it by default.
+The app fetches 454 MB, only the files it loads: FluidAudio's own list adds 55 MB of word timings. With several
+languages ticked, Nano finds the one spoken.
+
 ### Sources
 
 - [PR #301](https://github.com/lucharo/voice2text/pull/301), merged as f097c18.
@@ -528,7 +578,52 @@ clips and 89% of Parakeet's, so these are hot-phone times for both.
 - [#275](https://github.com/lucharo/voice2text/issues/275).
 
 _Created: 2026-12-10 · Verified: 2026-12-11 against `~/.v2t/eval/grid/nano-pareto-scores.json` on Max
-and `~/.v2t/eval/phone-jobs/cohere-nano/` on the M1._
+and `~/.v2t/eval/phone-jobs/cohere-nano/` on the M1; the newer decoder 2026-12-23 on Max._
+
+## Which speech model makes the fewest mistakes on the maintainer's own dictations?
+
+**Short answer:** Qwen3-ASR 1.7B, with 2.5% of words wrong against 5.2% for Parakeet v3, the Mac default, but its wait is about
+four times as long. In the pieces the iPhone app decodes, Cohere Transcribe 2 Nano makes 1.00 point fewer errors
+than Nemotron, the iPhone's model (95% interval 0.38 to 1.55).
+
+90 dictations, 86.5 minutes, 10,720 words, run on Max on 2026-12-22 and scored against the text Wispr Flow stored for
+each, after the maintainer's dictionary replacements. Changes are paired with the first model named, in points, with
+a 95% interval over dictations. The wait is the median over the 73 dictations of at most 90 s (median 25 s), all timed within
+15 minutes while Max was busy with other work, so only the ratios between models mean anything.
+
+| Whole dictation | Words wrong | Against Parakeet v3 Core ML | Wait |
+|---|--:|--:|--:|
+| Qwen3-ASR 1.7B, 8-bit | 2.51% | −2.69 (−3.24 to −2.20) | 1.34 s |
+| Cohere Transcribe 2 | 3.56% | −1.63 (−1.96 to −1.33) | 1.32 s |
+| Cohere Transcribe 2 Nano, transformers | 3.68% | −1.51 (−1.80 to −1.19) | 0.65 s |
+| Bark 3.0 Pro | 4.24% | −0.95 (−1.36 to −0.56) | 0.30 s |
+| Cohere Transcribe 2 Nano, Core ML | 4.95% | −0.24 (−1.06 to +0.77) | 0.65 s |
+| Parakeet v3 Core ML (Mac default) | 5.20% | – | 0.32 s |
+| Nemotron Unified INT8 | 5.25% | +0.06 (−0.46 to +0.50) | 0.39 s |
+| Cohere Transcribe 2 Nano, Core ML, clean mode | 5.67% | +0.48 (−0.41 to +1.47) | not timed with the others |
+| Whisper turbo | 21.01% | +15.81 (+8.82 to +25.10) | 1.18 s |
+
+| In the iPhone app's pieces (466, at most 14.9 s) | Words wrong | Against Nemotron |
+|---|--:|--:|
+| Cohere Transcribe 2 Nano, Core ML | 3.95% | −1.00 (−1.55 to −0.38), 43 dictations better, 18 worse |
+| Cohere Transcribe 2 Nano, Core ML, clean mode | 4.36% | −0.59 (−1.17 to +0.09), 38 better, 25 worse |
+| Nemotron Unified INT8 (iPhone's model) | 4.94% | – |
+| Parakeet v3 Core ML | 5.19% | +0.24 (−0.25 to +0.80), 24 better, 35 worse |
+
+- Wispr Flow is itself a speech model. Where it misheard, a model that heard right is counted wrong, so the order and
+  the gaps count, not the levels.
+- Whisper turbo gets more than 30% of the words wrong on 13 of the 90. On the worst of them it writes about twice as
+  many words as were said.
+- Nano's Core ML port does better in pieces than whole: decoded whole, it gets 32% and 25% of the words wrong on two dictations.
+- The pieces ran on a Mac's Neural Engine, not on a phone, and were cut by the app's own rule (`own_voice.py pieces`).
+- The dictionary's words come up only 85 times, too few to separate most models.
+
+### Sources
+
+- `own_voice.py score` and `score --pieces` ([`utils/asr_grid/README.md`](../utils/asr_grid/README.md)), [PR #402](https://github.com/lucharo/voice2text/pull/402).
+- The recordings, texts and per-dictation results stay under `~/.v2t/eval` on the maintainer's Macs.
+
+_Created: 2026-12-22 · Verified: 2026-12-22 against `~/.v2t/eval/grid/results/own-voice` and `own-voice-pieces` on Max._
 
 ## How does Cohere Transcribe 2 Nano do on Voice Arena's dictation edits, and which dictation setup scores best?
 
@@ -551,6 +646,12 @@ clips the speech model matters more than the cleanup.
 | Cohere Transcribe 2 Nano (+ 0.8B cleanup) | 53.0% (55.0%) | 1.36% (1.25%) | 0.30 s (0.43 s) | 0.91 GB (1.54 GB) |
 | Parakeet v3 Core ML, v2t's default (+ 0.8B cleanup) | 45.7% (47.7%) | 1.86% (1.61%) | 0.15 s (0.27 s) | 0.63 GB (1.26 GB) |
 
+Against the 22 dictation apps Voice Arena publishes on 150 of the same clips (read 17 Dec 2026), the
+best setup here sits below 17 of them on drafts needing no edit: Superwhisper leads at 90.0%, Wispr
+Flow has 87.3%, ChatGPT Dictation 65.3% and Apple Dictation 35.3%. 21 of the 22 are above v2t's
+default. Their no-edit share is a 3-of-5 judges' vote and ours is one judge's, so compare AMEND, which
+has the same judge: 10 of the 22 are below our best 0.92% (Wispr Flow 0.23%).
+
 Waits are medians on Max (M1 Max, 64 GB) through the grid, so Nano's runs through transformers;
 its Core ML port waits about the same (see the Nano Pareto entry above). Every interval is wide
 at 151 clips: neighbouring rows overlap. The full table, figure and method are in
@@ -560,9 +661,40 @@ at 151 clips: neighbouring rows overlap. The full table, figure and method are i
 
 - `utils/asr_grid/leaderboard.py board` over `~/.v2t/eval/voicearena/scored-asr-*+casual@0.8b.csv`
   on the M1 (the drafts were made on Max, `~/.v2t/eval/grid/results/voicearena/`).
+- `utils/asr_grid/voicearena_apps.csv`, from https://voicearena.com/dictation-bench.
 - [#220](https://github.com/lucharo/voice2text/issues/220), the Voice Arena judge.
 
-_Created: 2026-12-13 · Verified: 2026-12-13 against `~/.v2t/eval/voicearena/board.json` on the M1._
+_Created: 2026-12-13 · Verified: 2026-12-17 against `~/.v2t/eval/voicearena/board.json` on the M1 and voicearena.com._
+
+## Is Cohere Transcribe 2 Nano better for dictation than the model the iPhone runs?
+
+**Short answer:** Yes, on Voice Arena's 151 public clips. The iPhone app runs Nemotron Unified (Core ML, int8), whose
+drafts need no edit 45.0% of the time. Nano's Core ML port, the 0.53 GB int8 build a phone would load, gets 51.7%: 6.6
+points more, paired over the same clips (95% interval 0.7 to 13.2; 17 drafts better, 7 worse). In its clean mode, which
+leaves out fillers, it gets 53.6%: 8.6 points more (2.0 to 15.2; 20 better, 7 worse). Characters edited fall from 1.66% to 1.34%
+and 1.19%. Nemotron and Parakeet v3, the Mac's default, tie (45.0 and 45.7%).
+
+| Model, Core ML | Needs no edit (95% CI) | Characters edited |
+|---|--:|--:|
+| Nemotron Unified, int8 | 45.0% (37.1 to 53.0) | 1.66% |
+| Parakeet v3 | 45.7% (37.7 to 53.6) | 1.86% |
+| Cohere Transcribe 2 Nano, int8 | 51.7% (43.7 to 59.6) | 1.34% |
+| Cohere Transcribe 2 Nano, int8, clean mode | 53.6% (45.7 to 61.6) | 1.19% |
+
+**What it does not show.** The clips are other people reading English prompts, scored by one judge (Claude Opus 5.5).
+On short read speech the two models tie (mean word error rate 2.83% for Nemotron and 2.80% for Nano, separate phone
+runs). The drafts were made on a Mac from the same Core ML files, not on a phone. The one phone timing of Nano is against
+Parakeet (0.27 s against 0.10 s a clip, in the Pareto entry above). Nano was told the
+language here; it can also find it itself, about as accurately ([grid README](../utils/asr_grid/README.md)).
+
+### Sources
+
+- `utils/asr_grid/leaderboard.py board` and the paired comparison over `~/.v2t/eval/voicearena/scored-asr-{nemotron-unified-int8,cohere-transcribe-2-nano-coreml,cohere-transcribe-2-nano-coreml-clean}.csv`
+  on the M1; drafts from `grid.py run --set voicearena` on Max, FluidAudio 21da845.
+- [#399](https://github.com/lucharo/voice2text/pull/399); [#85](https://github.com/lucharo/voice2text/issues/85) for Nemotron on
+  the phone.
+
+_Created: 2026-12-22 · Verified: 2026-12-22 against the scored files._
 
 ## Which Macs were the benchmarks run on?
 
@@ -600,19 +732,27 @@ _Created: 2026-10-19 · Unresolved until #52 has iPhone timings._
 
 ## Is the iPhone keyboard slow to type on?
 
-**Short answer:** no. A tap's own handling (engine, suggestion bar, bold slot) is about 5 ms median and 10 ms p95 on an
-iPhone 16 Pro, most of it the suggestion bar's search, and the character goes to the app before that search. The
-debug log estimates lift to the keyboard's next frame at about 34 ms median since #251 (the host app's own drawing
-of the letter is not measured): about 17 ms from the touch's timestamp to the
+**Short answer:** no, since 22 Dec 2026. Three things made it feel slower than Apple's keyboard, and none of them showed in the
+debug log's timings; a screen recording of both keyboards typing the same words (`ios/tools/sim_kb_feel.py`) did.
+
+- **The letter waited for the suggestions.** `insertText` only queues its text: iOS sends it to the app once the keyboard's
+  main thread is back in its run loop. The bar's search ran in the same turn, so each letter waited for it: about 5 ms
+  median and 10 ms p95 on an iPhone 16 Pro. The search now runs in the next
+  turn, still on the main thread (decision qmx4mdui2a951).
+- **Changes faded in.** The key letters are bare layers, which Core Animation fades and slides for 0.25 s unless told not
+  to: all 26 at every shift change, still settling while the next letter was typed. The bar's words are system buttons,
+  which fade a new title in, and each key started the fade again. Both now change in one frame.
+- **The balloon went with the finger.** A quick tap is down for about 60 ms (median 62 ms over 2,028 letter taps, 12 Nov
+  logs). Apple keeps the balloon about 60 ms after the lift and shades the key under it; so does v2t now.
+
+The debug log estimates lift to the keyboard's next frame at about 34 ms median since #251: about 17 ms from the touch's timestamp to the
 key's handling, then 17.1 ms from handling to the frame. Before #251 the second part was a steady 33.5 ms: the keyboard
 extension drew at 60 Hz, its change was committed to Core Animation within a few ms and then rendered on the next vsync
 and shown on the one after, two 16.7 ms frames. A keyboard extension, like an app, stays at 60 Hz on a ProMotion iPhone
 without `CADisableMinimumFrameDurationOnPhone`, and even with it Core Animation keeps a still UI at 60 Hz, since a typed
 letter is not an animation; a paused display link asking for 120 Hz from each touch until 0.5 s after the last one
 holds the faster rate. The probe estimates from display-link callbacks; the host app draws the typed text in its own
-process, maybe a frame later. Ruled out for the 33.5 ms: main-thread work after the insert, a proxy round trip and
-implicit animations (the commit came early and nothing filled the gap). The bar's search stays on the main thread
-(decision qmx4mdui2a951): it holds up the keyboard's own redraw only, and rarely past a frame.
+process, maybe a frame later.
 
 ### Sources
 
@@ -623,8 +763,16 @@ implicit animations (the commit came early and nothing filled the gap). The bar'
 - Phone runs of 2 Dec 2026, iPhone 16 Pro, iOS 27.2.1, Release, about 370 keys each, in the order after, before,
   after: 17.1, 33.4 and 17.1 ms median from handling to frame, periods 8.3, 16.7 and 8.3 ms. 1 Dec, before: 33.5 ms.
 - Apple, "Optimizing iPhone and iPad apps to support ProMotion displays".
+- Simulator recordings of 22 Dec 2026, iOS 27.2, both keyboards in one run (`ios/tools/sim_kb_feel.py`). Capitals to small
+  letters: Apple one frame, v2t about 226 ms before and one frame after. E held for 30, 62, 120 and 250 ms, time until the
+  balloon went: Apple 98, 132, 193 and 315 ms; v2t 108, 150, 203 and 325 ms, against 30, 79, 138 and 255 ms before. One
+  press each on a busy Mac, so differences under about 20 ms mean nothing.
+- Simulator, 400 ms of blocking work put in the keyboard: straight after `insertText`, the letter reached the screen 415, 417
+  and 423 ms after the lift; in the next run-loop turn, 5, 8 and 10 ms.
+- `ios/Tests/KeyboardFeelTests.swift` holds each of these but the letter's order, which only a recording shows.
 
-_Created: 2026-12-01 · Updated: 2026-12-02 · Verified: 2026-12-02 on iPhone L · Scope/version: main after #251._
+_Created: 2026-12-01 · Updated: 2026-12-22 · Verified: 2026-12-02 on iPhone L for the frame times, 2026-12-22 on the
+Simulator for the rest; not yet felt on a phone · Scope/version: main after #251._
 
 ## Does a scripted typing run on the iPhone tell us anything?
 

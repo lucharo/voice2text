@@ -192,6 +192,45 @@ struct PersonalDictionaryTests {
     #expect(try dictionary("Teh-Code\nO'Neil\n").autocorrectExclusions == ["teh", "code", "o'neil"])
   }
 
+  /// The Dictionary tab edits an entry where it stands: the line changes in place, comments and order stay, and the
+  /// edit is noted for iCloud like any other.
+  @Test func editingChangesTheLineInPlace() throws {
+    let d = try dictionary("# keep\nClaude\nai => AI\nFluide\n")
+    let before = d.changes
+    try d.edit("Claude", to: .term("Claude Code"))
+    try d.edit("ai => AI", to: .replacement(heard: "a i", written: "AI"))
+    #expect(d.text == "# keep\nClaude Code\na i => AI\nFluide\n")
+    #expect(d.changes["term:claude"]?.last?.line == nil)
+    #expect(d.changes["term:claude code"]?.last?.line == "Claude Code")
+    #expect(d.changes["replace:a i"]?.last?.line == "a i => AI")
+    #expect(d.changes["term:fluide"] == before["term:fluide"])
+  }
+
+  /// Moving an entry between "Spell exactly" and "Replace" is an edit of its kind.
+  @Test func editingMovesAnEntryBetweenKinds() throws {
+    let d = try dictionary("Fluide\nai => AI\n")
+    try d.edit("Fluide", to: .replacement(heard: "fluid", written: "Fluide"))
+    try d.edit("ai => AI", to: .term("AI"))
+    #expect(d.text == "fluid => Fluide\nAI\n")
+  }
+
+  @Test func editingRefusesWhatAddingRefusesButAllowsACaseChange() throws {
+    let d = try dictionary("Claude\nFluide\nai => AI\n")
+    #expect(throws: PersonalDictionary.EntryError.empty) { try d.edit("Claude", to: .term(" ")) }
+    #expect(throws: PersonalDictionary.EntryError.arrow) { try d.edit("Claude", to: .term("a => b")) }
+    #expect(throws: PersonalDictionary.EntryError.duplicate) { try d.edit("Claude", to: .term("fluide")) }
+    #expect(throws: PersonalDictionary.EntryError.duplicate) { try d.edit("Claude", to: .replacement(heard: "AI", written: "x")) }
+    try d.edit("Claude", to: .term("CLAUDE"))
+    try d.edit("ai => AI", to: .replacement(heard: "AI", written: "A.I."))
+    #expect(d.text == "CLAUDE\nFluide\nAI => A.I.\n")
+  }
+
+  @Test func editingAnEntryDeletedElsewhereChangesNothing() throws {
+    let d = try dictionary("Claude\n")
+    try d.edit("Gone", to: .term("Here"))
+    #expect(d.text == "Claude\n")
+  }
+
   @Test func survivesARelaunch() throws {
     let d = try dictionary("Claude\n")
     #expect(PersonalDictionary(file: d.file).terms == ["Claude"])

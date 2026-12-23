@@ -75,6 +75,69 @@ import XCTest
     shot("03-after-suggestion-and-full-stop")
   }
 
+  func testSpaceAndApostropheReturnToLettersWithCurrentSuggestions() {
+    launch()
+    showKeyboard()
+    key("page").tap()
+    key("numbers-2").tap()
+    XCTAssertTrue(key("numbers-3").exists)
+    key("space").tap()
+    XCTAssertTrue(key("letters-d").waitForExistence(timeout: 3))
+    type("don")
+    key("page").tap()
+    key("symbols").tap()
+    key("symbols-'").tap()
+    XCTAssertTrue(key("letters-t").waitForExistence(timeout: 3))
+    XCTAssertEqual(settledText { $0 == "2 don'" }, "2 don'")
+    let completion = suggestion("don't")
+    XCTAssertTrue(completion.waitForExistence(timeout: 3))
+    completion.tap()
+    XCTAssertEqual(settledText { $0 == "2 don't " }, "2 don't ")
+  }
+
+  /// As on Apple's keyboard: hold 123, slide to a mark and let go; slide off return to call it off.
+  func testSlidingOffAKeyTypesWhatItLiftsOverOrNothing() {
+    launch()
+    showKeyboard()
+    type("ok")
+    func middle(_ e: XCUIElement) -> XCUICoordinate { e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
+    let g = key("letters-g").coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))  // its middle is between ( and )
+    middle(key("page")).press(forDuration: 0.2, thenDragTo: g, withVelocity: .default, thenHoldForDuration: 0.2)
+    XCTAssertEqual(settledText { $0 == "Ok)" }, "Ok)")
+    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3), "the letters did not come back")
+    middle(key("return")).press(forDuration: 0.2, thenDragTo: middle(field), withVelocity: .default, thenHoldForDuration: 0.2)
+    type("a")  // had return or the slide typed anything, it would sit before this
+    XCTAssertEqual(settledText { $0.hasSuffix("a") }, "Ok)a")
+  }
+
+  func testAnAddressAndANumberFieldHaveTheirOwnKeys() {
+    app.launchEnvironment["V2T_TRY_KEYBOARD"] = "web"
+    launch()
+    showKeyboard()
+    XCTAssertFalse(key("space").exists)
+    shot("web-field")
+    type("a/")
+    XCTAssertEqual(settledText { $0 == "a/" }, "a/")
+    app.terminate()
+    app.launchEnvironment["V2T_TRY_KEYBOARD"] = "email"
+    app.launch()
+    showKeyboard()
+    type("a@")
+    key("letters-.").press(forDuration: 1)  // the domains, the first one under the finger
+    XCTAssertEqual(settledText { $0.hasPrefix("a@.") }, Locale.current.region?.identifier == "GB" ? "a@.co.uk" : "a@.com")
+    shot("email-field")
+    app.terminate()
+    app.launchEnvironment["V2T_TRY_KEYBOARD"] = "decimal"
+    app.launch()
+    field.tap()
+    XCTAssertTrue(key("numbers-5").waitForExistence(timeout: 10))
+    XCTAssertFalse(key("mic").exists)
+    XCTAssertFalse(app.buttons["v2t.history.open"].exists, "the suggestion bar shows above the number pad")
+    shot("decimal-field")
+    type("50", page: "numbers")
+    XCTAssertEqual(settledText { $0 == "50" }, "50")
+  }
+
   func testDeleteAfterAutocorrectOffersTheOriginalBack() {
     launch()
     showKeyboard()
@@ -102,6 +165,20 @@ import XCTest
     type("a")
     XCTAssertTrue(suggestion("“a”").waitForExistence(timeout: 3) || suggestion("a").waitForExistence(timeout: 1))
     XCTAssertFalse(notice.exists)
+  }
+
+  /// Without Full Access iOS keeps the keyboard from the microphone and from v2t: the mic key says so.
+  func testTheMicKeySaysItNeedsFullAccess() {
+    addTeardownBlock { @MainActor in self.allowFullAccess() }  // every other keyboard test needs it, whatever happens here
+    continueAfterFailure = false
+    allowFullAccess(false)  // adds the keyboard first where it is missing
+    app.launch()  // not launch(), which turns Full Access on for a keyboard that never had it
+    showKeyboard()
+    key("mic").tap()
+    let notice = app.staticTexts["v2t.notice"]
+    XCTAssertTrue(notice.waitForExistence(timeout: 3), app.debugDescription)
+    XCTAssertEqual(notice.label, "Allow Full Access in Settings to dictate")
+    shot("04c-mic-needs-full-access")
   }
 
   func testOneFingerSwipeTypesAWord() {

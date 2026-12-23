@@ -151,6 +151,13 @@ public final class TypingEngine {
 
   public func character(_ s: String, at point: CGPoint? = nil, now: TimeInterval = 0) {
     guard let ch = s.first else { return }
+    if s.count > 1, ch == "." {  // a domain (".com"): one key, typed as its characters so the word before it is an address
+      if autoSpace, before.hasSuffix(" ") { proxy.deleteBackward(); autoSpace = false }
+      let locked = shift == .locked  // a domain has no capitals
+      for c in s { shift = .off; character(String(c), now: now) }
+      if locked { shift = .locked }
+      return
+    }
     // typing on after delete reopened a phrase replacement ("local tax"): the word is its last one, so an
     // apostrophe joins it ("we're") rather than starting a word of its own
     if revertPhrase != nil, ch.isLetter || ch.isNumber || Self.isApostrophe(ch) {
@@ -549,6 +556,23 @@ public final class TypingEngine {
     refreshShift()
   }
 
+  /// Puts `text` in place of the last `count` characters before the cursor, finished (an entry of My details, #382):
+  /// what was typed of it is dropped unlearned, and the entry is never autocorrected, expanded or learned.
+  public func replaceTyped(_ count: Int, with text: String) {
+    revertOffer = nil
+    composingPersonal = nil
+    lastCorrection = nil
+    lastCorrectionContext = nil
+    for _ in 0..<count { proxy.deleteBackward() }
+    proxy.insertText(text)
+    composing = []
+    lastSwipe = nil
+    lastSwipeContext = nil
+    autoSpace = false
+    pendingAfterAddressMark = false
+    refreshShift()
+  }
+
   /// The keyboard's geometry changed (rotation, resize, layout language): score with `suggester` from now on,
   /// and forget where the keys of the word in progress were touched, since those points belong to the old
   /// layout. The word itself, shift and the pending autocorrect state stay. A page switch that comes back to
@@ -724,6 +748,7 @@ public final class TypingEngine {
   /// The word being typed is part of a web or email address, an @handle or a #hashtag: what is joined to it
   /// before it ("www.", "jhon@", "@", "#", "http://") holds one of these marks.
   var inAddress: Bool {
+    let before = self.before  // one document-proxy read, with all indices into that same string
     var i = before.index(before.endIndex, offsetBy: -composing.count, limitedBy: before.startIndex) ?? before.startIndex
     while i > before.startIndex {
       i = before.index(before: i)

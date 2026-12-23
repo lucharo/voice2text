@@ -24,12 +24,19 @@ import UIKit
   }
 
   @Published private(set) var status: Status
+  /// When a sync last finished without an error, kept across launches.
+  @Published private(set) var lastSynced: Date?
+  /// A sync is fetching or uploading now.
+  @Published private(set) var syncing = false
+  /// Syncs started and not yet finished.
+  private var queued = 0
   let dictionary: PersonalDictionary
   let settings: Settings
   private let cloud: DictionaryCloud
   private let device: String
   /// Tells an open keyboard that a sync wrote downloaded entries or learned words (`DictationChannel.dictionarySynced`).
   private let wrote: @MainActor () -> Void
+  private let now: () -> Date
   private var observers: [NSObjectProtocol] = []
   /// Nothing syncs before `start`, so a launch that skips it (UI tests) never touches iCloud.
   private var started = false
@@ -48,13 +55,16 @@ import UIKit
   /// needs an entitlement since iOS 16 (https://developer.apple.com/documentation/uikit/uidevice/name).
   init(dictionary: PersonalDictionary, settings: Settings = .shared, cloud: DictionaryCloud? = nil,
        device: String = Recommendation.Device.current.model,
-       wrote: @escaping @MainActor () -> Void = { DictationChannel.post(DictationChannel.dictionarySynced) }) {
+       wrote: @escaping @MainActor () -> Void = { DictationChannel.post(DictationChannel.dictionarySynced) },
+       now: @escaping () -> Date = Date.init) {
     self.dictionary = dictionary
     self.settings = settings
     self.cloud = cloud ?? CloudKitDictionary()
     self.device = device
     self.wrote = wrote
+    self.now = now
     status = settings.iCloudSyncEnabled ? .synced : .off
+    lastSynced = settings.iCloudLastSynced
   }
 
   /// The sync state kept next to the dictionary, in the App Group: each entry's last synced record, deletions
@@ -91,7 +101,15 @@ import UIKit
   /// and uploads the records that changed. Off, it reads and writes nothing.
   @discardableResult func sync() -> Task<Void, Never> {
     let previous = running
-    let task = Task { await previous?.value; await run() }
+    queued += 1
+    let task = Task {
+      await previous?.value
+      syncing = started && settings.iCloudSyncEnabled
+      await run()
+      // one queued behind this keeps it shown
+      queued -= 1
+      if queued == 0 { syncing = false }
+    }
     running = task
     return task
   }
@@ -125,17 +143,32 @@ import UIKit
     do {
       // a save that met a newer server record brings one more fetch and merge, so the record that won there (and
       // the learned words merged there) apply here now rather than at the next sync
-      for _ in 0..<2 {
+      for attempt in 0..<2 {
         guard let conflicted = try await pass() else { return }
         guard settings.iCloudSyncEnabled else { status = .off; return }  // turned off during the upload
         status = .synced
-        if !conflicted { return }
+        // the time is the whole sync's: a follow-up fetch that fails leaves the earlier one
+        if !conflicted || attempt == 1 { markSynced(); return }
       }
     } catch {
       // turned off mid-upload: the upload stopped on purpose, and the line says Off
       status = settings.iCloudSyncEnabled ? .failed(error.localizedDescription) : .off
     }
   }
+
+  private func markSynced() {
+    let t = now()
+    lastSynced = t
+    settings.iCloudLastSynced = t
+  }
+
+  #if DEBUG
+  /// Screenshots of the dictionary screen show each state without an iCloud account (V2T_ICLOUD_PREVIEW).
+  func preview(_ status: Status, lastSynced: Date?) {
+    self.status = status
+    self.lastSynced = lastSynced
+  }
+  #endif
 
   /// One fetch, merge and upload. Nil when it stopped (sync turned off, a record too large), else whether the
   /// upload met a newer server record.

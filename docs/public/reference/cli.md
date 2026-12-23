@@ -38,7 +38,7 @@ v2t --strict
 | `--cleanup-model` | model ID or Ollama tag | Override the cleanup model |
 | `--no-cleanup` | | Skip LLM cleanup |
 | `--casual` | | Light cleanup, the default |
-| `--strict` | | Also restructure and remove false starts |
+| `--strict` | | Also restructure sentences |
 | `--pause-music` | | Pause media while recording; requires `nowplaying-cli` |
 
 ## transcribe { #transcribe }
@@ -116,7 +116,7 @@ v2t dictionary add "my sequel => MySQL"
 | Argument or option | Effect |
 | --- | --- |
 | (none) | Show, for Claude Code, Codex and Pi, whether the v2t skills are installed and the note line is present |
-| `install skills HARNESS` | Copy `v2t-transcribe` and `v2t-dictionary` into that agent's skills folder, replacing older copies |
+| `install skills HARNESS` | Copy `v2t-transcribe`, `v2t-dictionary` and `v2t-notes-receiver` into that agent's skills folder, replacing older copies |
 | `install line HARNESS` | Append the note line to that agent's `CLAUDE.md` or `AGENTS.md` |
 | `remove skills HARNESS`, `remove line HARNESS` | Undo either; other skills and lines are left alone |
 | `--json` | Print the status as JSON (read by the menu app) |

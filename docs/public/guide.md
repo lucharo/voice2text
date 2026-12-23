@@ -17,7 +17,7 @@ The menu bar opens with a status badge and an on/off switch, followed by four qu
 - **Updates**: when a new release is out, the menu-bar icon shows an up-arrow badge and offers one-click **Update and restart** with **Release Notes**.
 - **Take over**: if a terminal `v2t` process is running (or left a stale lock after its terminal closed), the menu offers **Take over** so the menu app can stop it and start its own engine cleanly.
 
-The **Voice2Text** window has three tabs: **Models** (choose speech and cleanup models with download sizes and one-click switching), **History** (search, toggle cleaned vs raw text, copy), and **Agents** (install skills and notes for coding agents).
+The **Voice2Text** window has five pages: **General** (the key, microphone, pill, live words, a field to try it, Start at login), **Models** (the speech and cleanup models in use, each with a **Change** menu), **Dictionary** (words to spell exactly and replacements, with iCloud sync), **History** (search; each dictation with its timings, the app it went to, **Heard** for the words before cleanup, and **Copy**), and **Agents** (install skills and notes for coding agents).
 
 ## Floating pill and recent dictations
 
@@ -116,13 +116,21 @@ v2t dictionary apply transcript.txt
 
 A plain term hints the cleanup model (and is kept only where it sounds like what you said). A `heard => written` entry applies a case-insensitive whole-word replacement after cleanup, including when cleanup is off. Replacements apply longest heard side first (`new york => NYC` before `york => Yorkshire`), and duplicate lines for the same heard side are ignored. `apply` tests replacements on a file or standard input.
 
+By default the dictionary acts after the speech model. To let the speech model use it too, turn on `favour_dictionary` (experimental, for the default Parakeet v3 on Core ML):
+
+```bash
+v2t config set transcription.favour_dictionary true
+```
+
+Where a term, or the written side of a replacement, sounds nearly as likely as the model's own guess, the model then writes the term.
+
 ### iCloud sync across Mac, iPhone and iPad
 
-The signed menu app from `brew install --cask voice2text` syncs `dictionary.txt` with the iPhone and iPad app through your private, encrypted iCloud database (**More › Dictionary → Sync with iCloud**, on by default). Edits — by hand, by an agent, or via `v2t dictionary add` — upload within seconds while the menu app runs, and changes from other devices arrive within minutes. Each entry uses last-writer-wins, deletions sync too, and `#` comment lines stay local to the Mac. A self-compiled `v2t menubar install` build cannot use iCloud and notes this under **Dictionary**.
+The signed menu app (Homebrew, the installer or the `.dmg`) syncs `dictionary.txt` with the iPhone and iPad app through your private, encrypted iCloud database (**More › Dictionary → Sync with iCloud**, on by default). Edits — by hand, by an agent, or via `v2t dictionary add` — upload within seconds while the menu app runs, and changes from other devices arrive within minutes. Each entry uses last-writer-wins, deletions sync too, and `#` comment lines stay local to the Mac. A self-compiled `v2t menubar install` build cannot use iCloud and notes this under **Dictionary**.
 
 ## Coding agents { #coding-agents }
 
-Give Claude Code, Codex or Pi the `v2t-transcribe` and `v2t-dictionary` skills, plus a short note telling them you dictate so they can check raw transcripts with `v2t history` and offer to add misheard terms to your dictionary:
+Give Claude Code, Codex or Pi the `v2t-transcribe`, `v2t-dictionary` and `v2t-notes-receiver` skills, plus a short note telling them you dictate so they can check raw transcripts with `v2t history` and offer to add misheard terms to your dictionary:
 
 ```bash
 v2t agents

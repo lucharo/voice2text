@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .hotkeys import Shortcut, parse_shortcut
 from .nemotron import LANGUAGES
 
 # Per-app processing modes applied to transcribed text before delivery (#233).
@@ -83,6 +84,7 @@ _DEFAULT_RAW_BUNDLES: frozenset[str] = frozenset(
 class Config:
     backend: str = "parakeet-coreml"  # parakeet-coreml | parakeet | whisper | qwen3-asr
     stt_model: str = ""  # blank = the backend's own default
+    favour_dictionary: bool = False  # the speech model leans towards dictionary words (parakeet-coreml)
     live_transcript: bool = False  # experimental: streamed words in the pill while speaking
     preview: str = "backend"  # backend | nemotron: where the words while speaking come from
     preview_language: str = "auto"  # nemotron's language prompt (nemotron.LANGUAGES)
@@ -99,6 +101,11 @@ class Config:
     keep_last_audio: bool = True  # run/recordings/ (last N) and run/last-recording.wav
     keep_audio_count: int = 10  # how many recent recordings to keep (0 keeps none)
     ollama_url: str = "http://localhost:11434"
+    # Say a phrase and a hands-free dictation starts (v2t/wake.py): through the Mac's own microphone only, paused
+    # while another app records (a call); it ends after `wake_silence_s` seconds of silence, or on the hotkey
+    wake_enabled: bool = False
+    wake_phrase: str = "dictate"  # brief, as Luis asked; measured in utils/wake_word (19 Dec 2026)
+    wake_silence_s: int = 3
 
 
 def is_default_raw_app(app_name: str | None = None, bundle_id: str | None = None) -> bool:
@@ -411,6 +418,7 @@ _SECTIONS = {
     "transcription": {
         "backend": "backend",
         "model": "stt_model",
+        "favour_dictionary": "favour_dictionary",
         "live_transcript": "live_transcript",
         "preview": "preview",
         "preview_language": "preview_language",
@@ -431,6 +439,7 @@ _SECTIONS = {
         "keep_audio_count": "keep_audio_count",
     },
     "ollama": {"url": "ollama_url"},
+    "wake": {"enabled": "wake_enabled", "phrase": "wake_phrase", "silence_s": "wake_silence_s"},
 }
 
 
@@ -461,7 +470,6 @@ def _validate(cfg: Config) -> None:
         "backend": {"parakeet", "parakeet-coreml", "whisper", "qwen3-asr"},
         "cleanup_engine": {"mlx", "ollama", "apple"},
         "mode": {"strict", "casual"},
-        "hotkey": {"fn", "cmd_r", "cmd_l", "alt_r", "alt_l", "ctrl_r", "ctrl_l"},
         "preview": {"backend", "nemotron"},
         "preview_language": set(LANGUAGES),
     }
@@ -471,6 +479,7 @@ def _validate(cfg: Config) -> None:
             raise SystemExit(
                 f"invalid {attr} {value!r}; choose: {', '.join(sorted(allowed))}"
             )
+    cfg.hotkey = _hotkey_value(cfg.hotkey)
     if (
         isinstance(cfg.sample_rate, bool)
         or not isinstance(cfg.sample_rate, int)
@@ -483,13 +492,27 @@ def _validate(cfg: Config) -> None:
         or cfg.keep_audio_count < 0
     ):
         raise SystemExit("behavior.keep_audio_count must be a non-negative integer")
+    if (
+        isinstance(cfg.wake_silence_s, bool)
+        or not isinstance(cfg.wake_silence_s, int)
+        or not 1 <= cfg.wake_silence_s <= 60
+    ):
+        raise SystemExit("wake.silence_s must be a whole number of seconds from 1 to 60")
+    if not isinstance(cfg.wake_phrase, str) or not re.search(r"[^\W_]", cfg.wake_phrase):
+        raise SystemExit("wake.phrase must have at least one letter or digit")
+    from v2t import wake  # here, not at the top: config loads before numpy is needed anywhere else
+
+    if problem := wake.phrase_problem(cfg.wake_phrase):
+        raise SystemExit(problem)
     for attr in (
         "cleanup_enabled",
         "cleanup_per_app",
+        "favour_dictionary",
         "live_transcript",
         "pause_music",
         "save_history",
         "keep_last_audio",
+        "wake_enabled",
     ):
         if not isinstance(getattr(cfg, attr), bool):
             raise SystemExit(f"{attr} must be true or false")
@@ -521,6 +544,8 @@ model = ""             # blank = backend default (Parakeet v3 Core ML files / pa
                        # with backend = "parakeet" is English-only and more accurate;
                        # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,
                        # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)
+favour_dictionary = false  # true: the speech model writes a dictionary word where the sound fits it
+                       # nearly as well as its own guess (parakeet-coreml only)
 live_transcript = false   # experimental: show the words in the pill while you speak
 preview = "backend"    # backend (default): those words come from the backend | nemotron: from
                        # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)
@@ -540,7 +565,7 @@ per_app = true         # pick processing mode by frontmost app (terminals/editor
 # Slack = "none"
 
 [hotkey]
-key = "fn"             # fn (the 🌐 key, bottom-left) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l
+key = "fn"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. "cmd+u"
 
 [audio]
 sample_rate = 16000
@@ -553,6 +578,12 @@ keep_audio_count = 10  # how many recent recordings to keep (0 keeps none)
 
 [ollama]
 url = "http://localhost:11434"
+
+[wake]
+enabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own
+                       # microphone only (macOS shows its orange dot), paused while another app records
+phrase = "dictate"     # any words; the dictation starts with what you say after it
+silence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)
 """
 
 
@@ -594,6 +625,14 @@ def _toml_key(key: str) -> str:
     return key if _BARE_TOML_KEY.match(key) else json.dumps(key, ensure_ascii=False)
 
 
+def _hotkey_value(value: object) -> str:
+    try:
+        shortcut = parse_shortcut(value)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    return shortcut.name if isinstance(shortcut, Shortcut) else shortcut
+
+
 def _parse_setting(setting: str, raw: str) -> tuple[str, str, str, object, str | None]:
     """(section, key, field, value, TOML literal | None to delete) for one setting."""
     if setting.startswith("cleanup.apps."):
@@ -626,6 +665,8 @@ def _parse_setting(setting: str, raw: str) -> tuple[str, str, str, object, str |
         except ValueError:
             raise SystemExit(f"{setting} must be an integer") from None
         return section, key, field, value, str(value)
+    if field == "hotkey":
+        raw = _hotkey_value(raw)
     # A JSON string is a TOML basic string; ensure_ascii would write an emoji
     # as a surrogate pair, which TOML rejects.
     return section, key, field, raw, json.dumps(raw, ensure_ascii=False)

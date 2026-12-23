@@ -38,6 +38,26 @@ struct TypingEngineTests {
     #expect(p.text == "Hello there. How are you? Fine")
   }
 
+  /// The domain key of a web address, and the ones held under . in an email.
+  @Test func aDomainEndsAnAddressAsTyped() throws {
+    let (e, p) = try engine("see ")
+    type("teh", e)
+    e.character(".co.uk", now: 9)
+    type(" ok", e, start: 10)
+    #expect(p.text == "see teh.co.uk ok")
+    let (f, q) = try engine("see ")
+    type("exam", f)
+    f.pick("example")  // which adds a space
+    #expect(q.text == "see example ")
+    f.character(".com", now: 9)
+    #expect(q.text == "see example.com")
+    let (g, r) = try engine("SEE ")
+    g.capsLockTap()
+    g.character(".com", now: 9)
+    #expect(r.text == "SEE .com")
+    #expect(g.shift == .locked)
+  }
+
   @Test func shiftCapitalisesOneLetterAndDoubleTapLocks() throws {
     let (e, p) = try engine("x ")
     e.shiftTap(now: 10)
@@ -97,6 +117,26 @@ struct TypingEngineTests {
     #expect(e.learned.contains("teh"))
     type("teh ", e)
     #expect(p.text == "I said teh teh ")  // learned: no longer corrected
+  }
+
+  @Test func anAddressCheckReadsTheDocumentOnceAndNeverReusesItAcrossChecks() {
+    final class CountingProxy: TextProxy {
+      var text = ""
+      var reads = 0
+      var documentContextBeforeInput: String? { reads += 1; return text }
+      func insertText(_ t: String) { text += t }
+      func deleteBackward() { text = String(text.dropLast()) }
+    }
+    let p = CountingProxy()
+    let e = TypingEngine(proxy: p, suggester: Suggester(lexicons: [], layout: layout))
+    p.text = "mail @long-name"
+    e.resync()
+    p.reads = 0
+    #expect(e.inAddress)
+    #expect(p.reads == 1)
+    p.text = "mail long-name"
+    #expect(!e.inAddress)
+    #expect(p.reads == 2)
   }
 
   /// The bar bolds pendingAutocorrection: the word a space would put in, never one a learned word or a field
@@ -183,6 +223,19 @@ struct TypingEngineTests {
     let (e, p) = try engine("Note:")
     e.insertFinished("buy milk")
     #expect(p.text == "Note: buy milk")
+  }
+
+  /// A filled entry of My details (#382) replaces the letters typed of it and is finished: Return leaves it as it is,
+  /// even where a text replacement would expand it.
+  @Test func aFilledDetailIsNeverCorrected() throws {
+    let (e, p) = try engine("Name: ")
+    e.replacements = ["sam": "Samuel"]
+    type("sa", e)
+    e.replaceTyped(2, with: "sam")
+    #expect(p.text == "Name: sam")
+    #expect(e.composing.isEmpty && e.pendingAutocorrection == nil)
+    e.returnKey()
+    #expect(p.text == "Name: sam\n")
   }
 
   /// ß uppercases to two letters: with shift on it types "SS" and keeps both in the word (it used to crash).
