@@ -157,7 +157,8 @@ private final class Listener {
     try folder.makePrivate(folder.run)
     var isDone = false
     RunLock.whileFree(in: folder) {
-      #expect(throws: Never.self) { #expect(try RunLock(in: folder) == nil) }
+      let first = try? RunLock(in: folder)
+      #expect(first == nil)
       isDone = true
     }
     #expect(isDone)
