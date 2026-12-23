@@ -16,7 +16,7 @@ enum ShortWindows {
 
   /// The encoder with the shorter windows for the models in `models`, made the first time under `root`, v2t's own folder
   /// for models. Nil for another version of the encoder, whose weights it would not fit.
-  static func encoder(for models: URL, of model: HubModel = .parakeet, under root: URL) throws -> URL? {
+  static func encoder(for models: URL, of model: HubModel = .parakeet, under root: URL) async throws -> URL? {
     let weights = models.appending(path: "Encoder_v2.mlmodelc/weights/weight.bin").resolvingSymlinksInPath()
     for file in model.files where file.path.hasPrefix("Encoder_v2.mlmodelc/") {
       // the weights by their size only: their hash takes a second, and they go with the program
@@ -27,7 +27,13 @@ enum ShortWindows {
     let files = FileManager.default
     let folder = root.appending(path: "parakeet-v3-short-windows/\(fingerprint)/Encoder_v2_short.mlmodelc")
     let ready = ["fingerprint", "coremldata.bin", "model.mil", "weights/weight.bin"]
-    if ready.allSatisfy({ files.fileExists(atPath: folder.appending(path: $0).path) }) { return folder }
+    func isReady() -> Bool { ready.allSatisfy { files.fileExists(atPath: folder.appending(path: $0).path) } }
+    if isReady() { return folder }
+
+    // the lock Python's engine takes: whoever comes second must not take the first one's folder away while it is loaded
+    let lock = try await FileLock(folder.appendingPathExtension("lock"))
+    defer { lock.release() }
+    if isReady() { return folder }
 
     let made = folder.deletingLastPathComponent().appending(path: "\(UUID().uuidString).mlmodelc")
     defer { try? files.removeItem(at: made) }
@@ -40,9 +46,7 @@ enum ShortWindows {
     try files.createSymbolicLink(at: made.appending(path: "weights/weight.bin"), withDestinationURL: weights)
     try Data((fingerprint + "\n").utf8).write(to: made.appending(path: "fingerprint"))
     try? files.removeItem(at: folder)  // half of one, or one whose weights have gone
-    do {
-      try files.moveItem(at: made, to: folder)
-    } catch where files.fileExists(atPath: folder.appending(path: "fingerprint").path) {}  // another process was first
+    try files.moveItem(at: made, to: folder)
     return folder
   }
 

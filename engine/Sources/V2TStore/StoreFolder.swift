@@ -4,16 +4,19 @@ import Foundation
 public struct StoreFolder: Sendable {
   /// $V2T_HOME, else v2t in $XDG_CONFIG_HOME, else ~/.v2t.
   public let home: URL
+  /// $V2T_CONFIG, else config.toml in `home`.
+  public let config: URL
 
   public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
-    func folder(_ name: String) -> URL? {
+    func named(_ name: String) -> URL? {
       guard let path = environment[name], !path.isEmpty else { return nil }
-      guard path == "~" || path.hasPrefix("~/") else { return URL(fileURLWithPath: path, isDirectory: true) }
-      return Self.user(environment).appendingPathComponent(String(path.dropFirst(2)), isDirectory: true)
+      guard path == "~" || path.hasPrefix("~/") else { return URL(fileURLWithPath: path) }
+      return Self.user(environment).appendingPathComponent(String(path.dropFirst(2)))
     }
     home =
-      folder("V2T_HOME") ?? folder("XDG_CONFIG_HOME")?.appendingPathComponent("v2t", isDirectory: true)
+      named("V2T_HOME") ?? named("XDG_CONFIG_HOME")?.appendingPathComponent("v2t", isDirectory: true)
       ?? Self.user(environment).appendingPathComponent(".v2t", isDirectory: true)
+    config = named("V2T_CONFIG") ?? home.appendingPathComponent("config.toml")
   }
 
   private static func user(_ environment: [String: String]) -> URL {
@@ -30,6 +33,11 @@ public struct StoreFolder: Sendable {
   /// The history written before the database, imported into it.
   var legacyHistory: URL { home.appendingPathComponent("history/transcriptions.jsonl") }
 
+  /// What the running engine keeps: its state, its locks, recent recordings.
+  var run: URL { home.appendingPathComponent("run", isDirectory: true) }
+  /// Held around every read, change and write of the settings, by v2t's Python too.
+  var configLock: URL { run.appendingPathComponent("config.lock") }
+
   /// Writes a file only this user can read, all of it or none: a write cut short leaves the old file. A symlink, as to
   /// someone's dotfiles, keeps pointing where it did.
   func write(_ text: String, to file: URL) throws {
@@ -42,6 +50,14 @@ public struct StoreFolder: Sendable {
       let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
       try? FileManager.default.removeItem(at: new)
       throw error
+    }
+  }
+
+  /// Makes the folder a file goes in, for this user only. One that is there already, outside v2t's, keeps its permissions.
+  func makeParent(of file: URL) throws {
+    let folder = file.resolvingSymlinksInPath().deletingLastPathComponent()
+    if folder.path == home.resolvingSymlinksInPath().path || !FileManager.default.fileExists(atPath: folder.path) {
+      try makePrivate(folder)
     }
   }
 
