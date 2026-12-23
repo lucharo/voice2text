@@ -83,8 +83,8 @@ recording strip, Done types the text in place, and the dictation joins History w
 keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
 it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
 while iOS keeps the keyboard running. The same pieces while recording, cleanup and dictionary replacements apply,
-and nothing leaves the device. Either way the keyboard needs Full Access: without it the mic key only says so. Only
-Nemotron devices dictate this way; elsewhere, and whenever the keyboard cannot record (the model not downloaded or
+and nothing leaves the device. Either way the keyboard needs Full Access: without it the mic key only says so. Any
+model whose memory fits a keyboard dictates this way (`SpeechLoader.runs`); with Parakeet, which needs about 630 MB, and whenever the keyboard cannot record (the model not downloaded or
 failing to load, Lockdown Mode or WebKit refusing the microphone, "This iPhone" chosen while another input takes
 over), the app records:
 
@@ -341,8 +341,8 @@ decides the top one; the hardware identifier (`utsname`, `Recommendation.notYetS
 
 | iPhone | Dictation | Speech | Cleanup | Evidence |
 | --- | --- | --- | --- | --- |
-| Apple Intelligence-compatible (iPhone 15 Pro and Pro Max, the iPhone 16 and 17 families, 18 Pro and Pro Max, 16e, 17e, Air, Duo) | Transcription and cleanup | Nemotron-Labs Unified ASR 0.6B, int8, 627 MB | Apple Intelligence with the Mac's prompt and guards; your dictionary's replacements otherwise | Measured on one iPhone 16 Pro only (#52, #85, #67) |
-| iPhone 13 and 14 families, iPhone 15 and 15 Plus, iPhone SE (3rd generation) (A15, A16), and any iPhone not listed | Transcription only, untested: the app says "Not yet tested on this iPhone model" | Parakeet TDT 0.6B v3 | Your dictionary's replacements only | FluidAudio's int8 Unified encoder failed to load on an A16 (#828, the Parakeet Unified sibling; Nemotron itself untried there) and is unverified on other earlier chips. Untested on these phones |
+| Apple Intelligence-compatible (iPhone 15 Pro and Pro Max, the iPhone 16 and 17 families, 18 Pro and Pro Max, 16e, 17e, Air, Duo) | Transcription and cleanup | Cohere Transcribe 2 Nano, int8, 454 MB | Apple Intelligence with the Mac's prompt and guards; your dictionary's replacements otherwise | Measured on one iPhone 16 Pro only (#275, #67) |
+| iPhone 13 and 14 families, iPhone 15 and 15 Plus, iPhone SE (3rd generation) (A15, A16), and any iPhone not listed | Transcription only, untested: the app says "Not yet tested on this iPhone model" | Parakeet TDT 0.6B v3 | Your dictionary's replacements only | Cohere Nano has not run on these chips. FluidAudio's int8 Unified encoder failed to load on an A16 (#828, the Parakeet Unified sibling; Nemotron itself untried there) and is unverified on other earlier chips. Untested on these phones |
 | iPhone 11, 11 Pro, 11 Pro Max, SE (2nd generation), 12, 12 mini, 12 Pro, 12 Pro Max (A13, A14) | Not supported yet: no download; the app and the keyboard's mic say "Dictation isn't supported on this iPhone yet. The keyboard still works for typing." | None | None | None of these has passed a test run; a stuck transcription was reported from an iPhone 12 Pro |
 
 iPads follow the same rule. The iPads on iPadOS 26 with A12 to A14 chips are not supported yet: iPad mini (5th
@@ -357,13 +357,17 @@ one line, "A better speech model is out", with **Switch**. The switch downloads 
 one keeps working, waits for any dictation under way, then swaps them, tells the keyboard (`dictation.speechModel`)
 and deletes the old model's folder. A failed download leaves the old model in use and the line offers Try again.
 
-Devices whose default is Nemotron can pick Cohere Transcribe 2 Nano instead, in **Settings › Advanced › Speech model**
+Devices whose default is Cohere Transcribe 2 Nano can pick Nemotron-Labs Unified ASR 0.6B (627 MB), the default before
+it, in **Settings › Advanced › Speech model**
 (`Recommendation.speechChoices`; numbers in `internal/faq-evidence.md`). It uses the same switch but keeps both models'
-files, so going back is quick. With several languages ticked, Nano finds the one spoken. The keyboard can load only
-Nemotron, so with Nano it records through the app. Deleting the speech model deletes both, and the next download is the
-device's default.
+files, so going back is quick. With several languages ticked, Nano finds the one spoken. The keyboard loads
+either for **Dictate in the keyboard**, one at a time. Deleting the speech model deletes both, and the next download is the
+device's default. Someone who dictated on Nemotron before the default changed stays on it, with no notice.
 
-Model files come from Hugging Face at pinned revisions (`Packages/V2TSpeech/Sources/V2TSpeech/SpeechEngine.swift`).
+Each model is one file in `Packages/V2TSpeech/Sources/V2TSpeech` (`NemotronBackend.swift` and so on): its name, its
+pinned Hugging Face revision, its files, the memory it takes, and how it loads and transcribes (`SpeechBackend`). To add
+one, write that file and add a case to `SpeechEngine.Model`; the engine, the downloads and the keyboard need no change.
+`Recommendation.swift` says which devices get it or may pick it, and in what words.
 
 ### The speech engine in another app
 
@@ -380,7 +384,7 @@ requirement.
 ```swift
 import V2TSpeech
 
-let model = SpeechEngine.Model.forThisDevice              // .nemotron or .parakeet, as v2t chooses
+let model = SpeechEngine.Model.forThisDevice              // .cohereNano or .parakeet, as v2t chooses
 print(model.displayName, model.downloadMB)                // name and download size in MB
 let models = SpeechEngine.modelsDirectory(appGroup: "group.es.luischav.v2t")  // nil when not in the App Group
 let store = ModelStore.forDevice(model, modelsDirectory: models)  // store.isOnDevice: all of the model's files are there

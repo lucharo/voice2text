@@ -34,6 +34,8 @@ public enum Hotkey: Equatable, Sendable {
   }
 
   static let held = ["fn", "cmd_r", "cmd_l", "alt_r", "alt_l", "ctrl_r", "ctrl_l"]
+  /// Caps Lock, and what macOS adds to arrows and function keys, make no difference to a shortcut.
+  public static let allModifiers = modifiers.reduce(0) { $0 | $1.flag }
   static let modifiers: [(name: String, flag: UInt64)] = [("ctrl", 1 << 18), ("alt", 1 << 19), ("shift", 1 << 17), ("cmd", 1 << 20)]
   static let aliases = ["command": "cmd", "control": "ctrl", "option": "alt"]
   static let reserved = ["cmd+v": "paste", "cmd+z": "undo", "ctrl+alt+v": "Voice2Text history"]

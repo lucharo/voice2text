@@ -21,9 +21,9 @@ struct Recommendation: Equatable {
   }
 
   let speech: Speech
-  /// The speech models to pick from in Advanced: the device's own, and Cohere Nano where the default is Nemotron. Its
-  /// Core ML port has run on an iPhone 16 Pro only, so the older chips keep their one model.
-  var speechChoices: [Speech] { tier == .full ? [speech, .cohereNano] : [speech] }
+  /// The speech models to pick from in Advanced: Cohere Nano, the default, and Nemotron, the default before it, on
+  /// Apple Intelligence-compatible devices. Neither has run on an older chip, so those keep their one model.
+  var speechChoices: [Speech] { tier == .full ? [.cohereNano, .nemotron] : [speech] }
   let cleanup: Cleanup
   /// Why, in a sentence the user sees.
   let reason: String
@@ -31,15 +31,16 @@ struct Recommendation: Equatable {
   /// for when the downloaded cleanup model is in use instead (#343); empty when `reason` does not mention cleanup.
   var speechReason = ""
   /// `reason` for the models in use: with the downloaded cleanup, the speech part and a line about that model; with
-  /// Cohere Nano, its own measurements instead of the device's default's.
+  /// Nemotron, its own measurements instead of the device's default's.
   func reason(for cleanup: Cleanup, speech used: Speech) -> String {
     guard !speechReason.isEmpty else { return reason }
-    let measured = used == .cohereNano ? Self.cohereNanoReason : speechReason
+    let measured = used == .nemotron ? Self.nemotronReason : speechReason
     guard cleanup == .localModel else { return reason.replacing(speechReason, with: measured) }
     return measured + " \(Self.localCleanupName) tidies punctuation on this \(deviceName) (Qwen2.5 0.5B, under Cleanup model below)."
   }
   /// The phone's numbers from its bench (v4 decoder), the dictations' from the grid (internal/faq-evidence.md).
-  static let cohereNanoReason = "Measured on an iPhone 16 Pro: 1.5% of words wrong on clear English, 3.4% on harder English, 3.6% on Spanish, text ready about 0.3 s after you stop, before any cleanup. On 90 real dictations, on a Mac, it got a fifth fewer words wrong than Nemotron."
+  static let cohereNanoReason = "Measured on an iPhone 16 Pro: 1.5% of words wrong on clear English, 3.4% on harder English, 3.6% on Spanish, text ready about 0.3 s after you stop, before any cleanup. On 90 real dictations, on a Mac, a fifth fewer of its words than Nemotron's differed from Wispr Flow's transcript."
+  static let nemotronReason = "Measured on an iPhone 16 Pro: 1.7% of words wrong on clear English, 3.4% on harder English, 3.4% on Spanish, text ready about 0.1 s after you stop, or about 1 to 1.5 s with Apple Intelligence cleanup."
   /// Whether this model of iPhone is the one the phone measurements ran on.
   let measured: Bool
   /// "iPhone" or "iPad", for the words the user sees.
@@ -91,7 +92,7 @@ struct Recommendation: Equatable {
     /// The hardware identifier (utsname machine), e.g. "iPhone17,1".
     var model: String = ""
     /// "iPhone" or "iPad". iPads take the same rule: Apple Intelligence-compatible iPads (M1 and later, A17 Pro)
-    /// get Nemotron, the rest Parakeet; no iPad has been measured.
+    /// get Cohere Nano, the rest Parakeet; no iPad has been measured.
     var deviceName = "iPhone"
     /// Every phone measurement so far (#52, #67, #85) ran on one iPhone 16 Pro, which `xcrun devicectl list
     /// devices` on the bench Mac reports as iPhone17,1.
@@ -147,7 +148,7 @@ struct Recommendation: Equatable {
     let device = d.deviceName
     let speech = Speech.forDevice(appleIntelligenceCompatible: d.appleIntelligenceCompatible)
     if d.appleIntelligenceCompatible {
-      let measured = "Measured on an iPhone 16 Pro: 1.7% of words wrong on clear English, 3.4% on harder English, 3.4% on Spanish, text ready about 0.1 s after you stop, or about 1 to 1.5 s with Apple Intelligence cleanup."
+      let measured = Self.cohereNanoReason
       var r = Recommendation(
         speech: speech,
         cleanup: d.appleIntelligence ? .appleIntelligence : .dictionaryOnly,

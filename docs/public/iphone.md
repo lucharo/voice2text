@@ -34,19 +34,18 @@ The app picks the default for you, by asking iOS whether the device can run Appl
 
 | This device | Speech model | Cleanup |
 | --- | --- | --- |
-| Can run Apple Intelligence | NVIDIA Nemotron-Labs Unified ASR 0.6B (627 MB download) | Apple Intelligence, when it is turned on in Settings |
+| Can run Apple Intelligence | Cohere Transcribe 2 Nano (454 MB download) | Apple Intelligence, when it is turned on in Settings |
 | Cannot (iPhone 15 and 15 Plus, the iPhone 13 and 14 families, SE 3rd generation) | NVIDIA Parakeet TDT 0.6B v3 (630 MB download) | Only your dictionary's replacements, or **Faster cleanup** once you download it in Advanced |
 | iPhone 11 and 12 families, SE 2nd generation | None: dictation is not supported yet | None |
 
 Older phones get Parakeet, which makes a few more mistakes (see
-[Benchmarks](benchmarks.md#on-the-iphone)), because the int8 build of Nemotron's sibling model
-failed to load on the A16 chip (as in the iPhone 14 Pro and 15)
-([FluidAudio #828](https://github.com/FluidInference/FluidAudio/issues/828)). Nemotron itself
-has not been tried there. iPads follow the same rule.
+[Benchmarks](benchmarks.md#on-the-iphone)): Cohere Nano has not been tried on their chips. iPads follow the same rule.
 
-Where the default is Nemotron, **Advanced** › **Speech model** also offers Cohere Transcribe 2 Nano (454 MB). It got a
-fifth fewer words wrong on 90 real dictations, tested on a Mac, and takes up to 0.2 s longer. **Dictate in the keyboard**
-is off while you use it. Both models stay on the device, so you can switch back at once.
+Where the default is Cohere Nano, **Advanced** › **Speech model** also offers NVIDIA Nemotron-Labs Unified ASR 0.6B
+(627 MB), the default before it. Nemotron is up to 0.2 s quicker, but on 90 real dictations, tested on a Mac, a fifth
+fewer of Cohere Nano's words differed from Wispr Flow's transcript. Wispr Flow makes mistakes too, so read that as a
+comparison, not a count of errors. Both models stay on the device, so you can switch back at once. If you already
+dictate on Nemotron, an update leaves you on it.
 
 The **Speech model** section shows what your device got and why, says so when your iPhone model is untested, and links to
 **How we chose this model**. When a better model comes out, a line at the top of the app offers it: tap
@@ -94,7 +93,7 @@ already listening: go back to your app (tap ◀ at the top left, or swipe right 
 edge) and keep talking. iOS gives v2t no way to send you back. From then on the session stays on,
 and the keyboard records without leaving your app. It needs Full Access for this.
 
-If you use the Nemotron speech model, **Settings › Advanced › Dictate in the keyboard** lets you
+If you use the Nemotron or Cohere speech model, **Settings › Advanced › Dictate in the keyboard** lets you
 start and finish a dictation in the same field with **Keep the mic ready** off. If the keyboard
 can't use the microphone, it opens v2t as above. If you lock the screen or leave the app during
 an in-keyboard recording, the recording stops and is kept in History.

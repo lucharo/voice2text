@@ -623,7 +623,7 @@ struct AdvancedPage: View {
       Section("Microphone") {
         WarmLengthRow()
         MicrophoneRow()
-        if dictation.speech == .nemotron {
+        if SpeechLoader.runs(dictation.speech) {
           Toggle("Dictate in the keyboard", isOn: $keyboardRecordsItself)
             .accessibilityIdentifier("v2t.keyboardRecordsItself")
         }
@@ -635,9 +635,9 @@ struct AdvancedPage: View {
   }
 }
 
-/// The speech model: a row for each this device can pick, then the card on the one in use. Cohere Nano got 3.95% of
-/// words wrong against Nemotron's 4.94% on 90 real dictations, and took 0.27 s a clip against 0.10 s for Parakeet on an
-/// iPhone 16 Pro, before its faster decoder (internal/faq-evidence.md).
+/// The speech model: a row for each this device can pick, then the card on the one in use. On 90 real
+/// dictations 3.95% of Cohere Nano's words differed from Wispr Flow's transcript, against 4.94% of Nemotron's. It took
+/// 0.27 s a clip against 0.10 s for Parakeet on an iPhone 16 Pro, before its faster decoder (internal/faq-evidence.md).
 struct SpeechModelSection: View {
   @EnvironmentObject var dictation: DictationService
   /// The model picked while its switch is under way or has failed.
@@ -662,15 +662,12 @@ struct SpeechModelSection: View {
       ModelCard()
     } header: {
       Text("Speech model")
-    } footer: {
-      // a limit, not an explanation
-      if choices.contains(.cohereNano) { Text("With Cohere Nano, Dictate in the keyboard is off.") }
     }
   }
 
   private func row(_ model: SpeechEngine.Model) -> some View {
     ModelChoiceRow(title: model.displayName,
-                   detail: model == .cohereNano ? "\(model.downloadMB) MB · fewer mistakes, up to 0.2 s slower" : "v2t's default",
+                   detail: "\(model.downloadMB) MB · " + (model == dictation.recommendation.speech ? "v2t's default" : "up to 0.2 s faster, more mistakes"),
                    selected: dictation.speech == model) { use(model) }
       .disabled(dictation.switchState?.isPreparing == true)
       .accessibilityIdentifier("v2t.speechModel.\(model.rawValue)")
@@ -745,7 +742,7 @@ struct CleanupModelSection: View {
       Text("Cleanup model")
     } footer: {
       // a limit, not an explanation: kept
-      if dictation.speech == .nemotron {
+      if SpeechLoader.runs(dictation.speech) {
         Text("With faster cleanup picked, Dictate in the keyboard gives the words as heard, plus your dictionary's replacements: the keyboard can't run it.")
           .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
       }
