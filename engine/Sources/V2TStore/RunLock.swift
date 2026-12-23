@@ -8,11 +8,16 @@ public final class RunLock: Sendable {
   /// Nil where another engine runs.
   public init?(in folder: StoreFolder) throws {
     try folder.makePrivate(folder.run)
-    let file = open(folder.run.appendingPathComponent("v2t.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    let file = open(Self.path(in: folder), O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
     guard file >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
-      close(file)
-      return nil
+    var tries = 25  // half a second, as whoever looks whether an engine runs holds it for an instant
+    while flock(file, LOCK_EX | LOCK_NB) != 0 {
+      tries -= 1
+      guard tries > 0 else {
+        close(file)
+        return nil
+      }
+      usleep(20_000)
     }
     let pid = Array("\(ProcessInfo.processInfo.processIdentifier)".utf8)
     guard ftruncate(file, 0) == 0, pwrite(file, pid, pid.count, 0) == pid.count else {
@@ -25,9 +30,18 @@ public final class RunLock: Sendable {
 
   deinit { close(file) }
 
+  private static func path(in folder: StoreFolder) -> String { folder.run.appendingPathComponent("v2t.lock").path }
+
+  /// Does `work` if no engine runs. None can start before it is done.
+  static func whileFree(in folder: StoreFolder, _ work: () -> Void) {
+    let file = open(path(in: folder), O_RDONLY | O_CLOEXEC)
+    defer { if file >= 0 { close(file) } }
+    if file < 0 || flock(file, LOCK_SH | LOCK_NB) == 0 { work() }
+  }
+
   /// The process number of the engine that runs, if one does.
   public static func holder(in folder: StoreFolder) -> pid_t? {
-    let file = open(folder.run.appendingPathComponent("v2t.lock").path, O_RDONLY | O_CLOEXEC)
+    let file = open(path(in: folder), O_RDONLY | O_CLOEXEC)
     guard file >= 0 else { return nil }
     defer { close(file) }
     guard flock(file, LOCK_SH | LOCK_NB) != 0, errno == EWOULDBLOCK else { return nil }
