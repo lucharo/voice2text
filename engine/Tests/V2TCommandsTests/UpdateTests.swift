@@ -25,7 +25,7 @@ extension Desk {
     let desk = try Desk()
     desk.download = { try await github.fetch($0, $1) }
     if let app { try desk.putApp("\(app)/\(appName)", by: by) }
-    try desk.putTool("mac/codesign", #"for app; do :; done; echo "$6" >> "$0.log"; grep -q ours "$app/signed" || { echo not ours >&2; exit 1; }"#)
+    try desk.putTool("mac/codesign", #"for app; do :; done; echo "$5" >> "$0.log"; grep -q ours "$app/signed" || { echo not ours >&2; exit 1; }"#)
     try desk.putTool("mac/ditto", #"[ "$1" = -x ] || exec cp -R "$1" "$2"; mkdir -p "$4/Voice2Text.app" && cp "$3" "$4/Voice2Text.app/signed""#)
     try desk.putTool("mac/open", #"echo "$1" >> "$0.log""#)
     return desk
@@ -122,8 +122,10 @@ extension Desk {
   let github = GitHub(), desk = try Desk.mac(github)
   #expect(try await desk.finish(["update"]).out.contains("v2t 1.3.0 is out (you have 1.2.3): update it from the menu of Voice2Text"))
   #expect(try await desk.finish(["update", "--app-version", "1.10.0"]).out == "v2t is up to date (1.10.0)\n")
+  let unnumbered = try await desk.finish(["update", "--app-version", "dev"])
+  #expect(unnumbered.status == 1 && unnumbered.err == "v2t dev has no release number to compare with the latest, 1.3.0\n")
   await github.change { $0.isDown = true }
-  let offline = try await { let desk = try Desk.mac(github); return try await desk.finish(["update"]) }()
+  let offline = try await Desk.mac(github).finish(["update"])
   #expect(offline.status == 1 && offline.err == "v2t 1.2.3; GitHub could not be asked for the latest: offline\n")
 }
 

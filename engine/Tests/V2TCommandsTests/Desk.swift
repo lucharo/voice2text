@@ -70,7 +70,7 @@ final class Desk: @unchecked Sendable {
     console.folder = store
     console.skills = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../v2t/skills").standardizedFileURL
     console.timeZone = TimeZone(identifier: "Asia/Kolkata")!
-    console.models = hasModels ? { [shelf] _ in shelf } : nil
+    if hasModels { console.models = { [shelf] _ in shelf } }
     console.ollama = self["ollama"]
     console.version = "1.2.3"
     console.toolFolders = [self["bin"].path]

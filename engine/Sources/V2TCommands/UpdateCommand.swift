@@ -32,7 +32,10 @@ struct UpdateCommand: AsyncParsableCommand {
     guard case .text(let newest)? = answer["latest"], let latest = Updates.Version(newest) else {
       throw console.end("v2t \(mine); GitHub could not be asked for the latest: \(answer.text("error"))")
     }
-    guard let version = Updates.Version(mine), version < latest else { return console.say("v2t is up to date (\(mine))") }
+    guard let version = Updates.Version(mine) else {
+      throw console.end("v2t \(mine) has no release number to compare with the latest, \(latest)")
+    }
+    guard version < latest else { return console.say("v2t is up to date (\(mine))") }
     let how = answer["update"] == true ? "update it from the menu of Voice2Text" : "get it the way you got this one"
     console.say("v2t \(latest) is out (you have \(mine)): \(how), or from https://github.com/lucharo/voice2text/releases")
   }
