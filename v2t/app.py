@@ -1397,6 +1397,8 @@ class VoiceToText:
             elif self.preview is None and (preview or speech):
                 self._set_state("loading-stt")  # its download, compile and warmup take a while
                 self.preview = self._load_preview()
+            if "favour_dictionary" in changed:
+                self._favour_dictionary()
             if cleanup and new.cleanup_enabled:
                 self._load_cleanup()
         except (Exception, SystemExit) as error:  # SystemExit: a missing extra, or a Stop
@@ -3321,8 +3323,14 @@ class VoiceToText:
         self.vocabulary, self.replacements = config.read_dictionary()
         if self.cleaner is not None:
             self.cleaner.vocabulary = tuple(self.vocabulary)
+        self._favour_dictionary()
         logger.info(
             f"Dictionary: {len(self.vocabulary)} terms, {len(self.replacements)} replacements"
+        )
+
+    def _favour_dictionary(self) -> None:
+        backends.favour_dictionary(
+            self.stt, self.cfg.favour_dictionary, self.vocabulary, self.replacements
         )
 
     def _load_preview(self):
@@ -3491,6 +3499,7 @@ class VoiceToText:
             self._set_state("loading-stt")
         t0 = time.perf_counter()
         self.stt = backends.make_stt(self.cfg.backend, self.cfg.stt_model)
+        self._favour_dictionary()
         # one second of silence through the path dictations take
         self._transcribe_whole(np.zeros(self.cfg.sample_rate, dtype=np.float32))
         logger.success(f"{self.cfg.backend} ready ({time.perf_counter() - t0:.1f}s)")

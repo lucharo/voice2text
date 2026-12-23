@@ -6,6 +6,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 ## Unreleased
 
 - **Hold the space bar to dictate**, on the iPhone. The bar turns red and says **Let go to dictate**: let go and talk. Slide instead and the cursor moves, as before. The red mic key makes way for a wider space bar; **Settings › Keyboard › Dictate with** brings it back, on its own or with the space bar, to the left or the right of space.
+- The iPhone's speech model leaves out the full stop or question mark at the end less often.
 - Setup asks for the microphone, on a step of its own, so your first dictation can record. While the microphone is off, **Try** says so with a button to iOS Settings, and the screen the keyboard opens says why it isn't recording.
 - Small fixes in setup: **Skip** on adding the keyboard no longer skips the speech download too. **Permissions** no longer says the keyboard is on after you remove it. **Spell exactly** says when dictation ignores it because **Tidy punctuation** is off. The keyboard no longer names the last session's microphone after iOS closes v2t.
 - **The keyboard feels closer to Apple's.** A letter goes to the app before the suggestions are worked out, not after. Capitals and small letters switch at once instead of fading, and so do the suggestions. The balloon over a key is Apple's size and stays a moment after a quick tap, with the key shaded under it. Capitals, shift, delete and **123** are Apple's size too. Key clicks sound when **Keyboard Feedback › Sound** is on in iOS Settings.
