@@ -26,6 +26,7 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
 - **`Parakeet.warmIfIdle()`**: called as a recording starts, it wakes a model that has not run for a minute. The weights
   Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
+- **`MLXCleanup.bringBack()`**: called at the same moment, it reads back what macOS swapped out of the cleanup model.
 
 ## Tests
 

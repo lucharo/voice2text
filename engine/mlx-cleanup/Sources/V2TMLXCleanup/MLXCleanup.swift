@@ -22,6 +22,25 @@ public actor MLXCleanup: CleanupModel {
   /// Computes the shared part now rather than in the first cleanup.
   public func prepare(mode: CleanupMode, vocabulary: [String]) throws { _ = try sharedPrompt(mode, vocabulary) }
 
+  /// Brings the model's memory back where macOS compressed it or swapped it out while it sat unused, which the next cleanup
+  /// would wait for. Called as a recording starts, so it is over before the words are there. Gives the bytes it covered.
+  @discardableResult public func bringBack() -> Int {
+    let page = Int(getpagesize())
+    return (model.model.parameters().flattened().map(\.1) + (shared?.cache.flatMap(\.state) ?? [])).reduce(0) { total, array in
+      let backing = array.asData(access: .noCopy)
+      // a cache's array is a part of a larger one: from its first element to its last
+      let last = zip(backing.shape, backing.strides).reduce(0) { $0 + ($1.0 - 1) * $1.1 }
+      let bytes = backing.data.isEmpty ? 0 : (last + 1) * array.itemSize
+      guard bytes >= page else { return total }
+      let start = backing.data.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) }, offset = Int(start) % page
+      let first = UnsafeRawPointer(bitPattern: start - UInt(offset))
+      // locking reads every page in; none is kept locked
+      guard mlock(first, offset + bytes) == 0 else { return total }
+      munlock(first, offset + bytes)
+      return total + bytes
+    }
+  }
+
   public func reply(to chunk: String, mode: CleanupMode, vocabulary: [String]) throws -> CleanupReply {
     defer { Memory.clearCache() }  // hold the model between cleanups, not what generating freed
     let prompt = try prompt(chunk, mode, vocabulary)
