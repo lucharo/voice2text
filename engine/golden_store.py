@@ -1,4 +1,4 @@
-"""What v2t/config.py makes of made-up dictionaries and histories, for the Swift engine's tests to match (V2TStoreTests).
+"""What v2t/config.py makes of made-up dictionaries, histories and settings, for the Swift engine's tests to match (V2TStoreTests).
 
     uv run --no-project --python 3.12 --with 'numpy<2.4' python engine/golden_store.py
 
@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from unittest import mock
 
@@ -18,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 GOLDEN = HERE / "Tests/V2TStoreTests/golden.json"
 sys.path.insert(0, str(HERE.parent))
 
-from v2t import config  # noqa: E402
+from v2t import config, hotkeys  # noqa: E402
 
 # (dictionary.txt or None for no file, terms added, replacements added, dictated texts)
 DICTIONARIES = [
@@ -110,10 +111,125 @@ def history(grown, added) -> dict:
         return {"grown": grown, "after": after, "added": added, "records": config.read_history()}
 
 
+APPS = '''[cleanup]
+enabled = true  # keep this
+per_app = true
+
+[cleanup.apps]
+ghostty = "cleanup"
+  "Visual Studio Code" = "none"   # mine
+"com.apple.Terminal" = 'cleanup'
+
+[mine]
+other = [1, 2.5,
+  "x"]  # a list
+'''
+TRICKY = '''# top
+[cleanup] # See [cleanup.apps]
+mode = "casual"
+notes = \"\"\"
+mode = "strict"
+[hotkey]
+\"\"\"
+# the end of cleanup
+
+
+["profile.name"]
+mode = "strict"
+when = 2026-12-23T10:00:00
+[[extra]]
+mode = "keep"
+[hotkey]
+key = 'fn'    # held
+'''
+# (config.toml or None for no file, (setting, value) pairs set together)
+SETTINGS = [
+    (None, []),
+    (None, [("cleanup.mode", "strict")]),
+    (None, [("cleanup.apps.Slack", "none"), ("transcription.favour_dictionary", "false"), ("behavior.keep_audio_count", "0")]),
+    ("", [("transcription.model", '/models/whisper-🎙️-"ünï"\\x\t')]),
+    ('[cleanup]\nmode = "casual"', [("cleanup.engine", "ollama"), ("cleanup.mode", "strict")]),
+    ('\r\n[hotkey]\r\nkey = "fn"\r\n\r\n', [("hotkey.key", "Shift + Command+U"), ("audio.sample_rate", "48000")]),
+    ('[transcription]\nfavour_dictionary = false\nfuture = {a = 1, b.c = [true]}\n[wake]\nphrase = "hey 你好"\n', [("wake.silence_s", "60")]),
+    ("['cleanup']\n\"mode\" = 'casual' # c\n", [("cleanup.mode", "strict")]),
+    ('[ cleanup . apps ]\nSlack = "none"\n', [("cleanup.enabled", "false")]),
+    (TRICKY, [("cleanup.mode", "strict"), ("cleanup.enabled", "false"), ("hotkey.key", "ctrl+alt+f20"), ("ollama.url", "http://x")]),
+    (APPS, [("cleanup.apps.Ghostty", "none")]),
+    (APPS, [("cleanup.apps.visual studio code", "default"), ("cleanup.apps.com.apple.Terminal", ""), ("cleanup.apps.Mail.app", "cleanup")]),
+    (APPS, [(f"cleanup.apps.{app}", "default") for app in ("ghostty", "visual studio code", "com.apple.Terminal")]),
+    (APPS, [("cleanup.apps.Nothing", "default")]),
+    ('[cleanup.apps]\nSlack = "none"\nslack = "none"\nMail = "none"\nSLACK = "none"\n', [("cleanup.apps.Slack", "cleanup")]),
+    # a wrong value is put right by setting it, and stops a change to anything else
+    ('[cleanup]\nmode = "stricts"\n', [("cleanup.mode", "strict")]),
+    ('[cleanup]\nmode = "stricts"\n', [("hotkey.key", "cmd_r")]),
+    ('[cleanup.apps]\nSlack = "bogus"\n', [("cleanup.apps.Slack", "default")]),
+    # refused, and the file left as it was
+    *[('[cleanup]\nmode = "casual"  # c\n', pairs) for pairs in (
+        [("cleanup.mode", "loose")], [("cleanup.enabled", "yes")], [("cleanup.nothing", "1")], [("nothing", "1")],
+        [("cleanup.enabled", "false"), ("audio.sample_rate", "0")], [("audio.sample_rate", "fast")], [("wake.silence_s", "61")],
+        [("wake.silence_s", "0")], [("behavior.keep_audio_count", "-1")], [("wake.phrase", "one two three four five")],
+        [("wake.phrase", "?!")], [("wake.phrase", "开始听写我的声音吧")], [("hotkey.key", "u")], [("hotkey.key", "shift+u")],
+        [("hotkey.key", "cmd+cmd+u")], [("hotkey.key", "cmd+v")], [("hotkey.key", "")], [("hotkey.key", "cmd+")],
+        [("transcription.preview_language", "xx")], [("cleanup.apps.Slack", "magic")], [("cleanup.apps. ", "none")],
+        [("transcription.backend", "bark")],
+    )],
+    ('cleanup = {mode = "casual"}\n', [("cleanup.engine", "ollama")]),
+    ("[cleanup]\nmode = \n", [("cleanup.mode", "strict")]),
+    *[(text, []) for text in (
+        "[cleanup]\nenabled = 1\n", "[audio]\nsample_rate = 16000.0\n", "[audio]\nsample_rate = true\n", "[ollama]\nurl = 5\n",
+        "[hotkey]\nkey = 5\n", '[cleanup]\napps = "none"\n', '[cleanup.apps]\n" " = "none"\n', "[cleanup.apps]\nSlack = 1\n",
+        '[behavior]\nkeep_last_audio = "true"\n', "[transcription]\nmodel = 2026-01-01\n",
+        '[wake]\nphrase = "cafe\u0301 olé, 2½"\n',
+    )],
+]
+
+# (settings, app name, bundle ID): whether a dictation there is cleaned
+APP_MODES = [
+    (changes, name, bundle)
+    for changes in (
+        [], [("cleanup.enabled", "false")], [("cleanup.per_app", "false")],
+        [("cleanup.apps.ghostty", "cleanup"), ("cleanup.apps.COM.apple.mail", "none")],
+    )
+    for name, bundle in (
+        ("Ghostty", None), (" ghostty ", "x.y"), ("Mail", "com.apple.mail"), (None, "com.apple.Terminal"), ("Mail", None),
+        (None, None), ("", ""),
+    )
+]
+
+
+def settings(text, pairs) -> dict:
+    with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"V2T_HOME": home}):
+        os.environ.pop("V2T_CONFIG", None)
+        file = config.config_path()
+        if text is not None:
+            file.write_bytes(text.encode())
+        try:
+            values = config.settings(config.set_values(pairs) if pairs else config.load())
+        except (SystemExit, tomllib.TOMLDecodeError):
+            values = None  # refused
+        after = file.read_bytes().decode() if file.exists() else None
+        assert values is not None or after == text
+        return {"text": text, "set": pairs, "values": values, "after": after}
+
+
+def app_mode(changes, name, bundle) -> dict:
+    with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"V2T_HOME": home}):
+        os.environ.pop("V2T_CONFIG", None)
+        mode, why = config.processing_mode_for_app(config.set_values(changes), name, bundle)
+        return {"set": changes, "name": name, "bundle": bundle, "cleans": mode == "cleanup", "why": why}
+
+
 def golden() -> dict:
     return {
         "dictionaries": [dictionary(*case) for case in DICTIONARIES],
         "histories": [history(*case) for case in HISTORIES],
+        "settings": [settings(*case) for case in SETTINGS],
+        "app_modes": [app_mode(*case) for case in APP_MODES],
+        "raw_apps": {"names": sorted(config._DEFAULT_RAW_NAMES), "bundles": sorted(config._DEFAULT_RAW_BUNDLES)},
+        "hotkeys": {
+            "keys": hotkeys.KEY_CODES, "flags": hotkeys.MODIFIERS, "held": hotkeys.PRESETS,
+            "reserved": hotkeys._RESERVED, "languages": sorted(config.LANGUAGES),
+        },
     }
 
 
