@@ -1,0 +1,133 @@
+import Foundation
+import V2TCore
+import V2TStore
+
+/// v2t at work: it hears the hotkey, and does what the Mac app and `v2t` ask of a running engine with a signal, as Python's
+/// does (`run` in v2t/app.py).
+public final class Engine: Sendable {
+  public struct Failure: Error, CustomStringConvertible { public let description: String }
+  public enum End: Sendable { case stop, restart }
+
+  /// Makes what hears the hotkey: whether that starts nothing just now, and who gets the commands.
+  public typealias Hearing = @Sendable (Hotkey, @escaping @Sendable () -> Bool, @escaping @Sendable (DictationCommand) -> Void)
+    -> any HotkeySource
+
+  private let folder: StoreFolder, models: any Models, recorder: Recorder, keys: any HotkeySource
+  private let asked: AsyncStream<Request>, ask: AsyncStream<Request>.Continuation
+  enum Request: Sendable { case reload, undo, restart, end(End) }
+
+  /// Throws where the settings do not load.
+  public init(
+    in folder: StoreFolder, version: String, models: any Models, microphone: any AudioInput, desktop: any Desktop, hearing: Hearing
+  ) throws {
+    (self.folder, self.models) = (folder, models)
+    (asked, ask) = AsyncStream.makeStream()
+    let settings = try Settings.read(in: folder), link = Link()
+    recorder = Recorder(
+      Self.equipment(settings, models), in: folder, version: version, microphone: microphone, desktop: desktop
+    ) { link.keys?.end($0) ?? false }
+    keys = hearing(settings.hotkey, { folder.hotkeyIsPaused }) { [recorder] in recorder.perform($0) }
+    link.keys = keys
+  }
+
+  /// Runs until a signal or `request` ends it. Throws where the hotkey cannot be heard.
+  public func run() async throws -> End {
+    let meanings: [(Int32, Request)] = [
+      (SIGHUP, .reload), (SIGUSR1, .undo), (SIGUSR2, .restart), (SIGTERM, .end(.stop)), (SIGINT, .end(.stop)),
+    ]
+    let signals = meanings.map { number, meaning in
+      signal(number, SIG_IGN)  // else it ends the process before the source below hears of it
+      let source = DispatchSource.makeSignalSource(signal: number, queue: .global(qos: .userInitiated))
+      source.setEventHandler { [ask] in ask.yield(meaning) }
+      source.activate()
+      return source
+    }
+    let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+    timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(500))
+    timer.setEventHandler { [keys] in keys.keepOn() }
+    timer.activate()
+    defer {
+      timer.cancel()
+      for source in signals { source.cancel() }
+    }
+    guard keys.start() else {
+      throw Failure(description: "macOS does not let v2t hear the hotkey: it needs the Accessibility permission")
+    }
+
+    var end = End.stop
+    requests: for await request in asked {
+      switch request {
+      case .reload: reload()
+      case .undo: keys.undo()
+      case .restart: recorder.whenDone { [ask] in ask.yield(.end(.restart)) }  // not in the middle of a dictation
+      case .end(let how):
+        end = how
+        break requests
+      }
+    }
+    keys.stop()
+    await recorder.finish()
+    return end
+  }
+
+  func request(_ request: Request) { ask.yield(request) }
+
+  /// Takes config.toml as it is now. Only a model that has changed is loaded again, once the old one is gone, even one that
+  /// was still loading: a Mac with 16 GB does not hold both.
+  private func reload() {
+    let settings: Settings
+    do { settings = try Settings.read(in: folder) } catch {
+      log("The settings do not load, so the old ones stay: \(error)")
+      return recorder.report("config.toml does not load, so the old settings stay: \(error)")
+    }
+    keys.use(settings.hotkey)
+    recorder.change { [models] old, writing in Self.equipment(settings, models, after: old, writing) }
+  }
+
+  private static func equipment(
+    _ settings: Settings, _ models: any Models, after old: Equipment? = nil, _ writing: Task<Void, Never>? = nil
+  ) -> Equipment {
+    let speech = models.speech(for: settings), cleanup = settings.cleanupEnabled ? models.cleanup(for: settings) : nil
+    var heard: Task<any SpeechModel, any Error>?, cleaned: Task<any CleanupModel, any Error>?
+    if let old, old.speechName == speech.name, !old.speechFailed { heard = old.speech }
+    if let old, old.cleanerName == cleanup?.name, !old.cleanerFailed { cleaned = old.cleaner }
+    let listener = heard ?? load(speech, after: writing, old?.speech)
+    let cleaner = cleanup.map { cleaned ?? load($0, after: writing, old?.cleaner) }
+    var equipment = Equipment(settings: settings, speech: listener, cleaner: cleaner)
+    (equipment.speechName, equipment.speechLabel, equipment.previews) = (speech.name, speech.label, speech.previews)
+    (equipment.cleanerName, equipment.cleanerLabel) = (cleanup?.name ?? "", cleanup?.label ?? "")
+    equipment.wake = { cleans in
+      async let _: Void = { if let model = try? await listener.value { await speech.wake(model) } }()
+      if cleans, let cleanup, let model = try? await cleaner?.value { await cleanup.wake(model) }
+    }
+    return equipment
+  }
+
+  private static func load<Model>(
+    _ choice: ModelChoice<Model>, after writing: Task<Void, Never>?, _ old: Task<Model, any Error>?
+  ) -> Task<Model, any Error> {
+    // a task of its own, which lets go of the old model as it ends
+    let isFree = Task(priority: .userInitiated) {
+      await writing?.value
+      _ = await old?.result
+    }
+    return Task(priority: .userInitiated) {
+      await isFree.value
+      try Task.checkCancellation()
+      let began = ProcessInfo.processInfo.systemUptime
+      do {
+        let model = try await choice.load()
+        log("\(choice.label) loaded (\(String(format: "%.1fs", ProcessInfo.processInfo.systemUptime - began)))")
+        return model
+      } catch {
+        if !Task.isCancelled { log("\(choice.label) did not load: \(error)") }
+        throw error
+      }
+    }
+  }
+}
+
+/// The recorder asks the keys, which send to the recorder.
+private final class Link: @unchecked Sendable {  // set before the first command
+  weak var keys: (any HotkeySource)?
+}

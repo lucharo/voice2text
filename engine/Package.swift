@@ -29,7 +29,13 @@ let package = Package(
     // Sources/V2TStore/Shared links to the files the Mac and iPhone apps compile, in v2t/native/dictionary
     .target(name: "V2TStore", dependencies: ["CSQLite"]),
     .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
-    .target(name: "V2TDictation", dependencies: ["V2TStore"]),
+    .target(
+      name: "V2TDictation",
+      dependencies: [
+        "V2TCore", "V2TStore",
+        .product(name: "V2TCleanup", package: "V2TKeyboardCore"),
+        .product(name: "V2TPieces", package: "V2TKeyboardCore"),
+      ]),
     .testTarget(name: "V2TDictationTests", dependencies: ["V2TDictation"]),
     .testTarget(name: "V2TStoreTests", dependencies: ["V2TStore"], resources: [.copy("golden.json")]),
     .target(

@@ -23,6 +23,7 @@ public actor Parakeet: SpeechModel {
   /// Samples of silence put before each piece.
   let lead: Int
   var favoured: FavouredTerms?
+  private var terms: [String] = []
   private var pinned: [PinnedFiles]
   private var lastUsed: ContinuousClock.Instant
 
@@ -111,8 +112,12 @@ public actor Parakeet: SpeechModel {
     return try ContinuousClock().measure { _ = try decode([Float](repeating: 0, count: 16_000)[...]) }
   }
 
-  /// Bark favours nothing: its joint model names only its best token.
-  public func favour(_ terms: [String]) { favoured = namesCandidates ? FavouredTerms(terms, vocab: vocab) : nil }
+  /// Called before every dictation; only other terms than the last take any time. Bark favours nothing: its joint model names
+  /// only its best token.
+  public func favour(_ terms: [String]) {
+    guard namesCandidates, terms != self.terms else { return }
+    (self.terms, favoured) = (terms, FavouredTerms(terms, vocab: vocab))
+  }
   private var namesCandidates: Bool { jointModel.modelDescription.outputDescriptionsByName["top_k_ids"] != nil }
 
   private func decode(_ samples: ArraySlice<Float>) throws -> String {
