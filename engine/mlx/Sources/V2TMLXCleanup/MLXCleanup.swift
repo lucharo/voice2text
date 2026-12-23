@@ -32,11 +32,7 @@ public actor MLXCleanup: CleanupModel {
       let last = zip(backing.shape, backing.strides).reduce(0) { $0 + ($1.0 - 1) * $1.1 }
       let bytes = backing.data.isEmpty ? 0 : (last + 1) * array.itemSize
       guard bytes >= page else { return total }
-      let start = backing.data.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) }, offset = Int(start) % page
-      let first = UnsafeRawPointer(bitPattern: start - UInt(offset))
-      // locking reads every page in; none is kept locked
-      guard mlock(first, offset + bytes) == 0 else { return total }
-      munlock(first, offset + bytes)
+      backing.data.withUnsafeBytes { pageIn(UnsafeRawBufferPointer(start: $0.baseAddress, count: bytes)) }
       return total + bytes
     }
   }
