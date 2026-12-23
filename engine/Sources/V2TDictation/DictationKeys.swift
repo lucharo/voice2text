@@ -174,7 +174,9 @@ public struct DictationKeys: Sendable {
     }
   }
 
+  /// Once for each press: its key may come up later than its modifiers, when another hotkey is already held.
   private mutating func releaseChord(at now: Double) {
+    guard chordModifiers != nil else { return }
     chordModifiers = nil
     release(at: now)
   }
