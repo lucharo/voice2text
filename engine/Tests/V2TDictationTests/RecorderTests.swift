@@ -286,11 +286,20 @@ import V2TCore
       desk.microphone.send(speech(1...1))
       var settings = Settings()
       settings.cleanupEnabled = false
-      desk.use(desk.equipment(settings, speech: Task { throw Failed(description: "gone") }))
+      let loading = Gate()
+      desk.use(
+        desk.equipment(
+          settings,
+          speech: Task {
+            await loading.pass()
+            throw Failed(description: "gone")
+          }))
       desk.hand.release()
       try await desk.reaches("idle")
       try desk.expect(["outcome": "pasted", "processing_mode": "cleanup"])
       #expect(desk.status["cleanup"] == "off")
+      await loading.open()
+      try await desk.reaches("error")
       try await desk.dictate(speech(2...2))
       try await desk.reaches("error")
     }
