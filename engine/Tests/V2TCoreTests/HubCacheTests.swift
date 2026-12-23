@@ -17,7 +17,7 @@ private let model = HubModel(
 private let small = model.files[0].hash, large = model.files[1].hash
 
 /// A made-up Hugging Face, one per test, told apart by its host name.
-private final class Hub: URLProtocol, @unchecked Sendable {
+private final class Hub: URLProtocol {
   struct Server {
     var weights = V2TCoreTests.weights
     var sends = [Int.max]  // how many bytes each answer for the weights gets out before the connection drops; the last repeats
@@ -139,7 +139,8 @@ private final class Seen: @unchecked Sendable {
   try await withCache("dead", .init(sends: [30_000, 0])) { cache, home in
     await #expect(throws: URLError.self) { try await cache.download(model) }
     #expect(cache.folder(of: model) == nil)
-    #expect(try Data(contentsOf: home.appendingPathComponent("blobs/\(large).incomplete")) == weights.prefix(30_000))
+    let left = try Data(contentsOf: home.appendingPathComponent("blobs/\(large).incomplete"))
+    #expect(left == weights.prefix(30_000))
   }
 }
 
@@ -158,7 +159,8 @@ private final class Seen: @unchecked Sendable {
   try await withCache("damaged", .init(weights: Data(repeating: 1, count: 100_000))) { cache, home in
     await #expect(throws: HubCache.Failure.damaged(model.files[1].path)) { try await cache.download(model) }
     #expect(cache.folder(of: model) == nil)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("blobs").path) == [small])
+    let kept = try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("blobs").path)
+    #expect(kept == [small])
   }
 }
 
