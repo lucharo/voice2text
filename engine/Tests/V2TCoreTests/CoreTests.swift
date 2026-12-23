@@ -6,7 +6,7 @@ import V2TPieces
 @testable import V2TCore
 
 /// golden.json holds what v2t's Python does with the same made-up inputs (golden.py).
-private struct Golden: Decodable {
+struct Golden: Decodable {
   struct Pieces: Decodable { let stretches: [[Int]], ends: [Int] }
   struct TDT: Decodable { let answers: [[[Int]]], tokens: [Int], fed: [Int], text: String }
   struct Favoured: Decodable {
@@ -19,8 +19,9 @@ private struct Golden: Decodable {
     let text: String, mode: String, vocabulary: [String], chunks: [String], replies: [Reply], clean: String
     let stats: [String: Int]
   }
+  struct Ollama: Decodable { let chunk: String, mode: String, vocabulary: [String], request: String }
   let pieces: [Pieces], tdt: [TDT], favoured: [Favoured], pieces_favoured: [String], lookup: [Lookup], cleanup: [Cleanup]
-  let vocab: [String: String]
+  let ollama: [Ollama], vocab: [String: String]
 
   static let shared = try! JSONDecoder().decode(
     Golden.self, from: Data(contentsOf: Bundle.module.url(forResource: "golden", withExtension: "json")!))
@@ -70,11 +71,12 @@ private actor Replying: CleanupModel {
   let replies: [CleanupReply]
   var chunks: [String] = [], modes: Set<CleanupMode> = [], vocabularies: Set<[String]> = []
   init(_ replies: [CleanupReply]) { self.replies = replies }
+  struct NoMore: Error {}
   func reply(to chunk: String, mode: CleanupMode, vocabulary: [String]) throws -> CleanupReply {
     chunks.append(chunk)
     modes.insert(mode)
     vocabularies.insert(vocabulary)
-    guard chunks.count <= replies.count else { throw CocoaError(.featureUnsupported) }
+    guard chunks.count <= replies.count else { throw NoMore() }
     return replies[chunks.count - 1]
   }
 }
@@ -102,6 +104,12 @@ private actor Replying: CleanupModel {
     #expect(report.piecesAtFinish == 1)
     #expect(!report.fellBack)
   }
+}
+
+@Test func givesAPieceTooShortToHearSilenceAfterIt() {
+  #expect(padded([0.5, 0.25]) == [0.5, 0.25] + [Float](repeating: 0, count: 7_998))
+  let piece = [Float](repeating: 0.5, count: 8_001)
+  #expect(padded(piece[...]) == piece)
 }
 
 @Test func decodesTokensAsPythonDoes() {
@@ -168,7 +176,7 @@ private actor Replying: CleanupModel {
   let model = Replying([CleanupReply(first.replacingOccurrences(of: "one", with: "One"))])
   let (text, report) = await model.clean(first + " five six.", mode: .strict)
   #expect(text == first.replacingOccurrences(of: "one", with: "One") + " five six.")
-  #expect(report == CleanupReport(chunks: 2, failed: 1))
+  #expect(report == CleanupReport(chunks: 2, failed: 1, failure: "NoMore()"))
 }
 
 @Test func asksTheModelNothingMoreOnceCancelled() async {
@@ -179,6 +187,6 @@ private actor Replying: CleanupModel {
   }
   let (text, report) = await task.value
   #expect(text == "hello")
-  #expect(report == CleanupReport(chunks: 1, failed: 1))
+  #expect(report == CleanupReport(chunks: 1, failed: 1, failure: "CancellationError()"))
   #expect(await model.chunks == [])
 }

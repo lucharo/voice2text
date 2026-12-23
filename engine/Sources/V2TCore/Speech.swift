@@ -19,6 +19,11 @@ extension SpeechModel {
   }
 }
 
+/// A piece with silence after it up to half a second: some models refuse one too short to hear.
+public func padded(_ piece: ArraySlice<Float>) -> [Float] {
+  piece + [Float](repeating: 0, count: max(0, 8_000 - piece.count))
+}
+
 extension PieceCutter {
   /// The Mac's cuts: 12 s pieces, each ending at the quietest moment within 3 s of its mark (v2t/coreml.py).
   public static let mac = PieceCutter(searchSeconds: 3)

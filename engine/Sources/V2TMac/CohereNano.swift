@@ -25,14 +25,9 @@ public struct CohereNano: SpeechModel {
   public func transcribe(_ samples: [Float]) async throws -> String {
     var texts: [String] = []
     for range in cutter.ranges(in: samples) {
-      let text = try await engine.transcribe(Self.padded(samples[range]), language: language)
+      let text = try await engine.transcribe(padded(samples[range]), language: language)
       if !text.isEmpty { texts.append(text) }
     }
     return texts.joined(separator: " ")
-  }
-
-  /// A piece with silence after it up to half a second, as on the iPhone: FluidAudio refuses one too short to hear.
-  static func padded(_ piece: ArraySlice<Float>) -> [Float] {
-    piece + [Float](repeating: 0, count: max(0, 8_000 - piece.count))
   }
 }

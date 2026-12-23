@@ -2,9 +2,11 @@ import Foundation
 import V2TCore
 import V2TMac
 
-/// The command line shared by the speech-only tool and the one with cleanup. `clean` turns a transcript into the
-/// fields to add to its line. See README.md for the flags and the lines printed.
-public func runEngine(_ arguments: [String], clean: ((String) async throws -> [String: Any])? = nil) async throws {
+/// The command line shared by the speech-only tool and the one with MLX's models. `speech` loads a speech
+/// model other than this package's own; `clean` turns a transcript into the fields to add to its line. See README.md for the flags and the lines printed.
+public func runEngine(
+  _ arguments: [String], speech: (() async throws -> any SpeechModel)? = nil, clean: ((String) async throws -> [String: Any])? = nil
+) async throws {
   var nano = false, bark: URL?, models: URL?, short: URL?, terms: [String] = [], serve = false, files: [String] = []
   var rest = arguments[...]
   while let argument = rest.popFirst() {
@@ -19,12 +21,12 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
     }
   }
   guard serve || !files.isEmpty else {
-    throw EngineError("usage: [--nano | --bark FOLDER | [--models FOLDER] [--short ENCODER]] [--favour TERMS] (--serve | FILE...)")
+    throw EngineError("usage: [--nano | --bark FOLDER | [--models FOLDER] [--short ROOT]] [--favour TERMS] (--serve | FILE...)")
   }
 
   let loading = now()
   let model: any SpeechModel =
-    if nano { try await CohereNano() } else if let bark { try await loadBark(under: bark) } else {
+    if let speech { try await speech() } else if nano { try await CohereNano() } else if let bark { try await loadBark(under: bark) } else {
       try await loadParakeet(models: models, short: short)
     }
   await model.favour(terms)
@@ -62,18 +64,17 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
 
 private func loadBark(under root: URL) async throws -> Parakeet {
   guard #available(macOS 15, *) else { throw EngineError("Bark 3.0 Pro needs macOS 15") }
-  return try await Parakeet(bark: Parakeet.barkFolder(under: root))
+  let model = try await Parakeet(bark: Parakeet.barkFolder(under: root))
+  try await model.addShortWindows(under: root)
+  return model
 }
 
 private func loadParakeet(models: URL?, short: URL?) async throws -> Parakeet {
   let folder = if let models { models } else { try await Parakeet.folder() }
   let parakeet = try Parakeet(models: folder)
-  guard var short else { return parakeet }
-  if short.pathExtension != "mlmodelc" {
-    guard let made = try await Parakeet.shortEncoder(for: folder, under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
-    short = made
+  if let short {
+    guard try await parakeet.addShortWindows(under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
   }
-  for window in ShortWindow.allCases { try await parakeet.add(window, from: short) }
   return parakeet
 }
 
