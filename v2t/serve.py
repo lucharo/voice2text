@@ -131,6 +131,7 @@ class Engine:
         self.label = backends.short_model(self.model)
         self.ready = threading.Event()
         self.stt = None
+        self.short_windows = None  # adds Core ML's shorter windows between requests (coreml.ShortWindows)
         self.cleaner = None
         self._jobs: queue.Queue = queue.Queue()
         # a daemon thread, so a stop while a model loads or downloads does not wait for it
@@ -138,7 +139,14 @@ class Engine:
 
     def _work(self) -> None:
         while True:
-            fn, args, future = self._jobs.get()
+            try:
+                fn, args, future = self._jobs.get(timeout=0.5 if self.short_windows is not None else None)
+            except queue.Empty:
+                if self.short_windows.ready():
+                    self.short_windows.add()
+                elif not self.short_windows.waiting:
+                    self.short_windows = None  # all added, or left out
+                continue
             if future.set_running_or_notify_cancel():
                 try:
                     future.set_result(fn(*args))
@@ -154,6 +162,8 @@ class Engine:
         return self._submit(self._load)
 
     def _load(self) -> None:
+        from . import backends
+
         stt = self.make_stt(self.cfg.backend, self.cfg.stt_model)
         # one second of silence through the model: the first decode builds its kernels (and mlx-whisper loads its
         # weights only then), so the first request does not pay for it, and a model that cannot run fails the start
@@ -169,7 +179,13 @@ class Engine:
                     w.writeframes(silence.astype("<i2").tobytes())
                 stt.transcribe(f.name)
         self.stt = stt
+        self.short_windows = backends.add_short_windows(stt)
         self.ready.set()
+
+    def close(self) -> None:
+        """End a helper process still at work."""
+        if self.short_windows is not None:
+            self.short_windows.close()
 
     def transcribe(self, data: bytes, filename: str, cleanup: bool = False) -> tuple[str, float]:
         """The text, and the seconds of audio when known; waits its turn."""
@@ -439,6 +455,7 @@ def cmd_serve(argv: list[str]) -> int:
         return 130
     finally:
         server.server_close()
+        engine.close()
     if failure:
         error = failure[0]
         message = error.code if isinstance(error, SystemExit) else f"{type(error).__name__}: {error}"

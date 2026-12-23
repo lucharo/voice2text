@@ -18,7 +18,7 @@ curl -fsSL https://v2t.luischav.es/install.sh | sh
 
 Or download `Voice2Text.dmg` from the [latest release](https://github.com/lucharo/voice2text/releases/latest), drag **Voice2Text** to Applications, and open it — setup installs the local engine automatically. For terminal-only use, run `uv tool install --python 3.13 --compile-bytecode voice2text && v2t` and hold **Fn**.
 
-[Documentation](https://v2t.luischav.es/) · [Getting started](https://v2t.luischav.es/getting-started/) · [Mac app](https://v2t.luischav.es/guide/) · [iPhone & iPad](https://v2t.luischav.es/iphone/) · [CLI & API](https://v2t.luischav.es/reference/cli/) · [Benchmarks](https://v2t.luischav.es/benchmarks/) · [Help](https://v2t.luischav.es/faq/)
+[Documentation](https://v2t.luischav.es/) · [Getting started](https://v2t.luischav.es/getting-started/) · [Mac app](https://v2t.luischav.es/guide/) · [iPhone & iPad](https://v2t.luischav.es/iphone/) · [CLI & API](https://v2t.luischav.es/reference/cli/) · [Benchmarks](https://v2t.luischav.es/benchmarks/) · [Speech engines and hardware](https://v2t.luischav.es/engines/) · [Help](https://v2t.luischav.es/faq/)
 
 ## Built with voice2text
 
@@ -30,4 +30,4 @@ Contributors: `uv sync`, then `just check`. See the [maintainer docs](https://v2
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-12-13 · verified against code._
+_Last reviewed: 2026-12-23 · verified against code._

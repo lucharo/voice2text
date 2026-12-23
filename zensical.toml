@@ -28,6 +28,7 @@ nav = [
   { "Configuration" = "reference/config.md" },
   { "Benchmarks" = "benchmarks.md" },
   { "How it works" = "how-it-works.md" },
+  { "Speech engines and hardware" = "engines.md" },
   { "Privacy" = "privacy.md" },
   { "Help" = "faq.md" },
   { "Maintainers" = "maintainers/index.md" },

@@ -92,7 +92,8 @@ across a panel, not between panels.
 - **The Nemotron live preview uses about 1.2 GB less memory and half the disk**, and 0.89 of the time
   ([#336](https://github.com/lucharo/voice2text/pull/336)).
 - **The most accurate models are still the slowest.** Qwen3-ASR 1.7B catches 88% of dictionary terms
-  against 66% for the default with cleanup, and Cohere Transcribe 2 Nano does best in Tube noise, but both
+  against 66% for the default with cleanup (measured before the default used your
+  dictionary while listening, on other dictations than the figures in [Speech engines](engines.md#what-makes-it-quick)), and Cohere Transcribe 2 Nano does best in Tube noise, but both
   take 2 to 6 times as long, and Cohere Transcribe 2 Nano is not a v2t option on the Mac
   ([#70](https://github.com/lucharo/voice2text/issues/70#issuecomment-7674453605),
   [#289](https://github.com/lucharo/voice2text/pull/289)).
@@ -163,7 +164,7 @@ recordings, and from twelve real London Underground recordings ([#279](https://g
 - Real Tube noise is much harder. At −10 dB, v2t's default (Parakeet v3, Core ML) makes 43.6%
   errors on the Tube sets, against 23.5% on DEMAND's.
 - Cohere Transcribe 2 Nano holds up best on the Mac: 8.9 points fewer errors than the default at
-  −10 dB on the Tube sets, level with Wispr Flow's cloud service. It is not a v2t option yet.
+  −10 dB on the Tube sets, level with Wispr Flow's cloud service. The iPhone app offers it; the Mac app does not yet.
 - A denoiser (DeepFilterNet 3) before the model never helps: it changes little down to 5 dB and
   adds errors at 0 dB and below.
 
@@ -196,4 +197,4 @@ autocorrect kept **89%** (90 applied, 10 taken back), and median key-to-suggesti
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-12-13 · verified against code and bundled Mac intake snapshot._
+_Last reviewed: 2026-12-23 · verified against code and bundled Mac intake snapshot._
