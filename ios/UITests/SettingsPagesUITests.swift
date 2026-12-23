@@ -68,7 +68,9 @@ import XCTest
     XCTAssertTrue(nano.exists && own.exists, app.debugDescription)
     XCTAssertTrue(nano.label.contains("454 MB"), nano.label)
     XCTAssertNotEqual(own.isSelected, nano.isSelected)
-    XCTAssertTrue(app.staticTexts["With Cohere Nano, Dictate in the keyboard is off."].exists, app.debugDescription)
+    let limit = app.staticTexts["With Cohere Nano, Dictate in the keyboard is off."]
+    reveal(limit, in: app)  // under the card, below the fold
+    XCTAssertTrue(limit.exists, app.debugDescription)
     shot("settings-advanced-speech-model")
   }
 
