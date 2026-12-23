@@ -208,10 +208,10 @@ hf download FluidInference/nemotron-labs-unified-asr-0.6b-coreml --local-dir ~/.
   --include 'coreml/nemotron_unified_encoder.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_int8.mlmodelc/*' \
   --include 'coreml/nemotron_unified_encoder_streaming_70_7_7.mlmodelc/*' --include 'coreml/nemotron_unified_encoder_streaming_70_2_5.mlmodelc/*'
 .venv/bin/python utils/asr_grid/grid.py run --system nemotron-unified --set fleurs-es
-# Cohere Transcribe 2 Nano's Core ML port (grid.COHERE_NANO_DIR): the x*x encoder and decoder
+# Cohere Transcribe 2 Nano's Core ML port (grid.COHERE_NANO_DIR); the helper loads v5 of a decoder before v4
 hf download FluidInference/cohere-transcribe-2.0-nano-coreml --local-dir ~/.v2t/eval/grid-models/cohere-transcribe-2-nano-coreml \
   --include 'q8/vocab.json' --include 'q8/cohere_encoder_v3.mlmodelc/*' \
-  --include 'q8/cohere_decoder_cache_external_v4.mlmodelc/*' --include 'f16/vocab.json' \
+  --include 'q8/cohere_cross_kv.mlmodelc/*' --include 'q8/cohere_decoder_cache_external_v5_int8.mlmodelc/*' --include 'f16/vocab.json' \
   --include 'f16/cohere_encoder_v3.mlmodelc/*' --include 'f16/cohere_decoder_cache_external_v4.mlmodelc/*'
 .venv/bin/python utils/asr_grid/grid.py run --system cohere-transcribe-2-nano-coreml --set ls-clean
 ```
@@ -524,6 +524,24 @@ but not its Voice Arena ZER (53.6% either way), so it keeps the shipped prompt.
   weights the Neural Engine holds, so it is not comparable with MLX's. A long stream can fail
   with Core ML's "ANE op async execution has timed out"; the grid then restarts the helper,
   retries the clip once and marks the row `retried`.
+- **FluidAudio 0.18.8 (7e73ea3) against 55f65d9**, the iPhone app's revision until 23 Dec 2026: the app's two models over
+  the three short sets and Voice Arena (601 clips each), both builds of `fa_helper` taking each clip one after the other on
+  Max (M1 Max, 64 GB), first one build leading and then the other. Max was busy, so decode times are given only as the median of
+  each clip's own ratio. No set got worse beyond its 95% interval:
+
+  | Words wrong, before → after | ls-clean | ls-other | fleurs-es | Voice Arena | Decode time, after / before |
+  |---|--:|--:|--:|--:|--:|
+  | Nemotron Unified INT8 | 1.68 → 1.68% | 3.35 → 3.39% | 3.36 → 3.38% | 3.02 → 2.95% | 0.77 to 0.81 |
+  | Parakeet v3 | 1.90 → 1.90% | 3.91 → 3.91% | 4.10 → 4.01% | 2.86 → 2.69% | 0.89 to 0.91 |
+
+  The text changes mostly at the end of a clip, where Nemotron used to drop the full stop or question mark: 396 of its 601
+  texts ended in one before and 492 do now (Parakeet: 543 and 555). The first load after a fresh start took 28 s before and
+  after with Nemotron, 56 and 31 s with Parakeet. Not repeated on an iPhone.
+- **Nano's decoder v5 against v4**, both int8, on FluidAudio 0.18.8: the same words within 0.03 points on FLEURS Spanish and
+  Voice Arena (301 clips, 2 worse and none better), with a decode 0.69 times as long (median of the clips' ratios, the two decoders in turn on each clip). Every Nano row above ran v4.
+  With no language given (`"lang": "auto"`) it finds the language itself: ls-clean 1.45 → 1.45%, ls-other 3.27 → 3.35%,
+  fleurs-es 3.62 → 3.72%, Voice Arena 2.17 → 2.14%. On 1.5 and 3 s cuts of 75 English and 75 Spanish clips, no text
+  changed by more than a word.
 - **RTF** is compute over audio. A streaming system needs it well under 1 to keep up live.
 - Streaming sessions are fed 0.5 s at a time and drained between feeds; the drain for mlx-audio
   sessions reads their queue state, which is pinned to mlx-audio 0.5.7.

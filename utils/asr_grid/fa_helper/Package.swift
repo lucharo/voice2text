@@ -9,13 +9,13 @@ let package = Package(
     name: "fa-helper",
     platforms: [.macOS(.v14)],
     dependencies: [
-        // 21da845 (9 Dec 2026): Nemotron Unified on the Unified managers (#1071) and
-        // Cohere Transcribe 2 Nano (`CohereAsrConfig.Model.transcribe2Nano`, #1234) with
-        // the x*x re-exports (#1243) and the flat-footprint fix for repeated calls (#1247).
+        // 7e73ea3 (0.18.8, 20 Dec 2026): Nemotron Unified on the Unified managers (#1071) and
+        // Cohere Transcribe 2 Nano (`CohereAsrConfig.Model.transcribe2Nano`, #1234), whose v5
+        // decoder it loads when the folder has it (#1262). Results before 23 Dec 2026 ran 21da845.
         // No traits: ASR only (drops TTS, diarization and the text-normalisation binary).
         .package(
             url: "https://github.com/FluidInference/FluidAudio.git",
-            revision: "21da845be254c736aa7f02e68e0b5e129f8deb6f",
+            revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830",
             traits: []
         )
     ],

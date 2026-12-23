@@ -9,7 +9,7 @@ let package = Package(
   platforms: [.macOS("15.0")],
   dependencies: [
     // the revision ios/project.yml pins; no traits: ASR only
-    .package(url: "https://github.com/FluidInference/FluidAudio.git", revision: "55f65d9c887244a93c45f18225a35b3533516446", traits: []),
+    .package(url: "https://github.com/FluidInference/FluidAudio.git", revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830", traits: []),
     .package(path: "../../Packages/V2TKeyboardCore"),
   ],
   targets: [
