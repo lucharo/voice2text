@@ -102,7 +102,10 @@ public struct HubCache: Sendable {
     root.appendingPathComponent("models--" + model.repo.replacingOccurrences(of: "/", with: "--"))
   }
 
-  private func snapshot(of model: HubModel) -> URL { home(of: model).appendingPathComponent("snapshots/\(model.revision)") }
+  /// Marked as a folder, so it is the same URL before and after the folder exists.
+  private func snapshot(of model: HubModel) -> URL {
+    home(of: model).appendingPathComponent("snapshots/\(model.revision)", isDirectory: true)
+  }
 
   /// Brings `blob` in through `blob.incomplete`, from where that stopped, and keeps it only when its hash is right.
   private func fetch(_ file: HubModel.File, of model: HubModel, to blob: URL, progress: @escaping @Sendable (Int) -> Void) async throws {
