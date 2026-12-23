@@ -96,7 +96,7 @@ private func leave(_ data: Data, in home: URL) throws -> URL {
     #expect(try files.destinationOfSymbolicLink(atPath: folder.appendingPathComponent("vocab.json").path) == "../../blobs/" + small)
     #expect(try files.contentsOfDirectory(atPath: home.appendingPathComponent("blobs").path).sorted() == [small, large].sorted())
     #expect(try String(contentsOf: home.appendingPathComponent("refs/main"), encoding: .utf8) == "abc123")
-    #expect(seen.values.last == model.bytes)
+    #expect(seen.values.suffix(2) == [model.bytes, model.bytes])  // as the last file's end came in, and once it was kept
     #expect(seen.values == seen.values.sorted())
 
     _ = try await cache.download(model)
@@ -164,6 +164,17 @@ private final class Seen: @unchecked Sendable {
   }
 }
 
+@Test func fetchesAFileCutShortAgain() async throws {
+  try await withCache("short") { cache, home in
+    let folder = try await cache.download(model)
+    try weights.dropLast().write(to: home.appendingPathComponent("blobs/\(large)"))
+    #expect(cache.folder(of: model) == nil)
+    _ = try await cache.download(model)
+    #expect(try Data(contentsOf: folder.appendingPathComponent(model.files[1].path)) == weights)
+    #expect(Hub.with("short") { $0.asked } == [vocabURL, weightsURL, weightsURL])
+  }
+}
+
 @Test func takesAnotherAppsWholeCopyOnly() async throws {
   try await withCache("elsewhere") { cache, home in
     let other = cache.root.appendingPathComponent("other-app"), files = FileManager.default
@@ -195,6 +206,7 @@ private final class Seen: @unchecked Sendable {
     let seen = Seen()
     let download = Task { try await cache.download(model) { seen.add($0) } }
     while seen.values.isEmpty { await Task.yield() }  // the first file is in, the second is being waited for
+    for _ in 0..<50 where Hub.with("busy", { $0.asked.count }) == 1 { try await Task.sleep(nanoseconds: 10_000_000) }
     try weights.write(to: home.appendingPathComponent("blobs/\(large)"), options: .atomic)
     close(held)
     let folder = try await download.value
