@@ -1,13 +1,15 @@
 import Foundation
+import V2TCore
 import V2TMac
 
 /// The command line shared by the speech-only tool and the one with cleanup. `clean` turns a transcript into the
 /// fields to add to its line. See README.md for the flags and the lines printed.
 public func runEngine(_ arguments: [String], clean: ((String) async throws -> [String: Any])? = nil) async throws {
-  var models: URL?, short: URL?, terms: [String] = [], serve = false, files: [String] = []
+  var nano = false, models: URL?, short: URL?, terms: [String] = [], serve = false, files: [String] = []
   var rest = arguments[...]
   while let argument = rest.popFirst() {
     switch argument {
+    case "--nano": nano = true
     case "--models": models = rest.popFirst().map { URL(fileURLWithPath: $0) }
     case "--short": short = rest.popFirst().map { URL(fileURLWithPath: $0) }
     case "--favour": terms = try String(contentsOfFile: rest.popFirst() ?? "", encoding: .utf8).split(separator: "\n").map(String.init)
@@ -16,21 +18,12 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
     }
   }
   guard serve || !files.isEmpty else {
-    throw EngineError("usage: [--models FOLDER] [--short ENCODER] [--favour TERMS] (--serve | FILE...)")
+    throw EngineError("usage: [--nano | [--models FOLDER] [--short ENCODER]] [--favour TERMS] (--serve | FILE...)")
   }
 
-  let folder: URL
-  if let models { folder = models } else { folder = try await Parakeet.folder() }
   let loading = now()
-  let parakeet = try Parakeet(models: folder)
-  if var short {
-    if short.pathExtension != "mlmodelc" {
-      guard let made = try Parakeet.shortEncoder(for: folder, under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
-      short = made
-    }
-    for window in ShortWindow.allCases { try await parakeet.add(window, from: short) }
-  }
-  await parakeet.favour(terms)
+  let model: any SpeechModel = if nano { try await CohereNano() } else { try await loadParakeet(models: models, short: short) }
+  await model.favour(terms)
   var loadSeconds: Double? = now() - loading
 
   func answer(_ request: Request) async throws -> [String: Any] {
@@ -38,7 +31,7 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
     if let path = request.path {
       let audio = try readAudio(URL(fileURLWithPath: path))
       let started = now()
-      text = try await parakeet.transcribe(audio)
+      text = try await model.transcribe(audio)
       line = ["path": path, "text": text, "decode_s": now() - started, "audio_s": Double(audio.count) / 16_000]
     }
     if let clean {
@@ -61,6 +54,19 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
       try printLine(["error": "\(error)"], prefix: "@@ ")
     }
   }
+}
+
+private func loadParakeet(models: URL?, short: URL?) async throws -> Parakeet {
+  let folder: URL
+  if let models { folder = models } else { folder = try await Parakeet.folder() }
+  let parakeet = try Parakeet(models: folder)
+  guard var short else { return parakeet }
+  if short.pathExtension != "mlmodelc" {
+    guard let made = try Parakeet.shortEncoder(for: folder, under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
+    short = made
+  }
+  for window in ShortWindow.allCases { try await parakeet.add(window, from: short) }
+  return parakeet
 }
 
 /// One line of `--serve`: an audio file to transcribe, or a text to clean as it is.

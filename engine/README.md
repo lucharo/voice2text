@@ -25,6 +25,8 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
 - **`Parakeet.warmIfIdle()`**: called as a recording starts, it wakes a model that has not run for a minute. The weights
   Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
+- **`CohereNano`**: Cohere Transcribe 2 Nano through the iPhone app's own
+  [`V2TSpeech`](../ios/Packages/V2TSpeech), downloaded into FluidAudio's folder the first time.
 - **`MLXCleanup.bringBack()`**: called at the same moment, it reads back what macOS swapped out of the cleanup model.
 
 `UserDictionary` reads and writes the same `dictionary.txt` as Python, under the same lock. What its lines mean and how

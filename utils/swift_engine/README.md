@@ -5,7 +5,7 @@ measure what replacing the Python engine would gain. Nothing here is shipped or 
 
 | Folder | What it is | Needs |
 |---|---|---|
-| `Sources/Engine` | the command line, around the speech model in [`engine`](../../engine/README.md) | macOS 13 |
+| `Sources/Engine` | the command line, around the speech models in [`engine`](../../engine/README.md) | macOS 14 |
 | `Sources/v2t-engine` | the speech-only tool | the same |
 | `cleanup` | the tool with cleanup, around [`engine/mlx-cleanup`](../../engine/mlx-cleanup) | macOS 14, Xcode |
 
@@ -13,6 +13,7 @@ measure what replacing the Python engine would gain. Nothing here is shipped or 
 swift build -c release --package-path utils/swift_engine
 swift test --package-path utils/swift_engine          # no model needed
 utils/swift_engine/.build/release/v2t-engine [--models MODELS] [--short ENCODER] [--favour TERMS.txt] clip.wav
+utils/swift_engine/.build/release/v2t-engine --nano clip.wav  # Cohere Transcribe 2 Nano (0.45 GB) instead
 ```
 
 `MODELS` is the folder Python reads (`v2t.coreml.model_folder()`); without it the tool finds that folder itself, and

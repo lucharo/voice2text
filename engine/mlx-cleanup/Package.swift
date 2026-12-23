@@ -1,6 +1,6 @@
 // swift-tools-version: 6.2
-// Cleanup with a language model on MLX. A package of its own because MLX needs macOS 14, and `xcodebuild` for its Metal
-// shaders, which the rest of the engine does not.
+// Cleanup with a language model on MLX. A package of its own because MLX needs `xcodebuild` for its Metal shaders,
+// which the rest of the engine does not.
 import PackageDescription
 
 let package = Package(
