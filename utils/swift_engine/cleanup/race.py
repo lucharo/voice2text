@@ -64,12 +64,15 @@ def main() -> None:
     parser.add_argument("texts", type=Path)
     args = parser.parse_args()
     texts = [json.loads(line) for line in args.texts.read_text().splitlines()][: args.limit]
+    if len(texts) < 2:
+        parser.error("two texts at least: each engine reads one of them twice")
 
     engines = {"python": Python(args), "swift": Swift(args)}
     for engine in engines.values():
         engine.clean(texts[0]["text"])  # the shared prompt's cache, built once per start
     rows = []
     with open(args.out, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as out:
+        os.fchmod(out.fileno(), 0o600)  # an existing file keeps its own mode
         for n, text in enumerate(texts):
             order = ["python", "swift"] if n % 2 == 0 else ["swift", "python"]
             row = {name: engines[name].clean(text["text"]) for name in order}
