@@ -15,6 +15,11 @@ public struct HubModel: Sendable {
   public struct File: Sendable {
     public let path: String, size: Int, hash: String
     public init(_ path: String, _ size: Int, _ hash: String) { (self.path, self.size, self.hash) = (path, size, hash) }
+
+    /// Whether the file at `url` is there at its full size.
+    public func isWhole(at url: URL) -> Bool { V2TCore.size(of: url) == size }
+    /// Whether it is this very file, by its hash.
+    public func isIntact(at url: URL) throws -> Bool { try isWhole(at: url) && gitOrSHA256(of: url, like: hash) == hash }
   }
   public let repo: String, revision: String, files: [File]
   public init(repo: String, revision: String, files: [File]) {
@@ -24,7 +29,7 @@ public struct HubModel: Sendable {
   public var bytes: Int { files.reduce(0) { $0 + $1.size } }
 
   /// Whether `folder` holds every file, each at its full size.
-  public func isWhole(in folder: URL) -> Bool { files.allSatisfy { size(of: folder.appendingPathComponent($0.path)) == $0.size } }
+  public func isWhole(in folder: URL) -> Bool { files.allSatisfy { $0.isWhole(at: folder.appendingPathComponent($0.path)) } }
 }
 
 /// Hugging Face's cache on this machine, laid out as its Python library does, so a model downloaded by either is found by
@@ -134,7 +139,7 @@ public struct HubCache: Sendable {
           held = now
         }
       }
-      if try size(of: partial) == file.size && gitOrSHA256(of: partial, like: file.hash) == file.hash { break }
+      if try file.isIntact(at: partial) { break }
       try? files.removeItem(at: partial)
       if !resumed { throw Failure.damaged(file.path) }
     }

@@ -89,36 +89,35 @@ final class StubModel: SpeechModel, @unchecked Sendable {
     #expect(FileManager.default.fileExists(atPath: new.modelFolder.path))
   }
 
-  /// A model on trial (Settings › Developer) keeps the device's own model beside it, and nothing offers to leave the
-  /// trial but the page it started on.
-  @Test func aTrialKeepsBothModelsAndGoesBack() async throws {
+  /// Picking Cohere Nano (Settings › Advanced) keeps the device's own model beside it, and no notice offers to undo
+  /// the choice.
+  @Test func aPickedModelKeepsBothModelsAndGoesBack() async throws {
     let own = try store("nemotron", onDevice: true), nano = try store("nano", onDevice: true)
-    Settings(defaults: defaults).debuggingInstall = "this install"
     let d = service(own, speech: .nemotron) { $0 == .cohereNano ? (StubModel(), nano) : (StubModel(), own) }
 
-    await d.tryModel(.cohereNano)
+    await d.pickModel(.cohereNano)
 
     #expect(d.speech == .cohereNano)
     #expect(d.betterModel == nil)
     #expect(defaults.string(forKey: DictationChannel.speechModelKey) == "cohereNano")
     #expect(own.isOnDevice && nano.isOnDevice)
 
-    await d.tryModel(.nemotron)
+    await d.pickModel(.nemotron)
 
     #expect(d.speech == .nemotron)
     #expect(d.switchState == nil)
     #expect(own.isOnDevice && nano.isOnDevice)
   }
 
-  /// A build without the Developer page (the App Store's) offers the device's own model again.
-  @Test func aTrialLeftOnIsOfferedAWayBackWithoutTheDeveloperPage() throws {
-    let d = service(try store("nano", onDevice: true), speech: .cohereNano) { _ in fatalError("no switch here") }
+  /// A device with one model to pick, left on Cohere Nano by an earlier test build, is offered its own model again.
+  @Test func aModelThisDeviceIsNotOfferedGivesWayToItsOwn() throws {
+    let d = service(try store("nano", onDevice: true), speech: .cohereNano, tier: .untested) { _ in fatalError("no switch here") }
 
     #expect(d.betterModel == .nemotron)
   }
 
-  /// Deleting the models during a trial ends it: the download offered next is the device's own model.
-  @Test func deletingTheModelsEndsATrial() async throws {
+  /// Deleting takes every model's files: the download offered next is the device's own model.
+  @Test func deletingTheModelsGoesBackToTheDevicesOwn() async throws {
     let own = try store("nemotron", onDevice: false)
     let d = service(try store("nano", onDevice: true), speech: .cohereNano) { _ in (StubModel(), own) }
 
@@ -129,9 +128,9 @@ final class StubModel: SpeechModel, @unchecked Sendable {
     #expect(defaults.string(forKey: DictationChannel.speechModelKey) == "nemotron")
   }
 
-  func service(_ store: ModelStore, speech: SpeechEngine.Model,
+  func service(_ store: ModelStore, speech: SpeechEngine.Model, tier: Recommendation.Tier = .full,
                makeModel: @escaping (SpeechEngine.Model) -> (any SpeechModel, ModelStore)) -> DictationService {
-    let rec = Recommendation(speech: .nemotron, cleanup: Recommendation.current.cleanup, reason: "", measured: true)
+    let rec = Recommendation(speech: .nemotron, cleanup: Recommendation.current.cleanup, reason: "", measured: true, tier: tier)
     return DictationService(recommendation: rec, history: History(file: dir.appending(path: "h.json")),
                             dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: SilentAudio(),
                             store: store, engine: StubModel(), speech: speech, makeModel: makeModel, defaults: defaults)

@@ -194,56 +194,12 @@ struct NotesSettingsPage: View {
   }
 }
 
-/// A speech model to try, the keyboard debug log and the typing exercise, in TestFlight, debug and Simulator builds
-/// only.
+/// The keyboard debug log and the typing exercise, in TestFlight, debug and Simulator builds only.
 struct DeveloperPage: View {
-  @EnvironmentObject var dictation: DictationService
   var body: some View {
     SettingsSubpage(title: "Developer") {
-      if dictation.recommendation.tier != .notSupported { SpeechTrialSection() }
       KeyboardLogSection()
     }
-  }
-}
-
-/// The device's own speech model, or Cohere Nano to try. Nano got 3.95% of words wrong against Nemotron's 4.94% on 90
-/// real dictations, and took 0.27 s a clip against 0.10 s for Parakeet on an iPhone 16 Pro, before its faster decoder
-/// (internal/faq-evidence.md).
-struct SpeechTrialSection: View {
-  @EnvironmentObject var dictation: DictationService
-  /// The model picked while its switch is under way or has failed.
-  @State private var picked: SpeechEngine.Model?
-
-  var body: some View {
-    Section {
-      row(dictation.recommendation.speech, detail: "v2t's default")
-      row(.cohereNano, detail: "\(SpeechEngine.Model.cohereNano.downloadMB) MB · up to 0.2 s slower")
-      switch dictation.switchState {
-      case .downloading(let p)?: ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
-      case .loading?: Text("Preparing it…").font(.footnote).foregroundStyle(.secondary)
-      case .failed(let e)?:
-        VStack(alignment: .leading, spacing: 6) {
-          Text(e).font(.footnote).foregroundStyle(.red)
-          if let picked { Button("Try again") { use(picked) }.font(.footnote) }
-        }
-      default: EmptyView()
-      }
-    } header: {
-      Text("Speech model")
-    } footer: {
-      Text("With Cohere Nano, Dictate in the keyboard is off.")
-    }
-  }
-
-  private func row(_ model: SpeechEngine.Model, detail: String) -> some View {
-    ModelChoiceRow(title: model.displayName, detail: detail, selected: dictation.speech == model) { use(model) }
-      .disabled(dictation.switchState?.isPreparing == true)
-      .accessibilityIdentifier("v2t.speechModel.\(model.rawValue)")
-  }
-
-  private func use(_ model: SpeechEngine.Model) {
-    picked = model
-    Task { await dictation.tryModel(model) }
   }
 }
 
@@ -672,10 +628,57 @@ struct AdvancedPage: View {
             .accessibilityIdentifier("v2t.keyboardRecordsItself")
         }
       }
-      Section("Speech model") { ModelCard() }
+      SpeechModelSection()
       if dictation.recommendation.tier != .notSupported { CleanupModelSection() }
       Section("Storage") { StorageRows() }
     }
+  }
+}
+
+/// The speech model: a row for each this device can pick, then the card on the one in use. Cohere Nano got 3.95% of
+/// words wrong against Nemotron's 4.94% on 90 real dictations, and took 0.27 s a clip against 0.10 s for Parakeet on an
+/// iPhone 16 Pro, before its faster decoder (internal/faq-evidence.md).
+struct SpeechModelSection: View {
+  @EnvironmentObject var dictation: DictationService
+  /// The model picked while its switch is under way or has failed.
+  @State private var picked: SpeechEngine.Model?
+
+  var body: some View {
+    let choices = dictation.recommendation.speechChoices
+    Section {
+      if choices.count > 1 {
+        ForEach(choices, id: \.self) { row($0) }
+        switch dictation.switchState {
+        case .downloading(let p)?: ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
+        case .loading?: Text("Preparing it…").font(.footnote).foregroundStyle(.secondary)
+        case .failed(let e)?:
+          VStack(alignment: .leading, spacing: 6) {
+            Text(e).font(.footnote).foregroundStyle(.red)
+            if let picked { Button("Try again") { use(picked) }.font(.footnote) }
+          }
+        default: EmptyView()
+        }
+      }
+      ModelCard()
+    } header: {
+      Text("Speech model")
+    } footer: {
+      // a limit, not an explanation
+      if choices.contains(.cohereNano) { Text("With Cohere Nano, Dictate in the keyboard is off.") }
+    }
+  }
+
+  private func row(_ model: SpeechEngine.Model) -> some View {
+    ModelChoiceRow(title: model.displayName,
+                   detail: model == .cohereNano ? "\(model.downloadMB) MB · fewer mistakes, up to 0.2 s slower" : "v2t's default",
+                   selected: dictation.speech == model) { use(model) }
+      .disabled(dictation.switchState?.isPreparing == true)
+      .accessibilityIdentifier("v2t.speechModel.\(model.rawValue)")
+  }
+
+  private func use(_ model: SpeechEngine.Model) {
+    picked = model
+    Task { await dictation.pickModel(model) }
   }
 }
 
@@ -690,9 +693,12 @@ struct ModelCard: View {
     let rec = dictation.recommendation
     let kind = localCleanup.cleanup(for: rec)
     VStack(alignment: .leading, spacing: 4) {
-      Label(dictation.speech.displayName, systemImage: "waveform").font(.subheadline.weight(.semibold))
+      // with a choice of models, the ticked row above names it; an older model still in use has no row
+      if rec.speechChoices.count == 1 || !rec.speechChoices.contains(dictation.speech) {
+        Label(dictation.speech.displayName, systemImage: "waveform").font(.subheadline.weight(.semibold))
+      }
       Label(kind != .dictionaryOnly && !cleanup ? "Cleanup: off" : rec.cleanupName(kind), systemImage: "sparkles").font(.subheadline)
-      Text(rec.reason(for: kind)).font(.footnote).foregroundStyle(.secondary)
+      Text(rec.reason(for: kind, speech: dictation.speech)).font(.footnote).foregroundStyle(.secondary)
       if !rec.measured { Text(rec.untestedLine).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("v2t.model.untested") }
     }
     .padding(.vertical, 4)

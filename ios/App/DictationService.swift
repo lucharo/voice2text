@@ -55,11 +55,9 @@ import V2TSpeech
   /// The speech model dictation runs on: the recommended one, or one already on the device while the recommended
   /// one is not (an update brought a better model). The old one keeps working until the user switches (#283).
   @Published private(set) var speech: SpeechEngine.Model
-  /// The recommended model when it is not the one in use: the home screen offers it in one tap. Not over a model on
-  /// trial, unless this build has no Developer page to leave the trial from.
+  /// The recommended model when the one in use is not among this device's choices: the home screen offers it in one tap.
   var betterModel: SpeechEngine.Model? {
-    guard recommendation.tier != .notSupported, speech != recommendation.speech else { return nil }
-    return speech.onTrial && Settings(defaults: defaults).debuggingInstall != nil ? nil : recommendation.speech
+    recommendation.tier == .notSupported || recommendation.speechChoices.contains(speech) ? nil : recommendation.speech
   }
   /// The switch to another model under way: its download and first load, while the old model keeps dictating.
   @Published private(set) var switchState: SpeechEngine.State?
@@ -231,8 +229,8 @@ import V2TSpeech
     refreshModelStorage()
   }
 
-  /// Moves to a model on trial or back, from the Developer page. Both models' files stay, so going back is quick.
-  func tryModel(_ model: SpeechEngine.Model) async {
+  /// Moves to a model picked in Advanced. Both models' files stay, so going back is quick.
+  func pickModel(_ model: SpeechEngine.Model) async {
     if model == speech, switchState?.isFailed == true { switchState = nil }
     guard model != speech else { return }
     _ = await switchModel(to: model)
@@ -340,8 +338,8 @@ import V2TSpeech
     await engine.unload()
     engineState = .notDownloaded
     do { try store.delete() } catch { storageError = "Couldn't delete the model: \(error.localizedDescription)" }
-    // a trial ends with its files: the next download is the device's own model
-    if speech.onTrial {
+    // every model's files are gone: the next download is the device's own model
+    if speech != recommendation.speech {
       speech = recommendation.speech
       (engine, store) = makeModel(speech)
     }
