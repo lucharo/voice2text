@@ -47,7 +47,8 @@ struct Shelf: Models {
     case .qwenMiddle: files = .qwen35_2B
     case .qwenLarge: files = .qwen35_4B
     case .ollama(let tag):
-      return ModelChoice(offered.name, label: offered.label, notice: notice) {
+      let id = "\(offered.name) at \(settings.ollamaURL)"
+      return ModelChoice(offered.name, label: offered.label, notice: notice, id: id) {
         guard let server = URL(string: settings.ollamaURL) else { throw EngineError("ollama.url is not an address: \(settings.ollamaURL)") }
         return OllamaCleanup(model: tag, server: server)
       }
@@ -72,10 +73,13 @@ struct Shelf: Models {
 private var hasMacOS15: Bool { if #available(macOS 15, *) { true } else { false } }
 
 /// The shorter windows make a short dictation quicker. macOS can take a minute to prepare them, so they come once the model
-/// is in use.
+/// is in use, and stop coming once it is not: another model may need its memory.
 private func withShortWindows(_ model: Parakeet, in models: URL) -> Parakeet {
+  let used: @Sendable () -> Parakeet? = { [weak model] in model }
   Task.detached(priority: .utility) {
-    do { try await model.addShortWindows(under: models) } catch { log("Dictations go on without the shorter windows: \(error)") }
+    do { try await Parakeet.addShortWindows(to: used, under: models) } catch {
+      log("Dictations go on without the shorter windows: \(error)")
+    }
   }
   return model
 }

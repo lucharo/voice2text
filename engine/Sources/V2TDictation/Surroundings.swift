@@ -59,6 +59,9 @@ public struct ModelChoice<Model: Sendable>: Sendable {
   public let previews: Bool
   /// What to tell the user about it, such as that it stands in for one v2t no longer has.
   public let notice: String?
+  /// A loaded model goes on being used for as long as the settings choose one of the same id: its name, and what else it
+  /// was loaded with.
+  public let id: String
   /// What this Mac lacks for it, such as "needs macOS 15".
   public let needs: String?
   /// Where its files are. Nil where v2t does not download it.
@@ -68,12 +71,13 @@ public struct ModelChoice<Model: Sendable>: Sendable {
   public let wake: @Sendable (Model) async -> Void
 
   public init(
-    _ name: String, label: String, previews: Bool = true, notice: String? = nil, needs: String? = nil,
-    files: @escaping @Sendable () -> ModelFiles? = { nil }, wake: @escaping @Sendable (Model) async -> Void = { _ in },
+    _ name: String, label: String, previews: Bool = true, notice: String? = nil, id: String? = nil,
+    needs: String? = nil, files: @escaping @Sendable () -> ModelFiles? = { nil },
+    wake: @escaping @Sendable (Model) async -> Void = { _ in },
     load: @escaping @Sendable () async throws -> Model
   ) {
-    (self.name, self.label, self.previews, self.notice, self.needs) = (name, label, previews, notice, needs)
-    (self.files, self.wake, self.load) = (files, wake, load)
+    (self.name, self.label, self.previews, self.notice, self.id) = (name, label, previews, notice, id ?? name)
+    (self.needs, self.files, self.wake, self.load) = (needs, files, wake, load)
   }
 }
 
@@ -91,6 +95,8 @@ public struct Equipment: Sendable {
   public var cleaner: Task<any CleanupModel, any Error>?
   /// The models' full names, for the history.
   public var speechName = "", cleanerName = ""
+  /// `ModelChoice.id`.
+  var speechID = "", cleanerID = ""
   /// The names the menu shows.
   public var speechLabel = "", cleanerLabel = ""
   /// Whether the speech model is quick enough to show words before their piece is done.

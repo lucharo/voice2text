@@ -31,7 +31,8 @@ private final class Shelf: Models, @unchecked Sendable {
     }
   }
   func cleanup(for settings: Settings) -> ModelChoice<any CleanupModel> {
-    ModelChoice(settings.cleanupEngine, label: settings.cleanupEngine.uppercased()) { [self] in
+    let name = settings.cleanupEngine
+    return ModelChoice(name, label: name.uppercased(), id: "\(name) at \(settings.ollamaURL)") { [self] in
       lock.withLock {
         cleanersLoading += 1
         if cleanersLoading > 1 { log.append("two at once") }
@@ -204,6 +205,19 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
         desk.status["cleanup"] == "OLLAMA" && desk.status["cleanup_loading"] == false && desk.status["stt_loading"] == false
       }
       #expect(shelf.loads.filter { $0 != "wake" }.sorted() == ["mlx", "ollama", "parakeet-coreml", "qwen3-asr"])
+    }
+  }
+
+  @Test func loadsAModelOfTheSameNameAgainWhereItIsAnother() async throws {
+    try await withEngine { desk, shelf, engine, _ in
+      try await eventually("both are loaded") { shelf.loads.count == 2 && desk.status["cleanup_loading"] == false }
+      try "[ollama]\nurl = \"http://other:11434\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+      engine.request(.reload)
+      try await eventually("it is loaded") { shelf.loads.count == 3 && desk.status["cleanup_loading"] == false }
+      #expect(shelf.loads.last == "mlx")
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("idle")
+      #expect(try desk.rows()[0]["cleanup_model"] == "mlx")
     }
   }
 

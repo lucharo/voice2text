@@ -82,13 +82,14 @@ public final class Engine: Sendable {
   ) -> Equipment {
     let speech = models.speech(for: settings), cleanup = settings.cleanupEnabled ? models.cleanup(for: settings) : nil
     var heard: Task<any SpeechModel, any Error>?, cleaned: Task<any CleanupModel, any Error>?
-    if let old, old.speechName == speech.name, !old.speechFailed { heard = old.speech }
-    if let old, old.cleanerName == cleanup?.name, !old.cleanerFailed { cleaned = old.cleaner }
+    if let old, old.speechID == speech.id, !old.speechFailed { heard = old.speech }
+    if let old, old.cleanerID == cleanup?.id, !old.cleanerFailed { cleaned = old.cleaner }
     let listener = heard ?? load(speech, after: writing, old?.speech)
     let cleaner = cleanup.map { cleaned ?? load($0, after: writing, old?.cleaner) }
     var equipment = Equipment(settings: settings, speech: listener, cleaner: cleaner)
     (equipment.speechName, equipment.speechLabel, equipment.previews) = (speech.name, speech.label, speech.previews)
     (equipment.cleanerName, equipment.cleanerLabel) = (cleanup?.name ?? "", cleanup?.label ?? "")
+    (equipment.speechID, equipment.cleanerID) = (speech.id, cleanup?.id ?? "")
     equipment.notice = [speech.notice, cleanup?.notice].compactMap { $0 }.joined(separator: " ")
     equipment.wake = { cleans in
       async let _: Void = { if let model = try? await listener.value { await speech.wake(model) } }()

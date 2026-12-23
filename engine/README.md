@@ -28,7 +28,7 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   applies the guards and reports what it did.
 - **`Parakeet.folder()`**: where the speech model is, downloaded there the first time. `HubCache` keeps models in Hugging
   Face's own cache, as the Python engine does, so neither downloads what the other has.
-- **`Parakeet.addShortWindows(under:)`**: adds the encoder's 5 s and 8 s windows, which make a short dictation quicker, while
+- **`Parakeet.addShortWindows(to:under:)`**: adds the encoder's 5 s and 8 s windows, which make a short dictation quicker, while
   the 15 s one is already in use. Call it once the model has loaded; if it throws, say so in the log and carry on.
   The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
 - **`Parakeet(bark:)`**, from **`Parakeet.barkFolder(under:)`**: Bark 3.0 Pro, a fine-tune of Parakeet v3 for English, on macOS
