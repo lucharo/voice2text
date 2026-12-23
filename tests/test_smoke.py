@@ -5872,7 +5872,7 @@ class V2TSmokeTests(unittest.TestCase):
             "processing": config.processing_metadata(),
             "settings": {
                 "transcription.backend": "parakeet-coreml", "transcription.model": "",
-                "transcription.live_transcript": False,
+                "transcription.favour_dictionary": False, "transcription.live_transcript": False,
                 "transcription.preview": "backend", "transcription.preview_language": "auto",
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
                 "cleanup.mode": "casual", "cleanup.per_app": True, "cleanup.apps": {},

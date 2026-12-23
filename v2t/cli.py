@@ -197,6 +197,7 @@ def _transcribe_files(cfg, paths: list[Path], clean: bool) -> int:
     vocabulary, replacements = config.read_dictionary()
     with _step(f"loading {stt_label}"):
         stt = backends.make_stt(cfg.backend, cfg.stt_model)
+        backends.favour_dictionary(stt, cfg.favour_dictionary, vocabulary, replacements)
     cleaner = None
     if clean:
         with _step(f"loading {cleanup_label}"):

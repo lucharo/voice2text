@@ -18,7 +18,7 @@ dictation on this Mac?**
 | `qwen3-asr-1.7b-coreml` (and `-ane`) | qwen-coreml | Qwen3-ASR 1.7B Core ML ports through native PyObjC `CoreML` (`utils/asr_grid/qwen_coreml.py`, `uv run --with pyobjc-framework-CoreML`): `mattt/qwen3-asr-1.7b-coreml` (2.36 GB, 8 s ANE encoder + block-16 GPU decoder, ctx 1024; `CPU_AND_NE` fails `-14`) and `xpchu/Qwen3-ASR-1.7B-CoreML-ANE` (2.67 GB, 8 s encoder + 4-part stateful decoder all on ANE, ctx 512, 0.26–0.35 GB process footprint). On the M4 Pro grid (13 Dec 2026, #64), `-ane` matches MLX 8-bit on LS-clean/LS-other/Earnings22 (1.29 / 3.65 / 8.46% vs 1.26 / 3.65 / 8.53%), coexists 10/10 with MLX Qwen3.5-0.8B cleanup, and runs 2.05× slower than MLX 8-bit / 12.7× slower than Parakeet Core ML (0.81 s vs 0.42 s vs 0.058 s interleaved p50); `mattt` runs 4.7× slower than MLX 8-bit (2.07 s). Grid-only (not shipped) |
 | `cohere-transcribe` | mlx-audio | Cohere Transcribe 03-2026, 2B, Apache-2.0, offline, told each clip's language (it has no language detection). Full precision from `viethang/cohere-transcribe-03-2026`, an ungated mirror of the gated `CohereLabs` checkpoint, because mlx-audio reads that layout; the MLX conversions on the Hub (`beshkenadze/*`, `mlx-community/*`) use mlx-audio-swift or mlx-speech tensor names and come out as noise (2026-10-14) |
 | `cohere-transcribe-2-nano` | transformers | Cohere Transcribe 2 Nano (7 Dec 2026), 456M, Apache-2.0, 14 languages, through transformers on PyTorch's MPS device as its model card runs it (its code is on transformers' main branch; the grid's mlx-audio 0.5.7 cannot load it, though mlx-audio 0.6 runs `mlx-community/cohere-transcribe-2.0-nano-*` and FluidAudio's `CoherePipeline` runs `FluidInference/cohere-transcribe-2.0-nano-coreml`), told each clip's language, verbatim, greedy. Its own environment, `grid-envs/transformers` (#275). On the short sets (Max, 10 Dec 2026) 1.42 / 3.27 / 3.52% against Parakeet v3 Core ML's 1.71 / 4.10 / 3.43% in the same run; paired on the same clips that is 0.83 points fewer errors on `ls-other` (0.04 to 1.62), and a tie on `ls-clean`, on `fleurs-es` and pooled (0.27 fewer, −0.12 to 0.65); median wait 0.29 s against 0.15 s; 1.85 GB of GPU memory after a clip, weights included. With the October numbers for the rest, its 2.74% mean at 0.91 GB puts it on the size Pareto front between Parakeet v3 Core ML and Qwen3-ASR 1.7B 8-bit |
-| `cohere-transcribe-2-nano-coreml` (and `-f16`) | fluidaudio | the same model through FluidInference's Core ML port and FluidAudio's `CoherePipeline` (fa_helper), encoder and decoder on the Neural Engine: the INT8 encoder (`q8/`, 0.53 GB with the fp16 decoder) a phone would ship, and the fp16 one (`f16/`, 0.89 GB); told each clip's language, verbatim, no word timestamps (#275). On the short sets (Max, 10 Dec 2026) q8 scores 1.45 / 3.27 / 3.62% and f16 1.45 / 3.31 / 3.48% against transformers' 1.42 / 3.27 / 3.52%, and its text is identical to transformers' on 141 to 143 of each set's 150 clips: the port converts cleanly. On the 20 transit and Underground sets it stays within 0.32 points of transformers at every noise level and beats Parakeet v3 Core ML on each (tube −10 dB: 34.7 against 43.6%). Median wait 0.25 to 0.29 s on English clips (0.43 s on FLEURS), flat with clip length because the encoder always runs a 35 s window; the helper's peak footprint 0.08 GB, which leaves out the Neural Engine's own copy of the weights |
+| `cohere-transcribe-2-nano-coreml` (and `-f16`, `-clean`) | fluidaudio | the same model through FluidInference's Core ML port and FluidAudio's `CoherePipeline` (fa_helper), encoder and decoder on the Neural Engine: the INT8 encoder (`q8/`, 0.53 GB with the fp16 decoder) a phone would ship, and the fp16 one (`f16/`, 0.89 GB); told each clip's language, verbatim (`-clean`: its clean mode, on Voice Arena's clips only), no word timestamps (#275). On the short sets (Max, 10 Dec 2026) q8 scores 1.45 / 3.27 / 3.62% and f16 1.45 / 3.31 / 3.48% against transformers' 1.42 / 3.27 / 3.52%, and its text is identical to transformers' on 141 to 143 of each set's 150 clips: the port converts cleanly. On the 20 transit and Underground sets it stays within 0.32 points of transformers at every noise level and beats Parakeet v3 Core ML on each (tube −10 dB: 34.7 against 43.6%). Median wait 0.25 to 0.29 s on English clips (0.43 s on FLEURS), flat with clip length because the encoder always runs a 35 s window; the helper's peak footprint 0.08 GB, which leaves out the Neural Engine's own copy of the weights |
 | `parakeet-redux` | mlx-audio | Moondream's ternary (1.58-bit) Parakeet v3, 178 MB, offline. Phone candidate |
 | `phonon-2` (and `-packed`) | fermion-research | Fermion's Parakeet v3 retrained at ~2.1 bits, 164 MB, English only, through its own MLX engine (on mlx-audio's Parakeet graph) in an env of its own. `phonon-2` is the engine's default, which dequantises the encoder to fp16; `-packed` keeps it packed (`FERMION_P2_FAST=tdt16`), the memory a phone would need. Phone candidate |
 | `parakeet-v3-8bit` | parakeet-mlx | Parakeet v3 as v2t's `parakeet` backend loads it since 0.5.15 (8-bit), whole-file |
@@ -147,6 +147,22 @@ builds a reference for the unlabelled dictations from three strong systems, but 
 reward a name or vocabulary fix the voters never got right, so judge dictionary and cleanup changes
 on labelled sets. `cleanup_bench.py run|report` scores v2t's cleanup on its own: WER of raw against
 cleaned text on the labelled sets, plus formatted WER on Earnings22.
+
+### Dictionary words while decoding
+
+`dictionary_bias.py` measures how often the speech model writes a dictionary term, with and without
+`transcription.favour_dictionary` ([`v2t/term_bias.py`](../../v2t/term_bias.py)), and what the terms cost on clips
+where nobody says them. `probe` is the cheap test: whether a missed term was among the 64 candidates the joint model
+returns. `run` compares nothing (`0`), FluidAudio's bonus on each token (`flat:4.5`) and v2t's rule (`whole:4.5`).
+On Max, 22 Dec 2026, 326 terms loaded (50 for `flat`):
+
+| | Off | On (`whole:4.5`) | FluidAudio's bonus (50 terms) |
+|---|--:|--:|--:|
+| Terms right, 86 uses in 91 dictations | 57.0% | 74.4% | 67.4% |
+| The same after replacements | 75.6% | 88.4% | 80.2% |
+| WER, `ls-clean` / `ls-other` / `fleurs-es` | 1.71 / 4.10 / 3.43% | 1.71 / 4.10 / 3.43% | 2.58 / 5.68 / 4.10% |
+
+Uses are counted by `own_voice.py`'s `term_hits`: a whole term, any case. The dictations' reference is Wispr Flow's text, not a hand-corrected one, and 4.5 was chosen on the same dictations.
 
 ### The maintainer's own voice
 
@@ -338,12 +354,19 @@ it is the closer comparison.
 | Cohere Transcribe 2 Nano, clean mode + Qwen3.5 0.8B cleanup | ASR + cleanup | 55.6% (47.7 to 63.6) | 1.11% (0.85 to 1.42) | 0.43 s | 1.54 GB |
 | Cohere Transcribe 2 Nano + Qwen3.5 0.8B cleanup | ASR + cleanup | 55.0% (47.0 to 62.9) | 1.25% (0.96 to 1.60) | 0.43 s | 1.54 GB |
 | Cohere Transcribe 2 Nano, clean mode | ASR with built-in clean mode | 54.3% (46.4 to 62.3) | 1.20% (0.93 to 1.52) | 0.31 s | 0.91 GB |
+| Cohere Transcribe 2 Nano, Core ML, clean mode | ASR with built-in clean mode | 53.6% (45.7 to 61.6) | 1.19% (0.92 to 1.50) | 0.37 s | 0.53 GB |
 | Perplexity Dictation | Dictation app, published score | 53.3% (45.3 to 61.3) | 1.83% | – | – |
 | Cohere Transcribe 2 Nano | ASR alone | 53.0% (45.0 to 60.9) | 1.36% (1.05 to 1.71) | 0.30 s | 0.91 GB |
+| Cohere Transcribe 2 Nano, Core ML | ASR alone | 51.7% (43.7 to 59.6) | 1.34% (1.04 to 1.70) | 0.38 s | 0.53 GB |
 | FluidVoice (Fluid Speech Pro) | Dictation app, published score | 50.0% (42.0 to 58.0) | 1.68% | – | – |
 | Parakeet v3 Core ML (v2t default) + Qwen3.5 0.8B cleanup | ASR + cleanup | 47.7% (39.7 to 55.6) | 1.61% (1.26 to 1.99) | 0.27 s | 1.26 GB |
 | Parakeet v3 Core ML (v2t default) | ASR alone | 45.7% (37.7 to 53.6) | 1.86% (1.47 to 2.29) | 0.15 s | 0.63 GB |
+| Nemotron Unified, Core ML (the iPhone app's model) | ASR alone | 45.0% (37.1 to 53.0) | 1.66% (1.33 to 2.04) | 0.17 s | 0.63 GB |
 | Apple Dictation | Dictation app, published score | 35.3% (28.0 to 43.3) | 2.65% | – | – |
+
+The three Core ML rows (Nemotron and the two of Nano) are the files an iPhone runs, added on 22 Dec 2026 and not in
+the figure or on the site; other work ran on Max that day, so their waits read high. Paired over the clips, Nano needs
+no edit on 6.6 points more drafts than Nemotron (0.7 to 13.2), and on 8.6 more in clean mode (2.0 to 15.2).
 
 On ZER, 17 of the 22 apps score above our best setup (Cohere Transcribe 2 in clean mode, 64.9%) and 21 above
 v2t's default (Parakeet v3, 45.7% alone and 47.7% with cleanup); only Apple Dictation (35.3%) is below it. On AMEND, 10 of the 22
