@@ -10,12 +10,14 @@ public struct EngineError: Error, CustomStringConvertible {
 
 /// Parakeet v3's four Core ML models, run as v2t/coreml.py's `CoreMLParakeet` runs them: the preprocessor on the CPU,
 /// the rest on the CPU and Neural Engine, audio up to 5 s and 8 s through the shorter encoder windows when given.
-public final class Parakeet {
+public actor Parakeet: SpeechModel {
+  public nonisolated let cutter = PieceCutter.mac
   static let window = 240_000, shortWindows = [("w5", 501), ("w8", 801)]  // coreml_windows.SHORT_WINDOWS
 
   let preprocessor, encoder, decoder, jointModel: MLModel
   let shortEncoders: [(frames: Int, model: MLModel)]
   let vocab: [Int: String]
+  var favoured: FavouredTerms?
 
   /// `short`: the encoder with the shorter windows that v2t builds in Python (coreml_windows.ensure_short_encoder).
   public init(models: URL, short: URL? = nil) throws {
@@ -41,12 +43,14 @@ public final class Parakeet {
 
   /// Text for 16 kHz mono samples of any length, one window per piece.
   public func transcribe(_ samples: [Float]) throws -> String {
-    try PieceCutter.mac.ranges(in: samples)
+    try cutter.ranges(in: samples)
       .map { piece in try autoreleasepool { try decode(samples[piece]) } }
       .filter { !$0.isEmpty }.joined(separator: " ")
   }
 
-  func decode(_ samples: ArraySlice<Float>) throws -> String {
+  public func favour(_ terms: [String]) { favoured = FavouredTerms(terms, vocab: vocab) }
+
+  private func decode(_ samples: ArraySlice<Float>) throws -> String {
     let audio = try zeros([1, Self.window])
     samples.withUnsafeBufferPointer { from in
       floats(audio).update(from: from.baseAddress!, count: from.count)
@@ -62,17 +66,26 @@ public final class Parakeet {
     }
     let encoderFrames = try array(encoded, "encoder")
 
-    var hidden = try zeros([2, 1, 640]), cell = try zeros([2, 1, 640])
-    var predicted = hidden  // replaced by the first predict, before any joint
-    let tokens = try tdtGreedy(frames: array(encoded, "encoder_length")[0].intValue) { frame in
-      let scores = try run(jointModel, ["encoder_step": pick(encoderFrames, frames: frame..<frame + 1), "decoder_step": predicted])
-      return (try array(scores, "token_id")[0].intValue, try array(scores, "duration")[0].intValue)
-    } predict: { token in
-      let out = try run(decoder, ["targets": int(token, shape: [1, 1]), "target_length": int(1), "h_in": hidden, "c_in": cell])
-      (predicted, hidden, cell) = (try array(out, "decoder"), try array(out, "h_out"), try array(out, "c_out"))
+    let start = State(predicted: encoderFrames, hidden: try zeros([2, 1, 640]), cell: try zeros([2, 1, 640]))
+    let tokens = try tdtGreedy(
+      frames: array(encoded, "encoder_length")[0].intValue, start: start, favoured: favoured
+    ) { frame, state in
+      let scores = try run(
+        jointModel, ["encoder_step": pick(encoderFrames, frames: frame..<frame + 1), "decoder_step": state.predicted])
+      return SpeechStep(
+        try array(scores, "token_id")[0].intValue, try array(scores, "duration")[0].intValue,
+        candidates: favoured == nil ? [] : try candidates(scores))
+    } predict: { token, state in
+      let out = try run(
+        decoder,
+        ["targets": int(token, shape: [1, 1]), "target_length": int(1), "h_in": state.hidden, "c_in": state.cell])
+      return State(predicted: try array(out, "decoder"), hidden: try array(out, "h_out"), cell: try array(out, "c_out"))
     }
     return detokenize(tokens, vocab)
   }
+
+  /// What the prediction network said last, and its own state. `predicted` is read only after the first token.
+  private struct State { let predicted, hidden, cell: MLMultiArray }
 
   private func run(_ model: MLModel, _ inputs: [String: MLMultiArray]) throws -> MLFeatureProvider {
     try model.prediction(from: MLDictionaryFeatureProvider(dictionary: inputs))
@@ -82,6 +95,12 @@ public final class Parakeet {
 private func array(_ output: MLFeatureProvider, _ name: String) throws -> MLMultiArray {
   guard let value = output.featureValue(for: name)?.multiArrayValue else { throw EngineError("no \(name) output") }
   return value
+}
+
+/// The joint model's likeliest tokens with their logits.
+private func candidates(_ scores: MLFeatureProvider) throws -> [(token: Int, logit: Double)] {
+  let ids = try array(scores, "top_k_ids"), logits = try array(scores, "top_k_logits")
+  return (0..<ids.count).map { (ids[$0].intValue, logits[$0].doubleValue) }
 }
 
 private func int(_ value: Int, shape: [NSNumber] = [1]) throws -> MLMultiArray {

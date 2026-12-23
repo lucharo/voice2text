@@ -22,6 +22,7 @@ let package = Package(
       dependencies: [
         .product(name: "Engine", package: "swift_engine"),
         .product(name: "V2TCore", package: "engine"),
+        .product(name: "V2TMac", package: "engine"),
         .product(name: "V2TCleanup", package: "V2TKeyboardCore"),
         .product(name: "MLXLLM", package: "mlx-swift-lm"),
         .product(name: "MLXLMCommon", package: "mlx-swift-lm"),

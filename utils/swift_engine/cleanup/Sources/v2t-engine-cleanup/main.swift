@@ -1,6 +1,7 @@
 import Engine
 import Foundation
 import V2TCleanup
+import V2TMac
 
 /// The speech-only tool's flags, plus `--cleanup MODEL_FOLDER`, `--mode strict|casual` (casual) and `--vocabulary
 /// FILE`, the dictionary's terms one per line.
@@ -16,7 +17,7 @@ do {
   let terms = options["--vocabulary"]!.isEmpty ? "" : try String(contentsOfFile: options["--vocabulary"]!, encoding: .utf8)
   let cleanup = try await Cleanup(
     model: URL(fileURLWithPath: options["--cleanup"]!), mode: mode, vocabulary: terms.split(separator: "\n").map(String.init))
-  try runEngine(rest, clean: cleanup.clean)
+  try await runEngine(rest, clean: cleanup.clean)
 } catch {
   FileHandle.standardError.write(Data("v2t-engine-cleanup: \(error)\n".utf8))
   exit(1)
