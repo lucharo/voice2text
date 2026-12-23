@@ -21,8 +21,8 @@ Each file prints one JSON line: `text`, `decode_s`, `audio_s`, `peak_mem_gb`, an
 the tool stays loaded and answers `{"path": …}` lines, which is how `grid.py` runs it as `parakeet-v3-swift`.
 
 Files must be 16 kHz. `grid.py race` compares words and speed; `cold.py` compares start-up and memory, which the grid
-counts differently for an engine in its own process. Python finds a cut with a slower sum, so on clips of 15 s and
-more its time holds 20 to 70 ms a cut that is not about the language.
+counts differently for an engine in its own process; with `--cleanup QWEN` and the tool below it times the cleaned text.
+What they found is in `internal/faq-evidence.md`, "Would v2t gain from an engine in Swift?".
 
 MLX's Metal shaders need `xcodebuild`, not `swift build`:
 
