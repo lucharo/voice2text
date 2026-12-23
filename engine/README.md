@@ -19,6 +19,8 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   the dictionary's words.
 - **`CleanupModel`**: a model gives its own words for one chunk with `reply`; `clean(text, mode:, vocabulary:)` cuts the
   dictation into chunks, applies the guards and reports what it did.
+- **`Parakeet.folder()`**: where the speech model is, downloaded there the first time. `HubCache` keeps models in Hugging
+  Face's own cache, as the Python engine does, so neither downloads what the other has.
 
 `UserDictionary` reads and writes the same `dictionary.txt` as Python, under the same lock. What its lines mean and how
 the replacements run is in `v2t/native/dictionary`, which the Mac and iPhone apps compile too; `Sources/V2TStore/Shared`
