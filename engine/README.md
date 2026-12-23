@@ -21,6 +21,8 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   dictation into chunks, applies the guards and reports what it did.
 - **`Parakeet.folder()`**: where the speech model is, downloaded there the first time. `HubCache` keeps models in Hugging
   Face's own cache, as the Python engine does, so neither downloads what the other has.
+- **`Parakeet.shortEncoder(for:under:)`** and **`add`**: the 5 s and 8 s windows, taken into use after the 15 s one is ready.
+  The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
 
 ## Tests
 

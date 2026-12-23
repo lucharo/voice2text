@@ -23,7 +23,13 @@ public func runEngine(_ arguments: [String], clean: ((String) throws -> [String:
   if let models { folder = models } else { folder = try await Parakeet.folder() }
   let loading = now()
   let parakeet = try Parakeet(models: folder)
-  if let short { for window in ShortWindow.allCases { try await parakeet.add(window, from: short) } }
+  if var short {
+    if short.pathExtension != "mlmodelc" {
+      guard let made = try Parakeet.shortEncoder(for: folder, under: short) else { throw EngineError("no shorter windows for \(folder.path)") }
+      short = made
+    }
+    for window in ShortWindow.allCases { try await parakeet.add(window, from: short) }
+  }
   await parakeet.favour(terms)
   var loadSeconds: Double? = now() - loading
 
