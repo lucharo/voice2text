@@ -610,6 +610,14 @@ a 95% interval over dictations. The wait is the median over the 73 dictations of
 | Nemotron Unified INT8 (iPhone's model) | 4.94% | – |
 | Parakeet v3 Core ML | 5.19% | +0.24 (−0.25 to +0.80), 24 better, 35 worse |
 
+The iPhone app moved to FluidAudio 0.18.8 on 2026-12-23, with a newer Nano decoder (v5, INT8). The same 466 pieces with it:
+
+| With FluidAudio 0.18.8 | Words wrong | Against Nemotron, also on 0.18.8 | Against its own row above |
+|---|--:|--:|--:|
+| Nano, finding the language itself (as in the app) | 3.90% | −0.95 (−1.43 to −0.44), 41 better, 18 worse | −0.05 (−0.15 to +0.03) |
+| Nano, told English | 3.96% | −0.90 (−1.38 to −0.37), 42 better, 19 worse | +0.01 (−0.08 to +0.09) |
+| Nemotron Unified INT8 | 4.85% | – | −0.09 (−0.41 to +0.23) |
+
 - Wispr Flow is itself a speech model. Where it misheard, a model that heard right is counted wrong, so the order and
   the gaps count, not the levels.
 - Whisper turbo gets more than 30% of the words wrong on 13 of the 90. On the worst of them it writes about twice as
@@ -623,7 +631,7 @@ a 95% interval over dictations. The wait is the median over the 73 dictations of
 - `own_voice.py score` and `score --pieces` ([`utils/asr_grid/README.md`](../utils/asr_grid/README.md)), [PR #402](https://github.com/lucharo/voice2text/pull/402).
 - The recordings, texts and per-dictation results stay under `~/.v2t/eval` on the maintainer's Macs.
 
-_Created: 2026-12-22 · Verified: 2026-12-22 against `~/.v2t/eval/grid/results/own-voice` and `own-voice-pieces` on Max._
+_Created: 2026-12-22 · Verified: 2026-12-23 against `~/.v2t/eval/grid/results/own-voice` and `own-voice-pieces` (with its `fluidaudio-0.18.8` folder) on Max._
 
 ## How does Cohere Transcribe 2 Nano do on Voice Arena's dictation edits, and which dictation setup scores best?
 
