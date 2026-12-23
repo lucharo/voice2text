@@ -12,14 +12,14 @@ measure what replacing the Python engine would gain. Nothing here is shipped or 
 ```bash
 swift build -c release --package-path utils/swift_engine
 swift test --package-path utils/swift_engine          # no model needed
-utils/swift_engine/.build/release/v2t-engine [--bark BUILT | [--models MODELS] [--short ENCODER]] [--favour TERMS.txt] clip.wav
+utils/swift_engine/.build/release/v2t-engine [--bark ROOT | [--models MODELS] [--short ROOT]] [--favour TERMS.txt] clip.wav
 ```
 
 `MODELS` is the folder Python reads (`v2t.coreml.model_folder()`); without it the tool finds that folder itself, and
-downloads the model the first time (0.63 GB). `ENCODER` holds the encoder's 5 s and 8 s windows: the `.mlmodelc` Python
-builds (`v2t.coreml_windows.ensure_short_encoder()`), or a folder for the tool to make the same one in; without it every
-piece runs the 15 s window. `--bark` runs Bark 3.0 Pro instead: `BUILT` is Python's `~/.v2t/models`, or any other folder to
-download the ready-made copy (0.64 GB). `TERMS.txt` holds dictionary words to favour, one a line. Each file prints one JSON line:
+downloads the model the first time (0.63 GB). `ROOT` is Python's `~/.v2t/models`, or any other folder. With `--short` the tool
+adds the encoder's 5 s and 8 s windows Python built there, or builds them there itself; without it every piece runs the 15 s
+window. `--bark` runs Bark 3.0 Pro instead, from the folder Python built there, or else a ready-made copy it downloads
+(0.64 GB). `TERMS.txt` holds dictionary words to favour, one a line. Each file prints one JSON line:
 `text`, `decode_s`, `audio_s`, `peak_mem_gb`, and `load_s` on the first. With `--serve` the tool stays loaded and
 answers `{"path": …}` lines, which is how `grid.py` runs it as `parakeet-v3-swift`.
 
@@ -33,7 +33,7 @@ MLX's Metal shaders need `xcodebuild`, not `swift build`:
 cd utils/swift_engine/cleanup
 xcodebuild build -scheme v2t-engine-cleanup -configuration Release -destination platform=macOS \
   -derivedDataPath .build/xcode -skipMacroValidation
-.build/xcode/Build/Products/Release/v2t-engine-cleanup [--models MODELS] [--short ENCODER] [--qwen ASR] \
+.build/xcode/Build/Products/Release/v2t-engine-cleanup [--models MODELS] [--short ROOT] [--qwen ASR] \
   [--cleanup QWEN] [--mode casual] [--vocabulary TERMS.txt] clip.wav
 ```
 
