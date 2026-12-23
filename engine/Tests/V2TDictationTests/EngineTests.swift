@@ -125,6 +125,13 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
       try await eventually("it is loaded") { desk.status["stt_loading"] == false }
       #expect(shelf.loads.filter { $0 != "wake" }.sorted() == ["mlx", "parakeet-coreml", "qwen3-asr"])
       #expect(try desk.hand.hotkey == Hotkey("ctrl+m"))
+
+      try (settings + "[cleanup]\nengine = \"ollama\"\n").write(to: desk.folder.config, atomically: true, encoding: .utf8)
+      engine.request(.reload)
+      try await eventually("it is loaded") {
+        desk.status["cleanup"] == "OLLAMA" && desk.status["cleanup_loading"] == false && desk.status["stt_loading"] == false
+      }
+      #expect(shelf.loads.filter { $0 != "wake" }.sorted() == ["mlx", "ollama", "parakeet-coreml", "qwen3-asr"])
     }
   }
 
