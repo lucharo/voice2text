@@ -33,7 +33,7 @@ template: home.html
 <h2 id="pillars-title">Voice on top of a keyboard that already works</h2>
 <p class="pillars-intro">Adding voice shouldn't make typing worse. The keyboard stays as good as the native one, and dictation sits on top.</p>
 <ol>
-<li><a href="iphone/#typing"><figure class="pillar-shot"><img src="images/iphone/keyboard.png" width="1398" height="930" alt="The v2t keyboard: suggestions, letter keys and the red mic key" loading="lazy"></figure><span>Keyboard</span><h3>Typing as good as the native keyboard</h3><p>Swipe, autocorrect and suggestions in English and Spanish, at 120&nbsp;Hz.</p></a></li>
+<li><a href="iphone/#typing"><figure class="pillar-shot"><img src="images/iphone/keyboard.png" width="1206" height="802" alt="The v2t keyboard: suggestions, letter keys and a space bar with a waveform" loading="lazy"></figure><span>Keyboard</span><h3>Typing as good as the native keyboard</h3><p>Swipe, autocorrect and suggestions in English and Spanish, at 120&nbsp;Hz.</p></a></li>
 <li><a href="iphone/#dictate"><figure class="pillar-shot"><img src="images/iphone/recording.png" width="1206" height="802" alt="The keyboard while you talk: a slim strip with a timer, the microphone's name, a waveform, Cancel and Done, with the app still visible above it" loading="lazy"></figure><span>Dictation</span><h3>A panel that gets out of the way</h3><p>A slim strip while you talk, ready again when you finish.</p></a></li>
 <li><a href="iphone/#what-happens-to-your-words"><figure class="pillar-shot pillar-diagram"><div class="word">Parakeet</div><div class="uses"><span>✓ autocorrect leaves it</span><span>✓ cleanup spells it</span></div></figure><span>Both together</span><h3>One dictionary for typing and voice</h3><p>Keep a word once and both the keyboard and dictation use it.</p></a></li>
 <li><a href="benchmarks/#frontier"><figure class="pillar-shot pillar-diagram"><ul class="stats"><li><b>1.68%</b> <span>word errors</span></li><li><b>31&nbsp;ms</b> <span>Mac wait</span></li><li><b>105&nbsp;ms</b> <span>iPhone decode</span></li></ul></figure><span>Speed and performance</span><h3>Optimized for Apple hardware</h3><p>Accurate and quick on Mac and iPhone, transcribed in pieces while you talk. Every new model is benchmarked.</p></a></li>
@@ -106,9 +106,9 @@ template: home.html
 <h2 id="process-title">How every dictation stays fast and offline</h2>
 <div class="surfaces" aria-label="Supported surfaces"><span>Mac</span> <span>·</span> <span>iPhone &amp; iPad</span> <span>·</span> <span>CLI &amp; Local API</span></div>
 </div>
-<div class="flow" aria-label="Dictation loop: hold Fn or tap mic, transcribe locally while you talk, apply per-app cleanup and dictionary, paste at the cursor, then restore the previous clipboard after 2 seconds" role="img">
+<div class="flow" aria-label="Dictation loop: hold Fn or the space bar, transcribe locally while you talk, apply per-app cleanup and dictionary, paste at the cursor, then restore the previous clipboard after 2 seconds" role="img">
 <ol data-diagram>
-<li><strong>1. Hold Fn or tap mic</strong><span>Mac hotkey · iPhone · CLI</span><i></i></li>
+<li><strong>1. Hold Fn or space</strong><span>Mac hotkey · iPhone · CLI</span><i></i></li>
 <li><strong>2. Transcribe on device</strong><span>Streams while you talk</span><i></i></li>
 <li><strong>3. Cleanup + dictionary</strong><span>Raw in terminals · word guard</span><i></i></li>
 <li><strong>4. Paste at cursor</strong><span>Any app · ⌃⌥V history</span></li>

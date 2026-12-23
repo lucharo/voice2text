@@ -94,8 +94,8 @@ struct LayoutTests {
 
   static let fields: [KeyboardField] = [.standard, .email, .web, .webSearch, .twitter, .numberPad, .decimalPad]
 
-  func bottom(_ field: KeyboardField, page: KeyboardPage = .letters) -> [String] {
-    KeyboardLayout(width: 402, page: page, nextKeyboardKey: false, field: field, region: "GB").keys
+  func bottom(_ field: KeyboardField, page: KeyboardPage = .letters, mic: MicKeyPlace = .right) -> [String] {
+    KeyboardLayout(width: 402, page: page, nextKeyboardKey: false, micKey: mic, field: field, region: "GB").keys
       .filter { $0.row == 3 }.sorted { $0.frame.minX < $1.frame.minX }.map(\.label)
   }
 
@@ -109,6 +109,16 @@ struct LayoutTests {
     for f in [KeyboardField.email, .web, .webSearch, .twitter] {
       #expect(bottom(f, page: .numbers) == ["ABC", "emoji", "space", "mic", "return"], "\(f)")
     }
+  }
+
+  /// Without a mic key, holding space dictates; a web address has no space bar, so its row keeps the mic key.
+  @Test func everyFieldWithLettersHasAWayToDictate() {
+    #expect(bottom(.email, mic: .off) == ["123", "emoji", "space", "@", ".", "return"])
+    #expect(bottom(.webSearch, mic: .off) == ["123", "emoji", "space", ".", "return"])
+    #expect(bottom(.twitter, mic: .off) == ["123", "emoji", "space", "@", "#"])
+    #expect(bottom(.web, mic: .off) == ["123", "emoji", "mic", ".", "/", ".co.uk", "return"])
+    #expect(bottom(.web, page: .numbers, mic: .off) == ["ABC", "emoji", "space", "return"])
+    #expect(bottom(.email, mic: .left) == ["123", "emoji", "mic", "space", "@", ".", "return"])
   }
 
   /// Holding . in an email field offers the domains, the UK's own picked first, as Apple's keyboard does there.
