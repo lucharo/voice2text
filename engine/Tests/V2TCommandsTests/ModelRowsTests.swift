@@ -60,7 +60,10 @@ extension Desk {
   #expect(rows.count == (picker == "cleanup" ? 6 : 4))
   for row in rows.reversed() {
     guard case .list(let change)? = row["set"] else { throw Broken(description: "\(row)") }
-    let words = change.flatMap { if case .list(let pair) = $0 { pair } else { [] } }.compactMap { if case .text(let word) = $0 { word } else { nil } }
+    var words: [String] = []
+    for case .list(let pair) in change {
+      for case .text(let word) in pair { words.append(word) }
+    }
     _ = try desk.run(["config", "set"] + words)
     let now = try desk.pickers(picker).rows
     #expect(now.filter { $0["current"] == true }.map { $0["id"] } == [row["id"]])
