@@ -263,14 +263,20 @@ def can_build_short_windows(folder: Path) -> bool:
 
 
 def _fingerprint_with_weight_sha(
-    src_enc: Path, windows: tuple[tuple[str, int], ...] = SHORT_WINDOWS
+    src_enc: Path,
+    windows: tuple[tuple[str, int], ...] = SHORT_WINDOWS,
+    record: Path | None = None,
 ) -> tuple[str, str] | None:
-    """Return `(fingerprint, weight_sha256)` for `src_enc`'s MIL, weights, and window set."""
+    """Return `(fingerprint, weight_sha256)` for `src_enc`'s MIL, weights, and window set.
+
+    With `record`, the weights are read only when that file does not already hold their
+    digest for the same file, size and date.
+    """
     mil_path = src_enc / "model.mil"
     weight_path = src_enc / "weights" / "weight.bin"
     try:
         mil_bytes = mil_path.read_bytes()
-        weight_sha = _file_sha256(weight_path.resolve())
+        weight_sha = _recorded_sha256(weight_path.resolve(), record)
     except OSError:
         return None
     h = hashlib.sha256()
@@ -681,6 +687,30 @@ def _file_sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def _recorded_sha256(path: Path, record: Path | None) -> str:
+    """`path`'s SHA-256, kept in `record` until the file's inode, size or date changes:
+    reading the encoder's 594 MB took about a quarter of each start."""
+    stat = path.stat()
+    seen = [str(path), stat.st_ino, stat.st_size, stat.st_mtime_ns]
+    if record is not None:
+        try:
+            *was, digest = json.loads(record.read_text())
+            if was == seen and isinstance(digest, str):
+                return digest
+        except (OSError, ValueError, TypeError):
+            pass  # no record yet, or a damaged one: read the file
+    digest = _file_sha256(path)
+    if record is not None:
+        try:
+            record.parent.mkdir(parents=True, exist_ok=True)
+            staged = record.with_name(f"{record.name}.{os.getpid()}")
+            staged.write_text(json.dumps([*seen, digest]))
+            os.replace(staged, record)
+        except OSError:
+            pass  # only the next start pays
+    return digest
+
+
 def _deduplicate_weights(
     src_weight: Path, compiled_weight: Path, *, src_digest: str | None = None
 ) -> bool:
@@ -719,7 +749,8 @@ def ensure_short_encoder(
     if not can_build_short_windows(folder):
         return None
     src_enc = _source_encoder(folder)
-    res = _fingerprint_with_weight_sha(src_enc, windows=windows)
+    record = (target.parent if target else short_encoder_root()) / "source-weights.json"
+    res = _fingerprint_with_weight_sha(src_enc, windows=windows, record=record)
     if res is None:
         return None
     fp, weight_sha = res

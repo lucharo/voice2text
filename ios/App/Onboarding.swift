@@ -120,7 +120,7 @@ struct OnboardingView: View {
 
   @ViewBuilder private func microphoneStep(_ device: String) -> some View {
     title("Turn on the microphone")
-    Text("v2t keeps only what you say between tapping the mic key and tapping ✓. Audio never leaves this \(device).")
+    Text("v2t keeps only what you say between starting a dictation and tapping ✓. Audio never leaves this \(device).")
       .font(.body).foregroundStyle(.secondary)
     switch microphone {
     case .granted: Label("The microphone is on", systemImage: "checkmark.circle.fill").font(.headline)
