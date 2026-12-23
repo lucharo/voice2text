@@ -18,21 +18,15 @@ public actor SpeechEngine {
     public var isFailed: Bool { if case .failed = self { true } else { false } }
   }
 
-  /// Model repositories pinned to the revisions the phone benchmarks used (checked 2026-11-02; Cohere's 2026-12-22).
-  public static let pins = [
-    "FluidInference/nemotron-labs-unified-asr-0.6b-coreml": "bd13ddde81d3134719c520845346b3252daf3175",
-    "FluidInference/parakeet-tdt-0.6b-v3-coreml": "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe",
-    "FluidInference/cohere-transcribe-2.0-nano-coreml": "e7abe35295a4d6e7cea3d8c81655f7223f10b31f",
-  ]
+  /// Model repositories pinned to the revisions the phone benchmarks used.
+  public static let pins = Dictionary(uniqueKeysWithValues: Model.allCases.map { ($0.backend.pin.repository, $0.backend.pin.revision) })
 
   public let speech: Model
   /// The folder FluidAudio downloads to and loads from, holding one folder per model; nil for FluidAudio's own
   /// default under this app's Application Support.
   public let modelsDirectory: URL?
-  private var nemotron: UnifiedAsrManager?
-  private var nemotronLanguage: NemotronUnifiedLanguage?
-  private var parakeet: AsrManager?
-  private var cohereNano: CoherePipeline.LoadedModels?
+  private let backend: any SpeechBackend.Type
+  private var loaded: (any SpeechBackend)?
   public private(set) var state: State = .notDownloaded
   /// Bumped by unload(): work that awaited across it finds the number changed and drops its result.
   private var generation = 0
@@ -41,7 +35,12 @@ public actor SpeechEngine {
   /// apps of one App Group); nil keeps FluidAudio's default. `ModelStore.forDevice` takes the same folder. A
   /// named folder is kept out of device backups, as the model downloads again on request.
   public init(speech: Model, modelsDirectory: URL? = nil) {
+    self.init(speech: speech, backend: speech.backend, modelsDirectory: modelsDirectory)
+  }
+
+  init(speech: Model, backend: any SpeechBackend.Type, modelsDirectory: URL?) {
     self.speech = speech
+    self.backend = backend
     self.modelsDirectory = modelsDirectory
     ModelRegistry.revisionOverrides = Self.pins
   }
@@ -50,41 +49,11 @@ public actor SpeechEngine {
   /// again). Otherwise FluidAudio runs offline: nothing is fetched, and a damaged copy is reported, never
   /// deleted and downloaded again. `progress` reports `.downloading` only while files actually download.
   public func prepare(language: String, allowDownload: Bool, progress: @escaping @Sendable (State) -> Void) async throws {
-    // FluidAudio-wide, so preparations must never overlap: the v2t app's DictationService runs one at a time
-    ModelHub.offlineMode = !allowDownload
     // deleting the model removes the folder, and with it the folder's exclusion from backups
     if let modelsDirectory { Self.keepOutOfBackups(modelsDirectory) }
     state = .loading
-    let handler: ProgressHandler = { p in progress(Self.state(for: p)) }
     do {
-      switch speech {
-      case .nemotron:
-        let lang = Self.nemotronLanguage(language)
-        let m = UnifiedAsrManager(config: UnifiedConfig(family: .nemotronMultilingual(lang)), encoderPrecision: .int8)
-        // Nemotron takes the folder that holds the model's folder, Parakeet the model's folder itself
-        try await m.loadModels(to: modelsDirectory, configuration: nil, progressHandler: handler)
-        nemotron = m
-        nemotronLanguage = lang
-      case .parakeet:
-        let models = try await AsrModels.downloadAndLoad(
-          to: modelsDirectory.map { Self.modelFolder(for: .parakeet, in: $0) }, version: .v3, encoderPrecision: .int8V2,
-          progressHandler: handler)
-        let m = AsrManager(config: .default)
-        try await m.loadModels(models)
-        parakeet = m
-      case .cohereNano:
-        let folder = Self.modelFolder(for: .cohereNano, in: modelsDirectory)
-        if allowDownload, !Self.isComplete(.cohereNano)(folder) {
-          // file by file rather than FluidAudio's own set, which adds 55 MB of word timings; the repository's paths
-          // start with the precision's folder, the last part of `folder`
-          try await ModelHub.download(
-            .cohereTranscribe2NanoCoreml, subdirectory: folder.lastPathComponent, to: folder.deletingLastPathComponent(),
-            progressHandler: { p in progress(Self.state(for: p, downloadShare: 1)) }, shouldSkip: { !Self.cohereNanoLoads($0) })
-        }
-        progress(.loading)
-        cohereNano = try await CoherePipeline.loadModels(
-          encoderDir: folder, decoderDir: folder, vocabDir: folder, model: .transcribe2Nano, wordTimestamps: false)
-      }
+      loaded = try await load(language: language, allowDownload: allowDownload, progress: progress)
       state = .ready
     } catch {
       state = .failed(error.localizedDescription)
@@ -92,55 +61,30 @@ public actor SpeechEngine {
     }
   }
 
+  private func load(language: String, allowDownload: Bool, progress: @escaping @Sendable (State) -> Void) async throws -> any SpeechBackend {
+    // FluidAudio-wide, so loads must never overlap: the v2t app's DictationService runs one at a time
+    ModelHub.offlineMode = !allowDownload
+    return try await backend.load(
+      from: Self.modelFolder(for: speech, in: modelsDirectory), modelsDirectory: modelsDirectory, language: language,
+      allowDownload: allowDownload, progress: progress)
+  }
+
   /// Drops the loaded model, before its files are deleted.
   public func unload() {
     generation += 1  // a language reload already under way must not attach its model afterwards
-    nemotron = nil
-    nemotronLanguage = nil
-    parakeet = nil
-    cohereNano = nil
+    loaded = nil
     state = .notDownloaded
   }
 
-  /// Whether `folder` holds every file the model loads (FluidAudio's own lists at the pinned 7e73ea3).
-  public static func isComplete(_ speech: Model) -> @Sendable (URL) -> Bool {
-    switch speech {
-    case .nemotron:
-      let family = UnifiedConfig(family: .nemotronMultilingual(.en)).family
-      let names = [family.offlineEncoderFile(precision: .int8), family.decoderFile, family.jointDecisionFile, family.vocab]
-      return { ModelStore.hasAll(names, in: $0) }
-    case .parakeet:
-      // modelsExist only checks that the paths exist; also reject half-downloaded bundles
-      return { AsrModels.modelsExist(at: $0, version: .v3, encoderPrecision: .int8V2) && ModelStore.allBundlesLoadReady(in: $0) }
-    case .cohereNano:
-      return { ModelStore.hasAll(cohereNanoFiles, in: $0) }
-    }
-  }
-
-  /// The files `CoherePipeline.loadModels` picks for Nano without word timings: the encoder whose squares are safe on
-  /// every Neural Engine (FluidAudio #1242), and the int8 decoder with the per-window half of its work split off (#1237).
-  static let cohereNanoFiles = [
-    ModelNames.CohereTranscribe.encoderV3CompiledFile, ModelNames.CohereTranscribe.crossKVCompiledFile,
-    ModelNames.CohereTranscribe.decoderCacheExternalV5Int8CompiledFile, ModelNames.CohereTranscribe.vocab,
-  ]
-
-  /// Whether a path in Nano's repository ("q8/vocab.json", "q8/<model>/weights/weight.bin") belongs to those files.
-  static func cohereNanoLoads(_ path: String) -> Bool {
-    let parts = path.split(separator: "/")
-    return parts.count > 1 && cohereNanoFiles.contains(String(parts[1]))
-  }
+  /// Whether `folder` holds every file the model loads.
+  public static func isComplete(_ speech: Model) -> @Sendable (URL) -> Bool { { speech.backend.isComplete(in: $0) } }
 
   /// Where this model's downloaded files live: FluidAudio's folder for it inside `modelsDirectory`, or inside
   /// FluidAudio's default (`defaultModelsDirectory`) when that is nil.
   public static func modelFolder(for speech: Model, in modelsDirectory: URL? = nil) -> URL {
     // FluidAudio's path for the model's repository, two folders deep for Nemotron and Nano (`MLModelConfigurationUtils.
     // defaultModelsDirectory(for:)`, `AsrModels.defaultCacheDirectory(for: .v3)` at the pinned 7e73ea3)
-    let repo: Repo = switch speech {
-    case .nemotron: UnifiedConfig(family: .nemotronMultilingual(.en)).family.repo
-    case .parakeet: .parakeetV3
-    case .cohereNano: .cohereTranscribe2NanoCoreml
-    }
-    return (modelsDirectory ?? defaultModelsDirectory).appending(path: repo.folderName, directoryHint: .isDirectory)
+    (modelsDirectory ?? defaultModelsDirectory).appending(path: speech.backend.repo.folderName, directoryHint: .isDirectory)
   }
 
   /// FluidAudio's own models folder, under this app's Application Support: where the model lives by default.
@@ -187,34 +131,14 @@ public actor SpeechEngine {
 
   /// 16 kHz mono samples to text.
   public func transcribe(_ samples: [Float], language: String) async throws -> String {
-    switch speech {
-    case .nemotron:
-      guard state == .ready else { throw EngineError.notReady }  // unloaded (deleted): never reload from files
-      let lang = Self.nemotronLanguage(language)
-      if lang != nemotronLanguage {
-        let started = generation
-        // the language prompt is fixed per manager: reload with the new one from the local files, offline
-        ModelHub.offlineMode = true
-        let m = UnifiedAsrManager(config: UnifiedConfig(family: .nemotronMultilingual(lang)), encoderPrecision: .int8)
-        try await m.loadModels(to: modelsDirectory, configuration: nil, progressHandler: nil)
-        guard started == generation else { throw EngineError.notReady }  // unloaded meanwhile
-        nemotron = m
-        nemotronLanguage = lang
-      }
-      guard let m = nemotron else { throw EngineError.notReady }
-      return try await m.transcribe(samples)
-    case .parakeet:
-      guard let m = parakeet else { throw EngineError.notReady }
-      var st = TdtDecoderState.make()
-      return try await m.transcribe(samples, decoderState: &st).text
-    case .cohereNano:
-      guard let m = cohereNano else { throw EngineError.notReady }
-      let lang = CohereAsrConfig.Language(rawValue: language)  // nil ("auto"): the model detects it
-      // verbatim, as the other models write: its clean mode, which leaves out fillers and repeats, did worse on the
-      // maintainer's own dictations (internal/faq-evidence.md)
-      return try await CoherePipeline().transcribeLong(
-        audio: samples, models: m, language: lang, transcriptMode: .verbatim, skipSilentWindows: true).text
+    guard state == .ready, var model = loaded else { throw EngineError.notReady }  // unloaded (deleted): never reload from files
+    if !model.isLoaded(for: language) {
+      let started = generation
+      model = try await load(language: language, allowDownload: false) { _ in }
+      guard started == generation else { throw EngineError.notReady }  // unloaded meanwhile
+      loaded = model
     }
+    return try await model.transcribe(samples, language: language)
   }
 
   /// FluidAudio's repo loads give the download the first half of `fractionCompleted` and compiling the
@@ -233,10 +157,5 @@ public actor SpeechEngine {
   public enum EngineError: LocalizedError {
     case notReady
     public var errorDescription: String? { "The speech model is not loaded yet." }
-  }
-
-  /// "auto" lets Nemotron pick, which measured slightly worse on Spanish (FLEURS 3.60% vs 3.38% told, #85).
-  static func nemotronLanguage(_ code: String) -> NemotronUnifiedLanguage {
-    NemotronUnifiedLanguage(rawValue: code) ?? .en
   }
 }

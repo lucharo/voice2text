@@ -37,6 +37,17 @@ struct Golden: Decodable {
   #expect(config(["HOME": "/me", "V2T_CONFIG": "~/dotfiles/v2t.toml"]) == "/me/dotfiles/v2t.toml")
 }
 
+@Test func pausesTheHotkeyOnlyForAnAppThatRuns() throws {
+  try withStore { folder in
+    #expect(!folder.hotkeyIsPaused)
+    try FileManager.default.createDirectory(at: folder.run, withIntermediateDirectories: true)
+    for (text, isPaused) in [("\(getpid())\n", true), ("99999999", false), ("0", false), ("-1", false), ("not a number", false)] {
+      try Data(text.utf8).write(to: folder.run.appendingPathComponent("hotkey-paused"))
+      #expect(folder.hotkeyIsPaused == isPaused, "\(text)")
+    }
+  }
+}
+
 @Test func readsAppliesAndRewritesADictionaryAsPythonDoes() throws {
   for case_ in Golden.shared.dictionaries {
     try withStore { folder in
