@@ -20,7 +20,9 @@ public struct CleanupReport: Equatable, Sendable {
   public var chunks = 0, limited = 0, guarded = 0, failed = 0
   public var words = SpokenWordCounts()
 
-  public init() {}
+  public init(chunks: Int = 0, limited: Int = 0, guarded: Int = 0, failed: Int = 0, words: SpokenWordCounts = SpokenWordCounts()) {
+    (self.chunks, self.limited, self.guarded, self.failed, self.words) = (chunks, limited, guarded, failed, words)
+  }
 
   public static func += (all: inout CleanupReport, part: CleanupReport) {
     all.chunks += part.chunks
