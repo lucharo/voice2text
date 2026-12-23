@@ -39,7 +39,7 @@ struct Recommendation: Equatable {
     return measured + " \(Self.localCleanupName) tidies punctuation on this \(deviceName) (Qwen2.5 0.5B, under Cleanup model below)."
   }
   /// The phone's numbers from its bench (v4 decoder), the dictations' from the grid (internal/faq-evidence.md).
-  static let cohereNanoReason = "Measured on an iPhone 16 Pro: 1.5% of words wrong on clear English, 3.4% on harder English, 3.6% on Spanish, text ready about 0.3 s after you stop, before any cleanup. On 90 real dictations, on a Mac, it got a fifth fewer words wrong than Nemotron."
+  static let cohereNanoReason = "Measured on an iPhone 16 Pro: 1.5% of words wrong on clear English, 3.4% on harder English, 3.6% on Spanish, text ready about 0.3 s after you stop, before any cleanup. On 90 real dictations, on a Mac, a fifth fewer of its words than Nemotron's differed from Wispr Flow's transcript."
   /// Whether this model of iPhone is the one the phone measurements ran on.
   let measured: Bool
   /// "iPhone" or "iPad", for the words the user sees.

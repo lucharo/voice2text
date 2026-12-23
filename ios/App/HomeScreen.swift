@@ -635,9 +635,9 @@ struct AdvancedPage: View {
   }
 }
 
-/// The speech model: a row for each this device can pick, then the card on the one in use. Cohere Nano got 3.95% of
-/// words wrong against Nemotron's 4.94% on 90 real dictations, and took 0.27 s a clip against 0.10 s for Parakeet on an
-/// iPhone 16 Pro, before its faster decoder (internal/faq-evidence.md).
+/// The speech model: a row for each this device can pick, then the card on the one in use. On 90 real
+/// dictations 3.95% of Cohere Nano's words differed from Wispr Flow's transcript, against 4.94% of Nemotron's. It took
+/// 0.27 s a clip against 0.10 s for Parakeet on an iPhone 16 Pro, before its faster decoder (internal/faq-evidence.md).
 struct SpeechModelSection: View {
   @EnvironmentObject var dictation: DictationService
   /// The model picked while its switch is under way or has failed.

@@ -44,8 +44,9 @@ failed to load on the A16 chip (as in the iPhone 14 Pro and 15)
 ([FluidAudio #828](https://github.com/FluidInference/FluidAudio/issues/828)). Nemotron itself
 has not been tried there. iPads follow the same rule.
 
-Where the default is Nemotron, **Advanced** › **Speech model** also offers Cohere Transcribe 2 Nano (454 MB). It got a
-fifth fewer words wrong on 90 real dictations, tested on a Mac, and takes up to 0.2 s longer.
+Where the default is Nemotron, **Advanced** › **Speech model** also offers Cohere Transcribe 2 Nano (454 MB). On
+90 real dictations, tested on a Mac, a fifth fewer of its words differed from Wispr Flow's transcript, and it takes up
+to 0.2 s longer. Wispr Flow makes mistakes too, so read that as a comparison, not a count of errors.
 Both models stay on the device, so you can switch back at once.
 
 The **Speech model** section shows what your device got and why, says so when your iPhone model is untested, and links to
