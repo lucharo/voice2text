@@ -288,23 +288,25 @@ class Document:
         self.corrections = {k: v for k, v in self.corrections.items() if k <= n}
 
 
-# The phone keyboard's letter rows, as KeyboardLayout.buildPhone lays them out (Layout.swift, Metrics.phone):
-# 3 pt side insets, 6 pt gaps, 42 pt keys on a 54 pt row pitch 8 pt below the top. The top row starts at the
-# inset; the middle and bottom rows of letters are centred.
-PHONE_SIDE, PHONE_GAP, PHONE_KEY_H, PHONE_PITCH, PHONE_TOP = 3, 6, 42, 54, 8
+# The phone keyboard's letter rows, as KeyboardLayout.buildPhone lays them out (Layout.swift): side inset, key height,
+# row pitch and top inset, upright (Metrics.phone) and on its side (.phoneLandscape). The top row starts at the inset;
+# the middle and bottom rows of letters are centred.
+PHONE_GAP = 6
+PHONE_UPRIGHT, PHONE_SIDEWAYS = (3, 42, 54, 8), (4, 32, 40, 5)
 WALL_SLACK_S = 120  # how far apart the keyboard's and the exercise's uptime anchors may be and still be one boot
 
 
 def phone_letter_centres(width: float, language: str = "en") -> tuple[dict[str, tuple[float, float]], float]:
     """Each letter key's centre on the iPhone keyboard of this width, and the width of one letter key."""
-    u = (width - 2 * PHONE_SIDE - 9 * PHONE_GAP) / 10
+    side, key_h, pitch, top = PHONE_SIDEWAYS if width > 500 else PHONE_UPRIGHT  # the widest iPhone is 440 pt upright
+    u = (width - 2 * side - 9 * PHONE_GAP) / 10
     rows = ["qwertyuiop", "asdfghjklñ" if language == "es" else "asdfghjkl", "zxcvbnm"]
     centres = {}
     for r, letters in enumerate(rows):
         n = len(letters)
-        x0 = PHONE_SIDE if r == 0 else (width - (n * u + (n - 1) * PHONE_GAP)) / 2
+        x0 = side if r == 0 else (width - (n * u + (n - 1) * PHONE_GAP)) / 2
         for i, ch in enumerate(letters):
-            centres[ch] = (x0 + i * (u + PHONE_GAP) + u / 2, PHONE_TOP + r * PHONE_PITCH + PHONE_KEY_H / 2)
+            centres[ch] = (x0 + i * (u + PHONE_GAP) + u / 2, top + r * pitch + key_h / 2)
     return centres, u
 
 

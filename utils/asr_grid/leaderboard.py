@@ -64,9 +64,12 @@ GRID_SET = "voicearena"
 ASR = {
     "parakeet-v3-coreml": ("Parakeet v3 Core ML (v2t default)", 0.633, "asr"),
     "cohere-transcribe-2-nano": ("Cohere Transcribe 2 Nano", 0.914, "asr"),
+    "cohere-transcribe-2-nano-coreml": ("Cohere Transcribe 2 Nano, Core ML", 0.530, "asr"),
+    "nemotron-unified-int8": ("Nemotron Unified, Core ML", 0.627, "asr"),
     "cohere-transcribe-2": ("Cohere Transcribe 2", 4.295, "asr"),
     "whisper-turbo": ("Whisper large-v3 turbo", 1.614, "asr"),
     "cohere-transcribe-2-nano-clean": ("Cohere Transcribe 2 Nano, clean mode", 0.914, "clean"),
+    "cohere-transcribe-2-nano-coreml-clean": ("Cohere Transcribe 2 Nano, Core ML, clean mode", 0.530, "clean"),
     "cohere-transcribe-2-clean": ("Cohere Transcribe 2, clean mode", 4.295, "clean"),
     "bark-3.0-clean": ("Underdog Bark 3.0 Clean", 0.179, "clean"),
 }
@@ -79,9 +82,12 @@ CLEANUP = {
 SHORT = {
     "parakeet-v3-coreml": "Parakeet v3 (v2t default)",
     "cohere-transcribe-2-nano": "Cohere 2 Nano",
+    "cohere-transcribe-2-nano-coreml": "Cohere 2 Nano (Core ML)",
+    "nemotron-unified-int8": "Nemotron (iPhone)",
     "cohere-transcribe-2": "Cohere 2",
     "whisper-turbo": "Whisper turbo",
     "cohere-transcribe-2-nano-clean": "Cohere 2 Nano, clean",
+    "cohere-transcribe-2-nano-coreml-clean": "Cohere 2 Nano (Core ML), clean",
     "cohere-transcribe-2-clean": "Cohere 2, clean",
     "bark-3.0-clean": "Bark 3.0 Clean",
 }

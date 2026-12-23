@@ -26,6 +26,7 @@ All keys are optional. File settings override the defaults below; command-line o
 [transcription]
 backend = "parakeet-coreml"
 model = ""
+favour_dictionary = false
 live_transcript = false
 preview = "backend"
 preview_language = "auto"
@@ -67,6 +68,7 @@ url = "http://localhost:11434"
 | --- | --- | --- |
 | `transcription.backend` | See [backends](#transcription-backends) | Choose the speech engine |
 | `transcription.model` | Model ID; Core ML also accepts a folder | Blank uses the backend's default |
+| `transcription.favour_dictionary` | Boolean | Experimental: `parakeet-coreml` writes a [dictionary](../guide.md#dictionary) word where the sound fits it nearly as well as its own guess (default `false`) |
 | `transcription.live_transcript` | Boolean | Experimental live words in the dictation bubble |
 | `transcription.preview` | `backend`, `nemotron` | Source of preview words; does not change final text |
 | `transcription.preview_language` | `auto` or a code listed below | Language hint for the Nemotron preview |

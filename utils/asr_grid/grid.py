@@ -241,6 +241,12 @@ SYSTEMS = {
         "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=q8",
         "offline",
     ),
+    # ...the INT8 one in its clean mode, as the transformers rows above have it
+    "cohere-transcribe-2-nano-coreml-clean": (
+        "fluidaudio",
+        "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=q8&transcript=clean",
+        "offline",
+    ),
     "cohere-transcribe-2-nano-coreml-f16": (
         "fluidaudio",
         "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=f16",
@@ -1040,7 +1046,8 @@ class FluidAudio:
     `repo#key=value&...` sets the request: `precision` (fp16, int8), `lang` (a
     Nemotron Unified language prompt; unset = the clip's own language, `auto` =
     the model's language ID), `context` (a streaming encoder's left,chunk,right in
-    80 ms frames). A Parakeet repo runs FluidAudio's Parakeet v3 (Encoder_v2, int8)
+    80 ms frames), `transcript` (Cohere's `clean` mode; unset = verbatim). A Parakeet
+    repo runs FluidAudio's Parakeet v3 (Encoder_v2, int8)
     from FluidAudio's own folder, the files v2t's `parakeet-coreml` reads; a Cohere
     repo runs Cohere Transcribe 2 Nano from COHERE_NANO_DIR/<precision> (q8, f16). Timings
     are the helper's: the decode with the audio already in memory, as

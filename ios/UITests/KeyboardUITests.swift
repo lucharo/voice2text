@@ -95,6 +95,49 @@ import XCTest
     XCTAssertEqual(settledText { $0 == "2 don't " }, "2 don't ")
   }
 
+  /// As on Apple's keyboard: hold 123, slide to a mark and let go; slide off return to call it off.
+  func testSlidingOffAKeyTypesWhatItLiftsOverOrNothing() {
+    launch()
+    showKeyboard()
+    type("ok")
+    func middle(_ e: XCUIElement) -> XCUICoordinate { e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
+    let g = key("letters-g").coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))  // its middle is between ( and )
+    middle(key("page")).press(forDuration: 0.2, thenDragTo: g, withVelocity: .default, thenHoldForDuration: 0.2)
+    XCTAssertEqual(settledText { $0 == "Ok)" }, "Ok)")
+    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3), "the letters did not come back")
+    middle(key("return")).press(forDuration: 0.2, thenDragTo: middle(field), withVelocity: .default, thenHoldForDuration: 0.2)
+    type("a")  // had return or the slide typed anything, it would sit before this
+    XCTAssertEqual(settledText { $0.hasSuffix("a") }, "Ok)a")
+  }
+
+  func testAnAddressAndANumberFieldHaveTheirOwnKeys() {
+    app.launchEnvironment["V2T_TRY_KEYBOARD"] = "web"
+    launch()
+    showKeyboard()
+    XCTAssertFalse(key("space").exists)
+    shot("web-field")
+    type("a/")
+    XCTAssertEqual(settledText { $0 == "a/" }, "a/")
+    app.terminate()
+    app.launchEnvironment["V2T_TRY_KEYBOARD"] = "email"
+    app.launch()
+    showKeyboard()
+    type("a@")
+    key("letters-.").press(forDuration: 1)  // the domains, the first one under the finger
+    XCTAssertEqual(settledText { $0.hasPrefix("a@.") }, Locale.current.region?.identifier == "GB" ? "a@.co.uk" : "a@.com")
+    shot("email-field")
+    app.terminate()
+    app.launchEnvironment["V2T_TRY_KEYBOARD"] = "decimal"
+    app.launch()
+    field.tap()
+    XCTAssertTrue(key("numbers-5").waitForExistence(timeout: 10))
+    XCTAssertFalse(key("mic").exists)
+    XCTAssertFalse(app.buttons["v2t.history.open"].exists, "the suggestion bar shows above the number pad")
+    shot("decimal-field")
+    type("50", page: "numbers")
+    XCTAssertEqual(settledText { $0 == "50" }, "50")
+  }
+
   func testDeleteAfterAutocorrectOffersTheOriginalBack() {
     launch()
     showKeyboard()
