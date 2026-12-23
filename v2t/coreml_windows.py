@@ -689,7 +689,7 @@ def _file_sha256(path: Path) -> str:
 
 def _recorded_sha256(path: Path, record: Path | None) -> str:
     """`path`'s SHA-256, kept in `record` until the file's inode, size or date changes:
-    reading the encoder's 594 MB takes about a third of a start."""
+    reading the encoder's 594 MB took about a quarter of each start."""
     stat = path.stat()
     seen = [str(path), stat.st_ino, stat.st_size, stat.st_mtime_ns]
     if record is not None:

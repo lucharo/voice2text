@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Your dictionary words can guide the speech model itself (off by default).** `v2t config set transcription.favour_dictionary true` lets Parakeet v3 on Core ML, the Mac default, write a dictionary word where the sound fits it nearly as well as the model's own guess, before any cleanup or replacement. Only a whole term is ever written, so ordinary words stay as they were. On 91 of the maintainer's dictations with a 326-term dictionary, terms right rose from 57.0% to 74.4% before replacements, and from 75.6% to 88.4% after them.
+- **The Mac engine starts about 0.3 s sooner.** At every start v2t read all 594 MB of the speech model's encoder to check that its short-dictation windows still matched; it now does so only when the file changes. From a cold start to the first text that is 0.90 s, down from 1.19 s, on an M1 Max. Finding where to cut a recording over 15 s also takes about 0.5 ms a cut, down from 24 ms.
 
 ## 0.8.2
 
