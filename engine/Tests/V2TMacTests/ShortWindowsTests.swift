@@ -32,8 +32,8 @@ private func withModel(_ name: String = #function, program: String = "hello\n", 
     ])
     #expect(try String(contentsOf: made.appending(path: "fingerprint"), encoding: .utf8) == ShortWindows.fingerprint + "\n")
     let program = try String(contentsOf: made.appending(path: "model.mil"), encoding: .utf8)
-    for window in ShortWindow.allCases {
-      #expect(program.contains("func \(window.rawValue)<ios18>(tensor<fp32, [1, 128, \(window.frames)]> mel"))
+    for window in ShortWindow.parakeet {
+      #expect(program.contains("func \(window.name)<ios18>(tensor<fp32, [1, 128, \(window.takes)]> mel"))
     }
     let weights = made.appending(path: "weights/weight.bin")
     #expect(try Data(contentsOf: weights) == Data("1234".utf8))
@@ -72,6 +72,15 @@ private func withModel(_ name: String = #function, program: String = "hello\n", 
     #expect(try await made.value == folder)
     #expect(try Data(contentsOf: folder.appending(path: "coremldata.bin")) == Data("theirs".utf8))
   }
+}
+
+@Test func preparesNoWindowOnANearlyFullDisk() throws {
+  try ShortWindows.checkRoom(spare: 1_500_000_000)
+  try ShortWindows.checkRoom(spare: nil)  // macOS does not say
+  #expect { try ShortWindows.checkRoom(spare: 1_499_999_999) } throws: {
+    "\($0)" == "the disk is nearly full: macOS can spare 1499 MB and preparing a window takes 1500 MB"
+  }
+  #expect(ShortWindows.spareDisk != nil)
 }
 
 @Test func leavesAnotherVersionOfTheEncoderAlone() async throws {

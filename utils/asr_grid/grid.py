@@ -1159,7 +1159,7 @@ class SwiftEngine(FluidAudio):
 
         folder = model_folder()
         short = ensure_short_encoder(folder)
-        return ["--serve", "--models", folder, *(["--short", short] if short else [])]
+        return ["--serve", "--models", folder, *(["--short", short.parents[2]] if short else [])]
 
 
 class Bark:

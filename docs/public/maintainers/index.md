@@ -7,9 +7,14 @@ Use an Apple Silicon Mac with uv and the Xcode command-line tools.
 | Set up | `uv sync --frozen` |
 | Lint | `just lint` |
 | Check Python and type-check Swift | `just check` |
+| Test the Swift engine | `swift test --package-path engine` |
 | Check and build the wheel and sdist | `just build` |
 | Build the docs | `uv run --frozen --only-group docs zensical build --clean --strict` |
 | Benchmark this Mac | `just bench` |
+
+## The Swift engine
+
+[`engine/`](https://github.com/lucharo/voice2text/blob/main/engine/README.md) is the Mac engine in Swift, which takes over from Python part by part ([#370](https://github.com/lucharo/voice2text/issues/370)). Nothing in it ships yet. CI tests its shared parts on Linux and its Core ML part on a Mac. After changing the Python code it copies, rewrite its expected results as its README says, or `just check` fails. [Speech engines and hardware](../engines.md) says what it will offer.
 
 ## Release
 
@@ -48,4 +53,4 @@ Current user docs live in `docs/public/`; the documentation index and dictionary
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-11-11 · commit `641c3a0` · verified against code._
+_Last reviewed: 2026-12-23 · verified against code._

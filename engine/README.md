@@ -1,7 +1,9 @@
 # The Mac engine in Swift
 
 Takes over from v2t's Python part by part ([#370](https://github.com/lucharo/voice2text/issues/370)). Nothing here ships
-yet: the app runs the Python engine until this one matches it.
+yet: the app runs the Python engine until this one matches it. It will offer Parakeet v3 (the default), Qwen3-ASR 1.7B,
+Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
+[Speech engines and hardware](https://v2t.luischav.es/engines/).
 
 | Target | What goes in it | Imports |
 |---|---|---|
@@ -23,7 +25,8 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   applies the guards and reports what it did.
 - **`Parakeet.folder()`**: where the speech model is, downloaded there the first time. `HubCache` keeps models in Hugging
   Face's own cache, as the Python engine does, so neither downloads what the other has.
-- **`Parakeet.shortEncoder(for:under:)`** and **`add`**: the 5 s and 8 s windows, taken into use after the 15 s one is ready.
+- **`Parakeet.addShortWindows(under:)`**: adds the encoder's 5 s and 8 s windows, which make a short dictation quicker, while
+  the 15 s one is already in use. Call it once the model has loaded; if it throws, say so in the log and carry on.
   The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
 - **`Parakeet(bark:)`**, from **`Parakeet.barkFolder(under:)`**: Bark 3.0 Pro, a fine-tune of Parakeet v3 for English, on macOS
   15 or later. Python downloads the 16-bit models and makes the encoder smaller itself; Swift downloads them ready made, from

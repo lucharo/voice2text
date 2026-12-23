@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 240" width="504" height="336" font-family="system-ui,-apple-system,Segoe UI,sans-serif">
+<defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#0e0e0f"/><rect width="2.5" height="7" fill="#c2c2c7"/></pattern></defs>
+<rect width="360" height="240" fill="#0e0e0f"/>
+<text x="0" y="20" font-size="15" font-weight="600" fill="#f1f1f2">Speech: the Neural Engine is quicker</text>
+<text x="0" y="52.0" font-size="14" fill="#c2c2c7">Neural Engine</text>
+<rect x="108" y="34" width="105.6" height="26" fill="#c2c2c7" stroke="#c2c2c7" stroke-width="1.5"/>
+<text x="221.6" y="52.0" font-size="14" font-weight="600" fill="#f1f1f2">54 ms</text>
+<text x="0" y="90.0" font-size="14" fill="#c2c2c7">GPU</text>
+<rect x="108" y="72" width="178.0" height="26" fill="url(#hatch)" stroke="#c2c2c7" stroke-width="1.5"/>
+<text x="294.0" y="90.0" font-size="14" font-weight="600" fill="#f1f1f2">91 ms</text>
+<text x="0" y="138" font-size="15" font-weight="600" fill="#f1f1f2">Cleanup: the GPU is quicker</text>
+<text x="0" y="170.0" font-size="14" fill="#c2c2c7">Neural Engine</text>
+<rect x="108" y="152" width="178.0" height="26" fill="#c2c2c7" stroke="#c2c2c7" stroke-width="1.5"/>
+<text x="294.0" y="170.0" font-size="14" font-weight="600" fill="#f1f1f2">776 ms</text>
+<text x="0" y="208.0" font-size="14" fill="#c2c2c7">GPU</text>
+<rect x="108" y="190" width="25.7" height="26" fill="url(#hatch)" stroke="#c2c2c7" stroke-width="1.5"/>
+<text x="141.7" y="208.0" font-size="14" font-weight="600" fill="#f1f1f2">112 ms</text>
+</svg>
