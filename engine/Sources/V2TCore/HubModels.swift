@@ -11,6 +11,26 @@ extension HubModel {
       File("tokenizer_config.json", 1_139, "a068e2468cff426a9b105006e74e044030a6faf4"),
     ])
 
+  /// Qwen3.5 2B and 4B, for those who pick them: `MLX_CLEANUP_BALANCED` and `MLX_CLEANUP_QUALITY`, as `qwen35`.
+  public static let qwen35_2B = HubModel(
+    repo: "mlx-community/Qwen3.5-2B-4bit", revision: "674aaa7240b91e8012fcad5d791b7dfe5ba90207",
+    files: [
+      File("chat_template.jinja", 7_755, "0ef09f214eaa6d9bca297988afc1454b5827b2c7"),
+      File("config.json", 3_113, "6d901903a287e72c3677c1f8242a9f30c39dd117"),
+      File("model.safetensors", 1_722_271_785, "713fe7e5d3c3965f7106b0d0ee17615f7869c23c8d327996df8c1196fbcf07d5"),
+      File("tokenizer.json", 19_989_343, "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4"),
+      File("tokenizer_config.json", 1_139, "a068e2468cff426a9b105006e74e044030a6faf4"),
+    ])
+  public static let qwen35_4B = HubModel(
+    repo: "mlx-community/Qwen3.5-4B-4bit", revision: "0e7ffd5c629ef7719d4cbc04069232580bfa9d9c",
+    files: [
+      File("chat_template.jinja", 7_756, "a585dec894e63da457d9440ec6aa7caa16d20860"),
+      File("config.json", 3_366, "cb3e1a878a5c4a0505e0c9967da45820b2ca6bd3"),
+      File("model.safetensors", 3_034_300_695, "5fb9acd0246866381cf8c5c354c6db1019f6498eec4ccb4f5edcc71ffeacb2db"),
+      File("tokenizer.json", 19_989_343, "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4"),
+      File("tokenizer_config.json", 1_139, "a068e2468cff426a9b105006e74e044030a6faf4"),
+    ])
+
   /// Qwen3-ASR 1.7B, 8-bit, on MLX (Apache-2.0): `QWEN_ASR_DEFAULT` in v2t/backends.py. Only the files it runs from, of
   /// huggingface.co/api/models/mlx-community/Qwen3-ASR-1.7B-8bit/tree/main, 23 Dec 2026.
   public static let qwenASR = HubModel(

@@ -7,9 +7,11 @@ writes Tests/V2TCoreTests/golden.json; tests/test_swift_engine.py fails when it 
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -17,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 GOLDEN = HERE / "Tests/V2TCoreTests/golden.json"
 sys.path.insert(0, str(HERE.parent))
 
-from v2t.backends import PieceDecoder, _ChunkedCleanup, lookup_decode  # noqa: E402
+from v2t.backends import OllamaCleanup, PieceDecoder, _ChunkedCleanup, lookup_decode  # noqa: E402
 from v2t.coreml import BLANK, PIECE_S, PIECE_SEARCH_S, SAMPLE_RATE, detokenize, tdt_greedy  # noqa: E402
 from v2t.term_bias import TermBias  # noqa: E402
 
@@ -62,6 +64,12 @@ DICTATED = [
     ("i think we should i think we could push it", "casual", [], [("I think we could push it.", False)]),  # few words, all said
     ("open cloud code now", "casual", ["Claude Code"], [("Open Claude Code now.", False)]),  # misheard
     ("", "casual", [], []),
+]
+# (chunk, mode, dictionary), as Ollama is asked for them
+ASKED = [
+    (SAID, "casual", ["Claude Code"]),
+    ("El caf\u00e9 est\u00e1 fr\u00edo.", "strict", []),
+    ("\u6211\u4eec\u4e0b\u5468\u4e94\u4e0b\u5348\u4e09\u70b9\u5f00\u4f1a", "casual", []),  # one word to a space-counter
 ]
 # A vocabulary for the dictionary's words, starting words with a space as FluidAudio's file does; "" is the blank.
 PIECES = [" cl", "awed", "aude", " and", " an", "th", "ropic", " code", "s", " kat", " cat", " sat", " uh", " ab",
@@ -188,6 +196,17 @@ def cleaned(text, mode, vocabulary, replies) -> dict:
     }
 
 
+def asked(chunk, mode, vocabulary) -> dict:
+    """The JSON sent to Ollama, but for `stream`: Swift takes the answer whole."""
+    model = OllamaCleanup("a-model")
+    model.vocabulary = tuple(vocabulary)
+    with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b'{"done": true}')) as sent:
+        model._generate(chunk, mode)
+    request = json.loads(sent.call_args.args[0].data)
+    del request["stream"]
+    return {"chunk": chunk, "mode": mode, "vocabulary": vocabulary, "request": json.dumps(request)}
+
+
 def favoured(frames, terms, limit, stays) -> dict:
     """What is written, and the frames the model was asked about in turn."""
     asked: list[int] = []
@@ -223,6 +242,7 @@ def golden() -> dict:
         "pieces_favoured": PIECES,
         "lookup": [looked_up(*case) for case in CLEANED],
         "cleanup": [cleaned(*case) for case in DICTATED],
+        "ollama": [asked(*case) for case in ASKED],
         "vocab": {str(token): piece for token, piece in VOCAB.items()},
     }
 

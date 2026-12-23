@@ -18,8 +18,9 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
 
 - **`SpeechModel`**: `transcribe(samples)` for a file, `dictation()` for a recording still being made, `favour(terms)` for
   the dictionary's words.
-- **`CleanupModel`**: a model gives its own words for one chunk with `reply`; `clean(text, mode:, vocabulary:)` cuts the
-  dictation into chunks, applies the guards and reports what it did.
+- **`CleanupModel`**: `MLXCleanup` (Qwen3.5 0.8B, 2B or 4B), `AppleCleanup` or `OllamaCleanup`. A
+  model gives its own words for one chunk with `reply`; `clean(text, mode:, vocabulary:)` cuts the dictation into chunks,
+  applies the guards and reports what it did.
 - **`Parakeet.folder()`**: where the speech model is, downloaded there the first time. `HubCache` keeps models in Hugging
   Face's own cache, as the Python engine does, so neither downloads what the other has.
 - **`Parakeet.shortEncoder(for:under:)`** and **`add`**: the 5 s and 8 s windows, taken into use after the 15 s one is ready.

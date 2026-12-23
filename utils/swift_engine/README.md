@@ -37,7 +37,8 @@ xcodebuild build -scheme v2t-engine-cleanup -configuration Release -destination 
   [--cleanup QWEN] [--mode casual] [--vocabulary TERMS.txt] clip.wav
 ```
 
-`QWEN` is the model's folder, or `default` to have it downloaded (0.65 GB). `ASR` is the same for Qwen3-ASR (2.47 GB), which then transcribes
-instead of Parakeet. Cleanup adds `clean`, `clean_s` and `stats` to
-each line, and `--serve` also takes `{"text": …}` to clean a text as it is. `cleanup/race.py` compares its texts and
-time with Python's; MLX's own versions disagree on near ties, so read a difference beside the one between two of them.
+`QWEN` is the model's folder, or `default`, `2b` or `4b` to have Qwen3.5 0.8B (0.65 GB), 2B (1.7 GB) or 4B (3.1 GB)
+downloaded; `apple` is Apple Intelligence, `ollama[:MODEL]` a running Ollama. `ASR` is a folder or `default` for Qwen3-ASR
+(2.47 GB), which then transcribes instead of Parakeet. Cleanup adds `clean`, `clean_s` and `stats` to each line, and
+`--serve` also takes `{"text": …}` to clean a text as it is. `cleanup/race.py` compares its texts and time with Python's;
+MLX's own versions disagree on near ties, so read a difference beside the one between two of them.
