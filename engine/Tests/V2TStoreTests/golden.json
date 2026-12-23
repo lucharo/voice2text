@@ -1,0 +1,313 @@
+{
+ "dictionaries": [
+  {
+   "text": null,
+   "terms": [],
+   "replacements": [],
+   "texts": [
+    {
+     "spoken": "to zürich",
+     "written": "to zürich",
+     "fired": []
+    }
+   ],
+   "add": {
+    "terms": [
+     "Zürich"
+    ],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nZürich\n"
+  },
+  {
+   "text": "",
+   "terms": [],
+   "replacements": [],
+   "texts": [
+    {
+     "spoken": "Teh end of teh tether",
+     "written": "Teh end of teh tether",
+     "fired": []
+    }
+   ],
+   "add": {
+    "terms": [],
+    "replacements": [
+     [
+      "teh",
+      "the"
+     ]
+    ]
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nteh => the\n"
+  },
+  {
+   "text": "# mine: keep this\n\nOrsolya\n  Kestrel Bay  \norsolya\n#Term\nnew york => NYC\nYork => Yorkshire\nNEW YORK => New York City\n => nothing\nnothing =>\na => b => c\n   # indented\n",
+   "terms": [
+    "Orsolya",
+    "Kestrel Bay",
+    "orsolya"
+   ],
+   "replacements": [
+    [
+     "new york",
+     "NYC"
+    ],
+    [
+     "York",
+     "Yorkshire"
+    ],
+    [
+     "NEW YORK",
+     "New York City"
+    ],
+    [
+     "a",
+     "b => c"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "In New York, near york and Yorkers.",
+     "written": "In NYC, near Yorkshire and Yorkers.",
+     "fired": [
+      "new york => NYC",
+      "York => Yorkshire"
+     ]
+    },
+    {
+     "spoken": "a kestrel bay",
+     "written": "b => c kestrel bay",
+     "fired": [
+      "a => b => c"
+     ]
+    },
+    {
+     "spoken": "a",
+     "written": "b => c",
+     "fired": [
+      "a => b => c"
+     ]
+    },
+    {
+     "spoken": "",
+     "written": "",
+     "fired": []
+    }
+   ],
+   "add": {
+    "terms": [
+     "ORSOLYA",
+     "Fjord"
+    ],
+    "replacements": [
+     [
+      "york",
+      "yorkshire"
+     ],
+     [
+      "new york",
+      "nyc"
+     ],
+     [
+      "kestrel",
+      "Kestrel"
+     ]
+    ]
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# mine: keep this\n#Term\n   # indented\nOrsolya\nKestrel Bay\nFjord\nnew york => NYC\nYork => Yorkshire\nNEW YORK => New York City\na => b => c\nkestrel => Kestrel\n"
+  },
+  {
+   "text": "\r\nWindows\r\nlines => rows\r\n",
+   "terms": [
+    "Windows"
+   ],
+   "replacements": [
+    [
+     "lines",
+     "rows"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "two lines, underlines, lines2, LINES",
+     "written": "two rows, underlines, lines2, rows",
+     "fired": [
+      "lines => rows"
+     ]
+    }
+   ],
+   "add": {
+    "terms": [],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nWindows\nlines => rows\n"
+  },
+  {
+   "text": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# after the header\nTailscale\na b testing => A/B testing\nU.S. => United States\nc++ => C++\ncost => $1 \\1 \\\\g<0>\nk8s => Kubernetes\n",
+   "terms": [
+    "Tailscale"
+   ],
+   "replacements": [
+    [
+     "a b testing",
+     "A/B testing"
+    ],
+    [
+     "U.S.",
+     "United States"
+    ],
+    [
+     "c++",
+     "C++"
+    ],
+    [
+     "cost",
+     "$1 \\1 \\\\g<0>"
+    ],
+    [
+     "k8s",
+     "Kubernetes"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "the C L I and an A B testing plan in the U.S. office",
+     "written": "the CLI and an A/B testing plan in the United States office",
+     "fired": [
+      "a b testing => A/B testing",
+      "U.S. => United States"
+     ]
+    },
+    {
+     "spoken": "an a b testing, AB testing and a-b testing",
+     "written": "an A/B testing, A/B testing and a-b testing",
+     "fired": [
+      "a b testing => A/B testing"
+     ]
+    },
+    {
+     "spoken": "I S S H into the U.S. Congress. See the F.A.Q.",
+     "written": "I SSH into the United States Congress. See the FAQ.",
+     "fired": [
+      "U.S. => United States"
+     ]
+    },
+    {
+     "spoken": "the cost of c++ on K8S",
+     "written": "the $1 \\1 \\\\g<0> of C++ on Kubernetes",
+     "fired": [
+      "cost => $1 \\1 \\\\g<0>",
+      "c++ => C++",
+      "k8s => Kubernetes"
+     ]
+    }
+   ],
+   "add": {
+    "terms": [
+     "Mutagen"
+    ],
+    "replacements": [
+     [
+      "c++",
+      "C++"
+     ]
+    ]
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n# after the header\nTailscale\nMutagen\na b testing => A/B testing\nU.S. => United States\nc++ => C++\ncost => $1 \\1 \\\\g<0>\nk8s => Kubernetes\n"
+  },
+  {
+   "text": "ab => 1\nba => 2\nabc => 3\n1 => ab\nfjord => Fjord\ncafé => latte\n",
+   "terms": [],
+   "replacements": [
+    [
+     "ab",
+     "1"
+    ],
+    [
+     "ba",
+     "2"
+    ],
+    [
+     "abc",
+     "3"
+    ],
+    [
+     "1",
+     "ab"
+    ],
+    [
+     "fjord",
+     "Fjord"
+    ],
+    [
+     "café",
+     "latte"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "abc ab ba 1",
+     "written": "3 ab 2 ab",
+     "fired": [
+      "abc => 3",
+      "ab => 1",
+      "ba => 2",
+      "1 => ab"
+     ]
+    },
+    {
+     "spoken": "fjord café",
+     "written": "Fjord latte",
+     "fired": [
+      "café => latte",
+      "fjord => Fjord"
+     ]
+    }
+   ],
+   "add": {
+    "terms": [],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\nab => 1\nba => 2\nabc => 3\n1 => ab\nfjord => Fjord\ncafé => latte\n"
+  },
+  {
+   "text": "日本 => Japan\n東京\nñandú => rhea\n",
+   "terms": [
+    "東京"
+   ],
+   "replacements": [
+    [
+     "日本",
+     "Japan"
+    ],
+    [
+     "ñandú",
+     "rhea"
+    ]
+   ],
+   "texts": [
+    {
+     "spoken": "日本 の Ñandú",
+     "written": "Japan の rhea",
+     "fired": [
+      "ñandú => rhea",
+      "日本 => Japan"
+     ]
+    },
+    {
+     "spoken": "日本語",
+     "written": "日本語",
+     "fired": []
+    }
+   ],
+   "add": {
+    "terms": [
+     "東京"
+    ],
+    "replacements": []
+   },
+   "after": "# v2t dictionary — one entry per line. Two kinds:\n#   Term                 a name, product or jargon the recogniser gets wrong;\n#                        the cleanup model is told to spell it exactly like this\n#   heard => written     an exact replacement applied after cleanup (case-insensitive)\n# Lines starting with # are ignored. `v2t dictionary import-wispr` merges Wispr Flow's.\n\n東京\n日本 => Japan\nñandú => rhea\n"
+  }
+ ]
+}
