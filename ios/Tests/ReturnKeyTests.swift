@@ -129,7 +129,8 @@ import V2TKeyboardCore
       #expect(marks.count == 1)
       #expect(marks.first?.frame.midX == texts[chosen].frame.midX)
     }
-    // over Apple's white and dark menus, its mark is these greys
+    // The tint, checked over the menus Apple's was sampled on: its dark menu is glass, lighter or darker with what is
+    // behind it, so ours has another grey and the same step up from it.
     for (style, behind, grey) in [(UIUserInterfaceStyle.light, 255.0, [226, 226, 229]), (.dark, 93, [102, 102, 104])] {
       menu.showAlternatives(letters, chosen: 0, start: 0, over: key, in: reach, traits: UITraitCollection(userInterfaceStyle: style))
       let mark = try #require((menu.sublayers ?? []).first { $0.backgroundColor != nil && !$0.isHidden }?.backgroundColor?.components)
