@@ -173,6 +173,30 @@ class ShortWindowsTests(Harness):
         self.assertFalse(windows.ready())
         self.assertEqual(len(self.helpers), 1)
 
+    def test_close_from_another_thread_ends_a_helper_that_is_just_starting(self):
+        windows = coreml.ShortWindows(self.model())
+        starting, go_on = threading.Event(), threading.Event()
+        self.addCleanup(go_on.set)
+
+        def slow_popen(command, **_kwargs):
+            starting.set()
+            go_on.wait(5)
+            self.helpers.append(Helper(command))
+            return self.helpers[-1]
+
+        with mock.patch.object(coreml.subprocess, "Popen", side_effect=slow_popen):
+            starter = threading.Thread(target=windows.ready)
+            starter.start()
+            self.assertTrue(starting.wait(5))
+            closer = threading.Thread(target=windows.close)
+            closer.start()
+            closer.join(0.2)  # it must wait for the helper, so it is still running here
+            go_on.set()
+            starter.join(5)
+            closer.join(5)
+            self.assertFalse(windows.ready())
+        self.assertEqual([helper.killed for helper in self.helpers], [True])
+
 
 class HelperTests(unittest.TestCase):
     def test_the_helper_says_whether_core_ml_had_to_prepare_the_window(self):

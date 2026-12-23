@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Iterable, NamedTuple
@@ -648,15 +649,19 @@ class ShortWindows:
         self.waiting = short_windows(model.folder)
         self.helper: subprocess.Popen | None = None
         self.prepared = False  # the helper before this one had to prepare the window
+        # `v2t serve` closes from another thread than the one that starts helpers
+        self.lock = threading.Lock()
+        self.closed = False
 
     def ready(self) -> bool:
         """Whether `add` can read the next window now; starts the helper that makes it so."""
         if not self.waiting:
             return False
-        if self.helper is None:
+        helper = self.helper
+        if helper is None:
             self._start_helper()
             return False
-        code = self.helper.poll()
+        code = helper.poll()
         if code is None or code == 0:
             return code == 0
         if code == HAD_TO_PREPARE and not self.prepared:
@@ -669,23 +674,26 @@ class ShortWindows:
         return False
 
     def _start_helper(self) -> None:
-        name = self.waiting[0][0]
-        spare = spare_disk_bytes()
-        if not self.prepared and spare is not None and spare < WINDOW_DISK_BYTES:
-            self._give_up(
-                f"the disk is nearly full: macOS can spare {spare / 1e9:.1f} GB "
-                f"and preparing one takes {WINDOW_DISK_BYTES / 1e9:.1f} GB"
-            )
-            return
-        try:
-            self.helper = subprocess.Popen(
-                [sys.executable, "-c", WINDOW_PRIMER, str(self.model.folder), name],
-                stdin=subprocess.DEVNULL,
-            )
-        except OSError as error:
-            self._give_up(str(error))
-            return
-        self.log.info(f"Preparing the shorter window {name} in a helper process (pid {self.helper.pid})")
+        with self.lock:
+            if self.closed or not self.waiting:
+                return
+            name = self.waiting[0][0]
+            spare = spare_disk_bytes()
+            if not self.prepared and spare is not None and spare < WINDOW_DISK_BYTES:
+                self._give_up(
+                    f"the disk is nearly full: macOS can spare {spare / 1e9:.1f} GB "
+                    f"and preparing one takes {WINDOW_DISK_BYTES / 1e9:.1f} GB"
+                )
+                return
+            try:
+                self.helper = subprocess.Popen(
+                    [sys.executable, "-c", WINDOW_PRIMER, str(self.model.folder), name],
+                    stdin=subprocess.DEVNULL,
+                )
+            except OSError as error:
+                self._give_up(str(error))
+                return
+            self.log.info(f"Preparing the shorter window {name} in a helper process (pid {self.helper.pid})")
 
     def _give_up(self, why: str) -> None:
         names = " and ".join(name for name, _, _ in self.waiting)
@@ -694,21 +702,25 @@ class ShortWindows:
 
     def add(self) -> None:
         """Load the window `ready` said yes to."""
+        waiting = self.waiting
+        if not waiting:  # closed meanwhile
+            return
         try:
-            seconds = self.model.add_short_window(self.waiting[0])
+            seconds = self.model.add_short_window(waiting[0])
         except Exception as error:
             self._give_up(str(error))
             return
-        self.log.info(f"Core ML short window {self.waiting[0][0]} added in {seconds:.1f}s")
-        self.waiting, self.helper, self.prepared = self.waiting[1:], None, False
+        self.log.info(f"Core ML short window {waiting[0][0]} added in {seconds:.1f}s")
+        self.waiting, self.helper, self.prepared = waiting[1:], None, False
 
     def close(self) -> None:
-        """End a helper still at work: the model is going."""
-        self.waiting = []
-        if self.helper is not None and self.helper.poll() is None:
-            self.helper.kill()
-            self.helper.wait()
-        self.helper = None
+        """End a helper still at work, and start no other: the model is going."""
+        with self.lock:
+            self.closed, self.waiting = True, []
+            if self.helper is not None and self.helper.poll() is None:
+                self.helper.kill()
+                self.helper.wait()
+            self.helper = None
 
 
 class CoreMLParakeet:
