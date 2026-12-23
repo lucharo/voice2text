@@ -9,13 +9,18 @@ import V2TPieces
 private struct Golden: Decodable {
   struct Pieces: Decodable { let stretches: [[Int]], ends: [Int] }
   struct TDT: Decodable { let answers: [[[Int]]], tokens: [Int], fed: [Int], text: String }
+  struct Favoured: Decodable {
+    struct Frame: Decodable { let scores: [String: Double], after: [String: [String: Double]] }
+    let frames: [Frame], terms: [String], limit: Double, stays: Bool, tokens: [Int], text: String, asked: [Int]
+  }
   struct Lookup: Decodable { let source: [Int], script: [Int], limit: Int, tokens: [Int], calls: [[Int]] }
   struct Cleanup: Decodable {
     struct Reply: Decodable { let text: String, limited: Bool }
     let text: String, mode: String, vocabulary: [String], chunks: [String], replies: [Reply], clean: String
     let stats: [String: Int]
   }
-  let pieces: [Pieces], tdt: [TDT], lookup: [Lookup], cleanup: [Cleanup], vocab: [String: String]
+  let pieces: [Pieces], tdt: [TDT], favoured: [Favoured], pieces_favoured: [String], lookup: [Lookup], cleanup: [Cleanup]
+  let vocab: [String: String]
 
   static let shared = try! JSONDecoder().decode(
     Golden.self, from: Data(contentsOf: Bundle.module.url(forResource: "golden", withExtension: "json")!))
@@ -102,13 +107,32 @@ private actor Replying: CleanupModel {
   let golden = Golden.shared, vocab = Dictionary(uniqueKeysWithValues: golden.vocab.map { (Int($0)!, $1) })
   for spoken in golden.tdt {
     var left = spoken.answers, fed: [Int] = []
-    let tokens = tdtGreedy(frames: spoken.answers.count) { frame in
+    let tokens = tdtGreedy(frames: spoken.answers.count, start: ()) { frame, _ in
       let answer = left[frame].count > 1 ? left[frame].removeFirst() : left[frame][0]
-      return (answer[0], answer[1])
-    } predict: { fed.append($0) }
+      return SpeechStep(answer[0], answer[1])
+    } predict: { token, _ in fed.append(token) }
     #expect(tokens == spoken.tokens)
     #expect(fed == spoken.fed)
     #expect(detokenize(tokens, vocab) == spoken.text)
+  }
+}
+
+@Test func writesTheDictionarysWordsWherePythonDoes() {
+  let golden = Golden.shared, vocab = Dictionary(uniqueKeysWithValues: golden.pieces_favoured.enumerated().map { ($0, $1) })
+  // pieces are told apart by their exact code points, as in Python: "é" is there written both ways
+  let ids = Dictionary(uniqueKeysWithValues: vocab.map { (Array($1.unicodeScalars), $0) })
+  for spoken in golden.favoured {
+    var asked: [Int] = []
+    let terms = FavouredTerms(spoken.terms, vocab: vocab, limit: spoken.limit)
+    let tokens = tdtGreedy(frames: spoken.frames.count, start: "", maxSymbols: 3, favoured: terms) { frame, before in
+      asked.append(frame)
+      let scores = spoken.frames[frame].after[before] ?? spoken.frames[frame].scores
+      let ranked = scores.map { (token: ids[Array($0.unicodeScalars)] ?? 8192, logit: $1) }.sorted { $0.logit > $1.logit }
+      return SpeechStep(ranked[0].token, spoken.stays && ranked[0].token != 8192 ? 0 : 1, candidates: ranked)
+    } predict: { token, _ in vocab[token] ?? "" }
+    #expect(tokens == spoken.tokens, "\(spoken.terms)")
+    #expect(detokenize(tokens, vocab) == spoken.text)
+    #expect(asked == spoken.asked, "\(spoken.terms)")
   }
 }
 

@@ -5,7 +5,10 @@ import PackageDescription
 let package = Package(
   name: "V2TEngine",
   platforms: [.macOS(.v13)],
-  products: [.library(name: "V2TCore", targets: ["V2TCore"])],
+  products: [
+    .library(name: "V2TCore", targets: ["V2TCore"]),
+    .library(name: "V2TMac", targets: ["V2TMac"]),
+  ],
   dependencies: [
     // the cleanup prompt and word guard, and where a recording is cut, shared with the iPhone app
     .package(path: "../ios/Packages/V2TKeyboardCore")
@@ -19,5 +22,13 @@ let package = Package(
         .product(name: "V2TPieces", package: "V2TKeyboardCore"),
       ]),
     .testTarget(name: "V2TCoreTests", dependencies: ["V2TCore"], resources: [.copy("golden.json")]),
+    // the models on Core ML
+    .target(name: "V2TMac", dependencies: ["V2TCore", .product(name: "V2TPieces", package: "V2TKeyboardCore")]),
+    .testTarget(name: "V2TMacTests", dependencies: ["V2TMac"]),
   ]
 )
+
+#if !canImport(Darwin)
+  package.products.removeAll { $0.name == "V2TMac" }
+  package.targets.removeAll { $0.name.hasPrefix("V2TMac") }
+#endif
