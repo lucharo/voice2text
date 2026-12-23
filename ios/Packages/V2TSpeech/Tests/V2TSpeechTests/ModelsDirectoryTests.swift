@@ -23,6 +23,8 @@ struct ModelsDirectoryTests {
     for bundle in [family.offlineEncoderFile(precision: .int8), family.decoderFile, family.jointDecisionFile] {
       try write(100, to: folder.appending(path: "\(bundle)/coremldata.bin"))
       try write(100, to: folder.appending(path: "\(bundle)/weights/weight.bin"))
+      // FluidAudio counts a bundle with no program, or one cut short of its last brace, as missing.
+      try Data("program(1.0)\n{\n}\n".utf8).write(to: folder.appending(path: "\(bundle)/model.mil"))
     }
     try write(100, to: folder.appending(path: "vocab.json"))
     let pin = try #require(SpeechEngine.pins["FluidInference/nemotron-labs-unified-asr-0.6b-coreml"])
