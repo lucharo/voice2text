@@ -23,6 +23,7 @@ private final class Hub: URLProtocol {
     var sends = [Int.max]  // how many bytes each answer for the weights gets out before the connection drops; the last repeats
     var takesRanges = true, status = 200
     var asked: [String] = []  // file and range
+    var partial: URL?  // where the weights are written
   }
   private static let lock = NSLock()
   nonisolated(unsafe) private static var servers: [String: Server] = [:]
@@ -48,10 +49,16 @@ private final class Hub: URLProtocol {
       cacheStoragePolicy: .notAllowed)
     let body = whole.dropFirst(skipped).prefix(sends)
     if !body.isEmpty { client?.urlProtocol(self, didLoad: Data(body)) }
-    if skipped + body.count < whole.count {
-      client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
-    } else {
+    if skipped + body.count == whole.count {
       client?.urlProtocolDidFinishLoading(self)
+      return
+    }
+    // macOS throws away what it has not handed on yet when a made-up connection drops: wait until it is written
+    nonisolated(unsafe) let connection = self
+    let sent = skipped + body.count, deadline = Date.now + 10
+    DispatchQueue.global().async {
+      while !body.isEmpty, (try? Data(contentsOf: server.partial!).count) != sent, Date.now < deadline { usleep(1000) }
+      connection.client?.urlProtocol(connection, didFailWithError: URLError(.networkConnectionLost))
     }
   }
 }
@@ -63,13 +70,17 @@ private func withCache(
   let root = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-hub-\(host)")
   try? FileManager.default.removeItem(at: root)
   defer { try? FileManager.default.removeItem(at: root) }
-  Hub.with(host) { $0 = server }
+  let home = root.appendingPathComponent("models--someone--a-model")
+  Hub.with(host) {
+    $0 = server
+    $0.partial = home.appendingPathComponent("blobs/\(large).incomplete")
+  }
   let cache = HubCache(root: root, host: URL(string: "https://\(host)")!) {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [Hub.self]
     return configuration
   }
-  try await body(cache, root.appendingPathComponent("models--someone--a-model"))
+  try await body(cache, home)
 }
 
 private let base = "/someone/a-model/resolve/abc123/"
