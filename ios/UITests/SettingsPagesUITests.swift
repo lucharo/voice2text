@@ -128,7 +128,7 @@ import XCTest
     pick("Hold space", in: with)  // whatever an earlier run left
     XCTAssertTrue(side.waitForNonExistence(timeout: 3), "a side for a mic key that is not there")
     shot("settings-keyboard-dictate-with")
-    pick("Both", in: with)
+    pick("Space or mic key", in: with)
     XCTAssertTrue(side.waitForExistence(timeout: 3), app.debugDescription)
     pick("Right of space", in: side)
     shot("settings-keyboard-dictate-with-both")
@@ -136,7 +136,7 @@ import XCTest
     app.launch()  // kept
     openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
     reveal(with, in: app)
-    XCTAssertTrue(with.label.contains("Both"), with.label)
+    XCTAssertTrue(with.label.contains("Space or mic key"), with.label)
     XCTAssertTrue(side.label.contains("Right of space"), side.label)
     pick("Left of space", in: side)
     pick("Hold space", in: with)

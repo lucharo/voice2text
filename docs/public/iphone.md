@@ -87,7 +87,7 @@ Hold the space bar until it turns red and says **Let go to dictate**, let go, an
 slide while you hold, and nothing records. On the iPad, tap the red mic key.
 
 To tap a red mic key on the iPhone too, open **Settings** › **Keyboard** › **Dictate with**: **Hold space**,
-**Mic key** or **Both**. **Mic key** then puts it to the left or the right of space.
+**Mic key**, or **Space or mic key**. The **Mic key** row then puts it to the left or the right of space.
 
 With the [microphone session](#the-microphone-session) off, dictating opens the v2t app, which is
 already listening: go back to your app (tap ◀ at the top left, or swipe right along the bottom
