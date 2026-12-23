@@ -81,6 +81,7 @@ FAVOURED = [
     ([KAT, {"s": 9}], ["Kat"], 4.5, False),  # inside a longer word
     ([KAT, {" sat": 9}], ["Kat"], 4.5, False),
     ([KAT, {"<unk>": 9}], ["Kat"], 4.5, False),  # a token that spells nothing ends the word
+    ([KAT, {"s": 9, "<unk>": 8}], ["Kat<unk>"], 4.5, False),  # nor can a term be spelled with one
     ([KAT, {"3": 9}], ["Kat"], 4.5, False),
     ([{" cl": 9}, {"": 9, " and": 1}, {"awed": 9, "aude": 7}], ["Claude"], 4.5, False),  # silence inside, ends with the audio
     ([{" cl": 9}, *[{"": 9}] * 50, {"awed": 9, "aude": 7}], ["Claude"], 4.5, False),
@@ -90,6 +91,12 @@ FAVOURED = [
     ([KAT, {"": 9}], ["Kat"], 4.5, True),  # written once, though it would fit again and again
     ([KAT, *CLAUDE[:2]], ["Kat", "Claude"], 4.5, False),
     ([{" and": 9, "after": {"": {" uh": 9}, " uh": KAT}}, {"": 9}], ["Kat"], 4.5, True),  # the frame's third token is its last
+    # a term's own third token on a frame moves it on, so " sat" is never heard
+    ([{"": 9, "after": {"": {" cl": 9}, " cl": {"awed": 9, "aude": 7}, "aude": {" code": 9}, " code": {" sat": 9}}}, {"": 9}],
+     ["Claude Code"], 4.5, True),
+    # ...but silence inside the term starts the count again, so here it is
+    ([{"": 9, "after": {"": {" cl": 9}, " cl": {"awed": 9, "aude": 7}}},
+      {"": 9, "after": {"aude": {" code": 9}, " code": {" sat": 9}}}, {"": 9}], ["Claude Code"], 4.5, True),
     ([{" and": 9, " ab": 8}], ["AB"], 4.5, False),  # too short to favour
     ([{" and": 9, " c": 8}, {"+": 9}, {"+": 9}], ["C++"], 4.5, False),
     ([{" and": 9, " c": 8}, {"3": 9}, {"x": 9}], ["C3x"], 4.5, False),
@@ -97,6 +104,8 @@ FAVOURED = [
     ([{" cat": 9, " Caf": 8}, {"s": 9, "e\u0301": 8}], ["CAF\u00c9"], 4.5, False),
     ([{" cat": 9, " ": 8}, {"s": 9, "kat": 8}], ["Kat"], 4.5, False),  # a bare space starts no term
     ([{" cl": 9, " kat": 8.5}, {"s": 9, "aude": 7}, {"": 9}], ["Claude", "Kats"], 4.5, False),  # the cheaper of two
+    # both give up 3; the one found first is written
+    ([{" uh": 9, " kat": 8, " cat": 7}, {"th": 9, "3": 8, "s": 7}, {"": 9}], ["Cat3", "Kats"], 4.5, False),
 ]
 VOCAB = {4: "\u2581go", 5: "\u2581Hel", 6: "lo", 7: ",", 8: "\u2581wor", 9: "ld"}
 
