@@ -13,7 +13,7 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 | `V2TCommands` | the `v2t` commands (`v2t/cli.py`): `history`, `dictionary`, `config`, `status`, `stop`, `agents`, `transcribe` and `serve` | Foundation, [ArgumentParser](https://github.com/apple/swift-argument-parser) |
 | `V2TMac` | Parakeet v3, Bark 3.0 Pro and Cohere Nano on Core ML, Apple Intelligence, hearing the hotkey and the microphone, pasting, pausing music | Apple's frameworks |
 | [`V2TMLXCleanup` and `V2TMLXSpeech`](mlx), a package of their own | Qwen3.5 cleanup and Qwen3-ASR on the GPU | MLX |
-| [`v2t`](mlx/Sources/v2t), in that package too | the program the Mac app will start: it picks the models and runs `V2TDictation.Engine` | all of them |
+| [`v2t`](mlx/Sources/v2t), in that package too | the program the Mac app will start: it picks the models, and runs a command or, given none, `V2TDictation.Engine` | all of them |
 
 All but `V2TMac` import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)

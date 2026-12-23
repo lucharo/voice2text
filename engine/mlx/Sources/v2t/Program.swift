@@ -1,22 +1,40 @@
 import ApplicationServices
+import ArgumentParser
 import AVFoundation
+import V2TCommands
 import V2TDictation
 import V2TMac
 import V2TStore
 
-/// The engine as the Mac app starts it, in place of `python -m v2t`. It speaks the same protocol: `run/status.json`, the lock,
-/// `run/last-error` and the signals.
+/// `v2t`: the commands, and the engine when given none.
 @main enum Program {
   /// The app's, when it is in the app.
   static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
 
   static func main() {
-    for number in [SIGHUP, SIGUSR1, SIGUSR2] { signal(number, SIG_IGN) }  // until the engine hears them
-    Task.detached(priority: .userInitiated) { exit(await run(in: StoreFolder())) }
+    if CommandLine.arguments.count == 1 {
+      for number in [SIGHUP, SIGUSR1, SIGUSR2] { signal(number, SIG_IGN) }  // until the engine hears them
+    }
+    Task.detached(priority: .userInitiated) {
+      var console = Console()
+      (console.version, console.models) = (version, { Shelf(in: $0) })
+      await Console.$current.withValue(console) { await Root.main() }
+      exit(0)
+    }
     CFRunLoopRun()  // macOS tells only a main thread that does this which app is in front
   }
 
-  private static func run(in folder: StoreFolder) async -> Int32 {
+  private struct Root: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+      commandName: "v2t", abstract: "Dictation on this Mac: hold the hotkey, speak, let go.",
+      discussion: "Without a command it listens for the hotkey until it is stopped, as the Voice2Text app has it do.",
+      version: "v2t \(version)", subcommands: Commands.all)
+
+    func run() async throws { throw ExitCode(await runEngine(in: StoreFolder())) }
+  }
+
+  /// The engine speaks the protocol of Python's: `run/status.json`, the lock, `run/last-error` and the signals.
+  private static func runEngine(in folder: StoreFolder) async -> Int32 {
     do {
       guard let lock = try RunLock(in: folder) else {
         log("v2t already running. Stop it first: v2t stop")
