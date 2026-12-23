@@ -37,9 +37,12 @@ extension JSONValue: Codable {
   }
 }
 
-extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral, ExpressibleByBooleanLiteral {
+extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral, ExpressibleByBooleanLiteral,
+  ExpressibleByDictionaryLiteral
+{
   public init(stringLiteral text: String) { self = .text(text) }
   public init(integerLiteral int: Int64) { self = .int(int) }
   public init(floatLiteral real: Double) { self = .real(real) }
   public init(booleanLiteral bool: Bool) { self = .bool(bool) }
+  public init(dictionaryLiteral pairs: (String, JSONValue)...) { self = .object(Dictionary(pairs) { _, last in last }) }
 }

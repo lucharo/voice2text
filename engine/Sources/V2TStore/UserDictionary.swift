@@ -16,6 +16,9 @@ public struct UserDictionary: Sendable {
     }
   }
 
+  /// The words a speech model should prefer: the terms, and what the replacements write.
+  public var favoured: [String] { terms + replacements.map(\.written) }
+
   /// The dictionary as it is now, empty without a file.
   public static func read(in folder: StoreFolder) throws -> UserDictionary {
     UserDictionary(try text(of: folder.dictionary))

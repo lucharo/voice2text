@@ -5,7 +5,7 @@ public struct StoreFolder: Sendable {
   /// $V2T_HOME, else v2t in $XDG_CONFIG_HOME, else ~/.v2t.
   public let home: URL
   /// $V2T_CONFIG, else config.toml in `home`.
-  public let config: URL
+  public var config: URL
   /// The user's own folder.
   public let user: URL
 

@@ -29,8 +29,7 @@ struct Dictation {
     var early = EarlyCleanup(), transcriber: PieceTranscriber?
     let speech = await equipment.speech.result
     if case .success(let model) = speech {
-      let written = dictionary.map { $0.terms + $0.replacements.map(\.written) } ?? []
-      await model.favour(settings.favourDictionary ? written : [])
+      await model.favour(settings.favourDictionary ? dictionary?.favoured ?? [] : [])
       transcriber = await follow(with: model, &early)
     } else {
       for await _ in take.news {}

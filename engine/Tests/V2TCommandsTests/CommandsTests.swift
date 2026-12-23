@@ -18,48 +18,6 @@ struct Golden: Decodable {
     Golden.self, from: Data(contentsOf: Bundle.module.url(forResource: "golden", withExtension: "json")!))
 }
 
-private struct Root: ParsableCommand {
-  static let configuration = CommandConfiguration(subcommands: Commands.all)
-}
-
-/// A user's folder of the test's own, and the command line in it.
-private final class Desk: @unchecked Sendable {
-  let home = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-\(UUID().uuidString.prefix(8))", isDirectory: true)
-  private var out = "", err = ""
-  var store: StoreFolder { StoreFolder(environment: ["HOME": home.path]) }
-
-  init(_ files: [String: String] = [:]) throws {
-    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-    for (name, text) in files {
-      try FileManager.default.createDirectory(at: self[name].deletingLastPathComponent(), withIntermediateDirectories: true)
-      try Data(text.utf8).write(to: self[name])
-    }
-  }
-  deinit { try? FileManager.default.removeItem(at: home) }
-
-  subscript(_ name: String) -> URL { home.appendingPathComponent(name) }
-  func text(_ name: String) -> String? { (try? Data(contentsOf: self[name])).map { String(decoding: $0, as: UTF8.self) } }
-
-  /// Runs one command. Text in both directions says `{home}` for this folder.
-  func run(_ args: [String], given: String = "") throws -> (out: String, err: String, status: Int32) {
-    var console = Console()
-    console.folder = store
-    console.skills = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../v2t/skills").standardizedFileURL
-    console.timeZone = TimeZone(identifier: "Asia/Kolkata")!
-    console.input = { Data(given.utf8) }
-    console.output = { self.out += $0 }
-    console.errors = { self.err += $0 }
-    (out, err) = ("", "")
-    var status: Int32 = 0
-    try Console.$current.withValue(console) {
-      var command = try Root.parseAsRoot(args.map { $0.replacingOccurrences(of: "{home}", with: home.path) })
-      do { try command.run() } catch let end as ExitCode { status = end.rawValue }
-    }
-    let named = { (text: String) in text.replacingOccurrences(of: self.home.path, with: "{home}") }
-    return (named(out), named(err), status)
-  }
-}
-
 @Test(arguments: Golden.shared.cases.indices) func printsAndWritesWhatPythonDoes(number: Int) throws {
   let golden = Golden.shared.cases[number], desk = try Desk(golden.files)
   let wispr = try Database(desk["flow.sqlite"])
