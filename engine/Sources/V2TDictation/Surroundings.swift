@@ -35,6 +35,7 @@ public protocol Desktop: Sendable {
 public protocol HotkeySource: AnyObject, Sendable {
   /// False where macOS does not let v2t hear them.
   func start() -> Bool
+  /// Returns once the commands of every key until then are given.
   func stop()
   /// Hears them again where macOS stopped that without saying so.
   func keepOn()

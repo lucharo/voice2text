@@ -232,7 +232,8 @@ import V2TCore
       try await desk.reaches("loading-cleanup")
       await cleanup.open()
       try await desk.reaches("idle")
-      #expect(desk.mac.pasted.count == 1 && desk.status["cleanup_loading"] == false)
+      #expect(desk.mac.pasted.count == 1)
+      try await eventually("it no longer does") { desk.status["cleanup_loading"] == false }
     }
   }
 
@@ -344,6 +345,34 @@ import V2TCore
     }
   }
 
+  @Test func loadsTheModelsOfARecordingToTheEndWhateverIsChosenMeanwhile() async throws {
+    try await withDesk { desk in
+      let loading = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { [listener = desk.listener] in
+            await loading.pass()
+            try Task.checkCancellation()
+            return listener
+          },
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await loading.pass()
+            try Task.checkCancellation()
+            return cleaner
+          }))
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      var settings = Settings()
+      settings.mode = "strict"
+      desk.use(desk.equipment(settings))
+      try await eventually("the others are chosen") { desk.status["mode"] == "strict" }
+      await loading.open()
+      desk.hand.release()
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(sentence(1)), "outcome": "pasted", "processing_mode": "cleanup"])
+    }
+  }
+
   @Test func endsWithoutWaitingForACancelledOne() async throws {
     try await withDesk { desk in
       let speech = Gate()
@@ -394,10 +423,20 @@ import V2TCore
     }
   }
 
+  @Test func forgetsNothingNotedAtTheSameTime() {
+    let take = Take(1, app: nil, from: Microphone())
+    DispatchQueue.concurrentPerform(iterations: 2) { who in
+      for count in 1...20_000 {
+        if who == 0 { take.note { $0.switchedTo = "\(count)" } } else { take.note { $0.microphone = "\(count)" } }
+      }
+    }
+    #expect(take.facts.switchedTo == "20000" && take.facts.microphone == "20000")
+  }
+
   @Test func givesALevelEvery20MillisecondsWhileItShows() {
     let take = Take(1, app: nil, from: Microphone()), block = [Float](repeating: 0.5, count: 160)
     #expect(take.hear(block) == nil && take.hear(block) == nil)
-    take.facts.isShown = true
+    take.note { $0.isShown = true }
     #expect(take.hear([0.25, -0.25] + [Float](repeating: 0, count: 158)) == nil)
     #expect(take.hear(block) == 0.5)
     #expect(take.hear([Float](repeating: 0, count: 320)) == 0)

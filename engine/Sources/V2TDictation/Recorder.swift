@@ -164,11 +164,11 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
         checkDone()
       case .handsFree(let id):
         if take?.id != id { open(id) }
-        take?.facts.isHandsFree = true
+        take?.note { $0.isHandsFree = true }
         show()
       case .wake(let id):
         open(id, phrase: wake.heard)
-        take?.facts.isHandsFree = true
+        take?.note { $0.isHandsFree = true }
         show()
       case .stop: stop()
       case .cancel: cancel()
@@ -176,7 +176,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
         let earlier = cancelled
         cancelled = nil
         open(id, after: earlier)
-        take?.facts.isHandsFree = true
+        take?.note { $0.isHandsFree = true }
         show()
       case .forget:
         cancelled = nil
@@ -203,7 +203,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
           guard let self else { return }
           queue.async { self.moved(new, to: name) }
         })
-      new.facts.microphone = name
+      new.note { $0.microphone = name }
       if isWoken { new.endOnSilence(of: equipment.settings.wakeSilenceSeconds, floor: wake.floor) }
       take = new
     } catch {
@@ -217,7 +217,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
 
   private func show() {
     guard let take, !take.facts.isShown else { return }
-    take.facts.isShown = true
+    take.note { $0.isShown = true }
     (cancelled, warning, partial, notice) = (nil, "", "", "")
     if equipment.settings.pauseMusic { desktop.pauseMusic() }
     publish(.recording)
@@ -244,7 +244,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
 
   private func moved(_ take: Take, to name: String) {
     guard !take.isFinished else { return }
-    take.facts.switchedTo = name
+    take.note { $0.switchedTo = name }
     guard take === self.take, take.facts.isShown else { return }
     let text = "Switched to \(name)"
     notice = text

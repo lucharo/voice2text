@@ -130,7 +130,7 @@ private final class Screen: @unchecked Sendable {
 
 @Suite struct MusicTests {
   /// A player that writes down what it is told, and `plays` or not.
-  private func withPlayer(plays: Bool, _ body: (Music, () throws -> [String]) throws -> Void) throws {
+  private func withPlayer(plays: Bool, _ body: (Music, () -> [String]) -> Void) throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -140,7 +140,7 @@ private final class Screen: @unchecked Sendable {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: player.path)
     #expect(MacDesktop.find("player", path: "/nowhere:\(folder.path)") == player.path)
     let music = Music(player: player.path)
-    try body(music) {
+    body(music) {
       music.wait()
       return ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
@@ -149,15 +149,15 @@ private final class Screen: @unchecked Sendable {
   @Test func playsOnOnlyWhatItPaused() throws {
     try withPlayer(plays: true) { music, told in
       music.pause()
-      #expect(try told() == ["pause"])
+      #expect(told() == ["pause"])
       music.resume()
       music.resume()
-      #expect(try told() == ["pause", "play"])
+      #expect(told() == ["pause", "play"])
     }
     try withPlayer(plays: false) { music, told in
       music.pause()
       music.resume()
-      #expect(try told() == [])
+      #expect(told() == [])
     }
     #expect(MacDesktop.find("no-such-player", path: nil) == nil)
   }

@@ -26,10 +26,9 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
     (news, tell) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 
-  var facts: Facts {
-    get { lock.withLock { now } }
-    set { lock.withLock { now = newValue } }
-  }
+  var facts: Facts { lock.withLock { now } }
+  /// Changes them in one go: a microphone may take over just as the text is pasted.
+  func note(_ change: (inout Facts) -> Void) { lock.withLock { change(&now) } }
 
   func audio(from start: Int = 0) -> [Float] { lock.withLock { Array(samples[min(start, samples.count)...]) } }
 

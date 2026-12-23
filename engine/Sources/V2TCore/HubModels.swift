@@ -1,4 +1,16 @@
 extension HubModel {
+  /// Qwen3.5 0.8B, 4-bit, on MLX (Apache-2.0): the default cleanup, `MLX_CLEANUP_DEFAULT` in v2t/backends.py. Only the
+  /// files it runs from, of huggingface.co/api/models/mlx-community/Qwen3.5-0.8B-4bit/tree/main, 23 Dec 2026.
+  public static let qwen35 = HubModel(
+    repo: "mlx-community/Qwen3.5-0.8B-4bit", revision: "da28692b5f139cb0ec58a356b437486b7dac7462",
+    files: [
+      File("chat_template.jinja", 7_755, "0ef09f214eaa6d9bca297988afc1454b5827b2c7"),
+      File("config.json", 3_112, "f2a232ff3224989be3b1a4db407475dbef3247f6"),
+      File("model.safetensors", 625_229_487, "f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e"),
+      File("tokenizer.json", 19_989_343, "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4"),
+      File("tokenizer_config.json", 1_139, "a068e2468cff426a9b105006e74e044030a6faf4"),
+    ])
+
   /// Parakeet v3 on Core ML (CC-BY-4.0), the files `coreml.FILES` names in v2t/coreml.py. From
   /// huggingface.co/api/models/FluidInference/parakeet-tdt-0.6b-v3-coreml/tree/main?recursive=true, 23 Dec 2026.
   public static let parakeet = HubModel(
