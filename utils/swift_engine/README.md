@@ -7,7 +7,7 @@ measure what replacing the Python engine would gain. Nothing here is shipped or 
 |---|---|---|
 | `Sources/Engine` | the command line, around the speech model in [`engine`](../../engine/README.md) | macOS 13 |
 | `Sources/v2t-engine` | the speech-only tool | the same |
-| `cleanup` | the tool with cleanup, on `mlx-swift-lm` and the iPhone app's `V2TCleanup` | macOS 14, Xcode |
+| `cleanup` | the tool with cleanup, around [`engine/mlx-cleanup`](../../engine/mlx-cleanup) | macOS 14, Xcode |
 
 ```bash
 swift build -c release --package-path utils/swift_engine
@@ -16,10 +16,11 @@ utils/swift_engine/.build/release/v2t-engine [--models MODELS] [--short ENCODER]
 ```
 
 `MODELS` is the folder Python reads (`v2t.coreml.model_folder()`); without it the tool finds that folder itself, and
-downloads the model the first time (0.63 GB). `ENCODER` holds the encoder's 5 s and 8 s windows, which Python builds once
-(`v2t.coreml_windows.ensure_short_encoder()`); without it every piece runs the 15 s window. `TERMS.txt` holds dictionary words to favour, one a line.
-Each file prints one JSON line: `text`, `decode_s`, `audio_s`, `peak_mem_gb`, and `load_s` on the first. With `--serve`
-the tool stays loaded and answers `{"path": …}` lines, which is how `grid.py` runs it as `parakeet-v3-swift`.
+downloads the model the first time (0.63 GB). `ENCODER` holds the encoder's 5 s and 8 s windows, which Python builds
+once (`v2t.coreml_windows.ensure_short_encoder()`); without it every piece runs the 15 s window. `TERMS.txt` holds
+dictionary words to favour, one a line. Each file prints one JSON line: `text`, `decode_s`, `audio_s`, `peak_mem_gb`,
+and `load_s` on the first. With `--serve` the tool stays loaded and answers `{"path": …}` lines, which is how `grid.py`
+runs it as `parakeet-v3-swift`.
 
 Files must be 16 kHz. `grid.py race` compares words and speed; `cold.py` compares start-up and memory, which the grid
 counts differently for an engine in its own process; with `--cleanup QWEN` and the tool below it times the cleaned text.
@@ -31,10 +32,10 @@ MLX's Metal shaders need `xcodebuild`, not `swift build`:
 cd utils/swift_engine/cleanup
 xcodebuild build -scheme v2t-engine-cleanup -configuration Release -destination platform=macOS \
   -derivedDataPath .build/xcode -skipMacroValidation
-.build/xcode/Build/Products/Release/v2t-engine-cleanup --models MODELS --short ENCODER --cleanup QWEN \
+.build/xcode/Build/Products/Release/v2t-engine-cleanup [--models MODELS] [--short ENCODER] --cleanup QWEN \
   [--mode casual] [--vocabulary TERMS.txt] clip.wav
 ```
 
-It adds `clean`, `clean_s` and `stats` to each line, and `--serve` also takes `{"text": …}` to clean a text as it is. `cleanup/race.py`
-compares its texts and time with Python's; MLX's own versions disagree on near ties, so read a difference beside the
-one between two of them.
+`QWEN` is the model's folder, or `default` to have it downloaded (0.65 GB). It adds `clean`, `clean_s` and `stats` to
+each line, and `--serve` also takes `{"text": …}` to clean a text as it is. `cleanup/race.py` compares its texts and
+time with Python's; MLX's own versions disagree on near ties, so read a difference beside the one between two of them.
