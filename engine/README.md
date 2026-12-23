@@ -5,10 +5,9 @@ yet: the app runs the Python engine until this one matches it.
 
 | Target | What goes in it | Imports |
 |---|---|---|
-| `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
-| `V2TStore` | the dictionary; next history and settings (`v2t/config.py`) | Foundation, then SQLite |
-| `V2TMac` | Parakeet v3 on Core ML; next the other models, recording, hotkeys and pasting | Apple's frameworks |
-| `V2TMLXCleanup`, in [`mlx-cleanup`](mlx-cleanup) | cleanup with Qwen3.5 on MLX; a package of its own, for macOS 14 and `xcodebuild` | MLX |
+| `V2TCore` | what every engine needs: the two model protocols, decoding, the dictionary's words, cleaning a dictation | Foundation |
+| `V2TStore` | the dictionary and history; next settings (`v2t/config.py`) | Foundation, SQLite |
+| `V2TMac` | Parakeet v3 on Core ML; next its download, the other models, recording, hotkeys and pasting | Apple's frameworks |
 
 `V2TCore` and `V2TStore` import nothing of Apple's beyond Foundation, and CI tests them on Linux. They take what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
@@ -31,6 +30,9 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
 `UserDictionary` reads and writes the same `dictionary.txt` as Python, under the same lock. What its lines mean and how
 the replacements run is in `v2t/native/dictionary`, which the Mac and iPhone apps compile too; `Sources/V2TStore/Shared`
 links to those files.
+
+`History` adds and reads rows of the same `history.sqlite`, and imports what the older `transcriptions.jsonl` has gained,
+as Python does. A row and an import are each written whole or not at all.
 
 ## Tests
 
