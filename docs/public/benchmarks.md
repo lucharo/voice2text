@@ -93,7 +93,7 @@ across a panel, not between panels.
   ([#336](https://github.com/lucharo/voice2text/pull/336)).
 - **The most accurate models are still the slowest.** Qwen3-ASR 1.7B catches 88% of dictionary terms
   against 66% for the default with cleanup, and Cohere Transcribe 2 Nano does best in Tube noise, but both
-  take 2 to 6 times as long, and Cohere Transcribe 2 Nano is not a v2t option
+  take 2 to 6 times as long, and Cohere Transcribe 2 Nano is not a v2t option on the Mac
   ([#70](https://github.com/lucharo/voice2text/issues/70#issuecomment-7674453605),
   [#289](https://github.com/lucharo/voice2text/pull/289)).
 - **Cleanup: Qwen3.5 0.8B stays the default.** The 2B and 4B models take 2 to 4 times as long and leave a
