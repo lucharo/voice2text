@@ -7,7 +7,7 @@ yet: the app runs the Python engine until this one matches it.
 |---|---|---|
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`) | Foundation, SQLite |
-| `V2TMac` | Parakeet v3 on Core ML; next the other models, recording, hotkeys and pasting | Apple's frameworks |
+| `V2TMac` | Parakeet v3 and Bark 3.0 Pro on Core ML; next the other models, recording, hotkeys and pasting | Apple's frameworks |
 | [`V2TMLXCleanup`](mlx-cleanup), a package of its own | Qwen3.5 cleanup on the GPU | MLX |
 
 `V2TCore` and `V2TStore` import nothing of Apple's beyond Foundation, and CI tests them on Linux. They take what the iPhone app
@@ -24,6 +24,9 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   Face's own cache, as the Python engine does, so neither downloads what the other has.
 - **`Parakeet.shortEncoder(for:under:)`** and **`add`**: the 5 s and 8 s windows, taken into use after the 15 s one is ready.
   The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
+- **`Parakeet(bark:)`**, from **`Parakeet.barkFolder(under:)`**: Bark 3.0 Pro, a fine-tune of Parakeet v3 for English, on macOS
+  15 or later. Python downloads the 16-bit models and makes the encoder smaller itself; Swift downloads them ready made, from
+  [`lucharo/underdog-bark-3.0-pro-coreml-int8`](https://huggingface.co/lucharo/underdog-bark-3.0-pro-coreml-int8).
 - **`Parakeet.warmIfIdle()`**: called as a recording starts, it wakes a model that has not run for a minute. The weights
   Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
 - **`MLXCleanup.bringBack()`**: called at the same moment, it reads back what macOS swapped out of the cleanup model.
