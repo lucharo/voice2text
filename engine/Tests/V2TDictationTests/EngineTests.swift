@@ -95,7 +95,11 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
       try await desk.hold()
       desk.microphone.send(speech(1...1))
       engine.request(.restart)
-      engine.request(.undo)  // which does nothing now, but comes after it
+      for model in ["whisper", "qwen3-asr"] {  // it still takes new settings, and more once those are in
+        try "[transcription]\nbackend = \"\(model)\"\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+        engine.request(.reload)
+        try await eventually("it goes on") { desk.status["stt"] == .text(model.uppercased()) }
+      }
       desk.hand.release()
       #expect(try await running.value == .restart)
       #expect(desk.mac.pasted.count == 1)

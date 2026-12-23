@@ -94,6 +94,35 @@ import V2TCore
     }
   }
 
+  @Test func showsTheFinishedPiecesOfASlowModel() async throws {
+    try await withDesk { desk in
+      var slow = desk.equipment()
+      slow.previews = false
+      desk.use(slow)
+      try await desk.hold()
+      desk.microphone.send(speech(1...21))
+      try await eventually("two pieces of eight sentences") { desk.status["words"] == 160 }
+    }
+  }
+
+  @Test func theNextOneShowsNothingOfACancelledOne() async throws {
+    try await withDesk { desk in
+      await desk.speechGate.close()
+      try await desk.hold()
+      desk.microphone.send(speech(1...5))
+      try await eventually("its words are asked for") { await desk.listener.asked == 1 }
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      desk.hand.release()
+      try await desk.hold()
+      await desk.speechGate.open()
+      try await eventually("they come") { await desk.listener.answered == 1 }
+      desk.microphone.move(to: "AirPods")
+      try await eventually("what comes after them shows") { desk.status["notice"] != nil }
+      #expect(desk.status["words"] == nil)
+    }
+  }
+
   @Test func aCancelledOneIsForgottenAfterAWhile() async throws {
     try await withDesk { desk in
       try await desk.hold()
