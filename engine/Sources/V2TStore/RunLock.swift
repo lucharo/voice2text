@@ -24,4 +24,16 @@ public final class RunLock: Sendable {
   }
 
   deinit { close(file) }
+
+  /// The process number of the engine that runs, if one does.
+  public static func holder(in folder: StoreFolder) -> pid_t? {
+    let file = open(folder.run.appendingPathComponent("v2t.lock").path, O_RDONLY | O_CLOEXEC)
+    guard file >= 0 else { return nil }
+    defer { close(file) }
+    guard flock(file, LOCK_SH | LOCK_NB) != 0, errno == EWOULDBLOCK else { return nil }
+    var bytes = [UInt8](repeating: 0, count: 20)
+    let count = pread(file, &bytes, bytes.count, 0)
+    let pid = pid_t(String(decoding: bytes.prefix(max(0, count)), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    return pid.flatMap { $0 > 1 ? $0 : nil }
+  }
 }

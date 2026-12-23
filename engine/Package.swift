@@ -9,11 +9,13 @@ let package = Package(
     .library(name: "V2TCore", targets: ["V2TCore"]),
     .library(name: "V2TStore", targets: ["V2TStore"]),
     .library(name: "V2TDictation", targets: ["V2TDictation"]),
+    .library(name: "V2TCommands", targets: ["V2TCommands"]),
     .library(name: "V2TMac", targets: ["V2TMac"]),
   ],
   dependencies: [
     // the cleanup prompt and word guard, and where a recording is cut, shared with the iPhone app
-    .package(path: "../ios/Packages/V2TKeyboardCore")
+    .package(path: "../ios/Packages/V2TKeyboardCore"),
+    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
   ],
   targets: [
     // These use Foundation and SQLite only: CI builds and tests them on Linux too
@@ -36,6 +38,9 @@ let package = Package(
       ]),
     .testTarget(name: "V2TDictationTests", dependencies: ["V2TDictation"]),
     .testTarget(name: "V2TStoreTests", dependencies: ["V2TStore"], resources: [.copy("golden.json")]),
+    .target(
+      name: "V2TCommands", dependencies: ["V2TStore", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
+    .testTarget(name: "V2TCommandsTests", dependencies: ["V2TCommands"], resources: [.copy("golden.json")]),
     // the models on Core ML
     .target(
       name: "V2TMac", dependencies: ["V2TCore", "V2TDictation", .product(name: "V2TPieces", package: "V2TKeyboardCore")],
