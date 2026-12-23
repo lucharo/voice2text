@@ -27,6 +27,7 @@ RECORDINGS = [
     [(240_000, 3000)],
     [(200_000, 3000), (2_000, 4), (100_000, 3000)],
     [(150_000, 3000), (5_000, 0), (40_000, 3000), (5_000, 0), (100_000, 3000)],  # the first of two silences
+    [(236_000, 3000), (3_000, 0), (1_000, 3000)],  # a last piece of a fifth of a second
     [(170_000, 2000), (3_000, 9), (190_000, 2000), (2_500, 30), (400_000, 2000), (900, 0), (30_000, 2000)],
 ]
 # per encoder frame, the (token, duration) answers joint gives in turn; the last one repeats
@@ -56,7 +57,9 @@ DICTATED = [
     (SAID, "strict", [], [("Yes.", False)]),  # an answer, not a cleanup
     (SAID, "casual", [], [("  ", False)]),
     (SAID, "casual", [], [("Can we meet at noon to go over the budget for", True)]),
-    (LONG, "strict", [], [("The plan the plan the plan", True), (LONG[: len(LONG) // 4].strip().replace("So the", "The"), False)]),
+    (LONG, "strict", [], [("The plan the plan the plan", True), (LONG[: len(LONG) // 4].replace("So the", "The") + "\n", False)]),
+    ("i think we should i think we could push it", "casual", [], [("I think we could push it.", False)]),  # few words, all said
+    ("open cloud code now", "casual", ["Claude Code"], [("Open Claude Code now.", False)]),  # misheard
     ("", "casual", [], []),
 ]
 VOCAB = {4: "\u2581go", 5: "\u2581Hel", 6: "lo", 7: ",", 8: "\u2581wor", 9: "ld"}

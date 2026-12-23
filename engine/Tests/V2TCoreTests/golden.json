@@ -85,6 +85,26 @@
   {
    "stretches": [
     [
+     236000,
+     3000
+    ],
+    [
+     3000,
+     0
+    ],
+    [
+     1000,
+     3000
+    ]
+   ],
+   "ends": [
+    236800,
+    240000
+   ]
+  },
+  {
+   "stretches": [
+    [
      170000,
      2000
     ],
@@ -1007,7 +1027,7 @@
      "limited": true
     },
     {
-     "text": "The plan is to ship it on Friday and tell everyone about it. The plan is to ship it on Friday and tell everyone about it. The plan is to ship it on Friday and tell everyone about it.",
+     "text": "The plan is to ship it on Friday and tell everyone about it. The plan is to ship it on Friday and tell everyone about it. The plan is to ship it on Friday and tell everyone about it.\n",
      "limited": false
     }
    ],
@@ -1016,6 +1036,54 @@
     "chunks": 2,
     "guarded": 0,
     "limited": 1,
+    "restored": 0,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "text": "i think we should i think we could push it",
+   "mode": "casual",
+   "vocabulary": [],
+   "chunks": [
+    "i think we should i think we could push it"
+   ],
+   "replies": [
+    {
+     "text": "I think we could push it.",
+     "limited": false
+    }
+   ],
+   "clean": "i think we should I think we could push it.",
+   "stats": {
+    "chunks": 1,
+    "guarded": 0,
+    "limited": 0,
+    "restored": 4,
+    "reverted": 0,
+    "removed": 0
+   }
+  },
+  {
+   "text": "open cloud code now",
+   "mode": "casual",
+   "vocabulary": [
+    "Claude Code"
+   ],
+   "chunks": [
+    "open cloud code now"
+   ],
+   "replies": [
+    {
+     "text": "Open Claude Code now.",
+     "limited": false
+    }
+   ],
+   "clean": "Open Claude Code now.",
+   "stats": {
+    "chunks": 1,
+    "guarded": 0,
+    "limited": 0,
     "restored": 0,
     "reverted": 0,
     "removed": 0
