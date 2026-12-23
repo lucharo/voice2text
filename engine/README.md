@@ -5,9 +5,9 @@ yet: the app runs the Python engine until this one matches it.
 
 | Target | What goes in it | Imports |
 |---|---|---|
-| `V2TCore` | what every engine needs: the two model protocols, decoding, the dictionary's words, cleaning a dictation | Foundation |
+| `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore`, next | settings, history and the dictionary (`v2t/config.py`) | Foundation, SQLite |
-| `V2TMac` | Parakeet v3 on Core ML; next its download, the other models, recording, hotkeys and pasting | Apple's frameworks |
+| `V2TMac` | Parakeet v3 on Core ML; next the other models, recording, hotkeys and pasting | Apple's frameworks |
 
 `V2TCore` and `V2TStore` import nothing of Apple's beyond Foundation, and CI tests them on Linux. They take what the iPhone app
 already has from [`V2TKeyboardCore`](../ios/Packages/V2TKeyboardCore): `V2TCleanup` (the cleanup prompt and word guard)
@@ -19,6 +19,8 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   the dictionary's words.
 - **`CleanupModel`**: a model gives its own words for one chunk with `reply`; `clean(text, mode:, vocabulary:)` cuts the
   dictation into chunks, applies the guards and reports what it did.
+- **`Parakeet.folder()`**: where the speech model is, downloaded there the first time. `HubCache` keeps models in Hugging
+  Face's own cache, as the Python engine does, so neither downloads what the other has.
 
 ## Tests
 

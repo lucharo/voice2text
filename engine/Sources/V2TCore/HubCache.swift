@@ -63,6 +63,15 @@ public struct HubCache: Sendable {
     return model.isWhole(in: folder) ? folder : nil
   }
 
+  /// `elsewhere`, another app's copy of the model, when every file is there; else this cache's folder, downloaded first
+  /// if need be. The other app may have taken another commit, so its files' sizes are not compared.
+  public func folder(
+    of model: HubModel, elsewhere: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }
+  ) async throws -> URL {
+    if model.files.allSatisfy({ size(of: elsewhere.appendingPathComponent($0.path)) != nil }) { return elsewhere }
+    return try await download(model, progress: progress)
+  }
+
   /// Downloads what is missing, checks each file and returns the model's folder. `progress` gets the bytes there so far,
   /// out of `model.bytes`. A download that stops is carried on by the next call; another process on the same file is
   /// waited for.

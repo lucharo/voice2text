@@ -164,6 +164,22 @@ private final class Seen: @unchecked Sendable {
   }
 }
 
+@Test func takesAnotherAppsWholeCopyOnly() async throws {
+  try await withCache("elsewhere") { cache, home in
+    let other = cache.root.appendingPathComponent("other-app"), files = FileManager.default
+    try files.createDirectory(
+      at: other.appendingPathComponent("Encoder.mlmodelc/weights"), withIntermediateDirectories: true)
+    try Data("another commit's".utf8).write(to: other.appendingPathComponent("vocab.json"))
+    let ours = try await cache.folder(of: model, elsewhere: other)
+    #expect(ours == home.appendingPathComponent("snapshots/abc123"))  // its weights are not there yet
+    #expect(Hub.with("elsewhere") { $0.asked } == [vocabURL, weightsURL])
+
+    try weights.write(to: other.appendingPathComponent(model.files[1].path))
+    let theirs = try await cache.folder(of: model, elsewhere: other)
+    #expect(theirs == other)
+  }
+}
+
 @Test func saysWhatTheServerAnswered() async throws {
   try await withCache("missing", .init(status: 404)) { cache, _ in
     await #expect(throws: HubCache.Failure.http(404)) { try await cache.download(model) }
@@ -181,7 +197,8 @@ private final class Seen: @unchecked Sendable {
     while seen.values.isEmpty { await Task.yield() }  // the first file is in, the second is being waited for
     try weights.write(to: home.appendingPathComponent("blobs/\(large)"), options: .atomic)
     close(held)
-    #expect(try await cache.folder(of: model) == download.value)
+    let folder = try await download.value
+    #expect(cache.folder(of: model) == folder)
     #expect(Hub.with("busy") { $0.asked } == [vocabURL])
   }
 }

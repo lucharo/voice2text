@@ -12,12 +12,12 @@ measure what replacing the Python engine would gain. Nothing here is shipped or 
 ```bash
 swift build -c release --package-path utils/swift_engine
 swift test --package-path utils/swift_engine          # no model needed
-utils/swift_engine/.build/release/v2t-engine --models MODELS [--short ENCODER] [--favour TERMS.txt] clip.wav
+utils/swift_engine/.build/release/v2t-engine [--models MODELS] [--short ENCODER] [--favour TERMS.txt] clip.wav
 ```
 
-`MODELS` is the folder Python reads (`v2t.coreml.model_folder()`). `ENCODER` holds the encoder's 5 s and 8 s windows,
-which Python builds once (`v2t.coreml_windows.ensure_short_encoder()`); without it every piece runs the 15 s window.
-`TERMS.txt` holds dictionary words to favour, one a line.
+`MODELS` is the folder Python reads (`v2t.coreml.model_folder()`); without it the tool finds that folder itself, and
+downloads the model the first time (0.63 GB). `ENCODER` holds the encoder's 5 s and 8 s windows, which Python builds once
+(`v2t.coreml_windows.ensure_short_encoder()`); without it every piece runs the 15 s window. `TERMS.txt` holds dictionary words to favour, one a line.
 Each file prints one JSON line: `text`, `decode_s`, `audio_s`, `peak_mem_gb`, and `load_s` on the first. With `--serve`
 the tool stays loaded and answers `{"path": …}` lines, which is how `grid.py` runs it as `parakeet-v3-swift`.
 
