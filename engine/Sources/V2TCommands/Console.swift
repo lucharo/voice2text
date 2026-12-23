@@ -12,7 +12,7 @@ public struct Console: Sendable {
   @TaskLocal public static var current = Console()
 
   public var folder = StoreFolder()
-  /// The skills v2t gives to coding agents, a folder each. The program says where they are.
+  /// The skills v2t gives to coding agents, a folder each: the app's own, or beside a program that is in no app.
   public var skills = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("skills", isDirectory: true)
   public var timeZone = TimeZone.current
   /// The models, for the commands that need one, and the version of v2t the history names. The program says both.
