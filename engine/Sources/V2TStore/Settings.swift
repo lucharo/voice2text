@@ -63,7 +63,7 @@ public struct Settings: Equatable, Sendable {
       }
       let settings = try Settings(file)
       try folder.makeParent(of: folder.config)
-      try folder.write(file.text, to: folder.config)
+      try folder.write(Data(file.text.utf8), to: folder.config)
       return settings
     }
   }

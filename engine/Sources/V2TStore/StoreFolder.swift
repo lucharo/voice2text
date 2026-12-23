@@ -47,10 +47,10 @@ public struct StoreFolder: Sendable {
 
   /// Writes a file only this user can read, all of it or none: a write cut short leaves the old file. A symlink, as to
   /// someone's dotfiles, keeps pointing where it did.
-  func write(_ text: String, to file: URL) throws {
+  func write(_ data: Data, to file: URL) throws {
     let target = file.resolvingSymlinksInPath(), folder = target.deletingLastPathComponent()
     let new = folder.appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString)")
-    guard FileManager.default.createFile(atPath: new.path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600]) else {
+    guard FileManager.default.createFile(atPath: new.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
       throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: new.path])
     }
     guard rename(new.path, target.path) == 0 else {
