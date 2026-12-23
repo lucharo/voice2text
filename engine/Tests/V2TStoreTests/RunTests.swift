@@ -122,14 +122,19 @@ private final class Listener {
 
 @Test func onlyOneEngineRuns() throws {
   try withStore { folder in
-    let file = folder.run.appendingPathComponent("v2t.lock")
-    try withExtendedLifetime(try #require(try RunLock(in: folder))) {
-      let me = "\(ProcessInfo.processInfo.processIdentifier)"
-      #expect(try String(contentsOf: file, encoding: .utf8) == me)
-      #expect(try RunLock(in: folder) == nil)
-      if Python.path != nil { #expect(try Python.run("print(config.running_pid())", home: folder.home) == "\(me)\n") }
+    let me = "\(ProcessInfo.processInfo.processIdentifier)"
+    var first = try RunLock(in: folder)
+    #expect(first != nil)
+    #expect(try String(contentsOf: folder.run.appendingPathComponent("v2t.lock"), encoding: .utf8) == me)
+    let second = try RunLock(in: folder)
+    #expect(second == nil)
+    if Python.path != nil {
+      let running = try Python.run("print(config.running_pid())", home: folder.home)
+      #expect(running == "\(me)\n")
     }
-    #expect(try RunLock(in: folder) != nil)
+    first = nil
+    first = try RunLock(in: folder)
+    #expect(first != nil, "free again")
   }
 }
 
