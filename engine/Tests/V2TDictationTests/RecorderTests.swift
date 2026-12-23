@@ -297,7 +297,7 @@ import V2TCore
   }
 
   @Test func givesALevelEvery20MillisecondsWhileItShows() {
-    let take = Take(1, app: nil), block = [Float](repeating: 0.5, count: 160)
+    let take = Take(1, app: nil, from: Microphone()), block = [Float](repeating: 0.5, count: 160)
     #expect(take.hear(block) == nil && take.hear(block) == nil)
     take.facts.isShown = true
     #expect(take.hear([0.25, -0.25] + [Float](repeating: 0, count: 158)) == nil)
