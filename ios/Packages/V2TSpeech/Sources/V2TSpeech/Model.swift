@@ -9,6 +9,11 @@ extension SpeechEngine {
   /// `Recommendation` adds the cleanup, the tier and the words the user sees.
   public enum Model: String, Sendable, CaseIterable {
     case nemotron, parakeet
+    /// Cohere Transcribe 2 Nano: no device's choice, only for an app that offers it to try (`onTrial`).
+    case cohereNano
+
+    /// Offered to try, never recommended for a device.
+    public var onTrial: Bool { self == .cohereNano }
 
     /// Nemotron on Apple Intelligence-compatible devices; Parakeet on the rest, because FluidAudio reports its int8
     /// Unified encoders failing to load on the A16 chip (FluidAudio #828) and calls other earlier chips unverified.
@@ -23,6 +28,7 @@ extension SpeechEngine {
       switch self {
       case .nemotron: "NVIDIA Nemotron-Labs Unified ASR 0.6B (int8)"
       case .parakeet: "NVIDIA Parakeet TDT 0.6B v3"
+      case .cohereNano: "Cohere Transcribe 2 Nano (int8)"
       }
     }
 
@@ -30,6 +36,7 @@ extension SpeechEngine {
       switch self {
       case .nemotron: 627  // HF FluidInference/nemotron-labs-unified-asr-0.6b-coreml@bd13ddd: int8 encoder, decoder, joint, vocab
       case .parakeet: 630  // the Mac app's listed size for the same Core ML files (v2t/backends.py)
+      case .cohereNano: 454  // HF FluidInference/cohere-transcribe-2.0-nano-coreml@e7abe35, q8: `SpeechEngine.cohereNanoFiles`
       }
     }
   }

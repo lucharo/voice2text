@@ -1,6 +1,7 @@
 import AVFAudio
 import SwiftUI
 import V2TKeyboardCore
+import V2TSpeech
 
 /// Try is the field to dictate or type into, with any step left above it. Notes, History and Dictionary
 /// are a tap away; Settings is a few rows, each opening one page.
@@ -192,10 +193,56 @@ struct NotesSettingsPage: View {
   }
 }
 
-/// The keyboard debug log and the typing exercise, in TestFlight, debug and Simulator builds only.
+/// A speech model to try, the keyboard debug log and the typing exercise, in TestFlight, debug and Simulator builds
+/// only.
 struct DeveloperPage: View {
+  @EnvironmentObject var dictation: DictationService
   var body: some View {
-    SettingsSubpage(title: "Developer") { KeyboardLogSection() }
+    SettingsSubpage(title: "Developer") {
+      if dictation.recommendation.tier != .notSupported { SpeechTrialSection() }
+      KeyboardLogSection()
+    }
+  }
+}
+
+/// The device's own speech model, or Cohere Nano to try. Nano got 3.95% of words wrong against Nemotron's 4.94% on 90
+/// real dictations, and took 0.27 s a clip against 0.10 s for Parakeet on an iPhone 16 Pro, before its faster decoder
+/// (internal/faq-evidence.md).
+struct SpeechTrialSection: View {
+  @EnvironmentObject var dictation: DictationService
+  /// The model picked while its switch is under way or has failed.
+  @State private var picked: SpeechEngine.Model?
+
+  var body: some View {
+    Section {
+      row(dictation.recommendation.speech, detail: "v2t's default")
+      row(.cohereNano, detail: "\(SpeechEngine.Model.cohereNano.downloadMB) MB · up to 0.2 s slower")
+      switch dictation.switchState {
+      case .downloading(let p)?: ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
+      case .loading?: Text("Preparing it…").font(.footnote).foregroundStyle(.secondary)
+      case .failed(let e)?:
+        VStack(alignment: .leading, spacing: 6) {
+          Text(e).font(.footnote).foregroundStyle(.red)
+          if let picked { Button("Try again") { use(picked) }.font(.footnote) }
+        }
+      default: EmptyView()
+      }
+    } header: {
+      Text("Speech model")
+    } footer: {
+      Text("With Cohere Nano, Dictate in the keyboard is off.")
+    }
+  }
+
+  private func row(_ model: SpeechEngine.Model, detail: String) -> some View {
+    ModelChoiceRow(title: model.displayName, detail: detail, selected: dictation.speech == model) { use(model) }
+      .disabled(dictation.switchState?.isPreparing == true)
+      .accessibilityIdentifier("v2t.speechModel.\(model.rawValue)")
+  }
+
+  private func use(_ model: SpeechEngine.Model) {
+    picked = model
+    Task { await dictation.tryModel(model) }
   }
 }
 
@@ -663,16 +710,16 @@ struct CleanupModelSection: View {
     let apple = rec.cleanup == .appleIntelligence
     let device = rec.deviceName
     Section {
-      CleanupChoiceRow(title: "Apple Intelligence",
-                       detail: apple ? "Built in, no download. Takes out more filler words."
-                         : rec.appleIntelligenceCompatible ? "Off or not ready on this \(device)." : "This \(device) can't run it.",
-                       selected: apple && !local.picked) { local.pickApple() }
+      ModelChoiceRow(title: "Apple Intelligence",
+                     detail: apple ? "Built in, no download. Takes out more filler words."
+                       : rec.appleIntelligenceCompatible ? "Off or not ready on this \(device)." : "This \(device) can't run it.",
+                     selected: apple && !local.picked) { local.pickApple() }
         .disabled(!apple)
         .accessibilityIdentifier("v2t.cleanupModel.apple")
-      CleanupChoiceRow(title: Recommendation.localCleanupName,
-                       detail: "\(local.model.displayName) · about twice as fast, leaves more filler words in · "
-                         + (local.isReady ? "on this \(device), \(StorageRows.size(local.bytes))" : "\(local.model.downloadMB) MB download"),
-                       selected: local.picked || local.cleanup(for: rec) == .localModel) { local.pick() }
+      ModelChoiceRow(title: Recommendation.localCleanupName,
+                     detail: "\(local.model.displayName) · about twice as fast, leaves more filler words in · "
+                       + (local.isReady ? "on this \(device), \(StorageRows.size(local.bytes))" : "\(local.model.downloadMB) MB download"),
+                     selected: local.picked || local.cleanup(for: rec) == .localModel) { local.pick() }
         .accessibilityIdentifier("v2t.cleanupModel.local")
       status(apple: apple)
       if local.bytes > 0, !local.phase.isBusy {
@@ -723,8 +770,8 @@ struct CleanupModelSection: View {
   }
 }
 
-/// One cleanup model to pick, with what it costs; a checkmark on the one in use.
-struct CleanupChoiceRow: View {
+/// One model to pick, with what it costs; a checkmark on the one in use.
+struct ModelChoiceRow: View {
   let title: String, detail: String, selected: Bool
   let action: () -> Void
   var body: some View {

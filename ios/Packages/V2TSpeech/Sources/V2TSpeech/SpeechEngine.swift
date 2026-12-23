@@ -18,10 +18,11 @@ public actor SpeechEngine {
     public var isFailed: Bool { if case .failed = self { true } else { false } }
   }
 
-  /// Model repositories pinned to the revisions the phone benchmarks used (checked 2026-11-02).
+  /// Model repositories pinned to the revisions the phone benchmarks used (checked 2026-11-02; Cohere's 2026-12-22).
   public static let pins = [
     "FluidInference/nemotron-labs-unified-asr-0.6b-coreml": "bd13ddde81d3134719c520845346b3252daf3175",
     "FluidInference/parakeet-tdt-0.6b-v3-coreml": "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe",
+    "FluidInference/cohere-transcribe-2.0-nano-coreml": "e7abe35295a4d6e7cea3d8c81655f7223f10b31f",
   ]
 
   public let speech: Model
@@ -31,6 +32,7 @@ public actor SpeechEngine {
   private var nemotron: UnifiedAsrManager?
   private var nemotronLanguage: NemotronUnifiedLanguage?
   private var parakeet: AsrManager?
+  private var cohereNano: CoherePipeline.LoadedModels?
   public private(set) var state: State = .notDownloaded
   /// Bumped by unload(): work that awaited across it finds the number changed and drops its result.
   private var generation = 0
@@ -70,6 +72,18 @@ public actor SpeechEngine {
         let m = AsrManager(config: .default)
         try await m.loadModels(models)
         parakeet = m
+      case .cohereNano:
+        let folder = Self.modelFolder(for: .cohereNano, in: modelsDirectory)
+        if allowDownload, !Self.isComplete(.cohereNano)(folder) {
+          // file by file rather than FluidAudio's own set, which adds 55 MB of word timings; the repository's paths
+          // start with the precision's folder, the last part of `folder`
+          try await ModelHub.download(
+            .cohereTranscribe2NanoCoreml, subdirectory: folder.lastPathComponent, to: folder.deletingLastPathComponent(),
+            progressHandler: { p in progress(Self.state(for: p, downloadShare: 1)) }, shouldSkip: { !Self.cohereNanoLoads($0) })
+        }
+        progress(.loading)
+        cohereNano = try await CoherePipeline.loadModels(
+          encoderDir: folder, decoderDir: folder, vocabDir: folder, model: .transcribe2Nano, wordTimestamps: false)
       }
       state = .ready
     } catch {
@@ -84,10 +98,11 @@ public actor SpeechEngine {
     nemotron = nil
     nemotronLanguage = nil
     parakeet = nil
+    cohereNano = nil
     state = .notDownloaded
   }
 
-  /// Whether `folder` holds every file the model loads (FluidAudio's own lists at the pinned 55f65d9).
+  /// Whether `folder` holds every file the model loads (FluidAudio's own lists at the pinned 7e73ea3).
   public static func isComplete(_ speech: Model) -> @Sendable (URL) -> Bool {
     switch speech {
     case .nemotron:
@@ -97,17 +112,33 @@ public actor SpeechEngine {
     case .parakeet:
       // modelsExist only checks that the paths exist; also reject half-downloaded bundles
       return { AsrModels.modelsExist(at: $0, version: .v3, encoderPrecision: .int8V2) && ModelStore.allBundlesLoadReady(in: $0) }
+    case .cohereNano:
+      return { ModelStore.hasAll(cohereNanoFiles, in: $0) }
     }
+  }
+
+  /// The files `CoherePipeline.loadModels` picks for Nano without word timings: the encoder whose squares are safe on
+  /// every Neural Engine (FluidAudio #1242), and the int8 decoder with the per-window half of its work split off (#1237).
+  static let cohereNanoFiles = [
+    ModelNames.CohereTranscribe.encoderV3CompiledFile, ModelNames.CohereTranscribe.crossKVCompiledFile,
+    ModelNames.CohereTranscribe.decoderCacheExternalV5Int8CompiledFile, ModelNames.CohereTranscribe.vocab,
+  ]
+
+  /// Whether a path in Nano's repository ("q8/vocab.json", "q8/<model>/weights/weight.bin") belongs to those files.
+  static func cohereNanoLoads(_ path: String) -> Bool {
+    let parts = path.split(separator: "/")
+    return parts.count > 1 && cohereNanoFiles.contains(String(parts[1]))
   }
 
   /// Where this model's downloaded files live: FluidAudio's folder for it inside `modelsDirectory`, or inside
   /// FluidAudio's default (`defaultModelsDirectory`) when that is nil.
   public static func modelFolder(for speech: Model, in modelsDirectory: URL? = nil) -> URL {
-    // FluidAudio's path for the model's repository, two folders deep for Nemotron (`MLModelConfigurationUtils.
-    // defaultModelsDirectory(for:)`, `AsrModels.defaultCacheDirectory(for: .v3)` at the pinned 55f65d9)
+    // FluidAudio's path for the model's repository, two folders deep for Nemotron and Nano (`MLModelConfigurationUtils.
+    // defaultModelsDirectory(for:)`, `AsrModels.defaultCacheDirectory(for: .v3)` at the pinned 7e73ea3)
     let repo: Repo = switch speech {
     case .nemotron: UnifiedConfig(family: .nemotronMultilingual(.en)).family.repo
     case .parakeet: .parakeetV3
+    case .cohereNano: .cohereTranscribe2NanoCoreml
     }
     return (modelsDirectory ?? defaultModelsDirectory).appending(path: repo.folderName, directoryHint: .isDirectory)
   }
@@ -176,17 +207,25 @@ public actor SpeechEngine {
       guard let m = parakeet else { throw EngineError.notReady }
       var st = TdtDecoderState.make()
       return try await m.transcribe(samples, decoderState: &st).text
+    case .cohereNano:
+      guard let m = cohereNano else { throw EngineError.notReady }
+      let lang = CohereAsrConfig.Language(rawValue: language)  // nil ("auto"): the model detects it
+      // verbatim, as the other models write: its clean mode, which leaves out fillers and repeats, did worse on the
+      // maintainer's own dictations (internal/faq-evidence.md)
+      return try await CoherePipeline().transcribeLong(
+        audio: samples, models: m, language: lang, transcriptMode: .verbatim, skipSilentWindows: true).text
     }
   }
 
   /// FluidAudio's repo loads give the download the first half of `fractionCompleted` and compiling the
-  /// rest (ProgressReporter, `downloadPhaseWeight: 0.5` at the pinned 55f65d9), so the bar shows the
-  /// download alone. A cached model reports a download of zero files: nothing to download.
-  static func state(for p: DownloadProgress) -> State {
+  /// rest (ProgressReporter, `downloadPhaseWeight: 0.5` at the pinned 7e73ea3), so the bar shows the
+  /// download alone; a download by itself is all of it (`downloadShare: 1`). A cached model reports a download of
+  /// zero files: nothing to download.
+  static func state(for p: DownloadProgress, downloadShare: Double = 0.5) -> State {
     switch p.phase {
     case .listing: .downloading(0)
     case .downloading(_, let total) where total == 0: .loading
-    case .downloading: .downloading(min(1, p.fractionCompleted / 0.5))
+    case .downloading: .downloading(min(1, p.fractionCompleted / downloadShare))
     case .compiling: .loading
     }
   }

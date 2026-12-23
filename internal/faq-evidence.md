@@ -517,7 +517,9 @@ of 2.73 s against 0.42 s (#70), so the two studies compare only loosely.
 
 **What it does not show.** The reference is Wispr Flow's text, not a hand-corrected transcript. The setting also wrote
 13 terms where that text has none; read against the sentence, all but one looked right, but nobody listened. 4.5 was chosen on
-these same dictations (it is also FluidAudio's default), so expect a little less on new ones. Bark 3.0 Pro's joint
+these same dictations (it is also FluidAudio's default). Chosen on a random half and scored on the other half instead,
+over 1,000 splits, pasted terms came out 85.3 to 89.3% right, depending on whether the choice went by fewest errors,
+most terms right or terms right less terms never said. Bark 3.0 Pro's joint
 returns no candidates, so the setting does nothing there. The iPhone app does not have it: Nemotron's joint returns 64
 candidates too, but FluidAudio's vocabulary bonus does not cover `UnifiedAsrManager`, the route the app uses, and
 nothing was tried there.
@@ -559,6 +561,15 @@ percentile 0.51 s against 0.25 s), so on the phone it is about 2.6 times slower.
 0.71 GB with Parakeet. The phone ran hot: iOS reported its thermal state as serious for 82% of Nano's
 clips and 89% of Parakeet's, so these are hot-phone times for both.
 
+A newer decoder (v5, int8 where v4 was fp16, in FluidAudio 0.18.8) decodes in 0.69 times the time on the Mac for the same words, and
+takes the download from 0.53 to 0.45 GB. It is not timed on a phone. The encoder still runs on the Neural Engine, which
+is where it belongs: its [model card](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) gives 41 ms
+there and 141 ms on the GPU of an M5 Pro.
+
+TestFlight builds offer it in **Settings › Developer › Speech model**, in verbatim mode; no device gets it by default.
+The app fetches 454 MB, only the files it loads: FluidAudio's own list adds 55 MB of word timings. With several
+languages ticked, Nano finds the one spoken.
+
 ### Sources
 
 - [PR #301](https://github.com/lucharo/voice2text/pull/301), merged as f097c18.
@@ -567,7 +578,7 @@ clips and 89% of Parakeet's, so these are hot-phone times for both.
 - [#275](https://github.com/lucharo/voice2text/issues/275).
 
 _Created: 2026-12-10 · Verified: 2026-12-11 against `~/.v2t/eval/grid/nano-pareto-scores.json` on Max
-and `~/.v2t/eval/phone-jobs/cohere-nano/` on the M1._
+and `~/.v2t/eval/phone-jobs/cohere-nano/` on the M1; the newer decoder 2026-12-23 on Max._
 
 ## Which speech model makes the fewest mistakes on the maintainer's own dictations?
 
@@ -673,7 +684,8 @@ and 1.19%. Nemotron and Parakeet v3, the Mac's default, tie (45.0 and 45.7%).
 **What it does not show.** The clips are other people reading English prompts, scored by one judge (Claude Opus 5.5).
 On short read speech the two models tie (mean word error rate 2.83% for Nemotron and 2.80% for Nano, separate phone
 runs). The drafts were made on a Mac from the same Core ML files, not on a phone. The one phone timing of Nano is against
-Parakeet (0.27 s against 0.10 s a clip, in the Pareto entry above). Nano is told the language: it cannot detect it.
+Parakeet (0.27 s against 0.10 s a clip, in the Pareto entry above). Nano was told the
+language here; it can also find it itself, about as accurately ([grid README](../utils/asr_grid/README.md)).
 
 ### Sources
 
