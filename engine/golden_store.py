@@ -152,6 +152,8 @@ SETTINGS = [
     ('\r\n[hotkey]\r\nkey = "fn"\r\n\r\n', [("hotkey.key", "Shift + Command+U"), ("audio.sample_rate", "48000")]),
     ('[transcription]\nfavour_dictionary = false\nfuture = {a = 1, b.c = [true]}\n[wake]\nphrase = "hey 你好"\n', [("wake.silence_s", "60")]),
     ("['cleanup']\n\"mode\" = 'casual' # c\n", [("cleanup.mode", "strict")]),
+    # one name written with two kinds of accent, which TOML takes for two
+    ('[mine]\n"é" = 1\n"e\u0301" = 2\n', [("cleanup.mode", "strict")]),
     ('[ cleanup . apps ]\nSlack = "none"\n', [("cleanup.enabled", "false")]),
     (TRICKY, [("cleanup.mode", "strict"), ("cleanup.enabled", "false"), ("hotkey.key", "ctrl+alt+f20"), ("ollama.url", "http://x")]),
     (APPS, [("cleanup.apps.Ghostty", "none")]),

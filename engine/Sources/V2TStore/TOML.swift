@@ -137,37 +137,42 @@ private final class Table {
   enum Node { case value(JSONValue), table(Table), tables([Table]) }
 
   var origin: Origin
-  private var nodes: [String: Node] = [:]
+  /// By a key's bytes: TOML takes "é" and "e" with an accent of its own for two keys, Swift's text for one.
+  private var nodes: [[UInt8]: Node] = [:]
   init(_ origin: Origin) { self.origin = origin }
 
   func values() -> [String: JSONValue] {
-    nodes.mapValues { node in
-      switch node {
-      case .value(let value): value
-      case .table(let table): .object(table.values())
-      case .tables(let tables): .list(tables.map { .object($0.values()) })
-      }
+    var values: [String: JSONValue] = [:]
+    for (key, node) in nodes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+      values[String(decoding: key, as: UTF8.self)] =
+        switch node {
+        case .value(let value): value
+        case .table(let table): .object(table.values())
+        case .tables(let tables): .list(tables.map { .object($0.values()) })
+        }
     }
+    return values
   }
 
   func open(_ path: [String], asArray: Bool, _ reader: Reader) throws -> Table {
     var table = self
     for part in path.dropLast() {
-      switch table.nodes[part] {
+      let key = Array(part.utf8)
+      switch table.nodes[key] {
       case nil:
         let new = Table(.implied)
-        table.nodes[part] = .table(new)
+        table.nodes[key] = .table(new)
         table = new
       case .table(let next)?: table = next
       case .tables(let all)?: table = all.last!
       case .value?: throw reader.error("\(part) is not a table")
       }
     }
-    let name = path.last!, new = Table(.header)
-    switch (table.nodes[name], asArray) {
-    case (nil, false): table.nodes[name] = .table(new)
-    case (nil, true): table.nodes[name] = .tables([new])
-    case (.tables(let all)?, true): table.nodes[name] = .tables(all + [new])
+    let name = path.last!, key = Array(name.utf8), new = Table(.header)
+    switch (table.nodes[key], asArray) {
+    case (nil, false): table.nodes[key] = .table(new)
+    case (nil, true): table.nodes[key] = .tables([new])
+    case (.tables(let all)?, true): table.nodes[key] = .tables(all + [new])
     case (.table(let implied)?, false) where implied.origin == .implied:
       implied.origin = .header
       return implied
@@ -179,10 +184,11 @@ private final class Table {
   func set(_ path: [String], to value: JSONValue, section: Int, _ reader: Reader) throws {
     var table = self
     for part in path.dropLast() {
-      switch table.nodes[part] {
+      let key = Array(part.utf8)
+      switch table.nodes[key] {
       case nil:
         let new = Table(.dotted(section: section))
-        table.nodes[part] = .table(new)
+        table.nodes[key] = .table(new)
         table = new
       case .table(let next)? where next.origin == .implied || next.origin == .dotted(section: section):
         next.origin = .dotted(section: section)
@@ -190,8 +196,9 @@ private final class Table {
       default: throw reader.error("\(part) is there twice")
       }
     }
-    guard table.nodes[path.last!] == nil else { throw reader.error("\(path.last!) is there twice") }
-    table.nodes[path.last!] = .value(value)
+    let key = Array(path.last!.utf8)
+    guard table.nodes[key] == nil else { throw reader.error("\(path.last!) is there twice") }
+    table.nodes[key] = .value(value)
   }
 }
 

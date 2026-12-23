@@ -886,6 +886,40 @@
    "after": "['cleanup']\n\"mode\" = \"strict\" # c\n"
   },
   {
+   "text": "[mine]\n\"é\" = 1\n\"é\" = 2\n",
+   "set": [
+    [
+     "cleanup.mode",
+     "strict"
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "strict",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "[mine]\n\"é\" = 1\n\"é\" = 2\n\n[cleanup]\nmode = \"strict\"\n"
+  },
+  {
    "text": "[ cleanup . apps ]\nSlack = \"none\"\n",
    "set": [
     [
