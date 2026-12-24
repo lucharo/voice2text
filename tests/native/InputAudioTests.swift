@@ -193,6 +193,21 @@ func runTests() {
         check(heard.first == InputAudio.inputDevices(), "the monitor's first list is the Mac's")
         print("ok   InputDeviceMonitor reads the microphones off the main thread")
     }
+
+    // 6. While CoreAudio does not say which there are, nothing is handed over, and it is asked again.
+    do {
+        let desk = InputDeviceInfo(uid: "USB-1", name: "Desk Mic", isDefault: true)
+        var answers: [[InputDeviceInfo]?] = [nil, nil, [desk]]
+        let monitor = InputDeviceMonitor(read: { answers.isEmpty ? [desk] : answers.removeFirst() }, retryAfter: 0.01)
+        var heard: [[InputDeviceInfo]] = []
+        monitor.onChange = { heard.append($0) }
+        monitor.start()
+        let deadline = Date().addingTimeInterval(20)
+        while heard.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        monitor.stop()
+        check(heard.first == [desk], "the first list is the first there is, got \(heard)")
+        print("ok   InputDeviceMonitor asks again when CoreAudio does not answer")
+    }
 }
 
 @main

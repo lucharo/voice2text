@@ -132,8 +132,8 @@ enum InputAudio {
         return stringProperty(deviceID, selector: kAudioDevicePropertyDeviceNameCFString)
     }
 
-    /// Live CoreAudio input devices, in its order.
-    static func inputDevices() -> [InputDeviceInfo] {
+    /// Live CoreAudio input devices, in its order; nil when CoreAudio does not say.
+    static func inputDevices() -> [InputDeviceInfo]? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -142,15 +142,15 @@ enum InputAudio {
         var dataSize: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize
-        ) == noErr, dataSize >= UInt32(MemoryLayout<AudioDeviceID>.size) else {
-            return []
+        ) == noErr else {
+            return nil
         }
         let count = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
         var deviceIDs = [AudioDeviceID](repeating: 0, count: count)
         guard AudioObjectGetPropertyData(
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize, &deviceIDs
         ) == noErr else {
-            return []
+            return nil
         }
         let defaultID = defaultInputDeviceID()
         return deviceIDs.compactMap { id in
@@ -231,9 +231,15 @@ enum InputAudio {
 final class InputDeviceMonitor {
     /// The input devices, on the main queue: once at the start, then at each change.
     var onChange: (([InputDeviceInfo]) -> Void)?
+    private let read: () -> [InputDeviceInfo]?
+    private let retryAfter: Double
     private let queue = DispatchQueue(label: "com.lucharo.voice2text.input-devices")
     private var handler: AudioObjectPropertyListenerBlock?
     private var registered = false
+
+    init(read: @escaping () -> [InputDeviceInfo]? = InputAudio.inputDevices, retryAfter: Double = 1) {
+        (self.read, self.retryAfter) = (read, retryAfter)
+    }
 
     deinit {
         stop()
@@ -241,11 +247,7 @@ final class InputDeviceMonitor {
 
     func start() {
         guard !registered else { return }
-        let report = { [weak self] in
-            let devices = InputAudio.inputDevices()
-            DispatchQueue.main.async { self?.onChange?(devices) }
-        }
-        let block: AudioObjectPropertyListenerBlock = { _, _ in report() }
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.report() }
         handler = block
         for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
             var address = AudioObjectPropertyAddress(
@@ -258,7 +260,15 @@ final class InputDeviceMonitor {
             )
         }
         registered = true
-        queue.async(execute: report)
+        queue.async { [weak self] in self?.report() }
+    }
+
+    /// On `queue`. While CoreAudio does not say, the list there was stays, and it is asked again.
+    private func report() {
+        guard let devices = read() else {
+            return queue.asyncAfter(deadline: .now() + retryAfter) { [weak self] in self?.report() }
+        }
+        DispatchQueue.main.async { [weak self] in self?.onChange?(devices) }
     }
 
     func stop() {
