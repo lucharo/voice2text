@@ -3,8 +3,9 @@ on: push
 permissions: {contents: read, actions: read}
 jobs:
   mac:
-    strategy: {fail-fast: false, matrix: {part: [check, tests, app]}}
-    runs-on: macos-26
+    strategy: {fail-fast: false, matrix: {include: [{part: check, os: macos-26-intel}, {part: tests, os: macos-26-intel}, {part: app, os: macos-26}]}}
+    name: mac (${{ matrix.part }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5

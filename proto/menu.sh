@@ -79,7 +79,8 @@ osascript -e 'tell application "System Events" to tell appearance preferences to
 icon; shot 3-dark; esc
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'; sleep 2
 icon; press "Copy the last"; shot 4-copied; echo "SAY copied: $(pbpaste)"; esc
-icon; press Voice2Text; sleep 6; echo "SAY after the switch: $(phase)"; shot 5-off; press Voice2Text; sleep 8; echo "SAY switched on: $(phase)"; esc
+icon; press Voice2Text; sleep 6; echo "SAY after the switch: $(phase)"; shot 5-off
+echo "ModelError: Parakeet v3's files on this Mac are incomplete" > $V2T_HOME/run/last-error; sleep 3; shot 5-problem; /bin/rm -f $V2T_HOME/run/last-error; press Voice2Text; sleep 8; echo "SAY switched on: $(phase)"; esc
 tccutil reset Accessibility $id; tccutil reset Microphone $id; sleep 3; icon; shot 6-notice; esc
 icon; press History; sleep 3; shot 7-history
 kill -TERM $pid; tail -5 $out/app.log; sips -g pixelWidth $out/1-ready.png | sed 's/^/SAY /'

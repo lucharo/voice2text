@@ -70,6 +70,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     private var terminationPending = false
     private var lastTranscription: String?
     private var lastTranscribedAt: Date?
+    /// Why the engine ended before it was ready, in its own words.
+    private var startProblem = ""
     /// Current microphone (live CoreAudio default input, else newest history row), shown
     /// in the menu so a dead Bluetooth HFP link is visible before dictating (#26).
     private var currentInputDevice: String?
@@ -986,11 +988,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             status = [:]
             try? FileManager.default.removeItem(at: url)
         }
-        if engine == nil && externalEngine == .none,
-           let message = try? String(contentsOf: home.appendingPathComponent("run/last-error"), encoding: .utf8),
-           !message.isEmpty {
-            phase = "error"
-        }
+        startProblem = engine != nil || externalEngine != .none ? "" :
+            (try? String(contentsOf: home.appendingPathComponent("run/last-error"), encoding: .utf8)) ?? ""
+        if !startProblem.isEmpty { phase = "error" }
         sendPendingReload()
         render()
     }
@@ -1115,8 +1115,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         let sttLoading = status["stt_loading"] as? Bool == true
         let audioWarning = status["warning"] as? String ?? ""
         let inputDevice = currentInputDevice ?? ""
+        // an engine that runs can fail too: a dictation it could not write, a model that did not load
+        let isRunningWithProblem = status["state"] as? String == "error"
+        let problem = isRunningWithProblem ? status["error"] as? String ?? "" : startProblem
         let other = otherCopy
-        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)|\(problem)"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
@@ -1132,7 +1135,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         case "stopping": ("hourglass", "Stopping…", nil)
         case "permission-error": ("exclamationmark.triangle", "Permissions required", .systemOrange)
         case "awaiting-accessibility": ("hand.raised", "Turn on Voice2Text under Accessibility", .systemOrange)
-        case "error": ("exclamationmark.triangle", "Could not start — open Log", .systemOrange)
+        case "error": ("exclamationmark.triangle", isRunningWithProblem ? "Something went wrong" : "Could not start", .systemOrange)
         case "no-engine": ("exclamationmark.triangle", installingEngine ? "Installing engine…" : "Engine not installed", .systemOrange)
         case "stale-engine": ("exclamationmark.triangle", "Stale engine holding lock", .systemOrange)
         default: ("waveform.slash", "Off", nil)
@@ -1152,7 +1155,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         content.isOn = engine != nil || externalEngine.isLiveTerminal
         content.canSwitch = !busy
         content.showsSwitch = !externalEngine.isLiveTerminal
-        content.notices = notices(other: other, microphone: microphone, accessibility: accessibility, audioWarning: audioWarning)
+        content.notices = notices(other: other, microphone: microphone, accessibility: accessibility, audioWarning: audioWarning, problem: problem)
         content.last = lastTranscription.map { .init(text: excerpt($0, limit: 160), when: lastTranscribedAt.map { RecentDictationsStore.formatWhen($0) } ?? "") }
         content.tiles = tiles(speech: stt, cleanup: cleanup, microphone: inputDevice)
         panel.show(content)
@@ -1245,7 +1248,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
 
     /// What needs a click: a stale or terminal engine, a near-silent microphone, another copy, an undo, missing grants,
     /// an update.
-    private func notices(other: URL?, microphone: Bool, accessibility: Bool, audioWarning: String) -> [MenuPanelContent.Notice] {
+    private func notices(other: URL?, microphone: Bool, accessibility: Bool, audioWarning: String, problem: String) -> [MenuPanelContent.Notice] {
         var notices: [MenuPanelContent.Notice] = []
         func note(_ title: String, _ detail: String = "", symbol: String = "exclamationmark.triangle", help: String = "", _ action: Selector? = nil) {
             notices.append(.init(title: title, detail: detail, symbol: symbol, help: help, action: action))
@@ -1258,6 +1261,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
                  help: "v2t (pid \(pid)) is running in a Terminal window. Stop it there, or click to let this app run v2t.", #selector(takeOverExternalEngine))
         case .none:
             break
+        }
+        if phase == "error" {
+            note(problem.isEmpty ? "The log says why" : excerpt(problem, limit: 160), "Click to open the log", #selector(openLog))
         }
         if let warning = InputAudio.formatWarning(audioWarning, inputDevice: currentInputDevice) {
             note(warning.message, warning.detail, symbol: "mic.slash", #selector(openSoundInputSettings))
