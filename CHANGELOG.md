@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- **A full disk no longer loses your dictation.** v2t could not write what it was doing, so it dropped the dictation and stopped. It now goes on and pastes your text; only the history row and the kept recording are missing until there is room (both engines).
 - **Updating from the menu no longer leaves v2t closed.** Just after an app quits, macOS can refuse to open it again (error -600), and v2t asked once, so after an update it could stay closed without a word. It now asks again until macOS agrees, for up to half a minute.
 - **A new Mac window.** It opens on **General**, with the key, the microphone, the pill's place and Start at login, which were only in the menu bar's submenus. **Models** gives each model one line and a **Change** menu. **Dictionary** is now a page where you add and remove words and replacements. **History** shows cards by day, each with its word count, timings, the app it went to and what was heard before cleanup (#391).
 - **Say "dictate" to start a hands-free dictation.** Off until you switch it on in **General**. v2t then listens through the Mac's own microphone, never a Bluetooth headset's, and stops listening while another app records, such as a call. The dictation ends after 3 s of silence or when you press the key. Nothing is uploaded, and `wake.phrase` changes the word (#392).
