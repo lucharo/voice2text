@@ -15,13 +15,14 @@ import numpy as np
 from v2t import app, config, unfinished
 
 RATE = 16000
+HOLD_S = app.RATE_HOLD_S
 # An engine that records, says how much it has heard, and dies as a crash would end it.
 CRASH = """
 import os, signal, sys, time
 from unittest import mock
 import numpy as np
 from v2t import app, config, unfinished
-unfinished.Saving.__init__.__defaults__ = (0.02,)
+unfinished.Saving.__init__.__defaults__, app.RATE_HOLD_S = (0.02,), 0  # what is measured takes its time
 config.ensure_dirs()
 lock = config.acquire_instance_lock()
 voice = app.VoiceToText(config.Config(cleanup_enabled=False, keep_last_audio=False))
@@ -47,6 +48,7 @@ class UnfinishedTests(unittest.TestCase):
             mock.patch.dict(os.environ, {"V2T_HOME": home.name}),
             mock.patch.object(app, "_frontmost_app", return_value=(None, None)),
             mock.patch.object(app.mic, "InputStream"),
+            mock.patch.object(app, "RATE_HOLD_S", 0),  # what comes is saved at once
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -218,8 +220,13 @@ class UnfinishedTests(unittest.TestCase):
         self.assertEqual((len(config.read_history()), unfinished.left()), (1, []))
 
     def test_a_microphone_that_gives_another_rate_is_saved_at_the_speed_of_the_voice(self):
-        """As its text is made from it (RateMeter): a headset at 48 kHz on a stream asked for 16 kHz, then the Mac's own."""
-        tone, rates = 440, [48000] * 400 + [RATE] * 200  # 10 ms blocks: 4 s, then 2 s
+        """As its text is made from it (RateMeter): 16 kHz as asked for, then a headset at 48 kHz."""
+        for every in (43, 81):  # blocks: a save 150 ms after the change, and one that leaves 70 ms from before it
+            with self.subTest(every), mock.patch.object(app, "RATE_HOLD_S", HOLD_S):
+                self.speak_at_two_rates(every)
+
+    def speak_at_two_rates(self, every: int) -> None:
+        tone, rates = 440, [RATE] * 200 + [48000] * 400  # 10 ms blocks: 2 s, then 4 s
         capture, now, phase = app.Capture(), 100.0, 0.0
         saving = unfinished.Saving(capture, RATE, every=3600)
         self.addCleanup(saving.remove)
@@ -229,11 +236,12 @@ class UnfinishedTests(unittest.TestCase):
             phase, now = phase + 2 * np.pi * tone * 0.01, now + 0.01
             capture.append(block.astype(np.float32).reshape(-1, 1))
             capture.meter.add(now, count)
-            if n % 199 == 0:  # the last one, of 30 ms, is too short to measure on its own
+            if n % every == 0:
                 saving.save()
-        saving.save()
+        saving.finish()
+        saving.thread.join(10)
         audio = unfinished.read(saving.path)[:, 0]
-        self.assertAlmostEqual(len(audio) / RATE, 6.0, delta=0.05)
+        self.assertAlmostEqual(len(audio) / RATE, 6.0, delta=0.02)
         for second in range(6):
             part = audio[second * RATE : (second + 1) * RATE]
             crossings = np.count_nonzero(np.diff(np.signbit(part)))

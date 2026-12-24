@@ -58,7 +58,7 @@ class Saving:
         with self.lock:
             if self.removed:
                 return
-            audio, taken = self.recording.since(self.taken, self.rate)
+            audio, taken = self.recording.since(self.taken, self.rate, self.over.is_set())
             if not len(audio):
                 return
             data = pcm16(audio).astype("<i2").tobytes()

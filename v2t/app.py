@@ -139,7 +139,9 @@ RATE_MIN_BUCKETS = 4
 RATE_MIN_BLOCKS = 10
 RATE_TOLERANCE = 0.2
 RATE_GAP_S = 0.5
-RATE_NEAR_S = 3.0  # what is looked at before a stretch, to judge one too short to judge alone
+# A recording saved as it goes on is judged a stretch at a time, with this much before the stretch and after it.
+RATE_NEAR_S = 3.0
+RATE_HOLD_S = 0.5
 STANDARD_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 # How often a shown recording looks for the default input changing under it, and how
 # long the pill then names the new one.
@@ -794,20 +796,26 @@ class Capture(list):
         self.saving: unfinished.Saving | None = None  # once it shows; Undo's copy is saved anew
         self.untimed = len(self) - len(self.meter.counts)  # blocks from before the meter's first
 
-    def since(self, start: int, expected: int) -> tuple[np.ndarray, int]:
+    def since(self, start: int, expected: int, is_over: bool) -> tuple[np.ndarray, int]:
         """The audio from block `start` on, at unfinished.RATE, and how many blocks there are with it. Each stretch is
-        taken at the rate it came at (`expected`, unless the microphone changed), judged from its last seconds: all of
-        it is measured once it is over."""
-        end = min(len(self), self.untimed + len(self.meter.counts))  # a block is added before its time
+        taken at the rate it came at (`expected`, unless the microphone changed). Until it is over, the last blocks
+        wait for the next time: what follows them says at which rate they came."""
+        there = end = min(len(self), self.untimed + len(self.meter.counts))  # a block is added before its time
+        if not is_over and there > self.untimed:
+            end = self.untimed + bisect.bisect_right(self.meter.times, self.meter.times[-1] - RATE_HOLD_S)
         if end <= start:
             return np.empty((0, 1), dtype=np.float32), start
         audio = np.concatenate(self[start:end], axis=0)
         first = max(start - self.untimed, 0)  # of the timed ones
         near = bisect.bisect_left(self.meter.times, self.meter.times[first] - RATE_NEAR_S) if end > self.untimed else first
         meter = RateMeter(sum(len(block) for block in self[start : self.untimed]))
-        meter.times, meter.counts = self.meter.times[near : end - self.untimed], self.meter.counts[near : end - self.untimed]
+        meter.times, meter.counts = (kept[near : there - self.untimed] for kept in (self.meter.times, self.meter.counts))
         known = sum(self.meter.counts[near:first])
-        runs = [(max(lo - known, 0), hi - known, came) for lo, hi, came in meter.segments(expected) if hi > known]
+        runs = [
+            (max(lo - known, 0), min(hi - known, len(audio)), came)
+            for lo, hi, came in meter.segments(expected)
+            if lo - known < len(audio) and hi > known
+        ]
         if all(came == unfinished.RATE for _lo, _hi, came in runs):
             return audio, end
         return resample_runs(audio, runs, unfinished.RATE), end

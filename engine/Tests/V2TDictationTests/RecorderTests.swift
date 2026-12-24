@@ -427,7 +427,8 @@ import V2TCore
   /// Puts there what a crash leaves of a dictation.
   private func leave(_ samples: [Float], in folder: StoreFolder) throws {
     try FileManager.default.createDirectory(at: folder.unfinished, withIntermediateDirectories: true)
-    try Recordings.wav(samples).write(to: folder.unfinished.appendingPathComponent("2026-12-24T10-00-00Z-0123abcd.wav"))
+    let grown = Recordings.wav([]) + Recordings.wav(samples).dropFirst(44)  // its header names no length
+    try grown.write(to: folder.unfinished.appendingPathComponent("2026-12-24T10-00-00Z-0123abcd.wav"))
   }
 
   @Test func whatWasSaidBeforeACrashIsInTheHistoryAfterTheNextStart() async throws {
