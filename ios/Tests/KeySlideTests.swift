@@ -77,6 +77,28 @@ import UIKit
     #expect(view.layout.page == .numbers)
   }
 
+  /// The debug log says a letter still down was typed when 123 landed, so the report does not take it for a missing one.
+  @Test func theLogHasTheLetterThat123Typed() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-page-log-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let log = KeyboardDebugLog(directory: dir)
+    log.start(until: .distantFuture)
+    view.debugLog = log
+    let letter = try press("letters-t"), page = try press("page")
+    #expect(did.first == "t")
+    lift(letter)
+    lift(page)
+    log.flush(wait: true)
+    let lines = String(decoding: try KeyboardDebugLog.merged(in: dir), as: UTF8.self).split(separator: "\n").compactMap {
+      try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+    }
+    let early = lines.filter { $0["e"] as? String == "rollover" }
+    #expect(early.map { $0["key"] as? String } == ["letters-t"])
+    #expect(early.map { $0["n"] as? Int } == [1])
+    #expect(early.map { $0["by"] as? Int } == [2])
+  }
+
   /// The 13-inch iPad's pages have different keys, so ABC's place shows a letter or space once the letters are back.
   @Test func aTapOnABCOnALargeIPadOnlyTurnsThePage() throws {
     layout = { KeyboardLayout(width: 1024, page: $0, form: .padFull) }

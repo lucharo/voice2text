@@ -2,11 +2,12 @@
 # Builds and runs the Swift tests that need no app bundle, iCloud account or Simulator, each as a plain executable:
 #   DictionarySyncTests.swift    the Mac app's iCloud dictionary sync, against an in-memory iCloud
 #   ExternalEngineTests.swift    orphaned/ended-session lock detection and takeover
-#   InputAudioTests.swift        near-silent warning formatting, MenuWarningView, and input device lookup
+#   InputAudioTests.swift        near-silent warning formatting and input device lookup
 #   SpelledAcronymsTests.swift   the iPhone's port of the Mac engine's spelled-acronym joining
 #   PillAccessibilityTests.swift the Mac pill's Electron/browser accessibility switch lifecycle
 #   PillSpaceTests.swift         the Mac pill's Space recovery, panel renewal and hide/show lifecycle
-#   MenuAppModeTests.swift       the Mac menu's per-app processing mode row (#233)
+#   MenuAppModeTests.swift       what the Mac menu's per-app modes write (#233)
+#   MenuPanelTests.swift         the Mac menu's panel: its words, and how it opens, grows and closes
 #   PillTimerTests.swift         the Mac pill's recording elapsed-time counter
 #   RecentDictationsTests.swift  the Mac Recent dictations menu (#225)
 #   AppleCleanupTests.swift      the Apple Intelligence cleanup's picker rows and helper protocol (#129)
@@ -32,7 +33,7 @@ xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/ExternalEngine.swift" "$repo/tests/native/ExternalEngineTests.swift" \
   -o "$out/external-engine-tests"
 xcrun swiftc -parse-as-library -target "$target" \
-  "$repo/v2t/native/InputAudio.swift" "$repo/v2t/native/MenuViews.swift" "$repo/tests/native/InputAudioTests.swift" \
+  "$repo/v2t/native/InputAudio.swift" "$repo/v2t/native/ModelMenu.swift" "$repo/tests/native/InputAudioTests.swift" \
   -framework AppKit -framework CoreAudio -lsqlite3 -o "$out/input-audio-tests"
 xcrun swiftc -parse-as-library -target "$target" \
   "${dictionary[@]}" "$repo/tests/native/SpelledAcronymsTests.swift" \
@@ -46,6 +47,9 @@ xcrun swiftc -parse-as-library -target "$target" \
 xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/MenuViews.swift" "$repo/tests/native/MenuAppModeTests.swift" \
   -framework AppKit -o "$out/menu-app-mode-tests"
+xcrun swiftc -parse-as-library -target "$target" \
+  "$repo/v2t/native/MenuPanel.swift" "$repo/tests/native/MenuPanelTests.swift" \
+  -framework AppKit -framework SwiftUI -o "$out/menu-panel-tests"
 xcrun swiftc -parse-as-library -target "$target" \
   "$out/PillSlice.swift" "$repo/tests/native/PillTimerTests.swift" \
   -framework AppKit -framework ApplicationServices -o "$out/pill-timer-tests"
@@ -73,6 +77,7 @@ xcrun swiftc -parse-as-library -target "$target" \
 "$out/pill-accessibility-tests"
 "$out/pill-space-tests" -pillPlacement bottom
 "$out/menu-app-mode-tests"
+"$out/menu-panel-tests"
 "$out/pill-timer-tests"
 "$out/recent-dictations-tests"
 "$out/apple-cleanup-tests"

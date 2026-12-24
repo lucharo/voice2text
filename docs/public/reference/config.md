@@ -124,7 +124,7 @@ v2t config set cleanup.apps.Slack default
 
 ### Live reload
 
-The menu's **Transcription**, **Cleanup**, **For \<App\>** and **More › Settings** controls apply in place once any active dictation finishes: a new model replaces only that model, and other settings apply with no reload. A new `audio.sample_rate` restarts the engine. After editing `config.toml` by hand (or via `v2t config set`), restart the engine or send `SIGHUP` (`kill -HUP <pid>`, using `pid` from `~/.v2t/run/status.json`).
+The menu's **Speech**, **Cleanup**, **For \<App\>** and **More › Quick Settings** controls apply in place once any active dictation finishes: a new model replaces only that model, and other settings apply with no reload. A new `audio.sample_rate` restarts the engine. After editing `config.toml` by hand (or via `v2t config set`), restart the engine or send `SIGHUP` (`kill -HUP <pid>`, using `pid` from `~/.v2t/run/status.json`).
 
 ??? note "Preview language codes"
 

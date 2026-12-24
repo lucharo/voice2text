@@ -70,7 +70,9 @@ ZWJ = "\u200d"
 
 
 def is_character_key(key: str | None) -> bool:
-    return str(key or "").partition("-")[0] in CHARACTER_PAGES
+    """Not the keys that turn the page: "numbers" and "symbols", and the iPad's "numbers-right" and "symbols-right"."""
+    page, _, character = str(key or "").partition("-")
+    return page in CHARACTER_PAGES and character not in ("", "right")
 
 
 class AppText:
