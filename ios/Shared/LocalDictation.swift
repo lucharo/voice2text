@@ -259,6 +259,7 @@ import V2TSpeech
       let cleanup = LiveCleanup(terms: dictionary.terms) { await cleaner.cleanReporting($0, terms: $1) }
       liveCleanup = cleanup
       live?.onPieces = { cleanup.offer(pieces: $0) }
+      cleaner.prewarm(terms: cleanup.terms)
     }
     live?.start()
     levels = []

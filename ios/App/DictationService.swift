@@ -52,6 +52,7 @@ import V2TSpeech
   /// What tidies each dictation: Apple's model, or the downloaded one when the user picked it (or the device has no
   /// Apple Intelligence), or none.
   var cleanup: Recommendation.Cleanup { localCleanup.cleanup(for: recommendation) }
+  private let makeCleaner: (Recommendation.Cleanup) -> Cleaner
   /// The speech model dictation runs on: the recommended one, or one already on the device while the recommended
   /// one is not (an update brought a better model). The old one keeps working until the user switches (#283).
   @Published private(set) var speech: SpeechEngine.Model
@@ -132,7 +133,8 @@ import V2TSpeech
        engine: (any SpeechModel)? = nil, speech: SpeechEngine.Model? = nil,
        makeModel: ((SpeechEngine.Model) -> (any SpeechModel, ModelStore))? = nil,
        defaults: UserDefaults = Settings.shared.defaults, now: @escaping () -> Date = Date.init,
-       localCleanup: LocalCleanupService? = nil) {
+       localCleanup: LocalCleanupService? = nil, makeCleaner: @escaping (Recommendation.Cleanup) -> Cleaner = { Cleaner(kind: $0) }) {
+    self.makeCleaner = makeCleaner
     self.recorder = recorder ?? Self.defaultRecorder()
     self.recommendation = recommendation
     self.localCleanup = localCleanup ?? .shared
@@ -590,10 +592,11 @@ import V2TSpeech
     liveCleanup = nil
     if Settings.shared.cleanupEnabled, cleanup != .dictionaryOnly {
       dictionary.reload()  // the keyboard may have added words since
-      let cleaner = Cleaner(kind: cleanup)
+      let cleaner = makeCleaner(cleanup)
       let cleanup = LiveCleanup(terms: dictionary.terms) { await cleaner.cleanReporting($0, terms: $1) }
       liveCleanup = cleanup
       live?.onPieces = { cleanup.offer(pieces: $0) }
+      cleaner.prewarm(terms: cleanup.terms)
     }
     live?.start()
     defaults.set(now().timeIntervalSince1970, forKey: DictationChannel.listeningSinceKey)
@@ -855,7 +858,7 @@ import V2TSpeech
           text = result.text
           cleanedWhileRecording = result.cleanedWhileRecording
         } else {
-          text = await Cleaner(kind: self.cleanup).clean(text, terms: dictionary.terms)
+          text = await makeCleaner(self.cleanup).clean(text, terms: dictionary.terms)
         }
         cleanup = ContinuousClock.now - t0
       }
@@ -937,7 +940,7 @@ import V2TSpeech
         var cleanup: Duration?
         if Settings.shared.cleanupEnabled, self.cleanup != .dictionaryOnly {
           let t0 = ContinuousClock.now
-          text = await Cleaner(kind: self.cleanup).clean(text, terms: dictionary.terms)
+          text = await makeCleaner(self.cleanup).clean(text, terms: dictionary.terms)
           cleanup = ContinuousClock.now - t0
         }
         text = dictionary.applyReplacements(SpelledAcronyms.join(text))
