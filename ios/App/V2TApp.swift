@@ -379,7 +379,7 @@ struct StorageRows: View {
     VStack(alignment: .leading, spacing: 4) {
       LabeledContent("Dictations", value: !history.hasFiles ? "None" : "\(history.items.count) · \(Self.size(history.bytes))")
         .accessibilityIdentifier("v2t.storage.history")
-      Text("Text only. A recording is kept only until it is transcribed.")
+      Text("Text, and recordings not transcribed yet.")
         .font(.footnote).foregroundStyle(.secondary)
       Button("Clear History", role: .destructive) { confirmHistory = true }
         .disabled(!history.hasFiles)
@@ -596,7 +596,7 @@ struct KeyboardLogSection: View {
     } header: {
       Text("Debugging")
     } footer: {
-      Text("Records what you type with the v2t keyboard (keys, swipes, suggestions, corrections) to a file on this \(UIDevice.current.model), never in password, one-time-code or card fields. It turns itself off after 24 hours unless Keep it on is set.")
+      Text("Records what you type with the v2t keyboard to a file on this \(UIDevice.current.model), never in password, one-time-code or card fields. Off after 24 hours unless Keep it on is set.")
     }
     .onAppear {
       until = Self.activeUntil

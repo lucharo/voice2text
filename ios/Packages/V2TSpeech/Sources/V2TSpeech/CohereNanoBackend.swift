@@ -3,7 +3,7 @@ import Foundation
 
 /// Cohere Transcribe 2 Nano.
 struct CohereNanoBackend: SpeechBackend {
-  static let displayName = "Cohere Transcribe 2 Nano (int8)"
+  static let displayName = "Cohere Transcribe 2 Nano"
   static let downloadMB = 454  // `files` at the pinned revision's q8
   static let memoryMB = 49  // the most of five loads in the bench app on an iPhone 16 Pro (12 to 49)
   static let pin = (repository: "FluidInference/cohere-transcribe-2.0-nano-coreml", revision: "e7abe35295a4d6e7cea3d8c81655f7223f10b31f")

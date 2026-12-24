@@ -88,15 +88,14 @@ import XCTest
     shot("40-setup-download")
   }
 
-  /// The "This iPhone" section: which speech model and cleanup this device gets, and why.
-  func testDeviceCardNamesTheModel() {
+  /// The speech models under Settings › Advanced, for the guide.
+  func testAdvancedShowsTheSpeechModel() {
     continueAfterFailure = false
     app.launch()
     openAdvanced(app)
-    // the card's reason line, under Settings › Advanced › Speech model
-    let card = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Measured on an iPhone 16 Pro' OR label BEGINSWITH 'FluidAudio reports'")).firstMatch
-    reveal(card, in: app)
-    XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
-    shot("31-device-card")
+    let how = app.descendants(matching: .any)["v2t.model.evaluation"].firstMatch
+    reveal(how, in: app)
+    XCTAssertTrue(how.waitForExistence(timeout: 5), app.debugDescription)
+    shot("31-speech-model")
   }
 }

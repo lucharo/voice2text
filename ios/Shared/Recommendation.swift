@@ -25,22 +25,6 @@ struct Recommendation: Equatable {
   /// Apple Intelligence-compatible devices. Neither has run on an older chip, so those keep their one model.
   var speechChoices: [Speech] { tier == .full ? [.cohereNano, .nemotron] : [speech] }
   let cleanup: Cleanup
-  /// Why, in a sentence the user sees.
-  let reason: String
-  /// The part of `reason` about the speech model alone, without what it says about Apple Intelligence cleanup,
-  /// for when the downloaded cleanup model is in use instead (#343); empty when `reason` does not mention cleanup.
-  var speechReason = ""
-  /// `reason` for the models in use: with the downloaded cleanup, the speech part and a line about that model; with
-  /// Nemotron, its own measurements instead of the device's default's.
-  func reason(for cleanup: Cleanup, speech used: Speech) -> String {
-    guard !speechReason.isEmpty else { return reason }
-    let measured = used == .nemotron ? Self.nemotronReason : speechReason
-    guard cleanup == .localModel else { return reason.replacing(speechReason, with: measured) }
-    return measured + " \(Self.localCleanupName) tidies punctuation on this \(deviceName) (Qwen2.5 0.5B, under Cleanup model below)."
-  }
-  /// The phone's numbers from its bench (v4 decoder), the dictations' from the grid (internal/faq-evidence.md).
-  static let cohereNanoReason = "Measured on an iPhone 16 Pro: 1.5% of words wrong on clear English, 3.4% on harder English, 3.6% on Spanish, text ready about 0.3 s after you stop, before any cleanup. On 90 real dictations, on a Mac, a fifth fewer of its words than Nemotron's differed from Wispr Flow's transcript."
-  static let nemotronReason = "Measured on an iPhone 16 Pro: 1.7% of words wrong on clear English, 3.4% on harder English, 3.4% on Spanish, text ready about 0.1 s after you stop, or about 1 to 1.5 s with Apple Intelligence cleanup."
   /// Whether this model of iPhone is the one the phone measurements ran on.
   let measured: Bool
   /// "iPhone" or "iPad", for the words the user sees.
@@ -52,27 +36,16 @@ struct Recommendation: Equatable {
 
   var downloadMB: Int { speech.downloadMB }
 
-  var cleanupName: String { cleanupName(cleanup) }
-
-  /// The model card's line for `cleanup`, which the app may have swapped for the downloaded model.
-  func cleanupName(_ cleanup: Cleanup) -> String {
-    switch cleanup {
-    case .appleIntelligence: "Cleanup: Apple Intelligence, on this \(deviceName)"
-    case .dictionaryOnly: "Cleanup: none, your dictionary's replacements only"
-    case .localModel: "Cleanup: \(Self.localCleanupName), on this \(deviceName)"
-    }
-  }
-
   /// The downloaded cleanup, as the user sees it: what it is, not the model's name (Luis's "faster" choice, #343);
   /// the model, Qwen2.5 0.5B (V2TLocalCleanup's `LocalCleanupModel.qwen25.displayName`), is named in its detail line.
   static let localCleanupName = "Faster cleanup"
 
-  /// Why the cleanup switch is greyed out, and what the user gets instead. Without cleanup the dictionary's
-  /// replacements still apply; its exact spellings are only used by cleanup.
+  /// Why the cleanup switch is greyed out, and what to do about it.
   var cleanupUnavailable: String {
-    appleIntelligenceCompatible
-      ? "Unavailable: Apple Intelligence is off or not ready on this \(deviceName), so you get the words as heard, plus your dictionary's replacements."
-      : "Unavailable: this \(deviceName) can't run Apple Intelligence, so you get the words as heard, plus your dictionary's replacements."
+    if tier == .notSupported { return "This \(deviceName) can't run Apple Intelligence." }
+    return appleIntelligenceCompatible
+      ? "Turn on Apple Intelligence in iOS Settings, or download \(Self.localCleanupName) in Advanced."
+      : "This \(deviceName) can't run Apple Intelligence. Download \(Self.localCleanupName) in Advanced."
   }
 
   /// Shown instead of the model download on a device whose tier is not supported, and on the screen the
@@ -99,14 +72,11 @@ struct Recommendation: Equatable {
     var isMeasuredModel: Bool { model == "iPhone17,1" }
   }
 
-  // Words wrong on the iPhone 16 Pro bench (#85, 150 clips per set): LibriSpeech clean ("clear English"),
-  // LibriSpeech other ("harder English") and FLEURS Spanish.
   static func choose(for d: Device) -> Recommendation {
-    var r = chooseModel(for: d)
-    r.deviceName = d.deviceName
-    r.appleIntelligenceCompatible = d.appleIntelligenceCompatible
-    r.tier = tier(for: d)
-    return r
+    Recommendation(speech: .forDevice(appleIntelligenceCompatible: d.appleIntelligenceCompatible),
+                   cleanup: d.appleIntelligence ? .appleIntelligence : .dictionaryOnly,
+                   measured: d.appleIntelligenceCompatible && d.isMeasuredModel, deviceName: d.deviceName,
+                   appleIntelligenceCompatible: d.appleIntelligenceCompatible, tier: tier(for: d))
   }
 
   /// Apple Intelligence eligibility decides the top tier, as it decides the model; a hardware identifier in
@@ -143,34 +113,6 @@ struct Recommendation: Equatable {
     "iPad8,5", "iPad8,6", "iPad8,7", "iPad8,8",  // iPad Pro (12.9-inch) (3rd generation) (A12X Bionic)
     "iPad8,11", "iPad8,12",  // iPad Pro (12.9-inch) (4th generation) (A12Z Bionic)
   ]
-
-  private static func chooseModel(for d: Device) -> Recommendation {
-    let device = d.deviceName
-    let speech = Speech.forDevice(appleIntelligenceCompatible: d.appleIntelligenceCompatible)
-    if d.appleIntelligenceCompatible {
-      let measured = Self.cohereNanoReason
-      var r = Recommendation(
-        speech: speech,
-        cleanup: d.appleIntelligence ? .appleIntelligence : .dictionaryOnly,
-        reason: measured + (d.appleIntelligence
-          ? " Apple Intelligence is on, so it tidies punctuation on the \(device) without a download."
-          : " Apple Intelligence is off or not ready, so there is no cleanup: turn it on in Settings › Apple Intelligence & Siri."),
-        measured: d.isMeasuredModel)
-      r.speechReason = measured
-      return r
-    }
-    if tier(for: d) == .notSupported {
-      // the model this device would get, kept so storage can still name and delete one downloaded before
-      return Recommendation(
-        speech: speech, cleanup: .dictionaryOnly,
-        reason: "Dictation isn't supported on this \(device) yet: these \(device) models have not passed a test run. The keyboard still works for typing.",
-        measured: false)
-    }
-    return Recommendation(
-      speech: speech, cleanup: .dictionaryOnly,
-      reason: "FluidAudio reports its int8 Unified encoders failing to load on the A16 chip (FluidAudio #828, the Parakeet Unified sibling of Nemotron) and calls other earlier chips unverified, so this \(device) gets Parakeet, which on an iPhone 16 Pro got 1.9% of words wrong on clear English, 3.9% on harder English and 4.1% on Spanish. Neither model has been tested on this \(device).",
-      measured: false)
-  }
 
   @MainActor static var current: Recommendation { choose(for: .current) }
 }
