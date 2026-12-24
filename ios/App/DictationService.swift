@@ -61,6 +61,8 @@ import V2TSpeech
   }
   /// The switch to another model under way: its download and first load, while the old model keeps dictating.
   @Published private(set) var switchState: SpeechEngine.State?
+  /// The model that switch is to, so its row says how far it is; nil with `switchState`.
+  @Published private(set) var switchingTo: SpeechEngine.Model?
   /// Why the microphone is not recording, for the screen the keyboard's mic opens; nil while nothing is wrong.
   @Published private(set) var microphoneProblem: MicrophoneProblem?
   enum MicrophoneProblem {
@@ -231,7 +233,7 @@ import V2TSpeech
 
   /// Moves to a model picked in Advanced. Both models' files stay, so going back is quick.
   func pickModel(_ model: SpeechEngine.Model) async {
-    if model == speech, switchState?.isFailed == true { switchState = nil }
+    if model == speech, switchState?.isFailed == true { (switchState, switchingTo) = (nil, nil) }
     guard model != speech else { return }
     _ = await switchModel(to: model)
     refreshModelStorage()  // a failed download's files count too
@@ -242,7 +244,7 @@ import V2TSpeech
   private func switchModel(to model: SpeechEngine.Model) async -> Bool {
     guard switchState == nil || switchState?.isFailed == true else { return false }
     let (newEngine, newStore) = makeModel(model)
-    switchState = .loading
+    (switchState, switchingTo) = (.loading, model)
     do {
       try await newEngine.prepare(language: Settings.shared.speechLanguage, allowDownload: true) { s in
         Task { @MainActor in if self.switchState?.isPreparing == true { self.switchState = s } }
@@ -260,7 +262,7 @@ import V2TSpeech
     store.markLoaded()
     modelLoadedBefore = true
     engineState = .ready
-    switchState = nil
+    (switchState, switchingTo) = (nil, nil)
     await old.unload()
     return true
   }

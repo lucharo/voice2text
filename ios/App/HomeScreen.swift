@@ -429,11 +429,12 @@ struct CleanupToggle: View {
   var body: some View {
     let rec = dictation.recommendation
     let kind = localCleanup.cleanup(for: rec)
-    Toggle(isOn: $cleanup) {
+    // where nothing can clean it reads off, whatever is saved for when something can
+    Toggle(isOn: kind == .dictionaryOnly ? .constant(false) : $cleanup) {
       Text("Tidy punctuation")
       // why it is greyed out; no line explaining the switch otherwise
       if kind == .dictionaryOnly {
-        Text(rec.cleanupUnavailable + (rec.tier == .notSupported ? "" : " Advanced has a model to download instead."))
+        Text(rec.cleanupUnavailable)
       }
     }
     .disabled(kind == .dictionaryOnly)
@@ -508,8 +509,6 @@ struct LanguagesSection: View {
           ForEach(languages.picked, id: \.self) { Text(KeyboardLanguages.keys($0)).tag($0) }
         }
         .accessibilityIdentifier("v2t.layout")
-      } footer: {
-        Text("Hold a letter for its accents. Suggestions come in every language ticked.")
       }
     }
   }
@@ -607,7 +606,7 @@ struct PermissionRow: View {
       Label(on ? "On" : "Off", systemImage: on ? "checkmark.circle.fill" : "circle").labelStyle(.titleAndIcon)
     } label: {
       Text(title)
-      Text(detail)
+      if !on { Text(detail) }
     }
   }
 }
@@ -635,73 +634,60 @@ struct AdvancedPage: View {
   }
 }
 
-/// The speech model: a row for each this device can pick, then the card on the one in use. On 90 real
+/// The speech model: a row for each this device can pick, with the tick on the one in use. On 90 real
 /// dictations 3.95% of Cohere Nano's words differed from Wispr Flow's transcript, against 4.94% of Nemotron's. It took
 /// 0.27 s a clip against 0.10 s for Parakeet on an iPhone 16 Pro, before its faster decoder (internal/faq-evidence.md).
 struct SpeechModelSection: View {
-  @EnvironmentObject var dictation: DictationService
-  /// The model picked while its switch is under way or has failed.
-  @State private var picked: SpeechEngine.Model?
-
-  var body: some View {
-    let choices = dictation.recommendation.speechChoices
-    Section {
-      if choices.count > 1 {
-        ForEach(choices, id: \.self) { row($0) }
-        switch dictation.switchState {
-        case .downloading(let p)?: ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
-        case .loading?: Text("Preparing it…").font(.footnote).foregroundStyle(.secondary)
-        case .failed(let e)?:
-          VStack(alignment: .leading, spacing: 6) {
-            Text(e).font(.footnote).foregroundStyle(.red)
-            if let picked { Button("Try again") { use(picked) }.font(.footnote) }
-          }
-        default: EmptyView()
-        }
-      }
-      ModelCard()
-    } header: {
-      Text("Speech model")
-    }
-  }
-
-  private func row(_ model: SpeechEngine.Model) -> some View {
-    ModelChoiceRow(title: model.displayName,
-                   detail: "\(model.downloadMB) MB · " + (model == dictation.recommendation.speech ? "v2t's default" : "up to 0.2 s faster, more mistakes"),
-                   selected: dictation.speech == model) { use(model) }
-      .disabled(dictation.switchState?.isPreparing == true)
-      .accessibilityIdentifier("v2t.speechModel.\(model.rawValue)")
-  }
-
-  private func use(_ model: SpeechEngine.Model) {
-    picked = model
-    Task { await dictation.pickModel(model) }
-  }
-}
-
-/// The model in use and cleanup, why this device gets them, and the tests behind the choice.
-struct ModelCard: View {
   /// The FAQ answer on the iPhone models we measured and why this one ships.
   static let evaluation = URL(string: "https://v2t.luischav.es/faq/#what-would-v2t-on-an-iphone-use")!
   @EnvironmentObject var dictation: DictationService
-  @EnvironmentObject var localCleanup: LocalCleanupService
-  @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
+
   var body: some View {
     let rec = dictation.recommendation
-    let kind = localCleanup.cleanup(for: rec)
-    VStack(alignment: .leading, spacing: 4) {
-      // with a choice of models, the ticked row above names it; an older model still in use has no row
-      if rec.speechChoices.count == 1 || !rec.speechChoices.contains(dictation.speech) {
-        Label(dictation.speech.displayName, systemImage: "waveform").font(.subheadline.weight(.semibold))
+    Section {
+      if rec.tier == .notSupported {
+        Text(rec.notSupportedMessage)
+      } else {
+        // a model from before an update stays in use until the switch, so it has a row too
+        let models = (rec.speechChoices.contains(dictation.speech) ? [] : [dictation.speech]) + rec.speechChoices
+        if models.count == 1 {
+          ModelLabel(title: models[0].displayName, detail: detail(models[0]))  // nothing to pick
+        } else {
+          ForEach(models, id: \.self, content: row)
+        }
+        if case .failed(let why)? = dictation.switchState, let model = dictation.switchingTo {
+          VStack(alignment: .leading, spacing: 6) {
+            Text("\(model.displayName): \(why)").font(.footnote).foregroundStyle(.red)
+            Button("Try again") { use(model) }.font(.footnote)
+          }
+          .accessibilityIdentifier("v2t.speechModel.failed")
+        }
+        Link("How we chose this model", destination: Self.evaluation)
+          .accessibilityIdentifier("v2t.model.evaluation")
       }
-      Label(kind != .dictionaryOnly && !cleanup ? "Cleanup: off" : rec.cleanupName(kind), systemImage: "sparkles").font(.subheadline)
-      Text(rec.reason(for: kind, speech: dictation.speech)).font(.footnote).foregroundStyle(.secondary)
-      if !rec.measured { Text(rec.untestedLine).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("v2t.model.untested") }
+    } header: {
+      Text("Speech model")
+    } footer: {
+      if rec.tier != .notSupported, !rec.measured { Text(rec.untestedLine).accessibilityIdentifier("v2t.model.untested") }
     }
-    .padding(.vertical, 4)
-    Link("How we chose this model", destination: Self.evaluation)
-      .accessibilityIdentifier("v2t.model.evaluation")
   }
+
+  /// The row of the model being fetched says how far it is; the tick stays on the one still in use.
+  private func row(_ model: SpeechEngine.Model) -> some View {
+    let state = dictation.switchingTo == model ? dictation.switchState : nil
+    let busy = dictation.switchState?.isPreparing == true
+    return ModelChoiceRow(title: model.displayName, detail: detail(model), progress: state, selected: dictation.speech == model) { use(model) }
+      .disabled(busy && model != dictation.speech && model != dictation.switchingTo)
+      .accessibilityIdentifier("v2t.speechModel.\(model.rawValue)")
+  }
+
+  private func detail(_ model: SpeechEngine.Model) -> String {
+    let size = "\(model.downloadMB) MB"
+    if model == dictation.recommendation.speech { return "v2t's default · \(size)" }
+    return model == .nemotron ? "Up to 0.2 s faster, more mistakes · \(size)" : size
+  }
+
+  private func use(_ model: SpeechEngine.Model) { Task { await dictation.pickModel(model) } }
 }
 
 /// Which model tidies dictations (#343): Apple Intelligence, the default wherever it is available, or Faster cleanup
@@ -710,6 +696,8 @@ struct ModelCard: View {
 struct CleanupModelSection: View {
   @EnvironmentObject var dictation: DictationService
   @EnvironmentObject var local: LocalCleanupService
+  @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
+  @AppStorage(Settings.keyboardRecordsItselfKey, store: Settings.shared.defaults) private var keyboardRecordsItself = false
   @State private var confirmDelete = false
 
   var body: some View {
@@ -718,14 +706,13 @@ struct CleanupModelSection: View {
     let device = rec.deviceName
     Section {
       ModelChoiceRow(title: "Apple Intelligence",
-                     detail: apple ? "Built in, no download. Takes out more filler words."
+                     detail: apple ? "Takes out more filler words · built in"
                        : rec.appleIntelligenceCompatible ? "Off or not ready on this \(device)." : "This \(device) can't run it.",
                      selected: apple && !local.picked) { local.pickApple() }
         .disabled(!apple)
         .accessibilityIdentifier("v2t.cleanupModel.apple")
       ModelChoiceRow(title: Recommendation.localCleanupName,
-                     detail: "\(local.model.displayName) · about twice as fast, leaves more filler words in · "
-                       + (local.isReady ? "on this \(device), \(StorageRows.size(local.bytes))" : "\(local.model.downloadMB) MB download"),
+                     detail: "Twice as fast, leaves more filler words · \(local.model.downloadMB) MB",
                      selected: local.picked || local.cleanup(for: rec) == .localModel) { local.pick() }
         .accessibilityIdentifier("v2t.cleanupModel.local")
       status(apple: apple)
@@ -741,9 +728,11 @@ struct CleanupModelSection: View {
     } header: {
       Text("Cleanup model")
     } footer: {
-      // a limit, not an explanation: kept
-      if SpeechLoader.runs(dictation.speech) {
-        Text("With faster cleanup picked, Dictate in the keyboard gives the words as heard, plus your dictionary's replacements: the keyboard can't run it.")
+      // only while the ticked model does not run: the switch on Dictation is off, or the keyboard dictates itself
+      if !cleanup {
+        Text("Tidy punctuation is off in Dictation.").accessibilityIdentifier("v2t.cleanupModel.offNote")
+      } else if local.cleanup(for: rec) == .localModel, keyboardRecordsItself, SpeechLoader.runs(dictation.speech) {
+        Text("Dictate in the keyboard can't run it, so you get the words as heard.")
           .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
       }
     }
@@ -763,7 +752,7 @@ struct CleanupModelSection: View {
     case .installing:
       Text("Checking and unpacking it…").font(.footnote).foregroundStyle(.secondary)
     case .preparing:
-      Text("Getting it ready for this \(dictation.recommendation.deviceName). The first time takes about half a minute.").font(.footnote).foregroundStyle(.secondary)
+      Text(ModelChoiceRow.preparing).font(.footnote).foregroundStyle(.secondary)
         .accessibilityIdentifier("v2t.cleanupModel.preparing")
     case .failed(let message):
       VStack(alignment: .leading, spacing: 6) {
@@ -777,24 +766,48 @@ struct CleanupModelSection: View {
   }
 }
 
+/// A model's name over what it costs.
+struct ModelLabel: View {
+  let title: String, detail: String
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(title)
+      Text(detail).font(.footnote).foregroundStyle(.secondary)
+    }
+  }
+}
+
 /// One model to pick, with what it costs; a checkmark on the one in use.
 struct ModelChoiceRow: View {
-  let title: String, detail: String, selected: Bool
+  static let preparing = "Preparing. The first time takes about half a minute."
+  let title: String, detail: String
+  /// Its download or first load, shown in place of what it costs.
+  var progress: SpeechEngine.State?
+  let selected: Bool
   let action: () -> Void
   var body: some View {
     Button(action: action) {
       HStack {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title)
-          Text(detail).font(.footnote).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+          ModelLabel(title: title, detail: status)
+          if case .downloading(let p)? = progress { ProgressView(value: p) }
         }
         Spacer()
+        if case .loading? = progress { ProgressView() }
         if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold) }
       }
       .contentShape(.rect)
     }
     .tint(.primary)  // a choice, as Settings draws one: the title in the text colour, greyed out when disabled
     .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private var status: String {
+    switch progress {
+    case .downloading(let p)?: "Downloading \(Int(p * 100))%"
+    case .loading?: Self.preparing
+    default: detail
+    }
   }
 }
 
