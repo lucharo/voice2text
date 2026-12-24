@@ -11,6 +11,7 @@ import json
 import os
 import plistlib
 import queue
+import re
 import shlex
 import signal
 import socket
@@ -619,8 +620,9 @@ class V2TSmokeTests(unittest.TestCase):
             ran = subprocess.run([sys.executable, "-c", failing], capture_output=True, text=True, check=False,
                                  env={**environ, "V2T_HOME": home}, cwd=Path(app.__file__).parents[1])
 
-        self.assertIn("RuntimeError: could not write to the clipboard", ran.stderr)
-        self.assertNotIn("private-dictated-words", ran.stderr)
+        logged = re.sub(r"\x1b\[[0-9;]*m", "", ran.stderr)  # loguru colours it on GitHub
+        self.assertIn("RuntimeError: could not write to the clipboard", logged)
+        self.assertNotIn("private-dictated-words", logged)
 
     def test_empty_job_poll_keeps_the_hotkey_loop_alive(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
