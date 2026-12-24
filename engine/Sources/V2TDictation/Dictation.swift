@@ -221,4 +221,6 @@ private struct EarlyCleanup {
 
 /// For v2t.log, which holds no dictated text.
 /// Into the engine's log, which is its standard error.
-public func log(_ text: String) { FileHandle.standardError.write(Data("\(History.time()) \(text)\n".utf8)) }
+public func log(_ text: String) { log(text, to: .standardError) }
+/// A line that does not fit on a full disk is left out: `write(_:)` would end the app.
+func log(_ text: String, to file: FileHandle) { try? file.write(contentsOf: Data("\(History.time()) \(text)\n".utf8)) }
