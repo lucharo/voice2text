@@ -442,4 +442,8 @@ import V2TCore
     #expect(take.hear([Float](repeating: 0, count: 320)) == 0)
     #expect(take.audio().count == 960 && take.audio(from: 950).count == 10 && take.audio(from: 2000) == [])
   }
+
+  @Test func aLogThatCannotBeWrittenEndsNothing() throws {
+    log("lost", to: try #require(FileHandle(forReadingAtPath: "/dev/null")))  // no write to it succeeds
+  }
 }

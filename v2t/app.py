@@ -1012,6 +1012,7 @@ class VoiceToText:
         self.stop_exit = False  # _handle_signal raised SystemExit to stop (not a load error)
         self.cleanup_failed = ""  # why that load failed: dictations in hand are kept, not pasted
         self.state = ""  # the last state published by _set_state
+        self.status_unwritten = False  # the last write of it failed
         self.latched = False  # hands-free recording after a double-tap
         self.trigger = "hold"  # hold | latched | wake: how the current recording started
         self.job_frames = None  # the recording being transcribed: its Capture says how it started, once it stopped
@@ -1172,7 +1173,13 @@ class VoiceToText:
                 status["words"] = len(partial.split())
                 status["partial"] = _tail(partial)
             self.state = state
-            config.write_status(status)
+            try:
+                config.write_status(status)
+                self.status_unwritten = False
+            except OSError as error:  # a full disk: the menu is behind, but the dictation goes on
+                if not self.status_unwritten:
+                    logger.error(f"Could not write the status: {error}")
+                self.status_unwritten = True
             self._send_live(status)
 
     def _send_live(self, event: dict) -> None:

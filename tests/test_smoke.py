@@ -5209,6 +5209,27 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(row["loud_frac"], 1.0)
         self.assertEqual(config.read_status()["state"], "error")
 
+    def test_a_dictation_is_pasted_when_the_disk_is_full(self):
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.stt = mock.Mock(sample_rate=16000, decode=mock.Mock(return_value="buy milk"))
+        full = OSError(28, "No space left on device")
+        config.ensure_dirs()
+
+        with (mock.patch.object(app.config, "write_status", side_effect=full),
+              mock.patch.object(app.config, "append_history", side_effect=full),
+              mock.patch.object(app.wavfile, "write", side_effect=full),
+              mock.patch.object(voice, "paste_to_cursor") as paste, mock.patch.object(app.logger, "error") as error):
+            voice.start_recording(show=False)
+            voice._take_block(np.full((16000, 1), 0.1, dtype=np.float32))
+            voice.stop_recording()
+            voice.process_next(timeout=1)
+
+        paste.assert_called_once()
+        self.assertEqual(paste.call_args.args[0].strip(), "buy milk")
+        self.assertEqual(voice.state, "idle")
+        self.assertEqual([str(call.args[0]) for call in error.call_args_list],
+                         ["Could not write the status: [Errno 28] No space left on device"], "once, not at every change")
+
     def test_a_dead_input_error_is_recorded_too(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
         lock = config.acquire_instance_lock()
