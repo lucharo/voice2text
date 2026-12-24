@@ -3,14 +3,16 @@ on: push
 permissions: {contents: read, actions: read}
 jobs:
   mac:
-    strategy: {fail-fast: false, matrix: {include: [{part: app, os: macos-26-intel}]}}
-    name: mac (${{ matrix.part }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    name: mac (trial)
+    runs-on: macos-26
+    timeout-minutes: 60
+    env: {OLD: bd3761f9e980afd8a20ddfab3c8a7c4e27508056}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-      - run: bash proto/menu.sh ${{ matrix.part }}
+      - run: X=$(ls -d /Applications/Xcode_2*.app | grep -vi beta | sort -V | tail -1); echo "DEVELOPER_DIR=$X/Contents/Developer" >> $GITHUB_ENV
+      - run: bash trial/build.sh
+      - run: bash trial/pairs.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "${{ matrix.part }}", path: "${{ runner.temp }}/out", retention-days: 3}
+        with: {name: trial, path: "${{ runner.temp }}/out", retention-days: 7}
