@@ -19,17 +19,19 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
   }
 
   private let control = DispatchQueue(label: "v2t.microphone", qos: .userInteractive)
-  private var input: (any OpenInput)?, switched: (@Sendable (String) -> Void)?, closing: DispatchWorkItem?
+  private var input: (any OpenInput)?, switched: (@Sendable (String?) -> Void)?, closing: DispatchWorkItem?
   private var defaultChanged: PropertyListener?
   /// The one to use, whether another stands in for it, and whether that was told.
   private var wanted = "", isMissing = false, isTold = false
-  private let isOwn: Bool, devices: InputDevices
+  /// The next look for a microphone in place of a lost one, nil while none is lost, and whether it was told that there is none.
+  private var retry: DispatchWorkItem?, isUnheard = false
+  private let isOwn: Bool, devices: InputDevices, retryAfter: Double
 
   /// `own`: the Mac's own microphone, not the default input.
   public convenience init(own: Bool = false) { self.init(own: own, devices: .coreAudio) }
 
-  init(own: Bool = false, devices: InputDevices) {
-    (isOwn, self.devices) = (own, devices)
+  init(own: Bool = false, devices: InputDevices, retryAfter: Double = 0.5) {
+    (isOwn, self.devices, self.retryAfter) = (own, devices, retryAfter)
     if own { return }
     defaultChanged = PropertyListener(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, on: control) {
       [weak self] in self?.replaceLostInput()
@@ -52,12 +54,17 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
   }
 
   /// Hears the microphone until `stop`, and gives its name. `hear` gets the audio in order, a few milliseconds at a time;
-  /// `switched` the name of a microphone that took over. Neither may call back in here.
-  public func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String) -> Void) throws -> String {
+  /// `switched` the name of a microphone that took over, or nil while there is none. Neither may call back in here.
+  public func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String?) -> Void) throws -> String {
     try control.sync {
       closing?.cancel()
+      if let retry {
+        retry.cancel()
+        self.retry = nil
+        close()  // it may be there again, but this no longer hears it
+      }
       if isOwn { try open(InputDevice.ownID()) } else { try openWanted() }
-      self.switched = switched
+      (self.switched, isUnheard) = (switched, false)
       input!.ears.hear = hear
       return input!.name
     }
@@ -111,11 +118,21 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
   }
 
   /// A microphone switched off: the dictation goes on with the default one, now or once macOS has another.
-  private func replaceLostInput() {
-    guard !isOwn, let switched, let lost = input, !lost.isAlive, let device = try? devices.defaultID(), device != lost.id else { return }
-    guard let next = try? devices.open(device, replaceOnceLost) else {
-      return control.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.replaceLostInput() }
+  private func replaceLostInput(again: Bool = false) {
+    guard !isOwn, let switched, let lost = input, retry != nil || !lost.isAlive else { return }
+    retry?.cancel()
+    guard let device = try? devices.defaultID(), device != lost.id || lost.isAlive,
+      let next = try? devices.open(device, replaceOnceLost)
+    else {
+      if again, !isUnheard {  // not at once: macOS may take a moment to name another
+        isUnheard = true
+        switched(nil)
+      }
+      let work = DispatchWorkItem { [weak self] in self?.replaceLostInput(again: true) }
+      retry = work
+      return control.asyncAfter(deadline: .now() + retryAfter, execute: work)
     }
+    (retry, isUnheard) = (nil, false)
     let hear = lost.ears.hear
     close()
     next.ears.hear = hear

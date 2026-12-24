@@ -286,6 +286,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     if equipment.settings.pauseMusic { desktop.pauseMusic() }
     publish(.recording)
     if let name = take.input.standIn() { tell("Microphone missing, using \(name)") }
+    if take.facts.isUnheard { moved(take, to: nil) }
     inUse = equipment
     writing = Task(priority: .userInitiated) { [self, equipment] in await write(take, with: equipment) }
     // a Bluetooth headset takes up to 2 s to give its first sound
@@ -326,11 +327,14 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     publish(.cancelled)
   }
 
-  private func moved(_ take: Take, to name: String) {
+  /// `name` is nil while there is no microphone to go on with, which is said for as long as that is so.
+  private func moved(_ take: Take, to name: String?) {
     guard !take.isFinished else { return }
-    take.note { $0.switchedTo = name }
+    take.note { ($0.isUnheard, $0.switchedTo) = (name == nil, name ?? $0.switchedTo) }
     guard take === self.take, take.facts.isShown else { return }
-    tell("Switched to \(name)")
+    if let name { return tell("Switched to \(name)") }
+    notice = "No microphone, trying again"
+    publish(.recording)
   }
 
   /// Says `text` beside the recording for a moment.

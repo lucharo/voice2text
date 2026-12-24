@@ -74,7 +74,7 @@ actor Cleaner: CleanupModel {
 final class Microphone: AudioInput, @unchecked Sendable {
   private let lock = NSLock()
   private var name: String
-  private var hear: (@Sendable ([Float]) -> Void)?, switched: (@Sendable (String) -> Void)?
+  private var hear: (@Sendable ([Float]) -> Void)?, switched: (@Sendable (String?) -> Void)?
   private var problem: String?, failures = 0, starts = 0, stops: [Double] = [], uses: [String] = [], other: String?
 
   init(_ name: String = "Studio Display") { self.name = name }
@@ -86,7 +86,7 @@ final class Microphone: AudioInput, @unchecked Sendable {
   /// Fails the next `times` starts, or every one.
   func fail(_ problem: String?, times: Int = .max) { lock.withLock { (self.problem, failures) = (problem, times) } }
 
-  func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String) -> Void) throws -> String {
+  func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String?) -> Void) throws -> String {
     try lock.withLock {
       starts += 1
       if let problem, failures > 0 {
@@ -115,7 +115,7 @@ final class Microphone: AudioInput, @unchecked Sendable {
   func miss(insteadOf name: String?) { lock.withLock { other = name } }
   /// Another is there from its next start on.
   func become(_ name: String) { lock.withLock { self.name = name } }
-  func move(to name: String) { lock.withLock { switched }?(name) }
+  func move(to name: String?) { lock.withLock { switched }?(name) }
 }
 
 final class Mac: Desktop, @unchecked Sendable {

@@ -391,6 +391,23 @@ import V2TCore
     }
   }
 
+  @Test func saysThatThereIsNoMicrophoneUntilThereIsOne() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      desk.microphone.move(to: nil)
+      try await eventually("the notice") { desk.status["notice"] == "No microphone, trying again" }
+      try await Task.sleep(for: .seconds(4.2))  // as long as the others are shown
+      #expect(desk.status["notice"] == "No microphone, trying again")
+      desk.microphone.move(to: "MacBook Pro Microphone")
+      try await eventually("another took over") { desk.status["notice"] == "Switched to MacBook Pro Microphone" }
+      desk.microphone.send(speech(2...2))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      try desk.expect(["device": "Studio Display", "input_switched_to": "MacBook Pro Microphone"])
+    }
+  }
+
   @Test func saysWhichMicrophoneStandsInForAMissingOne() async throws {
     try await withDesk { desk in
       desk.microphone.miss(insteadOf: "MacBook Pro Microphone")

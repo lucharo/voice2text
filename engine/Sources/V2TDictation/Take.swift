@@ -5,7 +5,7 @@ import V2TStore
 /// from the task that writes it.
 final class Take: @unchecked Sendable {  // `lock` is held around all that changes
   struct Facts {
-    var microphone: String?, switchedTo: String?, isShown = false, isHandsFree = false, isPasted = false
+    var microphone: String?, switchedTo: String?, isUnheard = false, isShown = false, isHandsFree = false, isPasted = false
   }
 
   let id: Int, app: FrontApp?, input: any AudioInput
