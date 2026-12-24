@@ -291,6 +291,18 @@ import V2TCore
     }
   }
 
+  @Test func saysThatTheMicrophoneGivesNothingUntilItDoes() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send([Float](repeating: 0, count: 16_000))
+      #expect(desk.status["notice"] == nil, "a headset may still be connecting")
+      try await eventually("the notice") { desk.status["notice"] == "No sound from Studio Display" }
+      desk.microphone.send(speech(1...1))
+      try await eventually("it is gone") { desk.status["notice"] == nil }
+      #expect(desk.status["state"] == "recording")
+    }
+  }
+
   @Test func saysWhichMicrophoneTookOver() async throws {
     try await withDesk { desk in
       try await desk.hold()

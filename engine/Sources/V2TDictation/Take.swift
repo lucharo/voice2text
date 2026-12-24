@@ -16,13 +16,14 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
 
   private let lock = NSLock(), tell: AsyncStream<Void>.Continuation
   private var samples: [Float], told = 0, now = Facts()
-  private var loudest: Float = 0, sinceLevel = 0, finished = 0.0, cancelled = false
+  private var loudest: Float = 0, sinceLevel = 0, finished = 0.0, cancelled = false, heard: Bool
   /// Samples until silence ends it, how many of them have passed, and what is louder than silence.
   private var silence: (limit: Int, passed: Int, level: Double)?
 
   /// `earlier`: a cancelled one that goes on.
   init(_ id: Int, app: FrontApp?, from input: any AudioInput, phrase: String? = nil, after earlier: Take? = nil) {
     (self.id, self.app, self.input, self.phrase, samples) = (id, app, input, phrase ?? earlier?.phrase, earlier?.audio() ?? [])
+    heard = !samples.isEmpty
     (news, tell) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 
@@ -37,6 +38,7 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
   func hear(_ block: [Float]) -> Float? {
     lock.withLock {
       samples += block
+      heard = heard || block.contains { abs($0) >= 1e-4 }
       if samples.count - told >= 1600 {
         told = samples.count
         tell.yield()
@@ -70,6 +72,9 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
     lock.withLock { (finished, cancelled) = (ProcessInfo.processInfo.systemUptime, isCancelled) }
     tell.finish()
   }
+
+  /// Whether the microphone gave any sound: a working one hears at least its room.
+  var hasSound: Bool { lock.withLock { heard } }
 
   var isFinished: Bool { lock.withLock { finished > 0 } }
   var isCancelled: Bool { lock.withLock { cancelled } }
