@@ -36,6 +36,8 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   private var tapEnds = DispatchTime.now()
   private var state = State.idle, problem = "", warning = "", partial = "", notice = "", hasOpenedSettings = false
   private var checksWithoutKeys = 0
+  /// What a crash cut off, until the speech model is there to write it.
+  private var cutOff: [URL], recovering: Task<Void, Never>?
 
   /// `ownMicrophone` is the Mac's own, to listen for the wake phrase with. `keys` are asked for while v2t runs.
   public init(
@@ -45,6 +47,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     (self.equipment, self.folder, self.microphone, self.desktop, self.keys) = (equipment, folder, microphone, desktop, keys)
     history = History(in: folder, version: version)
     recordings = Recordings(in: folder)
+    cutOff = Unfinished.left(in: folder)
     live = LiveStatus(in: folder)
     warning = equipment.notice
     wake = WakeListener(ownMicrophone, isInCall: { desktop.isInCall() }, begin: { keys()?.wake() ?? false }) { [weak self] state in
@@ -96,6 +99,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
           guard equipment.speech == speech else { return }
           (isLoading.speech, equipment.speechFailed) = (false, problem != nil)
           loaded(problem.map { "The speech model did not load: \($0)" })
+          if problem == nil { recover() }
         }
       }
       Task {
@@ -179,6 +183,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
           take.input.stop(keepOpenFor: 0)
           writing?.cancel()
           take.finish(isCancelled: true)
+          take.removeFile()
           (self.take, writing) = (nil, nil)
         }
         publish(state)
@@ -186,6 +191,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       }
     }
     await last?.value
+    await queue.sync { recovering }?.value
     desktop.resumeMusic()
     desktop.settle()
     queue.sync {
@@ -290,8 +296,21 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     if facts.isUnheard || facts.switchedTo != nil { moved(take, to: facts.isUnheard ? nil : facts.switchedTo) }
     inUse = equipment
     writing = Task(priority: .userInitiated) { [self, equipment] in await write(take, with: equipment) }
+    if equipment.settings.recordingsKept > 0 || equipment.settings.saveHistory {
+      take.save(to: Unfinished(in: folder))
+      saveOn(take)
+    }
     // a Bluetooth headset takes up to 2 s to give its first sound
     queue.asyncAfter(deadline: .now() + 3) { [self] in checkSound(of: take) }
+  }
+
+  /// Saves it as it grows, so that a crash costs little of it.
+  private func saveOn(_ take: Take) {
+    queue.asyncAfter(deadline: .now() + Unfinished.pause) { [self] in
+      guard take === self.take, !take.isFinished else { return }
+      take.save()
+      saveOn(take)
+    }
   }
 
   /// Says that the microphone gives nothing for as long as it does, not only once everything is said.
@@ -315,6 +334,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     guard let take else { return }
     take.input.stop(keepOpenFor: 0)
     take.finish()
+    take.save()  // the end of it, which its text is still to be made from
     if isLoading.speech || isLoading.cleaner { publish(.transcribing) }  // which says what it waits for
   }
 
@@ -323,6 +343,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     take.input.stop(keepOpenFor: 0)
     writing?.cancel()
     take.finish(isCancelled: true)
+    take.removeFile()
     (cancelled, self.take) = (take, nil)
     desktop.resumeMusic()
     publish(.cancelled)
@@ -418,12 +439,59 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       log("Dictation failed: \(error)")
     }
     queue.async { [self, problem, warning] in
+      take.removeFile()
       if !take.facts.isPasted, !isOver(take.id) { return }  // Esc came first, and its command is on the way
       if self.take === take { self.take = nil }
       guard self.take?.facts.isShown != true else { return }  // the next one is under way
       desktop.resumeMusic()
       self.warning = warning ?? ""
       publish(problem.isEmpty ? .idle : .error, problem)
+    }
+  }
+}
+
+extension Recorder {
+  /// Puts what a crash cut off into the history, one after the other. It is not pasted: the cursor is somewhere else by now.
+  private func recover() {
+    guard !cutOff.isEmpty, !isStopping else { return }
+    recovering = Task(priority: .utility) { [self, cutOff, equipment] in
+      for file in cutOff {
+        do { try await recover(file, with: equipment) } catch { log("Could not recover a dictation cut off by a crash: \(error)") }
+      }
+    }
+    cutOff = []
+  }
+
+  private func recover(_ file: URL, with equipment: Equipment) async throws {
+    guard let file = try Unfinished.nextTry(file) else { return log("Deleting a recording cut off by a crash: no try gave a text") }
+    guard let samples = try Unfinished.read(file), !AudioLevels(samples).isDead else {
+      return try FileManager.default.removeItem(at: file)
+    }
+    let date = Unfinished.date(of: file) ?? Date(), settings = equipment.settings
+    var isKept = false, isWritten: Bool? = false  // nil: nothing was said
+    if settings.saveHistory {
+      let take = Take(samples, from: date, input: microphone)
+      do {
+        _ = try await Dictation(take: take, equipment: equipment, recorder: self).write()
+        (isKept, isWritten) = (take.facts.isKept, take.facts.isWritten)
+      } catch {
+        guard take.facts.isKept else { throw error }  // the next start tries again
+        log("Could not write a dictation cut off by a crash: \(error)")
+        isKept = true
+      }
+    } else {
+      do { isKept = try keep(samples, from: date) != nil } catch { log("Could not keep the recording's audio: \(error)") }
+    }
+    if isWritten == false, !isKept, settings.saveHistory || settings.recordingsKept > 0 {
+      return try Unfinished.putBack(file)  // a full disk may have room at the next start
+    }
+    try? FileManager.default.removeItem(at: file)
+    let title = "v2t stopped while you were dictating"
+    if isWritten == true {
+      log("Recovered a dictation cut off by a crash")
+      desktop.notify(title, "What you had said is in Recent Dictations.")
+    } else if isKept, isWritten == false {
+      desktop.notify(title, "Its recording is kept: v2t transcribe writes it.")
     }
   }
 }

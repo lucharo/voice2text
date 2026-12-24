@@ -471,6 +471,134 @@ import V2TCore
     }
   }
 
+  /// Puts there what a crash leaves of a dictation.
+  private func leave(_ samples: [Float], in folder: StoreFolder) throws {
+    try FileManager.default.createDirectory(at: folder.unfinished, withIntermediateDirectories: true)
+    let grown = Recordings.wav([]) + Recordings.wav(samples).dropFirst(44)  // its header names no length
+    try grown.write(to: folder.unfinished.appendingPathComponent("2026-12-24T10-00-00Z-0123abcd.wav"))
+  }
+
+  @Test func whatWasSaidBeforeACrashIsInTheHistoryAfterTheNextStart() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...2))
+      try await eventually("it is on disk while it goes on") {
+        try Unfinished.left(in: desk.folder).first.flatMap(Unfinished.read)?.count == speech(1...2).count
+      }
+      let crashed = desk.folder.unfinished
+      try await withDesk(before: {
+        try FileManager.default.createDirectory(at: $0.run, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: crashed, to: $0.unfinished)
+      }) { next in
+        let file = Unfinished.left(in: next.folder)
+        try await eventually("it is told") { next.mac.events.contains("notify v2t stopped while you were dictating") }
+        let made = try #require(file.first.flatMap(Unfinished.date) ?? Unfinished.date(of: Unfinished.left(in: desk.folder)[0]))
+        try next.expect([
+          "ts": .text(History.time(made)), "trigger": nil, "device": nil, "audio_s": 2.4, "raw": .text(text(1...2)),
+          "clean": .text(text(1...2).replacingOccurrences(of: "so", with: "So")), "paste_s": nil, "outcome": "recovered",
+        ])
+        #expect(next.mac.pasted == [], "the cursor is somewhere else by now")
+        #expect(Unfinished.left(in: next.folder) == [] && Recordings(in: next.folder).all().count == 1)
+      }
+    }
+  }
+
+  @Test(arguments: ["pasted", "failed", "cancelled", "stopped"]) func leavesNoFileOfADictationThatIsOver(end: String) async throws {
+    try await withDesk { desk in
+      try await desk.reaches("idle")
+      if end == "failed" { desk.mac.failToPaste("no") }
+      await desk.mac.gate.close()
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      if end == "stopped" {
+        await desk.finish()
+      } else {
+        desk.hand.release()
+        try await eventually("all of it is on disk") { Unfinished.left(in: desk.folder).count == 1 }
+        if end == "cancelled" { desk.hand.escape() }
+        await desk.mac.gate.open()
+        try await desk.reaches(["pasted": "idle", "failed": "error"][end] ?? end)
+      }
+      #expect(Unfinished.left(in: desk.folder) == [])
+    }
+  }
+
+  /// What v2t finds there as it starts with the settings `change` makes, until `body` returns.
+  private func start(_ desk: Desk, _ change: (inout Settings) -> Void, _ body: () async throws -> Void) async throws {
+    var settings = Settings()
+    change(&settings)
+    let recorder = Recorder(
+      desk.equipment(settings), in: desk.folder, version: "", microphone: desk.microphone, ownMicrophone: desk.ownMicrophone,
+      desktop: desk.mac) { nil }
+    try await body()
+    await recorder.finish()
+  }
+  private func names(_ files: [URL]) -> [String] { files.map(\.lastPathComponent) }
+
+  @Test func triesOneThatCrashesV2TOnceMoreAndNoMore() async throws {
+    try await withDesk(isBare: true, before: { try leave(speech(1...1), in: $0) }) { desk in
+      await desk.speechGate.close()
+      try await start(desk, { $0.keepLastAudio = false }) {
+        try await eventually("it is being written") { await desk.listener.asked == 1 }
+        let file = try #require(Unfinished.left(in: desk.folder).first)
+        #expect(file.lastPathComponent == "2026-12-24T10-00-00Z-0123abcd~1.wav", "what a crash now would leave")
+        // which the start after that finds, and a crash in that one too
+        let again = try #require(try Unfinished.nextTry(file))
+        #expect(names(Unfinished.left(in: desk.folder)) == ["2026-12-24T10-00-00Z-0123abcd~2.wav"])
+        #expect(try Unfinished.nextTry(again) == nil && Unfinished.left(in: desk.folder) == [])
+        await desk.speechGate.open()
+      }
+    }
+  }
+
+  @Test func leavesItThereUntilTheHistoryHasItsText() async throws {
+    try await withDesk(isBare: true, before: { try leave(speech(1...1), in: $0) }) { desk in
+      let left = Unfinished.left(in: desk.folder), history = desk.folder.history
+      try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)  // no database can be there
+      for time in 1...3 {
+        try await start(desk, { $0.keepLastAudio = false }) {
+          try await eventually("it is transcribed") { await desk.listener.asked == time }
+        }
+        #expect(names(Unfinished.left(in: desk.folder)) == names(left) && desk.mac.events.allSatisfy { !$0.hasPrefix("notify") })
+      }
+      try FileManager.default.removeItem(at: history)
+      try await start(desk, { $0.keepLastAudio = false }) {
+        try await eventually("it is told") { desk.mac.events.contains("notify v2t stopped while you were dictating") }
+      }
+      try desk.expect(["outcome": "recovered"])
+      #expect(Unfinished.left(in: desk.folder) == [])
+    }
+  }
+
+  @Test func tellsOfAKeptRecordingWhoseTextTheHistoryCannotTake() async throws {
+    try await withDesk(isBare: true, before: { try leave(speech(1...1), in: $0) }) { desk in
+      try FileManager.default.createDirectory(at: desk.folder.history, withIntermediateDirectories: true)
+      try await start(desk, { _ in }) {
+        try await eventually("it is told") { desk.mac.events.contains("notify v2t stopped while you were dictating") }
+      }
+      #expect(Unfinished.left(in: desk.folder) == [])
+      #expect(names(Recordings(in: desk.folder).all()) == ["2026-12-24T10-00-00Z.wav"])
+    }
+  }
+
+  @Test func keepsTheRecordingWhereThereIsNoHistory() async throws {
+    try await withDesk(isBare: true, before: { try leave(speech(1...1), in: $0) }) { desk in
+      try await start(desk, { $0.saveHistory = false }) {
+        try await eventually("it is told") { !desk.mac.events.isEmpty }
+      }
+      #expect(names(Recordings(in: desk.folder).all()) == ["2026-12-24T10-00-00Z.wav"] && Unfinished.left(in: desk.folder) == [])
+      #expect(await desk.listener.asked == 0)
+    }
+  }
+
+  @Test func saysNothingOfSilenceThatACrashCutOff() async throws {
+    try await withDesk(before: { try leave([Float](repeating: 0, count: 16_000), in: $0) }) { desk in
+      try await eventually("it is gone") { Unfinished.left(in: desk.folder) == [] }
+      await desk.finish()
+      #expect(try desk.rows() == [] && !desk.mac.events.contains { $0.hasPrefix("notify") })
+    }
+  }
+
   @Test func finishesARecordingWithTheModelsItBeganWith() async throws {
     try await withDesk { desk in
       try await desk.hold()

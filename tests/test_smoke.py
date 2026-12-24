@@ -206,6 +206,10 @@ class V2TSmokeTests(unittest.TestCase):
         notify = mock.patch.object(app, "_notify")
         notify.start()
         self.addCleanup(notify.stop)
+        # Nor save its recordings as they go on, on a thread that outlives it: tests/test_unfinished.py's part.
+        saving = mock.patch.object(app.unfinished, "Saving")
+        saving.start()
+        self.addCleanup(saving.stop)
         # Nor reach the Mac's real microphone: its stop runs on after the test, and a later test that
         # re-reads the devices would free it meanwhile, which crashed a run. Tests about it patch these again.
         real = AssertionError("a test opened the real microphone")

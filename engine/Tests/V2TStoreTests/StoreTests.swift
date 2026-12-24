@@ -126,3 +126,56 @@ struct Golden: Decodable {
     #expect(try Python.run("print(len(config.read_dictionary()[0]))", home: folder.home) == "\(terms.count)\n")
   }
 }
+
+@Test func savesARecordingAsItGrowsAndLeavesNoGapWhereItFailed() throws {
+  try withStore { folder in
+    let date = Date(timeIntervalSince1970: 1_798_106_400), saved = Unfinished(in: folder, from: date)
+    let all: [Float] = [0, 1, -1, 0.5]
+    func save(_ count: Int) -> [String] {
+      let problems = Problems()
+      saved.save({ Array(all[$0..<count]) }) { problems.add("\($0)") }
+      saved.settle()
+      return problems.all
+    }
+    #expect(save(0) == [] && Unfinished.left(in: folder) == [], "no file for a tap")
+    #expect(save(2) == [])
+    let file = try #require(Unfinished.left(in: folder).first)
+    #expect(Unfinished.date(of: file) == date)
+    #expect(try permissions(file) == 0o600 && permissions(folder.unfinished) == 0o700)
+    #expect(try Array(Data(contentsOf: file)) == header + [0, 0, 0xFF, 0x7F], "as v2t's Python writes it")
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
+    #expect(save(3).count == (geteuid() == 0 ? 0 : 1))
+    #expect(save(3) == [], "it says so once")
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    // half of a try that failed
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.seekToEnd()
+    try handle.write(contentsOf: Data([9]))
+    try handle.close()
+    #expect(save(4) == [])
+    #expect(try Unfinished.read(file)?.map { ($0 * 100).rounded() / 100 } == all)
+
+    saved.remove()
+    #expect(save(4) == [] && Unfinished.left(in: folder) == [])
+  }
+}
+/// Of a WAV that names no length (tests/test_unfinished.py has the same).
+private let header: [UInt8] =
+  Array("RIFF".utf8) + [36, 0, 0, 0] + Array("WAVEfmt ".utf8)
+  + [16, 0, 0, 0, 1, 0, 1, 0, 0x80, 0x3E, 0, 0, 0, 0x7D, 0, 0, 2, 0, 16, 0] + Array("data".utf8) + [0, 0, 0, 0]
+private final class Problems: @unchecked Sendable {  // read once the queue is empty
+  private(set) var all: [String] = []
+  func add(_ one: String) { all.append(one) }
+}
+
+@Test func takesNoOtherFileForARecording() throws {
+  try withStore { folder in
+    let file = folder.home.appendingPathComponent("a.wav")
+    for bytes in [[], Array("RIFF".utf8), [UInt8](repeating: 0, count: 60)] {
+      try Data(bytes).write(to: file)
+      #expect(try Unfinished.read(file) == nil)
+    }
+    #expect(Unfinished.date(of: file) == nil)
+  }
+}

@@ -307,9 +307,12 @@ private actor Ending<Value: Sendable> {
   func set(_ result: Result<Value, any Error>) { self.result = result }
 }
 
-func withDesk(isBare: Bool = false, _ body: (Desk) async throws -> Void) async throws {
+/// `before`: what is in its folder as v2t starts.
+func withDesk(isBare: Bool = false, before: (StoreFolder) throws -> Void = { _ in }, _ body: (Desk) async throws -> Void) async throws {
   let home = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-\(UUID().uuidString.prefix(8))", isDirectory: true)
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
-  try await body(Desk(StoreFolder(environment: ["V2T_HOME": home.path]), isBare: isBare))
+  let folder = StoreFolder(environment: ["V2T_HOME": home.path])
+  try before(folder)
+  try await body(Desk(folder, isBare: isBare))
 }

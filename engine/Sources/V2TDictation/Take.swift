@@ -6,6 +6,8 @@ import V2TStore
 final class Take: @unchecked Sendable {  // `lock` is held around all that changes
   struct Facts {
     var microphone: String?, switchedTo: String?, isUnheard = false, isShown = false, isHandsFree = false, isPasted = false
+    /// Of one a crash cut off. `isWritten`: whether the history has its text, nil where nothing was said.
+    var isKept = false, isWritten: Bool?
   }
 
   let id: Int, app: FrontApp?, input: any AudioInput
@@ -13,19 +15,41 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
   let phrase: String?
   /// Something new to look at: a tenth of a second of audio, or the end.
   let news: AsyncStream<Void>
+  /// When it was made, where a crash cut it off: it is over, and its text is not pasted.
+  let cutOff: Date?
 
   private let lock = NSLock(), tell: AsyncStream<Void>.Continuation
   private var samples: [Float], told = 0, now = Facts()
   private var loudest: Float = 0, sinceLevel = 0, finished = 0.0, cancelled = false, heard: Bool
   /// Samples until silence ends it, how many of them have passed, and what is louder than silence.
   private var silence: (limit: Int, passed: Int, level: Double)?
+  private var file: Unfinished?
 
   /// `earlier`: a cancelled one that goes on.
   init(_ id: Int, app: FrontApp?, from input: any AudioInput, phrase: String? = nil, after earlier: Take? = nil) {
     (self.id, self.app, self.input, self.phrase, samples) = (id, app, input, phrase ?? earlier?.phrase, earlier?.audio() ?? [])
-    heard = earlier?.hasSound ?? false
+    (heard, cutOff) = (earlier?.hasSound ?? false, nil)
     (news, tell) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
+
+  /// What a crash left of one.
+  init(_ samples: [Float], from date: Date, input: any AudioInput) {
+    (id, app, self.input, phrase, self.samples) = (0, nil, input, nil, samples)
+    (heard, cutOff) = (true, date)
+    (news, tell) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    finish()
+  }
+
+  /// Saves what is new of it to its file, or to `new` from now on.
+  func save(to new: Unfinished? = nil) {
+    let file = lock.withLock {
+      self.file = new ?? self.file
+      return self.file
+    }
+    file?.save({ [weak self] in self?.audio(from: $0) ?? [] }) { log("Could not save the recording while it goes on: \($0)") }
+  }
+  /// Its text is made, or it was dropped.
+  func removeFile() { lock.withLock { file }?.remove() }
 
   var facts: Facts { lock.withLock { now } }
   /// Changes them in one go: a microphone may take over just as the text is pasted.
