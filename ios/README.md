@@ -318,8 +318,8 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `stray` | p (in the keys' coordinates), in (the view it landed in) | a finger lands on the keyboard off the keys (`StrayTouchLog`) |
 | `lost` | p (in the keys' coordinates), cancelled, by (the gesture recognisers the touch went to, as class:state, `:delays` when one holds touches back) | a finger lands on the keys but its start never reaches them, half a second after it lifts (`StrayTouchLog`) |
 | `up` | n, key, liftKey, p, ms, travel, verdict (tap, slide (typed the key it lifted over), off (slid off, nothing typed), swipe, accent, trackpad, dictate (space held, then let go), rolled, cancelled), path (24 points) | it lifts |
-| `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting; a finger becomes a swipe |
-| `key`, `act`, `cursor` | text, p and search (typed into emoji search); action and search; by | a character, another key, the space-bar trackpad |
+| `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting, or landing on a page key; a finger becomes a swipe |
+| `key`, `act`, `cursor` | text, p, search (typed into emoji search) and before (how many characters the app has before the cursor, -1 when it does not say); action and search; by | a character, another key, the space-bar trackpad |
 | `swipe` | n (gesture), points, trace (48 points), candidates (word, score), applied, decodeMs | a swipe decoded |
 | `swiped`, `picked` | word, alternatives; word, replaced | the engine typed a swipe; a bar tap replaced a word |
 | `bar`, `pick` | words, kinds, bold; slot, word, emoji | the bar changed; a slot was tapped |
