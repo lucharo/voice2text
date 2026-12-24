@@ -55,21 +55,23 @@ public actor Parakeet: SpeechModel {
   /// Brings the shorter windows into use one by one, which make a short dictation quicker and change no words. macOS takes
   /// up to a minute to prepare each for the Neural Engine the first time; dictations go on meanwhile, in the 15 s window.
   /// Parakeet's come from the encoder Python's engine made under `root`, v2t's own folder for models, else made there now.
-  /// There are none before macOS 15, or for another version of the model. An error leaves out those not in use yet.
-  public nonisolated func addShortWindows(under root: URL) async throws {
-    guard #available(macOS 15, *) else { return }
+  /// There are none before macOS 15, or for another version of the model. An error leaves out those not in use yet, and so
+  /// does a `parakeet` that is nil by then: it is asked for only when needed, so a caller can let go of it meanwhile.
+  public static func addShortWindows(to parakeet: @Sendable () -> Parakeet?, under root: URL) async throws {
+    guard #available(macOS 15, *), let (models, isBark) = parakeet().map({ ($0.models, $0.isBark) }) else { return }
     let own = models.appending(path: "Encoder_v2.mlmodelc")
     guard let short = isBark ? own : try await ShortWindows.encoder(for: models, under: root) else { return }
     let windows = isBark ? ShortWindow.bark : ShortWindow.parakeet
     for window in windows {
-      guard await !uses(window) else { continue }
+      guard let isThere = await parakeet()?.uses(window) else { return }
+      if isThere { continue }
       try ShortWindows.checkRoom(spare: ShortWindows.spareDisk)
       let others = PinnedFiles.mappedByCoreML()
       let configuration = MLModelConfiguration()
       configuration.computeUnits = .cpuAndNeuralEngine
       configuration.functionName = window.name
       let model = try await MLModel.load(contentsOf: short, configuration: configuration)
-      await use(window, model, PinnedFiles(PinnedFiles.mappedByCoreML().subtracting(others).sorted()))
+      await parakeet()?.use(window, model, PinnedFiles(PinnedFiles.mappedByCoreML().subtracting(others).sorted()))
     }
   }
 
@@ -112,8 +114,8 @@ public actor Parakeet: SpeechModel {
     return try ContinuousClock().measure { _ = try decode([Float](repeating: 0, count: 16_000)[...]) }
   }
 
-  /// Called before every dictation; only other terms than the last take any time. Bark favours nothing: its joint model names
-  /// only its best token.
+  /// Called before every dictation; only other terms than the last take any time. Bark favours nothing: its joint model
+  /// names only its best token.
   public func favour(_ terms: [String]) {
     guard namesCandidates, terms != self.terms else { return }
     (self.terms, favoured) = (terms, FavouredTerms(terms, vocab: vocab))

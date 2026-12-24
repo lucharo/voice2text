@@ -13,7 +13,7 @@ public final class Engine: Sendable {
     -> any HotkeySource
 
   private let folder: StoreFolder, models: any Models, recorder: Recorder, keys: any HotkeySource
-  private let asked: AsyncStream<Request>, ask: AsyncStream<Request>.Continuation
+  private let asked: AsyncStream<Request>, ask: AsyncStream<Request>.Continuation, signals: Signals
   enum Request: Sendable { case reload, undo, restart, end(End) }
 
   /// `ownMicrophone` is the Mac's own, to listen for the wake phrase with. Throws where the settings do not load.
@@ -23,6 +23,7 @@ public final class Engine: Sendable {
   ) throws {
     (self.folder, self.models) = (folder, models)
     (asked, ask) = AsyncStream.makeStream()
+    signals = Signals { [ask] in ask.yield($0) }  // before the settings are read: the Mac app sends one when it has changed them
     let settings = try Settings.read(in: folder), link = Link()
     recorder = Recorder(
       Self.equipment(settings, models), in: folder, version: version, microphone: microphone, ownMicrophone: ownMicrophone,
@@ -34,16 +35,6 @@ public final class Engine: Sendable {
 
   /// Runs until a signal or `request` ends it. Throws where the hotkey cannot be heard.
   public func run() async throws -> End {
-    let meanings: [(Int32, Request)] = [
-      (SIGHUP, .reload), (SIGUSR1, .undo), (SIGUSR2, .restart), (SIGTERM, .end(.stop)), (SIGINT, .end(.stop)),
-    ]
-    let signals = meanings.map { number, meaning in
-      signal(number, SIG_IGN)  // else it ends the process before the source below hears of it
-      let source = DispatchSource.makeSignalSource(signal: number, queue: .global(qos: .userInitiated))
-      source.setEventHandler { [ask] in ask.yield(meaning) }
-      source.activate()
-      return source
-    }
     let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
     timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(500))
     timer.setEventHandler { [keys, recorder] in
@@ -51,10 +42,7 @@ public final class Engine: Sendable {
       recorder.keepOn()
     }
     timer.activate()
-    defer {
-      timer.cancel()
-      for source in signals { source.cancel() }
-    }
+    defer { timer.cancel() }
     guard keys.start() else {
       await recorder.finish()  // it may listen for the wake phrase already
       throw Failure(description: "macOS does not let v2t hear the hotkey: it needs the Accessibility permission")
@@ -95,13 +83,15 @@ public final class Engine: Sendable {
   ) -> Equipment {
     let speech = models.speech(for: settings), cleanup = settings.cleanupEnabled ? models.cleanup(for: settings) : nil
     var heard: Task<any SpeechModel, any Error>?, cleaned: Task<any CleanupModel, any Error>?
-    if let old, old.speechName == speech.name, !old.speechFailed { heard = old.speech }
-    if let old, old.cleanerName == cleanup?.name, !old.cleanerFailed { cleaned = old.cleaner }
+    if let old, old.speechID == speech.id, !old.speechFailed { heard = old.speech }
+    if let old, old.cleanerID == cleanup?.id, !old.cleanerFailed { cleaned = old.cleaner }
     let listener = heard ?? load(speech, after: writing, old?.speech)
     let cleaner = cleanup.map { cleaned ?? load($0, after: writing, old?.cleaner) }
     var equipment = Equipment(settings: settings, speech: listener, cleaner: cleaner)
     (equipment.speechName, equipment.speechLabel, equipment.previews) = (speech.name, speech.label, speech.previews)
     (equipment.cleanerName, equipment.cleanerLabel) = (cleanup?.name ?? "", cleanup?.label ?? "")
+    (equipment.speechID, equipment.cleanerID) = (speech.id, cleanup?.id ?? "")
+    equipment.notice = [speech.notice, cleanup?.notice].compactMap { $0 }.joined(separator: " ")
     equipment.wake = { cleans in
       async let _: Void = { if let model = try? await listener.value { await speech.wake(model) } }()
       if cleans, let cleanup, let model = try? await cleaner?.value { await cleanup.wake(model) }
@@ -131,6 +121,26 @@ public final class Engine: Sendable {
       }
     }
   }
+}
+
+/// Hears the process's signals for as long as this lives.
+private final class Signals: @unchecked Sendable {
+  private let sources: [any DispatchSourceSignal]
+
+  init(_ send: @escaping @Sendable (Engine.Request) -> Void) {
+    let meanings: [(Int32, Engine.Request)] = [
+      (SIGHUP, .reload), (SIGUSR1, .undo), (SIGUSR2, .restart), (SIGTERM, .end(.stop)), (SIGINT, .end(.stop)),
+    ]
+    sources = meanings.map { number, meaning in
+      signal(number, SIG_IGN)  // else it ends the process before its source hears of it
+      let source = DispatchSource.makeSignalSource(signal: number, queue: .global(qos: .userInitiated))
+      source.setEventHandler { send(meaning) }
+      source.activate()
+      return source
+    }
+  }
+
+  deinit { for source in sources { source.cancel() } }
 }
 
 /// The recorder asks the keys, which send to the recorder.

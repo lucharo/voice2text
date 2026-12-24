@@ -45,6 +45,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     history = History(in: folder, version: version)
     recordings = Recordings(in: folder)
     live = LiveStatus(in: folder)
+    warning = equipment.notice
     wake = WakeListener(ownMicrophone, isInCall: { desktop.isInCall() }, begin: { keys()?.wake() ?? false }) { [weak self] state in
       guard let self else { return }
       queue.async {
@@ -69,6 +70,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     queue.async { [self] in
       let old = equipment
       equipment = make(old, writing)
+      if equipment.notice != old.notice { warning = equipment.notice }
       // one replaced before any dictation used it need not load any more
       if old.speech != equipment.speech, old.speech != inUse?.speech { old.speech.cancel() }
       if old.cleaner != equipment.cleaner, old.cleaner != inUse?.cleaner { old.cleaner?.cancel() }

@@ -1,13 +1,17 @@
 import Foundation
+import V2TCore
 import V2TMac
 
-/// The command line shared by the speech-only tool and the one with cleanup. `clean` turns a transcript into the
-/// fields to add to its line. See README.md for the flags and the lines printed.
-public func runEngine(_ arguments: [String], clean: ((String) async throws -> [String: Any])? = nil) async throws {
-  var bark: URL?, models: URL?, short: URL?, terms: [String] = [], serve = false, files: [String] = []
+/// The command line shared by the speech-only tool and the one with MLX's models. `speech` loads a speech
+/// model other than this package's own; `clean` turns a transcript into the fields to add to its line. See README.md for the flags and the lines printed.
+public func runEngine(
+  _ arguments: [String], speech: (() async throws -> any SpeechModel)? = nil, clean: ((String) async throws -> [String: Any])? = nil
+) async throws {
+  var nano = false, bark: URL?, models: URL?, short: URL?, terms: [String] = [], serve = false, files: [String] = []
   var rest = arguments[...]
   while let argument = rest.popFirst() {
     switch argument {
+    case "--nano": nano = true
     case "--bark": bark = rest.popFirst().map { URL(fileURLWithPath: $0) }
     case "--models": models = rest.popFirst().map { URL(fileURLWithPath: $0) }
     case "--short": short = rest.popFirst().map { URL(fileURLWithPath: $0) }
@@ -17,14 +21,18 @@ public func runEngine(_ arguments: [String], clean: ((String) async throws -> [S
     }
   }
   guard serve || !files.isEmpty else {
-    throw EngineError("usage: [--bark FOLDER | [--models FOLDER] [--short ROOT]] [--favour TERMS] (--serve | FILE...)")
+    throw EngineError("usage: [--nano | --bark FOLDER | [--models FOLDER] [--short ROOT]] [--favour TERMS] (--serve | FILE...)")
   }
 
   let loading = now()
-  let model = if let bark { try await loadBark(under: bark) } else { try await loadParakeet(models: models) }
-  if let root = bark ?? short { await addShortWindows(to: model, under: root) }
+  let model: any SpeechModel =
+    if let speech { try await speech() } else if nano { try await CohereNano() } else if let bark { try await loadBark(under: bark) } else {
+      try await loadParakeet(models: models)
+    }
+  let parakeet = model as? Parakeet
+  if let parakeet, let root = bark ?? short { await addShortWindows(to: parakeet, under: root) }
   await model.favour(terms)
-  var loaded: [String: Any]? = ["load_s": now() - loading, "short_windows": await model.shortWindows]
+  var loaded: [String: Any]? = ["load_s": now() - loading, "short_windows": await parakeet?.shortWindows ?? 0]
 
   func answer(_ request: Request) async throws -> [String: Any] {
     var line: [String: Any] = [:], text = request.text ?? ""
@@ -68,7 +76,7 @@ private func loadParakeet(models: URL?) async throws -> Parakeet {
 
 /// Carries on without those that could not be added: the model writes the same words.
 private func addShortWindows(to parakeet: Parakeet, under root: URL) async {
-  do { try await parakeet.addShortWindows(under: root) } catch {
+  do { try await Parakeet.addShortWindows(to: { parakeet }, under: root) } catch {
     FileHandle.standardError.write(Data("not every shorter window: \(error)\n".utf8))
   }
 }

@@ -53,6 +53,7 @@ public struct AppleIntelligenceStatus: Equatable, Sendable {
   public static var current: AppleIntelligenceStatus {
     var status = AppleIntelligenceStatus(available: false, compatible: false)
     #if canImport(FoundationModels)
+    guard #available(macOS 26, *) else { return status }
     switch SystemLanguageModel.default.availability {
     case .available: status = .init(available: true, compatible: true)
     case .unavailable(.deviceNotEligible): break

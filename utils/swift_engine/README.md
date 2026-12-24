@@ -5,14 +5,15 @@ measure what replacing the Python engine would gain. Nothing here is shipped or 
 
 | Folder | What it is | Needs |
 |---|---|---|
-| `Sources/Engine` | the command line, around the speech model in [`engine`](../../engine/README.md) | macOS 13 |
+| `Sources/Engine` | the command line, around the speech models in [`engine`](../../engine/README.md) | macOS 14 |
 | `Sources/v2t-engine` | the speech-only tool | the same |
-| `cleanup` | the tool with cleanup, around [`engine/mlx-cleanup`](../../engine/mlx-cleanup) | macOS 14, Xcode |
+| `cleanup` | the tool with cleanup and Qwen3-ASR, around [`engine/mlx`](../../engine/mlx) | macOS 14, Xcode |
 
 ```bash
 swift build -c release --package-path utils/swift_engine
 swift test --package-path utils/swift_engine          # no model needed
 utils/swift_engine/.build/release/v2t-engine [--bark ROOT | [--models MODELS] [--short ROOT]] [--favour TERMS.txt] clip.wav
+utils/swift_engine/.build/release/v2t-engine --nano clip.wav  # Cohere Transcribe 2 Nano (0.45 GB) instead
 ```
 
 `MODELS` is the folder Python reads (`v2t.coreml.model_folder()`); without it the tool finds that folder itself, and
@@ -33,10 +34,12 @@ MLX's Metal shaders need `xcodebuild`, not `swift build`:
 cd utils/swift_engine/cleanup
 xcodebuild build -scheme v2t-engine-cleanup -configuration Release -destination platform=macOS \
   -derivedDataPath .build/xcode -skipMacroValidation
-.build/xcode/Build/Products/Release/v2t-engine-cleanup [--models MODELS] [--short ROOT] --cleanup QWEN \
-  [--mode casual] [--vocabulary TERMS.txt] clip.wav
+.build/xcode/Build/Products/Release/v2t-engine-cleanup [--models MODELS] [--short ROOT] [--qwen ASR] \
+  [--cleanup QWEN] [--mode casual] [--vocabulary TERMS.txt] clip.wav
 ```
 
-`QWEN` is the model's folder, or `default` to have it downloaded (0.65 GB). It adds `clean`, `clean_s` and `stats` to
-each line, and `--serve` also takes `{"text": …}` to clean a text as it is. `cleanup/race.py` compares its texts and
-time with Python's; MLX's own versions disagree on near ties, so read a difference beside the one between two of them.
+`QWEN` is the model's folder, or `default`, `2b` or `4b` to have Qwen3.5 0.8B (0.65 GB), 2B (1.7 GB) or 4B (3.1 GB)
+downloaded; `apple` is Apple Intelligence, `ollama[:MODEL]` a running Ollama. `ASR` is a folder or `default` for Qwen3-ASR
+(2.47 GB), which then transcribes instead of Parakeet. Cleanup adds `clean`, `clean_s` and `stats` to each line, and
+`--serve` also takes `{"text": …}` to clean a text as it is. `cleanup/race.py` compares its texts and time with Python's;
+MLX's own versions disagree on near ties, so read a difference beside the one between two of them.

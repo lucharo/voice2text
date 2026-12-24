@@ -19,9 +19,15 @@ public protocol CleanupModel: Sendable {
 public struct CleanupReport: Equatable, Sendable {
   public var chunks = 0, limited = 0, guarded = 0, failed = 0
   public var words = SpokenWordCounts()
+  /// Why the last chunk that failed did, for the log.
+  public var failure: String?
 
-  public init(chunks: Int = 0, limited: Int = 0, guarded: Int = 0, failed: Int = 0, words: SpokenWordCounts = SpokenWordCounts()) {
-    (self.chunks, self.limited, self.guarded, self.failed, self.words) = (chunks, limited, guarded, failed, words)
+  public init(
+    chunks: Int = 0, limited: Int = 0, guarded: Int = 0, failed: Int = 0,
+    words: SpokenWordCounts = SpokenWordCounts(), failure: String? = nil
+  ) {
+    (self.chunks, self.limited, self.guarded, self.failed) = (chunks, limited, guarded, failed)
+    (self.words, self.failure) = (words, failure)
   }
 
   public static func += (all: inout CleanupReport, part: CleanupReport) {
@@ -30,6 +36,7 @@ public struct CleanupReport: Equatable, Sendable {
     all.guarded += part.guarded
     all.failed += part.failed
     all.words += part.words
+    all.failure = part.failure ?? all.failure
   }
 }
 
@@ -52,8 +59,13 @@ extension CleanupModel {
     var parts: [String] = [], report = CleanupReport()
     for chunk in chunkText(text, maxWords: chunkWords) {
       report.chunks += 1
-      guard !Task.isCancelled, let reply = try? await reply(to: chunk, mode: mode, vocabulary: vocabulary) else {
+      let reply: CleanupReply
+      do {
+        try Task.checkCancellation()
+        reply = try await self.reply(to: chunk, mode: mode, vocabulary: vocabulary)
+      } catch {
         report.failed += 1
+        report.failure = "\(error)"
         parts.append(chunk)
         continue
       }
@@ -74,4 +86,11 @@ extension CleanupModel {
     }
     return (parts.joined(separator: " "), report)
   }
+}
+
+/// How long a chunk is, in words, for a model's limit: its words, or half its characters past Latin where that is more, as
+/// Chinese, Japanese and Thai have no spaces (`output_words` in v2t/backends.py).
+package func outputWords(_ chunk: String) -> Int {
+  let beyondLatin = chunk.unicodeScalars.count { $0.value > 0x24f && !$0.properties.isWhitespace }
+  return max(chunk.split(whereSeparator: \.isWhitespace).count, (beyondLatin + 1) / 2)
 }
