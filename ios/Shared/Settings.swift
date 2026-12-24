@@ -251,7 +251,7 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "cleanupEnabled") }
   }
 
-  /// The user picked the downloaded cleanup model over Apple's in Advanced (#343): set when they pick it (its
+  /// The user picked the downloaded cleanup model over Apple's (#343): set when they pick it (its
   /// download starts then), cleared when they pick Apple's, cancel or fail the download, the model will not load, or
   /// they delete it. The app runs it only once it is on the device (`localCleanupUsable`).
   static let localCleanupPickedKey = "localCleanupPicked"

@@ -18,7 +18,7 @@ import XCTest
     app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = "1"  // the in-keyboard recorder, off by default (#280)
     app.launch()
     // no warm session: the keyboard must do it by itself
-    openDictation(app)
+    openSettings(app)
     let warm = app.switches["v2t.warm"].firstMatch
     reveal(warm, in: app)
     if warm.waitForExistence(timeout: 5), "\(warm.value ?? "")" == "1" {

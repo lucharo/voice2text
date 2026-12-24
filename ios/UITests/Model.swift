@@ -40,7 +40,8 @@ extension XCTestCase {
     XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: 5), app.debugDescription)
   }
 
-  /// The Settings tab's first page, coming back from a page under it if the tab was left there.
+  /// The Settings tab's first page, with Keep the mic ready and Tidy punctuation, coming back from a page under it if
+  /// the tab was left there.
   @MainActor func openSettings(_ app: XCUIApplication) {
     openTab(app, "Settings")
     for _ in 0..<3 where !app.navigationBars["Settings"].waitForExistence(timeout: 1) {
@@ -59,9 +60,6 @@ extension XCTestCase {
     row.tap()
     XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), app.debugDescription)
   }
-
-  /// Settings › Dictation: Keep the mic ready and cleanup.
-  @MainActor func openDictation(_ app: XCUIApplication) { openSettingsPage(app, "v2t.dictation.open", title: "Dictation") }
 
   /// Settings › Advanced: Permissions, the microphone's timeout and choice, the models and Storage.
   @MainActor func openAdvanced(_ app: XCUIApplication) { openSettingsPage(app, "v2t.advanced.open", title: "Advanced") }

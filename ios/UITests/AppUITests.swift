@@ -74,36 +74,44 @@ import XCTest
     XCTAssertTrue(exercise.exists)
   }
 
-  /// With Tidy punctuation off on Dictation, Advanced says so under the cleanup models; with it on, nothing.
-  func testAdvancedSaysWhenTidyPunctuationIsOff() {
+  /// Tidy punctuation is one menu on the first Settings page: Off, Apple Intelligence or Faster cleanup, and Advanced
+  /// has no cleanup model. Off is kept over a relaunch.
+  func testTidyPunctuationIsPickedFromOneMenu() {
     continueAfterFailure = false
     app.launch()
     shot("21-home-top")
-    openDictation(app)
-    let cleanup = app.switches["v2t.cleanup"].firstMatch
-    reveal(cleanup, in: app)
-    guard cleanup.isEnabled else {
-      let why = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Apple Intelligence'")).firstMatch
-      XCTAssertTrue(why.exists, app.debugDescription)
-      shot("22-cleanup-unavailable")
-      return
+    openSettings(app)
+    let tidy = app.buttons["v2t.cleanup"].firstMatch
+    /// A choice in the open menu: its name, then what it costs. The row itself starts with Tidy punctuation.
+    func choice(_ name: String) -> XCUIElement {
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     }
-    if (cleanup.value as? String) != "1" { cleanup.switches.firstMatch.tap() }
-    let off = app.staticTexts["v2t.cleanupModel.offNote"]
-    openAdvanced(app)
-    let faster = app.buttons["v2t.cleanupModel.local"]
-    reveal(faster, in: app)
-    XCTAssertTrue(faster.exists && !off.exists, app.debugDescription)
-    shot("22-cleanup-on")
-    openDictation(app)
+    func pick(_ name: String) {
+      reveal(tidy, in: app)
+      tidy.tap()
+      XCTAssertTrue(choice(name).waitForExistence(timeout: 5), app.debugDescription)
+      choice(name).tap()
+      let shown = NSPredicate(format: "label CONTAINS %@", name)
+      XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: shown, evaluatedWith: tidy)], timeout: 5), .completed, tidy.label)
+    }
 
-    flip(cleanup)
+    reveal(tidy, in: app)
+    tidy.tap()
+    let apple = choice("Apple Intelligence")
+    XCTAssertTrue(apple.waitForExistence(timeout: 5) && choice("Off").exists && choice("Faster cleanup").exists, app.debugDescription)
+    let canRunApple = apple.isEnabled
+    shot("22-tidy-menu")
+    choice("Off").tap()
+    pick("Off")
+    shot("23-tidy-off")
+    app.terminate()
+    app.launch()
+    openSettings(app)
+    XCTAssertTrue(tidy.label.contains("Off"), tidy.label)
+
+    if canRunApple { pick("Apple Intelligence") }  // as a new install, for the tests after this one
     openAdvanced(app)
-    reveal(off, in: app)
-    XCTAssertTrue(off.waitForExistence(timeout: 3))
-    shot("23-cleanup-off")
-    openDictation(app)
-    flip(cleanup)
+    XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Cleanup model'")).count, 0, app.debugDescription)
   }
 
   /// On-device personal learning switch and Reset control, at the foot of the Dictionary tab (#191).
