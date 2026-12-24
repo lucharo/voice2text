@@ -33,6 +33,13 @@ shot() { screencapture -x $out/$1.png; }
 stand() { printf '%s' "$1" > $V2T_HOME/run/stand.json; sleep 2.5; }
 screencapture -x $out/0-desktop.png
 icon; shot 1-ready
+sample $pid 3 -file $out/sample.txt > /dev/null 2>&1; echo "SAY sampled $?"
+if ! $RUNNER_TEMP/click Copy; then
+  pgrep -P $pid | while read c; do ps -o pid=,etime=,comm= -p $c | sed 's/^/SAY child /'; done
+  sleep 45; shot 1-after-a-minute; sample $pid 2 -file $out/sample2.txt > /dev/null 2>&1; echo "SAY still frozen? $($RUNNER_TEMP/click Copy)"
+  exit 0
+fi
+key 53; icon
 for t in Speech Cleanup Pill More; do click $t; shot 2-$t; key 53; key 53; icon; done
 click Copy 0.6; shot 4-copied; echo "SAY copied: $(pbpaste)"; key 53
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 2
