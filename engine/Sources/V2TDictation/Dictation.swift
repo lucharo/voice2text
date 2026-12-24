@@ -36,13 +36,15 @@ struct Dictation {
     }
     try Task.checkCancellation()
 
-    let samples = take.audio(), date = Date(), facts = take.facts
+    let samples = take.audio(), date = take.cutOff ?? Date(), facts = take.facts
     guard !samples.isEmpty else { return nil }
     recorder.say(.transcribing, of: take)
-    let kept = keep(samples, from: date), levels = AudioLevels(samples), seconds = Double(samples.count) / 16_000
+    let kept = keep(samples, from: date)
+    take.note { $0.isKept = kept != nil }
+    let levels = AudioLevels(samples), seconds = Double(samples.count) / 16_000
     var row = levels.record
     row["ts"] = .text(History.time(date))
-    row["trigger"] = take.phrase != nil ? "wake" : facts.isHandsFree ? "latched" : "hold"
+    row["trigger"] = take.cutOff != nil ? nil : take.phrase != nil ? "wake" : facts.isHandsFree ? "latched" : "hold"
     row["device"] = facts.microphone.map { .text($0) }
     row["input_switched_to"] = facts.switchedTo.map { .text($0) }
     row["sample_rate"] = 16_000
@@ -70,7 +72,7 @@ struct Dictation {
         row["outcome"] = "error: no speech detected"
       } else {
         try await deliver(raw, early, &row)
-        row["outcome"] = "pasted"
+        row["outcome"] = take.cutOff == nil ? "pasted" : "recovered"
       }
     } catch is CancellationError {
       throw CancellationError()  // it can come back, and has its row then
@@ -79,8 +81,9 @@ struct Dictation {
       save(row, kept)
       throw error
     }
-    save(row, kept)
-    if let warning { recorder.desktop.notify("v2t: check your microphone", warning) }
+    let isWritten = save(row, kept)
+    if row["clean"] != nil { take.note { $0.isWritten = isWritten } }
+    if let warning, take.cutOff == nil { recorder.desktop.notify("v2t: check your microphone", warning) }
     return warning
   }
 
@@ -136,6 +139,7 @@ struct Dictation {
     let (text, fired) = dictionary?.apply(to: said) ?? (said, [])
     row["clean"] = .text(text)
     row["replacements"] = .int(Int64(fired.count))
+    if take.cutOff != nil { return }
     let began = Self.now
     try await recorder.desktop.paste(text) { [take, recorder] in
       guard recorder.isOver(take.id) else { return false }  // Esc came first
@@ -192,12 +196,17 @@ struct Dictation {
     }
   }
 
-  private func save(_ row: History.Record, _ kept: URL?) {
-    guard settings.saveHistory else { return }
+  /// Whether the history has it.
+  @discardableResult private func save(_ row: History.Record, _ kept: URL?) -> Bool {
+    guard settings.saveHistory else { return false }
     do {
       let id = try recorder.history.append(row)
-      if let kept { try recorder.name(kept, after: id) }
-    } catch { log("Could not save the history: \(error)") }
+      do { if let kept { try recorder.name(kept, after: id) } } catch { log("Could not name the kept recording: \(error)") }
+      return true
+    } catch {
+      log("Could not save the history: \(error)")
+      return false
+    }
   }
 
   fileprivate static var now: Double { ProcessInfo.processInfo.systemUptime }

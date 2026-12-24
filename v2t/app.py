@@ -33,10 +33,11 @@ import sounddevice as sd
 from loguru import logger
 from scipy.io import wavfile
 
-from . import backends, config, mic, permissions, priority, wake
+from . import backends, config, mic, permissions, priority, unfinished, wake
 from .config import Config
 from .hotkeys import Shortcut, ShortcutPress, parse_shortcut
 from .mic import PropertyAddress as _PropertyAddress
+from .unfinished import pcm16
 
 
 MIC_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -138,6 +139,9 @@ RATE_MIN_BUCKETS = 4
 RATE_MIN_BLOCKS = 10
 RATE_TOLERANCE = 0.2
 RATE_GAP_S = 0.5
+# A recording saved as it goes on is judged a stretch at a time, with this much before the stretch and after it.
+RATE_NEAR_S = 3.0
+RATE_HOLD_S = 0.5
 STANDARD_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 # How often a shown recording looks for the default input changing under it, and how
 # long the pill then names the new one.
@@ -855,13 +859,6 @@ def _snap_rate(measured: float, expected: int) -> int:
     return min((expected, *STANDARD_RATES), key=lambda rate: abs(math.log(measured / rate)))
 
 
-def pcm16(audio: np.ndarray) -> np.ndarray:
-    """16-bit PCM of float audio (full scale 1). Clipped first: resampling overshoots
-    ±1.0 on loud transients, and a bare int16 cast wraps those samples into
-    full-scale clicks of the opposite sign (#312)."""
-    return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
-
-
 def resample_runs(audio: np.ndarray, runs: list[tuple[int, int, int]], rate: int) -> np.ndarray:
     """`audio` (frames along the first axis) brought to `rate`, each run from its own."""
     from scipy.signal import resample_poly
@@ -894,6 +891,32 @@ class Capture(list):
         self.wake_phrase: str | None = getattr(blocks, "wake_phrase", None)
         # how it started (hold | latched | wake), set as it stops: its history row says so whatever starts next
         self.trigger: str | None = getattr(blocks, "trigger", None)
+        self.saving: unfinished.Saving | None = None  # once it shows; Undo's copy is saved anew
+        self.untimed = len(self) - len(self.meter.counts)  # blocks from before the meter's first
+
+    def since(self, start: int, expected: int, is_over: bool) -> tuple[np.ndarray, int]:
+        """The audio from block `start` on, at unfinished.RATE, and how many blocks there are with it. Each stretch is
+        taken at the rate it came at (`expected`, unless the microphone changed). Until it is over, the last blocks
+        wait for the next time: what follows them says at which rate they came."""
+        there = end = min(len(self), self.untimed + len(self.meter.counts))  # a block is added before its time
+        if not is_over and there > self.untimed:
+            end = self.untimed + bisect.bisect_right(self.meter.times, self.meter.times[-1] - RATE_HOLD_S)
+        if end <= start:
+            return np.empty((0, 1), dtype=np.float32), start
+        audio = np.concatenate(self[start:end], axis=0)
+        first = max(start - self.untimed, 0)  # of the timed ones
+        near = bisect.bisect_left(self.meter.times, self.meter.times[first] - RATE_NEAR_S) if end > self.untimed else first
+        meter = RateMeter(sum(len(block) for block in self[start : self.untimed]))
+        meter.times, meter.counts = (kept[near : there - self.untimed] for kept in (self.meter.times, self.meter.counts))
+        known = sum(self.meter.counts[near:first])
+        runs = [
+            (max(lo - known, 0), min(hi - known, len(audio)), came)
+            for lo, hi, came in meter.segments(expected)
+            if lo - known < len(audio) and hi > known
+        ]
+        if all(came == unfinished.RATE for _lo, _hi, came in runs):
+            return audio, end
+        return resample_runs(audio, runs, unfinished.RATE), end
 
 
 def _default_input_name() -> str | None:
@@ -1131,6 +1154,8 @@ class VoiceToText:
         self.status_unwritten = False  # the last write of it failed
         self.latched = False  # hands-free recording after a double-tap
         self.trigger = "hold"  # hold | latched | wake: how the current recording started
+        self.cut_off: list[Path] = []  # recordings a crash left unfinished, still to be turned into text
+        self.failed = False  # it stops for an error, not because it was asked to
         self.job_frames = None  # the recording being transcribed: its Capture says how it started, once it stopped
         # Listens for the wake phrase while idle (v2t/wake.py), when wake.enabled; its state for the menu:
         # "listening", or "unavailable" when this Mac has no microphone of its own
@@ -1894,6 +1919,8 @@ class VoiceToText:
                     subprocess.run(["nowplaying-cli", "pause"], check=False)
             self._set_state("recording")
             logger.info("Recording...")
+            if isinstance(self.frames, Capture) and (self.cfg.keeps_audio or self.cfg.save_history):
+                self.frames.saving = unfinished.Saving(self.frames, self.cfg.sample_rate)
             # the models' memory comes back while the user speaks, not after (#168)
             getattr(self.stt, "prefetch", lambda: None)()
             processing_mode, _ = self._processing_mode_for(self.target_app)
@@ -2034,6 +2061,8 @@ class VoiceToText:
             self._end_capture()
             if isinstance(self.frames, Capture):
                 self.frames.trigger = self.trigger  # a key pressed while it is transcribed changes self.trigger
+                if self.frames.saving is not None:
+                    self.frames.saving.finish()
             self.finalizing_recording = True
             try:
                 duration = time.perf_counter() - self.record_start
@@ -2127,6 +2156,70 @@ class VoiceToText:
                     self._set_state(next_state, error_message)
                 self.processing = False
                 self.current_audio = None
+                self._drop_unfinished(frames)
+
+    def _drop_unfinished(self, frames) -> None:
+        """What was saved of a recording while it went on: its text is made, or it was dropped."""
+        if (saving := getattr(frames, "saving", None)) is not None:
+            saving.remove()
+
+    def _recover_unfinished(self) -> None:
+        """Put what a crash cut off into the history, one recording at a time between dictations. It is not pasted:
+        the cursor is somewhere else by now."""
+        if not self.cut_off:
+            return
+        with self.lifecycle_lock:
+            if self.recording or self.starting or self.processing or not self.jobs.empty():
+                return
+        path = self.cut_off.pop(0)
+        self.job_frames, self.rate_info, self.kept_audio, self.kept_audio_ts = None, {}, None, None
+        kept = False
+        try:
+            if (path := unfinished.next_try(path)) is None:
+                return
+            if (audio := unfinished.read(path)) is None:
+                return unfinished.remove(path)
+            if self.cfg.sample_rate != unfinished.RATE:
+                audio = resample_runs(audio, [(0, len(audio), unfinished.RATE)], self.cfg.sample_rate)
+            ts = unfinished.began(path)
+            self._keep_audio(audio, ts)
+            kept = self.kept_audio is not None
+            written = self._write_recovered(audio, ts) if self.cfg.save_history else False
+            if written is False and not kept and (self.cfg.save_history or self.cfg.keeps_audio):
+                return unfinished.put_back(path)  # a full disk may have room at the next start
+        except Exception as error:
+            logger.error(f"Could not recover a dictation cut off by a crash: {type(error).__name__}: {error}")
+            if not kept:
+                return  # the next start tries again
+            written = False
+        unfinished.remove(path)
+        if written:
+            logger.success("Recovered a dictation cut off by a crash")
+            _notify("v2t stopped while you were dictating", "What you had said is in Recent Dictations.")
+        elif kept and written is not None:
+            _notify("v2t stopped while you were dictating", "Its recording is kept: v2t transcribe writes it.")
+
+    def _write_recovered(self, audio: np.ndarray, ts: str | None) -> bool | None:
+        """Put the text of a recording a crash cut off into the history. None where nothing was said, False where the
+        history could not be written."""
+        levels = audio_levels(audio, self.cfg.sample_rate)
+        if levels["peak"] < DEAD_PEAK:
+            return None
+        self.refresh_dictionary()
+        began = time.perf_counter()
+        raw = self._transcribe_whole(audio)
+        stt_s = time.perf_counter() - began
+        if not raw.strip():
+            return None
+        text, mode = raw, self._processing_mode_for(None)[0]
+        if mode == "cleanup" and self.cleaner is not None:
+            try:
+                text = self.cleaner.cleanup(raw, self.cfg.mode)[0] or raw
+            except Exception as error:
+                logger.warning(f"LLM cleanup failed: {error}; keeping the raw text")
+        text = config.apply_replacements(config.join_spelled_acronyms(text), self.replacements)
+        return self._record(len(audio) / self.cfg.sample_rate, levels, ts=ts, trigger=None, device=None,
+                            processing_mode=mode, stt_s=round(stt_s, 3), raw=raw, clean=text, outcome="recovered")
 
     def _no_audio(self, audio_s: float, levels: dict) -> str:
         """The dead-input error: log it, open the Microphone pane once, record it."""
@@ -2162,10 +2255,10 @@ class VoiceToText:
             _notify("v2t: check your microphone", warning)
         return warning
 
-    def _record(self, audio_s: float, levels: dict, **fields) -> None:
-        """One history row for the current recording, if history is on."""
+    def _record(self, audio_s: float, levels: dict, **fields) -> bool:
+        """One history row for the current recording, if history is on. Whether it is there."""
         if not self.cfg.save_history:
-            return
+            return False
         ts = fields.pop("ts", None) or self.kept_audio_ts
         record = {
             **({"ts": ts} if ts else {}),
@@ -2184,7 +2277,7 @@ class VoiceToText:
             row_id = config.append_history(record)
         except OSError as error:
             logger.warning(f"Could not save transcription history: {error}")
-            return
+            return False
         if (
             self.kept_audio is not None
             and isinstance(row_id, int)
@@ -2199,6 +2292,7 @@ class VoiceToText:
                 except OSError as error:
                     logger.warning(f"Could not tag kept recording with history id {row_id}: {error}")
             self.kept_audio = None
+        return True
 
     def _measured_audio(self, frames: list[np.ndarray]) -> np.ndarray:
         """The recording as one array at the configured rate. A stretch whose blocks came
@@ -2248,7 +2342,7 @@ class VoiceToText:
         self.kept_audio_ts = None
         return True
 
-    def _keep_audio(self, audio: np.ndarray) -> None:
+    def _keep_audio(self, audio: np.ndarray, ts: str | None = None) -> None:
         """Keep the last `keep_audio_count` recordings in run/recordings/ (owner-only,
         tagged with the history row id once recorded) and hardlink the latest as
         run/last-recording.wav, so any recent dictation that came out cut or wrong can
@@ -2264,7 +2358,7 @@ class VoiceToText:
             config.ensure_dirs()
             rec_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             rec_dir.chmod(0o700)
-            now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            now_iso = ts or datetime.now(timezone.utc).isoformat(timespec="seconds")
             stamp = config.recording_stamp(now_iso)
             target = config.next_recording_path(stamp)
             temp_path = target.with_suffix(".wav.tmp")
@@ -2535,6 +2629,8 @@ class VoiceToText:
             if self.cancelled_job is live:
                 self.cancelled_job = None
                 self.processing = False
+            if not handed_back:
+                self._drop_unfinished(live.frames)
 
     def _show_partial(self, text: str, samples: int) -> None:
         # The log never carries dictated text (0.3.0 guarantee); the tail goes
@@ -3489,6 +3585,7 @@ class VoiceToText:
             if not self.recording:
                 return
             self._end_capture()
+            self._drop_unfinished(self.frames)
             self.frames = []
             if self.live is not None:
                 live, self.live = self.live, None
@@ -3519,6 +3616,7 @@ class VoiceToText:
                 self._end_capture()
                 self._close_stream()
                 self.cancelled_audio = (Capture(self.frames), duration)
+                self._drop_unfinished(self.frames)
                 self.frames = []
                 if self.live is not None:
                     live, self.live = self.live, None
@@ -3719,6 +3817,7 @@ class VoiceToText:
             self._keep_audio(audio)
             self._record(duration, audio_levels(audio, self.cfg.sample_rate),
                          outcome=f"error: speech model failed to load: {error}")
+            self._drop_unfinished(frames)
         self.processing = False
         self.current_audio = None
 
@@ -3877,6 +3976,7 @@ class VoiceToText:
         try:
             self._engine_activity = priority.begin_activity("Voice2Text push-to-talk engine")
             self._drop_kept_audio()
+            self.cut_off = unfinished.left()
             self.warmup()
             self.startup_complete = True
             self._set_state("idle")
@@ -3907,6 +4007,7 @@ class VoiceToText:
                     if not self.process_next(timeout=0.25):
                         break
                     self._add_short_window()
+                    self._recover_unfinished()
                     self._check_input()
                     self._reopen_wake()
                     self._take_wake_candidate()
@@ -3924,9 +4025,11 @@ class VoiceToText:
             logger.info("Shutting down...")
         except SystemExit as error:
             if error.code not in (None, 0):
+                self.failed = True
                 config.write_last_error(f"v2t stopped with an error: {error}")
             raise
         except Exception as error:
+            self.failed = True
             config.write_last_error(f"v2t stopped with an error: {error}")
             raise
         finally:
@@ -3992,6 +4095,11 @@ class VoiceToText:
         with self.lifecycle_lock:
             self._cancel_hold_timer()
             self._end_capture()
+            if not self.failed:  # asked to stop: a recording in progress is dropped, as before
+                self._drop_unfinished(self.frames)
+            elif (saving := getattr(self.frames, "saving", None)) is not None:
+                saving.finish()
+                saving.thread.join(2)  # all of it, for the next start
             if self.live is not None:
                 live, self.live = self.live, None
                 live.cancel()

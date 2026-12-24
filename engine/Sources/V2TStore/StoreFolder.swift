@@ -35,6 +35,8 @@ public struct StoreFolder: Sendable {
 
   /// What the running engine keeps: its state, its locks, recent recordings.
   package var run: URL { home.appendingPathComponent("run", isDirectory: true) }
+  /// The audio of the dictation under way (`Unfinished`).
+  package var unfinished: URL { run.appendingPathComponent("unfinished", isDirectory: true) }
   /// Whether the Mac app is recording a new shortcut: it then leaves its process number here, and the hotkey starts nothing.
   public var hotkeyIsPaused: Bool {
     guard let text = try? String(contentsOf: run.appendingPathComponent("hotkey-paused"), encoding: .utf8),

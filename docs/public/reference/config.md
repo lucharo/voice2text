@@ -17,6 +17,7 @@ The data directory is `$V2T_HOME`, `$XDG_CONFIG_HOME/v2t` or `~/.v2t`, in that o
 | `run/v2t.log` | Log |
 | `run/last-recording.wav` | Latest kept recording, replaced each time |
 | `run/recordings/` | Last `behavior.keep_audio_count` recordings (default 10), named `<UTC timestamp>-<history id>.wav` |
+| `run/unfinished/` | The dictation you are speaking now, saved every 3 seconds and deleted once it is text |
 
 ## Keys { #keys }
 
