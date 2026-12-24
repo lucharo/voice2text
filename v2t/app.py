@@ -1926,7 +1926,7 @@ class VoiceToText:
         a streamed recording's; the microphones are looked at every INPUT_CHECK_S."""
         if not (self.recording and self.shown):
             return
-        now = time.perf_counter()
+        now, frames = time.perf_counter(), self.frames
         ended = self._stream_ended()  # once for each: it is closed then
         if now - self.input_checked_at < INPUT_CHECK_S and not ended:  # every moment without a stream loses speech
             return
@@ -1953,7 +1953,7 @@ class VoiceToText:
         if not (gone or expired or ended or self.input_lost_at is not None or (dead and not self.notice)):
             return
         with self.lifecycle_lock:
-            if not (self.recording and self.shown):
+            if not (self.recording and self.shown and self.frames is frames):  # what was seen is another recording's
                 return
             shown, was_silent, before = self.notice, self.notice == NO_INPUT_NOTICE, self.recording_input_id
             if (gone or ended) and self.input_lost_at is None:  # it can also end with its microphone still there

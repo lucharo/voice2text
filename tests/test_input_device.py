@@ -400,6 +400,23 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self._check_after(app.INPUT_CHECK_S)
         self.assertEqual(self.opened, ["Desk Mic", None])
 
+    def test_what_was_seen_of_a_dictation_that_is_over_leaves_the_next_one_alone(self):
+        self.voice.start_recording()
+        self.voice.stream.stream.active = False
+
+        looks = []
+
+        def look():
+            looks.append(1)
+            if len(looks) == 1:  # Esc and the key again, while the check asks for the devices
+                self.voice.cancel_recording()
+                self.voice.start_recording()
+            return list(self.connected)
+
+        with mock.patch.object(app, "_coreaudio_input_devices", look):
+            self._check_after(app.INPUT_CHECK_S)
+        self.assertEqual((self.opened, self.voice.stream.active), (["Desk Mic", "Desk Mic"], True))
+
     def test_the_only_microphone_goes_and_the_recording_waits_for_another(self):
         self.connected.remove(self.BUILT_IN)
         self.default = (None, None, None)
