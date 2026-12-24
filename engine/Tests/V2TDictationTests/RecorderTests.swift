@@ -408,15 +408,19 @@ import V2TCore
     }
   }
 
-  @Test func saysThatThereIsNoMicrophoneWhenItWentBeforeTheKeyWasHeldForLong() async throws {
+  @Test(arguments: [
+    (["Desk Mic"], "Switched to Desk Mic"), ([nil], "No microphone, trying again"),
+    (["Desk Mic", nil], "No microphone, trying again"),
+  ] as [([String?], String)])
+  func saysWhatBecameOfAMicrophoneThatWentBeforeTheKeyWasHeldForLong(moves: [String?], notice: String) async throws {
     try await withDesk { desk in
       desk.hand.wait(10)
       desk.hand.press()
       try await eventually("the microphone is open") { desk.microphone.isOpen }
-      desk.microphone.move(to: nil)
+      for name in moves { desk.microphone.move(to: name) }
       desk.hand.wait(1)
       try await desk.reaches("recording")
-      try await eventually("the notice") { desk.status["notice"] == "No microphone, trying again" }
+      try await eventually("the notice") { desk.status["notice"] == notice }
     }
   }
 

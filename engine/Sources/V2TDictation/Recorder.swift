@@ -286,7 +286,8 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     if equipment.settings.pauseMusic { desktop.pauseMusic() }
     publish(.recording)
     if let name = take.input.standIn() { tell("Microphone missing, using \(name)") }
-    if take.facts.isUnheard { moved(take, to: nil) }
+    let facts = take.facts
+    if facts.isUnheard || facts.switchedTo != nil { moved(take, to: facts.isUnheard ? nil : facts.switchedTo) }
     inUse = equipment
     writing = Task(priority: .userInitiated) { [self, equipment] in await write(take, with: equipment) }
     // a Bluetooth headset takes up to 2 s to give its first sound
