@@ -33,14 +33,14 @@ func parakeetStandsInForASpeechModelThatIsGone(backend: String, model: String, c
     let offered = settings { ($0.cleanupEngine, $0.cleanupModel) = (engine, model) }.offeredCleanup
     return offered.notice == nil ? offered.model : nil
   }
-  #expect(offered("mlx") == .qwenSmall)
+  #expect(offered("mlx") == .v2tSmall)
   for model in OfferedCleanup.onMLX { #expect(offered("mlx", model.name) == model) }
   #expect(offered("apple", "mlx-community/Qwen3.5-4B-4bit") == .apple, "a model left over from another engine")
   #expect(offered("ollama") == .ollama("qwen3:4b-instruct-2507-q4_K_M"))
   #expect(offered("ollama", "me/gemma:2b")?.label == "gemma:2b")
 
   let gone = settings { $0.cleanupModel = "mlx-community/Qwen2.5-1.5B-Instruct-4bit" }.offeredCleanup
-  #expect(gone.model == .qwenSmall && gone.notice == "v2t no longer has Qwen2.5-1.5B-Instruct-4bit, so it uses Qwen3.5 0.8B.")
+  #expect(gone.model == .v2tSmall && gone.notice == "v2t no longer has Qwen2.5-1.5B-Instruct-4bit, so it uses v2t cleanup 0.8B.")
 }
 
 /// The history and the menu go on calling a model what Python calls it.

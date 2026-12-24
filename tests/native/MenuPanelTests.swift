@@ -88,7 +88,28 @@ struct MenuPanelTests {
         controller.open()
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: panel)
         wait("it closes when another window takes the keyboard") { !controller.isOpen }
+        controller.close()
+
+        controller.takesKeyboard = { false }
+        controller.open()
+        check(panel.isVisible && !panel.canBecomeKey, "while a dictation is on its way it shows without the keyboard, which the paste needs")
+        controller.close()
+        controller.takesKeyboard = { true }
+        controller.open()
+        check(panel.isVisible && panel.canBecomeKey, "and takes it the next time")
+
+        content.notices = (1...30).map { .init(title: "Notice \($0)", detail: "Click", action: #selector(NSObject.description)) }
+        controller.show(content)
+        let screen = (panel.screen ?? NSScreen.main)!.visibleFrame
+        wait("it is no taller than the screen") { panel.frame.height > before.height * 2 && screen.contains(panel.frame) }
+        let scroll = find(NSScrollView.self, in: panel.contentView!)
+        check((scroll?.documentView?.frame.height ?? 0) > screen.height && scroll?.hasVerticalScroller == true, "and scrolls to the rest")
+        controller.close()
         print("ok   opens under the icon, grows with its content, and closes")
+    }
+
+    static func find<V: NSView>(_ kind: V.Type, in view: NSView) -> V? {
+        view as? V ?? view.subviews.lazy.compactMap { find(kind, in: $0) }.first
     }
 
     static func copies() {

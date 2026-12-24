@@ -47,6 +47,7 @@ icon; shot 3-dark; click Speech; shot 3-dark-Speech; key 53; key 53
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'; sleep 2
 stand '{"state":"recording"}'; icon; shot 5-recording; key 53
 stand '{"state":"error","error":"The speech model did not load: its files on this Mac are incomplete"}'; icon; shot 5-problem; key 53
+stand '{"state":"transcribing"}'; icon; click Speech; shot 5-transcribing-Speech; key 53; key 53
 stand '{"warning":"The microphone gave almost no sound"}'; icon; shot 6-notice; key 53
 stand '{}'; icon; click Switch 5; echo "SAY switched off: $(phase)"; shot 5-off
 echo "Parakeet v3's files on this Mac are incomplete" > $V2T_HOME/run/last-error; sleep 3; shot 5-could-not-start; rm -f $V2T_HOME/run/last-error; sleep 2

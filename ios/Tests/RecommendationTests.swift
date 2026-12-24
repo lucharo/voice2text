@@ -19,32 +19,6 @@ struct RecommendationTests {
     #expect([r.speech.rawValue, r.cleanup.rawValue] == ["cohereNano", "dictionaryOnly"])
   }
 
-  /// A phone that can never run Apple Intelligence (an iPhone 12 Pro) is not told it is merely off.
-  @Test func greyedCleanupSaysWhyForADeviceThatCannotRunAppleIntelligence() {
-    let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))
-
-    #expect(r.cleanupUnavailable == "This iPhone can't run Apple Intelligence. Download Faster cleanup in Advanced.")
-  }
-
-  @Test func greyedCleanupSaysAppleIntelligenceIsOffWhereItCouldBeTurnedOn() {
-    let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: true))
-
-    #expect(r.cleanupUnavailable == "Turn on Apple Intelligence in iOS Settings, or download Faster cleanup in Advanced.")
-  }
-
-  @Test func greyedCleanupNamesTheIPad() {
-    let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false, deviceName: "iPad"))
-
-    #expect(r.cleanupUnavailable == "This iPad can't run Apple Intelligence. Download Faster cleanup in Advanced.")
-  }
-
-  /// Advanced offers no Faster cleanup where dictation itself is off, so the line doesn't send anyone there.
-  @Test func greyedCleanupOffersNoDownloadWhereDictationIsNotSupported() {
-    let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false, model: "iPhone13,3"))
-
-    #expect(r.cleanupUnavailable == "This iPhone can't run Apple Intelligence.")
-  }
-
   @Test func anAppleIntelligencePhoneIsTheFullTier() {
     let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: true, model: "iPhone17,1"))
 

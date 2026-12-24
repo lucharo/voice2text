@@ -1,7 +1,7 @@
 import XCTest
 
-/// #343: Advanced offers Qwen2.5 0.5B beside Apple's model for cleanup; picking it downloads it, it is used once
-/// ready, and deleting it goes back to Apple's model. Needs the model's archive on this Mac, passed as
+/// #343: Tidy punctuation offers Qwen2.5 0.5B beside Apple's model; picking it downloads it, it is used once ready,
+/// and deleting it in Storage goes back to Apple's model. Needs the model's archive on this Mac, passed as
 /// TEST_RUNNER_V2T_LOCAL_CLEANUP_ARCHIVE=<path to qwen25-0.5b-cleanup-ctx768.aar> (from
 /// tools/local_cleanup/make_archive.sh); the app downloads it from that file instead of the release.
 @MainActor final class LocalCleanupUITests: XCTestCase {
@@ -16,35 +16,40 @@ import XCTest
     // screens and the section is past reveal()'s swipes (HistoryUITests sets its size the same way)
     app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
     app.launch()
-    openAdvanced(app)
-    let local = app.buttons["v2t.cleanupModel.local"]
-    reveal(local, in: app)
-    XCTAssertTrue(local.waitForExistence(timeout: 5), app.debugDescription)
-    let delete = app.buttons["v2t.cleanupModel.delete"]
-    if delete.exists {  // left by an earlier run: start from nothing downloaded
+    let tidy = app.buttons["v2t.cleanup"].firstMatch, delete = app.buttons["v2t.storage.deleteCleanup"]
+    /// Deletes the model in Advanced › Storage, then goes back to Settings.
+    func deleteModel() {
       delete.tap()
-      app.buttons["Delete"].firstMatch.tap()
+      let confirm = app.buttons["Delete"].firstMatch
+      XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+      confirm.tap()
       XCTAssertTrue(delete.waitForNonExistence(timeout: 10))
     }
-    XCTAssertFalse(local.isSelected)
-    shot("40-cleanup-model-apple")
+    openAdvanced(app)
+    reveal(app.buttons["v2t.storage.clearHistory"], in: app)
+    if delete.exists { deleteModel() }  // left by an earlier run: start from nothing downloaded
+    openSettings(app)
+    XCTAssertFalse(tidy.label.contains("Faster cleanup"), tidy.label)
 
-    local.tap()
-    XCTAssertTrue(local.isSelected, "picking the model checks it while it downloads")
-    shot("41-cleanup-model-getting-ready")
-    // download, check, unpack and the first load (on the Simulator's CPU)
-    XCTAssertTrue(delete.waitForExistence(timeout: 600), app.debugDescription)
+    tidy.tap()
+    let faster = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Faster cleanup'")).firstMatch
+    XCTAssertTrue(faster.waitForExistence(timeout: 5), app.debugDescription)
+    faster.tap()
+    // download, check, unpack and the first load (on the Simulator's CPU), each on a line under the row
+    let preparing = app.staticTexts["v2t.cleanupModel.preparing"]
+    XCTAssertTrue(preparing.waitForExistence(timeout: 600), app.debugDescription)
+    XCTAssertTrue(tidy.label.contains("Faster cleanup"), "the row says so while it gets ready: \(tidy.label)")
+    shot("41-tidy-faster-getting-ready")
+    XCTAssertTrue(preparing.waitForNonExistence(timeout: 600), app.debugDescription)
     XCTAssertFalse(app.descendants(matching: .any)["v2t.cleanupModel.failed"].exists, app.debugDescription)
-    XCTAssertTrue(local.isSelected)
-    reveal(delete, in: app)
-    shot("42-cleanup-model-picked")
+    XCTAssertTrue(tidy.label.contains("Faster cleanup"), tidy.label)
+    shot("42-tidy-faster")
 
-    delete.tap()
-    let confirm = app.buttons["Delete"].firstMatch
-    XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-    confirm.tap()
-    XCTAssertTrue(delete.waitForNonExistence(timeout: 10))
-    XCTAssertFalse(local.isSelected)
-    XCTAssertTrue(app.buttons["v2t.cleanupModel.apple"].isSelected || !app.buttons["v2t.cleanupModel.apple"].isEnabled)
+    openAdvanced(app)
+    reveal(delete, in: app)
+    shot("43-storage-with-faster-cleanup")
+    deleteModel()
+    openSettings(app)
+    XCTAssertFalse(tidy.label.contains("Faster cleanup"), tidy.label)
   }
 }

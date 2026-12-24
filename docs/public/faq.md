@@ -8,7 +8,7 @@ The menu says **Ready**, or `v2t status` starts with `idle`. `loading-stt` and `
 
 Check Microphone and Accessibility access for your terminal or **Voice2Text**, whichever you launch. Set System Settings → Keyboard → **Press 🌐 key to** to **Do Nothing**. Hold Fn while speaking; a quick tap does not start dictation.
 
-If Fn opens the emoji picker, the menu's **Globe Key** row opens that setting. To keep Fn for emoji, choose Right Command under **General › Dictation › Key** instead.
+If Fn opens the emoji picker, the menu's **Globe key** card opens that setting. To keep Fn for emoji, choose Right Command under **General › Dictation › Key** instead.
 
 ## The install used Python 3.14
 
@@ -20,7 +20,7 @@ uv tool install --reinstall --python 3.13 --compile-bytecode voice2text
 
 ## It records, but does not paste
 
-Click a text field before releasing Fn and check Accessibility permission. Recover the result from the last-transcription row in the menu (a click copies it, or ⌘C with the menu open) or:
+Click a text field before releasing Fn and check Accessibility permission. Recover the result from **Last dictation** in the menu (a click copies it, or ⌘C with the menu open) or:
 
 ```bash
 v2t history --last 1
@@ -30,7 +30,7 @@ Copy the displayed cleaned text and paste it into the intended field.
 
 ## The microphone is silent or the text is nonsense
 
-Speak while watching System Settings → Sound → Input. The menu bar's **Input** row always names the active microphone, and if a recording hears almost no speech-level sound (for example a Bluetooth headset whose call link dropped), a **⚠︎** warning card appears under the menu header until the next good recording; clicking either opens Sound → Input. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
+Speak while watching System Settings → Sound → Input. The menu's **Microphone** tile names the one in use, and if a recording hears almost no speech-level sound (for example a Bluetooth headset whose call link dropped), a warning card appears in the menu until the next good recording; clicking either opens Sound → Input. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
 
 To retry the last recording (or any of the last 10 in `~/.v2t/run/recordings/`, named with their UTC timestamp and history id):
 
@@ -42,13 +42,13 @@ v2t transcribe ~/.v2t/run/last-recording.wav
 
 ## The menu switch says another engine is running
 
-If a terminal `v2t` process is running alongside the menu app, or left `~/.v2t/run/v2t.lock` behind after its terminal closed, click **Take over** in the menu bar. Voice2Text stops the old engine and starts its own.
+If a terminal `v2t` process is running alongside the menu app, or left `~/.v2t/run/v2t.lock` behind after its terminal closed, click the card that says so in the menu. Voice2Text stops the old engine and starts its own.
 
 <!-- FAQ dates: Created 2026-12-14; Updated 2026-12-16; Verified 2026-12-16 against v2t/config.py, v2t/native/AppWindow.swift and v2t/native/Voice2Text.swift at bcab23c (0.8.2). -->
 
 ## Cleanup did not run in my terminal or editor
 
-That is the default. With cleanup on, **By app** (`cleanup.per_app = true`) gives terminals, code editors and coding-agent desktop apps your words as heard, so commands and prompts stay verbatim and skip cleanup's wait, while chat, email and browsers are cleaned; new installs start this way from 0.8.2. To change it for the app in front, use the **For \<App\>** control in the menu or `v2t config set cleanup.apps.<app> cleanup`. To clean up everywhere, choose **Every app** under **Models › Cleanup** in the Voice2Text window, or turn off **Choose Mode by App** under **More › Settings**. See [Per-app cleanup](guide.md#per-app-cleanup).
+That is the default. With cleanup on, **By app** (`cleanup.per_app = true`) gives terminals, code editors and coding-agent desktop apps your words as heard, so commands and prompts stay verbatim and skip cleanup's wait, while chat, email and browsers are cleaned; new installs start this way from 0.8.2. To change it for the app in front, use **For \<App\>** under **Cleanup** in the menu or `v2t config set cleanup.apps.<app> cleanup`. To clean up everywhere, choose **Every app** under **Models › Cleanup** in the Voice2Text window, or turn off **Choose Mode by App** under **More › Quick Settings**. See [Per-app cleanup](guide.md#per-app-cleanup).
 
 ## Cleanup changed what I said
 
@@ -56,11 +56,11 @@ Compare the raw and cleaned text with `v2t history --last 1 --raw`. Try casual m
 
 ## Permissions keep being requested
 
-Check for two copies of **Voice2Text**, often in `/Applications` and `~/Applications`. The menu identifies a second copy. Keep one, then grant permissions again. **Reset Permissions** in the menu can clear an old grant after an app update.
+Check for two copies of **Voice2Text**, often in `/Applications` and `~/Applications`. The menu identifies a second copy. Keep one, then grant permissions again. **Reset permissions** in the menu can clear an old grant after an app update.
 
 ## The bubble is misplaced or missing
 
-Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Native Mac apps expose the cursor on their own. Chromium browsers and Electron apps such as Slack and VS Code keep their accessibility tree off for speed until an assistive tool asks, so `v2t` asks when you dictate; on the first dictation into a cold Electron app the bubble can start at the fallback position and move to the cursor once the app builds its tree (~2 s). Live words are off by default; enable **More › Settings → Live Words in Bubble (Experimental)** to try the preview.
+Choose **Pill → Near text cursor**, **Bottom of screen** or **Off** in the menu. If an app does not expose its text cursor, the bubble uses a fallback position. Native Mac apps expose the cursor on their own. Chromium browsers and Electron apps such as Slack and VS Code keep their accessibility tree off for speed until an assistive tool asks, so `v2t` asks when you dictate; on the first dictation into a cold Electron app the bubble can start at the fallback position and move to the cursor once the app builds its tree (~2 s). Live words are off by default; enable **More › Quick Settings → Live Words in Bubble (Experimental)** to try the preview.
 
 ## Does the bubble change anything in the apps I dictate into?
 
@@ -84,7 +84,7 @@ Well down to moderate noise, and worse on a loud Underground platform. [Benchmar
 
 ## What models does v2t use on an iPhone? { #what-would-v2t-on-an-iphone-use }
 
-iPhones that can run Apple Intelligence use **Cohere Transcribe 2 Nano** (454 MB) on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3**, with dictionary replacements. Where Cohere Nano is the default, **Settings › Advanced › Speech model** also offers **NVIDIA Nemotron Unified ASR 0.6B** (627 MB), the default before it: up to 0.2 s quicker, but on 90 real dictations, tested on a Mac, a fifth fewer of Cohere Nano's words differed from Wispr Flow's transcript. From app 1.3, either can download **Faster cleanup** (Qwen2.5 0.5B, 584 MB) in **Settings › Advanced › Cleanup model**: about twice as fast as Apple Intelligence, but it leaves more filler words in. Liquid AI's LFM2.5-350M was tried too and rewrote 21.5% of what was said, against 3.4% for Qwen2.5 0.5B ([#67](https://github.com/lucharo/voice2text/issues/67)). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
+iPhones that can run Apple Intelligence use **Cohere Transcribe 2 Nano** (454 MB) on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3**, with dictionary replacements. Where Cohere Nano is the default, **Settings › Advanced › Speech model** also offers **NVIDIA Nemotron Unified ASR 0.6B** (627 MB), the default before it: up to 0.2 s quicker, but on 90 real dictations, tested on a Mac, a fifth fewer of Cohere Nano's words differed from Wispr Flow's transcript. From app 1.3, either can download **Faster cleanup** (Qwen2.5 0.5B, 584 MB) in **Settings › Tidy punctuation** (in 1.3, **Settings › Advanced › Cleanup model**): about twice as fast as Apple Intelligence, but it leaves more filler words in. Liquid AI's LFM2.5-350M was tried too and rewrote 21.5% of what was said, against 3.4% for Qwen2.5 0.5B ([#67](https://github.com/lucharo/voice2text/issues/67)). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
 
 <!-- FAQ dates: Created 2026-12-16; Updated 2026-12-16; Verified 2026-12-16 against #92 Stage 4 (M4 Pro 666-846 ms vs 59-129 ms MLX) and #343/#350. -->
 

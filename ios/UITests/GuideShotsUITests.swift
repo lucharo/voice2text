@@ -49,7 +49,7 @@ import XCTest
 
   /// Leaves no microphone session on for the next test.
   private func endMicSession() {
-    openDictation(app)
+    openSettings(app)
     let warm = app.switches["v2t.warm"].firstMatch
     revealAbove(warm, in: app)
     if "\(warm.value ?? "")" == "1" { warm.switches.firstMatch.tap() }

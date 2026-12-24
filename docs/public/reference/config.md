@@ -122,7 +122,7 @@ v2t config set cleanup.apps.Slack default
 
 ### Live reload
 
-The menu's **Transcription**, **Cleanup**, **For \<App\>** and **More › Settings** controls apply in place once any active dictation finishes: a new model replaces only that model, and other settings apply with no reload. A new `audio.sample_rate` restarts the engine. After editing `config.toml` by hand (or via `v2t config set`), restart the engine or send `SIGHUP` (`kill -HUP <pid>`, using `pid` from `~/.v2t/run/status.json`).
+The menu's **Speech**, **Cleanup**, **For \<App\>** and **More › Quick Settings** controls apply in place once any active dictation finishes: a new model replaces only that model, and other settings apply with no reload. A new `audio.sample_rate` restarts the engine. After editing `config.toml` by hand (or via `v2t config set`), restart the engine or send `SIGHUP` (`kill -HUP <pid>`, using `pid` from `~/.v2t/run/status.json`).
 
 ??? note "Preview language codes"
 
@@ -143,7 +143,7 @@ The coming Swift engine will not include `whisper`, `parakeet` (MLX) or Parakeet
 
 ## Cleanup models { #cleanup-models }
 
-The MLX default is `mlx-community/Qwen3.5-0.8B-4bit`. The Ollama default is `qwen3:4b-instruct-2507-q4_K_M`; pull it with `ollama pull qwen3:4b-instruct-2507-q4_K_M` before use.
+The MLX default is `lucharo/v2t-cleanup-0.8B-4bit`, Qwen3.5 0.8B fine-tuned for v2t's casual cleanup; `mlx-community/Qwen3.5-0.8B-4bit` was the default before it. The Ollama default is `qwen3:4b-instruct-2507-q4_K_M`; pull it with `ollama pull qwen3:4b-instruct-2507-q4_K_M` before use.
 
 `apple` uses Apple's on-device model (Apple Intelligence) through the menu app; it needs macOS 26 with Apple Intelligence turned on, and the menu's **Cleanup** list shows **Apple Intelligence (on this Mac)** only on such a Mac. It ignores `cleanup.model`, downloads nothing, and gets the same prompt and word guards as the other models. On an M1 Pro over 600 clips it kept 99.21% of words with the lowest formatted WER of the cleanup models (25.65% on Earnings22), but took 1.19 s per clip at the median against 0.17 s for the default ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)). If Apple Intelligence is unavailable, a dictation keeps the words as heard and `v2t.log` says why.
 
