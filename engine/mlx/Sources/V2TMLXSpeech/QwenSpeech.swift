@@ -12,7 +12,18 @@ public actor QwenSpeech: SpeechModel {
   private let model: Qwen3ASRModel
 
   /// `folder` holds `HubModel.qwenASR`. The first load writes the `tokenizer.json` that model comes without into it.
-  public init(model folder: URL) async throws { model = try await Qwen3ASRModel.fromModelDirectory(folder) }
+  public init(model folder: URL) async throws {
+    // MLXAudioSTT prints where it wrote it, and standard output is for what was said.
+    fflush(nil)
+    let output = dup(STDOUT_FILENO)
+    dup2(STDERR_FILENO, STDOUT_FILENO)
+    defer {
+      fflush(nil)
+      dup2(output, STDOUT_FILENO)
+      close(output)
+    }
+    model = try await Qwen3ASRModel.fromModelDirectory(folder)
+  }
 
   public func transcribe(_ samples: [Float]) -> String {
     cutter.ranges(in: samples)
