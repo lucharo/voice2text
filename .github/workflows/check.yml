@@ -55,7 +55,7 @@ jobs:
           V2T_PYTHON: /usr/bin/python3
 
   native:
-    runs-on: macos-latest
+    runs-on: macos-26  # the same system as macos-latest, whose queue GitHub often cancelled before a Mac came free (24 Dec 2026)
     steps:
       - uses: actions/checkout@v5
       - run: zsh tests/release-tag-check.zsh
