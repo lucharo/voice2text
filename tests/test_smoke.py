@@ -4901,7 +4901,8 @@ class V2TSmokeTests(unittest.TestCase):
             voice.paste_to_cursor("dictated")
             voice.restore_clipboard()
 
-        pasteboard.clearContents.assert_called_once()
+        pasteboard.prepareForNewContentsWithOptions_.assert_called_once()
+        pasteboard.clearContents.assert_not_called()
         pasteboard.writeObjects_.assert_not_called()
 
     class _Item:
@@ -4947,12 +4948,16 @@ class V2TSmokeTests(unittest.TestCase):
             return list(self.items)
 
         def clearContents(self):
-            self.items, self.changes = [], self.changes + 1
+            self.items, self.changes, self.options = [], self.changes + 1, 0
+
+        def prepareForNewContentsWithOptions_(self, options):
+            self.clearContents()
+            self.options = options
 
         def setString_forType_(self, text, kind):
-            item = self.item_class.alloc().init()
-            item.setData_forType_(text, kind)
-            self.items = [item]
+            if not self.items:
+                self.items = [self.item_class.alloc().init()]
+            self.items[0].setData_forType_(text, kind)
             return True
 
         def writeObjects_(self, items):
@@ -4968,6 +4973,30 @@ class V2TSmokeTests(unittest.TestCase):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
         self.addCleanup(voice.restore_clipboard)
         return voice, board
+
+    def test_a_dictation_on_the_clipboard_is_not_for_clipboard_managers_or_other_devices(self):
+        voice, board = self._clipboard("copied earlier")
+        password, only_this_mac = "org.nspasteboard.ConcealedType", 1
+        seen = []
+
+        def press():
+            seen.append((dict(board.items[0].data), board.options))
+
+        voice._paste(board, "dictated", press)
+        voice.restore_clipboard()
+        seen.append((dict(board.items[0].data), board.options))
+        board.copy("hunter2")
+        board.setString_forType_("", password)
+        voice._paste(board, "again", lambda: None)
+        voice.restore_clipboard()
+        seen.append((dict(board.items[0].data), board.options))
+
+        self.assertEqual(list(seen[0][0])[0], "org.nspasteboard.TransientType", "the text is never there without it")
+        self.assertEqual(seen, [
+            ({"org.nspasteboard.TransientType": "", board.TEXT: "dictated"}, only_this_mac),
+            ({board.TEXT: "copied earlier"}, 0),
+            ({board.TEXT: "hunter2", password: ""}, only_this_mac),
+        ])
 
     def test_an_app_slow_to_take_the_paste_still_gets_the_dictation(self):
         # #276: v2t put the old clipboard back 0.3 s after Cmd+V, so an app that read the
@@ -11110,6 +11139,35 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(record["input_switched_to"], "MacBook Pro Microphone")
         self.assertEqual(record["rate_segments"], [[0.0, 16000], [2.0, 48000]])
         self.assertEqual((record["measured_rate"], record["rate_mismatch"]), (48000, True))
+
+    def test_a_microphone_that_gives_nothing_is_told_while_it_records(self):
+        voice, _tap = self._tapper()
+        clock, notices = app.time.perf_counter, []
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        voice.input_device = "AirPods"
+        silence = np.zeros((160, 1), dtype=np.float32)
+        room = np.full((160, 1), 0.0003, dtype=np.float32)
+
+        for block in (silence, silence, silence, silence, room, silence):  # 2 s, 4 s, ...
+            clock.return_value += 2.0
+            voice._take_block(block)
+            voice._check_input()
+            notices.append(config.read_status().get("notice"))
+
+        told = "No sound from AirPods"
+        self.assertEqual(notices, [None, told, told, told, None, None])
+        self.assertEqual(config.read_status()["state"], "recording")
+
+    def test_undo_remembers_whether_the_microphone_gave_sound(self):
+        for level, sound in ((0.0, False), (0.0003, True)):
+            blocks = [np.full((160, 1), level, dtype=np.float32)]
+            self.assertEqual(app.Capture(blocks).has_sound, sound, "audio from elsewhere is looked at")
+            self.assertEqual(app.Capture(app.Capture(blocks)).has_sound, sound)
+        capture = app.Capture()
+        capture.append(blocks[0])
+        capture.has_sound = True
+        self.assertTrue(app.Capture(capture).has_sound)
 
     def test_a_new_default_input_beside_the_one_recording_claims_no_switch(self):
         voice, _tap = self._tapper()

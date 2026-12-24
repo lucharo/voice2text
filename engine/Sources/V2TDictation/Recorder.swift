@@ -287,6 +287,25 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     publish(.recording)
     inUse = equipment
     writing = Task(priority: .userInitiated) { [self, equipment] in await write(take, with: equipment) }
+    // a Bluetooth headset takes up to 2 s to give its first sound
+    queue.asyncAfter(deadline: .now() + 3) { [self] in checkSound(of: take) }
+  }
+
+  /// Says that the microphone gives nothing for as long as it does, not only once everything is said.
+  private func checkSound(of take: Take) {
+    guard take === self.take, !take.isFinished else { return }
+    let name = take.facts.switchedTo ?? take.facts.microphone ?? "the microphone", text = "No sound from \(name)"
+    if take.hasSound {
+      guard notice == text else { return }
+      notice = ""
+      return publish(.recording)
+    }
+    if notice.isEmpty {
+      log("\(text) since the recording began")
+      notice = text
+      publish(.recording)
+    }
+    queue.asyncAfter(deadline: .now() + 0.5) { [self] in checkSound(of: take) }
   }
 
   private func stop() {
