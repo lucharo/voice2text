@@ -119,6 +119,31 @@ import XCTest
     shot("16-history-heard")
   }
 
+  /// iOS ends v2t while it records: what was said is transcribed at the next launch, into History.
+  func testADictationCutShortByIOSIsInHistoryAtTheNextLaunch() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication.v2t()
+    app.launchEnvironment["V2T_FIXTURE_AUDIO"] = Self.fixture
+    app.launch()
+    downloadModelIfNeeded(app)
+    let before = historyCount(app)
+
+    app.openFromTheKeyboard()
+    XCTAssertTrue(app.buttons["Stop and stay here"].waitForExistence(timeout: 60), app.debugDescription)
+    sleep(6)  // the clip is 3 s, and the recording is saved every 3 s
+    app.terminate()
+    app.launch()
+
+    XCTAssertTrue(modelReady(app).waitForExistence(timeout: 120))
+    XCTAssertEqual(historyCount(app), before + 1)
+    let newest = app.descendants(matching: .any)["v2t.history.text"].firstMatch
+    XCTAssertTrue(newest.waitForExistence(timeout: 60), app.debugDescription)
+    let heard = NSPredicate(format: "label CONTAINS[c] 'keyboard'")
+    XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: heard, evaluatedWith: newest)], timeout: 60), .completed, app.debugDescription)
+    XCTAssertFalse(app.descendants(matching: .any)["v2t.history.unfinished"].exists)
+    shot("17-cut-short-in-history")
+  }
+
   /// With no warm session the keyboard records and transcribes by itself (#243): the mic key shows the recording strip
   /// instead of opening v2t, Done types the text with the dictionary's replacement, and History keeps it. The clip
   /// stands in for the keyboard's microphone (V2T_KEYBOARD_FIXTURE_AUDIO), so the Simulator never records the room.

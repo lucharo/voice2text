@@ -112,6 +112,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     } else {
       KeyboardLogStore.removeFetchCopy()
     }
+    ExportFiles.remove(HistoryJSONL.prefix)
+    ExportFiles.remove(KeyboardLogExport.prefix)
     if env["V2T_RESET_KEYBOARD_LOG"] == "1" {
       Settings.shared.keyboardDebugLogUntil = nil
       Settings.shared.keyboardDebugLogKeptOn = false
@@ -176,9 +178,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
           let env = ProcessInfo.processInfo.environment
           if env["V2T_LAYOUT"] == nil, env["V2T_ICLOUD_PREVIEW"] == nil { iCloud.start() }
         }
-        .onOpenURL { url in
-          if url.scheme == "v2t", url.host == "dictate" { dictation.handleKeyboardLaunch() }
-        }
+        .onOpenURL { dictation.opened($0) }
         .task {
           await dictation.loadModelIfOnDevice()  // downloads only when the user taps Download (#124)
           history.takeKeyboardDictations()
@@ -611,6 +611,7 @@ struct KeyboardLogSection: View {
       Button("Clear log", role: .destructive) {
         if let dir { KeyboardLogStore.clear(in: dir) }
         KeyboardLogStore.removeFetchCopy()
+        ExportFiles.remove(KeyboardLogExport.prefix)
         size = 0
       }
       .disabled(size == 0)
@@ -632,13 +633,20 @@ struct KeyboardLogSection: View {
 
 /// The log's two files joined into one, oldest events first, for the share sheet.
 struct KeyboardLogExport: Transferable {
+  static let prefix = "v2t-keyboard-log-"
+
   static var transferRepresentation: some TransferRepresentation {
     FileRepresentation(exportedContentType: .plainText) { _ in
       guard let dir = KeyboardLogStore.groupDirectory else { throw CocoaError(.fileNoSuchFile) }
-      let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
-      let url = FileManager.default.temporaryDirectory.appending(path: "v2t-keyboard-log-\(stamp).jsonl")
-      try KeyboardDebugLog.merged(in: dir).write(to: url)
-      return SentTransferredFile(url)
+      return SentTransferredFile(try write(KeyboardDebugLog.merged(in: dir), to: FileManager.default.temporaryDirectory))
     }
+  }
+
+  static func write(_ log: Data, to directory: URL, now: Date = Date()) throws -> URL {
+    ExportFiles.remove(prefix, in: directory)
+    let stamp = now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
+    let url = directory.appending(path: "\(prefix)\(stamp).jsonl")
+    try log.write(to: url, options: [.atomic, .completeFileProtection])
+    return url
   }
 }

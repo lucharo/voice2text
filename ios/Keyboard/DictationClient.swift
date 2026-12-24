@@ -113,7 +113,7 @@ import UIKit
     switch state {
     case .idle:
       newRequest()
-      DictationChannel.post(DictationChannel.start)
+      DictationChannel.askToStart(in: defaults)
     case .listening:
       stampDocument()  // the field the user is in when they stop is where the text goes
       DictationChannel.post(DictationChannel.stop)
@@ -183,6 +183,7 @@ import UIKit
   /// Types the result once, and only the answer to the latest request.
   private func changed() {
     onState?(state)
+    if DictationChannel.takeFailure(of: requestId, from: defaults) { onNotice?(LocalDictation.keptMessage) }
     let id = defaults.string(forKey: DictationChannel.resultIdKey) ?? ""
     guard !id.isEmpty, id == defaults.string(forKey: DictationChannel.requestIdKey),
           id != defaults.string(forKey: DictationChannel.deliveredIdKey),
@@ -203,7 +204,7 @@ import UIKit
     while let r = responder {
       if r.isKind(of: UIApplication.self), r.responds(to: sel) {
         let fn = unsafeBitCast(r.method(for: sel), to: OpenFn.self)
-        fn(r, sel, DictationChannel.url as NSURL, [:] as NSDictionary, nil)
+        fn(r, sel, DictationChannel.url(request: requestId) as NSURL, [:] as NSDictionary, nil)
         return
       }
       responder = r.next
