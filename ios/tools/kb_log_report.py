@@ -79,7 +79,7 @@ class AppText:
     if the text catches up."""
 
     def __init__(self) -> None:
-        self.checks = self.missing = 0
+        self.checks = self.missing = self.unclear = 0
         self.forget()
 
     def forget(self) -> None:
@@ -100,10 +100,12 @@ class AppText:
             self.expected -= 1
         self.edited = t
 
-    def host(self, chars: int, t: float) -> None:
+    def host(self, chars: int, t: float, moved: bool) -> None:
         if chars >= HOST_CHARS:
             return
-        if self.expected is not None and chars != self.expected and t - self.edited > APP_EDIT_MS:
+        if self.expected is not None and chars != self.expected and (moved or t - self.edited > APP_EDIT_MS):
+            # the cursor went back a letter or two right after we typed: a tap, or a letter the app did not keep
+            self.unclear += t - self.edited <= APP_EDIT_MS and 0 < self.expected - chars <= APP_SHORT
             self.forget()
         self.read(chars)
 
@@ -240,6 +242,7 @@ class Report:
     letters_unsent: int = 0
     app_checks: int = 0  # key lines whose text length could be compared with what was sent
     app_missing: int = 0  # letters sent that the app's text did not keep
+    app_unclear: int = 0  # times the cursor went back right after a letter: a tap, or a letter not kept
     exercises: ExerciseReport | None = None
 
 
@@ -655,7 +658,7 @@ def analyse(events: list[dict]) -> Report:
             pending_offer = None
         if not backdated_swipe:
             last_t = t
-        if e in ("key", "act"):
+        if e in ("key", "act", "appear"):
             r.letters_unsent += unsent
             unsent = False
         if e == "ins":
@@ -664,7 +667,7 @@ def analyse(events: list[dict]) -> Report:
         elif e == "del":
             app.delete(t)
         elif e == "host":
-            app.host(ev.get("chars", 0), t)
+            app.host(ev.get("chars", 0), t, moved=ev.get("kind") == "selection")
         elif e in ("appear", "field", "skip", "cursor"):
             app.forget()
         elif e == "key":
@@ -897,7 +900,9 @@ def analyse(events: list[dict]) -> Report:
             burst = []
         if t == t and t != float("inf"):
             burst.append(t)
-    r.app_checks, r.app_missing = app.checks, app.missing
+    r.touches_unfinished += len(down_now)
+    r.letters_unsent += unsent
+    r.app_checks, r.app_missing, r.app_unclear = app.checks, app.missing, app.unclear
     return r
 
 
@@ -983,7 +988,7 @@ def text_report(r: Report) -> str:
                 f"  {n}, cancelled by iOS {r.lost_cancelled}; the recognisers each went to (class:state):"]
         out += [f"    {by}: {k}" for by, k in r.lost.most_common()]
     if r.touches:
-        app = f"{r.app_missing} not in the app's text (looked {r.app_checks} times)" if r.app_checks else "the app's text was not logged"
+        app = f"{r.app_missing} not in the app's text (looked {r.app_checks} times, {r.app_unclear} unclear)" if r.app_checks else "the app's text was not logged"
         out += ["", "From touch to letter",
                 f"  {r.touches} touches reached the keys, {sum(r.lost.values())} did not; "
                 f"iOS cancelled {r.touches_cancelled}, {r.touches_unfinished} have no lift",
@@ -1115,7 +1120,7 @@ def json_report(r: Report) -> dict:
         "lost_touches": {"by": dict(r.lost), "cancelled": r.lost_cancelled},
         "touch_to_letter": {"touches": r.touches, "never_reached_keys": sum(r.lost.values()), "cancelled": r.touches_cancelled,
                             "no_lift": r.touches_unfinished, "letters_due": r.letters_due, "letters_typed": r.letters_typed,
-                            "not_sent": r.letters_unsent, "app_checks": r.app_checks, "not_in_app": r.app_missing},
+                            "not_sent": r.letters_unsent, "app_checks": r.app_checks, "not_in_app": r.app_missing, "app_unclear": r.app_unclear},
         "exercises": exercise_json(r.exercises) if r.exercises else None,
     }
 

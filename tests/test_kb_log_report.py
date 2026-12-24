@@ -717,10 +717,25 @@ class ExerciseTests(unittest.TestCase):
                {"t": 850, "e": "lost", "p": [1, 1], "cancelled": True, "by": ""},
                {"t": 900, "e": "down", "n": 9, "key": "letters-h"}, {"t": 2000, "e": "appear"}]
         self.assertEqual(self.funnel(ev), {"touches": 9, "never_reached_keys": 1, "cancelled": 1, "no_lift": 1, "letters_due": 6,
-                                           "letters_typed": 5, "not_sent": 1, "app_checks": 4, "not_in_app": 0})
+                                           "letters_typed": 5, "not_sent": 1, "app_checks": 4, "not_in_app": 0, "app_unclear": 0})
         self.assertIn("From touch to letter\n  9 touches reached the keys, 1 did not; iOS cancelled 1, 1 have no lift\n"
-                      "  6 letters due, 5 typed, 1 of those not sent to the app; 0 not in the app's text (looked 4 times)",
+                      "  6 letters due, 5 typed, 1 of those not sent to the app; 0 not in the app's text (looked 4 times, 0 unclear)",
                       rep.text_report(rep.analyse(ev)))
+
+    def test_the_last_touch_and_letter_of_a_log_count_too(self):
+        ev = self.letters("ab", [0, 1], sent={0}) + [{"t": 400, "e": "down", "n": 3, "key": "letters-c"}]
+        f = self.funnel(ev)
+        self.assertEqual((f["not_sent"], f["no_lift"]), (1, 1))
+        f = self.funnel(ev + [{"t": 900, "e": "appear"}, {"t": 950, "e": "disappear"}])  # counted once
+        self.assertEqual((f["not_sent"], f["no_lift"]), (1, 1))
+
+    def test_the_cursor_moved_back_right_after_a_letter_is_unclear_not_missing(self):
+        ev = self.letters("ab", [0, 1]) + [{"t": 300, "e": "host", "kind": "selection", "chars": 1}]
+        f = self.funnel(ev + self.letters("cd", [1, 2], t=400, n0=3))
+        self.assertEqual((f["not_in_app"], f["app_unclear"]), (0, 1))
+        ev[-1]["kind"] = "text"  # the app's own text is a letter short, and stays so
+        f = self.funnel(ev + self.letters("cd", [1, 2], t=400, n0=3))
+        self.assertEqual((f["not_in_app"], f["app_unclear"]), (1, 0))
 
     def missing(self, ev):
         f = self.funnel(ev)
