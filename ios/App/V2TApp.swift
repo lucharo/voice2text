@@ -355,11 +355,14 @@ struct MicrophoneLabel: View {
   }
 }
 
-/// What v2t keeps on the device, with a button to remove each: the speech model, and the dictation history.
+/// What v2t keeps on the device, with a button to remove each: the speech model, Faster cleanup once any of it is
+/// downloaded, and the dictation history.
 struct StorageRows: View {
   @EnvironmentObject var dictation: DictationService
   @EnvironmentObject var history: History
+  @EnvironmentObject var cleanup: LocalCleanupService
   @State private var confirmModel = false
+  @State private var confirmCleanup = false
   @State private var confirmHistory = false
 
   static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
@@ -378,6 +381,20 @@ struct StorageRows: View {
           Text("Dictation stops working until you download it again (\(dictation.recommendation.downloadMB) MB).")
         }
     }
+    if cleanup.bytes > 0, !cleanup.phase.isBusy {
+      VStack(alignment: .leading, spacing: 4) {
+        LabeledContent(Recommendation.localCleanupName, value: cleanup.isReady ? Self.size(cleanup.bytes) : "\(Self.size(cleanup.bytes)), incomplete")
+          .accessibilityIdentifier("v2t.storage.cleanup")
+        Button("Delete faster cleanup", role: .destructive) { confirmCleanup = true }
+          .accessibilityIdentifier("v2t.storage.deleteCleanup")
+          .confirmationDialog("Delete faster cleanup?", isPresented: $confirmCleanup, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { cleanup.delete() }
+          } message: {
+            Text(afterCleanup)
+          }
+        if case .failed(let why) = cleanup.phase { Text(why).font(.footnote).foregroundStyle(.red) }
+      }
+    }
     VStack(alignment: .leading, spacing: 4) {
       LabeledContent("Dictations", value: !history.hasFiles ? "None" : "\(history.items.count) · \(Self.size(history.bytes))")
         .accessibilityIdentifier("v2t.storage.history")
@@ -391,6 +408,13 @@ struct StorageRows: View {
         }
     }
     if let e = dictation.storageError { Text(e).font(.footnote).foregroundStyle(.red) }
+  }
+
+  /// What deleting Faster cleanup changes: nothing but the space while something else, or nothing, tidies.
+  private var afterCleanup: String {
+    if cleanup.tidy(for: dictation.recommendation) != .faster { return "You can download it again (\(cleanup.model.downloadMB) MB)." }
+    return dictation.recommendation.cleanup == .appleIntelligence ? "Apple Intelligence tidies your dictations instead."
+      : "Your dictations get no cleanup until you download it again (\(cleanup.model.downloadMB) MB)."
   }
 }
 

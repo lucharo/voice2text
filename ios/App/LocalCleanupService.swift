@@ -7,7 +7,7 @@ import os
 
 private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup")
 
-/// The cleanup model the user can download in Advanced instead of Apple's (#343): whether it is on the device, its
+/// The cleanup model the user can download in Settings instead of Apple's (#343): whether it is on the device, its
 /// download and first load, picking it, deleting it, and the engine `Cleaner` runs through `LocalCleanupHook`.
 /// Apple's model stays the default; the downloaded one runs only when picked, or on a device with no Apple
 /// Intelligence to use instead.
@@ -72,6 +72,34 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     }
   }
 
+  /// What tidies dictations, as the user picks it in Settings.
+  enum Tidy: CaseIterable {
+    case off, apple, faster
+    var name: String {
+      switch self {
+      case .off: "Off"
+      case .apple: "Apple Intelligence"
+      case .faster: Recommendation.localCleanupName
+      }
+    }
+  }
+
+  /// The one in use, or Faster cleanup from the moment it is picked. Off where nothing can clean.
+  func tidy(for recommendation: Recommendation) -> Tidy {
+    guard settings.cleanupEnabled else { return .off }
+    if picked { return .faster }
+    return switch cleanup(for: recommendation) {
+    case .appleIntelligence: .apple
+    case .localModel: .faster
+    case .dictionaryOnly: .off
+    }
+  }
+
+  func setTidy(_ tidy: Tidy) {
+    settings.cleanupEnabled = tidy != .off
+    if tidy == .faster { pick() } else { unpick() }
+  }
+
   /// Picks the downloaded model: it runs from the next dictation when it is on the device (loaded now, so a model
   /// that cannot load says so here and Apple's model stays in use), otherwise once its download, which starts now,
   /// has finished.
@@ -89,10 +117,11 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     if isReady { prepare() } else { download() }
   }
 
-  /// Picks Apple's model: stops a download under way (a later one resumes it) and frees the model's memory. Its
-  /// files stay until deleted.
-  func pickApple() {
+  /// Goes back to Apple's model (or none): stops a download under way (a later one resumes it), drops why the last
+  /// one failed and frees the model's memory. Its files stay until deleted.
+  func unpick() {
     setPicked(false)
+    if case .failed = phase { phase = .idle }
     task?.cancel()
     engine?.unload()
   }
@@ -197,7 +226,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
   }
 
   /// The model would not load, whichever load it was (picking it, after its download, the mic warming up, or a
-  /// dictation): say so in Advanced, unpick it (the keyboard reads the pick) and stop using it, so Apple's model (or
+  /// dictation): say so in Settings, unpick it (the keyboard reads the pick) and stop using it, so Apple's model (or
   /// none) cleans instead until a Try again loads it.
   private func failLoad() {
     loadFailed = true
@@ -255,7 +284,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
   enum Failure: Error { case space(String) }
 
   static var loadFailedMessage: String {
-    "It couldn't load on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"). Try again, or delete it and download it again."
+    "It couldn't load on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"). Try again, or delete it in Advanced and download it again."
   }
 
   static func message(for error: Error) -> String {
