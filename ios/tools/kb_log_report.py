@@ -26,6 +26,9 @@ Reports:
   from a display link (the host app draws the typed text itself, maybe a frame later); from the start of the
   keyboard's handling to that frame; and the display link's frame period, which says whether the keyboard's
   frames ran at 120 Hz or 60 Hz (#237);
+- from touch to letter: fingers that landed on the keys, letters they should have typed, letters typed, letters
+  sent to the app, and letters the app's text did not keep (each `key` line has the length of the text before the
+  cursor), so a missing letter shows at the step that lost it. Counts only;
 - dictation start: from the mic key to the keyboard showing the recording panel (`dictation-state` listening);
 - exercises (the app's Debugging › Typing exercise, `exercise` lines): for the keyboard's events while each
   sentence was on screen, the words that ended up different from the sentence, whether autocorrect made the
@@ -59,7 +62,73 @@ EDGE_PT = 30  # iOS's edge gestures hold back touches this close to the left and
 # actions that type or edit, as KeyboardViewController logs them; shift, pages and the globe do neither
 TYPING_ACTS = {"space", "returnKey", "tab"}
 EDITING_ACTS = TYPING_ACTS | {"delete", "deleteWord"}
+CHARACTER_PAGES = ("letters", "numbers", "symbols")  # a character key's id is its page and character: "letters-a"
+HOST_CHARS = 160  # host lines count the text before the cursor up to this many characters
+APP_EDIT_MS = 1000  # a host line this long after our last edit is the user or the app, not our letter arriving
+APP_SHORT = 3  # text shorter than expected by more than this is the app's own change, not lost letters
 ZWJ = "\u200d"
+
+
+def is_character_key(key: str | None) -> bool:
+    return str(key or "").partition("-")[0] in CHARACTER_PAGES
+
+
+class AppText:
+    """How long the app's text before the cursor should be after our edits, against how long it was. An app can be a
+    letter behind for a moment, so letters count as missing once two readings in a row are short, and stop counting
+    if the text catches up."""
+
+    def __init__(self) -> None:
+        self.checks = self.missing = 0
+        self.forget()
+
+    def forget(self) -> None:
+        self.expected: int | None = None
+        self.short = self.counted = 0
+        self.edited = float("-inf")
+
+    def insert(self, ev: dict, t: float) -> None:
+        text = ev.get("text", "")
+        if any(unicodedata.category(c) in ("So", "Sk", "Mn", "Cf") for c in text):  # an emoji's length is not certain
+            self.forget()
+        elif self.expected is not None:
+            self.expected += len(text) or ev.get("chars", 0)
+        self.edited = t
+
+    def delete(self, t: float) -> None:
+        if self.expected is not None:
+            self.expected -= 1
+        self.edited = t
+
+    def host(self, chars: int, t: float) -> None:
+        if chars >= HOST_CHARS:
+            return
+        if self.expected is not None and chars != self.expected and t - self.edited > APP_EDIT_MS:
+            self.forget()
+        self.read(chars)
+
+    def key(self, before: int) -> None:
+        if before < 0:  # the app did not say
+            self.forget()
+            return
+        self.checks += self.expected is not None
+        self.read(before)
+
+    def read(self, chars: int) -> None:
+        short = 0 if self.expected is None else self.expected - chars
+        if short < 0 and -short <= self.counted:  # it was only late
+            self.missing += short
+            self.counted += short
+            short = 0
+        elif not 0 <= short <= APP_SHORT:
+            self.counted = short = 0
+        else:
+            gone = min(short, self.short)
+            self.missing += gone
+            self.counted += gone
+            short -= gone
+        self.short = short
+        self.expected = chars + short
 
 
 def is_extender(ch: str) -> bool:
@@ -161,6 +230,16 @@ class Report:
     stray: Counter = field(default_factory=Counter)  # stray lines: touches that landed off the keys, by view
     lost: Counter = field(default_factory=Counter)  # lost lines: touches on the keys the keys never got, by recognisers
     lost_cancelled: int = 0  # of those, how many iOS cancelled
+    # from touch to letter: fingers on the keys, those with no lift logged, letters they should have typed, key
+    # lines, and key lines that sent the app nothing
+    touches: int = 0
+    touches_cancelled: int = 0
+    touches_unfinished: int = 0
+    letters_due: int = 0
+    letters_typed: int = 0
+    letters_unsent: int = 0
+    app_checks: int = 0  # key lines whose text length could be compared with what was sent
+    app_missing: int = 0  # letters sent that the app's text did not keep
     exercises: ExerciseReport | None = None
 
 
@@ -543,6 +622,9 @@ def analyse(events: list[dict]) -> Report:
     phone_state: str | None = None  # from appear and power lines that carry lowPower and thermal
     word_downs: list[tuple[float, str]] = []  # the letter keys touched since the last other key: (t, letter)
     last_word: list[tuple[float, str]] = []  # the word before, which autocorrect may be about
+    down_now: set[int] = set()  # fingers whose lift is not logged yet
+    unsent = False  # a key line with nothing sent to the app yet
+    app = AppText()
 
     def zone(ev: dict) -> str | None:
         p = ev.get("p")
@@ -573,12 +655,32 @@ def analyse(events: list[dict]) -> Report:
             pending_offer = None
         if not backdated_swipe:
             last_t = t
+        if e in ("key", "act"):
+            r.letters_unsent += unsent
+            unsent = False
+        if e == "ins":
+            unsent = False
+            app.insert(ev, t)
+        elif e == "del":
+            app.delete(t)
+        elif e == "host":
+            app.host(ev.get("chars", 0), t)
+        elif e in ("appear", "field", "skip", "cursor"):
+            app.forget()
+        elif e == "key":
+            r.letters_typed += 1
+            if not ev.get("search"):  # emoji search types into the keyboard's own field
+                unsent = True
+                if "before" in ev:
+                    app.key(ev["before"])
         if e == "appear" or (e == "power" and "lowPower" in ev):
             phone_state = phone_state_name(ev) if "lowPower" in ev else None
         if e == "appear":
             r.sessions += 1
             width = ev.get("width", 0.0)
             lifted = delete_down = key_at = None
+            r.touches_unfinished += len(down_now)  # a new keyboard numbers its fingers afresh
+            down_now.clear()
             doc.reset("")
             pending_offer = None
         elif e == "skip":
@@ -659,6 +761,8 @@ def analyse(events: list[dict]) -> Report:
         elif e == "down":
             if ev.get("n") is not None:
                 swipe_lifts_by_n.pop(ev["n"], None)  # a fresh keyboard process reusing gesture numbers drops any stale entry
+                down_now.add(ev["n"])
+            r.touches += 1
             letter = str(ev.get("key", "")).removeprefix("letters-")
             if len(letter) == 1 and letter.isalpha() and letter != ev.get("key"):  # iPad's "letters-." ends a word
                 word_downs.append((t, letter))
@@ -670,8 +774,11 @@ def analyse(events: list[dict]) -> Report:
             delete_down = (t, z) if ev.get("key") == "delete" and z else None
         elif e == "up":
             z = zone(ev)
-            character = str(ev.get("key", "")).partition("-")[0] in ("letters", "numbers", "symbols")
-            lifted = (t, z) if ev.get("verdict") == "tap" and character and z and not rolled else None
+            lifted = (t, z) if ev.get("verdict") == "tap" and is_character_key(ev.get("key")) and z and not rolled else None
+            down_now.discard(ev.get("n"))
+            r.touches_cancelled += ev.get("verdict") == "cancelled"
+            if ev.get("verdict") in ("tap", "accent", "slide"):
+                r.letters_due += is_character_key(ev.get("liftKey" if ev["verdict"] == "slide" else "key"))
             rolled = False
             if ev.get("verdict") == "tap":
                 r.taps += 1
@@ -684,6 +791,7 @@ def analyse(events: list[dict]) -> Report:
                     swipe_lifts_by_n[n] = lift
         elif e == "rollover":
             r.rollovers += 1
+            r.letters_due += is_character_key(ev.get("key"))
             last_tap_up = t
             # the newer finger's lift types the older finger's key first, then its own: neither is timed
             lifted = None
@@ -789,6 +897,7 @@ def analyse(events: list[dict]) -> Report:
             burst = []
         if t == t and t != float("inf"):
             burst.append(t)
+    r.app_checks, r.app_missing = app.checks, app.missing
     return r
 
 
@@ -873,6 +982,12 @@ def text_report(r: Report) -> str:
         out += ["", "Touches on the keys that never reached them",
                 f"  {n}, cancelled by iOS {r.lost_cancelled}; the recognisers each went to (class:state):"]
         out += [f"    {by}: {k}" for by, k in r.lost.most_common()]
+    if r.touches:
+        app = f"{r.app_missing} not in the app's text (looked {r.app_checks} times)" if r.app_checks else "the app's text was not logged"
+        out += ["", "From touch to letter",
+                f"  {r.touches} touches reached the keys, {sum(r.lost.values())} did not; "
+                f"iOS cancelled {r.touches_cancelled}, {r.touches_unfinished} have no lift",
+                f"  {r.letters_due} letters due, {r.letters_typed} typed, {r.letters_unsent} of those not sent to the app; {app}"]
     out += ["", "Swipes", f"  {len(r.swipes)} decoded: " + ", ".join(f"{k} {v}" for k, v in outcomes.most_common())]
     typed = [s for s in r.swipes if s.applied]
     if typed:
@@ -998,6 +1113,9 @@ def json_report(r: Report) -> dict:
         "dropped_letters": [{"typed": a, "corrected": b, "letter": c, "gap_ratio": round(x, 2)} for a, b, c, x in r.dropped],
         "stray_touches": dict(r.stray),
         "lost_touches": {"by": dict(r.lost), "cancelled": r.lost_cancelled},
+        "touch_to_letter": {"touches": r.touches, "never_reached_keys": sum(r.lost.values()), "cancelled": r.touches_cancelled,
+                            "no_lift": r.touches_unfinished, "letters_due": r.letters_due, "letters_typed": r.letters_typed,
+                            "not_sent": r.letters_unsent, "app_checks": r.app_checks, "not_in_app": r.app_missing},
         "exercises": exercise_json(r.exercises) if r.exercises else None,
     }
 
