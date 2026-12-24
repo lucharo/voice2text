@@ -194,7 +194,7 @@ final class Hand: HotkeySource, @unchecked Sendable {
     }
   }
   func stop() { lock.withLock { isHeard = false } }
-  func keepOn() {}
+  func keepOn() -> Bool { lock.withLock { isAllowed } }
   func use(_ hotkey: Hotkey) { lock.withLock { keys.use(hotkey) } }
   func undo() { perform(lock.withLock { keys.undo(at: now) }) }
   func wake() -> Bool {

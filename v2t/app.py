@@ -78,6 +78,13 @@ MIC_REOPEN_WAIT_S = 0.3
 # turned back on (proved with a 2.5 s callback on macOS 26: off for good without the
 # re-enable, keys back at once with it). A handler slower than this is logged.
 SLOW_KEY_S = 0.25
+# A listener found off this many checks in a row (4 a second) does not come back by itself: in two
+# months of logs 33 of 36 were back within 2 checks, and the others stayed off until v2t was reopened.
+HOTKEY_OFF_CHECKS = 20
+HOTKEY_OFF = (
+    "macOS lets no key through to v2t. Quit v2t and open it again; if that does not help, turn it off and on "
+    "under System Settings, Privacy & Security, Accessibility."
+)
 # How long an Esc on the tap waits for the lifecycle lock before queueing its cancel:
 # more than a paste holds it (0.31 s in the log while the restore below ran inside it).
 ESC_LOCK_WAIT_S = 0.5
@@ -305,7 +312,6 @@ def _listener(
                 return True
             recover_shortcut()
             Quartz.CGEventTapEnable(tap, True)
-            logger.warning("The hotkey listener was off; turned it back on")
             return False
 
     options = {}
@@ -1050,6 +1056,7 @@ class VoiceToText:
         self.kept_audio_ts: str | None = None  # UTC ISO timestamp shared with its history row
         self.park_timer: threading.Timer | None = None
         self.warning = ""  # about the last dictation, shown until the next one
+        self.hotkey_off_checks = 0  # in a row that found the hotkey listener off
         self.shown = False  # the recording is past the hold threshold and visible
         self.chorded = False  # the hotkey was part of a shortcut, not a dictation
         self.hold_timer: threading.Timer | None = None
@@ -3631,7 +3638,7 @@ class VoiceToText:
                     self._check_input()
                     self._reopen_wake()
                     self._take_wake_candidate()
-                    getattr(listener, "ensure_enabled", lambda: True)()
+                    self._keep_hotkey_on(listener)
                     if self._should_restart_for_microphone():
                         self._restart_for_microphone()
                     if self._begin_reload():
@@ -3652,6 +3659,25 @@ class VoiceToText:
             raise
         finally:
             self.shutdown()
+
+    def _keep_hotkey_on(self, listener) -> None:
+        """Turn the hotkey listener back on if macOS turned it off, and say so once if it does not stay on: without
+        that, v2t looked ready for a day while no key reached it."""
+        if getattr(listener, "ensure_enabled", lambda: True)():
+            if self.hotkey_off_checks >= HOTKEY_OFF_CHECKS:
+                logger.info("The hotkey listener is on again")
+                if self.state == "error":
+                    self._set_state("idle")
+            self.hotkey_off_checks = 0
+            return
+        self.hotkey_off_checks += 1
+        if self.hotkey_off_checks == 1:
+            logger.warning("The hotkey listener was off; turned it back on")
+        elif self.hotkey_off_checks == HOTKEY_OFF_CHECKS:
+            logger.error(f"The hotkey listener does not stay on. {HOTKEY_OFF}")
+            _notify("v2t: the hotkey does not work", HOTKEY_OFF)
+        if self.hotkey_off_checks >= HOTKEY_OFF_CHECKS and self.state == "idle":
+            self._set_state("error", HOTKEY_OFF)
 
     def _handle_signal(self, signum=None, _frame=None):
         if self.stopping:
