@@ -42,6 +42,9 @@ public final class TypingEngine {
     // kept lowercase with straight apostrophes, as `learn` stores them, so either apostrophe matches
     didSet { if learned.contains(where: { $0.contains("’") || $0 != $0.lowercased() }) { learned = Set(learned.map(Self.shortcutKey)) } }
   }
+  /// Whether those words are kept past this keyboard (`onLearn`, `onNewWord`). False in password, one-time-code and
+  /// card fields, whatever the user's setting for learning: what they typed there goes nowhere.
+  public var keepsWords = true
   public var onLearn: ((String) -> Void)?
   /// A word the user kept that no word list knows ("marimo" over the correction "merino"), spelt as typed,
   /// for the keyboard to add to the v2t dictionary as a term.
@@ -805,7 +808,7 @@ public final class TypingEngine {
   /// Learned words are kept lowercase with straight apostrophes, so "we’re" and "we're" are one word.
   func learn(_ word: String) {
     let w = Self.shortcutKey(word)
-    guard learned.insert(w).inserted else { return }
+    guard learned.insert(w).inserted, keepsWords else { return }
     onLearn?(w)
     // a new word, not a real one kept as typed ("form") or a text-replacement shortcut kept unexpanded ("omw")
     if word.filter(\.isLetter).count >= 2, replacements[w] == nil, !suggester.isWord(word) { onNewWord?(word) }

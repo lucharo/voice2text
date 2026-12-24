@@ -96,7 +96,7 @@ and the keyboard records without leaving your app. It needs Full Access for this
 If you use the Nemotron or Cohere speech model, **Settings › Advanced › Dictate in the keyboard** lets you
 start and finish a dictation in the same field with **Keep the mic ready** off. If the keyboard
 can't use the microphone, it opens v2t as above. If you lock the screen or leave the app during
-an in-keyboard recording, the recording stops and is kept in History.
+an in-keyboard recording, the recording stops and is kept in History, and so is one you cancel while it records.
 
 A dictation recorded by v2t carries on when the screen locks, when you pull down Control Centre or Notification
 Centre, and when you switch apps, until you tap **Done** or **Cancel** on the v2t keyboard. v2t
@@ -205,9 +205,9 @@ turn it on yourself with **Keep the mic ready**, in v2t's **Settings** › **Dic
   to call quality while the session is on).
 - The session turns off 15 minutes after your last dictation. Change that with **Keep the mic
   ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
-  yourself, as below. A dictation still being transcribed by then is stopped with it.
-- To turn it off now, open v2t's **Settings** › **Dictation** and turn off **Keep the mic ready**. This also stops a dictation
-  still being transcribed, which is then lost. After that, dictating opens v2t again.
+  yourself, as below. A dictation still being transcribed by then is stopped with it and waits in **History**.
+- To turn it off now, open v2t's **Settings** › **Dictation** and turn off **Keep the mic ready**. A dictation under
+  way is finished and typed first. After that, dictating opens v2t again.
 
 ### What happens to your words
 
@@ -260,8 +260,9 @@ flowchart LR
   (é, ç, ñ).
 - **Storage**, in **Advanced**, shows the space the speech model and your dictations take, with **Delete speech
   model** and **Clear History**. History keeps text only. A recording is kept only until it is
-  transcribed: if you leave mid-dictation and iOS closes the keyboard before the text is ready, History
-  shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it.
+  transcribed: if iOS closes v2t or the keyboard mid-dictation, or the speech model fails, History
+  shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it. At most the last
+  three seconds you said are missing.
 
 <figure markdown>
   ![Cleanup model with Apple Intelligence ticked and Faster cleanup under it, then Storage: the speech model at 1.35 GB with Delete speech model, and Dictations with the line Text, and recordings not transcribed yet, then Clear History](images/iphone/storage.png){ width="340" }
@@ -351,7 +352,7 @@ back to your app and keep talking.
 
 **The text never appeared.** v2t types the text once, into the field where you tapped Done. You can
 go to the v2t app and back before then. If you left the field before the text arrived, or tapped
-Cancel while the app was recording, find the text in the app's **History**. Cancel after Done keeps nothing.
+Cancel while recording, find the text in the app's **History**. Cancel after Done keeps nothing.
 
 **The orange dot stays on.** The microphone session is waiting for your next dictation. Open v2t and
 turn off **Keep the mic ready**.

@@ -183,6 +183,7 @@ import UIKit
   /// Types the result once, and only the answer to the latest request.
   private func changed() {
     onState?(state)
+    if DictationChannel.takeFailure(of: requestId, from: defaults) { onNotice?(LocalDictation.keptMessage) }
     let id = defaults.string(forKey: DictationChannel.resultIdKey) ?? ""
     guard !id.isEmpty, id == defaults.string(forKey: DictationChannel.requestIdKey),
           id != defaults.string(forKey: DictationChannel.deliveredIdKey),

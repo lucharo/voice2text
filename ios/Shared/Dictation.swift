@@ -137,6 +137,14 @@ enum DictationChannel {
   /// The id of the keyboard request the result answers (the request id the app saw when recording began).
   static let resultIdKey = "dictation.resultId"
   static let requestIdKey = "dictation.requestId"
+  /// The id of the keyboard request the app could not transcribe: its recording waits in History.
+  static let failedIdKey = "dictation.failedId"
+  /// True once, for the keyboard whose request that is.
+  static func takeFailure(of request: String, from defaults: UserDefaults) -> Bool {
+    guard !request.isEmpty, defaults.string(forKey: failedIdKey) == request else { return false }
+    defaults.removeObject(forKey: failedIdKey)
+    return true
+  }
   /// The last result id a keyboard typed, so a result is typed once, even by a keyboard attached later.
   static let deliveredIdKey = "dictation.deliveredId"
   /// The field the result belongs in (UITextDocumentProxy.documentIdentifier), stamped when the keyboard asks

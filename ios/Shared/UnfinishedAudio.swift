@@ -1,9 +1,9 @@
 import Foundation
 
 /// Recordings not transcribed yet (#273), one 16 kHz mono 16-bit WAV each, in the App Group so the app can transcribe
-/// what the keyboard recorded. A recording is written here as it stops, before it is transcribed, so a keyboard that
-/// iOS ends (the user switched app or closed the keyboard mid-dictation) loses nothing: its History entry stays
-/// unfinished, and the app transcribes it when it next opens. Each file is deleted once its text is in History.
+/// what the keyboard recorded. A dictation is written here while it is recorded (`SavedRecording`), so an app or a
+/// keyboard that iOS ends mid-dictation loses almost nothing: its History entry is unfinished, and the app transcribes
+/// it when it next opens. Each file is deleted once its text is in History. Device backups leave the folder out.
 enum UnfinishedAudio {
   static let rate = 16_000
 
@@ -13,14 +13,35 @@ enum UnfinishedAudio {
 
   private static func url(_ name: String, in dir: URL?) -> URL? { dir?.appending(path: name) }
 
-  /// Writes the samples as `<id>.<language>.wav` and returns its name, or nil when nothing could be written. The name
-  /// carries what History needs, so a recording whose entry was never written is still found (`entries`).
+  /// `<id>.<language>.wav`: the name carries what History needs, so a recording whose entry was never written is still
+  /// found (`entries`).
+  static func name(id: UUID, language: String) -> String { "\(id.uuidString).\(language).wav" }
+
+  private static func prepare(_ dir: URL) throws {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    var folder = dir, values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? folder.setResourceValues(values)
+  }
+
+  /// An empty recording to append `pcm` to. Its header's length stays 0: `read` goes by the file's size.
+  static func create(_ name: String, in dir: URL?) throws -> FileHandle {
+    guard let dir else { throw CocoaError(.fileNoSuchFile) }
+    try prepare(dir)
+    let url = dir.appending(path: name)
+    try wav([]).write(to: url, options: .completeFileProtectionUntilFirstUserAuthentication)
+    let file = try FileHandle(forWritingTo: url)
+    try file.seekToEnd()
+    return file
+  }
+
+  /// Writes the samples as one file and returns its name, or nil when nothing could be written.
   @discardableResult
   static func write(_ samples: [Float], id: UUID, language: String, in dir: URL? = directory) -> String? {
     guard let dir else { return nil }
-    let name = "\(id.uuidString).\(language).wav"
+    let name = name(id: id, language: language)
     do {
-      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      try prepare(dir)
       try wav(samples).write(to: dir.appending(path: name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       return name
     } catch {
@@ -76,8 +97,11 @@ enum UnfinishedAudio {
     d.append(contentsOf: "RIFF".utf8); u32(36 + bytes); d.append(contentsOf: "WAVE".utf8)
     d.append(contentsOf: "fmt ".utf8); u32(16); u16(1); u16(1); u32(UInt32(rate)); u32(UInt32(rate * 2)); u16(2); u16(16)
     d.append(contentsOf: "data".utf8); u32(bytes)
-    let pcm = samples.map { Int16((max(-1, min(1, $0)) * 32_767).rounded()).littleEndian }
-    pcm.withUnsafeBytes { d.append(contentsOf: $0) }
+    d.append(pcm(samples))
     return d
+  }
+
+  static func pcm(_ samples: [Float]) -> Data {
+    samples.map { Int16((max(-1, min(1, $0)) * 32_767).rounded()).littleEndian }.withUnsafeBytes { Data($0) }
   }
 }

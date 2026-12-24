@@ -407,7 +407,7 @@ struct MicReadyToggle: View {
   @EnvironmentObject var dictation: DictationService
   @AppStorage("warmMinutes", store: Settings.shared.defaults) private var warmMinutes = Settings.defaultWarmMinutes
   var body: some View {
-    Toggle(isOn: Binding(get: { dictation.state != .needsApp }, set: { $0 ? dictation.warmUp() : dictation.coolDown() })) {
+    Toggle(isOn: Binding(get: { dictation.state != .needsApp }, set: { $0 ? dictation.warmUp() : dictation.turnOff() })) {
       Text("Keep the mic ready")
       // while on: when it ends and the input it records from; no line explaining the switch
       if dictation.state != .needsApp, let until = dictation.warmUntil, warmMinutes >= 0 {
