@@ -3,14 +3,15 @@ on: push
 permissions: {contents: read}
 jobs:
   looks:
-    runs-on: macos-26
+    strategy: {fail-fast: false, matrix: {os: [macos-26, macos-26-intel]}}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - run: |
-          cd proto && xcrun swiftc -target arm64-apple-macos26.0 main.swift -framework AppKit -framework SwiftUI -o $RUNNER_TEMP/looks
+          cd proto && xcrun swiftc -target $(uname -m)-apple-macos26.0 main.swift -framework AppKit -framework SwiftUI -o $RUNNER_TEMP/looks
           mkdir $RUNNER_TEMP/out
           for o in A B C; do $RUNNER_TEMP/looks $o icon.png & p=$!; sleep 4; screencapture -x $RUNNER_TEMP/out/$o.png; kill $p; done
           sips -g pixelWidth -g pixelHeight $RUNNER_TEMP/out/*.png
       - uses: actions/upload-artifact@v4
-        with: {name: looks, path: "${{ runner.temp }}/out", retention-days: 3}
+        with: {name: "looks-${{ matrix.os }}", path: "${{ runner.temp }}/out", retention-days: 3}
