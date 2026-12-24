@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SQLite3
 
-// Tests for InputAudio and MenuWarningView (v2t/native/InputAudio.swift, v2t/native/MenuViews.swift, #26).
+// Tests for InputAudio (v2t/native/InputAudio.swift, #26).
 // Built and run by tests/native/run.zsh.
 
 var failures = 0
@@ -31,11 +31,6 @@ func makeHistoryDB(at url: URL, rows: [(Int, String?)]) {
         precondition(sqlite3_step(stmt) == SQLITE_DONE)
         sqlite3_finalize(stmt)
     }
-}
-
-final class ClickTarget: NSObject {
-    var clicks = 0
-    @objc func tapped() { clicks += 1 }
 }
 
 func runTests() {
@@ -92,61 +87,6 @@ func runTests() {
               "Sound Input settings URL matches macOS Sound extension")
         print("ok   InputAudio formats near-silent warnings and targets Sound Input settings URL")
     }
-
-    // 3. MenuWarningView carries a non-colour ⚠︎ symbol and text, sizes to fit wrapped lines, and invokes its action.
-    do {
-        final class SpyMenu: NSMenu {
-            var cancels = 0
-            override func cancelTracking() {
-                cancels += 1
-                super.cancelTracking()
-            }
-        }
-        let target = ClickTarget()
-        let view = MenuWarningView(
-            message: "Near-silent audio from LABLABLA: speech-level sound in 0% of 62s (peak 1.00)",
-            detail: "Input: LABLABLA · Open Sound Settings",
-            target: target,
-            action: #selector(ClickTarget.tapped)
-        )
-        let menu = SpyMenu()
-        let item = NSMenuItem()
-        item.view = view
-        menu.addItem(item)
-
-        check(view.frame.height >= 54, "warning view sizes vertically for wrapped text, got \(view.frame.height)")
-        var labels: [String] = []
-        func collect(_ v: NSView) {
-            if let tf = v as? NSTextField { labels.append(tf.stringValue) }
-            v.subviews.forEach(collect)
-        }
-        collect(view)
-        check(labels.contains(where: { $0.contains("⚠︎") && $0.contains("Near-silent audio") }),
-              "warning view includes ⚠︎ symbol and plain words (not colour alone), got \(labels)")
-        check(labels.contains(where: { $0.contains("Input: LABLABLA") }),
-              "warning view includes input device secondary text, got \(labels)")
-        check(view.isAccessibilityElement() && view.accessibilityRole() == .button,
-              "warning view exposes an accessible button element")
-
-        // Accessibility press activates target once and closes the enclosing menu.
-        check(view.accessibilityPerformPress(), "accessibilityPerformPress returns true")
-        let a11yDeadline = Date(timeIntervalSinceNow: 0.5)
-        while target.clicks < 1 && Date() < a11yDeadline {
-            CFRunLoopRunInMode(.defaultMode, 0.02, false)
-        }
-        check(target.clicks == 1, "accessibilityPerformPress invokes target once, got \(target.clicks)")
-        check(menu.cancels == 1, "accessibilityPerformPress closes enclosing menu, got \(menu.cancels)")
-
-        // Pointer activation also invokes target once and closes the enclosing menu.
-        view.triggerClickForTesting()
-        let deadline = Date(timeIntervalSinceNow: 0.5)
-        while target.clicks < 2 && Date() < deadline {
-            CFRunLoopRunInMode(.defaultMode, 0.02, false)
-        }
-        check(target.clicks == 2, "clicking MenuWarningView invokes its target action, got \(target.clicks)")
-        check(menu.cancels == 2, "clicking MenuWarningView closes enclosing menu, got \(menu.cancels)")
-        print("ok   MenuWarningView renders ⚠︎ + wrapped text + device detail and supports pointer + VoiceOver press")
-    }
 }
 
 @main
@@ -157,6 +97,6 @@ struct InputAudioTestRunner {
             print("\(failures) failed")
             exit(1)
         }
-        print("all input audio and warning tests passed")
+        print("all input audio tests passed")
     }
 }
