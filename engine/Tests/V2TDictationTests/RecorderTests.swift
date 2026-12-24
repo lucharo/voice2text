@@ -295,6 +295,34 @@ import V2TCore
     }
   }
 
+  @Test func asksAMicrophoneThatRefusedOnceAgain() async throws {
+    try await withDesk { desk in
+      desk.mac.bringToFront("Terminal")  // where a dictation is not cleaned
+      desk.microphone.fail("busy", times: 1)
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted == [text(1...1)] && desk.microphone.startsAsked == 2)
+      #expect(desk.microphone.openAfterStops == [0, 0], "closed before the second try")
+    }
+  }
+
+  @Test func undoWithoutAMicrophoneWritesWhatWasSaidBefore() async throws {
+    try await withDesk { desk in
+      desk.mac.bringToFront("Terminal")  // where a dictation is not cleaned
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      desk.hand.release()
+
+      desk.microphone.fail("no access")
+      desk.hand.undo()
+      try await eventually("it is pasted") { desk.mac.pasted == [text(1...1)] }
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(text(1...1)), "outcome": "pasted"])
+    }
+  }
+
   @Test func sendsTheUserToSettingsOnceForAMicrophoneThatGivesNothing() async throws {
     try await withDesk { desk in
       desk.microphone.fail("no access")

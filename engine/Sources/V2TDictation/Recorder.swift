@@ -238,8 +238,8 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     // one the wake phrase started comes back where it was, unless v2t no longer listens there
     let isWoken = phrase != nil || (earlier?.phrase != nil && waking == .listening)
     let new = Take(id, app: desktop.frontApp(), from: isWoken ? wake : microphone, phrase: phrase, after: earlier)
-    do {
-      let name = try new.input.start(
+    func start() throws -> String {
+      try new.input.start(
         hear: { [live, keys] in
           if let level = new.hear($0) { live.level(level) }
           if new.hasFallenSilent(with: $0) { keys()?.fallSilent(id) }
@@ -248,9 +248,25 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
           guard let self else { return }
           queue.async { self.moved(new, to: name) }
         })
+    }
+    do {
+      let name: String
+      do { name = try start() } catch {
+        // a Bluetooth headset that changes how it works can refuse once, and the devices are read again at the next try
+        log("Could not open the microphone (\(error)); trying once more")
+        new.input.stop(keepOpenFor: 0)
+        Thread.sleep(forTimeInterval: Self.reopenWait)
+        name = try start()
+      }
       new.note { $0.microphone = name }
       if isWoken { new.endOnSilence(of: equipment.settings.wakeSilenceSeconds, floor: wake.floor) }
       take = new
+    } catch where earlier != nil {
+      // Undo: what was said before the cancel is written as it is, rather than lost with the microphone
+      log("Could not open the microphone (\(error)); writing what was said before the cancel")
+      take = new
+      show()
+      stop()
     } catch {
       take = nil
       _ = isOver(id)
@@ -259,6 +275,9 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       openMicrophoneSettings()
     }
   }
+
+  /// Before the microphone is asked again: as long as Python's engine waits for the last close.
+  static let reopenWait = 0.3
 
   private func show() {
     guard let take, !take.facts.isShown else { return }
