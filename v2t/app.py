@@ -136,6 +136,8 @@ STANDARD_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 # long the pill then names the new one.
 INPUT_CHECK_S = 0.5
 NOTICE_S = 4.0
+# Audio quieter than this throughout came from a microphone that gives nothing: a working one hears its room.
+DEAD_PEAK = 1e-4
 # How long a stream whose microphone went may take to follow macOS to another before
 # v2t opens one itself. The one seen to follow took about a second (#241).
 INPUT_FOLLOW_S = 1.5
@@ -407,7 +409,7 @@ def audio_levels(audio: np.ndarray, sample_rate: int) -> dict:
 
 def level_warning(levels: dict, audio_s: float, device: str | None) -> str:
     """Why this recording probably did not carry the speech, or ''."""
-    if audio_s < 1.0 or levels["peak"] < 1e-4 or levels["loud_frac"] >= 0.02:
+    if audio_s < 1.0 or levels["peak"] < DEAD_PEAK or levels["loud_frac"] >= 0.02:
         return ""
     where = f" from {device}" if device else ""
     return (
@@ -1124,7 +1126,8 @@ class VoiceToText:
         self.listed_inputs: list[tuple[int, str, str]] = []  # CoreAudio's microphones then, as PortAudio lists them
         self.missing_input_notice = ""  # said when the next recording shows: the chosen microphone is not there
         self.missing_input_told = False  # once is enough until it has been back
-        self.input_lost_at: float | None = None  # the recording's microphone went, and no audio has come since
+        self.input_lost_at: float | None = None  # the recording's microphone went, and no sound has come since
+        self.stream_follows = False  # opened on the default input: macOS may move it to another when that goes
         # After a tap the stream stays open, taking no frames, until a second tap could
         # no longer come (DOUBLE_TAP_S), so a double tap opens the microphone once.
         self.parked = False
@@ -1558,6 +1561,8 @@ class VoiceToText:
             if not self.recording:
                 return
             self.frames.append(indata.copy())
+            if self.input_lost_at is not None and np.abs(indata).max(initial=0) >= DEAD_PEAK:
+                self.input_lost_at = None  # heard again: a stream whose microphone went can also give pure silence
             meter = getattr(self.frames, "meter", None)
             if meter is not None:
                 meter.add(time.perf_counter(), len(indata))
@@ -1748,6 +1753,7 @@ class VoiceToText:
         created_at = time.perf_counter()
         self.recording = True
         self.stream.start()
+        self.stream_follows = not device
         if device:
             self.missing_input_told = False  # the chosen one works, so its next absence is news again
         return (refreshed_at - began, created_at - refreshed_at, time.perf_counter() - created_at)
@@ -1877,8 +1883,8 @@ class VoiceToText:
         now the one to use and the old one is gone) and say so on the pill. A Bluetooth
         microphone switched off mid-dictation moved macOS to the built-in one; the open
         stream followed it, so the recording goes on, at that input's rate, which the
-        rate check then corrects (#241). One opened on a chosen microphone ends with it,
-        and `_go_on_recording` opens another. Called every turn of the main loop and of
+        rate check then corrects (#241). One opened on a chosen microphone does not:
+        `_go_on_recording` opens another. Called every turn of the main loop and of
         a streamed recording's; the microphones are looked at every INPUT_CHECK_S."""
         if not (self.recording and self.shown):
             return
@@ -1888,20 +1894,22 @@ class VoiceToText:
             return
         self.input_checked_at = now
         current = self._target_input_id()
-        changed = current is not None and self.recording_input_id is not None and current != self.recording_input_id
-        if changed and _device_name(self.recording_input_id) is not None:
+        gone = self.recording_input_id is not None and current != self.recording_input_id
+        if gone and _device_name(self.recording_input_id) is not None:
             # the microphone recording is still there, so the stream stays on it (another
             # beside it: AirPods connecting); it is still the one to watch, and
             # the next recording opens on the new one
-            if current != self.default_seen_id:
+            if current is not None and current != self.default_seen_id:
                 self.default_seen_id = current
                 logger.info(
                     f"The next recording will use {_device_name(current) or 'another microphone'}; "
                     "this recording stays on its microphone"
                 )
-            changed = False
+            gone = False
+        changed = gone and current is not None
+        ended = ended or (gone and not self.stream_follows)
         expired = bool(self.notice) and now >= self.notice_until
-        if not (changed or expired or ended or self.input_lost_at is not None):
+        if not (gone or expired or ended or self.input_lost_at is not None):
             return
         with self.lifecycle_lock:
             if not (self.recording and self.shown):
@@ -1909,11 +1917,12 @@ class VoiceToText:
             shown, was_silent, before = self.notice, self.notice == NO_INPUT_NOTICE, self.recording_input_id
             if changed:
                 self.recording_input_id = self.default_seen_id = current
-            if changed or ended:  # it can also end with its microphone still there
+            if (gone or ended) and self.input_lost_at is None:  # it can also end with its microphone still there
+                self._drain_microphone()  # what it heard before it went
                 self.input_lost_at = now
             if expired:
                 self.notice = ""
-            if self._go_on_recording(now):
+            if self._go_on_recording(now, ended):
                 name = _device_name(self.recording_input_id) or "another microphone"
                 heard = getattr(self.frames, "switched_to", None) or self.input_device
                 if changed or self.recording_input_id != before or (was_silent and name != heard):
@@ -1936,17 +1945,13 @@ class VoiceToText:
             except Exception:  # PortAudio no longer knows it
                 return True
 
-    def _go_on_recording(self, now: float) -> bool:
+    def _go_on_recording(self, now: float, ended: bool) -> bool:
         """After its microphone went, a recording whose stream did not follow macOS to another gets a new stream, and
-        goes on in the same recording. Tried again at every check until audio comes; False while nothing opens."""
+        goes on in the same recording. Tried again at every check until one opens; False while none does."""
         lost_at = self.input_lost_at
         if lost_at is None:
             return True
-        times = getattr(getattr(self.frames, "meter", None), "times", None)
-        if times and times[-1] > lost_at:
-            self.input_lost_at = None  # it is heard again
-            return True
-        if self.stream is not None and not self._stream_ended() and now - lost_at < INPUT_FOLLOW_S:
+        if self.stream is not None and not ended and now - lost_at < INPUT_FOLLOW_S:
             return True  # it may still follow
         device, phases = self.input_device, self.open_phases  # the history names the microphone it began on
         self._close_stream()
@@ -1962,7 +1967,7 @@ class VoiceToText:
             self.input_device, self.open_phases, self.missing_input_notice = device, phases, ""
         self.input_rate = _input_nominal_rate(self.devices_input_id)
         self.recording_input_id = self.default_seen_id = self.devices_input_id
-        self.input_lost_at = time.perf_counter()  # should this one say nothing either
+        self.input_lost_at = None
         return True
 
     def stop_recording(self):
@@ -2032,7 +2037,7 @@ class VoiceToText:
                 audio = self._measured_audio(frames)
                 self._keep_audio(audio)
                 levels = audio_levels(audio, self.cfg.sample_rate)
-                if levels["peak"] < 1e-4:  # dead silence == no mic access, not a quiet room
+                if levels["peak"] < DEAD_PEAK:  # dead silence == no mic access, not a quiet room
                     error_message = self._no_audio(audio_s, levels)
                     next_state = "error"
                     return
@@ -2385,7 +2390,7 @@ class VoiceToText:
                 pieces.add(audio)
             raw_text = pieces.finish()  # the same text as one whole-file decode
             stt_s = time.perf_counter() - live.stopped_at
-            if levels["peak"] < 1e-4:  # dead silence == no mic access, not a quiet room
+            if levels["peak"] < DEAD_PEAK:  # dead silence == no mic access, not a quiet room
                 error_message = self._no_audio(live.duration, levels)
                 next_state = "error"
                 return
