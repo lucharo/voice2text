@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Words no longer go missing while the Mac is busy.** Whenever v2t was working during a dictation, for example on the live preview, the microphone's sound at that moment was thrown away, about 5 to 10% of a long recording. macOS now holds the sound until v2t can take it. In a test with the engine kept busy, 15% of the sound was lost before and 0.2% now.
 - **Updating from the menu no longer leaves v2t closed.** Just after an app quits, macOS can refuse to open it again (error -600), and v2t asked once, so after an update it could stay closed without a word. It now asks again until macOS agrees, for up to half a minute.
 - **A new Mac window.** It opens on **General**, with the key, the microphone, the pill's place and Start at login, which were only in the menu bar's submenus. **Models** gives each model one line and a **Change** menu. **Dictionary** is now a page where you add and remove words and replacements. **History** shows cards by day, each with its word count, timings, the app it went to and what was heard before cleanup (#391).
 - **Say "dictate" to start a hands-free dictation.** Off until you switch it on in **General**. v2t then listens through the Mac's own microphone, never a Bluetooth headset's, and stops listening while another app records, such as a call. The dictation ends after 3 s of silence or when you press the key. Nothing is uploaded, and `wake.phrase` changes the word (#392).

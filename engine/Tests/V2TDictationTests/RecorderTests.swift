@@ -237,6 +237,45 @@ import V2TCore
     }
   }
 
+  @Test func saysItLoadsOnlyWhatTheDictationWaitsFor() async throws {
+    try await withDesk { desk in
+      let cleanup = Gate()
+      desk.use(
+        desk.equipment(
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await cleanup.pass()
+            return cleaner
+          }))
+      try await eventually("the speech model is loaded") { desk.status["stt_loading"] == false }
+      await desk.speechGate.close()
+      desk.mac.bringToFront("Terminal")  // where a dictation is not cleaned
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("transcribing")
+      #expect(desk.status["cleanup_loading"] == true)
+      await desk.speechGate.open()
+      try await desk.reaches("idle")
+      await cleanup.open()
+    }
+  }
+
+  @Test func saysAModelIsLoadedAfterTheOtherFailed() async throws {
+    try await withDesk { desk in
+      let cleanup = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { throw Failed(description: "no disk") },
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await cleanup.pass()
+            return cleaner
+          }))
+      try await desk.reaches("error")
+      #expect(desk.status["cleanup_loading"] == true)
+      await cleanup.open()
+      try await eventually("it no longer loads") { desk.status["cleanup_loading"] == false }
+      #expect(desk.status["state"] == "error" && desk.status["error"] == "The speech model did not load: no disk")
+    }
+  }
+
   @Test(arguments: ["speech", "cleanup", "paste"]) func keepsWhatItCouldNotPaste(problem: String) async throws {
     try await withDesk { desk in
       switch problem {
