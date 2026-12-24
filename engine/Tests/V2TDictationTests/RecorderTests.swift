@@ -297,6 +297,7 @@ import V2TCore
 
   @Test func asksAMicrophoneThatRefusedOnceAgain() async throws {
     try await withDesk { desk in
+      desk.mac.bringToFront("Terminal")  // where a dictation is not cleaned
       desk.microphone.fail("busy", times: 1)
       try await desk.dictate(speech(1...1))
       try await desk.reaches("idle")
@@ -307,6 +308,7 @@ import V2TCore
 
   @Test func undoWithoutAMicrophoneWritesWhatWasSaidBefore() async throws {
     try await withDesk { desk in
+      desk.mac.bringToFront("Terminal")  // where a dictation is not cleaned
       try await desk.hold()
       desk.microphone.send(speech(1...1))
       desk.hand.escape()
