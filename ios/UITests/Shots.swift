@@ -21,6 +21,19 @@ extension XCTestCase {
     field.typeText(text)
   }
 
+  /// Raises the v2t keyboard on `field`, stepping past Apple's keyboard and its one-time tips, as a user would.
+  @MainActor func v2tKeyboard(on field: XCUIElement, in app: XCUIApplication) {
+    let q = app.descendants(matching: .any)["key.letters-q"]
+    for _ in 0..<2 where !q.exists {
+      field.tap()
+      for _ in 0..<5 where !q.waitForExistence(timeout: 3) {
+        if app.buttons["Continue"].exists { app.buttons["Continue"].tap(); continue }
+        if app.buttons["Next keyboard"].exists { app.buttons["Next keyboard"].tap() }
+      }
+    }
+    XCTAssertTrue(app.descendants(matching: .any)["key.mic"].waitForExistence(timeout: 10), app.debugDescription)
+  }
+
   /// Hands over from v2t's keyboard to the next one: with v2t's own globe key where it has one (iPads, Touch
   /// ID iPhones), else with the globe iOS draws below the keyboard (Face ID iPhones, where v2t's slot holds
   /// its emoji key).

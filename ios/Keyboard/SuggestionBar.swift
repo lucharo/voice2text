@@ -106,6 +106,8 @@ final class SuggestionBar: UIView {
     notice.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
     notice.textColor = .secondaryLabel
     notice.textAlignment = .center
+    notice.adjustsFontSizeToFitWidth = true
+    notice.minimumScaleFactor = 0.7
     notice.isHidden = true
     notice.accessibilityIdentifier = "v2t.notice"
     addSubview(notice)
@@ -167,8 +169,15 @@ final class SuggestionBar: UIView {
 
   /// Shows up to three suggestions: the word as typed in quotes (when it is not the best guess), then the
   /// best guess in the middle, as Apple's bar does. `pending` is the word a space would put in, shown bold.
+  /// The words change at once: a system button otherwise fades from its old title to its new one, on every key typed.
   func show(_ suggestions: [Suggestion], pending: String?) {
-    let ordered = suggestions  // the engine puts the word as typed first, then the best guesses
+    UIView.performWithoutAnimation {
+      setSlots(suggestions, pending: pending)
+      slots.forEach { $0.layoutIfNeeded() }  // the fade starts at the button's next layout: make that this one
+    }
+  }
+
+  private func setSlots(_ ordered: [Suggestion], pending: String?) {  // the word as typed first, then the best guesses
     words = ordered.map(\.word)
     showSlots()
     for (i, s) in slots.enumerated() {

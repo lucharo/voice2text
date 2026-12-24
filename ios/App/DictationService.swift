@@ -55,10 +55,25 @@ import V2TSpeech
   /// The speech model dictation runs on: the recommended one, or one already on the device while the recommended
   /// one is not (an update brought a better model). The old one keeps working until the user switches (#283).
   @Published private(set) var speech: SpeechEngine.Model
-  /// The recommended model when it is not the one in use: the home screen offers it in one tap.
-  var betterModel: SpeechEngine.Model? { recommendation.tier == .notSupported || speech == recommendation.speech ? nil : recommendation.speech }
-  /// The switch to `betterModel` under way: its download and first load, while the old model keeps dictating.
+  /// The recommended model when the one in use is not among this device's choices: the home screen offers it in one tap.
+  var betterModel: SpeechEngine.Model? {
+    recommendation.tier == .notSupported || recommendation.speechChoices.contains(speech) ? nil : recommendation.speech
+  }
+  /// The switch to another model under way: its download and first load, while the old model keeps dictating.
   @Published private(set) var switchState: SpeechEngine.State?
+  /// The model that switch is to, so its row says how far it is; nil with `switchState`.
+  @Published private(set) var switchingTo: SpeechEngine.Model?
+  /// Why the microphone is not recording, for the screen the keyboard's mic opens; nil while nothing is wrong.
+  @Published private(set) var microphoneProblem: MicrophoneProblem?
+  enum MicrophoneProblem {
+    /// iOS's alert is up.
+    case asking
+    /// Turned off for v2t in Settings.
+    case denied
+    /// It would not start: a call or another app holds it.
+    case failed
+  }
+  var microphoneDenied: Bool { recorder.permission == .denied }
   let history: History
   let dictionary: PersonalDictionary
   private var engine: any SpeechModel
@@ -207,33 +222,49 @@ import V2TSpeech
       && !deletingModel && !noteUsesModel
   }
 
-  /// Downloads and loads the better model while the old one keeps dictating, then swaps to it and deletes the old
-  /// one's files. One tap from the home screen's notice (#283).
+  /// Moves to the better model for good, deleting the old one's files. One tap from the home screen's notice (#283).
   func switchToBetterModel() async {
-    guard let better = betterModel, switchState == nil || switchState?.isFailed == true else { return }
-    let (newEngine, newStore) = makeModel(better)
-    switchState = .loading
+    guard let better = betterModel else { return }
+    let old = store
+    guard await switchModel(to: better) else { return }
+    try? FileManager.default.removeItem(at: old.modelFolder)
+    refreshModelStorage()
+  }
+
+  /// Moves to a model picked in Advanced. Both models' files stay, so going back is quick.
+  func pickModel(_ model: SpeechEngine.Model) async {
+    if model == speech, switchState?.isFailed == true { (switchState, switchingTo) = (nil, nil) }
+    guard model != speech else { return }
+    _ = await switchModel(to: model)
+    refreshModelStorage()  // a failed download's files count too
+  }
+
+  /// Downloads and loads `model` while the one in use keeps dictating, then swaps to it. False when that failed
+  /// (`switchState` says why) or another switch is under way.
+  private func switchModel(to model: SpeechEngine.Model) async -> Bool {
+    guard switchState == nil || switchState?.isFailed == true else { return false }
+    let (newEngine, newStore) = makeModel(model)
+    (switchState, switchingTo) = (.loading, model)
     do {
       try await newEngine.prepare(language: Settings.shared.speechLanguage, allowDownload: true) { s in
         Task { @MainActor in if self.switchState?.isPreparing == true { self.switchState = s } }
       }
     } catch {
       switchState = .failed(error.localizedDescription)
-      return
+      return false
     }
     // a dictation that started during the download finishes on the old model first
     while !modelIdle { try? await Task.sleep(for: .milliseconds(200)) }
-    let old = (engine, store)
+    let old = engine
     engine = newEngine
     store = newStore
-    speech = better
+    speech = model
     store.markLoaded()
     modelLoadedBefore = true
     engineState = .ready
-    switchState = nil
-    await old.0.unload()
-    try? FileManager.default.removeItem(at: old.1.modelFolder)
-    refreshModelStorage()
+    (switchState, switchingTo) = (nil, nil)
+    await old.unload()
+    return true
   }
 
   // MARK: model
@@ -288,8 +319,8 @@ import V2TSpeech
 
   /// Any speech-model files left (a partial download, or what a failed delete left behind) can be deleted.
   var canDeleteModel: Bool {
-    modelBytes > 0 && !deletingModel && !noteUsesModel && pendingTranscriptions == 0 && resuming == nil && !engineState.isPreparing && state != .listening
-      && state != .transcribing
+    modelBytes > 0 && !deletingModel && !noteUsesModel && pendingTranscriptions == 0 && resuming == nil && !engineState.isPreparing
+      && switchState?.isPreparing != true && state != .listening && state != .transcribing
   }
 
   /// Shown when Delete is tapped while the keyboard reads the model's files for a dictation of its own (#243).
@@ -309,6 +340,11 @@ import V2TSpeech
     await engine.unload()
     engineState = .notDownloaded
     do { try store.delete() } catch { storageError = "Couldn't delete the model: \(error.localizedDescription)" }
+    // every model's files are gone: the next download is the device's own model
+    if speech != recommendation.speech {
+      speech = recommendation.speech
+      (engine, store) = makeModel(speech)
+    }
     refreshModelStorage()
   }
 
@@ -351,13 +387,34 @@ import V2TSpeech
 
   // MARK: session
 
-  /// Opens the microphone session and keeps it warm (call while the app is in front).
-  func warmUp() {
+  /// Opens the microphone session and keeps it warm, asking for the microphone first if nobody has (call while the
+  /// app is in front).
+  func warmUp() { withPermission { self.openSession() } }
+
+  /// Runs `body` once the user has answered iOS's microphone alert, at once if they already had.
+  private func withPermission(_ body: @escaping () -> Void) {
+    guard microphoneProblem != .asking else { return }
+    guard recorder.permission == .undetermined else { body(); return }
+    microphoneProblem = .asking
+    Task {
+      await recorder.askPermission()
+      microphoneProblem = nil
+      body()
+    }
+  }
+
+  private func openSession() {
     guard !noteUsesModel else { return }
+    guard !microphoneDenied else {
+      microphoneProblem = .denied
+      publish(.needsApp)
+      return
+    }
     do {
       let choice = Settings(defaults: defaults).microphoneChoice
       if microphoneChoice != choice { microphoneChoice = choice }
       try recorder.warmUp()
+      microphoneProblem = nil
       appliedMicrophoneChoice = choice
       publishMicrophone()
       extendWarmth()
@@ -370,6 +427,7 @@ import V2TSpeech
       beat()
     } catch {
       appliedMicrophoneChoice = nil
+      microphoneProblem = .failed
       publish(.needsApp)
     }
   }
@@ -482,14 +540,18 @@ import V2TSpeech
   func handleKeyboardLaunch() {
     cameFromKeyboard = true
     guard canDictate else { return }  // the hand-off screen offers the download or Try again, or says it is unsupported
-    if !recorder.running { warmUp() }
-    start()
+    withPermission {
+      guard self.cameFromKeyboard else { return }  // the hand-off closed while iOS asked
+      self.microphoneProblem = nil  // an earlier try's: a note may hold the microphone now
+      if !self.recorder.running { self.openSession() }
+      self.start()
+    }
   }
 
   func start() {
     guard !noteUsesModel, state == .idle || state == .needsApp else { return }
     guard canDictate, !deletingModel else { return }  // nothing to transcribe with: the keyboard opens the app instead
-    if !recorder.running { warmUp() }
+    if !recorder.running { openSession() }
     guard recorder.running else { return }
     applyMicrophoneChoice()  // apply any choice saved while transcribing or before this recording (#248)
     guard recorder.running else { return }

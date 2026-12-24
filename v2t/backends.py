@@ -40,9 +40,9 @@ WHISPER_DEFAULT = "mlx-community/whisper-large-v3-turbo"
 # Qwen3-ASR 1.7B, 8-bit, through mlx-audio (voice2text[qwen]). On the 2026-10 grid
 # (utils/asr_grid) it was the most accurate model v2t can run, at 3 to 10 times
 # Parakeet's wait: AMI far-field meetings 28.4% against 29.6% for Parakeet v3 on Core
-# ML, Earnings22 calls 8.65% against 10.30%, 208 of the maintainer's dictations 2.9%
-# against 5.8% (Parakeet on MLX, scored against silver transcripts one of whose three
-# voters is Qwen3-ASR's bf16 build, so that gap is flattered). Median wait 0.3 to
+# ML, Earnings22 calls 8.65% against 10.30%, 208 of the maintainer's dictations 3.81%
+# against 5.28% (scored against what the other models agreed on, each model's own family
+# left out of that vote; no human transcript). Median wait 0.3 to
 # 0.4 s on clips under 15 s, 0.9 s at 15-30 s, against 0.05 s on Core ML.
 QWEN_ASR_DEFAULT = "mlx-community/Qwen3-ASR-1.7B-8bit"
 
@@ -185,7 +185,9 @@ class PieceDecoder:
         audio = self.peek()
         lo = self.piece - self.search
         region = audio[lo : lo + 2 * self.search]
-        energy = np.convolve(region**2, np.ones(self.window) / self.window, "valid")
+        # running sums (float64): 1 ms a cut, where a convolution took 24 to 40 on an M1 Max
+        energy = np.cumsum(np.concatenate(([0.0], region**2)), dtype=np.float64)
+        energy = energy[self.window :] - energy[: -self.window]
         self._decode(audio, lo + int(np.argmin(energy)) + self.window // 2)
         return True
 
@@ -461,25 +463,31 @@ class ParakeetCoreMLSTT:
     `model`: blank (or COREML_REPO) for Parakeet v3; coreml.BARK_PRO_REPO for Bark
     3.0 Pro, English only, compiled on first use, with its 0.25 s of lead silence;
     any other value is a folder of compiled files in FluidAudio's layout.
+    Without `short_windows` it loads sooner and is slower on short recordings, until
+    `add_short_windows` has given it them.
     """
 
     default_model = "FluidInference/parakeet-tdt-0.6b-v3-coreml"
     streaming = True  # the app decodes it while held, in pieces
 
-    def __init__(self, model: str = ""):
+    def __init__(self, model: str = "", short_windows: bool = True):
         from .coreml import BARK_PRO_REPO, COREML_REPO, LEAD_SILENCE_S, CoreMLParakeet, model_folder
 
         if model == BARK_PRO_REPO:
             folder = model_folder(repo=BARK_PRO_REPO)
         else:  # blank: FluidAudio's folder, else the Hugging Face cache, downloading once
             folder = model_folder(Path(model).expanduser() if model and model != COREML_REPO else None)
-        self.coreml = CoreMLParakeet(folder, LEAD_SILENCE_S.get(model, 0.0))
+        self.coreml = CoreMLParakeet(folder, LEAD_SILENCE_S.get(model, 0.0), short_windows=short_windows)
 
     @property
     def sample_rate(self) -> int:
         from .coreml import SAMPLE_RATE
 
         return SAMPLE_RATE
+
+    def favour(self, terms: list[str]) -> None:
+        """Lean towards the user's dictionary terms (v2t/term_bias.py); none turns it off."""
+        self.coreml.favour(terms)
 
     def pieces(self) -> PieceDecoder:
         """A PieceDecoder whose every piece fits one window, for a held recording."""
@@ -664,10 +672,30 @@ STT_CHOICES = (
     ModelChoice("parakeet-coreml", "ConwayResearch/Underdog-Bark-3.0-Pro", "Bark 3.0 Pro · English only", 1.23),
 )
 
-def make_stt(backend: str, model: str = ""):
+def make_stt(backend: str, model: str = "", short_windows: bool = False):
+    """The speech model, ready as soon as it can transcribe anything: Core ML's only gets its
+    shorter windows here when asked for, else from add_short_windows, once it is in use."""
     if backend not in STT:
         raise SystemExit(f"unknown backend {backend!r}; choose: {', '.join(STT)}")
+    if backend == "parakeet-coreml":
+        return ParakeetCoreMLSTT(model, short_windows)
     return STT[backend](model)
+
+
+def add_short_windows(stt):
+    """What gives a speech model in use its shorter windows (coreml.ShortWindows); None when it has none."""
+    if not isinstance(stt, ParakeetCoreMLSTT):
+        return None
+    from .coreml import ShortWindows
+
+    return ShortWindows(stt.coreml)
+
+
+def favour_dictionary(stt, on: bool, vocabulary: list[str], replacements: list[tuple[str, str]]) -> None:
+    """Hand a speech model that can favour words the dictionary's, as they should be written;
+    `on` is transcription.favour_dictionary."""
+    if callable(getattr(stt, "favour", None)):
+        stt.favour([*vocabulary, *(written for _, written in replacements)] if on else [])
 
 
 # The cleanup prompt is a system message plus a few worked examples. Small

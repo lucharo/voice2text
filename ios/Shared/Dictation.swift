@@ -129,6 +129,8 @@ enum DictationChannel {
   /// The app's iCloud sync wrote downloaded dictionary entries or learned words: a keyboard open meanwhile (a
   /// background push can sync while it is) reloads the words autocorrect leaves alone.
   static let dictionarySynced = "es.luischav.v2t.dictionary.synced"
+  /// The keyboard opened without Full Access, which iOS lets it say no other way: it may not write to the App Group.
+  static let keyboardLacksFullAccess = "es.luischav.v2t.keyboard.lacks-full-access"
   static let stateKey = "dictation.state"
   static let heartbeatKey = "dictation.heartbeat"
   static let resultKey = "dictation.result"
@@ -145,6 +147,9 @@ enum DictationChannel {
   static let listeningSinceKey = "dictation.listeningSince"
   /// The app refreshes the heartbeat every second while warm; older than this means no session.
   static let heartbeatTimeout: TimeInterval = 3
+  static func sessionIsAlive(in defaults: UserDefaults) -> Bool {
+    Date().timeIntervalSince1970 - defaults.double(forKey: heartbeatKey) < heartbeatTimeout
+  }
   static let url = URL(string: "v2t://dictate")!
   /// The name of the microphone the warm session records from; empty when no session.
   static let microphoneNameKey = "dictation.microphone"
@@ -153,8 +158,9 @@ enum DictationChannel {
     defaults.set(mic?.name ?? "", forKey: microphoneNameKey)
   }
 
+  /// None once the session is over, even if iOS ended the app before it could clear the name.
   static func readMicrophone(from defaults: UserDefaults) -> Microphone? {
-    guard let name = defaults.string(forKey: microphoneNameKey), !name.isEmpty else { return nil }
+    guard sessionIsAlive(in: defaults), let name = defaults.string(forKey: microphoneNameKey), !name.isEmpty else { return nil }
     return Microphone(name: name)
   }
 

@@ -6,14 +6,15 @@ import PackageDescription
 
 let package = Package(
   name: "V2TSpeech",
-  platforms: [.iOS("26.0"), .macOS("26.0")],
+  platforms: [.iOS("26.0"), .macOS(.v14)],
   products: [
     .library(name: "V2TSpeech", targets: ["V2TSpeech"]),
   ],
   dependencies: [
-    // 55f65d9: the revision the phone bench measured Nemotron Unified with (utils/phone_bench/project.yml). The
-    // root Package.swift pins the same revision (ManifestTests checks).
-    .package(url: "https://github.com/FluidInference/FluidAudio", revision: "55f65d9c887244a93c45f18225a35b3533516446"),
+    // 7e73ea3 (0.18.8): the revision the speech grid runs (utils/asr_grid/fa_helper), checked against the one before it
+    // on the app's two models (utils/asr_grid/README.md). The root Package.swift pins the same revision (ManifestTests
+    // checks); the phone bench keeps the older one its results were measured with.
+    .package(url: "https://github.com/FluidInference/FluidAudio", revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830"),
   ],
   targets: [
     .target(name: "V2TSpeech", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),

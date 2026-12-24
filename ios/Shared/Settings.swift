@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 import V2TKeyboardCore
 
 /// Settings shared by the app and the keyboard through the App Group. The keyboard can read them always,
@@ -20,6 +20,33 @@ enum MicrophoneChoice: String, CaseIterable, Sendable {
     case .iPhone: isPad ? "ipad" : "iphone"
     case .connected: "headphones"
     }
+  }
+}
+
+/// What starts a dictation on the iPhone keyboard's letters: holding the space bar, the red mic key, or either.
+enum DictateWith: String, CaseIterable, Sendable {
+  case holdSpace, micKey, both
+
+  var label: String {
+    switch self {
+    case .holdSpace: "Hold space"
+    case .micKey: "Mic key"
+    case .both: "Space or mic key"
+    }
+  }
+}
+
+/// The iPhone keyboard's dictation keys, from Settings › Keyboard.
+struct DictationKeys: Equatable, Sendable {
+  var with = DictateWith.holdSpace
+  var micOnRight = false
+
+  var holdsSpace: Bool { with != .micKey }
+  var mic: MicKeyPlace { with == .holdSpace ? .off : micOnRight ? .right : .left }
+
+  /// The setting on an iPhone. The iPad has none, so its floating keyboard, the iPhone's keys, keeps the mic key.
+  @MainActor static var inUse: DictationKeys {
+    UIDevice.current.userInterfaceIdiom == .phone ? Settings.shared.dictationKeys : DictationKeys(with: .micKey, micOnRight: true)
   }
 }
 
@@ -57,6 +84,15 @@ final class Settings: @unchecked Sendable {
   /// (detecting speech meant English and Español; otherwise the one speech language).
   var pickedLanguages: [KeyboardLanguage] {
     keyboardLanguages ?? (speechLanguage == "auto" ? [.english, .spanish] : [KeyboardLanguage(rawValue: speechLanguage) ?? .english])
+  }
+
+  var dictationKeys: DictationKeys {
+    get { DictationKeys(with: previewDictateWith ?? DictateWith(rawValue: defaults.string(forKey: "dictateWith") ?? "") ?? .holdSpace,
+                        micOnRight: defaults.bool(forKey: "micKeyOnRight")) }
+    set {
+      defaults.set(newValue.with.rawValue, forKey: "dictateWith")
+      defaults.set(newValue.micOnRight, forKey: "micKeyOnRight")
+    }
   }
 
   var learnedWords: Set<String> { Set(defaults.stringArray(forKey: "learnedWords") ?? []) }
@@ -114,7 +150,8 @@ final class Settings: @unchecked Sendable {
 
   /// When the keyboard last opened with Full Access. iOS gives an app no public way to ask whether its
   /// keyboard is added or has Full Access, and a keyboard without Full Access cannot write to the App
-  /// Group, so this is the only signal: set means both setup steps were done at least once.
+  /// Group, so this is the only signal that both setup steps were done. The app clears it once it learns that
+  /// either was undone (`KeyboardSetup`).
   var keyboardFullAccessSeen: Date? {
     get { (defaults.object(forKey: "keyboardFullAccessSeen") as? Double).map(Date.init(timeIntervalSince1970:)) }
     set { defaults.set(newValue?.timeIntervalSince1970, forKey: "keyboardFullAccessSeen") }
@@ -128,6 +165,10 @@ final class Settings: @unchecked Sendable {
     get { defaults.string(forKey: "keyboardFixtureAudio") }
     set { defaults.set(newValue, forKey: "keyboardFixtureAudio") }
   }
+
+  /// UI tests only, the `previewRecording` that waits: the recording view shows, with its made-up waveform, once the
+  /// keyboard is asked to dictate.
+  static let previewWhenAsked = "asked"
 
   /// Opt in to the keyboard's own recorder when v2t's mic session is off (#243).
   /// With the default off, v2t's session keeps recording through a lock, Control Centre and app switches (#280).
@@ -154,6 +195,13 @@ final class Settings: @unchecked Sendable {
   var previewGlobeKey: Bool? {
     get { defaults.object(forKey: "previewGlobeKey") as? Bool }
     set { defaults.set(newValue, forKey: "previewGlobeKey") }
+  }
+
+  /// UI tests only: what starts a dictation, whatever Settings › Keyboard says. The app clears it on every launch, so a
+  /// test run on a phone leaves its owner's choice alone.
+  var previewDictateWith: DictateWith? {
+    get { DictateWith(rawValue: defaults.string(forKey: "previewDictateWith") ?? "") }
+    set { defaults.set(newValue?.rawValue, forKey: "previewDictateWith") }
   }
 
   /// When the keyboard debug log switches itself off; nil while it is off (#162). The app's switch sets it to 24
@@ -230,7 +278,7 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue?.timeIntervalSince1970, forKey: Self.noteShortcutRanKey) }
   }
 
-  /// Post each saved note to `noteWebhookAddress` (#364). Off until turned on; its secret is in the keychain, not here.
+  /// Post each saved note to `noteWebhookAddress` (#364). Off until turned on. The address may hold a secret, as Slack's do.
   var noteWebhookOn: Bool {
     get { defaults.bool(forKey: "noteWebhookOn") }
     set { defaults.set(newValue, forKey: "noteWebhookOn") }

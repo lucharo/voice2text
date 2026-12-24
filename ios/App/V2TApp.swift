@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
       Settings.shared.keyboardRecordsItself = recordsItself == "1"
     }
     Settings.shared.previewGlobeKey = env["V2T_PREVIEW_GLOBE"].map { $0 == "1" }
+    Settings.shared.previewDictateWith = env["V2T_DICTATE_WITH"].flatMap(DictateWith.init(rawValue:))
     // UI tests start the emoji keyboard from a known skin tone (0 yellow); the keyboard's own tones give way to it
     if let t = env["V2T_SKIN_TONE"].flatMap(Int.init) { Settings.shared.emojiSkinTone = SkinTone(rawValue: t) }
     // the debug log UI test starts with the log off and empty, and leaves it off
@@ -193,7 +194,9 @@ struct HomeView: View {
   @Environment(NoteCapture.self) private var notes
   @Environment(\.scenePhase) private var scenePhase
   @State private var tryText = ""
-  @State private var keyboardSeen = Settings.shared.keyboardFullAccessSeen
+  @State private var keyboardSeen = KeyboardSetup.fullAccessSeen()
+  /// The keyboard opened without Full Access: setup is no longer done.
+  @State private var lostFullAccess: DarwinObserver?
   /// Onboarding over the home screen, once after install (#283).
   @State private var showAbout = !Settings.shared.aboutShown
   /// Where onboarding opens: the welcome after install, the keyboard step from the home screen's Set up.
@@ -209,7 +212,7 @@ struct HomeView: View {
     }
     .onChange(of: scenePhase) { _, phase in
       guard phase == .active else { return }
-      keyboardSeen = Settings.shared.keyboardFullAccessSeen
+      keyboardSeen = KeyboardSetup.fullAccessSeen()
       dictation.refreshRecommendation()
       dictation.refreshModelStorage()
       history.takeKeyboardDictations()
@@ -217,6 +220,12 @@ struct HomeView: View {
       Task { await notes.webhook?.sendWaiting() }
     }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
+    .onAppear {
+      guard lostFullAccess == nil else { return }
+      lostFullAccess = DictationChannel.observe(DictationChannel.keyboardLacksFullAccess) {
+        keyboardSeen = KeyboardSetup.fullAccessLost(known: keyboardSeen)
+      }
+    }
     .task {
       build = await DebuggingVisibility.settle(launch: build, install: DebuggingVisibility.install(of: Bundle.main.bundleURL),
                                                settings: .shared)
@@ -277,7 +286,7 @@ struct ModelRow: View {
       Image(systemName: icon).font(.title2).foregroundStyle(color)
       VStack(alignment: .leading, spacing: 4) {
         Text("Speech model").foregroundStyle(.primary)
-        Text("\(dictation.recommendation.speechName) · \(dictation.recommendation.downloadMB) MB, once")
+        Text("\(dictation.speech.displayName) · \(dictation.speech.downloadMB) MB, once")
           .font(.footnote).foregroundStyle(.secondary)
         switch dictation.engineState {
         case .downloading(let p):
@@ -370,7 +379,7 @@ struct StorageRows: View {
     VStack(alignment: .leading, spacing: 4) {
       LabeledContent("Dictations", value: !history.hasFiles ? "None" : "\(history.items.count) · \(Self.size(history.bytes))")
         .accessibilityIdentifier("v2t.storage.history")
-      Text("Text only. A recording is kept only until it is transcribed.")
+      Text("Text, and recordings not transcribed yet.")
         .font(.footnote).foregroundStyle(.secondary)
       Button("Clear History", role: .destructive) { confirmHistory = true }
         .disabled(!history.hasFiles)
@@ -389,7 +398,15 @@ struct KeyboardHandoffView: View {
   /// The mic opened v2t with no speech model on the device: this screen offers the download instead of recording.
   @State private var neededModel = false
   var body: some View {
-    Group { if dictation.recommendation.tier == .notSupported { notSupported } else if neededModel { modelNeeded } else { handoff } }
+    // centred, and scrolling once the largest text sizes make it taller than the screen
+    GeometryReader { screen in
+      ScrollView {
+        Group { if dictation.recommendation.tier == .notSupported { notSupported } else if neededModel { modelNeeded }
+          else if let problem = dictation.microphoneProblem { microphoneNeeded(problem) } else { handoff } }
+          .frame(maxWidth: .infinity, minHeight: screen.size.height)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+    }
       .onAppear { neededModel = !dictation.canDictate }
       // the model can fail to load after this screen appeared (damaged files): stop telling the user to keep
       // talking, and show Try again instead
@@ -425,7 +442,7 @@ struct KeyboardHandoffView: View {
            : dictation.engineState == .loading ? "Preparing the speech model" : "The speech model didn't load").font(.largeTitle.bold())
         .multilineTextAlignment(.center)
       Text(dictation.engineState == .ready
-        ? "Go back to your app and tap the mic again."
+        ? "Go back to your app and dictate again."
         : dictation.modelOnDevice && dictation.engineState == .loading
           ? "The first time, v2t prepares the speech model for this \(dictation.recommendation.deviceName). Stay in v2t until it's ready."
           : "v2t turns speech into text on this \(dictation.recommendation.deviceName), so the keyboard's mic needs the speech model first.")
@@ -435,6 +452,31 @@ struct KeyboardHandoffView: View {
       Button("Close") { dictation.cameFromKeyboard = false }.padding(.bottom, 32)
     }
     .accessibilityIdentifier("v2t.handoff.modelNeeded")
+  }
+
+  /// Dictation could not start, or waits on iOS's alert: why, and what to do about it.
+  private func microphoneNeeded(_ problem: DictationService.MicrophoneProblem) -> some View {
+    let (title, detail) = switch problem {
+    case .asking: ("Allow the microphone", "v2t needs it to hear you. Audio never leaves this \(dictation.recommendation.deviceName).")
+    case .denied: ("The microphone is off", "Open Settings and turn on Microphone for v2t. Then go back to your app and dictate again.")
+    case .failed: ("The microphone didn't start", "A call or another app may be using it. End that, then try again.")
+    }
+    return VStack(spacing: 24) {
+      Spacer()
+      Image(systemName: problem == .asking ? "mic" : "mic.slash").font(.system(size: 64)).foregroundStyle(.secondary)
+      Text(title).font(.largeTitle.bold()).multilineTextAlignment(.center)
+      Text(detail).multilineTextAlignment(.center).foregroundStyle(.secondary).padding(.horizontal, 32)
+      switch problem {
+      case .asking: EmptyView()
+      case .denied: OpenSettingsButton().buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+      case .failed:
+        Button("Try again") { dictation.handleKeyboardLaunch() }
+          .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+      }
+      Spacer()
+      Button("Close") { dictation.cameFromKeyboard = false }.padding(.bottom, 32)
+    }
+    .accessibilityIdentifier("v2t.handoff.microphoneNeeded")
   }
 
   private var handoff: some View {
@@ -450,7 +492,11 @@ struct KeyboardHandoffView: View {
           .font(.title3.weight(.medium))
         Group {
           Text("Tap\u{00A0}◀\u{00A0}at the top left, or swipe right along the bottom edge.")
-          Text(dictation.state == .listening ? "Then tap Done on the v2t keyboard." : "The keyboard's mic now records without coming here.")
+          if dictation.state == .listening {
+            Text("Then tap ✓ on the v2t keyboard.").accessibilityLabel("Then tap Done on the v2t keyboard.")
+          } else {
+            Text("The keyboard now records without coming here.")
+          }
         }
         .foregroundStyle(.secondary)
       }
@@ -463,11 +509,11 @@ struct KeyboardHandoffView: View {
       }
       .padding(.bottom, 32)
     }
-    // no session (it timed out or was turned off, or the microphone never started): the screen's "keyboard
-    // records in place" does not hold, so close it, also when it opens that way. Not when the model is what is
-    // missing: then this cover switches to the download (or Try again) screen instead.
+    // no session (it timed out or was turned off): the screen's "keyboard records in place" does not hold, so close
+    // it, also when it opens that way. Not when the model or the microphone is what is missing: then this cover
+    // switches to the screen that says so instead.
     .onChange(of: dictation.state, initial: true) { _, state in
-      if state == .needsApp, dictation.canDictate { dictation.cameFromKeyboard = false }
+      if state == .needsApp, dictation.canDictate, dictation.microphoneProblem == nil { dictation.cameFromKeyboard = false }
     }
   }
 }
@@ -550,7 +596,7 @@ struct KeyboardLogSection: View {
     } header: {
       Text("Debugging")
     } footer: {
-      Text("Records what you type with the v2t keyboard (keys, swipes, suggestions, corrections) to a file on this \(UIDevice.current.model), never in password, one-time-code or card fields. It turns itself off after 24 hours unless Keep it on is set.")
+      Text("Records what you type with the v2t keyboard to a file on this \(UIDevice.current.model), never in password, one-time-code or card fields. Off after 24 hours unless Keep it on is set.")
     }
     .onAppear {
       until = Self.activeUntil

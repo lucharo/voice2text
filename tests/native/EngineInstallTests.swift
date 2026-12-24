@@ -73,6 +73,54 @@ struct EngineInstallTests {
         check(LoginItem.shouldBootoutLegacyAgent(loaded: true, jobPID: 9999, currentPID: 4242), "may bootout a different pid")
         check(LoginItem.shouldBootoutLegacyAgent(loaded: true, jobPID: nil, currentPID: 4242), "may bootout an idle loaded registration")
 
+        // 5. The app runs Python's engine until its menu switches to the Swift one it was built with.
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-engine-\(getpid()).app")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        let program = bundle.appendingPathComponent("Contents/MacOS/v2t")
+        try! FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        check(EngineProgram.held(in: bundle) == nil, "an app built without the Swift engine holds none")
+        FileManager.default.createFile(atPath: program.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+        let held = EngineProgram.held(in: bundle), python = EngineProgram(path: "/tool/python", prefix: ["-m", "v2t"])
+        check(held == EngineProgram(path: program.path, prefix: []), "the engine in the app takes the command alone")
+
+        let defaults = UserDefaults(suiteName: "v2t-engine-program-tests")!
+        defaults.removePersistentDomain(forName: "v2t-engine-program-tests")
+        defer { defaults.removePersistentDomain(forName: "v2t-engine-program-tests") }
+        check(EngineProgram.chosen(python: "/tool/python", held: held, defaults: defaults) == python, "Python's until switched")
+        check(EngineProgram.chosen(python: nil, held: held, defaults: defaults) == nil, "the switch is never on by itself")
+        EngineProgram.useSwift(true, defaults: defaults)
+        check(EngineProgram.chosen(python: "/tool/python", held: held, defaults: defaults) == held, "Swift's once switched")
+        check(EngineProgram.chosen(python: "/tool/python", held: nil, defaults: defaults) == python, "Python's in an app without the other")
+        EngineProgram.useSwift(false, defaults: defaults)
+        check(EngineProgram.chosen(python: "/tool/python", held: held, defaults: defaults) == python, "and back")
+
+        // 6. After an update the app opens again once the old one has gone, also when macOS refuses at first.
+        let opened = bundle.appendingPathComponent("opened").path, open = bundle.appendingPathComponent("open").path
+        func reopen(_ command: [String], refusals: Int, waitingFor pid: pid_t = 0) -> [String] {
+            try? FileManager.default.removeItem(atPath: opened)
+            let script = "#!/bin/sh\necho \"$1\" >> '\(opened)'\n[ $(wc -l < '\(opened)') -gt \(refusals) ]\n"
+            FileManager.default.createFile(atPath: open, contents: Data(script.utf8), attributes: [.posixPermissions: 0o755])
+            let gone = pid == 0 ? pid_t(Int32.max) : pid  // no process has the highest number
+            let arguments = Relaunch.arguments(waitingFor: gone, app: "/A b.app", command: command, open: open)
+            let shell = Process()
+            shell.executableURL = URL(fileURLWithPath: arguments[0])
+            shell.arguments = Array(arguments.dropFirst())
+            try! shell.run()
+            shell.waitUntilExit()
+            return ((try? String(contentsOfFile: opened, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        check(reopen([open, "/A b.app"], refusals: 0) == ["/A b.app"], "opened once when macOS agrees")
+        check(reopen([open, "/A b.app"], refusals: 2) == Array(repeating: "/A b.app", count: 3), "asked again until macOS agrees")
+        check(reopen(["/usr/bin/false"], refusals: 0) == ["/A b.app"], "a failed swap still opens the app")
+        let old = Process()
+        old.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        old.arguments = ["1"]
+        try! old.run()
+        let marker = bundle.appendingPathComponent("running").path
+        let ask = "kill -0 \(old.processIdentifier) 2>/dev/null && touch '\(marker)'; true"
+        _ = reopen(["/bin/sh", "-c", ask], refusals: 0, waitingFor: old.processIdentifier)
+        check(!FileManager.default.fileExists(atPath: marker), "nothing runs before the old app has gone")
+
         print("EngineInstallTests: all passed")
     }
 }

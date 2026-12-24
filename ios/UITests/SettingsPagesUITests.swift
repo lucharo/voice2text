@@ -58,6 +58,19 @@ import XCTest
     }
   }
 
+  /// Advanced lists the speech models this device can pick: Cohere Nano, the default, and Nemotron, or Parakeet alone, as plain text.
+  func testAdvancedOffersNemotronBesideCohereNano() throws {
+    openAdvanced(app)
+    let own = app.buttons["v2t.speechModel.cohereNano"], nemotron = app.buttons["v2t.speechModel.nemotron"]
+    reveal(nemotron, in: app)
+    let parakeet = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'NVIDIA Parakeet'")).firstMatch
+    try XCTSkipIf(parakeet.exists, "this Simulator can't run Apple Intelligence, so it has one model")
+    XCTAssertTrue(nemotron.exists && own.exists, app.debugDescription)
+    XCTAssertTrue(own.label.contains("v2t's default · 454 MB"), own.label)
+    XCTAssertNotEqual(own.isSelected, nemotron.isSelected)
+    shot("settings-advanced-speech-model")
+  }
+
   /// Developer shows in a test build, and its one push is the typing exercise, a tool rather than a setting.
   func testDeveloperShowsInATestBuildWithTheTypingExercise() {
     openDeveloper(app)
@@ -97,6 +110,36 @@ import XCTest
     XCTAssertFalse(app.buttons["v2t.layout"].exists)
     openSettings(app)
     XCTAssertEqual(app.buttons["v2t.keyboard.open"].label, "Keyboard, Español")
+  }
+
+  /// What starts a dictation is kept, and the mic key's side is asked only when there is a mic key.
+  func testDictateWithOffersTheMicKeyAndItsSide() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad's keys are fixed")
+    app.launchEnvironment["V2T_DICTATE_WITH"] = nil  // the app's own setting
+    app.launch()
+    let with = app.buttons["settings.dictateWith"].firstMatch, side = app.buttons["settings.micKeySide"].firstMatch
+    func pick(_ choice: String, in row: XCUIElement) {
+      row.tap()
+      app.buttons[choice].firstMatch.tap()
+    }
+    openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
+    reveal(with, in: app)
+    pick("Hold space", in: with)  // whatever an earlier run left
+    XCTAssertTrue(side.waitForNonExistence(timeout: 3), "a side for a mic key that is not there")
+    shot("settings-keyboard-dictate-with")
+    pick("Space or mic key", in: with)
+    XCTAssertTrue(side.waitForExistence(timeout: 3), app.debugDescription)
+    pick("Right of space", in: side)
+    shot("settings-keyboard-dictate-with-both")
+
+    app.launch()  // kept
+    openSettingsPage(app, "v2t.keyboard.open", title: "Keyboard")
+    reveal(with, in: app)
+    XCTAssertTrue(with.label.contains("Space or mic key"), with.label)
+    XCTAssertTrue(side.label.contains("Right of space"), side.label)
+    pick("Left of space", in: side)
+    pick("Hold space", in: with)
+    XCTAssertTrue(side.waitForNonExistence(timeout: 3))
   }
 
   /// Learn from typing is at the foot of the Dictionary tab, and no longer anywhere in Settings.

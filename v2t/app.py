@@ -140,7 +140,8 @@ NOTICE_S = 4.0
 # The helper process _prime_stt starts: it loads Core ML's speech model (argv[1] is
 # transcription.model) and, when argv[2] names a language, Nemotron's preview models (Core ML
 # on the Neural Engine too), then exits, leaving Core ML's cache prepared for the engine's own
-# loads. A preview that fails here is only logged: the engine loads it as before.
+# loads. A preview that fails here is only logged: the engine loads it as before. The shorter
+# windows get a helper each, once the model is in use (_add_short_window).
 STT_PRIMER = """\
 import sys
 from v2t import backends
@@ -1147,6 +1148,7 @@ class VoiceToText:
         # by _load_deferred_stt once the model is ready.
         self.stt_pending = False
         self.stt_primer: subprocess.Popen | None = None
+        self.short_windows = None  # adds Core ML's shorter windows once the model is in use (coreml.ShortWindows)
         self.stop_exit = False  # _handle_signal raised SystemExit to stop (not a load error)
         self.cleanup_failed = ""  # why that load failed: dictations in hand are kept, not pasted
         self.state = ""  # the last state published by _set_state
@@ -1428,6 +1430,7 @@ class VoiceToText:
             "The microphone stop never finished (a macOS audio deadlock, "
             "PortAudio#1174); restarting v2t to release it"
         )
+        self._stop_short_windows()
         self.settle_clipboard()
         if self.stopping:  # a Stop or Quit during that wait: the run loop shuts down instead
             return
@@ -1521,6 +1524,7 @@ class VoiceToText:
                     logger.warning(warning)
             # every model that goes is freed before any new one loads (16 GB Macs)
             if speech:
+                self._stop_short_windows()
                 stt, self.stt = self.stt, None
                 getattr(stt, "close", lambda: None)()  # a model its library holds (Whisper)
                 del stt
@@ -1538,6 +1542,8 @@ class VoiceToText:
             elif self.preview is None and (preview or speech):
                 self._set_state("loading-stt")  # its download, compile and warmup take a while
                 self.preview = self._load_preview()
+            if "favour_dictionary" in changed:
+                self._favour_dictionary()
             if cleanup and new.cleanup_enabled:
                 self._load_cleanup()
         except (Exception, SystemExit) as error:  # SystemExit: a missing extra, or a Stop
@@ -1572,6 +1578,7 @@ class VoiceToText:
         """Replace this process with a fresh one: Restart v2t, or a setting that cannot
         change in place. Same PID, as for the microphone restart."""
         logger.info("Restarting v2t")
+        self._stop_short_windows()
         self._await_mic_closed(MIC_STUCK_S)  # the last dictation's stop, if still running
         if self.stopping:  # a Stop that arrived meanwhile wins: shut down, don't restart
             return
@@ -3507,8 +3514,14 @@ class VoiceToText:
         self.vocabulary, self.replacements = config.read_dictionary()
         if self.cleaner is not None:
             self.cleaner.vocabulary = tuple(self.vocabulary)
+        self._favour_dictionary()
         logger.info(
             f"Dictionary: {len(self.vocabulary)} terms, {len(self.replacements)} replacements"
+        )
+
+    def _favour_dictionary(self) -> None:
+        backends.favour_dictionary(
+            self.stt, self.cfg.favour_dictionary, self.vocabulary, self.replacements
         )
 
     def _load_preview(self):
@@ -3677,6 +3690,8 @@ class VoiceToText:
             self._set_state("loading-stt")
         t0 = time.perf_counter()
         self.stt = backends.make_stt(self.cfg.backend, self.cfg.stt_model)
+        self.short_windows = backends.add_short_windows(self.stt)
+        self._favour_dictionary()
         # one second of silence through the path dictations take
         self._transcribe_whole(np.zeros(self.cfg.sample_rate, dtype=np.float32))
         logger.success(f"{self.cfg.backend} ready ({time.perf_counter() - t0:.1f}s)")
@@ -3688,6 +3703,26 @@ class VoiceToText:
                 if not getattr(self.stt, "streaming", False)
                 else f"Transcribing after release: audio.sample_rate must be {self.stt.sample_rate}"
             )
+
+    def _add_short_window(self) -> None:
+        """Give the speech model its next shorter window once a helper process has prepared it,
+        between dictations: the 15 s window takes them all meanwhile, with the same words. The
+        load reads Core ML's cache in a fraction of a second, but holds the GIL (#244)."""
+        if self.short_windows is None or not self.short_windows.ready():
+            return
+        with self.lifecycle_lock:
+            if self.recording or self.starting or self.processing or self.hotkey_pending or not self.jobs.empty():
+                return
+            self.models_loading = True
+            try:
+                self.short_windows.add()
+            finally:
+                self.models_loading = False
+
+    def _stop_short_windows(self) -> None:
+        if self.short_windows is not None:
+            self.short_windows.close()
+            self.short_windows = None
 
     def _keep_dictations_without_cleanup(self, error: BaseException) -> None:
         """The deferred cleanup load failed with the hotkey already live: refuse new
@@ -3778,6 +3813,7 @@ class VoiceToText:
                 while listener.is_alive() and self._keep_running():
                     if not self.process_next(timeout=0.25):
                         break
+                    self._add_short_window()
                     self._check_input()
                     self._reopen_wake()
                     self._take_wake_candidate()
@@ -3838,6 +3874,7 @@ class VoiceToText:
         if self.stt_primer is not None and self.stt_primer.poll() is None:
             self.stt_primer.kill()  # a Stop while it prepares: nothing will use its work
             self.stt_primer.wait()
+        self._stop_short_windows()
         self._set_state("stopping")
         self.jobs.put(None)
         with self.lifecycle_lock:

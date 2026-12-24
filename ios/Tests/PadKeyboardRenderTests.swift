@@ -7,12 +7,19 @@ import V2TKeyboardCore
 /// off-screen at iPad widths, and writes each as a PNG to the folder in V2T_SHOTS for visual review. The
 /// installed Simulator runtime offers no iPad device, so this is how the iPad keyboard gets looked at.
 @MainActor struct PadKeyboardRenderTests {
-  static func render(_ layout: KeyboardLayout, shift: ShiftState = .off, scale: CGFloat = 2) -> UIImage {
+  static func render(_ layout: KeyboardLayout, shift: ShiftState = .off, scale: CGFloat = 2, style: UIUserInterfaceStyle = .unspecified,
+                     returnKey: ReturnKey = ReturnKey(word: "return"), touched: (KeyboardView) -> Void = { _ in }) -> UIImage {
     let v = KeyboardView(layout: layout)
-    v.shift = shift
+    let window = UIWindow()  // a view outside a window never turns dark
+    window.overrideUserInterfaceStyle = style
+    window.addSubview(v)
+    defer { withExtendedLifetime(window) {} }
+    v.returnKey = returnKey
+    v.setShift(shift, manual: false)
     v.frame = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
     v.backgroundColor = Palette.background
     v.layoutIfNeeded()
+    touched(v)
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
     return UIGraphicsImageRenderer(size: v.bounds.size, format: format).image { ctx in v.layer.render(in: ctx.cgContext) }

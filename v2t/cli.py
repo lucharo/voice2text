@@ -197,6 +197,7 @@ def _transcribe_files(cfg, paths: list[Path], clean: bool) -> int:
     vocabulary, replacements = config.read_dictionary()
     with _step(f"loading {stt_label}"):
         stt = backends.make_stt(cfg.backend, cfg.stt_model)
+        backends.favour_dictionary(stt, cfg.favour_dictionary, vocabulary, replacements)
     cleaner = None
     if clean:
         with _step(f"loading {cleanup_label}"):
@@ -783,9 +784,14 @@ def cmd_menubar(argv: list[str]) -> int:
         help="build only: a provisioning profile granting iCloud, so the dictionary syncs "
         "with the iPhone (the release script passes the Developer ID one)",
     )
+    parser.add_argument(
+        "--engine",
+        type=lambda path: Path(path).expanduser(),
+        help="a folder with the built Swift engine, which the app's menu can then switch to",
+    )
     args = parser.parse_args(argv)
     if args.action == "install":
-        path = menubar.install()
+        path = menubar.install(args.engine)
         print(f"installed {path}")
         menubar.open_app(path)
     elif args.action == "build":
@@ -800,6 +806,7 @@ def cmd_menubar(argv: list[str]) -> int:
             bake_paths=False,
             identity=args.identity,
             profile=args.provisioning_profile.expanduser() if args.provisioning_profile else None,
+            engine=args.engine,
         )
         print(f"built {path}")
     else:

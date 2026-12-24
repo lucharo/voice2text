@@ -116,9 +116,15 @@ v2t dictionary apply transcript.txt
 
 A plain term hints the cleanup model (and is kept only where it sounds like what you said). A `heard => written` entry applies a case-insensitive whole-word replacement after cleanup, including when cleanup is off. Replacements apply longest heard side first (`new york => NYC` before `york => Yorkshire`), and duplicate lines for the same heard side are ignored. `apply` tests replacements on a file or standard input.
 
+The default speech model (Parakeet v3 on Core ML) uses the dictionary too: where a term, or the written side of a replacement, sounds nearly as likely as the model's own guess, it writes the term. To have the dictionary act only after the speech model:
+
+```bash
+v2t config set transcription.favour_dictionary false
+```
+
 ### iCloud sync across Mac, iPhone and iPad
 
-The signed menu app from `brew install --cask voice2text` syncs `dictionary.txt` with the iPhone and iPad app through your private, encrypted iCloud database (**More › Dictionary → Sync with iCloud**, on by default). Edits — by hand, by an agent, or via `v2t dictionary add` — upload within seconds while the menu app runs, and changes from other devices arrive within minutes. Each entry uses last-writer-wins, deletions sync too, and `#` comment lines stay local to the Mac. A self-compiled `v2t menubar install` build cannot use iCloud and notes this under **Dictionary**.
+The signed menu app (Homebrew, the installer or the `.dmg`) syncs `dictionary.txt` with the iPhone and iPad app through your private, encrypted iCloud database (**More › Dictionary → Sync with iCloud**, on by default). Edits — by hand, by an agent, or via `v2t dictionary add` — upload within seconds while the menu app runs, and changes from other devices arrive within minutes. Each entry uses last-writer-wins, deletions sync too, and `#` comment lines stay local to the Mac. A self-compiled `v2t menubar install` build cannot use iCloud and notes this under **Dictionary**.
 
 ## Coding agents { #coding-agents }
 

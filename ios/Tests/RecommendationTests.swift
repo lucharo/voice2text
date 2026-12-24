@@ -2,56 +2,47 @@ import Testing
 @testable import V2T
 
 struct RecommendationTests {
-  @Test func appleIntelligencePhonesGetNemotronAndAppleCleanup() {
+  @Test func appleIntelligencePhonesGetCohereNanoAndAppleCleanup() {
     let r = Recommendation.choose(for: .init(appleIntelligence: true, appleIntelligenceCompatible: true, model: "iPhone17,1"))
-    #expect([r.speech.rawValue, r.cleanup.rawValue] == ["nemotron", "appleIntelligence"])
+    #expect([r.speech.rawValue, r.cleanup.rawValue] == ["cohereNano", "appleIntelligence"])
     #expect(r.measured)
   }
 
   @Test func onlyTheMeasuredIPhone16ProCountsAsMeasured() {
     let r = Recommendation.choose(for: .init(appleIntelligence: true, appleIntelligenceCompatible: true, model: "iPhone16,1"))
-    #expect(r.speech.rawValue == "nemotron")
+    #expect(r.speech.rawValue == "cohereNano")
     #expect(!r.measured)
   }
 
-  @Test func appleIntelligenceTurnedOffKeepsNemotronWithoutCleanup() {
+  @Test func appleIntelligenceTurnedOffKeepsCohereNanoWithoutCleanup() {
     let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: true))
-    #expect([r.speech.rawValue, r.cleanup.rawValue] == ["nemotron", "dictionaryOnly"])
-  }
-
-  @Test func accuracyCopyNamesEveryMeasuredSet() {
-    for d in [Recommendation.Device(appleIntelligence: true, appleIntelligenceCompatible: true),
-              .init(appleIntelligence: false, appleIntelligenceCompatible: true),
-              .init(appleIntelligence: false, appleIntelligenceCompatible: false)] {
-      let reason = Recommendation.choose(for: d).reason
-      #expect(["clear English", "harder English", "Spanish"].allSatisfy(reason.contains), "\(reason)")
-    }
-  }
-
-  @Test func cleanupLineFollowsAppleIntelligenceAvailability() {
-    let on = Recommendation.choose(for: .init(appleIntelligence: true, appleIntelligenceCompatible: true))
-    let off = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: true))
-    #expect(on.cleanupName.contains("Apple Intelligence") && on.reason.contains("Apple Intelligence is on"))
-    #expect(!off.cleanupName.contains("Apple Intelligence") && off.reason.contains("Apple Intelligence is off"))
+    #expect([r.speech.rawValue, r.cleanup.rawValue] == ["cohereNano", "dictionaryOnly"])
   }
 
   /// A phone that can never run Apple Intelligence (an iPhone 12 Pro) is not told it is merely off.
   @Test func greyedCleanupSaysWhyForADeviceThatCannotRunAppleIntelligence() {
     let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))
 
-    #expect(r.cleanupUnavailable == "Unavailable: this iPhone can't run Apple Intelligence, so you get the words as heard, plus your dictionary's replacements.")
+    #expect(r.cleanupUnavailable == "This iPhone can't run Apple Intelligence. Download Faster cleanup in Advanced.")
   }
 
   @Test func greyedCleanupSaysAppleIntelligenceIsOffWhereItCouldBeTurnedOn() {
     let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: true))
 
-    #expect(r.cleanupUnavailable == "Unavailable: Apple Intelligence is off or not ready on this iPhone, so you get the words as heard, plus your dictionary's replacements.")
+    #expect(r.cleanupUnavailable == "Turn on Apple Intelligence in iOS Settings, or download Faster cleanup in Advanced.")
   }
 
   @Test func greyedCleanupNamesTheIPad() {
     let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false, deviceName: "iPad"))
 
-    #expect(r.cleanupUnavailable == "Unavailable: this iPad can't run Apple Intelligence, so you get the words as heard, plus your dictionary's replacements.")
+    #expect(r.cleanupUnavailable == "This iPad can't run Apple Intelligence. Download Faster cleanup in Advanced.")
+  }
+
+  /// Advanced offers no Faster cleanup where dictation itself is off, so the line doesn't send anyone there.
+  @Test func greyedCleanupOffersNoDownloadWhereDictationIsNotSupported() {
+    let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false, model: "iPhone13,3"))
+
+    #expect(r.cleanupUnavailable == "This iPhone can't run Apple Intelligence.")
   }
 
   @Test func anAppleIntelligencePhoneIsTheFullTier() {
@@ -75,7 +66,6 @@ struct RecommendationTests {
       "Dictation isn't supported on this iPhone yet. The keyboard still works for typing.",
       "These iPhone models have not passed a test run.",
     ])
-    #expect(r.reason.hasPrefix("Dictation isn't supported on this iPhone yet"))
   }
 
   @Test func anA13PhoneIsNotSupportedYet() {
@@ -105,22 +95,14 @@ struct RecommendationTests {
     let r = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))
     #expect([r.speech.rawValue, r.cleanup.rawValue] == ["parakeet", "dictionaryOnly"])
     #expect(!r.measured)
-    #expect(r.reason.contains("#828"))
   }
 
-  /// With Faster cleanup in use the model card keeps the speech model's measurements and names the downloaded model
-  /// instead of saying Apple Intelligence cleans (or that nothing does) (#343).
-  @Test func theReasonFollowsTheCleanupInUse() {
-    for ai in [true, false] {
-      let r = Recommendation.choose(for: .init(appleIntelligence: ai, appleIntelligenceCompatible: true))
-      #expect(r.reason(for: r.cleanup) == r.reason)
-      let local = r.reason(for: .localModel)
-      #expect(local.hasPrefix("Measured on an iPhone 16 Pro"))
-      #expect(local.contains("Faster cleanup tidies punctuation on this iPhone"))
-      #expect(!local.contains("Apple Intelligence is on") && !local.contains("so there is no cleanup"))
+  /// Nemotron stays a choice where the default is Cohere Nano; the other devices keep one model.
+  @Test func nemotronIsOfferedOnAppleIntelligenceDevicesOnly() {
+    let choices = [("iPhone17,1", true), ("iPhone14,5", false), ("iPhone13,3", false)].map {
+      Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: $0.1, model: $0.0)).speechChoices
     }
-    // a device whose reason says nothing about cleanup keeps it as it is
-    let other = Recommendation.choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))
-    #expect(other.reason(for: .localModel) == other.reason)
+
+    #expect(choices == [[.cohereNano, .nemotron], [.parakeet], [.parakeet]])
   }
 }

@@ -45,14 +45,14 @@ struct ActionButtonSections: View {
   var body: some View {
     Section {
       if microphone != .granted {
-        Button("Allow the microphone") { Task { await allowMicrophone() } }
+        Button("Allow the microphone") { Task { microphone = await allowMicrophone() } }
           .accessibilityIdentifier("v2t.actionButton.microphone")
       }
       StepLine(number: 1, text: "Open Settings. If it shows v2t's page, go back to the first one.")
       StepLine(number: 2, text: "Tap **Action Button**, then swipe to **Shortcut**.")
       StepLine(number: 3, text: "Tap **Choose a Shortcut**.")
       StepLine(number: 4, text: "Under **v2t**, choose **Record a Voice Note**.")
-      Button("Open Settings") { openSettings() }
+      OpenSettingsButton()
         .accessibilityIdentifier("v2t.actionButton.settings")
     } header: {
       Text("Action button")
@@ -63,16 +63,5 @@ struct ActionButtonSections: View {
       }
     }
     .onChange(of: scenePhase) { microphone = AVAudioApplication.shared.recordPermission }  // allowed in Settings meanwhile
-  }
-
-  private func allowMicrophone() async {
-    // iOS asks once; after a no, only Settings can change it
-    if microphone == .denied { openSettings() }
-    else { _ = await AVAudioApplication.requestRecordPermission() }
-    microphone = AVAudioApplication.shared.recordPermission
-  }
-
-  private func openSettings() {
-    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
   }
 }

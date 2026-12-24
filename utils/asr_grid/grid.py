@@ -64,6 +64,7 @@ TRANSIT = ("transit-*", "tube-*")
 BOOTSTRAP = 2000  # resamples for each labelled row's 95% interval
 WISPR = EVAL / "wisprflow"
 VOICEARENA = Path(os.environ.get("V2T_VOICEARENA", EVAL / "voicearena")).expanduser()  # voicearena.py
+DEFAULT = "parakeet-v3-coreml"  # what v2t ships on the Mac: the report compares every system with it
 SAMPLE = 150
 SEED = 20260929
 SAMPLE_RATE = 16000
@@ -187,6 +188,13 @@ SYSTEMS = {
         "FluidInference/parakeet-tdt-0.6b-v3-coreml",
         "offline",
     ),
+    # ...and through v2t's own decode written in Swift (utils/swift_engine, #370): the
+    # same cuts, windows and greedy decoding as parakeet-v3-coreml, without Python
+    "parakeet-v3-swift": (
+        "swift-engine",
+        "FluidInference/parakeet-tdt-0.6b-v3-coreml",
+        "offline",
+    ),
     # Fermion's Parakeet v3 retrained at ~2.1 bits (164 MB), English only, through
     # its own MLX runtime (fermion-research, on mlx-audio's Parakeet graph) at its
     # defaults, which dequantise the encoder to fp16 after load...
@@ -231,6 +239,12 @@ SYSTEMS = {
     "cohere-transcribe-2-nano-coreml": (
         "fluidaudio",
         "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=q8",
+        "offline",
+    ),
+    # ...the INT8 one in its clean mode, as the transformers rows above have it
+    "cohere-transcribe-2-nano-coreml-clean": (
+        "fluidaudio",
+        "FluidInference/cohere-transcribe-2.0-nano-coreml#precision=q8&transcript=clean",
         "offline",
     ),
     "cohere-transcribe-2-nano-coreml-f16": (
@@ -560,6 +574,26 @@ def interval(counts: list[tuple[int, int]], n: int = BOOTSTRAP) -> tuple[float, 
     return vals[int(0.025 * n)], vals[int(0.975 * n) - 1]
 
 
+def paired(ours, theirs, per, n: int = BOOTSTRAP) -> tuple[float, float, float]:
+    """(difference, low, high) between two systems on the same clips: sum(ours)/sum(per) minus
+    sum(theirs)/sum(per), and its 95% interval from resampling whole clips. Both systems keep the
+    clips each draw picked, so what makes a clip hard for both cancels out; comparing their two
+    separate intervals does not do that, and calls real differences ties."""
+    diff, per = np.asarray(ours, float) - np.asarray(theirs, float), np.asarray(per, float)
+    if len(per) < 2 or not per.sum():
+        nan = float("nan")
+        return (diff.sum() / per.sum() if per.sum() else nan), nan, nan
+    picks = np.random.default_rng(SEED).integers(0, len(per), (n, len(per)))
+    below = per[picks].sum(axis=1)
+    low, high = np.percentile(diff[picks].sum(axis=1)[below > 0] / below[below > 0], [2.5, 97.5])
+    return float(diff.sum() / per.sum()), float(low), float(high)
+
+
+def points(change: tuple[float, float, float]) -> str:
+    """A `paired` difference of two rates, in percentage points."""
+    return "–" if change[1] != change[1] else "{:+.2f} ({:+.2f} to {:+.2f})".format(*(100 * c for c in change))
+
+
 def fleurs_set(sample: int | None = SAMPLE) -> list[dict]:
     """FLEURS es_419 test. The reference is the raw transcription with its parentheses
     taken out, as in the leaderboard's copy of the set: the normaliser deletes `(...)` and
@@ -803,6 +837,8 @@ class ParakeetCoreML:
         finally:
             if package != "v2t":
                 os.environ["V2T_HOME"] = home
+        # none where Core ML did not load them: v2t goes on without
+        self.windows = len(getattr(self.model, "_short_encs", ()))
 
     def run(self, clip: dict) -> dict:
         audio = load_audio(clip["path"])
@@ -997,6 +1033,10 @@ FA_HELPER = Path(
     os.environ.get("V2T_FA_HELPER")
     or Path(__file__).resolve().parent / "fa_helper/.build/release/fa-helper"
 )
+SWIFT_ENGINE = Path(
+    os.environ.get("V2T_SWIFT_ENGINE")
+    or Path(__file__).resolve().parents[1] / "swift_engine/.build/release/v2t-engine"
+)
 NEMOTRON_UNIFIED_DIR = EVAL / "grid-models/nemotron-unified-coreml/coreml"
 COHERE_NANO_DIR = EVAL / "grid-models/cohere-transcribe-2-nano-coreml"
 
@@ -1008,18 +1048,20 @@ class FluidAudio:
     `repo#key=value&...` sets the request: `precision` (fp16, int8), `lang` (a
     Nemotron Unified language prompt; unset = the clip's own language, `auto` =
     the model's language ID), `context` (a streaming encoder's left,chunk,right in
-    80 ms frames). A Parakeet repo runs FluidAudio's Parakeet v3 (Encoder_v2, int8)
+    80 ms frames), `transcript` (Cohere's `clean` mode; unset = verbatim). A Parakeet
+    repo runs FluidAudio's Parakeet v3 (Encoder_v2, int8)
     from FluidAudio's own folder, the files v2t's `parakeet-coreml` reads; a Cohere
     repo runs Cohere Transcribe 2 Nano from COHERE_NANO_DIR/<precision> (q8, f16). Timings
     are the helper's: the decode with the audio already in memory, as
     ParakeetCoreML times it; memory is the helper's peak physical footprint.
     """
 
+    helper = FA_HELPER
+    package = Path(__file__).resolve().parent / "fa_helper"
+
     def __init__(self, repo: str, mode: str):
-        if not FA_HELPER.exists():
-            raise SystemExit(
-                f"no {FA_HELPER}: swift build -c release --package-path {Path(__file__).resolve().parent / 'fa_helper'}"
-            )
+        if not self.helper.exists():
+            raise SystemExit(f"no {self.helper}: swift build -c release --package-path {self.package}")
         repo, _, opts = repo.partition("#")
         self.opts = dict(kv.split("=", 1) for kv in opts.split("&") if kv)
         self.arm = (
@@ -1035,17 +1077,20 @@ class FluidAudio:
     def _start(self) -> None:
         import subprocess
 
+        self.proc = subprocess.Popen(
+            [str(self.helper), *map(str, self._arguments())],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+        )
+
+    def _arguments(self) -> list:
         sys.path.insert(0, str(REPO))
         from v2t.coreml import COREML_DIR, model_folder
 
         # Parakeet v3's files where v2t finds them: FluidAudio's folder, else the
         # Hugging Face cache (offline here, see HF_HUB_OFFLINE above)
         parakeet = model_folder() if self.arm == "parakeet-v3" else COREML_DIR
-        self.proc = subprocess.Popen(
-            [str(FA_HELPER), "--nemotron-dir", str(NEMOTRON_UNIFIED_DIR),
-             "--parakeet-dir", str(parakeet), "--cohere-dir", str(COHERE_NANO_DIR)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
-        )
+        return ["--nemotron-dir", NEMOTRON_UNIFIED_DIR, "--parakeet-dir", parakeet,
+                "--cohere-dir", COHERE_NANO_DIR]
 
     def _ask(self, path: str, lang: str, retry: bool = True) -> dict:
         request = {"arm": self.arm, "path": path, "mode": self.mode, "lang": lang, **self.opts}
@@ -1064,8 +1109,8 @@ class FluidAudio:
                     self._start()
                     self.retries += 1
                     return {**self._ask(path, lang, retry=False), "retried": True}
-                raise RuntimeError(f"fa-helper: {reply['error']}")
-        raise RuntimeError(f"fa-helper exited ({self.proc.wait()})")
+                raise RuntimeError(f"{self.helper.name}: {reply['error']}")
+        raise RuntimeError(f"{self.helper.name} exited ({self.proc.wait()})")
 
     def run(self, clip: dict) -> dict:
         r = self._ask(clip["path"], clip["lang"])
@@ -1097,6 +1142,44 @@ class FluidAudio:
         if reply.get("peak_mem_gb") is not None:
             self.last_peak_mem_gb = round(float(reply["peak_mem_gb"]), 3)
         return reply["text"]
+
+
+class SwiftEngine(FluidAudio):
+    """v2t's own Core ML decode in Swift (utils/swift_engine), asked as fa_helper is.
+
+    It reads the files ParakeetCoreML reads, the shorter encoder windows v2t builds
+    included, so any difference in text or time is Swift's.
+    """
+
+    helper = SWIFT_ENGINE
+    package = Path(__file__).resolve().parents[1] / "swift_engine"
+
+    def _arguments(self) -> list:
+        sys.path.insert(0, str(REPO))
+        from v2t.coreml import model_folder
+        from v2t.coreml_windows import SHORT_WINDOWS, ensure_short_encoder
+
+        folder = model_folder()
+        short = ensure_short_encoder(folder)
+        self.windows = len(SHORT_WINDOWS) if short else 0  # `race` checks that Python loaded as many
+        return ["--serve", "--models", folder, *(["--short", short.parents[2]] if short else [])]
+
+    def _ask(self, path: str, lang: str, retry: bool = True) -> dict:
+        reply = super()._ask(path, lang, retry)
+        if reply.get("short_windows", self.windows) != self.windows:  # said once per start; it runs without them
+            raise SystemExit("the Swift engine did not load the shorter encoder windows Python has")
+        return reply
+
+
+def check_same_windows(engines: dict) -> None:
+    """Stop a race of the Swift engine against Python where the two hold different shorter
+    encoder windows: that would time the windows, not the languages."""
+    windows = {
+        system: engine.windows for system, engine in engines.items()
+        if split_system(system)[0] in ("parakeet-v3-coreml", "parakeet-v3-swift")
+    }
+    if "parakeet-v3-swift" in windows and len(set(windows.values())) > 1:
+        raise SystemExit(f"not the same number of shorter encoder windows: {windows}")
 
 
 class Bark:
@@ -1278,6 +1361,7 @@ RUNTIMES = {
     "mlx-audio": MLXAudio,
     "qwen-coreml": lambda repo, mode: __import__("qwen_coreml").QwenCoreMLGridRuntime(repo, mode),
     "parakeet-coreml": ParakeetCoreML,
+    "swift-engine": SwiftEngine,
 }
 
 
@@ -1327,11 +1411,11 @@ Path(out_file).write_text(json.dumps({"load_warm_s": elapsed}))
 def _measure_warm_load(runtime: str, repo: str, mode: str) -> float | None:
     """Measure a warm load in a fresh process after the model has been warmed.
 
-    Returns None when the runtime loads lazily in an external helper (`fluidaudio`)
-    or cannot be probed cleanly in a subprocess. Never substitutes the initial
+    Returns None when the model loads in an external helper, outside the constructor's
+    timing (`fluidaudio`, `swift-engine`), or cannot be probed cleanly in a subprocess. Never substitutes the initial
     constructor duration for a warm load.
     """
-    if runtime == "fluidaudio":
+    if runtime in ("fluidaudio", "swift-engine"):
         return None
     if runtime == "parakeet-coreml":
         folder = _coreml_model_folder(repo)
@@ -1487,6 +1571,7 @@ def race(systems: list[str], set_name: str, limit: int | None, tag: str) -> None
         )
         load_s[system] = round(time.perf_counter() - t0, 3)
         print(f"  {system} loaded in {load_s[system]:.1f}s")
+    check_same_windows(engines)
     warm = min(clips, key=lambda c: c["duration_s"])
     for engine in engines.values():
         engine.run(warm)
@@ -1876,6 +1961,11 @@ def score_set(set_name: str) -> list[dict]:
                 if words[system]
                 else float("nan"),
                 "wer_95": interval(units[system]),  # (nan, nan) for the unlabelled sets
+                "vs_default": paired(
+                    [e for e, _ in units[system]], [e for e, _ in units[DEFAULT]], [w for _, w in units[system]]
+                )
+                if units.get(DEFAULT) and system != DEFAULT
+                else None,
                 "waits": waits,
                 "wait_p50": q(waits, 0.5) if waits else float("nan"),
                 "wait_p90": q(waits, 0.9) if waits else float("nan"),
@@ -1967,7 +2057,9 @@ def report() -> None:
         "",
         "WER: labelled sets against their references, counted the Open ASR Leaderboard's way "
         "(utils/asr_grid/oasr), with the 95% interval from resampling clips (calls for "
-        "earnings22-aa); `wispr` against the leave-one-out "
+        f"earnings22-aa). Against default: the difference from `{DEFAULT}` in points, with the 95% interval "
+        "of that difference on the same clips; a difference is real when its interval leaves out zero, "
+        "whatever the two systems' own intervals do. `wispr` against the leave-one-out "
         "consensus of the other systems (agreement, not truth). Wait: "
         "seconds from release to final text. RTF: compute / audio. Peak: max of MLX peak "
         "and process physical footprint on the worst clip, weights included (cells from 2026-10-14 on). "
@@ -1981,8 +2073,8 @@ def report() -> None:
             "",
             f"## {set_path.stem} ({rows[0]['n']} clips)",
             "",
-            "| system | mode | WER | 95% | wait p50 | p90 | max | RTF | peak | load (cold / warm) | machine |",
-            "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|---|",
+            "| system | mode | WER | 95% | against default | wait p50 | p90 | max | RTF | peak | load (cold / warm) | machine |",
+            "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|",
         ]
         for r in rows:
             peak = "–" if r["peak_gb"] is None else f"{r['peak_gb']:.2f} GB"
@@ -1997,7 +2089,8 @@ def report() -> None:
                 load_cell = "–"
             mach_cell = r.get("machine") or "–"
             lines.append(
-                f"| {r['system']} | {r['mode']} | {r['wer']:.1%} | {band} | {r['wait_p50']:.2f}s "
+                f"| {r['system']} | {r['mode']} | {r['wer']:.1%} | {band} "
+                f"| {points(r['vs_default']) if r['vs_default'] else '–'} | {r['wait_p50']:.2f}s "
                 f"| {r['wait_p90']:.2f}s | {r['wait_max']:.2f}s | {r['rtf']:.3f} | {peak} "
                 f"| {load_cell} | {mach_cell} |"
             )

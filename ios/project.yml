@@ -104,7 +104,9 @@ targets:
       - Keyboard
       - Shared
       - ../v2t/native/dictionary/PersonalDictionary.swift
-      - ../v2t/native/dictionary/SpelledAcronyms.swift  # PersonalDictionary.applyReplacements uses it
+      - ../v2t/native/dictionary/DictionaryText.swift  # this and the next two: PersonalDictionary uses them
+      - ../v2t/native/dictionary/FileLock.swift
+      - ../v2t/native/dictionary/SpelledAcronyms.swift
       - path: build/lexicons
         type: folder
         buildPhase: resources
@@ -151,11 +153,13 @@ targets:
       - Tests
       # the keyboard's key area, compiled in so its iPad layouts can be rendered off-screen (no iPad Simulator)
       - Keyboard/KeyboardView.swift
+      - Keyboard/ReturnKey.swift
       - Keyboard/StrayTouchLog.swift
       - Keyboard/FrameRateBoost.swift  # KeyboardView holds one
       - Keyboard/V2TMark.swift
       - Keyboard/EmojiPanel.swift
       - Keyboard/RecordingPanel.swift
+      - Keyboard/SuggestionBar.swift
       - Keyboard/WebAudioCapture.swift
     dependencies:
       - target: V2T

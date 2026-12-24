@@ -8,7 +8,7 @@ The menu says **Ready**, or `v2t status` starts with `idle`. `loading-stt` and `
 
 Check Microphone and Accessibility access for your terminal or **Voice2Text**, whichever you launch. Set System Settings → Keyboard → **Press 🌐 key to** to **Do Nothing**. Hold Fn while speaking; a quick tap does not start dictation.
 
-If Fn opens the emoji picker, the menu's **Globe Key** row opens that setting. To keep Fn for emoji, choose Right Command under **More › Settings › Hotkey** instead.
+If Fn opens the emoji picker, the menu's **Globe Key** row opens that setting. To keep Fn for emoji, choose Right Command under **General › Dictation › Key** instead.
 
 ## The install used Python 3.14
 
@@ -68,11 +68,11 @@ No settings change. To locate the text cursor in Chromium browsers and Electron 
 
 Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which could keep busy pages using extra CPU and could flip VS Code into Screen Reader Optimized mode on a second dictation. From 0.7.0 ([#267](https://github.com/lucharo/voice2text/issues/267), [#268](https://github.com/lucharo/voice2text/pull/268)), `v2t` checks whether a text cursor is already readable first — skipping native apps and apps where another assistive tool already enabled the tree — holds the Electron flag across back-to-back dictations without re-writing `true`, and switches it back off after 60 s idle or when `v2t` quits. Browsers' flag switches off as soon as each dictation ends.
 
-<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-14; Verified 2026-12-14 against #92, #129, #208 and the Benchmarks page (frontier charts). -->
+<!-- FAQ dates: Created 2026-12-08; Updated 2026-12-23; Verified 2026-12-23 against internal/faq-evidence.md (own dictations, 22 Dec) and #370; the rest 2026-12-14 against #92, #129, #208 and the Benchmarks page (frontier charts). -->
 
 ## Which model should I choose?
 
-Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when getting your own terms right matters more than a wait of 2 to 3 s, and Bark 3.0 Pro if you only dictate in English. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, with [every speech model on one Mac](benchmarks.md#frontier) on one chart, and [Configuration](reference/config.md) lists the available backends.
+Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when fewer mistakes matter more than the wait: on 90 of the maintainer's dictations, 2.5% of its words differed from Wispr Flow's transcript, against 5.2% for Parakeet v3, and it took about four times as long. Wispr Flow is a speech model too and makes its own mistakes, so read those as a comparison, not as exact error rates. Pick Bark 3.0 Pro if you only dictate in English. [Speech engines and hardware](engines.md) explains the choice, and which models the coming Swift engine will keep. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, with [every speech model on one Mac](benchmarks.md#frontier) on one chart, and [Configuration](reference/config.md) lists the available backends.
 
 On a Mac with Apple Intelligence on, the **Cleanup** menu also offers **Apple Intelligence (on this Mac)**: on an M1 Pro it formatted best of the cleanup models (25.65% formatted WER against 28.24% for the default) and kept 99.21% of words, but took 1.19 s per clip against 0.17 s, and downloads nothing ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
 
@@ -84,13 +84,13 @@ Well down to moderate noise, and worse on a loud Underground platform. [Benchmar
 
 ## What models does v2t use on an iPhone? { #what-would-v2t-on-an-iphone-use }
 
-iPhones that can run Apple Intelligence use **NVIDIA Nemotron Unified ASR 0.6B** on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3**, with dictionary replacements. From app 1.3, either can download **Faster cleanup** (Qwen2.5 0.5B, 584 MB) in **Settings › Advanced › Cleanup model**: about twice as fast as Apple Intelligence, but it leaves more filler words in. Liquid AI's LFM2.5-350M was tried too and rewrote 21.5% of what was said, against 3.4% for Qwen2.5 0.5B ([#67](https://github.com/lucharo/voice2text/issues/67)). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
+iPhones that can run Apple Intelligence use **Cohere Transcribe 2 Nano** (454 MB) on device with optional Apple Intelligence cleanup. Older supported iPhones use **NVIDIA Parakeet TDT 0.6B v3**, with dictionary replacements. Where Cohere Nano is the default, **Settings › Advanced › Speech model** also offers **NVIDIA Nemotron Unified ASR 0.6B** (627 MB), the default before it: up to 0.2 s quicker, but on 90 real dictations, tested on a Mac, a fifth fewer of Cohere Nano's words differed from Wispr Flow's transcript. From app 1.3, either can download **Faster cleanup** (Qwen2.5 0.5B, 584 MB) in **Settings › Advanced › Cleanup model**: about twice as fast as Apple Intelligence, but it leaves more filler words in. Liquid AI's LFM2.5-350M was tried too and rewrote 21.5% of what was said, against 3.4% for Qwen2.5 0.5B ([#67](https://github.com/lucharo/voice2text/issues/67)). See [iPhone and iPad](iphone.md#will-it-work-on-my-device) and [Benchmarks on the iPhone](benchmarks.md#on-the-iphone).
 
 <!-- FAQ dates: Created 2026-12-16; Updated 2026-12-16; Verified 2026-12-16 against #92 Stage 4 (M4 Pro 666-846 ms vs 59-129 ms MLX) and #343/#350. -->
 
 ## Can cleanup run on the Neural Engine, like speech? { #cleanup-on-the-neural-engine }
 
-On an iPhone, yes (app 1.3 and later): **Faster cleanup** runs Qwen2.5 0.5B on the Neural Engine so cleanup stays fast and works in the background where iOS gives apps no GPU (see [What models does v2t use on an iPhone?](#what-would-v2t-on-an-iphone-use)). On a Mac, no: Core ML builds of the same cleanup model ran 6.5 to 14.3 times slower than the MLX 4-bit version v2t uses (666–846 ms against 59–129 ms on an M4 Pro), so Mac cleanup stays on MLX ([#92](https://github.com/lucharo/voice2text/issues/92)).
+On an iPhone, yes (app 1.3 and later): **Faster cleanup** runs Qwen2.5 0.5B on the Neural Engine so cleanup stays fast and works in the background where iOS gives apps no GPU (see [What models does v2t use on an iPhone?](#what-would-v2t-on-an-iphone-use)). On a Mac, no: Core ML builds of the same cleanup model ran 6.5 to 14.3 times slower than the MLX 4-bit version v2t uses (666–846 ms against 59–129 ms on an M4 Pro), so Mac cleanup stays on MLX ([#92](https://github.com/lucharo/voice2text/issues/92)). [Neural Engine or GPU?](engines.md#neural-engine-or-gpu) has the chart.
 
 ## Are there separate iPhone transcription and cleanup results?
 
@@ -98,15 +98,15 @@ Yes. [Benchmarks](benchmarks.md#on-the-iphone) separates speech recognition, cle
 
 ## Where is the iPhone keyboard debug log?
 
-In the app, scroll to **Debugging → Keyboard debug log** on the first page (TestFlight builds only). See [Typing](iphone.md#typing) for what it records and how to export it. Check the version in TestFlight when a newly released feature is missing.
+In the app, open **Settings › Developer › Keyboard debug log** (TestFlight builds only). See [Typing](iphone.md#typing) for what it records and how to export it. Check the version in TestFlight when a newly released feature is missing.
 
 ## Is the iPhone keyboard slow to type on?
 
-No. On an iPhone 16 Pro the keyboard's own work for a tap is about 5 ms, and the letter reaches the app before the suggestion bar updates. The keyboard's debug log estimates about 34 ms from lifting a finger to the keyboard's next frame; the app you type into draws the letter itself, maybe a frame later, and that is not measured. Until [#237](https://github.com/lucharo/voice2text/issues/237) the estimate was about 51 ms, because the keyboard drew at 60 Hz, so a change waited two 16.7 ms frames; it now draws at 120 Hz while you type, and the same two frames take 17 ms.
+No. On an iPhone 16 Pro the keyboard shows its next frame about 34 ms after you lift your finger, by its debug log's estimate, and it draws at 120 Hz while you type. The app you type into draws the letter itself, maybe a frame later. The letter is sent first and the suggestions are worked out after it.
 
 ## Does my dictionary sync between the Mac and the iPhone?
 
-Yes, through your private iCloud database, with the Mac menu app from `brew install --cask voice2text` (0.7.0 and later) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and in the **…** menu of the iPhone app's Dictionary screen, whose top line says whether it is on and when it last synced. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
+Yes, through your private iCloud database, with the Mac menu app from Homebrew, the installer or the `.dmg` (0.7.0 and later) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and in the **…** menu of the iPhone app's Dictionary screen, whose top line says whether it is on and when it last synced. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
 
 ## How do TestFlight builds reach the App Store?
 
@@ -126,8 +126,8 @@ The first cleanup after hours of idle used to be the slow one: macOS had moved t
 
 ## Why does a restart sometimes take 20 seconds?
 
-macOS empties Core ML's cache by itself, and when it has, loading the speech model prepares it for the Neural Engine again: 12 to 28 s, in about half of one Mac's restarts. The hotkey works within a second anyway: a helper process does that preparation, and a dictation made meanwhile is pasted once the model is ready, with the menu reading **Ready · speech model loading…** ([#244](https://github.com/lucharo/voice2text/issues/244)). The log says `Core ML prepared Encoder_v2 for the Neural Engine` when it happens; with Core ML's cache intact the hotkey works about 0.5 s after the engine starts and everything is loaded by about 4 s.
+macOS empties Core ML's cache by itself, and when it has, loading the speech model prepares it for the Neural Engine again: 12 to 28 s, in about half of one Mac's restarts, and up to a minute on a busy Mac. The hotkey works within a second anyway: a helper process does that preparation, and a dictation made meanwhile is pasted once the model is ready, with the menu reading **Ready · speech model loading…** ([#244](https://github.com/lucharo/voice2text/issues/244)). It prepares only what every dictation needs. Two extras that shorten the wait after dictations of up to 8 s follow in the background, one at a time, with the same words either way; v2t leaves them out, and says so in the log, when macOS has under 1.5 GB of disk to spare. The log says `Core ML prepared Encoder_v2 for the Neural Engine` when it happens; with Core ML's cache intact the hotkey works about 0.5 s after the engine starts and everything is loaded by about 4 s.
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-12-13 · verified against code._
+_Last reviewed: 2026-12-23 · verified against code._

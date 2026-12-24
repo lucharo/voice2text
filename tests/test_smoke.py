@@ -2387,6 +2387,20 @@ class V2TSmokeTests(unittest.TestCase):
             (3, 1120000, 0),
         )
 
+    def test_a_cut_finds_the_quietest_moment_of_a_faint_pause_after_loud_speech(self):
+        # the pause's energy is a billionth of the speech's before it, too little for float32 sums to hold
+        rng = np.random.default_rng(1)
+        audio = rng.normal(0, 0.2, 40 * 16000).astype(np.float32)
+        audio[26 * 16000 : 29 * 16000] = rng.normal(0, 0.0005, 3 * 16000)
+        audio[28 * 16000 : 28 * 16000 + 1600] = 0.0
+        decoded: list[int] = []
+        pieces = backends.PieceDecoder(lambda piece: decoded.append(piece.size) or "", 16000)
+        pieces.add(audio)
+
+        pieces.finish()
+
+        self.assertEqual(decoded, [28 * 16000 + 800, 12 * 16000 - 800])
+
     def test_a_piece_with_no_words_leaves_no_gap_in_the_text(self):
         replies = iter(["first", "  ", "third"])
         pieces = backends.PieceDecoder(lambda piece: next(replies), 16000)
@@ -2816,7 +2830,7 @@ class V2TSmokeTests(unittest.TestCase):
             stepped = pieces.step()
 
         folder.assert_called_once_with(None)
-        load.assert_called_once_with(Path("/models"), 0.0)
+        load.assert_called_once_with(Path("/models"), 0.0, short_windows=False)
         self.assertEqual(text, "core ml words")
         # the whole-file decode as one window; then one piece cut within 3 s of the
         # 12 s mark, known once 15 s are in
@@ -2894,7 +2908,7 @@ class V2TSmokeTests(unittest.TestCase):
         with mock.patch.object(coreml, "CoreMLParakeet") as load:
             backends.ParakeetCoreMLSTT("~/models/parakeet-coreml")
 
-        load.assert_called_once_with(Path.home() / "models/parakeet-coreml", 0.0)
+        load.assert_called_once_with(Path.home() / "models/parakeet-coreml", 0.0, short_windows=True)
 
     def test_parakeet_coreml_reads_bark_pro_from_its_compiled_copy_with_lead_silence(self):
         with (
@@ -2904,7 +2918,7 @@ class V2TSmokeTests(unittest.TestCase):
             backends.ParakeetCoreMLSTT("ConwayResearch/Underdog-Bark-3.0-Pro")
 
         folder.assert_called_once_with(repo="ConwayResearch/Underdog-Bark-3.0-Pro")
-        load.assert_called_once_with(Path("/bark"), 0.25)
+        load.assert_called_once_with(Path("/bark"), 0.25, short_windows=True)
 
     def test_parakeet_coreml_reads_its_own_repo_name_as_the_default(self):
         with (
@@ -2914,7 +2928,7 @@ class V2TSmokeTests(unittest.TestCase):
             backends.ParakeetCoreMLSTT("FluidInference/parakeet-tdt-0.6b-v3-coreml")
 
         folder.assert_called_once_with(None)
-        load.assert_called_once_with(Path("/fluid"), 0.0)
+        load.assert_called_once_with(Path("/fluid"), 0.0, short_windows=True)
 
     def test_coreml_lead_silence_goes_before_the_recording_once(self):
         sizes: list[int] = []
@@ -5872,7 +5886,7 @@ class V2TSmokeTests(unittest.TestCase):
             "processing": config.processing_metadata(),
             "settings": {
                 "transcription.backend": "parakeet-coreml", "transcription.model": "",
-                "transcription.live_transcript": False,
+                "transcription.favour_dictionary": True, "transcription.live_transcript": False,
                 "transcription.preview": "backend", "transcription.preview_language": "auto",
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
                 "cleanup.mode": "casual", "cleanup.per_app": True, "cleanup.apps": {},
@@ -6730,6 +6744,14 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual((bundle / "Contents/MacOS/Voice2Text").read_text(), "original")
 
+    def test_a_swapped_app_that_macos_will_not_open_fails_so_the_opening_is_tried_again(self):
+        run = subprocess.run
+        with (
+            mock.patch.object(update.subprocess, "run", side_effect=lambda _, **options: run(["false"], **options)),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            update._open_app(Path("/Applications/Voice2Text.app"))
+
     def test_update_in_a_terminal_prints_stage_and_swap_for_direct_app(self):
         output = io.StringIO()
         with (
@@ -7002,6 +7024,45 @@ class V2TSmokeTests(unittest.TestCase):
             },
         )
 
+    def test_menubar_build_puts_the_swift_engine_in_the_app(self):
+        engine = Path(self.tempdir.name) / "engine"
+        for file in ["v2t", "mlx.bundle/default.metallib", "skills/one/SKILL.md", "v2t.swiftmodule/arm64.swiftdoc"]:
+            (engine / file).parent.mkdir(parents=True, exist_ok=True)
+            (engine / file).write_text(file)
+        (engine / "v2t").chmod(0o755)
+        granted = {"com.apple.developer.icloud-services": "*"}
+        entitlements, commands = {}, []
+
+        def run(command, **_kwargs):
+            if command[0] == "xcrun":
+                Path(command[command.index("-o") + 1]).touch(mode=0o755)
+            if command[0] == "codesign":
+                commands.append(command[:command.index("--entitlements")])
+                entitlements[Path(command[-1]).name] = plistlib.loads(Path(command[command.index("--entitlements") + 1]).read_bytes())
+            return mock.Mock(returncode=0)
+
+        bundle = Path(self.tempdir.name) / "Voice2Text.app"
+        profile = Path(self.tempdir.name) / "Voice2Text.provisionprofile"
+        profile.touch()
+        with (
+            mock.patch.object(menubar.sys, "platform", "darwin"),
+            mock.patch.object(menubar.subprocess, "run", side_effect=run),
+            mock.patch.object(menubar, "provisioning_profile", return_value={}),
+            mock.patch.object(menubar, "icloud_entitlements", return_value=granted),
+        ):
+            menubar.build(bundle, identity="-", profile=profile, engine=engine)
+
+        contents = bundle / "Contents"
+        held = {str(path.relative_to(contents)) for folder in ("MacOS", "Resources") for path in (contents / folder).rglob("*") if path.is_file()}
+        self.assertEqual(held, {
+            "MacOS/Voice2Text", "MacOS/v2t", "Resources/AppIcon.icns", "Resources/mlx.bundle/default.metallib", "Resources/skills/one/SKILL.md",
+        })
+        self.assertTrue(os.access(contents / "MacOS" / "v2t", os.X_OK))
+        microphone = {"com.apple.security.device.audio-input": True}
+        # the engine is signed first, as signing the app seals it, and without what only the app's profile grants
+        self.assertEqual(list(entitlements.items()), [("v2t", microphone), ("Voice2Text.app", microphone | granted)])
+        self.assertEqual(commands, [["codesign", "--force", "--options", "runtime"]] * 2)
+
     def test_menubar_build_takes_the_signing_certificate_by_its_hash(self):
         sha = hashlib.sha1(self.CERTIFICATE).hexdigest()
         _bundle, signed = self._build_with_profile(self.DEVELOPER_ID_PROFILE, sha.lower())
@@ -7064,7 +7125,7 @@ class V2TSmokeTests(unittest.TestCase):
         ):
             build.return_value = Path(self.tempdir.name) / "Voice2Text.app"
             self.assertEqual(
-                cli.cmd_menubar(["build", self.tempdir.name, "--identity", "Developer ID Application: X (T)"]),
+                cli.cmd_menubar(["build", self.tempdir.name, "--identity", "Developer ID Application: X (T)", "--engine", "/engine"]),
                 0,
             )
 
@@ -7073,6 +7134,7 @@ class V2TSmokeTests(unittest.TestCase):
             bake_paths=False,
             identity="Developer ID Application: X (T)",
             profile=None,
+            engine=Path("/engine"),
         )
         self.assertEqual(output.getvalue(), f"built {self.tempdir.name}/Voice2Text.app\n")
 
@@ -10986,10 +11048,10 @@ class V2TSmokeTests(unittest.TestCase):
             ):
                 model = coreml.CoreMLParakeet(folder)
                 pin.assert_called_once_with([decoder_bnns])
-                self.assertEqual(model._pinned.paths, [decoder_bnns])
+                self.assertEqual([pinned.paths for pinned in model._pinned], [[decoder_bnns]])
                 model.close()
             ok_lib.munlock.assert_called_once()
-            self.assertIsNone(model._pinned)
+            self.assertEqual(model._pinned, ())
 
             calls = []
             model.window = lambda pcm: calls.append(len(pcm)) or ""
@@ -11444,7 +11506,14 @@ class V2TSmokeTests(unittest.TestCase):
                 path_a = coreml_windows.ensure_short_encoder(folder)
                 self.assertIsNotNone(path_a)
                 self.assertEqual(len(compile_calls), 1)
-                # Second call for model A hits cache without recompiling.
+                # Second call for model A hits cache without recompiling or reading its weights again.
+                with mock.patch.object(
+                    coreml_windows, "_file_sha256", side_effect=AssertionError("read the weights")
+                ):
+                    self.assertEqual(coreml_windows.ensure_short_encoder(folder), path_a)
+                self.assertEqual(len(compile_calls), 1)
+                # A damaged record only costs a read.
+                (cache_root / "source-weights.json").write_text("[]", encoding="utf-8")
                 self.assertEqual(coreml_windows.ensure_short_encoder(folder), path_a)
                 self.assertEqual(len(compile_calls), 1)
                 # Model B builds into its own immutable directory; model A stays intact.
@@ -11459,13 +11528,23 @@ class V2TSmokeTests(unittest.TestCase):
                 self.assertTrue(
                     os.path.samefile(src_enc_b / "weights" / "weight.bin", path_b / "weights" / "weight.bin")
                 )
+                # New weights of the same size at the same path are read again, so they get their own copy.
+                active_weights[0] = b"weights-data-555"
+                source = src_enc_b / "weights" / "weight.bin"
+                staged = root / "new-weights.bin"
+                staged.write_bytes(active_weights[0])
+                os.replace(staged, source)
+                path_c = coreml_windows.ensure_short_encoder(folder_b)
+                self.assertNotIn(path_c, (path_a, path_b))
+                self.assertEqual((path_c / "weights" / "weight.bin").read_bytes(), active_weights[0])
+                self.assertEqual(len(compile_calls), 3)
                 # Changing model.mil produces a fresh fingerprint and cache path.
                 (src_enc_b / "model.mil").write_text(
                     coreml_windows._HEADER_SIG + "\n// changed\n", encoding="utf-8"
                 )
                 path_b2 = coreml_windows.ensure_short_encoder(folder_b)
-                self.assertNotEqual(path_b2, path_b)
-                self.assertEqual(len(compile_calls), 3)
+                self.assertNotIn(path_b2, (path_b, path_c))
+                self.assertEqual(len(compile_calls), 4)
 
             # Direct _MLModelProxy runtime forwards function_name without importing coremltools.
             proxy_calls: list[tuple] = []
@@ -11484,9 +11563,8 @@ class V2TSmokeTests(unittest.TestCase):
                 )
             self.assertEqual(proxy_calls, [(str(path_a), "CPU_AND_NE", "w5", {}, None)])
 
-            # CoreMLParakeet loads w5/w8 synchronously during __init__ (so STT_PRIMER finishes
-            # preparing them before exiting and _finish_stt_load guards them with lifecycle_lock),
-            # falls back cleanly to 15 s on error, and close() releases the handles.
+            # CoreMLParakeet loads w5/w8 in __init__ when asked to (tests/test_short_windows.py has
+            # the other way), falls back cleanly to 15 s on error, and close() releases the handles.
             loaded_fns: list[str] = []
 
             def fake_compiled_model(path: str, compute_units=None, function_name=None):

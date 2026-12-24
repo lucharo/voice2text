@@ -608,7 +608,7 @@ def _bench_one_stt(
     _reset_mlx_peak()
     t0 = time.perf_counter()
     try:
-        stt = backends.make_stt(backend, model)
+        stt = backends.make_stt(backend, model, short_windows=True)
         _init_stt_model(stt)
     except (Exception, SystemExit) as error:
         print(f"    skipped ({error})")
@@ -673,7 +673,7 @@ def _measure_fresh_warm_load_stt(spec: str) -> float | None:
         probe = (
             "import json, sys, time; from pathlib import Path; "
             "from v2t import backends, bench; "
-            "t0 = time.perf_counter(); m = backends.make_stt(sys.argv[1], sys.argv[2]); "
+            "t0 = time.perf_counter(); m = backends.make_stt(sys.argv[1], sys.argv[2], short_windows=True); "
             "bench._init_stt_model(m); s = time.perf_counter() - t0; "
             "getattr(m, 'close', lambda: None)(); "
             "Path(sys.argv[3]).write_text(json.dumps({'load_warm': s}))"
@@ -753,7 +753,7 @@ def bench_stt(
                 backend, _, model = spec.partition(":")
                 t0 = time.perf_counter()
                 try:
-                    stt = backends.make_stt(backend, model)
+                    stt = backends.make_stt(backend, model, short_windows=True)
                     _init_stt_model(stt)
                     row["load_warm"] = time.perf_counter() - t0
                     getattr(stt, "close", lambda: None)()

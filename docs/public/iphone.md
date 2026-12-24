@@ -1,6 +1,6 @@
 # iPhone and iPad
 
-- A keyboard that types like Apple's, with a v2t mic key: tap it, talk, tap **Done**, and v2t types
+- A keyboard that types like Apple's and takes dictation: hold the space bar, let go, talk, tap **Done**, and v2t types
   the text where your cursor was.
 - v2t transcribes speech on the device, and the audio never leaves it.
 - It is free on the [App Store](https://apps.apple.com/app/id6831059370).
@@ -30,61 +30,70 @@
   (1st and 2nd generation) and iPad Pro 12.9-inch (3rd and 4th generation).
 - **Measured so far:** the speech and cleanup models on an iPhone 16 Pro (benchmark app), and the app itself on iPhone 16 Pro and iPhone 17 Pro. v2t has not been end-to-end tested on an iPad yet, and the project will claim full iPad support once an M-series iPad and an iPad mini (A17 Pro) pass an end-to-end test.
 
-The app picks the model for you. It asks iOS whether the device can run Apple Intelligence and makes
-one choice:
+The app picks the default for you, by asking iOS whether the device can run Apple Intelligence:
 
 | This device | Speech model | Cleanup |
 | --- | --- | --- |
-| Can run Apple Intelligence | NVIDIA Nemotron-Labs Unified ASR 0.6B (627 MB download) | Apple Intelligence, when it is turned on in Settings |
+| Can run Apple Intelligence | Cohere Transcribe 2 Nano (454 MB download) | Apple Intelligence, when it is turned on in Settings |
 | Cannot (iPhone 15 and 15 Plus, the iPhone 13 and 14 families, SE 3rd generation) | NVIDIA Parakeet TDT 0.6B v3 (630 MB download) | Only your dictionary's replacements, or **Faster cleanup** once you download it in Advanced |
 | iPhone 11 and 12 families, SE 2nd generation | None: dictation is not supported yet | None |
 
 Older phones get Parakeet, which makes a few more mistakes (see
-[Benchmarks](benchmarks.md#on-the-iphone)), because the int8 build of Nemotron's sibling model
-failed to load on the A16 chip (as in the iPhone 14 Pro and 15)
-([FluidAudio #828](https://github.com/FluidInference/FluidAudio/issues/828)). Nemotron itself
-has not been tried there. iPads follow the same rule. The app's **Advanced** › **Speech model**
-section shows what your device got and why, says so when your iPhone model is untested, and links to
+[Benchmarks](benchmarks.md#on-the-iphone)): Cohere Nano has not been tried on their chips. iPads follow the same rule.
+
+Where the default is Cohere Nano, **Advanced** › **Speech model** also offers NVIDIA Nemotron Unified 0.6B
+(627 MB), the default before it. Nemotron is up to 0.2 s quicker, but on 90 real dictations, tested on a Mac, a fifth
+fewer of Cohere Nano's words differed from Wispr Flow's transcript. Wispr Flow makes mistakes too, so read that as a
+comparison, not a count of errors. Both models stay on the device, so you can switch back at once. If you already
+dictate on Nemotron, an update leaves you on it.
+
+The **Speech model** section ticks the model in use, says so when your iPhone model is untested, and links to
 **How we chose this model**. When a better model comes out, a line at the top of the app offers it: tap
 **Switch**, and dictation keeps working on the old model until the new one has downloaded.
 
 ## Set up
 
 1. Install v2t from the [App Store](https://apps.apple.com/app/id6831059370) and open it. The first time, v2t walks you
-   through setup, one step a screen: what v2t does, then adding the keyboard, then downloading speech.
+   through setup, one step a screen: what v2t does, adding the keyboard, the
+   microphone, then downloading speech.
 2. On **Add the keyboard**, tap **Open Settings**: go to **v2t** › **Keyboards**, turn on **v2t**, then turn on
    **Allow Full Access** and confirm. (General › Keyboard › Keyboards › Add New Keyboard does the same.) The keyboard
-   needs Full Access to ask the app to record; without it, the mic key does nothing. Nothing you type leaves the device.
+   needs Full Access to ask the app to record; without it, dictating only says so. The keyboard never sends what you type anywhere.
 3. Back in v2t, switch to the v2t keyboard in the field with the globe key. iOS does not tell an app whether its
    keyboard is on, so v2t knows only once its keyboard has opened with Full Access.
-4. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
+4. On **Turn on the microphone**, tap **Continue** and allow it. If you said no before, the button opens iOS Settings.
+5. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
    transcription works offline.
 
 The app has **Try**, a field to type or dictate into; **Notes**; **History**; **Dictionary**; and **Settings**. A
 step you skip stays at the top of **Try** with the button that finishes it, and **Settings** shows **Finish setting
 up** until it is done. Afterwards, **Settings** › **Advanced** › **Permissions** shows whether the keyboard, Full
-Access and the microphone are on. iOS asks for the microphone the first time you dictate.
+Access and the microphone are on. While the microphone is off, **Try** says so, with a button to turn it on.
 
 **Settings** is a few rows, each opening one page with nothing under it: **Dictation** (**Keep the mic ready** and
-**Tidy punctuation**), **Keyboard** (**Languages** and the emoji skin tone), **Notes** (the Action button and **Send
+**Tidy punctuation**), **Keyboard** (**Languages**, **Dictate with** and the emoji skin tone), **Notes** (the Action button and **Send
 notes**), **My details** (your name, emails, phone numbers and address, for forms), **Advanced** (permissions, the microphone, the models and storage) and **About**. TestFlight builds add
 **Developer**.
 
 <figure markdown>
-  ![The v2t app's Try tab: a card saying Speech is ready, speech stays on this iPhone, offline, then a large field reading Type, swipe or dictate here; at the bottom the tabs Try (a microphone beside a keyboard), History, Dictionary and Settings](images/iphone/setup.png){ width="300" }
-  <figcaption>The Try tab once setup is done. Screenshots on this page come from the iPhone Simulator.</figcaption>
+  ![The v2t app's Try tab: a card reading Finish adding the keyboard, Allow Full Access, then switch to v2t once, with a Set up button; a card saying Speech is ready, speech stays on this iPhone, offline; then a large field reading Type, swipe, or hold space to dictate; at the bottom the tabs Try (a microphone beside a keyboard), Notes, History, Dictionary and Settings](images/iphone/setup.png){ width="300" }
+  <figcaption>The Try tab with one step left: <strong>Set up</strong> finishes it. Screenshots on this page come from the iPhone Simulator.</figcaption>
 </figure>
 
 ## Dictate
 
-Tap the red v2t mic key (on the iPhone, to the left of return).
+Hold the space bar until it turns red and says **Let go to dictate**, let go, and talk. To move the cursor instead,
+slide while you hold, and nothing records. On the iPad, tap the red mic key.
 
-With the [microphone session](#the-microphone-session) off, the mic key opens the v2t app, which is
+To tap a red mic key on the iPhone too, open **Settings** › **Keyboard** › **Dictate with**: **Hold space**,
+**Mic key**, or **Space or mic key**. The **Mic key** row then puts it to the left or the right of space.
+
+With the [microphone session](#the-microphone-session) off, dictating opens the v2t app, which is
 already listening: go back to your app (tap ◀ at the top left, or swipe right along the bottom
 edge) and keep talking. iOS gives v2t no way to send you back. From then on the session stays on,
-and the mic key records without leaving your app. The keyboard needs Full Access for this.
+and the keyboard records without leaving your app. It needs Full Access for this.
 
-If you use the Nemotron speech model, **Settings › Advanced › Dictate in the keyboard** lets you
+If you use the Nemotron or Cohere speech model, **Settings › Advanced › Dictate in the keyboard** lets you
 start and finish a dictation in the same field with **Keep the mic ready** off. If the keyboard
 can't use the microphone, it opens v2t as above. If you lock the screen or leave the app during
 an in-keyboard recording, the recording stops and is kept in History.
@@ -94,8 +103,8 @@ Centre, and when you switch apps, until you tap **Done** or **Cancel** on the v2
 uses its own microphone session for this.
 
 <figure markdown>
-  ![The v2t app's Listening screen: the microphone in use, then go back to your app and keep talking, how to go back, and tap Done on the v2t keyboard; a Stop and stay here button at the bottom](images/iphone/handoff.png){ width="300" }
-  <figcaption>What the mic key opens when the microphone session is off. On a phone it names the real microphone.</figcaption>
+  ![The v2t app's Listening screen: the microphone in use, then go back to your app and keep talking, how to go back, and tap ✓ on the v2t keyboard; a Stop and stay here button at the bottom](images/iphone/handoff.png){ width="300" }
+  <figcaption>What dictating opens when the microphone session is off. On a phone it names the real microphone.</figcaption>
 </figure>
 
 ```mermaid
@@ -103,10 +112,10 @@ sequenceDiagram
     participant K as v2t keyboard, in your app
     participant A as v2t app
     alt the microphone session is off
-        K->>A: the mic tap opens v2t, which records
+        K->>A: dictating opens v2t, which records
         Note over K,A: you go back to your app and keep talking
     else it is on
-        K->>A: the mic tap records in v2t, without leaving your app
+        K->>A: v2t records, without leaving your app
     end
     Note over A: recording carries on through a lock, Control Centre and app switches
     K->>A: Done: v2t transcribes
@@ -125,13 +134,13 @@ suggestion bar shrinks the letters to the strip at any time. A number field alwa
 nothing of the dictation.
 
 <figure markdown>
-  ![The v2t keyboard: suggestion bar with the hide chevron at its right end, letter keys, and a bottom row of 123, globe, emoji, space with v2t in its corner, the red mic key with a white waveform, and return](images/iphone/keyboard.png){ width="320" }
-  <figcaption>The red mic key, left of return. The Simulator draws no iOS globe below the keys, so v2t shows its own here.</figcaption>
+  ![The v2t keyboard: suggestion bar with a waveform and a clock at its left end and the hide chevron at its right, letter keys, and a bottom row of 123, emoji, a wide space bar with a waveform in its middle and v2t in its corner, and return](images/iphone/keyboard.png){ width="320" }
+  <figcaption>The waveform on the space bar: hold it to dictate.</figcaption>
 </figure>
 
 ### Recent dictations
 
-Tap the clock near the left of the suggestion bar, or hold the mic key, to see your recent dictations in place of
+Tap the clock near the left of the suggestion bar, or hold the mic key if you show one, to see your recent dictations in place of
 the keys, newest first; scroll for older ones. Tap one to type it again, or hold it to copy it. ✕ at the top right
 goes back to where you were, and the keyboard key at the bottom left goes back to the letters. After a dictation,
 the clock in the strip opens the same list. The keyboard shows the newest 20 and needs Full Access to see them.
@@ -182,11 +191,11 @@ waits. Turning the setting off keeps waiting notes on the device.
 
 ### The microphone session
 
-The keyboard dictates through it. The mic key turns it on when it is off (it opens v2t once), or
+The keyboard dictates through it. Dictating turns it on when it is off (it opens v2t once), or
 turn it on yourself with **Keep the mic ready**, in v2t's **Settings** › **Dictation**.
 
 - iOS shows the orange microphone dot while the session is on. v2t keeps only what you say between
-  tapping the mic and tapping Done or Cancel; it records and saves nothing else.
+  starting a dictation and tapping Done or Cancel; it records and saves nothing else.
 - **Switch microphone from the keyboard, even while recording:** tap the microphone's name in the
   recording strip, the ready strip or the recent dictations drawer to switch between **This iPhone**
   (or iPad) and a **Connected headset** without opening v2t. Switching mid-dictation keeps everything
@@ -198,7 +207,7 @@ turn it on yourself with **Keep the mic ready**, in v2t's **Settings** › **Dic
   ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
   yourself, as below. A dictation still being transcribed by then is stopped with it.
 - To turn it off now, open v2t's **Settings** › **Dictation** and turn off **Keep the mic ready**. This also stops a dictation
-  still being transcribed, which is then lost. After that, the mic key opens v2t again.
+  still being transcribed, which is then lost. After that, dictating opens v2t again.
 
 ### What happens to your words
 
@@ -214,7 +223,7 @@ flowchart LR
   ([#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816)), speech
   transcription stays at **0.16–0.20 s** after Done while cleanup takes **1.65–2.82 s** median
   (about 90% of the wait). Turn it off with **Tidy punctuation**; the switch is greyed out
-  when Apple Intelligence is off or not ready, or when the device can't run it.
+  when Apple Intelligence is off or not ready, or when the device can't run it, and the line under it says what to do.
 - **Faster cleanup**, in **Advanced** › **Cleanup model**, is a second choice beside Apple
   Intelligence, which stays the default: a small open model (Qwen2.5 0.5B, 584 MB download) that
   cleans on the Neural Engine. On the same iPhone 16 Pro over 188 real dictations it took **1.13 s**
@@ -247,7 +256,7 @@ flowchart LR
 - **Languages**, in **Settings** › **Keyboard**: tick each language you speak and type in, from English, Español and
   Français. One language sets speech, the keys and suggestions to it; with several, speech detects which one you
   speak, the keyboard suggests in all of them, and **Keys** picks which language's keys show. Every language is
-  QWERTY: Español adds ñ, and each names the space and return keys in its own words. Hold a letter for its accents
+  QWERTY: Español adds ñ, and the iPad's return key is named in the language's own words. Hold a letter for its accents
   (é, ç, ñ).
 - **Storage**, in **Advanced**, shows the space the speech model and your dictations take, with **Delete speech
   model** and **Clear History**. History keeps text only. A recording is kept only until it is
@@ -255,8 +264,8 @@ flowchart LR
   shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it.
 
 <figure markdown>
-  ![The end of the speech model card with How we chose this model, then Storage: the speech model at 1.86 GB with Delete speech model, and Dictations with the line Text only. A recording is kept only until it is transcribed, then Clear History](images/iphone/storage.png){ width="340" }
-  <figcaption>Settings › Advanced: Storage, under the speech model card. Sizes are the Simulator's; a phone's may differ.</figcaption>
+  ![Cleanup model with Apple Intelligence ticked and Faster cleanup under it, then Storage: the speech model at 1.35 GB with Delete speech model, and Dictations with the line Text, and recordings not transcribed yet, then Clear History](images/iphone/storage.png){ width="340" }
+  <figcaption>Settings › Advanced: Storage, under the models. Sizes are the Simulator's; a phone's may differ.</figcaption>
 </figure>
 
 <figure markdown>
@@ -278,6 +287,11 @@ when you hold the space bar and slide. Their settings are in the app's **Setting
   you type, the suggestion bar's last slot offers the word's emoji (🍕 after "pizza"). Swipe up on the
   panel, or tap the arrow by the category's name, to browse every emoji in a taller panel that scrolls
   up and down; swipe down or tap the arrow again to go back.
+- **The field's own keys:** on the iPhone, an email field has **@** and **.** beside the space bar, a web address has
+  **.**, **/** and **.com** (**.co.uk** in the UK) in its place, with the red mic key to dictate, and a number field gets
+  a number pad. Hold **.** in an email field for more endings. The return key shows what it does there: an arrow, a tick or a magnifying glass.
+- **Slide to change your mind:** slide off return, the mic, shift or emoji onto your text and let go: nothing happens.
+  Hold **123**, slide to a mark and let go to type it and come back to the letters.
 - **Words you keep:** when autocorrect changes a word and you take yours back (delete, then tap it
   in the bar), v2t adds it to your dictionary if no word list knows it. Autocorrect then leaves it
   alone, and cleanup spells it too. Delete a typo kept by mistake in **Dictionary**.
@@ -322,16 +336,16 @@ iOS limits every third-party keyboard, v2t's included:
 - A keyboard never sees taps outside itself, so it cannot hide when you tap away; the app you type
   in decides that. Use the chevron.
 - The globe and microphone below the keys on Face ID iPhones belong to iOS. v2t asks iOS to
-  disable that microphone (`hasDictationKey`), since its own mic key dictates, but iOS still draws
-  it beside v2t's red mic key. Turning off Settings › General › Keyboard › **Enable Dictation**
+  disable that microphone (`hasDictationKey`), since v2t's own keys dictate, but iOS still draws
+  it below them. Turning off Settings › General › Keyboard › **Enable Dictation**
   removes it (for Apple's keyboard too).
 
 ## Troubleshooting
 
-**The mic key does nothing.** Full Access is off. Turn it on in Settings › v2t › Keyboards › Allow
+**Dictating does nothing, or asks for Full Access.** Full Access is off. Turn it on in Settings › v2t › Keyboards › Allow
 Full Access.
 
-**Tapping the mic opens the v2t app.** The microphone session is off: it turns off 15 minutes after
+**Dictating opens the v2t app.** The microphone session is off: it turns off 15 minutes after
 your last dictation unless **Keep the mic ready for** says otherwise. v2t is already listening; go
 back to your app and keep talking.
 
@@ -342,17 +356,17 @@ Cancel while the app was recording, find the text in the app's **History**. Canc
 **The orange dot stays on.** The microphone session is waiting for your next dictation. Open v2t and
 turn off **Keep the mic ready**.
 
-**Tapping the mic opens v2t on "Download the speech model".** The model isn't on this device yet,
-or was deleted. Tap **Download**, then go back to your app and tap the mic again.
+**Dictating opens v2t on "Download the speech model".** The model isn't on this device yet,
+or was deleted. Tap **Download**, then go back to your app and dictate again.
 
 <figure markdown>
   ![v2t's Download the speech model screen: the keyboard's mic needs the speech model first, with a Download button](images/iphone/no-model.png){ width="300" }
-  <figcaption>What the mic opens when the speech model isn't on the device.</figcaption>
+  <figcaption>What dictating opens when the speech model isn't on the device.</figcaption>
 </figure>
 
-**Tapping the mic opens v2t on "Preparing the speech model".** The first time the model loads after
+**Dictating opens v2t on "Preparing the speech model".** The first time the model loads after
 its download, v2t prepares it for this device, and the mic waits until that is done. Stay in v2t
-until it says the model is ready, then go back to your app and tap the mic again.
+until it says the model is ready, then go back to your app and dictate again.
 
 **The speech model shows an error, or "The speech model didn't load".** The download needs a network
 connection. Tap **Try again** once you're online.

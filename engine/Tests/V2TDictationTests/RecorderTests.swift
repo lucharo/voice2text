@@ -1,0 +1,445 @@
+import Foundation
+import Testing
+import V2TCore
+
+@testable import V2TDictation
+@testable import V2TStore
+
+@Suite struct RecorderTests {
+  @Test func writesCleansAndPastesWhatWasSaidWhileTheKeyWasHeld() async throws {
+    try await withDesk { desk in
+      try "Qwen\nsentence 1 => sentence one\n".write(to: desk.folder.dictionary, atomically: true, encoding: .utf8)
+      try await desk.reaches("idle")
+      try await desk.dictate(speech(1...2))
+      try await desk.reaches("idle")
+      let pasted = "So this is sentence one of all the ones said. So this is sentence 2 of all the ones said."
+      #expect(desk.mac.pasted == [pasted])
+      try desk.expect([
+        "trigger": "hold", "device": "Studio Display", "input_switched_to": nil, "sample_rate": 16_000, "audio_s": 2.4,
+        "backend": "parakeet-coreml", "model": "parakeet-v3", "streamed": false, "raw": .text(text(1...2)), "clean": .text(pasted),
+        "app": "Notes", "mode": "casual", "processing_mode": "cleanup", "cleanup_engine": "mlx", "cleanup_model": "qwen",
+        "cleanup_chunks": 1, "cleanup_guarded": 0, "cleanup_limited": 0, "replacements": 1, "peak": 0.12, "outcome": "pasted",
+      ])
+      let row = try desk.rows()[0]
+      for name in ["ts", "stt_s", "cleanup_s", "paste_s"] { #expect(row[name] != nil, "\(name)") }
+      guard case .int(let id)? = row["id"] else { throw Failed(description: "no id") }
+      let kept = Recordings(in: desk.folder).all().map(\.lastPathComponent)
+      #expect(kept.count == 1 && kept[0].hasSuffix("-\(id).wav"))
+      #expect(await desk.listener.favoured == ["Qwen", "sentence one"])
+      #expect(await desk.cleaner.vocabulary == ["Qwen"])
+      #expect(desk.microphone.openAfterStops == [0] && desk.mac.events == ["resume music"])
+      #expect(desk.status["stt"] == "Parakeet v3" && desk.status["cleanup"] == "Qwen3.5" && desk.status["error"] == "")
+    }
+  }
+
+  @Test func writesAndCleansALongOneWhileItIsSaid() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...21))
+      try await eventually("the words so far") { desk.status["words"] != nil }
+      let status = desk.status
+      #expect(status["state"] == "recording" && status["hands_free"] == false)
+      guard case .text(let partial)? = status["partial"] else { throw Failed(description: "no partial") }
+      #expect(partial.count <= 80 && text(1...21).contains(" \(partial)"), "\(partial)")
+      try await eventually("some of it is clean") { await !desk.cleaner.asked.isEmpty }
+
+      desk.microphone.send(speech(22...23))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted == [text(1...23).replacingOccurrences(of: "so", with: "So")])
+      let asked = await desk.cleaner.asked
+      #expect(asked.joined(separator: " ") == text(1...23), "nothing is cleaned twice")
+      // two pieces of eight sentences; the one that ends a piece may yet go on
+      try desk.expect(["streamed": true, "cleaned_while_recording": 150, "raw": .text(text(1...23))])
+    }
+  }
+
+  @Test func decodesNoMoreOfACancelledOne() async throws {
+    try await withDesk { desk in
+      let loading = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { [listener = desk.listener] () async throws -> any SpeechModel in
+            await loading.pass()
+            return listener
+          }))
+      await desk.speechGate.close()
+      try await desk.hold()
+      desk.microphone.send(speech(1...40))
+      await loading.open()
+      try await eventually("the first of its pieces is written") { await desk.listener.asked == 1 }
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      desk.hand.release()
+      await desk.speechGate.open()
+      try await desk.dictate(speech(50...50))
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(sentence(50))])
+      #expect(await desk.listener.asked == 2)
+    }
+  }
+
+  @Test func keepsNothingOfACancelledOneWithoutWords() async throws {
+    try await withDesk { desk in
+      await desk.speechGate.close()
+      try await desk.dictate([Float](repeating: 0.03, count: 32_000))
+      try await eventually("it is being written") { await desk.listener.asked == 1 }
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      await desk.speechGate.open()
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(sentence(1))])
+    }
+  }
+
+  @Test func recordsHandsFreeAfterTwoTapsAndForgetsASingleOne() async throws {
+    try await withDesk { desk in
+      desk.hand.tap()
+      try await eventually("the first tap is over") { desk.microphone.openAfterStops == [DictationKeys.doubleTap] }
+      #expect(desk.status["state"] == "idle" || desk.status == [:])
+      desk.hand.press()
+      try await eventually("the microphone is open") { desk.microphone.isOpen }
+      desk.microphone.send(speech(1...1))
+      desk.hand.wait(0.1)
+      desk.hand.release()
+      try await desk.reaches("recording")
+      #expect(desk.status["hands_free"] == true)
+      desk.microphone.send(speech(2...2))
+      desk.hand.wait(5)
+      desk.hand.tap()
+      try await desk.reaches("idle")
+      try desk.expect(["trigger": "latched", "raw": .text(text(1...2))])
+    }
+  }
+
+  @Test func escapeCancelsAndUndoGoesOnWithWhatWasSaid() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      #expect(!desk.microphone.isOpen && desk.mac.events == ["resume music"])
+      desk.hand.release()
+
+      desk.hand.undo()
+      try await desk.reaches("recording")
+      #expect(desk.status["hands_free"] == true)
+      desk.microphone.send(speech(2...2))
+      desk.hand.tap()
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(text(1...2)), "outcome": "pasted"])
+      #expect(desk.mac.pasted.count == 1)
+    }
+  }
+
+  @Test func showsTheFinishedPiecesOfASlowModel() async throws {
+    try await withDesk { desk in
+      var slow = desk.equipment()
+      slow.previews = false
+      desk.use(slow)
+      try await desk.hold()
+      desk.microphone.send(speech(1...21))
+      try await eventually("two pieces of eight sentences") { desk.status["words"] == 160 }
+    }
+  }
+
+  @Test func theNextOneShowsNothingOfACancelledOne() async throws {
+    try await withDesk { desk in
+      await desk.speechGate.close()
+      try await desk.hold()
+      desk.microphone.send(speech(1...5))
+      try await eventually("its words are asked for") { await desk.listener.asked == 1 }
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      desk.hand.release()
+      try await desk.hold()
+      await desk.speechGate.open()
+      try await eventually("they come") { await desk.listener.answered == 1 }
+      desk.microphone.move(to: "AirPods")
+      try await eventually("what comes after them shows") { desk.status["notice"] != nil }
+      #expect(desk.status["words"] == nil)
+    }
+  }
+
+  @Test func aCancelledOneIsForgottenAfterAWhile() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      desk.hand.release()
+      desk.hand.wait(6)
+      try await desk.reaches("idle")
+      desk.hand.undo()
+      try await desk.dictate(speech(2...2))
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(text(2...2))])
+    }
+  }
+
+  /// `isLate`: v2t knows it is over from the key alone, before the recorder is told.
+  @Test(arguments: [false, true]) func escapeBeforeThePasteLeavesNothingBehind(isLate: Bool) async throws {
+    try await withDesk { desk in
+      await desk.mac.gate.close()
+      try await desk.dictate(speech(1...1))
+      try await eventually("it is about to be pasted") { desk.mac.pastes.begun == 1 }
+      let tell = desk.hand.escape(isLate: isLate)
+      await desk.mac.gate.open()
+      try await eventually("it is not wanted") { desk.mac.pastes.declined == 1 }
+      if isLate { tell() }
+      try await desk.reaches("cancelled")
+      try await desk.dictate(speech(2...2))
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(text(2...2))])
+      #expect(desk.mac.pasted.count == 1)
+    }
+  }
+
+  @Test func escapeWhileItIsWrittenDropsTheText() async throws {
+    try await withDesk { desk in
+      await desk.speechGate.close()
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("transcribing")
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      await desk.speechGate.open()
+      try await desk.dictate(speech(2...2))
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(text(2...2))])
+      #expect(await desk.cleaner.asked == [text(2...2)])
+    }
+  }
+
+  @Test func saysItLoadsWhileTheModelsAreNotReady() async throws {
+    try await withDesk { desk in
+      let speech = Gate(), cleanup = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { [listener = desk.listener] in
+            await speech.pass()
+            return listener
+          },
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await cleanup.pass()
+            return cleaner
+          }))
+      try await eventually("it loads") { desk.status["stt_loading"] == true && desk.status["cleanup_loading"] == true }
+      #expect(desk.status["state"] == "idle")
+      try await desk.dictate(V2TDictationTests.speech(1...1))
+      try await desk.reaches("loading-stt")
+      await speech.open()
+      try await desk.reaches("loading-cleanup")
+      await cleanup.open()
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted.count == 1)
+      try await eventually("it no longer does") { desk.status["cleanup_loading"] == false }
+    }
+  }
+
+  @Test(arguments: ["speech", "cleanup", "paste"]) func keepsWhatItCouldNotPaste(problem: String) async throws {
+    try await withDesk { desk in
+      switch problem {
+      case "speech": desk.use(desk.equipment(speech: Task { throw Failed(description: "no disk") }))
+      case "cleanup": desk.use(desk.equipment(cleaner: Task { throw Failed(description: "no disk") }))
+      default: desk.mac.failToPaste("no disk")
+      }
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("error")
+      let error = [
+        "speech": "The speech model did not load: no disk", "cleanup": "The cleanup model did not load: no disk",
+        "paste": "no disk",
+      ][problem]!
+      #expect(desk.status["error"] == .text(error) && desk.mac.pasted == [])
+      try desk.expect(["outcome": .text("error: \(error)"), "raw": problem == "speech" ? nil : .text(text(1...1))])
+      #expect(Recordings(in: desk.folder).all().count == 1)
+    }
+  }
+
+  @Test func sendsTheUserToSettingsOnceForAMicrophoneThatGivesNothing() async throws {
+    try await withDesk { desk in
+      desk.microphone.fail("no access")
+      desk.hand.wait(10)
+      desk.hand.press()
+      try await desk.reaches("error")
+      #expect(
+        desk.status["error"]
+          == "Microphone unavailable: no access. If you just granted Microphone permission, restart v2t.")
+      desk.hand.wait(1)
+      desk.hand.release()
+
+      desk.microphone.fail(nil)
+      try await desk.dictate([Float](repeating: 0, count: 16_000))
+      try await desk.reaches("error")
+      try desk.expect([
+        "outcome": "error: No audio captured. Check Microphone permission, then restart the launching app.", "raw": nil,
+      ])
+      #expect(desk.mac.events == ["open settings", "resume music"])
+    }
+  }
+
+  @Test func warnsOfAMicrophoneThatHeardNoSpeech() async throws {
+    try await withDesk { desk in
+      try await desk.dictate((0..<32_000).map { $0 % 2 == 0 ? 0.004 : -0.004 })
+      try await desk.reaches("idle")
+      guard case .text(let warning)? = desk.status["warning"] else { throw Failed(description: "no warning") }
+      #expect(warning.hasPrefix("Near-silent audio from Studio Display"))
+      try desk.expect(["outcome": "error: no speech detected", "level_warning": .text(warning)])
+      #expect(desk.mac.events == ["notify v2t: check your microphone", "resume music"])
+      try await desk.hold()
+      #expect(desk.status["warning"] == "", "the next one starts afresh")
+    }
+  }
+
+  @Test func saysWhichMicrophoneTookOver() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.move(to: "MacBook Pro Microphone")
+      try await eventually("the notice") { desk.status["notice"] == "Switched to MacBook Pro Microphone" }
+      desk.microphone.send(speech(1...1))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      try desk.expect(["device": "Studio Display", "input_switched_to": "MacBook Pro Microphone"])
+    }
+  }
+
+  @Test func keepsNothingAndTouchesNothingWhereTheSettingsSaySo() async throws {
+    try await withDesk { desk in
+      var settings = Settings()
+      (settings.saveHistory, settings.keepLastAudio, settings.favourDictionary, settings.pauseMusic) = (false, false, false, true)
+      try "Qwen\n".write(to: desk.folder.dictionary, atomically: true, encoding: .utf8)
+      _ = try Recordings(in: desk.folder).keep([0.1], from: Date(), count: 1)
+      desk.use(desk.equipment(settings))
+      desk.mac.bringToFront("Terminal")
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted == [text(1...1)], "nothing is cleaned in a terminal")
+      #expect(try desk.rows().isEmpty && Recordings(in: desk.folder).all().isEmpty)
+      #expect(await desk.listener.favoured == [])
+      #expect(desk.mac.events == ["pause music", "resume music"])
+    }
+  }
+
+  @Test func finishesARecordingWithTheModelsItBeganWith() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      var settings = Settings()
+      settings.cleanupEnabled = false
+      let loading = Gate()
+      desk.use(
+        desk.equipment(
+          settings,
+          speech: Task {
+            await loading.pass()
+            throw Failed(description: "gone")
+          }))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      try desk.expect(["outcome": "pasted", "processing_mode": "cleanup"])
+      #expect(desk.status["cleanup"] == "off")
+      await loading.open()
+      try await desk.reaches("error")
+      try await desk.dictate(speech(2...2))
+      try await desk.reaches("error")
+    }
+  }
+
+  @Test func loadsTheModelsOfARecordingToTheEndWhateverIsChosenMeanwhile() async throws {
+    try await withDesk { desk in
+      let loading = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { [listener = desk.listener] in
+            await loading.pass()
+            try Task.checkCancellation()
+            return listener
+          },
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await loading.pass()
+            try Task.checkCancellation()
+            return cleaner
+          }))
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      var settings = Settings()
+      settings.mode = "strict"
+      desk.use(desk.equipment(settings))
+      try await eventually("the others are chosen") { desk.status["mode"] == "strict" }
+      await loading.open()
+      desk.hand.release()
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(sentence(1)), "outcome": "pasted", "processing_mode": "cleanup"])
+    }
+  }
+
+  @Test func endsWithoutWaitingForACancelledOne() async throws {
+    try await withDesk { desk in
+      let speech = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { [listener = desk.listener] in
+            await speech.pass()
+            return listener
+          }))
+      try await desk.hold()
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      try await inTime("it ends") { await desk.finish() }
+      await speech.open()
+    }
+  }
+
+  @Test func recordsNothingOnceItIsDone() async throws {
+    try await withDesk { desk in
+      try await desk.reaches("idle")
+      try await inTime("it is done") { await withCheckedContinuation { done in desk.whenDone { done.resume() } } }
+      desk.hand.press()
+      await desk.finish()
+      #expect(desk.microphone.openAfterStops == [], "it was never open")
+    }
+  }
+
+  @Test func letsGoOfAReplacedModelWhileTheOtherStillLoads() async throws {
+    final class Model: @unchecked Sendable { weak var listener: Listener? }  // set before it is read
+    try await withDesk { desk in
+      let cleanup = Gate(), old = Model()
+      desk.use(
+        desk.equipment(
+          speech: Task {
+            let listener = Listener(Gate(open: true))
+            old.listener = listener
+            return listener
+          },
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await cleanup.pass()
+            return cleaner
+          }))
+      try await eventually("it is loaded") { desk.status["stt_loading"] == false && desk.status["cleanup_loading"] == true }
+      #expect(old.listener != nil)
+      desk.use(desk.equipment())
+      try await eventually("it is gone") { old.listener == nil }
+      await cleanup.open()
+    }
+  }
+
+  @Test func forgetsNothingNotedAtTheSameTime() {
+    let take = Take(1, app: nil, from: Microphone())
+    DispatchQueue.concurrentPerform(iterations: 2) { who in
+      for count in 1...20_000 {
+        if who == 0 { take.note { $0.switchedTo = "\(count)" } } else { take.note { $0.microphone = "\(count)" } }
+      }
+    }
+    #expect(take.facts.switchedTo == "20000" && take.facts.microphone == "20000")
+  }
+
+  @Test func givesALevelEvery20MillisecondsWhileItShows() {
+    let take = Take(1, app: nil, from: Microphone()), block = [Float](repeating: 0.5, count: 160)
+    #expect(take.hear(block) == nil && take.hear(block) == nil)
+    take.note { $0.isShown = true }
+    #expect(take.hear([0.25, -0.25] + [Float](repeating: 0, count: 158)) == nil)
+    #expect(take.hear(block) == 0.5)
+    #expect(take.hear([Float](repeating: 0, count: 320)) == 0)
+    #expect(take.audio().count == 960 && take.audio(from: 950).count == 10 && take.audio(from: 2000) == [])
+  }
+}

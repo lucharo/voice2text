@@ -4,9 +4,8 @@ An iPhone and iPad app and keyboard ([#75](https://github.com/lucharo/voice2text
 only one you need, with v2t dictation built in. Speech is transcribed on the device; audio never leaves it.
 The iPad gets its own keyboard layouts, including the full keyboard with a number row on 13-inch iPads.
 
-Status: internal TestFlight testing, with no public invitation. Builds 1 to 3 went to TestFlight on 5 November 2026
-(build 3 is main as of #110), and build 1 ran on an iPhone 17 Pro. Nothing has run on an iPad: the iPad layouts have
-only been rendered off-screen (the installed Simulator runtime offers no iPad). The user guide is
+Status: on the App Store, and each merge to main that changes the app goes to TestFlight. No iPad has been measured. The
+user guide is the
 [iPhone guide](../docs/public/iphone.md), published at <https://v2t.luischav.es/iphone/>.
 
 ## Build and test
@@ -69,6 +68,12 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 
 ### Dictation from the keyboard
 
+On the iPhone's keys, holding space for 0.35 s and letting go is a tap on the mic key; a slide of more than 10 pt
+moves the cursor instead (`KeyboardView.dictationHold`, `holdDrift`). **Settings › Keyboard › Dictate with** adds
+the red mic key or replaces the hold with it. The mic key and the hold do the same, so "the mic key" below means either.
+UI tests run with the mic key (`V2T_DICTATE_WITH`, set by `XCUIApplication.v2t()`) and leave the setting alone,
+except the one that tries it, which ends on the default.
+
 **Settings › Advanced › Dictate in the keyboard** is off by default: iOS
 suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
 audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
@@ -78,8 +83,8 @@ recording strip, Done types the text in place, and the dictation joins History w
 keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
 it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
 while iOS keeps the keyboard running. The same pieces while recording, cleanup and dictionary replacements apply,
-and nothing leaves the device. Either way the keyboard needs Full Access: without it the mic key does nothing. Only
-Nemotron devices dictate this way; elsewhere, and whenever the keyboard cannot record (the model not downloaded or
+and nothing leaves the device. Either way the keyboard needs Full Access: without it the mic key only says so. Any
+model whose memory fits a keyboard dictates this way (`SpeechLoader.runs`); with Parakeet, which needs about 630 MB, and whenever the keyboard cannot record (the model not downloaded or
 failing to load, Lockdown Mode or WebKit refusing the microphone, "This iPhone" chosen while another input takes
 over), the app records:
 
@@ -312,7 +317,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `power` | lowPower, thermal, battery, charging | Low Power Mode or the thermal state changed while the keyboard was open, and after each `resume` |
 | `stray` | p (in the keys' coordinates), in (the view it landed in) | a finger lands on the keyboard off the keys (`StrayTouchLog`) |
 | `lost` | p (in the keys' coordinates), cancelled, by (the gesture recognisers the touch went to, as class:state, `:delays` when one holds touches back) | a finger lands on the keys but its start never reaches them, half a second after it lifts (`StrayTouchLog`) |
-| `up` | n, key, liftKey, p, ms, travel, verdict (tap, swipe, accent, trackpad, rolled, cancelled), path (24 points) | it lifts |
+| `up` | n, key, liftKey, p, ms, travel, verdict (tap, slide (typed the key it lifted over), off (slid off, nothing typed), swipe, accent, trackpad, dictate (space held, then let go), rolled, cancelled), path (24 points) | it lifts |
 | `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting; a finger becomes a swipe |
 | `key`, `act`, `cursor` | text, p and search (typed into emoji search); action and search; by | a character, another key, the space-bar trackpad |
 | `swipe` | n (gesture), points, trace (48 points), candidates (word, score), applied, decodeMs | a swipe decoded |
@@ -336,8 +341,8 @@ decides the top one; the hardware identifier (`utsname`, `Recommendation.notYetS
 
 | iPhone | Dictation | Speech | Cleanup | Evidence |
 | --- | --- | --- | --- | --- |
-| Apple Intelligence-compatible (iPhone 15 Pro and Pro Max, the iPhone 16 and 17 families, 18 Pro and Pro Max, 16e, 17e, Air, Duo) | Transcription and cleanup | Nemotron-Labs Unified ASR 0.6B, int8, 627 MB | Apple Intelligence with the Mac's prompt and guards; your dictionary's replacements otherwise | Measured on one iPhone 16 Pro only (#52, #85, #67) |
-| iPhone 13 and 14 families, iPhone 15 and 15 Plus, iPhone SE (3rd generation) (A15, A16), and any iPhone not listed | Transcription only, untested: the app says "Not yet tested on this iPhone model" | Parakeet TDT 0.6B v3 | Your dictionary's replacements only | FluidAudio's int8 Unified encoder failed to load on an A16 (#828, the Parakeet Unified sibling; Nemotron itself untried there) and is unverified on other earlier chips. Untested on these phones |
+| Apple Intelligence-compatible (iPhone 15 Pro and Pro Max, the iPhone 16 and 17 families, 18 Pro and Pro Max, 16e, 17e, Air, Duo) | Transcription and cleanup | Cohere Transcribe 2 Nano, int8, 454 MB | Apple Intelligence with the Mac's prompt and guards; your dictionary's replacements otherwise | Measured on one iPhone 16 Pro only (#275, #67) |
+| iPhone 13 and 14 families, iPhone 15 and 15 Plus, iPhone SE (3rd generation) (A15, A16), and any iPhone not listed | Transcription only, untested: the app says "Not yet tested on this iPhone model" | Parakeet TDT 0.6B v3 | Your dictionary's replacements only | Cohere Nano has not run on these chips. FluidAudio's int8 Unified encoder failed to load on an A16 (#828, the Parakeet Unified sibling; Nemotron itself untried there) and is unverified on other earlier chips. Untested on these phones |
 | iPhone 11, 11 Pro, 11 Pro Max, SE (2nd generation), 12, 12 mini, 12 Pro, 12 Pro Max (A13, A14) | Not supported yet: no download; the app and the keyboard's mic say "Dictation isn't supported on this iPhone yet. The keyboard still works for typing." | None | None | None of these has passed a test run; a stuck transcription was reported from an iPhone 12 Pro |
 
 iPads follow the same rule. The iPads on iPadOS 26 with A12 to A14 chips are not supported yet: iPad mini (5th
@@ -352,7 +357,17 @@ one line, "A better speech model is out", with **Switch**. The switch downloads 
 one keeps working, waits for any dictation under way, then swaps them, tells the keyboard (`dictation.speechModel`)
 and deletes the old model's folder. A failed download leaves the old model in use and the line offers Try again.
 
-Model files come from Hugging Face at pinned revisions (`Packages/V2TSpeech/Sources/V2TSpeech/SpeechEngine.swift`).
+Devices whose default is Cohere Transcribe 2 Nano can pick Nemotron-Labs Unified ASR 0.6B (627 MB), the default before
+it, in **Settings › Advanced › Speech model**
+(`Recommendation.speechChoices`; numbers in `internal/faq-evidence.md`). It uses the same switch but keeps both models'
+files, so going back is quick. With several languages ticked, Nano finds the one spoken. The keyboard loads
+either for **Dictate in the keyboard**, one at a time. Deleting the speech model deletes both, and the next download is the
+device's default. Someone who dictated on Nemotron before the default changed stays on it, with no notice.
+
+Each model is one file in `Packages/V2TSpeech/Sources/V2TSpeech` (`NemotronBackend.swift` and so on): its name, its
+pinned Hugging Face revision, its files, the memory it takes, and how it loads and transcribes (`SpeechBackend`). To add
+one, write that file and add a case to `SpeechEngine.Model`; the engine, the downloads and the keyboard need no change.
+`Recommendation.swift` says which devices get it or may pick it, and in what words.
 
 ### The speech engine in another app
 
@@ -369,7 +384,7 @@ requirement.
 ```swift
 import V2TSpeech
 
-let model = SpeechEngine.Model.forThisDevice              // .nemotron or .parakeet, as v2t chooses
+let model = SpeechEngine.Model.forThisDevice              // .cohereNano or .parakeet, as v2t chooses
 print(model.displayName, model.downloadMB)                // name and download size in MB
 let models = SpeechEngine.modelsDirectory(appGroup: "group.es.luischav.v2t")  // nil when not in the App Group
 let store = ModelStore.forDevice(model, modelsDirectory: models)  // store.isOnDevice: all of the model's files are there
@@ -407,6 +422,7 @@ What has been checked so far, and how:
 
 | Behaviour | Checked by | Result |
 | --- | --- | --- |
+| Field keyboards, landscape, sliding off keys | Apple's iOS 27.2 keyboard measured on an iPhone 17 Pro Simulator (22 Dec 2026) for every `UIKeyboardType`; `LayoutTests`, `TouchArbiterTests` and `KeySlideTests` hold v2t to it | Same keys beside space in email, web, search and Twitter fields; same number pad; rows 40 pt apart on its side. iOS gives a third-party keyboard every type but `.phonePad` and `.namePhonePad`. The iPad's were not measured |
 | Swipe decoding | 1,000 synthetic noisy traces per language (the test's own trace model) | EN 96.5% top-1, 99.7% top-3; ES 95.6%, 100%. Real-finger accuracy unmeasured |
 | Swipe, suggestions and next word as on a phone | `QualityEval`: 300 everyday English and 100 Spanish words, and 30 short messages swiped word by word, with finger-like traces (per-key scatter, a per-swipe offset, cut corners; "sloppy" has a 2.5 times larger offset and wider scatter) on the 402 pt iPhone layout with English and Spanish both on | Messages: EN 98.3% top-1, sloppy 89.6%; ES 89.7%, sloppy 84.6%. The next word is in the bar 37% of the time in English messages. Prints the full table: `swift test --filter QualityEval` |
 | Autocorrect against Apple's keyboard | `AppleBehaviourTests`: 31 checks of what Apple's keyboard does, each with its source in [AUTOCORRECT.md](AUTOCORRECT.md) (when a correction applies, revert, contractions, names, addresses, text replacements, Spanish accents) | All 31 pass (20 before #114) |
@@ -415,7 +431,7 @@ What has been checked so far, and how:
 | Autocorrect on real phone taps | `NoisyTypingEval`: the word-aligned phone taps of Vertanen and Kristensson's noisy-typing dataset (CC BY 4.0), 45,757 test words from the participants of seven studies on an iPhone 4 or a Nexus 4, mapped onto the 402 pt layout and typed a word at a time ([AUTOCORRECT.md](AUTOCORRECT.md)) | Of the words tapped wrong, fixes 69.4% (a wrong word 7.6%, the meant word in the bar 84.5%); changes 30 of 25,805 words tapped right. With the taps moved to their keys' centres, fixes 50.3% |
 | Autocorrect, synthetic typos | 200 noisy-tap typos per language; 1,000 correctly typed common words | EN fixes 187, ES 187; changes 0 correct words |
 | Typing rules (capitals, double-space full stop, revert, swipe spacing) | Unit tests, and UI tests driving the keyboard in the Simulator | See the test files |
-| Keystroke latency | Not yet measured on a phone. Provisional target: under one 120 Hz frame (8 ms) of our own handling per key, logged as `latency` in the keyboard. On the Mac, `RealTypoEval` times key + suggestion bar + bold slot over 109,509 keys (release build) | Phone untested. Mac, English and Spanish on, with the Mac loaded by other builds: mean 1.2 ms, p95 3.3 ms, p99 4.2 ms; with #114's spelling-slip search off, in the same run, 0.6, 1.8 and 2.4 ms |
+| Keystroke latency | Target: under one 120 Hz frame (8 ms) of our own handling per key, logged as `latency` in the keyboard. On an iPhone 16 Pro: 5.0 ms median, 11.3 ms p95 over 4,598 keys (12 Dec 2026, #75). On the Mac, `RealTypoEval` times key + suggestion bar + bold slot over 109,509 keys (release build) | Median within it, p95 not. Mac, English and Spanish on, with the Mac loaded by other builds: mean 1.2 ms, p95 3.3 ms, p99 4.2 ms; with #114's spelling-slip search off, in the same run, 0.6, 1.8 and 2.4 ms |
 | Keyboard memory | Not yet measured. Provisional target: 40 MB, well under the ~60 MB commonly reported limit (Apple documents no number) | Untested |
 
 Autocorrect is measured with real fingers only on the noisy-typing dataset's phones of 2010-2012 and one debug

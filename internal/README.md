@@ -1,7 +1,7 @@
 # Internal notes
 
 Maintainer-only records. They stay in Git but are never built into the docs site (zensical only
-reads `docs/`) or packed into the sdist (`pyproject.toml` lists what the sdist includes). Public
+reads `docs/public/`) or packed into the sdist (`pyproject.toml` lists what the sdist includes). Public
 pages never link here.
 
 | File | Holds |
@@ -61,7 +61,7 @@ grid's normalisation, warm runs timed after one compile run, phone plugged in wi
 off and the thermal state logged. For more phones later, the same XCTest runs on rented devices:
 BrowserStack App Automate (iPhone 16 Pro to 18 Pro) or AWS Device Farm (about $0.17 per
 device-minute, 1,000 free minutes). The only numbers so far are an estimate from about 15 GFLOP
-per second of audio (#52); Hugging Face is blocked on the GSK network, so model files come from
+per second of audio (#52); Hugging Face is blocked on the work network, so model files come from
 the personal Mac.
 
 ## Previewing the Mac window and pill

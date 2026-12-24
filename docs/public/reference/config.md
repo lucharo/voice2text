@@ -26,6 +26,7 @@ All keys are optional. File settings override the defaults below; command-line o
 [transcription]
 backend = "parakeet-coreml"
 model = ""
+favour_dictionary = true
 live_transcript = false
 preview = "backend"
 preview_language = "auto"
@@ -54,6 +55,11 @@ save_history = true
 keep_last_audio = true
 keep_audio_count = 10
 
+[wake]
+enabled = false
+phrase = "dictate"
+silence_s = 3
+
 [ollama]
 url = "http://localhost:11434"
 ```
@@ -62,10 +68,11 @@ url = "http://localhost:11434"
 | --- | --- | --- |
 | `transcription.backend` | See [backends](#transcription-backends) | Choose the speech engine |
 | `transcription.model` | Model ID; Core ML also accepts a folder | Blank uses the backend's default |
+| `transcription.favour_dictionary` | Boolean | `parakeet-coreml` writes a [dictionary](../guide.md#dictionary) word where the sound fits it nearly as well as its own guess (default `true`) |
 | `transcription.live_transcript` | Boolean | Experimental live words in the dictation bubble |
 | `transcription.preview` | `backend`, `nemotron` | Source of preview words; does not change final text |
 | `transcription.preview_language` | `auto` or a code listed below | Language hint for the Nemotron preview |
-| `cleanup.enabled` | Boolean | Enable the cleanup model (new menu-app setups start with `false`) |
+| `cleanup.enabled` | Boolean | Enable the cleanup model (default `true`) |
 | `cleanup.engine` | `mlx`, `ollama`, `apple` | Local in-process MLX, an Ollama server, or Apple Intelligence on this Mac |
 | `cleanup.model` | Model ID or Ollama tag | Blank uses the engine's default |
 | `cleanup.mode` | `casual`, `strict` | [Cleanup behaviour](../guide.md#casual-or-strict-cleanup) |
@@ -78,6 +85,9 @@ url = "http://localhost:11434"
 | `behavior.save_history` | Boolean | Save [transcription history](../guide.md#history) |
 | `behavior.keep_last_audio` | Boolean | Keep recent recordings (`run/recordings/` and `run/last-recording.wav`) |
 | `behavior.keep_audio_count` | Non-negative integer | How many recent recordings to keep (default `10`; `0` keeps none) |
+| `wake.enabled` | Boolean | Start a hands-free dictation when you say the phrase; listens through the Mac's own microphone |
+| `wake.phrase` | Text | What to say (default `dictate`) |
+| `wake.silence_s` | 1 to 60 | Seconds of silence that end such a dictation (default `3`) |
 | `ollama.url` | URL | Ollama endpoint |
 
 ### Dictation shortcut
@@ -130,6 +140,8 @@ The menu's **Transcription**, **Cleanup**, **For \<App\>** and **More › Settin
 
 Core ML also supports the English-only `ConwayResearch/Underdog-Bark-3.0-Pro` model, and MLX `parakeet` supports `littlebearlabs/parakeet-unified-en-0.6b-mlx` (English-only). See [Benchmarks](../benchmarks.md) before switching models.
 
+The coming Swift engine will not include `whisper`, `parakeet` (MLX) or Parakeet Unified. A file that names one of them will get the default model and a message saying so. Nothing changes until that engine ships; see [Speech engines and hardware](../engines.md#what-runs-where).
+
 ## Cleanup models { #cleanup-models }
 
 The MLX default is `mlx-community/Qwen3.5-0.8B-4bit`. The Ollama default is `qwen3:4b-instruct-2507-q4_K_M`; pull it with `ollama pull qwen3:4b-instruct-2507-q4_K_M` before use.
@@ -142,4 +154,4 @@ The default MLX pipeline runs locally. Choosing Ollama sends transcript text (an
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-12-13 · verified against code._
+_Last reviewed: 2026-12-23 · verified against code._

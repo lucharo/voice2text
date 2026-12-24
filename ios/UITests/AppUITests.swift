@@ -74,8 +74,8 @@ import XCTest
     XCTAssertTrue(exercise.exists)
   }
 
-  /// The cleanup switch on Dictation, and the model card under Advanced that says what cleanup this device gets.
-  func testCleanupSwitchDrivesTheModelCard() {
+  /// With Tidy punctuation off on Dictation, Advanced says so under the cleanup models; with it on, nothing.
+  func testAdvancedSaysWhenTidyPunctuationIsOff() {
     continueAfterFailure = false
     app.launch()
     shot("21-home-top")
@@ -83,22 +83,22 @@ import XCTest
     let cleanup = app.switches["v2t.cleanup"].firstMatch
     reveal(cleanup, in: app)
     guard cleanup.isEnabled else {
-      let why = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Unavailable:'")).firstMatch
+      let why = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Apple Intelligence'")).firstMatch
       XCTAssertTrue(why.exists, app.debugDescription)
       shot("22-cleanup-unavailable")
       return
     }
     if (cleanup.value as? String) != "1" { cleanup.switches.firstMatch.tap() }
-    let card = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Cleanup: Apple Intelligence, on this'")).firstMatch
+    let off = app.staticTexts["v2t.cleanupModel.offNote"]
     openAdvanced(app)
-    reveal(card, in: app)
-    XCTAssertTrue(card.exists, app.debugDescription)
+    let faster = app.buttons["v2t.cleanupModel.local"]
+    reveal(faster, in: app)
+    XCTAssertTrue(faster.exists && !off.exists, app.debugDescription)
     shot("22-cleanup-on")
     openDictation(app)
 
     flip(cleanup)
     openAdvanced(app)
-    let off = app.staticTexts["Cleanup: off"]
     reveal(off, in: app)
     XCTAssertTrue(off.waitForExistence(timeout: 3))
     shot("23-cleanup-off")

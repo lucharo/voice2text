@@ -24,7 +24,7 @@ struct MyDetailsPage: View {
       } header: {
         Text("Address")
       } footer: {
-        Text("Kept on this \(dictation.recommendation.deviceName). The v2t keyboard offers them in the suggestion bar when a form asks for your email, phone, name or address. Passwords stay with iOS.")
+        Text("Kept on this \(dictation.recommendation.deviceName). The keyboard offers them when a form asks.")
       }
       .textInputAutocapitalization(.words)
     }

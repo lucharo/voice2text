@@ -29,7 +29,9 @@ struct DictionaryView: View {
           }
           .onDelete { remove($0, from: e.terms) }
         }
-      } header: { header("Spell exactly · \(e.terms.count)", "terms") }
+      } header: { header("Spell exactly · \(e.terms.count)", "terms") } footer: {
+        if isOpen("terms"), !e.terms.isEmpty { TermsNeedCleanup() }
+      }
       Section {
         if isOpen("replacements") {
           ForEach(e.replacements) { item in
@@ -403,5 +405,17 @@ struct DictionaryTextView: View {
       .navigationTitle("Dictionary file")
       .onAppear { dictionary.reload(); draft = dictionary.text; snapshot = draft }
       .onDisappear { try? dictionary.saveEdit(draft, from: snapshot); iCloud.sync() }
+  }
+}
+
+/// Under Spell exactly while dictations are not tidied: its words go to the model that tidies, and nowhere else.
+private struct TermsNeedCleanup: View {
+  @EnvironmentObject var dictation: DictationService
+  @EnvironmentObject var localCleanup: LocalCleanupService
+  @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
+  var body: some View {
+    if !cleanup || localCleanup.cleanup(for: dictation.recommendation) == .dictionaryOnly {
+      Text("Dictation spells these only with Tidy punctuation on.").accessibilityIdentifier("v2t.dict.termsNeedCleanup")
+    }
   }
 }

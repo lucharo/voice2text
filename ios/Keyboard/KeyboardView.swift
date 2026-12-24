@@ -12,10 +12,28 @@ import V2TKeyboardCore
   func keyboardViewKeyDown(_ v: KeyboardView)
   /// The mic key was held rather than tapped (#278): no dictation starts.
   func keyboardViewHeldMic(_ v: KeyboardView)
+  /// A held space bar now dictates when the finger lifts (`.mic`), unless it slides first.
+  func keyboardViewSpaceWillDictate(_ v: KeyboardView)
 }
 
 extension KeyboardViewDelegate {
   func keyboardViewHeldMic(_ v: KeyboardView) {}
+  func keyboardViewSpaceWillDictate(_ v: KeyboardView) {}
+}
+
+/// Changes layers at once and together, as Apple's keys do. Left to itself Core Animation fades and slides each one
+/// for 0.25 s: all 26 letters, after every sentence's first.
+@MainActor func atOnce(_ change: () -> Void) {
+  CATransaction.begin()
+  CATransaction.setDisableActions(true)
+  change()
+  CATransaction.commit()
+}
+
+/// A key's letters. Core Animation draws them only when the turn's outermost transaction ends, which is after `atOnce`
+/// if anything else on screen changed before it in that turn, and would fade them in then.
+private final class KeyTextLayer: CATextLayer {
+  override func action(forKey event: String) -> (any CAAction)? { event == "contents" ? nil : super.action(forKey: event) }
 }
 
 /// The key area: keys drawn as Core Animation layers (no view per key, no SwiftUI on the touch path), key
@@ -23,10 +41,29 @@ extension KeyboardViewDelegate {
 final class KeyboardView: UIView {
   weak var delegate: KeyboardViewDelegate?
   private(set) var layout: KeyboardLayout
-  var shift: ShiftState = .off { didSet { if shift != oldValue { relabel() } } }
+  private(set) var shift: ShiftState = .off
   /// The user tapped shift (rather than a sentence start): number keys show and type their second marks.
-  var shiftManual = false { didSet { if shiftManual != oldValue { relabel() } } }
-  var returnLabel = "return" { didSet { if returnLabel != oldValue { relabel() } } }
+  private(set) var shiftManual = false
+  func setShift(_ s: ShiftState, manual: Bool) {
+    guard s != shift || manual != shiftManual else { return }
+    (shift, shiftManual) = (s, manual)
+    relabel()
+  }
+  var returnKey = ReturnKey(word: "return") {
+    didSet {
+      guard returnKey != oldValue else { return }
+      relabel()
+      if let k = layout.keys.first(where: { $0.action == .returnKey }) { setPressed(k, false) }
+    }
+  }
+  /// Holding space and letting go dictates; holding and sliding still moves the cursor. The space bar carries the waveform.
+  var spaceDictates = false { didSet { if spaceDictates != oldValue { rebuild() } } }
+  /// How long space is held before letting go dictates: shorter than the cursor's own 0.45 s, which would make every
+  /// dictation wait, and over three times the longest of 318 presses of space in real typing logs (104 ms).
+  static let dictationHold: TimeInterval = 0.35
+  /// How far a held finger may drift and still count as still: UILongPressGestureRecognizer's own allowance.
+  static let holdDrift: CGFloat = 10
+  private static func still(_ a: CGPoint, _ b: CGPoint) -> Bool { hypot(a.x - b.x, a.y - b.y) <= holdDrift }
   /// The debug log (#162), when it is on: every finger's landing, lift and the arbiter's verdict.
   var debugLog: KeyboardDebugLog?
   /// Numbers the fingers in the debug log.
@@ -40,6 +77,10 @@ final class KeyboardView: UIView {
   /// The small "v2t" in the space bar's bottom-right corner, where Apple's keyboard names its language.
   private(set) var brandLayer: CATextLayer?
   private let preview = PreviewLayer()
+  /// Over a held space bar that will dictate, and the arrows at its ends.
+  let spaceHint = PreviewLayer()
+  private var spaceArrows: [CALayer] = []
+  private static let arrowSymbols = ["chevron.left", "chevron.right"]
   private let trail = CAShapeLayer()
 
   /// What the view shows for one finger: its key's balloon or pressed look, timers, long-press alternatives
@@ -48,14 +89,24 @@ final class KeyboardView: UIView {
     let key: Key
     var alternatives: [String] = []
     var chosen = 0
+    /// Where the finger was when they showed.
+    var menuX: CGFloat = 0
     var trackpad = false
     var lastTrackX: CGFloat = 0
+    /// Where a held space bar's finger was when it began to dictate on lifting; nil once it slides.
+    var dictatesFrom: CGPoint?
     var timer: Timer?
     var repeats = 0
-    /// The debug log's number for this finger, and when it landed.
+    /// Its own key as drawn now: a page key's place shows another page's key once the finger has landed.
+    var rest: Key
+    /// The key it shows pressed: its own, or the one it slid onto (`TouchArbiter.acting`); nil once sliding called it off.
+    var lit: Key?
+    /// The page a page key left when the finger landed on it.
+    var cameFrom: KeyboardPage?
+    /// The debug log's number for this finger.
     var number = 0
-    var began: TimeInterval = 0
-    init(key: Key) { self.key = key }
+    let began: TimeInterval
+    init(key: Key, began: TimeInterval) { (self.key, self.rest, self.lit, self.began) = (key, key, key, began) }
   }
   private var tracks: [ObjectIdentifier: Track] = [:]
   /// When the last finger to type lifted (a touch's timestamp, seconds of uptime): the debug log times the frame
@@ -64,11 +115,18 @@ final class KeyboardView: UIView {
   private var arbiter: TouchArbiter<ObjectIdentifier>
   /// The finger whose balloon is showing, so another finger lifting does not hide it.
   private var previewOwner: ObjectIdentifier?
+  /// The key under the balloon, darkened while it shows, and what takes both down after the lift.
+  private var balloonKey: Key?
+  private var balloonTimer: Timer?
+  /// How long a balloon stays after its finger lifts, as Apple's does: a quick tap is down for about 60 ms, too
+  /// short to see. Measured on Apple's iOS 27.2 keyboard (KeyboardFeelUITests), presses of 30 to 250 ms.
+  static let balloonHold: TimeInterval = 0.06
   /// Holds the screen's top rate while a finger types (#237).
   let frameBoost = FrameRateBoost()
 
-  init(layout: KeyboardLayout) {
+  init(layout: KeyboardLayout, spaceDictates: Bool = false) {
     self.layout = layout
+    self.spaceDictates = spaceDictates
     arbiter = TouchArbiter(unitWidth: layout.unitWidth)
     super.init(frame: .zero)
     isMultipleTouchEnabled = true
@@ -81,12 +139,16 @@ final class KeyboardView: UIView {
     preview.zPosition = 10
     preview.isHidden = true
     layer.addSublayer(preview)
+    spaceHint.zPosition = 10
+    spaceHint.isHidden = true
+    layer.addSublayer(spaceHint)
     rebuild()
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
   func setLayout(_ l: KeyboardLayout) {
+    if previewOwner == nil { hidePreview() }  // a balloon still up after its finger belongs to a key now gone
     layout = l
     arbiter.unitWidth = l.unitWidth
     if l.page != .letters { arbiter.stopSwipes(); clearTrail() }  // a finger still down from the letters page taps
@@ -110,6 +172,9 @@ final class KeyboardView: UIView {
   /// A key's resting colour: the mic key is red, with a white waveform, so it stands out (#111).
   private func keyColor(_ k: Key) -> UIColor {
     if k.action == .mic { return Palette.record }
+    if k.action == .returnKey, returnKey.waits { return Palette.waiting }
+    if k.action == .returnKey, returnKey.finishes, !returnPressed { return Palette.finish }
+    if layout.field.isPad, k.row == 3, k.id != "numbers-0" { return .clear }  // Apple's pad draws no key behind these
     return isSpecial(k) ? Palette.specialKey : Palette.key
   }
 
@@ -120,17 +185,17 @@ final class KeyboardView: UIView {
     symbolLayers = [:]
     glyphs = [:]
     brandLayer = nil
+    spaceArrows = []
+    returnPressed = false
+    tracks.values.forEach { $0.dictatesFrom = nil }  // its key is gone
+    atOnce { spaceHint.isHidden = true }
     let scale = window?.screen.scale ?? UIScreen.main.scale
     for k in layout.keys {
       let l = CALayer()
       l.frame = k.frame
-      l.cornerRadius = 8.5
+      l.cornerRadius = layout.field.isPad ? 10 : 8.5
       l.backgroundColor = keyColor(k).resolvedColor(with: traitCollection).cgColor
-      l.shadowColor = UIColor.black.cgColor
-      l.shadowOpacity = 0.12
-      l.shadowRadius = 0
-      l.shadowOffset = CGSize(width: 0, height: 1)
-      let t = CATextLayer()
+      let t = KeyTextLayer()
       t.contentsScale = scale
       t.alignmentMode = .center
       t.foregroundColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
@@ -139,7 +204,11 @@ final class KeyboardView: UIView {
       sym.contentsGravity = .center
       l.addSublayer(sym)
       symbolLayers[k.id] = sym
-      if k.action == .space { l.addSublayer(makeBrand(in: k.frame.size, scale: scale)) }
+      if k.action == .space {
+        l.addSublayer(makeBrand(in: k.frame.size, scale: scale))
+        if spaceDictates { spaceArrows = makeArrows(in: k.frame.size); spaceArrows.forEach(l.addSublayer) }
+      }
+      if let letters = Self.padLetters[k.id], layout.field.isPad { l.addSublayer(makePadLetters(letters, in: k.frame.size, scale: scale)) }
       layer.insertSublayer(l, below: trail)
       keyLayers[k.id] = l
       labelLayers[k.id] = t
@@ -151,6 +220,13 @@ final class KeyboardView: UIView {
       e.accessibilityFrameInContainerSpace = k.frame
       e.accessibilityTraits = .keyboardKey
       e.activate = { [weak self] in self?.activate(k) }
+      if k.action == .space, spaceDictates {
+        e.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Dictate") { [weak self] _ in
+          guard let self else { return false }
+          delegate?.keyboardView(self, action: .mic)
+          return true
+        }]
+      }
       return e
     }
     relabel()
@@ -159,7 +235,7 @@ final class KeyboardView: UIView {
   /// Small and secondary, like the language name Apple's space bar shows; not an accessibility element (the
   /// key is still read as "space").
   private func makeBrand(in size: CGSize, scale: CGFloat) -> CATextLayer {
-    let b = CATextLayer()
+    let b = KeyTextLayer()
     b.contentsScale = scale
     b.string = "v2t"
     b.font = UIFont.systemFont(ofSize: 11, weight: .medium)
@@ -170,6 +246,34 @@ final class KeyboardView: UIView {
     brandLayer = b
     return b
   }
+
+  /// Arrows at the ends of the space bar, shown while a hold can slide the cursor.
+  private func makeArrows(in size: CGSize) -> [CALayer] {
+    Self.arrowSymbols.indices.map { i in
+      let a = CALayer()
+      a.contentsGravity = .center
+      a.frame = CGRect(x: i == 0 ? 6 : size.width - 30, y: 0, width: 24, height: size.height)
+      a.isHidden = true
+      return a
+    }
+  }
+
+  private static let padLetters = ["numbers-2": "ABC", "numbers-3": "DEF", "numbers-4": "GHI", "numbers-5": "JKL",
+                                   "numbers-6": "MNO", "numbers-7": "PQRS", "numbers-8": "TUV", "numbers-9": "WXYZ"]
+
+  /// A pad digit's letters, under it, or beside it in landscape, where the key is too low for both.
+  private func makePadLetters(_ letters: String, in size: CGSize, scale: CGFloat) -> CATextLayer {
+    let t = KeyTextLayer()
+    t.contentsScale = scale
+    t.string = NSAttributedString(string: letters, attributes: [.font: UIFont.systemFont(ofSize: 10, weight: .semibold), .kern: 2,
+                                                                .foregroundColor: UIColor.label.resolvedColor(with: traitCollection)])
+    t.alignmentMode = padIsLow ? .left : .center
+    t.frame = padIsLow ? CGRect(x: size.width / 2 + 14, y: (size.height - 12) / 2, width: size.width / 2 - 14, height: 13)
+      : CGRect(x: 1, y: size.height - 17, width: size.width, height: 13)
+    return t
+  }
+
+  private var padIsLow: Bool { layout.metrics.keyHeight < 40 }
 
   override var accessibilityElements: [Any]? { get { keyElements } set {} }
 
@@ -183,17 +287,22 @@ final class KeyboardView: UIView {
     }
   }
 
-  private func relabel() {
+  private func relabel() { atOnce(drawLabels) }
+
+  private func drawLabels() {
     for k in layout.keys {
       guard let t = labelLayers[k.id] else { continue }
       let (text, size) = label(for: k)
       if let symbol = symbol(for: k), let sym = symbolLayers[k.id] {
         t.string = nil
-        let img = glyph(symbol, size: size, mic: k.action == .mic)
-        sym.contents = img.cgImage
-        sym.contentsScale = img.scale
-        sym.frame = CGRect(origin: .zero, size: k.frame.size)
-        if let e = keyElements.first(where: { $0.key?.id == k.id }) { e.accessibilityLabel = spoken(k) }
+        if k.action == .space, tracks.values.contains(where: { $0.dictatesFrom != nil }) { continue }  // red just now
+        sym.show(glyph(symbol, size: size, color: ink(k)))
+        // Apple's arrows, tick and glass sit a little above the middle of the key; its return arrow does not
+        sym.frame = CGRect(x: 0, y: k.action == .returnKey && symbol != ReturnKey.newline ? -1.7 : 0, width: k.frame.width, height: k.frame.height)
+        if let e = keyElements.first(where: { $0.key?.id == k.id }) {
+          e.accessibilityLabel = spoken(k)
+          if k.action == .returnKey { e.accessibilityTraits = returnKey.waits ? [.keyboardKey, .notEnabled] : .keyboardKey }
+        }
         if k.action == .shift {
           keyLayers[k.id]?.backgroundColor = (shift == .off ? Palette.specialKey : Palette.key).resolvedColor(with: traitCollection).cgColor
         }
@@ -204,7 +313,8 @@ final class KeyboardView: UIView {
       t.font = UIFont.systemFont(ofSize: size, weight: k.isCharacter ? .regular : .regular)
       t.fontSize = size
       let h = size * 1.25
-      t.frame = CGRect(x: 0, y: (k.frame.height - h) / 2 - (k.isCharacter && layout.page == .letters && shift == .off ? 2 : 0), width: k.frame.width, height: h)
+      let up: CGFloat = layout.field.isPad ? (padIsLow ? 0 : 5) : k.isCharacter && layout.page == .letters && shift == .off ? 1.3 : 0
+      t.frame = CGRect(x: 0, y: (k.frame.height - h) / 2 - up, width: k.frame.width, height: h)
       if let e = keyElements.first(where: { $0.key?.id == k.id }) { e.accessibilityLabel = spoken(k) }
       if k.action == .shift {
         keyLayers[k.id]?.backgroundColor = (shift == .off ? Palette.specialKey : Palette.key).resolvedColor(with: traitCollection).cgColor
@@ -218,7 +328,7 @@ final class KeyboardView: UIView {
     case .shift: shift == .locked ? "caps lock" : "shift"
     case .delete: "delete"
     case .space: "space"
-    case .returnKey: returnLabel
+    case .returnKey: returnKey.word
     case .mic: "dictate"
     case .emoji: "emoji"
     case .nextKeyboard: "next keyboard"
@@ -234,8 +344,9 @@ final class KeyboardView: UIView {
     switch k.action {
     case .shift: shift == .locked ? "capslock.fill" : (shift == .on ? "shift.fill" : "shift")
     case .delete: "delete.left"
-    case .returnKey where returnLabel == "return" || returnLabel == "intro": "return.left"
-    case .mic: "mic"
+    case .returnKey: returnKey.symbol
+    case .mic: V2TMark.name
+    case .space where spaceDictates: V2TMark.name
     case .emoji: "face.smiling"
     case .nextKeyboard: "globe"
     case .dismiss: "keyboard.chevron.compact.down"
@@ -250,11 +361,21 @@ final class KeyboardView: UIView {
   /// took that frame's time for nothing. Cleared with the layers in `rebuild` (a new layout, light or dark).
   private var glyphs: [String: UIImage] = [:]
 
-  private func glyph(_ symbol: String, size: CGFloat, mic: Bool) -> UIImage {
-    let color = mic ? UIColor.white : UIColor.label.resolvedColor(with: traitCollection)
-    let key = "\(mic ? "v2t-mark" : symbol) \(size) \(color.description)"
+  private func ink(_ k: Key) -> UIColor {
+    switch k.action {
+    case .mic: .white
+    case .space: .secondaryLabel
+    case .returnKey where returnKey.waits: .label.withAlphaComponent(0.1)
+    case .returnKey where returnKey.finishes && !returnPressed: .white
+    default: .label
+    }
+  }
+
+  private func glyph(_ symbol: String, size: CGFloat, color: UIColor) -> UIImage {
+    let color = color.resolvedColor(with: traitCollection)
+    let key = "\(symbol) \(size) \(color.description)"
     if let img = glyphs[key] { return img }
-    let img = mic ? V2TMark.glyph(height: 20, color: color) : Self.render(symbol, size: size, color: color)
+    let img = symbol == V2TMark.name ? V2TMark.glyph(height: size, color: color) : Self.render(symbol, size: size, color: color)
     glyphs[key] = img
     return img
   }
@@ -266,30 +387,38 @@ final class KeyboardView: UIView {
     return UIGraphicsImageRenderer(size: symbol.size).image { _ in symbol.draw(at: .zero) }
   }
 
+  /// What a key shows, and its size: on the iPhone Apple's, measured on its iOS 27.2 keyboard (small letters are larger
+  /// than capitals).
   private func label(for k: Key) -> (String, CGFloat) {
     switch k.action {
-    case .character: return (k.output(shift: shift, manual: shiftManual)!, layout.form.isPad ? (layout.metrics.keyHeight > 60 ? 28 : 24) : (layout.page == .letters ? 25 : 22))
-    case .shift: return (shift == .locked ? "⇪" : "⇧", 22)
-    case .delete: return ("⌫", 22)
+    case .character(let c) where c.count > 1: return (c, 17)  // a domain
+    case .character: return (k.output(shift: shift, manual: shiftManual)!, layout.form.isPad ? (layout.metrics.keyHeight > 60 ? 28 : 24) : (layout.page == .letters && shift == .off ? 25 : 22))
+    case .shift: return (shift == .locked ? "⇪" : "⇧", layout.form.isPad ? 22 : 19)
+    case .delete: return ("⌫", layout.form.isPad ? 22 : layout.field.isPad ? 23 : 19)
     case .space: return ("", 16)  // Apple's space bar carries no label
-    case .returnKey: return (returnLabel, layout.form.isPad ? 20 : 16)
-    case .mic: return ("🎙", 19)
+    case .returnKey: return (returnKey.word, layout.form.isPad ? 20 : 19)
+    case .mic: return ("🎙", 20)
     case .emoji: return ("☺", 19)
     case .nextKeyboard: return ("🌐", 19)
     case .dismiss: return ("⌨", 19)
     case .tab: return ("⇥", 20)
     case .capsLock: return ("⇪", 20)
-    case .page: return (k.label, layout.form.isPad ? 18 : 16)
+    case .page: return (k.label, 18)
     }
   }
 
+  /// A finger is on the return key: Apple's blue one is a plain key meanwhile, and one that waits does not change.
+  private var returnPressed = false
+
   private func setPressed(_ k: Key, _ on: Bool) {
+    if k.action == .returnKey { returnPressed = on }
     guard let l = keyLayers[k.id] else { return }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    let pressed = k.action == .mic ? Palette.recordPressed : Palette.pressed
-    l.backgroundColor = (on ? pressed : keyColor(k)).resolvedColor(with: traitCollection).cgColor
-    CATransaction.commit()
+    let coloured = k.action == .returnKey && (returnKey.finishes || returnKey.waits)
+    let pressed = k.action == .mic ? Palette.recordPressed : coloured ? keyColor(k) : Palette.pressed
+    atOnce {
+      l.backgroundColor = (on ? pressed : keyColor(k)).resolvedColor(with: traitCollection).cgColor
+      if coloured, let symbol = symbol(for: k) { symbolLayers[k.id]?.show(glyph(symbol, size: label(for: k).1, color: ink(k))) }
+    }
   }
 
   // MARK: touches
@@ -309,13 +438,13 @@ final class KeyboardView: UIView {
       if log != nil { started.insert(id) }  // arrival counts even if there is no key at this point
       let p = touch.location(in: self)
       guard let key = layout.key(at: p) else { continue }
-      let track = Track(key: key)
+      tracks.values.forEach(slide)  // another finger is typing: letting go of space no longer dictates
+      let track = Track(key: key, began: touch.timestamp)
       tracks[id] = track
       arbiter.began(id, key: key, at: p, time: touch.timestamp, canSwipe: canSwipe(key))
       if let log {
         touchCount += 1
         track.number = touchCount
-        track.began = touch.timestamp
         log.log("down", [.init("n", .i(touchCount)), .init("key", .s(key.id)), .init("p", .pt(p)), .init("fingers", .i(tracks.count))],
                 at: touch.timestamp)
       }
@@ -331,12 +460,19 @@ final class KeyboardView: UIView {
         }
       case .space:
         setPressed(key, true)
-        track.timer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self, weak track] _ in
+        track.timer = Timer.scheduledTimer(withTimeInterval: spaceDictates ? Self.dictationHold : 0.45, repeats: false) { [weak self, weak track] _ in
           MainActor.assumeIsolated {
             guard let self, let track, self.arbiter.hold(id, types: false) else { return }
+            let path = self.arbiter.points(of: id), now = path.last ?? p
             track.trackpad = true
-            track.lastTrackX = self.arbiter.points(of: id).last?.x ?? p.x
+            track.lastTrackX = now.x
             self.setTrackpad(true)
+            // a finger already sliding, or one of several, only moves the cursor
+            if self.spaceDictates, self.tracks.count == 1, path.allSatisfy({ Self.still($0, p) }) {
+              track.dictatesFrom = now
+              self.delegate?.keyboardViewSpaceWillDictate(self)
+            }
+            self.showSpaceHold(track)
           }
         }
       case .mic:
@@ -347,18 +483,50 @@ final class KeyboardView: UIView {
             self.delegate?.keyboardViewHeldMic(self)
           }
         }
+      case .page:
+        // at once, as Apple's: the finger may slide on to a mark and type it
+        apply(arbiter.turnPage(id, time: touch.timestamp))
+        track.cameFrom = layout.page
+        delegate?.keyboardView(self, action: key.action)
+        track.rest = layout.key(at: p) ?? key
+        track.lit = track.rest
+        setPressed(track.rest, true)
       default:
         setPressed(key, true)
       }
     }
   }
 
+  /// The key a finger is over: its own until it leaves the place it landed, whatever page shows there now; nil above
+  /// the keys, where letting go types nothing.
+  private func key(under p: CGPoint, for track: Track) -> Key? {
+    guard p.y >= 0, let key = layout.key(at: p) else { return nil }
+    return key.id == track.rest.id || track.key.frame.contains(p) ? track.key : key
+  }
+
+  /// A finger that landed on a key that types nothing slid: shows the key that would act if it lifted here.
+  private func follow(_ track: Track, _ id: ObjectIdentifier, to p: CGPoint) {
+    let acting = TouchArbiter<ObjectIdentifier>.acting(track.key, liftedOver: key(under: p, for: track))
+    let now = acting?.id == track.key.id ? track.rest : acting
+    guard now?.id != track.lit?.id else { return }
+    track.timer?.invalidate()  // the mic's hold
+    if previewOwner == id { hidePreview() } else if let lit = track.lit { setPressed(lit, false) }
+    track.lit = now
+    guard let now else { return }
+    guard now.isCharacter, balloons else { return setPressed(now, true) }
+    let text = track.key.action == .shift && shift == .off ? now.output(shift: .on)! : label(for: now).0
+    showPreview(now, text: text, for: id)
+  }
+
+  /// The iPhone's letters show in a balloon; the iPad's keys and the number pad's darken instead, as Apple's do.
+  private var balloons: Bool { !layout.form.isPad && !layout.field.isPad }
+
   private func canSwipe(_ key: Key) -> Bool { key.startsSwipe && layout.page == .letters }
 
   /// A character key's balloon (the iPhone) or darkened key (Apple's iPad keyboard), and its long-press timer.
   private func press(_ track: Track, _ id: ObjectIdentifier) {
     let key = track.key
-    if layout.form.isPad { setPressed(key, true) } else { showPreview(key, text: label(for: key).0, for: id) }
+    if balloons { showPreview(key, text: label(for: key).0, for: id) } else { setPressed(key, true) }
     guard key.longPress(shift: shift, manual: shiftManual).count > 1 else { return }
     track.timer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self, weak track] _ in
       MainActor.assumeIsolated {
@@ -377,6 +545,10 @@ final class KeyboardView: UIView {
       let samples = (event?.coalescedTouches(for: touch) ?? [touch]).map { ($0.location(in: self), $0.timestamp) }
       apply(arbiter.moved(id, samples))
       if track.trackpad {
+        if let from = track.dictatesFrom {
+          if samples.allSatisfy({ Self.still($0.0, from) }) { continue }
+          slide(track)
+        }
         let step: CGFloat = 9
         let dx = p.x - track.lastTrackX
         if abs(dx) >= step {
@@ -390,7 +562,11 @@ final class KeyboardView: UIView {
         updateAlternativeChoice(track, x: p.x, for: id)
         continue
       }
-      if arbiter.mode(of: id) == .swiping { drawTrail(arbiter.points(of: id)) }
+      switch arbiter.mode(of: id) {
+      case .swiping?: drawTrail(arbiter.points(of: id))
+      case .press? where track.key.action != .delete: follow(track, id, to: p)
+      default: break
+      }
     }
   }
 
@@ -406,6 +582,7 @@ final class KeyboardView: UIView {
     frameBoost.touch()  // the lift's own edit (a slow tap, a long-press alternative) draws at the fast rate too
     let id = ObjectIdentifier(touch)
     guard let track = tracks.removeValue(forKey: id) else { return }
+    if let from = track.dictatesFrom, !Self.still(touch.location(in: self), from) { slide(track) }
     release(track, id)
     let logging = debugLog?.isOn == true && track.number > 0
     let mode = logging ? arbiter.mode(of: id) : nil, path = logging ? arbiter.points(of: id) : []
@@ -413,15 +590,21 @@ final class KeyboardView: UIView {
       if arbiter.mode(of: id) == .swiping { clearTrail() }
       arbiter.cancelled(id)
       if track.trackpad { setTrackpad(false) }
+      if let page = track.cameFrom, layout.page != page { delegate?.keyboardView(self, action: .page(page)) }
       if logging { logLift(track, touch, verdict: "cancelled", path: path) }
       return
     }
     // older fingers still down type first (rollover), then this one
-    let events = arbiter.ended(id, at: touch.location(in: self), time: touch.timestamp)
+    let p = touch.location(in: self)
+    let events = arbiter.ended(id, at: p, over: key(under: p, for: track), time: touch.timestamp)
     lastLift = touch.timestamp
     if logging { logLift(track, touch, mode: mode, path: path, events: events, id: id) }
-    apply(events, lifted: (id, track.number))
-    if track.trackpad { setTrackpad(false); return }
+    apply(events, lifted: (id, track))
+    if track.trackpad {
+      setTrackpad(false)
+      if let action = spaceAction(track, touch) { delegate?.keyboardView(self, action: action) }
+      return
+    }
     if !track.alternatives.isEmpty {
       // older fingers typed just above may have used up an automatic capital. A letter key's menu is the same
       // letters in either case ("ß" shows as "SS"), so re-read it at today's shift; other keys' shifted menus
@@ -430,6 +613,13 @@ final class KeyboardView: UIView {
       let pick = track.key.startsSwipe && now.count == track.alternatives.count ? now[track.chosen] : track.alternatives[track.chosen]
       delegate?.keyboardView(self, typed: pick, at: nil)
     }
+  }
+
+  /// What letting go of a held space bar does: a tap on the mic key, or nothing once it slid. A tap whose lift the main
+  /// thread was too busy to see before the hold's timer is still a space.
+  private func spaceAction(_ track: Track, _ touch: UITouch) -> KeyAction? {
+    guard track.dictatesFrom != nil else { return nil }
+    return touch.timestamp - track.began < Self.dictationHold ? .space : .mic
   }
 
   /// The debug log's line for a finger lifting: where it landed and lifted, its path and how long it was down,
@@ -444,9 +634,19 @@ final class KeyboardView: UIView {
     let p = touch.location(in: self)
     let v: String = verdict ?? {
       switch mode {
-      case .tap?, .press?: "tap"
+      case .tap?: "tap"
+      case .press?:
+        switch events.last {  // its own event comes after those of the older fingers
+        case .tapped(let key, _, let other)? where other == id: key.id == track.key.id ? "tap" : "slide"
+        default: track.lit == nil ? "off" : "tap"  // a page key acted when the finger landed
+        }
       case .swiping?: "swipe"
-      case .held?: track.trackpad ? "trackpad" : "accent"
+      case .held?:
+        switch spaceAction(track, touch) {
+        case .mic?: "dictate"
+        case .some: "tap"
+        case nil: track.trackpad ? "trackpad" : "accent"
+        }
       case .spent?: "rolled"  // already typed by an older finger's rollover, or a swipe dropped by a page change
       case nil: "unknown"
       }
@@ -463,38 +663,42 @@ final class KeyboardView: UIView {
     track.timer?.invalidate()
     track.timer = nil
     if previewOwner == id {
-      hidePreview()
       // a finger still holding an accent menu gets it back (#145)
       if let other = tracks.first(where: { $0.key != id && !$0.value.alternatives.isEmpty }) {
-        let held = other.value
-        previewOwner = other.key
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        preview.showAlternatives(held.alternatives, chosen: held.chosen, over: held.key.frame, in: bounds, traits: traitCollection)
-        CATransaction.commit()
+        showMenu(other.value, for: other.key)
+      } else if track.alternatives.isEmpty {
+        hidePreviewSoon()
+      } else {
+        hidePreview()
       }
     }
-    setPressed(track.key, false)
+    if let lit = track.lit, balloonKey?.id != lit.id { setPressed(lit, false) }  // else with its balloon
   }
 
-  private func apply(_ events: [TouchArbiter<ObjectIdentifier>.Event], lifted: (ObjectIdentifier, Int)? = nil) {
+  private func apply(_ events: [TouchArbiter<ObjectIdentifier>.Event], lifted: (id: ObjectIdentifier, track: Track)? = nil) {
     for e in events {
       switch e {
       case .tapped(let key, let at, let id):
         // a finger typed by rollover is still down: it shows nothing more
         if let track = tracks[id] { release(track, id) }
+        let landed = lifted?.id == id ? lifted?.track : nil
+        // slid from shift to a letter: its capital
+        if key.isCharacter, landed?.key.action == .shift, shift == .off { delegate?.keyboardView(self, action: .shift) }
         switch key.action {
+        case .page: break  // acted when the finger landed
         case .character: delegate?.keyboardView(self, typed: key.output(shift: shift, manual: shiftManual)!, at: at)
         case .delete: break
         default: delegate?.keyboardView(self, action: key.action)
         }
+        // slid from 123 to a mark: back to the letters
+        if let page = landed?.cameFrom, key.id != landed?.key.id, layout.page != page { delegate?.keyboardView(self, action: .page(page)) }
       case .swipeStarted(let id):
         if let track = tracks[id] { track.timer?.invalidate(); track.timer = nil }
         if let log = debugLog, log.isOn, let n = tracks[id]?.number, n > 0 { log.log("swipe-start", [.init("n", .i(n))]) }
         if previewOwner == id { hidePreview() }
       case .swiped(let trace, let id):
         clearTrail()
-        let gesture = lifted?.0 == id ? lifted!.1 : (tracks[id]?.number ?? 0)
+        let gesture = lifted?.id == id ? lifted!.track.number : (tracks[id]?.number ?? 0)
         delegate?.keyboardView(self, swiped: trace, gesture: gesture)
       }
     }
@@ -520,51 +724,69 @@ final class KeyboardView: UIView {
 
   // MARK: previews and alternatives
 
+  /// Where a balloon may be drawn: this view and the bar above it. The system cuts off whatever a keyboard
+  /// extension draws outside its own view, so Apple's balloon over the top row has room this one has not.
+  private var reach: CGRect { CGRect(x: 0, y: -frame.minY, width: bounds.width, height: frame.minY + bounds.height) }
+
   private func showPreview(_ key: Key, text: String, for id: ObjectIdentifier) {
+    atOnce {
+      claimPreview(key, for: id)
+      preview.show(text: text, over: key.frame, in: reach, traits: traitCollection)
+    }
+  }
+
+  /// Gives the one balloon to finger `id`'s key, from whichever key had it.
+  private func claimPreview(_ key: Key, for id: ObjectIdentifier) {
+    hidePreview()
     previewOwner = id
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    preview.show(text: text, over: key.frame, in: bounds, traits: traitCollection)
-    CATransaction.commit()
+    guard balloons else { return }  // pressed keys that darken do so by themselves
+    balloonKey = key
+    keyLayers[key.id]?.backgroundColor = Palette.underBalloon.resolvedColor(with: traitCollection).cgColor
+  }
+
+  /// The finger lifted: its balloon goes a moment later, or at once when another letter is pressed.
+  private func hidePreviewSoon() {
+    previewOwner = nil
+    balloonTimer = Timer.scheduledTimer(withTimeInterval: Self.balloonHold, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.hidePreview() }
+    }
   }
 
   private func hidePreview() {
+    balloonTimer?.invalidate()
+    balloonTimer = nil
     previewOwner = nil
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    preview.isHidden = true
-    CATransaction.commit()
+    if let key = balloonKey { setPressed(key, false) }
+    balloonKey = nil
+    atOnce { preview.isHidden = true }
   }
 
   private func showAlternatives(_ track: Track, for id: ObjectIdentifier) {
     guard case .character = track.key.action else { return }
-    previewOwner = id
-    let alts = track.key.longPress(shift: shift, manual: shiftManual)
-    track.alternatives = alts
-    track.chosen = 0
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    preview.showAlternatives(alts, chosen: 0, over: track.key.frame, in: bounds, traits: traitCollection)
-    CATransaction.commit()
+    track.alternatives = track.key.longPress(shift: shift, manual: shiftManual)
+    track.chosen = track.key.menuStart
+    track.menuX = arbiter.points(of: id).last?.x ?? track.key.center.x
+    showMenu(track, for: id)
+  }
+
+  /// A held key's row of accents, with the one under the finger marked.
+  private func showMenu(_ track: Track, for id: ObjectIdentifier) {
+    atOnce {
+      if previewOwner != id { claimPreview(track.key, for: id) }
+      preview.showAlternatives(track.alternatives, chosen: track.chosen, start: track.key.menuStart, over: track.key.frame, in: reach, traits: traitCollection)
+    }
   }
 
   private func updateAlternativeChoice(_ track: Track, x: CGFloat, for id: ObjectIdentifier) {
     // another finger's balloon or menu may have taken the overlay over meanwhile: draw this menu back
     // first, so the choice is read from its own cells (#145)
-    if previewOwner != id {
-      previewOwner = id
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      preview.showAlternatives(track.alternatives, chosen: track.chosen, over: track.key.frame, in: bounds, traits: traitCollection)
-      CATransaction.commit()
-    }
+    if previewOwner != id { showMenu(track, for: id) }
+    // domains are narrower than their key: the choice moves with the finger, from wherever on the key it was held
+    let x = track.key.menu.isEmpty ? x : preview.alternativeCenter(track.key.menuStart) + x - track.menuX
     let i = preview.alternativeIndex(at: x, count: track.alternatives.count)
     guard i != track.chosen else { return }
     track.chosen = i
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    preview.showAlternatives(track.alternatives, chosen: i, over: track.key.frame, in: bounds, traits: traitCollection)
-    CATransaction.commit()
+    showMenu(track, for: id)
   }
 
   // MARK: trails and trackpad
@@ -573,23 +795,50 @@ final class KeyboardView: UIView {
     let path = UIBezierPath()
     path.move(to: pts[0])
     for p in pts.dropFirst() { path.addLine(to: p) }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    trail.path = path.cgPath
-    CATransaction.commit()
+    atOnce { trail.path = path.cgPath }
   }
 
-  private func clearTrail() {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    trail.path = nil
-    CATransaction.commit()
-  }
+  private func clearTrail() { atOnce { trail.path = nil } }
 
+  /// The keys go blank while space is a trackpad.
   private func setTrackpad(_ on: Bool) {
-    for t in labelLayers.values { t.opacity = on ? 0 : 1 }
-    for t in symbolLayers.values { t.opacity = on ? 0 : 1 }
-    brandLayer?.opacity = on ? 0 : 1
+    atOnce {
+      for t in labelLayers.values { t.opacity = on ? 0 : 1 }
+      for t in symbolLayers.values { t.opacity = on ? 0 : 1 }
+      brandLayer?.opacity = on ? 0 : 1
+      if !on {
+        spaceHint.isHidden = true
+        spaceArrows.forEach { $0.isHidden = true }
+        if spaceDictates { drawLabels() }  // the space bar's own waveform again
+      }
+    }
+  }
+
+  /// A held space bar that dictates: red with the waveform, as the mic key, under the words for it, until it slides.
+  private func showSpaceHold(_ track: Track) {
+    guard spaceDictates, let key = keyLayers[track.key.id] else { return }
+    let dictates = track.dictatesFrom != nil
+    let ink = dictates ? UIColor.white : .label
+    atOnce {
+      key.backgroundColor = (dictates ? Palette.record : Palette.pressed).resolvedColor(with: traitCollection).cgColor
+      for (arrow, name) in zip(spaceArrows, Self.arrowSymbols) {
+        arrow.show(glyph(name, size: 15, color: ink))
+        arrow.isHidden = false
+      }
+      if let mark = symbolLayers[track.key.id] {
+        mark.show(glyph(V2TMark.name, size: 20, color: .white))
+        mark.opacity = dictates ? 1 : 0
+      }
+      spaceHint.isHidden = !dictates
+      if dictates { spaceHint.show(words: "Let go to dictate", over: track.key.frame, traits: traitCollection) }
+    }
+  }
+
+  /// A held space bar's finger slid, or another landed: from now on it only moves the cursor.
+  private func slide(_ track: Track) {
+    guard track.dictatesFrom != nil else { return }
+    track.dictatesFrom = nil
+    showSpaceHold(track)
   }
 }
 
@@ -599,6 +848,12 @@ enum Palette {
   static let key = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.27, alpha: 1) : .white }
   static let specialKey = key
   static let pressed = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : UIColor(red: 197 / 255, green: 198 / 255, blue: 204 / 255, alpha: 1) }
+  /// A letter key under its balloon: Apple's, sampled from a recording of both keyboards (sim_kb_feel.py).
+  static let underBalloon = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.405, alpha: 1) : UIColor(white: 0.89, alpha: 1) }
+  /// A return key that finishes the field, and one that waits for the field to have text: Apple's, sampled from its
+  /// iOS 27.2 keyboard. `systemBlue` is another blue there.
+  static let finish = UIColor(red: 0, green: 122 / 255, blue: 1, alpha: 1)
+  static let waiting = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.4) : UIColor(white: 0, alpha: 0.145) }
   /// The mic key's red, Apple's record red, and a darker red while it is pressed.
   static let record = UIColor.systemRed
   static let recordPressed = UIColor { UIColor.systemRed.resolvedColor(with: $0).withAlphaComponent(0.7) }
@@ -608,70 +863,109 @@ enum Palette {
   static let background = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.13, alpha: 1) : UIColor(red: 224 / 255, green: 226 / 255, blue: 232 / 255, alpha: 1) }
 }
 
+private extension CALayer {
+  func show(_ img: UIImage) {
+    contents = img.cgImage
+    contentsScale = img.scale
+  }
+}
+
 /// The balloon above a pressed key, and the row of long-press alternatives.
 final class PreviewLayer: CALayer {
-  private let text = CATextLayer()
+  private let text = KeyTextLayer()
   private var cells: [CATextLayer] = []
+  /// Behind the choice under the finger.
+  private let mark = CALayer()
   private var cellWidth: CGFloat = 0
   private var originX: CGFloat = 0
 
   override init() {
     super.init()
-    cornerRadius = 10
+    cornerRadius = 14
     shadowColor = UIColor.black.cgColor
-    shadowOpacity = 0.25
-    shadowRadius = 3
-    shadowOffset = CGSize(width: 0, height: 1)
+    shadowOpacity = 0.12
+    shadowRadius = 9
+    shadowOffset = CGSize(width: 0, height: 3)
     text.alignmentMode = .center
+    mark.cornerRadius = 8
     addSublayer(text)
+    addSublayer(mark)
   }
   override init(layer: Any) { super.init(layer: layer) }
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-  func show(text s: String, over key: CGRect, in bounds: CGRect, traits: UITraitCollection) {
+  func show(text s: String, over key: CGRect, in reach: CGRect, traits: UITraitCollection) {
     cells.forEach { $0.removeFromSuperlayer() }
     cells = []
-    let w = key.width + 18, h: CGFloat = 54
+    // Apple's size and gap, measured on its iOS 27.2 keyboard; shorter where the top row has less room
+    let w = key.width + 24, bottom = key.minY - 3, h = min(66, bottom - reach.minY)
     var x = key.midX - w / 2
-    x = max(bounds.minX + 1, min(bounds.maxX - w - 1, x))
-    // the balloon may cover the suggestion bar but never leaves the keyboard's own view
-    frame = CGRect(x: x, y: max(bounds.minY - 44, key.minY - h - 4), width: w, height: h)
+    x = max(reach.minX + 1, min(reach.maxX - w - 1, x))
+    frame = CGRect(x: x, y: bottom - h, width: w, height: h)
+    shadowPath = UIBezierPath(roundedRect: self.bounds, cornerRadius: cornerRadius).cgPath
     backgroundColor = Palette.key.resolvedColor(with: traits).cgColor
     text.contentsScale = UIScreen.main.scale
     text.string = s
-    text.fontSize = 34
+    let size: CGFloat = s.count > 1 ? 22 : 35, line = ceil(size * 1.3)
+    text.font = UIFont.systemFont(ofSize: size)  // a text layer's own default is Helvetica
+    text.fontSize = size
     text.foregroundColor = UIColor.label.resolvedColor(with: traits).cgColor
-    text.frame = CGRect(x: 0, y: 6, width: w, height: 42)
+    text.frame = CGRect(x: 0, y: (h - line) * 0.6, width: w, height: line)
     text.isHidden = false
+    mark.isHidden = true
     isHidden = false
   }
 
-  func showAlternatives(_ alts: [String], chosen: Int, over key: CGRect, in bounds: CGRect, traits: UITraitCollection) {
+  /// Words over a held space bar, clear of the finger that covers it.
+  func show(words: String, over key: CGRect, traits: UITraitCollection) {
+    let font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+    let w = ceil((words as NSString).size(withAttributes: [.font: font]).width) + 32, h: CGFloat = 44
+    frame = CGRect(x: key.midX - w / 2, y: key.minY - h - 10, width: w, height: h)
+    shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadius).cgPath
+    backgroundColor = Palette.key.resolvedColor(with: traits).cgColor
+    text.contentsScale = UIScreen.main.scale
+    text.string = words
+    text.font = font
+    text.fontSize = 17
+    text.foregroundColor = UIColor.label.resolvedColor(with: traits).cgColor
+    text.frame = CGRect(x: 0, y: (h - 21) / 2, width: w, height: 21)
+    isHidden = false
+  }
+
+  /// `start`: the choice that sits over the key, where the finger is.
+  func showAlternatives(_ alts: [String], chosen: Int, start: Int, over key: CGRect, in reach: CGRect, traits: UITraitCollection) {
     text.isHidden = true
     cells.forEach { $0.removeFromSuperlayer() }
     cells = []
-    cellWidth = max(32, key.width)
+    let words = alts.contains { $0.count > 2 }  // domains; "SS" is a letter's capital
+    cellWidth = words ? min(52, (reach.width - 10) / CGFloat(alts.count)) : max(32, key.width)
     let w = cellWidth * CGFloat(alts.count) + 8, h: CGFloat = 50
-    var x = key.minX - 4
-    x = max(bounds.minX + 1, min(bounds.maxX - w - 1, x))
+    var x = words ? key.midX - (CGFloat(start) + 0.5) * cellWidth - 4 : key.minX - 4
+    x = max(reach.minX + 1, min(reach.maxX - w - 1, x))
     originX = x + 4
-    frame = CGRect(x: x, y: max(bounds.minY - 44, key.minY - h - 4), width: w, height: h)
+    frame = CGRect(x: x, y: max(reach.minY, key.minY - h - 4), width: w, height: h)
+    shadowPath = UIBezierPath(roundedRect: self.bounds, cornerRadius: cornerRadius).cgPath
     backgroundColor = Palette.key.resolvedColor(with: traits).cgColor
+    mark.backgroundColor = UIColor.systemFill.resolvedColor(with: traits).cgColor
+    mark.frame = CGRect(x: 4 + CGFloat(chosen) * cellWidth, y: 5, width: cellWidth, height: h - 10)
+    mark.isHidden = false
     for (i, a) in alts.enumerated() {
-      let c = CATextLayer()
+      let c = KeyTextLayer()
       c.contentsScale = UIScreen.main.scale
       c.alignmentMode = .center
       c.string = a
-      c.fontSize = 26
-      c.cornerRadius = 7
-      c.foregroundColor = (i == chosen ? UIColor.white : UIColor.label.resolvedColor(with: traits)).cgColor
-      c.backgroundColor = i == chosen ? UIColor.systemBlue.cgColor : nil
-      c.frame = CGRect(x: 4 + CGFloat(i) * cellWidth, y: 6, width: cellWidth, height: 38)
+      let size: CGFloat = words ? 16 : 26
+      c.font = UIFont.systemFont(ofSize: size)
+      c.fontSize = size
+      c.foregroundColor = UIColor.label.resolvedColor(with: traits).cgColor
+      c.frame = CGRect(x: 4 + CGFloat(i) * cellWidth, y: words ? 14 : 6, width: cellWidth, height: words ? 22 : 38)
       addSublayer(c)
       cells.append(c)
     }
     isHidden = false
   }
+
+  func alternativeCenter(_ i: Int) -> CGFloat { originX + (CGFloat(i) + 0.5) * cellWidth }
 
   func alternativeIndex(at x: CGFloat, count: Int) -> Int {
     max(0, min(count - 1, Int((x - originX) / max(cellWidth, 1))))

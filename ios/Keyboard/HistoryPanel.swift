@@ -78,7 +78,7 @@ final class HistoryPanel: UIView {
     header.textColor = .secondaryLabel
     hint.text = "Tap to type · hold to copy"
     hint.font = .systemFont(ofSize: 12)
-    hint.textColor = .tertiaryLabel
+    hint.textColor = .secondaryLabel
     hint.textAlignment = .center
 
     empty.font = .systemFont(ofSize: 15)

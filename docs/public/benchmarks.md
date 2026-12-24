@@ -19,8 +19,8 @@ the 22 dictation apps [Voice Arena publishes](https://voicearena.com/dictation-b
 
 - **v2t's default (Parakeet v3) leaves 46% of drafts needing no edit, 48% with its cleanup.** The most
   accurate model we measured, Cohere Transcribe 2 (2B, not a v2t option), reaches 65% with its own clean mode.
-- **17 of the 22 apps score higher on drafts needing no edit**; Superwhisper (S2) leads at 90%, Wispr
-  Flow (Canto-2) has 87% and Apple Dictation 35%. On characters edited, 10 of the 22 need fewer edits
+- **21 of the 22 apps score higher than v2t's default on drafts needing no edit**, and 17 higher than Cohere Transcribe 2;
+  Superwhisper (S2) leads at 90%, Wispr Flow (Canto-2) has 87% and Apple Dictation 35%. On characters edited, 10 of the 22 need fewer edits
   than our best setup.
 - **The two sources are not measured identically.** Voice Arena counts a draft as needing no edit when 3 of
   its 5 judges agree, where we use one judge; it drove each app on a Mac through a virtual microphone,
@@ -92,8 +92,9 @@ across a panel, not between panels.
 - **The Nemotron live preview uses about 1.2 GB less memory and half the disk**, and 0.89 of the time
   ([#336](https://github.com/lucharo/voice2text/pull/336)).
 - **The most accurate models are still the slowest.** Qwen3-ASR 1.7B catches 88% of dictionary terms
-  against 66% for the default with cleanup, and Cohere Transcribe 2 Nano does best in Tube noise, but both
-  take 2 to 6 times as long, and Cohere Transcribe 2 Nano is not a v2t option
+  against 66% for the default with cleanup (measured before the default used your
+  dictionary while listening, on other dictations than the figures in [Speech engines](engines.md#what-makes-it-quick)), and Cohere Transcribe 2 Nano does best in Tube noise, but both
+  take 2 to 6 times as long, and Cohere Transcribe 2 Nano is not a v2t option on the Mac
   ([#70](https://github.com/lucharo/voice2text/issues/70#issuecomment-7674453605),
   [#289](https://github.com/lucharo/voice2text/pull/289)).
 - **Cleanup: Qwen3.5 0.8B stays the default.** The 2B and 4B models take 2 to 4 times as long and leave a
@@ -119,7 +120,7 @@ trade-offs: nothing to its lower left exists.
   past the new 8 s window, the wait barely moved (0.98 of before).
 - **More accuracy still costs about six times the wait.** Cohere Transcribe 2B (not a v2t option) and
   Parakeet Unified make a quarter to a third fewer errors, at 175 to 184 ms and 4 to 6.5 times the disk. Most other
-  gaps are inside the 95% ranges, so they are ties.
+  gaps are smaller than each model's own 95% range, too close to call from this chart.
 - **Bark 3.0 Pro's after point is an estimate**: its October wait on this Mac times the ratio #341
   measured on an M1 Pro. Its disk change is measured: 1.23 to 0.63 GB, the same as the default.
 
@@ -152,6 +153,16 @@ gives those numbers.
 
 All phone speech and cleanup benchmarks ran on an iPhone 16 Pro (benchmark app, plus 330 real dictations up to 17.8 min logged in [#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816), where speech wait stayed flat at **0.16–0.20 s** and Apple Intelligence cleanup took **1.65–2.82 s** median, ~90% of the Done-to-text wait). The iOS app was also tried on an iPhone 17 Pro. See [iPhone and iPad](iphone.md) for setup and device limits. These measurements do not establish performance on other devices or newer app builds.
 
+Speech on that iPhone, 150 clips per column ([#85](https://github.com/lucharo/voice2text/issues/85),
+[#275](https://github.com/lucharo/voice2text/issues/275)). The wait is the median time from the end of a clip to its text,
+before any cleanup:
+
+| Speech model | Words wrong, clear English | Harder English | Spanish | Wait |
+| --- | --- | --- | --- | --- |
+| NVIDIA Parakeet TDT 0.6B v3 | 1.9% | 3.9% | 4.0% | 0.10 s |
+| NVIDIA Nemotron Unified 0.6B | 1.7% | 3.4% | 3.4% | 0.11 s |
+| Cohere Transcribe 2 Nano | 1.5% | 3.4% | 3.6% | 0.27 s |
+
 ## In noise: the Tube and the street { #in-noise }
 
 To test transit noise, 150 LibriSpeech clips were mixed with recorded noise at six levels, from
@@ -163,7 +174,7 @@ recordings, and from twelve real London Underground recordings ([#279](https://g
 - Real Tube noise is much harder. At −10 dB, v2t's default (Parakeet v3, Core ML) makes 43.6%
   errors on the Tube sets, against 23.5% on DEMAND's.
 - Cohere Transcribe 2 Nano holds up best on the Mac: 8.9 points fewer errors than the default at
-  −10 dB on the Tube sets, level with Wispr Flow's cloud service. It is not a v2t option yet.
+  −10 dB on the Tube sets, level with Wispr Flow's cloud service. The iPhone app offers it; the Mac app does not yet.
 - A denoiser (DeepFilterNet 3) before the model never helps: it changes little down to 5 dB and
   adds errors at 0 dB and below.
 
@@ -196,4 +207,4 @@ autocorrect kept **89%** (90 applied, 10 taken back), and median key-to-suggesti
 
 ---
 <!-- doc-audit:last-reviewed -->
-_Last reviewed: 2026-12-13 · verified against code and bundled Mac intake snapshot._
+_Last reviewed: 2026-12-23 · verified against code and bundled Mac intake snapshot._

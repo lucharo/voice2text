@@ -4,6 +4,8 @@ import UIKit
 /// words "voice to text"), drawn in one colour like the keyboard's other key symbols, so the dictate keys read
 /// as v2t's own without a badge.
 enum V2TMark {
+  /// Its name among the keys' SF Symbols.
+  static let name = "v2t-mark"
   /// (x, y, height) of each bar in the logo's 72x72 box. The bars span x 12...60 and y 16...56.
   static let bars: [(CGFloat, CGFloat, CGFloat)] = [
     (12.00, 26.98, 18.03), (15.10, 23.91, 24.19), (18.20, 16.00, 40.00), (21.30, 23.73, 24.54),
