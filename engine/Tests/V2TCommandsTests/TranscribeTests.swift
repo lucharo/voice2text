@@ -25,6 +25,14 @@ import Testing
   ])
 }
 
+@Test func takesPathsFromTheHomeFolderInQuotes() async throws {
+  let desk = try Desk(["other.toml": "[transcription]\nbackend = \"cohere-nano\"\n"])
+  try desk.write(spoken, to: "a.wav")
+  let up = NSHomeDirectory().split(separator: "/").map { _ in "/.." }.joined()
+  let said = try await desk.finish(["transcribe", "--config", "~\(up){home}/other.toml", "~\(up){home}/a.wav"])
+  #expect(said.out == "hello there\n" && said.err.hasPrefix("v2t transcribe · cohere-nano · "))
+}
+
 @Test func writesTheOtherFilesWhenOneCannotBeRead() async throws {
   let desk = try Desk(["b.m4a": "not a recording"])
   for name in ["a.wav", "c.wav"] { try desk.write(spoken, to: name) }
