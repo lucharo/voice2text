@@ -31,7 +31,8 @@ import numpy as np
 from scipy.io import wavfile
 
 from v2t import (
-    app, backends, bench, cli, config, coreml, menubar, models, nemotron, permissions, priority, service, update, wake,
+    app, backends, bench, cli, config, coreml, menubar, mic, models, nemotron, permissions, priority, service, update,
+    wake,
 )
 
 
@@ -534,7 +535,7 @@ class V2TSmokeTests(unittest.TestCase):
             ["terminate", "initialize", "open", "open", "terminate", "initialize", "open"],
         )
         self.assertTrue(voice.recording)
-        self.assertIs(voice.stream, retried)
+        self.assertIs(voice.stream.stream, retried)
         retried.start.assert_called_once()
 
     def test_a_slow_open_is_logged_whatever_the_microphone_is_called(self):
@@ -765,16 +766,169 @@ class V2TSmokeTests(unittest.TestCase):
 
     def test_a_hanging_mic_stop_never_blocks_the_hotkey_thread(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
-        stream, _release = self._hanging_mic(voice)
+        stream, release = self._hanging_mic(voice)
+        stopping = app.threading.Event()
+        stream.stop.side_effect = lambda: (stopping.set(), release.wait(3))
 
         started = app.time.perf_counter()
         voice.stop_recording()
         took = app.time.perf_counter() - started
 
         self.assertLess(took, 0.5, "the hotkey callback returned while stop() hangs")
-        stream.stop.assert_called_once()
+        self.assertTrue(stopping.wait(5), "the closing thread did ask it to stop")
         frames, _duration = voice.jobs.get_nowait()
         self.assertEqual([f.shape for f in frames], [(1600, 1)], "the dictation still goes on")
+
+    class _PortAudio:
+        """A PortAudio input stream. With a callback, a block due while another thread holds
+        the interpreter is gone, and nothing says so. Without one it waits to be read."""
+
+        def __init__(self, callback=None, **options):
+            self.callback, self.options, self.waiting, self.overflowed = callback, options, [], False
+
+        def arrive(self, block, busy=False):
+            if self.callback is None:
+                self.waiting.append(block)
+            elif not busy:
+                self.callback(block, len(block), None, None)
+
+        read_available = property(lambda self: sum(map(len, self.waiting)))
+
+        def read(self, frames):
+            blocks, self.waiting = np.concatenate(self.waiting), []
+            assert frames == len(blocks)
+            return blocks, self.overflowed
+
+        def start(self):
+            pass
+
+        stop = close = start
+
+    def _streams(self):
+        """The PortAudio streams opened from here on. Each is read only when asked, as when
+        the engine is too busy for the reading thread to run."""
+        opened = []
+
+        def open_stream(**options):
+            opened.append(self._PortAudio(**options))
+            return opened[-1]
+
+        for patch in (mock.patch.object(app.sd, "InputStream", side_effect=open_stream),
+                      mock.patch.object(mic, "POLL_S", 60), mock.patch.object(mic, "_usual_device_blocks")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return opened
+
+    def test_what_is_said_while_the_engine_is_busy_is_in_the_recording(self):
+        config.ensure_dirs()
+        opened = self._streams()
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.start_recording(show=False)
+        spoken = [np.full((160, 1), level, dtype=np.float32) for level in (0.1, 0.2, 0.3, 0.4)]
+
+        opened[0].arrive(spoken[0])
+        voice.stream.drain()  # the reading thread's turn
+        opened[0].arrive(spoken[1], busy=True)
+        opened[0].arrive(spoken[2], busy=True)
+        voice.stream.drain()
+        opened[0].arrive(spoken[3], busy=True)  # and still busy when the key is let go
+        voice.stop_recording()
+
+        frames, _duration = voice.jobs.get_nowait()
+        np.testing.assert_array_equal(np.concatenate(frames), np.concatenate(spoken))
+
+    def test_what_is_said_while_the_engine_is_busy_reaches_the_wake_phrase(self):
+        opened = self._streams()
+        listener = wake.Listener(mock.Mock(), mock.Mock(), device=3)
+        listener.stream = listener.open_stream(listener._callback)
+        spoken = np.full((160, 1), 0.2, dtype=np.float32)
+
+        opened[0].arrive(spoken, busy=True)
+        listener.stream.drain()
+
+        np.testing.assert_array_equal(listener.blocks.get_nowait(), spoken[:, 0])
+        self.assertEqual(opened[0].options["device"], 3)
+
+    def test_the_last_words_of_a_wake_dictation_stopped_by_the_hotkey_are_in_it(self):
+        voice = self._wake_voice("Start dictating.")
+        opened = self._streams()
+        listener = voice.wake
+        listener.open_stream = listener._open
+        listener.start()
+        self.addCleanup(listener.stop)
+        voice._check_wake(self._heard(voice))
+        last = np.full((1600, 1), 0.125, dtype=np.float32)
+
+        opened[0].arrive(last, busy=True)  # the engine is still busy when the hotkey stops it
+        recording = voice.frames
+        voice.stop_recording()
+
+        np.testing.assert_array_equal(recording[-1], last)
+
+    def test_what_is_said_between_the_taps_of_a_double_tap_is_not_in_the_recording(self):
+        voice, _tap = self._tapper()
+        opened, clock = self._streams(), app.time.perf_counter
+        between, said = (np.full((160, 1), level, dtype=np.float32) for level in (0.5, 0.25))
+
+        for at, action in ((100.0, voice.on_press), (100.1, voice.on_release)):
+            clock.return_value = at
+            action("HOTKEY")
+        opened[0].arrive(between, busy=True)
+        clock.return_value = 100.3
+        voice.on_press("HOTKEY")
+        opened[0].arrive(said, busy=True)
+        clock.return_value = 100.4
+        voice.on_release("HOTKEY")
+        clock.return_value = 105.0
+        voice.on_press("HOTKEY")
+        voice.on_release("HOTKEY")
+
+        frames, _duration = voice.jobs.get_nowait()
+        np.testing.assert_array_equal(np.concatenate(frames), said)
+
+    def test_the_microphone_is_read_by_itself_and_a_failed_read_is_logged_once(self):
+        opened, heard = self._streams(), app.threading.Event()
+        blocks = []
+        stream = mic.InputStream(samplerate=16_000, callback=lambda *block: (blocks.append(block), heard.set()))
+        available = mock.PropertyMock(side_effect=[OSError("gone")] * 3 + [160] + [0] * 100_000)
+        opened[0].arrive(np.ones((160, 1), dtype=np.float32))
+        opened[0].overflowed = True
+
+        with (mock.patch.object(mic, "POLL_S", 0.001), mock.patch.object(mic.logger, "warning") as warning,
+              mock.patch.object(self._PortAudio, "read_available", available)):
+            stream.start()
+            self.assertTrue(heard.wait(5))
+            stream.stop()
+
+        self.assertEqual([(frames, status) for _block, frames, _time, status in blocks], [(160, "input overflow")])
+        self.assertEqual([str(call.args[0]) for call in warning.call_args_list], ["Could not read the microphone: gone"])
+
+    def test_a_long_buffer_does_not_make_the_microphones_own_blocks_long(self):
+        # PortAudio asks CoreAudio for blocks of 4096 frames with it, and the end of a dictation would wait in one
+        blocks = {7: 4096, 9: 256}  # the microphone it opened, and another
+
+        def size(_object, _address, _q, _n, size):
+            size._obj.value = 4 * len(blocks)
+            return 0
+
+        def get(device, _address, _q, _n, _size, value):
+            if device == 1:
+                value[:] = list(blocks)
+            else:
+                value._obj.value = blocks[device]
+            return 0
+
+        def put(device, _address, _q, _n, _size, value):
+            blocks[device] = value._obj.value
+            return 0
+
+        audio = types.SimpleNamespace(AudioObjectGetPropertyDataSize=size, AudioObjectGetPropertyData=get,
+                                      AudioObjectSetPropertyData=put)
+        with (mock.patch.object(mic.ctypes, "CDLL", return_value=audio),
+              mock.patch.object(app.sd, "InputStream", self._PortAudio)):
+            mic.InputStream(samplerate=16_000, callback=mock.Mock())
+
+        self.assertEqual(blocks, {7: 512, 9: 256})
 
     def test_a_block_being_appended_when_the_key_is_released_is_kept(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -1732,23 +1886,31 @@ class V2TSmokeTests(unittest.TestCase):
                         "a piece begins after the recording, never with what was heard before it")
 
     def test_wake_dictation_ends_after_the_set_silence_however_long_the_speech(self):
-        now = {"t": 0.0}
         silent = []
-        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(now["t"]), clock=lambda: now["t"])
+        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(True))
         speech = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
         quiet = np.full(1600, 0.001, dtype=np.float32)
         for block in [speech] * 300:  # 30 s of steady speech: the room's floor never rises to meet it
             meter.add(block)
-            now["t"] += 0.1
         self.assertEqual(silent, [], "a long monologue never reads as quiet")
         for block in [quiet] * 29:
             meter.add(block)
-            now["t"] += 0.1
         self.assertEqual(silent, [], "not yet: 2.9 s")
         for block in [quiet] * 10:
             meter.add(block)
-            now["t"] += 0.1
         self.assertEqual(len(silent), 1, "once, after 3 s")
+
+    def test_a_wake_dictation_goes_on_after_a_quiet_word_in_sound_that_came_late(self):
+        silent = []
+        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(True))
+        quiet = np.full(16000 * 2, 0.0001, dtype=np.float32)
+        word = np.full(1600, 0.004, dtype=np.float32)  # as a whole block, the four seconds are below the threshold
+
+        meter.add(np.concatenate([quiet, word, quiet]))
+        self.assertEqual(silent, [], "2 s since the word")
+        meter.add(quiet)
+
+        self.assertEqual(silent, [True])
 
     def test_wake_resampler_keeps_a_streams_length_and_shape_in_odd_blocks(self):
         audio = np.sin(np.arange(16000 * 2) * 2 * np.pi * 220 / 16000).astype(np.float32)
@@ -9277,7 +9439,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice.on_release("HOTKEY")
 
         self.assertTrue(voice.latched)
-        self.assertIs(voice.stream, second)
+        self.assertIs(voice.stream.stream, second)
         self.assertEqual(voice.devices_input_id, 90)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
@@ -9302,7 +9464,7 @@ class V2TSmokeTests(unittest.TestCase):
         clock.return_value = 100.1
         voice.on_release("HOTKEY")
 
-        kept = (voice.parked, voice.stream is stream, stream.stop.called)
+        kept = (voice.parked, voice.stream.stream is stream, stream.stop.called)
         voice.audio_callback(np.ones((8, 1), dtype=np.float32), 8, None, None)
         voice.park_timer.fire()
         self.assertTrue(voice._await_mic_closed(5))
@@ -10938,7 +11100,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice.on_release("HOTKEY")
 
         self.assertTrue(voice.latched)
-        self.assertIs(voice.stream, second)
+        self.assertIs(voice.stream.stream, second)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
         self.assertFalse(voice.rate_mismatch_seen, "the fresh stream starts clean")
@@ -10963,7 +11125,7 @@ class V2TSmokeTests(unittest.TestCase):
         clock.return_value = 100.4
         voice.on_release("HOTKEY")
 
-        self.assertIs(voice.stream, second)
+        self.assertIs(voice.stream.stream, second)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
         # PortAudio's device list predates the new rate: re-read it before opening (#313)
