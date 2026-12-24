@@ -190,22 +190,30 @@ func runTests() {
         let deadline = Date().addingTimeInterval(20)
         while heard.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         monitor.stop()
-        check(heard.first == InputAudio.inputDevices(), "the monitor's first list is the Mac's")
+        check(heard.first == InputAudio.inputDevices()?.list, "the monitor's first list is the Mac's")
         print("ok   InputDeviceMonitor reads the microphones off the main thread")
     }
 
-    // 6. While CoreAudio does not say which there are, nothing is handed over, and it is asked again.
+    // 6. While CoreAudio does not say which there are, or what one of them is, nothing is handed over, and it is asked
+    // again. A device that never says what it is does not hold back the others for good.
     do {
-        let desk = InputDeviceInfo(uid: "USB-1", name: "Desk Mic", isDefault: true)
-        var answers: [[InputDeviceInfo]?] = [nil, nil, [desk]]
-        let monitor = InputDeviceMonitor(read: { answers.isEmpty ? [desk] : answers.removeFirst() }, retryAfter: 0.01)
-        var heard: [[InputDeviceInfo]] = []
-        monitor.onChange = { heard.append($0) }
-        monitor.start()
-        let deadline = Date().addingTimeInterval(20)
-        while heard.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-        monitor.stop()
-        check(heard.first == [desk], "the first list is the first there is, got \(heard)")
+        let builtIn = InputDeviceInfo(uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone", isDefault: true)
+        let desk = InputDeviceInfo(uid: "USB-1", name: "Desk Mic", isDefault: false)
+        let part = (list: [builtIn], isWhole: false), whole = (list: [builtIn, desk], isWhole: true)
+        func first(_ answers: [(list: [InputDeviceInfo], isWhole: Bool)?]) -> [InputDeviceInfo]? {
+            var left = answers
+            let monitor = InputDeviceMonitor(read: { left.count > 1 ? left.removeFirst() : left[0] }, retryAfter: 0.01)
+            var heard: [[InputDeviceInfo]] = []
+            monitor.onChange = { heard.append($0) }
+            monitor.start()
+            let deadline = Date().addingTimeInterval(20)
+            while heard.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            monitor.stop()
+            return heard.first
+        }
+        check(first([nil, nil, nil, nil, nil, whole]) == whole.list, "it waits for CoreAudio to say which there are")
+        check(first([part, part, whole]) == whole.list, "it waits for one that does not say what it is yet")
+        check(first([part]) == part.list, "one that never says what it is does not hold back the others")
         print("ok   InputDeviceMonitor asks again when CoreAudio does not answer")
     }
 }

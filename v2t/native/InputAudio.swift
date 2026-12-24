@@ -100,18 +100,17 @@ enum InputAudio {
         return deviceID
     }
 
-    private static func hasInputChannels(_ deviceID: AudioDeviceID) -> Bool {
+    /// Whether it can record; nil when CoreAudio does not say.
+    private static func hasInputChannels(_ deviceID: AudioDeviceID) -> Bool? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
             mScope: kAudioObjectPropertyScopeInput,
             mElement: kAudioObjectPropertyElementMain
         )
         var dataSize: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &dataSize) == noErr,
-              dataSize >= UInt32(MemoryLayout<AudioBufferList>.size)
-        else {
-            return false
-        }
+        let status = AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &dataSize)
+        guard status == noErr else { return status == kAudioHardwareUnknownPropertyError ? false : nil }
+        guard dataSize >= UInt32(MemoryLayout<AudioBufferList>.size) else { return false }
         let byteCount = Int(dataSize)
         let raw = UnsafeMutableRawPointer.allocate(
             byteCount: byteCount,
@@ -119,7 +118,7 @@ enum InputAudio {
         )
         defer { raw.deallocate() }
         guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &dataSize, raw) == noErr else {
-            return false
+            return nil
         }
         let bufferList = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
         return bufferList.reduce(0) { $0 + Int($1.mNumberChannels) } > 0
@@ -132,8 +131,9 @@ enum InputAudio {
         return stringProperty(deviceID, selector: kAudioDevicePropertyDeviceNameCFString)
     }
 
-    /// Live CoreAudio input devices, in its order; nil when CoreAudio does not say.
-    static func inputDevices() -> [InputDeviceInfo]? {
+    /// Live CoreAudio input devices, in its order, and whether those are all: one that is connected may not say what
+    /// it is for a moment. nil when CoreAudio does not say which there are.
+    static func inputDevices() -> (list: [InputDeviceInfo], isWhole: Bool)? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -153,15 +153,20 @@ enum InputAudio {
             return nil
         }
         let defaultID = defaultInputDeviceID()
-        return deviceIDs.compactMap { id in
-            guard id != kAudioObjectUnknown, hasInputChannels(id),
+        var isWhole = true
+        let list: [InputDeviceInfo] = deviceIDs.compactMap { id in
+            let canRecord = hasInputChannels(id)
+            guard id != kAudioObjectUnknown, canRecord != false else { return nil }
+            guard canRecord == true,
                   let uid = stringProperty(id, selector: kAudioDevicePropertyDeviceUID),
                   let name = stringProperty(id, selector: kAudioDevicePropertyDeviceNameCFString)
             else {
+                isWhole = false
                 return nil
             }
             return InputDeviceInfo(uid: uid, name: name, isDefault: id == defaultID)
         }
+        return (list, isWhole)
     }
 
     /// The `device` recorded for the newest dictation in `history.sqlite`, or nil.
@@ -231,13 +236,13 @@ enum InputAudio {
 final class InputDeviceMonitor {
     /// The input devices, on the main queue: once at the start, then at each change.
     var onChange: (([InputDeviceInfo]) -> Void)?
-    private let read: () -> [InputDeviceInfo]?
+    private let read: () -> (list: [InputDeviceInfo], isWhole: Bool)?
     private let retryAfter: Double
     private let queue = DispatchQueue(label: "com.lucharo.voice2text.input-devices")
     private var handler: AudioObjectPropertyListenerBlock?
     private var registered = false
 
-    init(read: @escaping () -> [InputDeviceInfo]? = InputAudio.inputDevices, retryAfter: Double = 1) {
+    init(read: @escaping () -> (list: [InputDeviceInfo], isWhole: Bool)? = InputAudio.inputDevices, retryAfter: Double = 1) {
         (self.read, self.retryAfter) = (read, retryAfter)
     }
 
@@ -263,12 +268,16 @@ final class InputDeviceMonitor {
         queue.async { [weak self] in self?.report() }
     }
 
-    /// On `queue`. While CoreAudio does not say, the list there was stays, and it is asked again.
-    private func report() {
-        guard let devices = read() else {
-            return queue.asyncAfter(deadline: .now() + retryAfter) { [weak self] in self?.report() }
+    /// On `queue`. While CoreAudio does not say, the list there was stays, and it is asked again. A list that is not
+    /// whole is waited for only `patience` times: a device that never says what it is would hold back the others.
+    private func report(patience: Int = 3) {
+        let devices = read()
+        if let devices, devices.isWhole || patience == 0 {
+            return DispatchQueue.main.async { [weak self] in self?.onChange?(devices.list) }
         }
-        DispatchQueue.main.async { [weak self] in self?.onChange?(devices) }
+        queue.asyncAfter(deadline: .now() + retryAfter) { [weak self] in
+            self?.report(patience: devices == nil ? patience : patience - 1)
+        }
     }
 
     func stop() {
