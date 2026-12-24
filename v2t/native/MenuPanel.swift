@@ -97,6 +97,9 @@ final class MenuPanelModel: ObservableObject {
 struct MenuPanelView: View {
     @ObservedObject var model: MenuPanelModel
     static let width: CGFloat = 340
+    /// Read from the app's own file: `NSApp.applicationIconImage` asks macOS's icon service, and while that does not
+    /// answer the menu is frozen.
+    private static let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap(NSImage.init(contentsOf:))
 
     var body: some View {
         let content = model.content
@@ -131,10 +134,10 @@ struct MenuPanelView: View {
 
     private func header(_ content: MenuPanelContent) -> some View {
         HStack(spacing: 10) {
-            if let symbol = content.symbol {
-                SymbolSquare(symbol: symbol, side: 32)
+            if content.symbol == nil, let icon = Self.icon {
+                Image(nsImage: icon).resizable().frame(width: 34, height: 34)
             } else {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 34, height: 34)
+                SymbolSquare(symbol: content.symbol ?? "waveform", side: 32)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(content.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
