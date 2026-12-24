@@ -1127,6 +1127,7 @@ class VoiceToText:
         self.missing_input_notice = ""  # said when the next recording shows: the chosen microphone is not there
         self.missing_input_told = False  # once is enough until it has been back
         self.input_lost_at: float | None = None  # the recording's microphone went, and no sound has come since
+        self.input_heard_at = 0.0  # when sound came after that
         self.stream_follows = False  # opened on the default input: macOS may move it to another when that goes
         # After a tap the stream stays open, taking no frames, until a second tap could
         # no longer come (DOUBLE_TAP_S), so a double tap opens the microphone once.
@@ -1562,7 +1563,7 @@ class VoiceToText:
                 return
             self.frames.append(indata.copy())
             if self.input_lost_at is not None and np.abs(indata).max(initial=0) >= DEAD_PEAK:
-                self.input_lost_at = None  # heard again: a stream whose microphone went can also give pure silence
+                self.input_heard_at = time.perf_counter()  # a stream whose microphone went can also give pure silence
             meter = getattr(self.frames, "meter", None)
             if meter is not None:
                 meter.add(time.perf_counter(), len(indata))
@@ -1893,6 +1894,8 @@ class VoiceToText:
         if now - self.input_checked_at < INPUT_CHECK_S and not ended:  # every moment without a stream loses speech
             return
         self.input_checked_at = now
+        if not self._await_mic_closed(0):  # a stop that hangs would hold up this look at the devices for good
+            return
         current = self._target_input_id()
         gone = self.recording_input_id is not None and current != self.recording_input_id
         if gone and _device_name(self.recording_input_id) is not None:
@@ -1951,8 +1954,13 @@ class VoiceToText:
         lost_at = self.input_lost_at
         if lost_at is None:
             return True
-        if self.stream is not None and not ended and now - lost_at < INPUT_FOLLOW_S:
-            return True  # it may still follow
+        if self.stream is not None:
+            self._drain_microphone()  # nothing of it is read once it is closed
+            if not ended and self.input_heard_at >= lost_at:
+                self.input_lost_at = None  # it followed
+                return True
+            if not ended and now - lost_at < INPUT_FOLLOW_S:
+                return True  # it may still follow
         device, phases = self.input_device, self.open_phases  # the history names the microphone it began on
         self._close_stream()
         if not self._await_mic_closed(MIC_REOPEN_WAIT_S):
