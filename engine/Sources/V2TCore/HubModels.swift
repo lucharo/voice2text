@@ -1,5 +1,17 @@
 extension HubModel {
-  /// Qwen3.5 0.8B, 4-bit, on MLX (Apache-2.0): the default cleanup, `MLX_CLEANUP_DEFAULT` in v2t/backends.py. Only the
+  /// v2t's own cleanup, Qwen3.5 0.8B fine-tuned for the casual prompt, 4-bit, on MLX (Apache-2.0): the default,
+  /// `MLX_CLEANUP_DEFAULT` in v2t/backends.py. Only the files it runs from, as uploaded from the training run.
+  public static let v2tCleanup = HubModel(
+    repo: "lucharo/v2t-cleanup-0.8B-4bit", revision: "937837d886600bcb5d855f8e8a01ac579c889446",
+    files: [
+      File("chat_template.jinja", 7_755, "0ef09f214eaa6d9bca297988afc1454b5827b2c7"),
+      File("config.json", 2_625, "bc46b2d9e34e9279a09f4c02eea8fdc968a7a936"),
+      File("model.safetensors", 424_026_904, "ed860cc06fde25d366297ac61ba13193638008b9b5ed9a4181c080daece101ec"),
+      File("tokenizer.json", 19_989_339, "a5cd9732badce41de57e6efce8302930ded1c1188c5f81feb2bd6c24c4a1941f"),
+      File("tokenizer_config.json", 1_502, "14e7c409ce2deb1d394bb5059a06553d7beb1e34"),
+    ])
+
+  /// Qwen3.5 0.8B, 4-bit, on MLX (Apache-2.0): the default from #129 to #253, `MLX_CLEANUP_SMALL`. Only the
   /// files it runs from, of huggingface.co/api/models/mlx-community/Qwen3.5-0.8B-4bit/tree/main, 23 Dec 2026.
   public static let qwen35 = HubModel(
     repo: "mlx-community/Qwen3.5-0.8B-4bit", revision: "da28692b5f139cb0ec58a356b437486b7dac7462",

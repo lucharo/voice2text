@@ -575,7 +575,7 @@ preview_language = "auto"  # nemotron's language: auto | en | es | fr | de | ...
 enabled = true
 engine = "mlx"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,
                        # macOS 26 with it turned on; runs through the menu app)
-model = ""             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)
+model = ""             # blank = engine default (lucharo/v2t-cleanup-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)
 mode = "casual"        # casual (punctuation + fillers only, default) | strict (restructures)
 per_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)
 
