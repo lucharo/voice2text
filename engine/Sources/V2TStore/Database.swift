@@ -10,9 +10,9 @@ public struct DatabaseError: Error, Equatable, CustomStringConvertible {
 final class Database {
   private let handle: OpaquePointer
 
-  init(_ file: URL) throws {
+  init(_ file: URL, toRead: Bool = false) throws {
     var handle: OpaquePointer?
-    let code = sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
+    let code = sqlite3_open_v2(file.path, &handle, toRead ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
     guard code == SQLITE_OK, let handle else {
       sqlite3_close(handle)
       throw DatabaseError(code: code, description: "cannot open \(file.lastPathComponent)")
@@ -91,14 +91,15 @@ final class Database {
 }
 
 extension JSONValue {
-  func json() throws -> String {
+  /// On one line, an object's fields in alphabetical order.
+  public func json() throws -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     return String(decoding: try encoder.encode(self), as: UTF8.self)
   }
 
   /// Nil when `text` is not JSON. Takes the NaN that Python writes for a number it could not work out.
-  init?(json text: String) {
+  package init?(json text: String) {
     let decoder = JSONDecoder()
     decoder.allowsJSON5 = true
     guard let value = try? decoder.decode(JSONValue.self, from: Data(text.utf8)) else { return nil }

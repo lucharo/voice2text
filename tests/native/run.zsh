@@ -10,7 +10,7 @@
 #   PillTimerTests.swift         the Mac pill's recording elapsed-time counter
 #   RecentDictationsTests.swift  the Mac Recent dictations menu (#225)
 #   AppleCleanupTests.swift      the Apple Intelligence cleanup's picker rows and helper protocol (#129)
-#   EngineInstallTests.swift     the Mac app's in-app engine installer and Start at login state
+#   EngineInstallTests.swift     the Mac app's in-app engine installer, which engine it runs, reopening after an update, and Start at login state
 #   OnboardingTests.swift        the 3-step Mac onboarding flow and dynamic per-app cleanup picker
 #   WindowPagesTests.swift       the window's History cards, model menu, settings actions and dictionary page
 set -euo pipefail
@@ -56,7 +56,7 @@ xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/AppleCleanup.swift" "$repo/v2t/native/ModelMenu.swift" "$repo/tests/native/AppleCleanupTests.swift" \
   -framework AppKit -o "$out/apple-cleanup-tests"
 xcrun swiftc -parse-as-library -target "$target" \
-  "$repo/v2t/native/EngineInstall.swift" "$repo/tests/native/EngineInstallTests.swift" \
+  "$repo/v2t/native/EngineInstall.swift" "$repo/v2t/native/EngineProgram.swift" "$repo/v2t/native/Relaunch.swift" "$repo/tests/native/EngineInstallTests.swift" \
   -framework ServiceManagement -o "$out/engine-install-tests"
 xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "${dictionary[@]}" \

@@ -251,7 +251,7 @@ def stage_app(
 
 
 def _open_app(bundle: Path) -> None:
-    subprocess.run(["/usr/bin/open", str(bundle)], check=False)
+    subprocess.run(["/usr/bin/open", str(bundle)], check=True)  # a refusal is the app's to try again (Relaunch.swift)
 
 
 def swap_app(

@@ -6,7 +6,7 @@ import PackageDescription
 
 let package = Package(
   name: "V2TSpeech",
-  platforms: [.iOS("26.0"), .macOS("26.0")],
+  platforms: [.iOS("26.0"), .macOS(.v14)],
   products: [
     .library(name: "V2TSpeech", targets: ["V2TSpeech"]),
   ],

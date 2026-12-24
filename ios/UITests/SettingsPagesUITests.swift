@@ -58,19 +58,16 @@ import XCTest
     }
   }
 
-  /// Advanced lists the speech models this device can pick: Cohere Nano beside Nemotron, or only the card on Parakeet.
-  func testAdvancedOffersCohereNanoBesideNemotron() throws {
+  /// Advanced lists the speech models this device can pick: Cohere Nano, the default, and Nemotron, or Parakeet alone, as plain text.
+  func testAdvancedOffersNemotronBesideCohereNano() throws {
     openAdvanced(app)
-    let own = app.buttons["v2t.speechModel.nemotron"], nano = app.buttons["v2t.speechModel.cohereNano"]
-    reveal(nano, in: app)
-    let parakeet = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'FluidAudio reports'")).firstMatch
+    let own = app.buttons["v2t.speechModel.cohereNano"], nemotron = app.buttons["v2t.speechModel.nemotron"]
+    reveal(nemotron, in: app)
+    let parakeet = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'NVIDIA Parakeet'")).firstMatch
     try XCTSkipIf(parakeet.exists, "this Simulator can't run Apple Intelligence, so it has one model")
-    XCTAssertTrue(nano.exists && own.exists, app.debugDescription)
-    XCTAssertTrue(nano.label.contains("454 MB"), nano.label)
-    XCTAssertNotEqual(own.isSelected, nano.isSelected)
-    let limit = app.staticTexts["With Cohere Nano, Dictate in the keyboard is off."]
-    reveal(limit, in: app)  // under the card, below the fold
-    XCTAssertTrue(limit.exists, app.debugDescription)
+    XCTAssertTrue(nemotron.exists && own.exists, app.debugDescription)
+    XCTAssertTrue(own.label.contains("v2t's default · 454 MB"), own.label)
+    XCTAssertNotEqual(own.isSelected, nemotron.isSelected)
     shot("settings-advanced-speech-model")
   }
 

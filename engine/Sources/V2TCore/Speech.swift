@@ -13,10 +13,19 @@ public protocol SpeechModel: Sendable {
 
 extension SpeechModel {
   /// Decodes a dictation while it is recorded: give it the audio with `add`, and everything at the end with `finish`.
-  public func dictation() -> PieceTranscriber {
+  /// Once `isWanted` says no, nothing more is decoded, and `finish` throws `CancellationError`.
+  public func dictation(isWanted: @escaping @Sendable () -> Bool = { true }) -> PieceTranscriber {
     // no silence added to a short last piece: that is for FluidAudio, which refuses one
-    PieceTranscriber(cutter: cutter, minimumTail: 0) { try await transcribe($0) }
+    PieceTranscriber(cutter: cutter, minimumTail: 0) { samples in
+      guard isWanted() else { throw CancellationError() }
+      return try await transcribe(samples)
+    }
   }
+}
+
+/// A piece with silence after it up to half a second: some models refuse one too short to hear.
+public func padded(_ piece: ArraySlice<Float>) -> [Float] {
+  piece + [Float](repeating: 0, count: max(0, 8_000 - piece.count))
 }
 
 extension PieceCutter {

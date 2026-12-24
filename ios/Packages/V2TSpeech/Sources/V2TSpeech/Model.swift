@@ -8,34 +8,31 @@ extension SpeechEngine {
   /// iPhone 16 Pro (#52, #85, #67) and on FluidAudio's known limits. The v2t app's `Recommendation` adds the other
   /// model it offers, the cleanup, the tier and the words the user sees.
   public enum Model: String, Sendable, CaseIterable {
-    case nemotron, parakeet
-    /// Cohere Transcribe 2 Nano: no device's default, only for an app that offers it.
-    case cohereNano
+    case nemotron, parakeet, cohereNano
 
-    /// Nemotron on Apple Intelligence-compatible devices; Parakeet on the rest, because FluidAudio reports its int8
-    /// Unified encoders failing to load on the A16 chip (FluidAudio #828) and calls other earlier chips unverified.
+    /// Cohere Transcribe 2 Nano on Apple Intelligence-compatible devices, for fewer mistakes than Nemotron, the default
+    /// before it; Parakeet on the rest, because neither has run on an earlier chip, and FluidAudio reports its int8
+    /// Unified encoders (Nemotron's kind) failing to load on the A16 (FluidAudio #828).
     public static func forDevice(appleIntelligenceCompatible: Bool) -> Model {
-      appleIntelligenceCompatible ? .nemotron : .parakeet
+      appleIntelligenceCompatible ? .cohereNano : .parakeet
     }
 
     /// The model this device runs, from Apple's own Apple Intelligence eligibility check.
     public static var forThisDevice: Model { forDevice(appleIntelligenceCompatible: AppleIntelligenceStatus.current.compatible) }
 
-    public var displayName: String {
+    /// The model itself, and all that is particular to it.
+    var backend: any SpeechBackend.Type {
       switch self {
-      case .nemotron: "NVIDIA Nemotron-Labs Unified ASR 0.6B (int8)"
-      case .parakeet: "NVIDIA Parakeet TDT 0.6B v3"
-      case .cohereNano: "Cohere Transcribe 2 Nano (int8)"
+      case .nemotron: NemotronBackend.self
+      case .parakeet: ParakeetBackend.self
+      case .cohereNano: CohereNanoBackend.self
       }
     }
 
-    public var downloadMB: Int {
-      switch self {
-      case .nemotron: 627  // HF FluidInference/nemotron-labs-unified-asr-0.6b-coreml@bd13ddd: int8 encoder, decoder, joint, vocab
-      case .parakeet: 630  // the Mac app's listed size for the same Core ML files (v2t/backends.py)
-      case .cohereNano: 454  // HF FluidInference/cohere-transcribe-2.0-nano-coreml@e7abe35, q8: `SpeechEngine.cohereNanoFiles`
-      }
-    }
+    public var displayName: String { backend.displayName }
+    public var downloadMB: Int { backend.downloadMB }
+    /// The memory loading it adds to the process, in MB, measured on an iPhone 16 Pro.
+    public var memoryMB: Int { backend.memoryMB }
   }
 }
 
@@ -56,6 +53,7 @@ public struct AppleIntelligenceStatus: Equatable, Sendable {
   public static var current: AppleIntelligenceStatus {
     var status = AppleIntelligenceStatus(available: false, compatible: false)
     #if canImport(FoundationModels)
+    guard #available(macOS 26, *) else { return status }
     switch SystemLanguageModel.default.availability {
     case .available: status = .init(available: true, compatible: true)
     case .unavailable(.deviceNotEligible): break

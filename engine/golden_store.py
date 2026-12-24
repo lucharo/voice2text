@@ -19,7 +19,9 @@ HERE = Path(__file__).resolve().parent
 GOLDEN = HERE / "Tests/V2TStoreTests/golden.json"
 sys.path.insert(0, str(HERE.parent))
 
-from v2t import config, hotkeys  # noqa: E402
+import numpy as np  # noqa: E402
+
+from v2t import backends, config, hotkeys, wake  # noqa: E402
 
 # (dictionary.txt or None for no file, terms added, replacements added, dictated texts)
 DICTIONARIES = [
@@ -233,8 +235,91 @@ def app_mode(text, changes, name, bundle) -> dict:
         return {"text": text, "set": changes, "name": name, "bundle": bundle, "cleans": mode == "cleanup", "why": why}
 
 
+def models() -> dict:
+    """What Python calls the models the Swift engine has too."""
+    offered = [c for c in backends.STT_CHOICES if c.backend not in ("parakeet", "whisper")]
+    offered += [c for c in backends.CLEANUP_CHOICES if c.backend != "off"]
+    engines = {**backends.STT, **backends.CLEANUP}
+    names = [choice.model or engines[choice.backend].default_model for choice in offered]
+    return {name: backends.short_model(name) for name in names}
+
+
+# phrase: transcripts of what the wake phrase's listener heard
+WAKE_PHRASES = {
+    "start dictating": [
+        "Start dictating.", "start, dictating! the meeting notes", "Stop dictating. Send the report", "Please start dictating", "Start", "",
+        "Start dictating, buy milk.", "Buy milk.", "Smart dictation tools", "Star dictating \u2014 yes", "  \u201cStart dictating\u201d, he said",
+    ],
+    "dictate": [
+        "Dictate -5 degrees", "Dictate - buy milk", "Dictate, -0.5 percent", "Dictate --7", "Dictate...", "Dictates it", "Dictator", "Date",
+        "\u201cDictate\u201d the note", "DICTATE \u2026 now", "Dictate\n\nnew line", "Dictate -\u0665",
+    ],
+    "hey voice": ["Hey boys.", "Hey, voice: go", "hey voices carry"],
+    "hey 你好": ["hey everyone", "Hey 你好。记一下", "Hey 你好, buy milk"],
+    "开始听写": ["开始听写记下", "开始听写，记下牛奶。", "开始", "开始听", "开始。听写 a"],
+    "开始帮我记录文字": ["开始帮我记录文子买奶", "开始帮你记录文子买奶"],
+    "लिखो": ["लिखो दूध खरीदो", "लिख दूध"],
+    "เริ่ม": ["เริ่มเขียน", "เริม่ จด"],
+    "시작": ["시작하지 마세요", "시작 메모해 줘"],
+    "café olé": ["Cafe\u0301 ole\u0301, two", "Caf\u00e9 ol\u00e9: two"],
+    "take 2": ["Take 2, action", "take two", "Take \u00b2 now"],
+    "?!": ["?!", "anything"],
+}
+
+ROOM, TALK = 0.001, [0.1, 0.03, 0.15, 0.02, 0.08]  # a quiet room, and syllables that never pause down to it
+# what the wake phrase's listener hears: samples in a block, then (seconds, how loud, what goes on)
+SOUNDS = [
+    (1600, [(2, ROOM, ""), (0.8, 0.1, ""), (1, ROOM, ""), (0.06, 0.1, ""), (1, ROOM, ""), (4, 0.1, ""), (1, ROOM, "")]),
+    (15, [(2, 0.003, ""), (0.8, 0.008, ""), (0.1, 0.003, ""), (0.5, 0.2, ""), (1, 0.003, ""), (0.2, 0.2, ""), (1, 0.003, "")]),
+    (480, [(0.2, 0.1, ""), (0.5, ROOM, ""), (1, 0.0015, ""), (1, 0.1, ""), (1, ROOM, "")]),  # speech from the start
+    # one sentence without a pause, then another
+    (1600, [(3, ROOM, ""), *[(0.1, loud, "") for loud in TALK * 9], (1.5, ROOM, ""), *[(0.1, loud, "") for loud in TALK * 2], (0.6, ROOM, "")]),
+    # a dictation begins as it is cut, and the phrase comes again the moment that is over
+    (1600, [(3, ROOM, ""), *[(0.1, loud, "") for loud in TALK * 6], (1, 0.1, "dictation"), (1, 0.1, ""), (0.6, ROOM, "")]),
+    (700, [(2, ROOM, ""), (0.4, 0.1, ""), (0.4, 0.1, "key pressed"), (0.6, ROOM, "")]),  # too short a press to be seen
+    # talk fills the last seconds before the phrase in it is recognised, and the next phrase is said more softly
+    (1600, [(2, ROOM, ""), (4, 0.7, ""), (0.4, 0.7, "phrase"), (0.6, 0.0, "dictation"), (0.8, 0.07, ""), (0.6, ROOM, "")]),
+    # calls: the phrase in one, one that ends mid-sentence, and the phrase after it
+    (1600, [
+        (2, ROOM, "call"), (0.8, 0.1, "call"), (1, ROOM, ""), (0.5, 0.1, "call"), (1.5, 0.1, ""), (0.6, ROOM, ""), (0.8, 0.1, ""), (0.6, ROOM, ""),
+    ]),
+    (1600, [(0.6, 0.1, "call"), *[(0.1, loud, "") for loud in TALK * 24], (0.8, 0.3, ""), (0.6, ROOM, "")]),  # 12 s of talk without a pause
+    (15, [(0.6, 0.1, "call"), (2, 0.1, ""), (0.8, 0.3, ""), (0.6, ROOM, ""), (0.8, 0.3, ""), (0.6, ROOM, "")]),
+    (512, [(4, ROOM, ""), (0.6, 0.01, "call"), (11, 0.01, ""), (0.8, 0.3, ""), (0.6, 0.01, "")]),  # a fan came on meanwhile
+    (1600, [(0.6, 0.3, "call"), (11, 0.01, ""), (0.8, 0.3, ""), (0.6, 0.01, "")]),  # it is on from the start
+]
+
+
+def wake_phrase(phrase, texts) -> dict:
+    return {"phrase": phrase, "texts": [
+        {"text": text, "opens": wake.matches(text, phrase), "rest": wake.strip_phrase(text, phrase)} for text in texts
+    ]}
+
+
+def sound(block, parts) -> dict:
+    found, now = [], {"on": "", "presses": 0}
+    listener = wake.Listener(
+        heard=found.append, busy=lambda: now["on"] == "dictation", device=None, generation=lambda: now["presses"],
+        in_call=lambda: now["on"] == "call")
+    for seconds, loud, on in parts:
+        now["on"] = on
+        now["presses"] += on == "key pressed"
+        if on == "phrase":
+            listener.take(found[-1].ended, lambda _audio: True, floor_db=found[-1].floor_db)
+        samples = np.full(round(seconds * wake.RATE), loud, dtype=np.float32)
+        samples[1::2] *= -1
+        for start in range(0, len(samples), block):
+            listener.feed(samples[start:start + block])
+    return {
+        "block": block, "parts": [{"seconds": seconds, "loud": loud, "on": on} for seconds, loud, on in parts],
+        "found": [{"from": h.ended - len(h.piece), "to": h.ended, "floor": round(h.floor_db, 6)} for h in found],
+    }
+
+
 def golden() -> dict:
     return {
+        "wake_phrases": [wake_phrase(*case) for case in WAKE_PHRASES.items()],
+        "sounds": [sound(*case) for case in SOUNDS],
         "dictionaries": [dictionary(*case) for case in DICTIONARIES],
         "histories": [history(*case) for case in HISTORIES],
         "settings": [settings(*case) for case in SETTINGS],
@@ -244,6 +329,7 @@ def golden() -> dict:
             "keys": hotkeys.KEY_CODES, "flags": hotkeys.MODIFIERS, "held": hotkeys.PRESETS,
             "reserved": hotkeys._RESERVED, "languages": sorted(config.LANGUAGES),
         },
+        "models": models(),
     }
 
 

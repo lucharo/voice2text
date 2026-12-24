@@ -24,7 +24,7 @@ Today this engine is written in Python. A [Swift one is on its way](engines.md#w
 
 ## On iPhone and iPad
 
-The iOS app runs **NVIDIA Nemotron Unified ASR 0.6B** on Apple Intelligence devices (or **Parakeet v3** on older supported phones) entirely on device. Where Nemotron is the default you can pick **Cohere Transcribe 2 Nano** instead. Speech is paired with optional on-device Apple Intelligence cleanup using the same prompt and word guard. Your dictionary syncs across Mac, iPhone and iPad through your own encrypted private iCloud database — never audio or history.
+The iOS app runs **Cohere Transcribe 2 Nano** on Apple Intelligence devices (or **Parakeet v3** on older supported phones) entirely on device. Where Cohere Nano is the default you can pick **NVIDIA Nemotron Unified ASR 0.6B** instead. Speech is paired with optional on-device Apple Intelligence cleanup using the same prompt and word guard. Your dictionary syncs across Mac, iPhone and iPad through your own encrypted private iCloud database — never audio or history.
 
 ## From other apps
 

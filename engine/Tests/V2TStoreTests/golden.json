@@ -1,4 +1,1811 @@
 {
+ "wake_phrases": [
+  {
+   "phrase": "start dictating",
+   "texts": [
+    {
+     "text": "Start dictating.",
+     "opens": true,
+     "rest": ""
+    },
+    {
+     "text": "start, dictating! the meeting notes",
+     "opens": true,
+     "rest": "the meeting notes"
+    },
+    {
+     "text": "Stop dictating. Send the report",
+     "opens": true,
+     "rest": "Send the report"
+    },
+    {
+     "text": "Please start dictating",
+     "opens": false,
+     "rest": "Please start dictating"
+    },
+    {
+     "text": "Start",
+     "opens": false,
+     "rest": "Start"
+    },
+    {
+     "text": "",
+     "opens": false,
+     "rest": ""
+    },
+    {
+     "text": "Start dictating, buy milk.",
+     "opens": true,
+     "rest": "buy milk."
+    },
+    {
+     "text": "Buy milk.",
+     "opens": false,
+     "rest": "Buy milk."
+    },
+    {
+     "text": "Smart dictation tools",
+     "opens": true,
+     "rest": "tools"
+    },
+    {
+     "text": "Star dictating — yes",
+     "opens": true,
+     "rest": "yes"
+    },
+    {
+     "text": "  “Start dictating”, he said",
+     "opens": true,
+     "rest": "”, he said"
+    }
+   ]
+  },
+  {
+   "phrase": "dictate",
+   "texts": [
+    {
+     "text": "Dictate -5 degrees",
+     "opens": true,
+     "rest": "-5 degrees"
+    },
+    {
+     "text": "Dictate - buy milk",
+     "opens": true,
+     "rest": "buy milk"
+    },
+    {
+     "text": "Dictate, -0.5 percent",
+     "opens": true,
+     "rest": "-0.5 percent"
+    },
+    {
+     "text": "Dictate --7",
+     "opens": true,
+     "rest": "-7"
+    },
+    {
+     "text": "Dictate...",
+     "opens": true,
+     "rest": ""
+    },
+    {
+     "text": "Dictates it",
+     "opens": true,
+     "rest": "it"
+    },
+    {
+     "text": "Dictator",
+     "opens": true,
+     "rest": ""
+    },
+    {
+     "text": "Date",
+     "opens": false,
+     "rest": "Date"
+    },
+    {
+     "text": "“Dictate” the note",
+     "opens": true,
+     "rest": "” the note"
+    },
+    {
+     "text": "DICTATE … now",
+     "opens": true,
+     "rest": "… now"
+    },
+    {
+     "text": "Dictate\n\nnew line",
+     "opens": true,
+     "rest": "\n\nnew line"
+    },
+    {
+     "text": "Dictate -٥",
+     "opens": true,
+     "rest": "-٥"
+    }
+   ]
+  },
+  {
+   "phrase": "hey voice",
+   "texts": [
+    {
+     "text": "Hey boys.",
+     "opens": false,
+     "rest": "Hey boys."
+    },
+    {
+     "text": "Hey, voice: go",
+     "opens": true,
+     "rest": "go"
+    },
+    {
+     "text": "hey voices carry",
+     "opens": true,
+     "rest": "carry"
+    }
+   ]
+  },
+  {
+   "phrase": "hey 你好",
+   "texts": [
+    {
+     "text": "hey everyone",
+     "opens": false,
+     "rest": "hey everyone"
+    },
+    {
+     "text": "Hey 你好。记一下",
+     "opens": true,
+     "rest": "记一下"
+    },
+    {
+     "text": "Hey 你好, buy milk",
+     "opens": true,
+     "rest": "buy milk"
+    }
+   ]
+  },
+  {
+   "phrase": "开始听写",
+   "texts": [
+    {
+     "text": "开始听写记下",
+     "opens": true,
+     "rest": "记下"
+    },
+    {
+     "text": "开始听写，记下牛奶。",
+     "opens": true,
+     "rest": "记下牛奶。"
+    },
+    {
+     "text": "开始",
+     "opens": false,
+     "rest": "开始"
+    },
+    {
+     "text": "开始听",
+     "opens": false,
+     "rest": "开始听"
+    },
+    {
+     "text": "开始。听写 a",
+     "opens": true,
+     "rest": "a"
+    }
+   ]
+  },
+  {
+   "phrase": "开始帮我记录文字",
+   "texts": [
+    {
+     "text": "开始帮我记录文子买奶",
+     "opens": true,
+     "rest": "买奶"
+    },
+    {
+     "text": "开始帮你记录文子买奶",
+     "opens": true,
+     "rest": "买奶"
+    }
+   ]
+  },
+  {
+   "phrase": "लिखो",
+   "texts": [
+    {
+     "text": "लिखो दूध खरीदो",
+     "opens": true,
+     "rest": "दूध खरीदो"
+    },
+    {
+     "text": "लिख दूध",
+     "opens": true,
+     "rest": "दूध"
+    }
+   ]
+  },
+  {
+   "phrase": "เริ่ม",
+   "texts": [
+    {
+     "text": "เริ่มเขียน",
+     "opens": true,
+     "rest": "เขียน"
+    },
+    {
+     "text": "เริม่ จด",
+     "opens": true,
+     "rest": "จด"
+    }
+   ]
+  },
+  {
+   "phrase": "시작",
+   "texts": [
+    {
+     "text": "시작하지 마세요",
+     "opens": false,
+     "rest": "시작하지 마세요"
+    },
+    {
+     "text": "시작 메모해 줘",
+     "opens": true,
+     "rest": "메모해 줘"
+    }
+   ]
+  },
+  {
+   "phrase": "café olé",
+   "texts": [
+    {
+     "text": "Café olé, two",
+     "opens": false,
+     "rest": "Café olé, two"
+    },
+    {
+     "text": "Café olé: two",
+     "opens": true,
+     "rest": "two"
+    }
+   ]
+  },
+  {
+   "phrase": "take 2",
+   "texts": [
+    {
+     "text": "Take 2, action",
+     "opens": true,
+     "rest": "action"
+    },
+    {
+     "text": "take two",
+     "opens": false,
+     "rest": "take two"
+    },
+    {
+     "text": "Take ² now",
+     "opens": true,
+     "rest": "now"
+    }
+   ]
+  },
+  {
+   "phrase": "?!",
+   "texts": [
+    {
+     "text": "?!",
+     "opens": false,
+     "rest": "?!"
+    },
+    {
+     "text": "anything",
+     "opens": false,
+     "rest": "anything"
+    }
+   ]
+  }
+ ],
+ "sounds": [
+  {
+   "block": 1600,
+   "parts": [
+    {
+     "seconds": 2,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 1,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.06,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 1,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 4,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 1,
+     "loud": 0.001,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 29760,
+     "to": 49920,
+     "floor": -59.999995
+    },
+    {
+     "from": 75840,
+     "to": 115680,
+     "floor": -59.999995
+    }
+   ]
+  },
+  {
+   "block": 15,
+   "parts": [
+    {
+     "seconds": 2,
+     "loud": 0.003,
+     "on": ""
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.008,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.003,
+     "on": ""
+    },
+    {
+     "seconds": 0.5,
+     "loud": 0.2,
+     "on": ""
+    },
+    {
+     "seconds": 1,
+     "loud": 0.003,
+     "on": ""
+    },
+    {
+     "seconds": 0.2,
+     "loud": 0.2,
+     "on": ""
+    },
+    {
+     "seconds": 1,
+     "loud": 0.003,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 44160,
+     "to": 59520,
+     "floor": -50.457574
+    },
+    {
+     "from": 68160,
+     "to": 78720,
+     "floor": -50.457574
+    }
+   ]
+  },
+  {
+   "block": 480,
+   "parts": [
+    {
+     "seconds": 0.2,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.5,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 1,
+     "loud": 0.0015,
+     "on": ""
+    },
+    {
+     "seconds": 1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 1,
+     "loud": 0.001,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 24960,
+     "to": 48000,
+     "floor": -59.999995
+    }
+   ]
+  },
+  {
+   "block": 1600,
+   "parts": [
+    {
+     "seconds": 3,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 1.5,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.001,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 46080,
+     "to": 85920,
+     "floor": -59.999995
+    },
+    {
+     "from": 142080,
+     "to": 165120,
+     "floor": -59.999995
+    }
+   ]
+  },
+  {
+   "block": 1600,
+   "parts": [
+    {
+     "seconds": 3,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 1,
+     "loud": 0.1,
+     "on": "dictation"
+    },
+    {
+     "seconds": 1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.001,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 46080,
+     "to": 85920,
+     "floor": -59.999995
+    },
+    {
+     "from": 112000,
+     "to": 132640,
+     "floor": -30.457575
+    }
+   ]
+  },
+  {
+   "block": 700,
+   "parts": [
+    {
+     "seconds": 2,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.4,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.4,
+     "loud": 0.1,
+     "on": "key pressed"
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.001,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 38400,
+     "to": 49920,
+     "floor": -59.999995
+    }
+   ]
+  },
+  {
+   "block": 1600,
+   "parts": [
+    {
+     "seconds": 2,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 4,
+     "loud": 0.7,
+     "on": ""
+    },
+    {
+     "seconds": 0.4,
+     "loud": 0.7,
+     "on": "phrase"
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.0,
+     "on": "dictation"
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.07,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.001,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 29760,
+     "to": 69600,
+     "floor": -59.999995
+    },
+    {
+     "from": 112000,
+     "to": 129760,
+     "floor": -59.999995
+    }
+   ]
+  },
+  {
+   "block": 1600,
+   "parts": [
+    {
+     "seconds": 2,
+     "loud": 0.001,
+     "on": "call"
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.1,
+     "on": "call"
+    },
+    {
+     "seconds": 1,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.5,
+     "loud": 0.1,
+     "on": "call"
+    },
+    {
+     "seconds": 1.5,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.001,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 100160,
+     "to": 120320,
+     "floor": -59.999995
+    }
+   ]
+  },
+  {
+   "block": 1600,
+   "parts": [
+    {
+     "seconds": 0.6,
+     "loud": 0.1,
+     "on": "call"
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.03,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.15,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.02,
+     "on": ""
+    },
+    {
+     "seconds": 0.1,
+     "loud": 0.08,
+     "on": ""
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.3,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.001,
+     "on": ""
+    }
+   ],
+   "found": []
+  },
+  {
+   "block": 15,
+   "parts": [
+    {
+     "seconds": 0.6,
+     "loud": 0.1,
+     "on": "call"
+    },
+    {
+     "seconds": 2,
+     "loud": 0.1,
+     "on": ""
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.3,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.3,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.001,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 61780,
+     "to": 81940,
+     "floor": -59.999995
+    }
+   ]
+  },
+  {
+   "block": 512,
+   "parts": [
+    {
+     "seconds": 4,
+     "loud": 0.001,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.01,
+     "on": "call"
+    },
+    {
+     "seconds": 11,
+     "loud": 0.01,
+     "on": ""
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.3,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.01,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 247296,
+     "to": 267456,
+     "floor": -40.0
+    }
+   ]
+  },
+  {
+   "block": 1600,
+   "parts": [
+    {
+     "seconds": 0.6,
+     "loud": 0.3,
+     "on": "call"
+    },
+    {
+     "seconds": 11,
+     "loud": 0.01,
+     "on": ""
+    },
+    {
+     "seconds": 0.8,
+     "loud": 0.3,
+     "on": ""
+    },
+    {
+     "seconds": 0.6,
+     "loud": 0.01,
+     "on": ""
+    }
+   ],
+   "found": [
+    {
+     "from": 183360,
+     "to": 203520,
+     "floor": -40.0
+    }
+   ]
+  }
+ ],
  "dictionaries": [
   {
    "text": null,
@@ -2247,5 +4054,16 @@
    "sv",
    "uk"
   ]
+ },
+ "models": {
+  "FluidInference/parakeet-tdt-0.6b-v3-coreml": "parakeet-v3-coreml",
+  "mlx-community/Qwen3-ASR-1.7B-8bit": "qwen3-asr",
+  "ConwayResearch/Underdog-Bark-3.0-Pro": "bark-3.0-pro",
+  "lucharo/v2t-cleanup-0.8B-4bit": "v2t-cleanup-0.8B",
+  "mlx-community/Qwen3.5-0.8B-4bit": "Qwen3.5-0.8B",
+  "mlx-community/Qwen3.5-2B-4bit": "Qwen3.5-2B",
+  "mlx-community/Qwen3.5-4B-4bit": "Qwen3.5-4B",
+  "qwen3:4b-instruct-2507-q4_K_M": "qwen3:4b",
+  "apple-intelligence": "Apple Intelligence"
  }
 }

@@ -19,8 +19,18 @@ struct Golden: Decodable {
   struct Hotkeys: Decodable {
     let keys: [String: Int], flags: [String: UInt64], held: [String], reserved: [String: String], languages: [String]
   }
+  struct WakePhrase: Decodable {
+    struct Text: Decodable { let text: String, opens: Bool, rest: String }
+    let phrase: String, texts: [Text]
+  }
+  struct Sound: Decodable {
+    struct Part: Decodable { let seconds: Double, loud: Float, on: String }
+    struct Speech: Decodable { let from: Int, to: Int, floor: Double }
+    let block: Int, parts: [Part], found: [Speech]
+  }
+  let wake_phrases: [WakePhrase], sounds: [Sound]
   let dictionaries: [Dictionary], histories: [History], settings: [Settings]
-  let app_modes: [AppMode], raw_apps: RawApps, hotkeys: Hotkeys
+  let app_modes: [AppMode], raw_apps: RawApps, hotkeys: Hotkeys, models: [String: String]
 
   static let shared = try! JSONDecoder().decode(
     Golden.self, from: Data(contentsOf: Bundle.module.url(forResource: "golden", withExtension: "json")!))
@@ -35,6 +45,17 @@ struct Golden: Decodable {
   func config(_ environment: [String: String]) -> String { StoreFolder(environment: environment).config.path }
   #expect(config(["HOME": "/me"]) == "/me/.v2t/config.toml")
   #expect(config(["HOME": "/me", "V2T_CONFIG": "~/dotfiles/v2t.toml"]) == "/me/dotfiles/v2t.toml")
+}
+
+@Test func pausesTheHotkeyOnlyForAnAppThatRuns() throws {
+  try withStore { folder in
+    #expect(!folder.hotkeyIsPaused)
+    try FileManager.default.createDirectory(at: folder.run, withIntermediateDirectories: true)
+    for (text, isPaused) in [("\(getpid())\n", true), ("99999999", false), ("0", false), ("-1", false), ("not a number", false)] {
+      try Data(text.utf8).write(to: folder.run.appendingPathComponent("hotkey-paused"))
+      #expect(folder.hotkeyIsPaused == isPaused, "\(text)")
+    }
+  }
 }
 
 @Test func readsAppliesAndRewritesADictionaryAsPythonDoes() throws {

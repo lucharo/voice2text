@@ -19,7 +19,7 @@ public struct History: Sendable {
   @discardableResult
   public func append(_ record: Record) throws -> Int64 {
     let database = try open()
-    let known: Record = ["ts": .text(Self.now()), "host": .text(Self.host), "version": .text(version)]
+    let known: Record = ["ts": .text(Self.time()), "host": .text(Self.host), "version": .text(version)]
     try insert(known.merging(record) { _, given in given }, into: database)
     return database.lastRow
   }
@@ -113,12 +113,22 @@ public struct History: Sendable {
     try database.run("INSERT INTO transcriptions (\(names.joined(separator: ", "))) VALUES (\(marks))", names.map { row[$0]! })
   }
 
-  private static func now() -> String {
+  /// A time as `ts` holds it.
+  public static func time(_ date: Date = Date()) -> String {
     let format = DateFormatter()
     format.locale = Locale(identifier: "en_US_POSIX")
     format.timeZone = TimeZone(identifier: "UTC")
     format.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'+00:00'"
-    return format.string(from: Date())
+    return format.string(from: date)
+  }
+
+  /// When a row says it was, nil where that is no time.
+  public static func date(of record: Record) -> Date? {
+    guard case .text(let text)? = record["ts"] else { return nil }
+    let format = ISO8601DateFormatter()
+    if let date = format.date(from: text) { return date }
+    format.formatOptions.insert(.withFractionalSeconds)
+    return format.date(from: text)
   }
 
   /// gethostname, as Python asks: `ProcessInfo.hostName` may wait for the network.

@@ -172,6 +172,7 @@ def build(
     bake_paths: bool = True,
     identity: str | None = None,
     profile: Path | None = None,
+    engine: Path | None = None,
 ) -> Path:
     """Compile the bundled Swift source into a small, grantable app bundle at
     `bundle` (a `.app` path; anything already there is replaced only once the
@@ -183,14 +184,16 @@ def build(
     launches it. `identity` defaults to the best one in the keychain. With `profile`, a
     provisioning profile for BUNDLE_ID and that identity's team, the bundle embeds it
     and is signed with the iCloud entitlements it grants, so the dictionary syncs
-    with the iPhone; without one the app runs with iCloud sync unavailable."""
+    with the iPhone; without one the app runs with iCloud sync unavailable. `engine` is a
+    folder with the built Swift engine (engine/README.md), which the app then holds and its
+    menu can switch to."""
     if sys.platform != "darwin":
         raise SystemExit("the Voice2Text menu app is macOS-only")
     bundle.parent.mkdir(parents=True, exist_ok=True)
     # Staged next to the destination so the final move is a rename.
     with tempfile.TemporaryDirectory(dir=bundle.parent) as temporary:
         staged = _compile(
-            Path(temporary) / bundle.name, bake_paths=bake_paths, identity=identity, profile=profile
+            Path(temporary) / bundle.name, bake_paths=bake_paths, identity=identity, profile=profile, engine=engine
         )
         if bundle.exists():
             shutil.rmtree(bundle)
@@ -198,7 +201,9 @@ def build(
     return bundle
 
 
-def _compile(bundle: Path, *, bake_paths: bool, identity: str | None, profile: Path | None) -> Path:
+def _compile(
+    bundle: Path, *, bake_paths: bool, identity: str | None, profile: Path | None, engine: Path | None
+) -> Path:
     native = files("v2t").joinpath("native")
     entitlements = files("v2t").joinpath("native", "Voice2Text.entitlements.plist")
     icon = files("v2t").joinpath("native", "AppIcon.icns")
@@ -237,30 +242,30 @@ def _compile(bundle: Path, *, bake_paths: bool, identity: str | None, profile: P
         executable.chmod(0o755)
         if identity is None:
             identity = signing_identity()
+
+        def sign(path: Path) -> None:
+            subprocess.run(
+                ["codesign", "--force", *signing_flags(identity), "--entitlements", str(entitlements_path), "--sign", identity, str(path)],
+                check=True,
+            )
+
+        if engine is not None:
+            shutil.copy2(engine / "v2t", contents / "MacOS" / "v2t")
+            for resources in [*engine.glob("*.bundle"), engine / "skills"]:
+                shutil.copytree(resources, contents / "Resources" / resources.name)
+            sign(contents / "MacOS" / "v2t")  # before the profile's entitlements, which macOS grants the app alone
         if profile is not None:
             granted = icloud_entitlements(provisioning_profile(profile), identity)
             shutil.copyfile(profile, contents / "embedded.provisionprofile")
             signed = plistlib.loads(Path(entitlements_path).read_bytes()) | granted
             entitlements_path = bundle.parent / "entitlements.plist"
             entitlements_path.write_bytes(plistlib.dumps(signed))
-        subprocess.run(
-            [
-                "codesign",
-                "--force",
-                *signing_flags(identity),
-                "--entitlements",
-                str(entitlements_path),
-                "--sign",
-                identity,
-                str(bundle),
-            ],
-            check=True,
-        )
+        sign(bundle)
     return bundle
 
 
-def install() -> Path:
-    """Compile the menu app for this user into ~/Applications."""
+def install(engine: Path | None = None) -> Path:
+    """Compile the menu app for this user into ~/Applications, with `engine` in it as `build` puts it."""
     if sys.platform != "darwin":
         raise SystemExit("the Voice2Text menu app is macOS-only")
     if running():
@@ -273,7 +278,7 @@ def install() -> Path:
             "would take its Microphone and Accessibility permissions. Update it from the menu bar "
             "or with `v2t update`, or remove the /Applications copy first."
         )
-    return build(user_app_path(), bake_paths=True)
+    return build(user_app_path(), bake_paths=True, engine=engine)
 
 
 def open_app(bundle: Path | None = None) -> None:
