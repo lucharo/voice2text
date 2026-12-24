@@ -60,6 +60,16 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   /// Dictation `id` is over; false where it was cancelled, and then nothing may be pasted.
   func isOver(_ id: Int) -> Bool { keys()?.end(id) ?? false }
 
+  /// Keeps a dictation's audio as the settings are now, not as when it began: turned off meanwhile, none may be left.
+  func keep(_ samples: [Float], from date: Date) throws -> URL? {
+    try queue.sync { try recordings.keep(samples, from: date, count: equipment.settings.recordingsKept) }
+  }
+
+  /// Names a kept recording after its history row, unless it was deleted since.
+  func name(_ file: URL, after row: Int64) throws {
+    try queue.sync { if FileManager.default.fileExists(atPath: file.path) { try recordings.name(file, after: row) } }
+  }
+
   /// Call it now and then.
   func keepOn() { wake.keepOn() }
 
@@ -72,6 +82,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       let old = equipment
       equipment = make(old, writing)
       if equipment.notice != old.notice { warning = equipment.notice }
+      if equipment.settings.recordingsKept == 0 { recordings.deleteAll() }  // now, not at the next dictation
       // one replaced before any dictation used it need not load any more
       if old.speech != equipment.speech, old.speech != inUse?.speech { old.speech.cancel() }
       if old.cleaner != equipment.cleaner, old.cleaner != inUse?.cleaner { old.cleaner?.cancel() }

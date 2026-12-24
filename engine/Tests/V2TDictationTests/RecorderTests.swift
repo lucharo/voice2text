@@ -349,6 +349,7 @@ import V2TCore
       try "Qwen\n".write(to: desk.folder.dictionary, atomically: true, encoding: .utf8)
       _ = try Recordings(in: desk.folder).keep([0.1], from: Date(), count: 1)
       desk.use(desk.equipment(settings))
+      try await eventually("those there are go at once") { Recordings(in: desk.folder).all().isEmpty }
       desk.mac.bringToFront("Terminal")
       try await desk.dictate(speech(1...1))
       try await desk.reaches("idle")
@@ -356,6 +357,21 @@ import V2TCore
       #expect(try desk.rows().isEmpty && Recordings(in: desk.folder).all().isEmpty)
       #expect(await desk.listener.favoured == [])
       #expect(desk.mac.events == ["pause music", "resume music"])
+    }
+  }
+
+  @Test func keepsNoAudioOnceThatIsTurnedOffWhileItRecords() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      var settings = Settings()
+      settings.keepLastAudio = false
+      desk.use(desk.equipment(settings))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      try desk.expect(["outcome": "pasted"])
+      let recordings = Recordings(in: desk.folder)
+      #expect(recordings.all().isEmpty && !FileManager.default.fileExists(atPath: recordings.last.path))
     }
   }
 
