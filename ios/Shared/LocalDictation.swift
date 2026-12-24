@@ -191,8 +191,7 @@ import V2TSpeech
   private var sourceOpen = false
   /// The current recording on disk, in case iOS ends the keyboard before it is transcribed.
   private var saved: SavedRecording?
-  /// The stopped dictation's recording once it is whole on disk with its unfinished History entry, removed if the user
-  /// cancels it.
+  /// The stopped dictation's recording, on disk with its unfinished History entry, removed if the user cancels it.
   private var kept: SavedRecording?
 
   struct Report: Equatable {
@@ -332,7 +331,8 @@ import V2TSpeech
     guard let saved else { return }
     self.saved = nil
     guard samples.count > 16_000 / 4 else { dictationLog.log("recording too short to keep: \(samples.count, privacy: .public) samples"); return }
-    guard saved.finish(samples) else { dictationLog.error("recording not kept"); return }
+    saved.finish(samples)
+    guard saved.isOnDisk else { dictationLog.error("recording not kept"); return }
     // not announced: an app in front takes it only once finished, or at its next launch if the keyboard is ended first;
     // without the entry the app still finds the recording by its name
     let entry = Dictation(id: saved.id, text: "", date: Date(), language: saved.language, audio: saved.name)

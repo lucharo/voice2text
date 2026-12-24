@@ -24,15 +24,19 @@ enum UnfinishedAudio {
     try? folder.setResourceValues(values)
   }
 
-  /// An empty recording to append `pcm` to. Its header's length stays 0: `read` goes by the file's size.
-  static func create(_ name: String, in dir: URL?) throws -> FileHandle {
+  /// Adds samples to a recording that holds `count` of them, making it when that is none. What an earlier try left after
+  /// those is written over. The header's length stays 0: `read` goes by the file's size.
+  static func append(_ samples: [Float], to name: String, after count: Int, in dir: URL?) throws {
     guard let dir else { throw CocoaError(.fileNoSuchFile) }
-    try prepare(dir)
     let url = dir.appending(path: name)
-    try wav([]).write(to: url, options: .completeFileProtectionUntilFirstUserAuthentication)
+    if count == 0 {
+      try prepare(dir)
+      try wav([]).write(to: url, options: .completeFileProtectionUntilFirstUserAuthentication)
+    }
     let file = try FileHandle(forWritingTo: url)
-    try file.seekToEnd()
-    return file
+    defer { try? file.close() }
+    try file.truncate(atOffset: UInt64(44 + count * 2))
+    try file.write(contentsOf: pcm(samples))
   }
 
   /// Writes the samples as one file and returns its name, or nil when nothing could be written.

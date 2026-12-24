@@ -77,6 +77,7 @@ final class RecordingAudio: AudioSource, @unchecked Sendable {
     self.heard = [Float](repeating: 0.5, count: heard)
     self.rest = [Float](repeating: -0.5, count: rest)
   }
+  init(_ heard: ArraySlice<Float>) { (self.heard, rest) = (Array(heard), []) }
   private(set) var running = false
   func warmUp() throws { running = true }
   func coolDown() { running = false }
