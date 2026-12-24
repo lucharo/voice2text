@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import numpy as np
+
 from v2t import app, config
 
 
@@ -17,7 +19,7 @@ class InputDeviceConfigTests(unittest.TestCase):
         ):
             self.assertEqual(config.load().input_device, "")
 
-            cfg = config.set_value("audio.device", "  BuiltInMicrophoneDevice  ")
+            cfg = config.set_value("audio.device", "BuiltInMicrophoneDevice")
             self.assertEqual(cfg.input_device, "BuiltInMicrophoneDevice")
             self.assertEqual(config.load().input_device, "BuiltInMicrophoneDevice")
             self.assertEqual(config.settings(cfg)["audio.device"], "BuiltInMicrophoneDevice")
@@ -61,77 +63,247 @@ class InputDeviceResolutionTests(unittest.TestCase):
             app._match_coreaudio_device("macbook pro microphone", self.CA_DEVICES),
             (81, "BuiltInMicrophoneDevice", "MacBook Pro Microphone"),
         )
+        self.assertEqual(app._match_coreaudio_device("  Desk Mic ", self.CA_DEVICES), (109, "USB-MIC-1", "Desk Mic"))
         self.assertIsNone(app._match_coreaudio_device("Missing Mic", self.CA_DEVICES))
         self.assertIsNone(app._match_coreaudio_device("   ", self.CA_DEVICES))
 
-    def test_portaudio_index_disambiguates_duplicate_names(self):
-        first = app._match_coreaudio_device("USB-MIC-1", self.CA_DEVICES)
-        second = app._match_coreaudio_device("USB-MIC-2", self.CA_DEVICES)
+    def test_portaudio_index_tells_microphones_with_one_name_apart(self):
+        for uid, index in (("BuiltInMicrophoneDevice", 0), ("USB-MIC-1", 1), ("USB-MIC-2", 3)):
+            chosen = app._match_coreaudio_device(uid, self.CA_DEVICES)
+            self.assertEqual(app._portaudio_input_index(chosen, self.CA_DEVICES, self.PA_DEVICES), index)
+
+    def test_a_portaudio_list_from_before_a_microphone_came_or_went_names_none(self):
+        second = (110, "USB-MIC-2", "Desk Mic")
+        # the other Desk Mic went since: PortAudio still lists both, and the first of them is gone
+        self.assertIsNone(app._portaudio_input_index(second, [second], self.PA_DEVICES))
+        # it was plugged in after PortAudio looked, so it is on neither list
+        self.assertIsNone(app._portaudio_input_index(second, self.CA_DEVICES[:2], self.PA_DEVICES[:2]))
+
+    def test_buffers_without_a_channel_are_no_microphone(self):
+        def buffers(*channels):
+            head = len(channels).to_bytes(4, "little") + bytes(4)
+            return head + b"".join(n.to_bytes(4, "little") + bytes(12) for n in channels)
+
         self.assertEqual(
-            app._portaudio_input_index(first, "USB-MIC-1", self.CA_DEVICES, self.PA_DEVICES),
-            (1, "Desk Mic"),
-        )
-        self.assertEqual(
-            app._portaudio_input_index(second, "USB-MIC-2", self.CA_DEVICES, self.PA_DEVICES),
-            (3, "Desk Mic"),
+            [app._hears(data) for data in (None, b"", buffers(), buffers(0), buffers(2), buffers(0, 1))],
+            [False, False, False, False, True, True],
         )
 
-    def test_open_stream_uses_configured_device_and_falls_back_when_missing(self):
-        voice = app.VoiceToText(config.Config(input_device="USB-MIC-2"))
-        fake_stream = mock.MagicMock()
-        with (
-            mock.patch.object(app, "_coreaudio_input_devices", return_value=self.CA_DEVICES),
-            mock.patch.object(app.sd, "query_devices", return_value=self.PA_DEVICES),
-            mock.patch.object(app.sd, "InputStream", return_value=fake_stream) as input_stream,
+
+class ChosenMicrophoneTests(unittest.TestCase):
+    """An engine whose `audio.device` is Desk Mic (109), beside the Mac's own microphone (81), the default."""
+
+    BUILT_IN = (81, "BuiltInMicrophoneDevice", "MacBook Pro Microphone")
+    DESK = (109, "USB-MIC-1", "Desk Mic")
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.connected = [self.BUILT_IN, self.DESK]
+        self.default = self.BUILT_IN
+        self.opened = []  # what each stream was opened on: a name, or None for the default input
+        self.fails = lambda device: False
+        self.listed = []  # PortAudio's list: as it was when it last looked
+        self.clock = mock.Mock(return_value=100.0)
+        for patch in (
+            mock.patch.dict(os.environ, {"V2T_HOME": folder.name, "V2T_CONFIG": f"{folder.name}/config.toml"}),
+            mock.patch.object(app, "_coreaudio_input_devices", lambda: list(self.connected)),
+            mock.patch.object(app, "_default_input_id", lambda: self.default[0]),
+            mock.patch.object(app, "_device_name", lambda i: {d[0]: d[2] for d in self.connected}.get(i)),
+            mock.patch.object(app, "_input_nominal_rate", return_value=48000.0),
+            mock.patch.object(app, "_frontmost_app", return_value=(None, None)),
+            mock.patch.object(app, "_notify"),
+            mock.patch.object(app.subprocess, "run"),
+            mock.patch.object(app.time, "perf_counter", self.clock),
+            mock.patch.object(app.sd, "_terminate"),
+            mock.patch.object(app.sd, "_initialize", self._look),
+            mock.patch.object(app.sd, "query_devices", self._query),
+            mock.patch.object(app.sd, "InputStream", self._open, create=True),
         ):
-            voice._open_stream(refresh=False)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.voice = app.VoiceToText(config.Config(input_device="USB-MIC-1", cleanup_enabled=False))
+        self.addCleanup(self.voice.live_socket.close)
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
 
-        self.assertEqual(input_stream.call_args.kwargs["device"], 3)
-        self.assertEqual(voice.input_device, "Desk Mic")
-        self.assertEqual(voice.missing_input_notice, "")
+    def _look(self):
+        self.listed = [{"name": name, "max_input_channels": 1} for _id, _uid, name in self.connected]
 
-        # When the pinned mic is unplugged, fall back to the default input and surface a notice.
-        voice_missing = app.VoiceToText(config.Config(input_device="Gone Mic"))
+    def _query(self, kind=None):
+        return {"name": self.default[2]} if kind else self.listed
+
+    def _open(self, device=None, **settings):
+        name = None if device is None else self.listed[device]["name"]
+        self.opened.append(name)
+        if self.fails(name):
+            raise RuntimeError("Invalid Property Value")
+        return mock.Mock(active=True)
+
+    def _unplug(self):
+        self.connected.remove(self.DESK)
+
+    def _speak(self, value, seconds=1.0):
+        for _ in range(round(seconds * 100)):
+            self.clock.return_value += 0.01
+            self.voice.audio_callback(np.full((160, 1), value, dtype=np.float32), 160, None, None)
+
+    def _check_after(self, seconds):
+        self.clock.return_value += seconds
+        self.voice._check_input()
+
+    def test_it_is_opened_whatever_the_default_input_is(self):
+        self.voice.start_recording()
+        self.assertEqual((self.opened, self.voice.input_device), (["Desk Mic"], "Desk Mic"))
+        self.assertNotIn("notice", config.read_status())
+
+        # AirPods connect and become the default: nothing is read again, and the next one is the same
+        self.default = (120, "AIRPODS", "AirPods")
+        self.assertTrue(self.voice._devices_current())
+        self.assertFalse(self.voice._reopen_needed())
+
+    def test_another_of_its_name_plugged_in_since_is_not_mistaken_for_it(self):
+        self.voice.start_recording(show=False)
+        self.voice.cancel_recording()
+        self.connected.insert(1, (130, "USB-MIC-0", "Desk Mic"))
+        indexes = []
+        with mock.patch.object(app.sd, "InputStream", lambda device, **_: indexes.append(device) or mock.Mock()):
+            self.voice.start_recording(show=False)
+        self.assertEqual(indexes, [1], "its place in the list PortAudio made before the other came")
+
+    def test_missing_it_records_with_the_default_and_says_so_once(self):
+        self._unplug()
+        notices = []
+        for _ in range(2):
+            self.voice.start_recording()
+            notices.append(config.read_status().get("notice"))
+            self.voice.cancel_recording()
+        self.assertEqual(self.opened, [None, None])
+        self.assertEqual(notices, ["Microphone missing, using MacBook Pro Microphone", None])
+
+        self.connected.append(self.DESK)  # back, and used at once; the next time it goes is told again
+        self.voice.start_recording()
+        self.voice.cancel_recording()
+        self._unplug()
+        self.voice.start_recording()
+        self.assertEqual(self.opened[2:], ["Desk Mic", None])
+        self.assertEqual(config.read_status().get("notice"), "Microphone missing, using MacBook Pro Microphone")
+
+    def test_a_tap_that_shows_nothing_leaves_the_notice_to_the_first_one_that_does(self):
+        self._unplug()
+        self.voice.start_recording(show=False)
+        self.voice.cancel_recording()
+        self.voice.start_recording()
+        self.assertEqual(config.read_status().get("notice"), "Microphone missing, using MacBook Pro Microphone")
+
+    def test_one_that_does_not_open_leaves_the_default(self):
+        self.fails = lambda device: device == "Desk Mic"
+        self.voice.start_recording()
+        self.assertEqual(self.opened, ["Desk Mic", None])
+        self.assertTrue(self.voice.recording)
+        self.assertEqual(self.voice.recording_input_id, 81)
+
+    def test_unplugged_mid_dictation_what_was_said_stays_and_the_rest_comes_from_another(self):
+        self.voice.start_recording()
+        self._speak(0.25)
+        self._unplug()
+        self.voice.stream.active = False  # PortAudio ends a stream whose device is gone
+        self._check_after(0.01)  # without waiting for the next look at the microphones
+        self.assertEqual(config.read_status().get("notice"), "Switched to MacBook Pro Microphone")
+        self._speak(0.5)
+        self._check_after(app.INPUT_CHECK_S)
+        self.voice.stop_recording()
+
+        self.assertEqual(self.opened, ["Desk Mic", None], "one stream in its place, and no more")
+        capture, _duration = self.voice.current_audio
+        self.assertEqual([float(v) for v in np.unique(np.concatenate(capture))], [0.25, 0.5])
+        self.assertEqual(sum(map(len, capture)), 32000)
+        self.assertEqual((self.voice.input_device, capture.switched_to), ("Desk Mic", "MacBook Pro Microphone"))
+        self.assertEqual(capture.meter.segments(16000), [(0, 32000, 16000)], "the gap is not a slow stretch")
+
+    def test_a_stream_that_neither_ends_nor_follows_is_replaced_after_a_while(self):
+        self.voice.start_recording()
+        self._speak(0.25)
+        self._unplug()
+        self._check_after(app.INPUT_CHECK_S)
+        self.assertEqual(self.opened, ["Desk Mic"], "it may still follow")
+        self._check_after(app.INPUT_FOLLOW_S)
+        self.assertEqual(self.opened, ["Desk Mic", None])
+
+    def test_a_stream_that_follows_macos_to_another_microphone_is_kept(self):
+        self.voice.start_recording()
+        self._unplug()
+        self._check_after(app.INPUT_CHECK_S)
+        self._speak(0.5)
+        self._check_after(app.INPUT_FOLLOW_S)
+        self.assertEqual(self.opened, ["Desk Mic"])
+
+    def test_with_nothing_to_open_yet_the_recording_waits_for_one(self):
+        self.voice.start_recording()
+        self._speak(0.25)
+        self._unplug()
+        self.voice.stream.active = False
+        self.fails = lambda device: True
+        self._check_after(app.INPUT_CHECK_S)
+        self.assertTrue(self.voice.recording)
+        self.fails = lambda device: False
+        self._check_after(app.INPUT_CHECK_S)
+        self._speak(0.5)
+        self.voice.stop_recording()
+        self.assertEqual(sum(map(len, self.voice.current_audio[0])), 32000)
+
+    def test_a_stream_that_ends_beside_its_microphone_is_opened_again(self):
+        self.voice.start_recording()
+        self.voice.stream.active = False
+        self._check_after(app.INPUT_CHECK_S)
+        self.assertEqual(self.opened, ["Desk Mic", "Desk Mic"])
+        self.assertNotIn("notice", config.read_status())
+
+    def _start_by_wake_phrase(self):
+        listener = mock.Mock()
+        listener.name = "Studio Display Microphone"
+        self.voice._record_from((listener, lambda block: block), show=True, resume=None)
+
+    def test_a_dictation_the_wake_phrase_starts_opens_nothing_for_the_last_ones_lost_microphone(self):
+        self.voice.start_recording()
+        self._unplug()
+        self.voice.stream.active = False
+        self._check_after(app.INPUT_CHECK_S)
+        self.voice.cancel_recording()
+        self.opened.clear()
+        self._start_by_wake_phrase()
+        self._check_after(app.INPUT_CHECK_S)
+        self.assertEqual((self.opened, self.voice.input_device), ([], "Studio Display Microphone"))
+
+    def test_a_dictation_the_wake_phrase_starts_says_nothing_of_the_missing_choice(self):
+        self._unplug()
+        self.voice.start_recording(show=False)  # a tap: its notice waits for a recording that shows
+        self.voice.cancel_recording()
+        self._start_by_wake_phrase()
+        self.assertNotIn("notice", config.read_status())
+
+    def test_another_choice_that_is_missing_too_is_told_again(self):
+        self._unplug()
+        self.voice.reloadable = True
+        self.voice.start_recording()
+        self.voice.cancel_recording()
+        with mock.patch.object(config, "load", return_value=config.Config(input_device="AirPods", cleanup_enabled=False)):
+            self.voice._apply_settings()
+        self.voice.start_recording()
+        self.assertEqual(config.read_status().get("notice"), "Microphone missing, using MacBook Pro Microphone")
+
+    def test_another_choice_applies_in_place_from_the_next_recording(self):
+        self.voice.reloadable = True
+        self.voice.start_recording(show=False)
+        self.voice.cancel_recording()
         with (
-            mock.patch.object(app, "_coreaudio_input_devices", return_value=self.CA_DEVICES),
-            mock.patch.object(app.sd, "query_devices", return_value=self.PA_DEVICES),
-            mock.patch.object(app, "_default_input_name", return_value="MacBook Pro Microphone"),
-            mock.patch.object(app.sd, "InputStream", return_value=fake_stream) as input_stream,
+            mock.patch.object(config, "load", return_value=config.Config(cleanup_enabled=False)),
+            mock.patch.object(self.voice, "_reload") as restart,
         ):
-            voice_missing._open_stream(refresh=False)
-
-        self.assertNotIn("device", input_stream.call_args.kwargs)
-        self.assertEqual(voice_missing.input_device, "MacBook Pro Microphone")
-        self.assertIn("Gone Mic unavailable", voice_missing.missing_input_notice)
-
-    def test_pinned_device_ignores_system_default_changes(self):
-        voice = app.VoiceToText(config.Config(input_device="USB-MIC-1"))
-        voice.devices_input_id = 109
-        with (
-            mock.patch.object(app, "_coreaudio_input_devices", return_value=self.CA_DEVICES),
-            mock.patch.object(app, "_default_input_id", return_value=81),
-        ):
-            self.assertTrue(voice._devices_current())
-            self.assertFalse(voice._input_changed())
-
-    def test_reloading_input_device_applies_in_place_and_closes_parked_stream(self):
-        voice = app.VoiceToText(config.Config(input_device=""))
-        voice.reloadable = True
-        voice.parked = True
-        voice.devices_input_id = 81
-        new_cfg = config.Config(input_device="USB-MIC-1")
-        with (
-            mock.patch.object(config, "load", return_value=new_cfg),
-            mock.patch.object(voice, "_close_stream") as close_stream,
-            mock.patch.object(voice, "_reload") as reload_proc,
-            mock.patch.object(voice, "_set_state"),
-        ):
-            voice._apply_settings()
-
-        reload_proc.assert_not_called()
-        close_stream.assert_called_once()
-        self.assertIsNone(voice.devices_input_id)
-        self.assertEqual(voice.cfg.input_device, "USB-MIC-1")
+            self.voice._apply_settings()
+        self.voice.start_recording(show=False)
+        restart.assert_not_called()
+        self.assertEqual(self.opened, ["Desk Mic", None])
 
 
 if __name__ == "__main__":

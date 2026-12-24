@@ -96,7 +96,7 @@ class Config:
     app_modes: dict[str, str] = field(default_factory=dict)  # app name or bundle id -> processing mode
     hotkey: str = "fn"
     sample_rate: int = 16000
-    input_device: str = ""  # blank = system default; otherwise CoreAudio UID or device name
+    input_device: str = ""  # a microphone's CoreAudio ID or name; blank = the Mac's default input
     pause_music: bool = False
     save_history: bool = True
     keep_last_audio: bool = True  # run/recordings/ (last N) and run/last-recording.wav
@@ -570,7 +570,7 @@ key = "fn"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ct
 
 [audio]
 sample_rate = 16000
-device = ""            # blank = system default microphone; or a CoreAudio UID / device name
+device = ""            # blank = the Mac's default input | a microphone's name, e.g. "MacBook Pro Microphone"
 
 [behavior]
 pause_music = false
@@ -669,8 +669,6 @@ def _parse_setting(setting: str, raw: str) -> tuple[str, str, str, object, str |
         return section, key, field, value, str(value)
     if field == "hotkey":
         raw = _hotkey_value(raw)
-    if field == "input_device":
-        raw = raw.strip()
     # A JSON string is a TOML basic string; ensure_ascii would write an emoji
     # as a surrogate pair, which TOML rejects.
     return section, key, field, raw, json.dumps(raw, ensure_ascii=False)

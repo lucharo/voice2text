@@ -80,7 +80,7 @@ url = "http://localhost:11434"
 | `cleanup.apps.<app>` | `none`, `cleanup` (or `default` in `v2t config set` to clear) | Override processing mode for an app name or bundle ID (case-insensitive) |
 | `hotkey.key` | `fn`, `cmd_r`, `cmd_l`, `alt_r`, `alt_l`, `ctrl_r`, `ctrl_l`, or a [custom shortcut](#dictation-shortcut) | Dictation key |
 | `audio.sample_rate` | Positive integer in Hz | Recording sample rate |
-| `audio.device` | CoreAudio UID or device name (blank = system default) | Pin a specific microphone; falls back to system default if disconnected |
+| `audio.device` | A microphone's name, or its Core Audio ID; blank for the Mac's default input | The microphone v2t records with. While it is not connected, v2t records with the default input and says so. The wake phrase always listens through the Mac's own microphone |
 | `behavior.pause_music` | Boolean | Pause media; requires `nowplaying-cli` |
 | `behavior.save_history` | Boolean | Save [transcription history](../guide.md#history) |
 | `behavior.keep_last_audio` | Boolean | Keep recent recordings (`run/recordings/` and `run/last-recording.wav`) |

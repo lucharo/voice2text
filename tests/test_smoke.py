@@ -6078,7 +6078,7 @@ class V2TSmokeTests(unittest.TestCase):
             with (
                 mock.patch.object(app, "_frontmost_app", return_value=frontmost),
                 mock.patch.object(voice, "paste_to_cursor", side_effect=pasted.append),
-                mock.patch.object(voice, "_open_stream", side_effect=lambda _r: setattr(voice, "recording", True) or (0.0, 0.0, 0.0)),
+                mock.patch.object(voice, "_open_stream", side_effect=lambda *_: setattr(voice, "recording", True) or (0.0, 0.0, 0.0)),
                 mock.patch.object(voice, "_close_stream"),
                 mock.patch.object(voice, "_devices_current", return_value=True),
                 mock.patch.object(voice, "_nominal_rate_changed", return_value=False),
