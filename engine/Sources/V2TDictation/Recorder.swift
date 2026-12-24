@@ -100,7 +100,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   }
 
   private func loaded(_ problem: String?) {
-    if state == .idle, let problem { return publish(.error, problem) }
+    if let problem, state == .idle || self.problem == Self.noKeys { return publish(.error, problem) }
     if state == .idle || state == .transcribing { publish(state) }  // which no longer says it loads
   }
 

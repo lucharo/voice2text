@@ -460,14 +460,18 @@ import V2TCore
       #expect(desk.mac.events == [gone])
     }
     try await withDesk { desk in  // another error stays
-      desk.use(desk.equipment(speech: Task { throw Failed(description: "no disk") }))
-      try await desk.reaches("error")
+      let load = Gate(), problem: JSONValue = "The speech model did not load: no disk"
+      desk.use(desk.equipment(speech: Task { await load.pass(); throw Failed(description: "no disk") }))
+      try await eventually("it loads") { desk.status["stt_loading"] == true }
       for _ in 1...9 { desk.recorder.hotkey(isOn: false) }
+      try await desk.reaches("error")
+      await load.open()
+      try await eventually("its load failed") { desk.status["error"] == problem }
       desk.recorder.hotkey(isOn: true)
       let isChecked = Gate()
       desk.whenDone { Task { await isChecked.open() } }
       await isChecked.pass()
-      #expect(desk.status["error"] == "The speech model did not load: no disk")
+      #expect(desk.status["error"] == problem)
     }
   }
 }
