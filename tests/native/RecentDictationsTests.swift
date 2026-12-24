@@ -247,14 +247,14 @@ func runTests() {
         var whilePasting: (String?, Bool)?
         let livePaster = RecentDictationsPaster(
             pasteboard: LivePasteboardClient(own), canPostPaste: { true },
-            postCommandV: { whilePasting = (own.string(forType: .string), own.types?.contains(marked) == true) },
+            postCommandV: { whilePasting = (own.string(forType: .string), own.types?.first == marked) },
             scheduleRestore: { _, work in
                 restoreOwn = work
                 return {}
             }
         )
         livePaster.paste("dictated")
-        check(whilePasting?.0 == "dictated" && whilePasting?.1 == true, "pasted text is marked as passing through")
+        check(whilePasting?.0 == "dictated" && whilePasting?.1 == true, "pasted text is marked as passing through before it is there")
         restoreOwn?()
         check(own.string(forType: .string) == "mine" && own.types?.contains(marked) == false, "what was there is not")
         livePaster.copy("copied")

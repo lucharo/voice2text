@@ -195,9 +195,8 @@ final class LivePasteboardClient: RecentPasteboardClient {
     @discardableResult
     func passThrough(_ string: String) -> Bool {
         pasteboard.prepareForNewContents(with: .currentHostOnly)  // not on the user's other devices either
-        guard pasteboard.setString(string, forType: .string) else { return false }
-        pasteboard.setString("", forType: Self.passingThrough)
-        return true
+        pasteboard.setString("", forType: Self.passingThrough)  // first: a manager may look at any moment
+        return pasteboard.setString(string, forType: .string)
     }
 
     func clearContents() {

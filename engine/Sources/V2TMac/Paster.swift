@@ -52,6 +52,7 @@ public final class Paster: @unchecked Sendable {  // what changes is touched on 
     let items = try contents()
     guard isWanted() else { return }
     clipboard.prepareForNewContents(with: .currentHostOnly)
+    clipboard.setString("", forType: .passingThrough)  // first: a manager may look at any moment
     let isWritten = clipboard.setString(text, forType: .string), until = DispatchTime.now() + restoreAfter
     let change = clipboard.changeCount
     replaced = Replaced(items: items, change: change, lease: lease, until: until)
@@ -59,7 +60,6 @@ public final class Paster: @unchecked Sendable {  // what changes is touched on 
       restore()
       throw Failure(description: "could not write to the clipboard")
     }
-    clipboard.setString("", forType: .passingThrough)
     press()
     queue.asyncAfter(deadline: until) { [self] in
       if replaced?.change == change { restore() }

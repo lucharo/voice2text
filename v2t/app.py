@@ -2886,9 +2886,9 @@ class VoiceToText:
 
         try:
             pasteboard.prepareForNewContentsWithOptions_(THIS_MAC_ONLY)
+            pasteboard.setString_forType_("", PASSING_THROUGH)  # first: a manager may look at any moment
             if not pasteboard.setString_forType_(text, text_type):
                 raise RuntimeError("could not write to the clipboard")
-            pasteboard.setString_forType_("", PASSING_THROUGH)
             dictated_change = pasteboard.changeCount()
             press()
         except BaseException:

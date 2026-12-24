@@ -4781,8 +4781,9 @@ class V2TSmokeTests(unittest.TestCase):
         voice.restore_clipboard()
         seen.append((dict(board.items[0].data), board.options))
 
+        self.assertEqual(list(seen[0][0])[0], "org.nspasteboard.TransientType", "the text is never there without it")
         self.assertEqual(seen, [
-            ({board.TEXT: "dictated", "org.nspasteboard.TransientType": ""}, only_this_mac),
+            ({"org.nspasteboard.TransientType": "", board.TEXT: "dictated"}, only_this_mac),
             ({board.TEXT: "copied earlier"}, 0),
             ({board.TEXT: "hunter2", password: ""}, only_this_mac),
         ])

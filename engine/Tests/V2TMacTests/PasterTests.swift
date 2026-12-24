@@ -67,7 +67,7 @@ private final class Screen: @unchecked Sendable {
     copy("mine")
     try await paster.paste("dictated") { true }
     paster.settle()
-    #expect(screen.types.map { $0.contains(marked) } == [true])
+    #expect(screen.types.map(\.first) == [marked], "before the text, so that is never there without it")
     #expect(holdsWhatWasCopied("mine") && clipboard.types?.contains(marked) == false)
   }
 
