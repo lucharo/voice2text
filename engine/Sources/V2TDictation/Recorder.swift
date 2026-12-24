@@ -71,6 +71,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       let old = equipment
       equipment = make(old, writing)
       if equipment.notice != old.notice { warning = equipment.notice }
+      if equipment.settings.recordingsKept == 0 { recordings.deleteAll() }  // now, not at the next dictation
       // one replaced before any dictation used it need not load any more
       if old.speech != equipment.speech, old.speech != inUse?.speech { old.speech.cancel() }
       if old.cleaner != equipment.cleaner, old.cleaner != inUse?.cleaner { old.cleaner?.cancel() }

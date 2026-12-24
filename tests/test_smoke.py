@@ -2180,6 +2180,19 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
         self.assertFalse(kept.with_suffix(".wav.tmp").exists())
 
+    def test_turning_off_kept_recordings_deletes_them_at_once(self):
+        config.ensure_dirs()
+        for setting, value in (("behavior.keep_last_audio", False), ("behavior.keep_audio_count", 0)):
+            voice, _events, _states = self._running_voice()
+            voice._keep_audio(np.zeros((8, 1), dtype=np.float32))
+            self._apply(voice, **{"behavior.save_history": False})
+            self.assertEqual(len(config.kept_recordings()), 1, "another setting deletes nothing")
+
+            self._apply(voice, **{setting: value})
+
+            self.assertEqual((config.kept_recordings(), config.last_audio_path().exists()), ([], False), setting)
+            config.set_value("behavior.keep_last_audio", "true")
+
     def test_keep_last_audio_off_writes_no_wav_and_removes_an_old_one(self):
         lock = config.acquire_instance_lock()
         self.addCleanup(lock.close)

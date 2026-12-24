@@ -1413,6 +1413,7 @@ class VoiceToText:
             return
         if any(name.startswith("wake_") for name in changed):
             self._start_wake()  # on, off, or listening for a new phrase
+        self._drop_kept_audio()
         with self.lifecycle_lock:
             self.reloading = False
         self._set_state("idle")
@@ -1966,16 +1967,14 @@ class VoiceToText:
         )
         return resample_runs(audio, runs, expected)
 
-    def _keep_audio(self, audio: np.ndarray) -> None:
-        """Keep the last `keep_audio_count` recordings in run/recordings/ (owner-only,
-        tagged with the history row id once recorded) and hardlink the latest as
-        run/last-recording.wav, so any recent dictation that came out cut or wrong can
-        be transcribed again with `v2t transcribe`. Never fatal."""
-        last_path = config.last_audio_path()
+    def _drop_kept_audio(self) -> bool:
+        """With the settings keeping no recordings, delete those there are; whether they keep none. Called at each
+        dictation, at the start and as the settings change: who turns them off expects them gone, not at the next one."""
+        if self.cfg.keep_last_audio and self.cfg.keep_audio_count > 0:
+            return False
         rec_dir = config.recordings_dir()
-        keep_count = self.cfg.keep_audio_count if self.cfg.keep_last_audio else 0
-        if keep_count <= 0:
-            last_path.unlink(missing_ok=True)
+        try:
+            config.last_audio_path().unlink(missing_ok=True)
             if rec_dir.is_dir():
                 for entry in rec_dir.iterdir():
                     if entry.is_file() and (
@@ -1986,9 +1985,22 @@ class VoiceToText:
                     rec_dir.rmdir()
                 except OSError:
                     pass
-            self.kept_audio = None
-            self.kept_audio_ts = None
+        except OSError as error:
+            logger.warning(f"Could not delete the kept recordings: {error}")
+        self.kept_audio = None
+        self.kept_audio_ts = None
+        return True
+
+    def _keep_audio(self, audio: np.ndarray) -> None:
+        """Keep the last `keep_audio_count` recordings in run/recordings/ (owner-only,
+        tagged with the history row id once recorded) and hardlink the latest as
+        run/last-recording.wav, so any recent dictation that came out cut or wrong can
+        be transcribed again with `v2t transcribe`. Never fatal."""
+        if self._drop_kept_audio():
             return
+        last_path = config.last_audio_path()
+        rec_dir = config.recordings_dir()
+        keep_count = self.cfg.keep_audio_count
         temp_path = None
         last_temp = last_path.with_suffix(".wav.tmp")
         try:
@@ -3598,6 +3610,7 @@ class VoiceToText:
         signal.signal(signal.SIGUSR1, self.request_undo)
         try:
             self._engine_activity = priority.begin_activity("Voice2Text push-to-talk engine")
+            self._drop_kept_audio()
             self.warmup()
             self.startup_complete = True
             self._set_state("idle")

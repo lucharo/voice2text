@@ -186,7 +186,7 @@ struct Dictation {
   // MARK: what is kept
 
   private func keep(_ samples: [Float], from date: Date) -> URL? {
-    do { return try recorder.recordings.keep(samples, from: date, count: settings.keepLastAudio ? settings.keepAudioCount : 0) } catch {
+    do { return try recorder.recordings.keep(samples, from: date, count: settings.recordingsKept) } catch {
       log("Could not keep the recording's audio: \(error)")
       return nil
     }

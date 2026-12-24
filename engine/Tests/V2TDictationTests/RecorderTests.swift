@@ -310,6 +310,7 @@ import V2TCore
       try "Qwen\n".write(to: desk.folder.dictionary, atomically: true, encoding: .utf8)
       _ = try Recordings(in: desk.folder).keep([0.1], from: Date(), count: 1)
       desk.use(desk.equipment(settings))
+      try await eventually("those there are go at once") { Recordings(in: desk.folder).all().isEmpty }
       desk.mac.bringToFront("Terminal")
       try await desk.dictate(speech(1...1))
       try await desk.reaches("idle")
