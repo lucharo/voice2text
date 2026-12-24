@@ -485,7 +485,9 @@ final class KeyboardView: UIView {
         }
       case .page:
         // at once, as Apple's: the finger may slide on to a mark and type it
-        apply(arbiter.turnPage(id, time: touch.timestamp))
+        let typed = arbiter.turnPage(id, time: touch.timestamp)
+        if let log { logTypedEarly(typed, by: track, id, to: log, at: touch.timestamp) }
+        apply(typed)
         track.cameFrom = layout.page
         delegate?.keyboardView(self, action: key.action)
         track.rest = layout.key(at: p) ?? key
@@ -627,10 +629,7 @@ final class KeyboardView: UIView {
   private func logLift(_ track: Track, _ touch: UITouch, mode: TouchArbiter<ObjectIdentifier>.Mode? = nil, verdict: String? = nil,
                        path: [CGPoint], events: [TouchArbiter<ObjectIdentifier>.Event] = [], id: ObjectIdentifier? = nil) {
     guard let log = debugLog else { return }
-    for case .tapped(let key, let at, let other) in events where other != id {
-      log.log("rollover", [.init("n", .i(tracks[other]?.number ?? 0)), .init("key", .s(key.id)), .init("p", .pt(at)),
-                           .init("by", .i(track.number))], at: touch.timestamp)
-    }
+    logTypedEarly(events, by: track, id, to: log, at: touch.timestamp)
     let p = touch.location(in: self)
     let v: String = verdict ?? {
       switch mode {
@@ -656,6 +655,15 @@ final class KeyboardView: UIView {
                    .init("p", .pt(p)), .init("ms", .d((touch.timestamp - track.began) * 1000)),
                    .init("travel", .d(Double(hypot(p.x - start.x, p.y - start.y)))), .init("verdict", .s(v)),
                    .init("path", .list(KeyboardDebugLog.sample(path + [p], limit: 24).map { .pt($0) }))], at: touch.timestamp)
+  }
+
+  /// The debug log's "rollover" line for each finger typed while still down: a newer one lifted, or landed on a page key.
+  private func logTypedEarly(_ events: [TouchArbiter<ObjectIdentifier>.Event], by track: Track, _ id: ObjectIdentifier?, to log: KeyboardDebugLog,
+                             at time: TimeInterval) {
+    for case .tapped(let key, let at, let other) in events where other != id {
+      log.log("rollover", [.init("n", .i(tracks[other]?.number ?? 0)), .init("key", .s(key.id)), .init("p", .pt(at)),
+                           .init("by", .i(track.number))], at: time)
+    }
   }
 
   /// Takes down a finger's balloon, pressed look and timer.

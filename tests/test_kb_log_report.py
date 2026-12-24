@@ -685,6 +685,97 @@ class ExerciseTests(unittest.TestCase):
         self.assertIn(f"    {gate}: 2\n    none: 1", text)
         self.assertEqual(rep.json_report(r)["lost_touches"], {"by": {gate: 2, "none": 1}, "cancelled": 2})
 
+    def letters(self, word, before, t=0, n0=1, sent=None):
+        """A word typed with the app's text length on each key line; `before` is one length per letter."""
+        ev = []
+        for i, (ch, had) in enumerate(zip(word, before)):
+            ev += [{"t": t, "e": "down", "n": n0 + i, "key": f"letters-{ch}", "fingers": 1},
+                   {"t": t + 40, "e": "up", "n": n0 + i, "verdict": "tap", "key": f"letters-{ch}", "liftKey": f"letters-{ch}"},
+                   {"t": t + 40, "e": "key", "text": ch, "search": False, "before": had}]
+            if sent is None or i in sent:
+                ev.append({"t": t + 41, "e": "ins", "text": ch})
+            t += 150
+        return ev
+
+    def funnel(self, ev):
+        return rep.json_report(rep.analyse(ev))["touch_to_letter"]
+
+    def test_letters_are_followed_from_the_touch_to_the_app(self):
+        ev = [{"t": 0, "e": "appear"}] + self.letters("ab", [0, 1])
+        ev += [{"t": 400, "e": "down", "n": 3, "key": "letters-c"}, {"t": 410, "e": "down", "n": 4, "key": "letters-d"},
+               {"t": 420, "e": "rollover", "n": 3, "key": "letters-c", "by": 4}, {"t": 420, "e": "up", "n": 4, "verdict": "tap", "key": "letters-d"},
+               {"t": 420, "e": "key", "text": "c", "before": 2}, {"t": 420, "e": "ins", "text": "c"},
+               {"t": 420, "e": "key", "text": "d", "before": 3}, {"t": 420, "e": "ins", "text": "d"},
+               {"t": 430, "e": "up", "n": 3, "verdict": "rolled", "key": "letters-c"},
+               # slid onto a letter that is then never typed; a key that types nothing in the app; iOS takes one away
+               {"t": 500, "e": "down", "n": 5, "key": "shift"}, {"t": 540, "e": "up", "n": 5, "verdict": "slide", "key": "shift", "liftKey": "letters-e"},
+               {"t": 600, "e": "down", "n": 6, "key": "letters-f"}, {"t": 640, "e": "up", "n": 6, "verdict": "accent", "key": "letters-f"},
+               {"t": 640, "e": "key", "text": "f", "before": 4},
+               {"t": 700, "e": "down", "n": 7, "key": "letters-g"}, {"t": 720, "e": "up", "n": 7, "verdict": "cancelled", "key": "letters-g"},
+               {"t": 800, "e": "down", "n": 8, "key": "space"}, {"t": 840, "e": "up", "n": 8, "verdict": "tap", "key": "space"},
+               {"t": 840, "e": "act", "a": "space"}, {"t": 840, "e": "ins", "text": " "},
+               {"t": 850, "e": "lost", "p": [1, 1], "cancelled": True, "by": ""},
+               {"t": 900, "e": "down", "n": 9, "key": "letters-h"}, {"t": 2000, "e": "appear"}]
+        self.assertEqual(self.funnel(ev), {"touches": 9, "never_reached_keys": 1, "cancelled": 1, "no_lift": 1, "letters_due": 6,
+                                           "letters_typed": 5, "not_sent": 1, "app_checks": 4, "not_in_app": 0, "app_unclear": 0})
+        self.assertIn("From touch to letter\n  9 touches reached the keys, 1 did not; iOS cancelled 1, 1 have no lift\n"
+                      "  6 letters due, 5 typed, 1 of those not sent to the app; 0 not in the app's text (looked 4 times, 0 unclear)",
+                      rep.text_report(rep.analyse(ev)))
+
+    def test_the_keys_that_turn_the_page_owe_no_letter(self):
+        ev = []
+        for i, key in enumerate(("numbers", "symbols", "numbers-right", "symbols-right", "page", "shift", "numbers-5", "letters-.com", "symbols--")):
+            ev += [{"t": i * 100, "e": "down", "n": i, "key": key}, {"t": i * 100 + 40, "e": "up", "n": i, "verdict": "tap", "key": key}]
+        self.assertEqual(self.funnel(ev)["letters_due"], 3)
+
+    def test_the_last_touch_and_letter_of_a_log_count_too(self):
+        ev = self.letters("ab", [0, 1], sent={0}) + [{"t": 400, "e": "down", "n": 3, "key": "letters-c"}]
+        f = self.funnel(ev)
+        self.assertEqual((f["not_sent"], f["no_lift"]), (1, 1))
+        f = self.funnel(ev + [{"t": 900, "e": "appear"}, {"t": 950, "e": "disappear"}])  # counted once
+        self.assertEqual((f["not_sent"], f["no_lift"]), (1, 1))
+
+    def test_the_cursor_moved_back_right_after_a_letter_is_unclear_not_missing(self):
+        ev = self.letters("ab", [0, 1]) + [{"t": 300, "e": "host", "kind": "selection", "chars": 1}]
+        f = self.funnel(ev + self.letters("cd", [1, 2], t=400, n0=3))
+        self.assertEqual((f["not_in_app"], f["app_unclear"]), (0, 1))
+        ev[-1]["kind"] = "text"  # the app's own text is a letter short, and stays so
+        f = self.funnel(ev + self.letters("cd", [1, 2], t=400, n0=3))
+        self.assertEqual((f["not_in_app"], f["app_unclear"]), (1, 0))
+
+    def missing(self, ev):
+        f = self.funnel(ev)
+        return f["not_in_app"], f["app_checks"]
+
+    def test_a_letter_the_app_did_not_keep_is_counted_once(self):
+        self.assertEqual(self.missing(self.letters("hello", [10, 11, 11, 12, 13])), (1, 4))
+        self.assertEqual(self.missing(self.letters("hello", [10, 11, 12, 13, 14])), (0, 4))
+
+    def test_an_app_that_is_a_letter_behind_loses_nothing(self):
+        self.assertEqual(self.missing(self.letters("hello", [10, 11, 11, 13, 14])), (0, 4))
+        self.assertEqual(self.missing(self.letters("hellos", [10, 11, 11, 12, 13, 15])), (0, 5))  # behind for longer, then caught up
+
+    def test_the_apps_own_changes_are_not_missing_letters(self):
+        typed = self.letters("ab", [50, 51])
+        for name, between, before in (
+            ("the user moves the cursor back", [{"t": 5000, "e": "host", "kind": "selection", "chars": 50}], [50, 51]),
+            ("the app sends the message", [{"t": 400, "e": "host", "kind": "text", "chars": 0}], [0, 1]),
+            ("our own cursor drag", [{"t": 400, "e": "cursor", "by": -2}], [50, 51]),
+            ("another field", [{"t": 400, "e": "field"}], [50, 51]),
+            ("a delete", [{"t": 400, "e": "act", "a": "delete"}, {"t": 400, "e": "del"}], [51, 52]),
+            ("an emoji", [{"t": 400, "e": "ins", "text": "👍🏽"}], [53, 54]),
+            ("a long text's capped count", [{"t": 400, "e": "host", "kind": "text", "chars": 160}], [52, 53]),
+            ("an app that does not say", [{"t": 400, "e": "key", "text": "x", "before": -1}, {"t": 400, "e": "ins", "text": "x"}], [52, 53]),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.missing(typed + between + self.letters("cde", before + [before[1] + 1], t=6000, n0=3))[0], 0)
+
+    def test_a_log_from_before_the_lengths_says_so(self):
+        e, _ = typed(0, "teh")
+        r = rep.analyse(e)
+        self.assertEqual(rep.json_report(r)["touch_to_letter"]["app_checks"], 0)
+        self.assertIn("the app's text was not logged", rep.text_report(r))
+
     def test_frame_periods_by_the_phone_state(self):
         ev = [{"t": 0, "e": "appear", "lowPower": False, "thermal": "nominal"},
               {"t": 10, "e": "frame", "kind": "key", "fromLift": 40, "fromEdit": 20, "period": 8.33},

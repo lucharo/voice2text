@@ -837,7 +837,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?) {
     typedSinceHost = true
-    dlog("key", [.init("text", .s(text)), .init("p", point.map { .pt($0) } ?? .null), .init("search", .b(emojiSearch != nil))])
+    // `before`: how much text the app has before this letter, which shows one it did not keep; -1 when it won't say
+    dlog("key", [.init("text", .s(text)), .init("p", point.map { .pt($0) } ?? .null), .init("search", .b(emojiSearch != nil)),
+                 .init("before", .i(textDocumentProxy.documentContextBeforeInput?.count ?? -1))])
     if let s = emojiSearch {
       s.type(text)
       let back = v.layout.page != .letters && text == "'"
