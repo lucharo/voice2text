@@ -27,7 +27,7 @@ struct Panel<C: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18 * k, style: .continuous)
         content.frame(width: width * k)
-            .background(shape.fill(scheme == .dark ? Color(white: 0.13).opacity(0.72) : Color.white.opacity(0.62)))
+            .background(shape.fill(scheme == .dark ? Color(white: 0.10).opacity(0.42) : Color.white.opacity(0.38)))
             .glassEffect(.regular, in: shape)
             .overlay(shape.strokeBorder(Color.white.opacity(scheme == .dark ? 0.14 : 0.5), lineWidth: 1))
             .shadow(color: .black.opacity(0.28), radius: 18 * k, y: 8 * k)
@@ -43,7 +43,8 @@ struct Card<C: View>: View {
 }
 struct AppIcon: View {
     var size: CGFloat = 32
-    var body: some View { Image(nsImage: icon).resizable().interpolation(.high).frame(width: size * k, height: size * k) }
+    var body: some View { Image(nsImage: icon).resizable().interpolation(.high).frame(width: size * k, height: size * k)
+        .overlay(RoundedRectangle(cornerRadius: size * 0.2 * k, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 1).padding(size * 0.09 * k)) }
 }
 struct Head: View {
     var body: some View {
@@ -205,5 +206,5 @@ for (i, name) in [NSAppearance.Name.aqua, .darkAqua].enumerated() {
     w.contentView = NSHostingView(rootView: Scene().environment(\.colorScheme, i == 0 ? .light : .dark))
     w.orderFrontRegardless(); windows.append(w)
 }
-print("screen", NSScreen.main!.frame, NSScreen.main!.backingScaleFactor)
+DispatchQueue.main.asyncAfter(deadline: .now() + 2) { FileManager.default.createFile(atPath: CommandLine.arguments[3], contents: nil) }
 app.run()
