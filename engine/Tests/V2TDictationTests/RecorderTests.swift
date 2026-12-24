@@ -408,6 +408,18 @@ import V2TCore
     }
   }
 
+  @Test func saysThatThereIsNoMicrophoneWhenItWentBeforeTheKeyWasHeldForLong() async throws {
+    try await withDesk { desk in
+      desk.hand.wait(10)
+      desk.hand.press()
+      try await eventually("the microphone is open") { desk.microphone.isOpen }
+      desk.microphone.move(to: nil)
+      desk.hand.wait(1)
+      try await desk.reaches("recording")
+      try await eventually("the notice") { desk.status["notice"] == "No microphone, trying again" }
+    }
+  }
+
   @Test func saysWhichMicrophoneStandsInForAMissingOne() async throws {
     try await withDesk { desk in
       desk.microphone.miss(insteadOf: "MacBook Pro Microphone")
