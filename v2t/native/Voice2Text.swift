@@ -1170,10 +1170,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     }
 
     private func tiles(speech: String, cleanup: String, microphone: String) -> [MenuPanelContent.Tile] {
-        // the name the picker gives the model; the engine's own when its launch options may override the picker's
-        let isOverridden = status["reload"] as? Bool == false
+        // the name the picker gives the model; the engine's own when it runs with other settings than the picker's
         func name(_ picker: String, _ running: String) -> String {
-            if isOverridden, !running.isEmpty { return running }
+            if !engineCanReload, !running.isEmpty { return running }
             let chosen = Self.currentLabel(models[picker] as? [[String: Any]] ?? [])
             return chosen.isEmpty ? running : chosen
         }
@@ -1229,8 +1228,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         }
         panel.takesKeyboard = { [weak self] in
             guard let self else { return true }
-            // a dictation can also wait for a model that is still loading
-            return !Self.activeDictationPhases.contains(phase) && !phase.hasPrefix("loading-")
+            // a dictation can also wait for a model that is still loading, and an engine asked to stop or restart
+            // pastes the one in hand first
+            return !Self.activeDictationPhases.contains(phase) && !phase.hasPrefix("loading-") && !["stopping", "starting"].contains(phase)
         }
         panel.shortcuts = { [weak self] in self?.menu }
         panel.model.perform = { [weak self] action in
