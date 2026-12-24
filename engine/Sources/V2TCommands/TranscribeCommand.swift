@@ -15,7 +15,7 @@ struct ModelOptions: ParsableArguments {
   func settings(_ console: Console) throws -> (StoreFolder, Settings) {
     var folder = console.folder
     if let config {
-      folder.config = URL(fileURLWithPath: config)
+      folder.config = URL(typed: config)
       guard FileManager.default.fileExists(atPath: folder.config.path) else { throw ValidationError("There is no \(config).") }
     }
     var settings = try Settings.read(in: folder)
@@ -50,7 +50,7 @@ struct TranscribeCommand: AsyncParsableCommand {
     let console = Console.current, models = try console.offeredModels(), cleans = clean || mode != nil
     var (folder, settings) = try options.settings(console)
     if let mode { settings.mode = mode.rawValue }
-    let urls = files.map { URL(fileURLWithPath: $0) }
+    let urls = files.map(URL.init(typed:))
     let missing = zip(files, urls).filter { (try? $1.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != false }.map(\.0)
     guard missing.isEmpty else { throw console.end("v2t transcribe: no such file: \(missing.joined(separator: ", "))") }
 
