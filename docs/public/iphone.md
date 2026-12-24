@@ -35,7 +35,7 @@ The app picks the default for you, by asking iOS whether the device can run Appl
 | This device | Speech model | Cleanup |
 | --- | --- | --- |
 | Can run Apple Intelligence | Cohere Transcribe 2 Nano (454 MB download) | Apple Intelligence, when it is turned on in Settings |
-| Cannot (iPhone 15 and 15 Plus, the iPhone 13 and 14 families, SE 3rd generation) | NVIDIA Parakeet TDT 0.6B v3 (630 MB download) | Only your dictionary's replacements, or **Faster cleanup** once you download it in Advanced |
+| Cannot (iPhone 15 and 15 Plus, the iPhone 13 and 14 families, SE 3rd generation) | NVIDIA Parakeet TDT 0.6B v3 (630 MB download) | Only your dictionary's replacements, or **Faster cleanup** once you pick it in **Settings** › **Tidy punctuation** |
 | iPhone 11 and 12 families, SE 2nd generation | None: dictation is not supported yet | None |
 
 Older phones get Parakeet, which makes a few more mistakes (see
@@ -70,9 +70,9 @@ step you skip stays at the top of **Try** with the button that finishes it, and 
 up** until it is done. Afterwards, **Settings** › **Advanced** › **Permissions** shows whether the keyboard, Full
 Access and the microphone are on. While the microphone is off, **Try** says so, with a button to turn it on.
 
-**Settings** is a few rows, each opening one page with nothing under it: **Dictation** (**Keep the mic ready** and
-**Tidy punctuation**), **Keyboard** (**Languages**, **Dictate with** and the emoji skin tone), **Notes** (the Action button and **Send
-notes**), **My details** (your name, emails, phone numbers and address, for forms), **Advanced** (permissions, the microphone, the models and storage) and **About**. TestFlight builds add
+**Settings** starts with **Keep the mic ready** and **Tidy punctuation**. The rows under them each open one page with
+nothing under it: **Keyboard** (**Languages**, **Dictate with** and the emoji skin tone), **Notes** (the Action button and **Send
+notes**), **My details** (your name, emails, phone numbers and address, for forms), **Advanced** (permissions, the microphone, the speech model and storage) and **About**. TestFlight builds add
 **Developer**.
 
 <figure markdown>
@@ -192,7 +192,7 @@ waits. Turning the setting off keeps waiting notes on the device.
 ### The microphone session
 
 The keyboard dictates through it. Dictating turns it on when it is off (it opens v2t once), or
-turn it on yourself with **Keep the mic ready**, in v2t's **Settings** › **Dictation**.
+turn it on yourself with **Keep the mic ready**, in v2t's **Settings**.
 
 - iOS shows the orange microphone dot while the session is on. v2t keeps only what you say between
   starting a dictation and tapping Done or Cancel; it records and saves nothing else.
@@ -206,7 +206,7 @@ turn it on yourself with **Keep the mic ready**, in v2t's **Settings** › **Dic
 - The session turns off 15 minutes after your last dictation. Change that with **Keep the mic
   ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
   yourself, as below. A dictation still being transcribed by then is stopped with it.
-- To turn it off now, open v2t's **Settings** › **Dictation** and turn off **Keep the mic ready**. This also stops a dictation
+- To turn it off now, open v2t's **Settings** and turn off **Keep the mic ready**. This also stops a dictation
   still being transcribed, which is then lost. After that, dictating opens v2t again.
 
 ### What happens to your words
@@ -222,9 +222,9 @@ flowchart LR
   real iPhone 16 Pro dictations up to 17.8 minutes
   ([#122](https://github.com/lucharo/voice2text/issues/122#issuecomment-7680645816)), speech
   transcription stays at **0.16–0.20 s** after Done while cleanup takes **1.65–2.82 s** median
-  (about 90% of the wait). Turn it off with **Tidy punctuation**; the switch is greyed out
-  when Apple Intelligence is off or not ready, or when the device can't run it, and the line under it says what to do.
-- **Faster cleanup**, in **Advanced** › **Cleanup model**, is a second choice beside Apple
+  (about 90% of the wait). Turn it off with **Settings** › **Tidy punctuation**; **Apple Intelligence** is greyed out
+  in that menu when it is off or not ready, or when the device can't run it.
+- **Faster cleanup**, under **Tidy punctuation** too, is a second choice beside Apple
   Intelligence, which stays the default: a small open model (Qwen2.5 0.5B, 584 MB download) that
   cleans on the Neural Engine. On the same iPhone 16 Pro over 188 real dictations it took **1.13 s**
   per dictation against **2.53 s** for Apple Intelligence, faster on every one, but left 55% of "um"s
@@ -258,13 +258,13 @@ flowchart LR
   speak, the keyboard suggests in all of them, and **Keys** picks which language's keys show. Every language is
   QWERTY: Español adds ñ, and the iPad's return key is named in the language's own words. Hold a letter for its accents
   (é, ç, ñ).
-- **Storage**, in **Advanced**, shows the space the speech model and your dictations take, with **Delete speech
-  model** and **Clear History**. History keeps text only. A recording is kept only until it is
+- **Storage**, in **Advanced**, shows the space the speech model, **Faster cleanup** and your dictations take, with a button to
+  delete each. History keeps text only. A recording is kept only until it is
   transcribed: if you leave mid-dictation and iOS closes the keyboard before the text is ready, History
   shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it.
 
 <figure markdown>
-  ![Cleanup model with Apple Intelligence ticked and Faster cleanup under it, then Storage: the speech model at 1.35 GB with Delete speech model, and Dictations with the line Text, and recordings not transcribed yet, then Clear History](images/iphone/storage.png){ width="340" }
+  ![Storage: the speech model at 1.35 GB with Delete speech model, and Dictations with the line Text, and recordings not transcribed yet, then Clear History](images/iphone/storage.png){ width="340" }
   <figcaption>Settings › Advanced: Storage, under the models. Sizes are the Simulator's; a phone's may differ.</figcaption>
 </figure>
 
@@ -371,10 +371,9 @@ until it says the model is ready, then go back to your app and dictate again.
 **The speech model shows an error, or "The speech model didn't load".** The download needs a network
 connection. Tap **Try again** once you're online.
 
-**Tidy punctuation is greyed out.** If it says this device can't run Apple
-Intelligence, cleanup will never be available on it: you get the words as heard, plus your
-replacements. Otherwise Apple Intelligence is off or still downloading. Turn it on in Settings ›
-Apple Intelligence & Siri, then reopen v2t. Until then you get the words as heard, plus your
+**Apple Intelligence is greyed out in Tidy punctuation.** If it says this device can't run it, pick **Faster
+cleanup** instead. Otherwise Apple Intelligence is off or still downloading: turn it on in Settings ›
+Apple Intelligence & Siri, then reopen v2t. With **Tidy punctuation** off you get the words as heard, plus your
 replacements.
 
 **Apple's keyboard appears instead of v2t's.** iOS does that in password and phone-number fields and

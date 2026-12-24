@@ -8,7 +8,7 @@ struct Recommendation: Equatable {
   /// The model itself is chosen in V2TSpeech, which other apps share.
   typealias Speech = SpeechEngine.Model
   /// What tidies a dictation. `choose` gives the device's own (Apple Intelligence or none); the app swaps in
-  /// `localModel` when the user downloaded Qwen2.5 0.5B in Advanced (#343, `LocalCleanupService.cleanup(for:)`).
+  /// `localModel` when the user downloaded Qwen2.5 0.5B (#343, `LocalCleanupService.cleanup(for:)`).
   enum Cleanup: String { case appleIntelligence, dictionaryOnly, localModel }
   /// What dictation this device gets (the owner's tiers, 2026-11-12: "Tiers now, measure next").
   enum Tier: String {
@@ -39,14 +39,6 @@ struct Recommendation: Equatable {
   /// The downloaded cleanup, as the user sees it: what it is, not the model's name (Luis's "faster" choice, #343);
   /// the model, Qwen2.5 0.5B (V2TLocalCleanup's `LocalCleanupModel.qwen25.displayName`), is named in its detail line.
   static let localCleanupName = "Faster cleanup"
-
-  /// Why the cleanup switch is greyed out, and what to do about it.
-  var cleanupUnavailable: String {
-    if tier == .notSupported { return "This \(deviceName) can't run Apple Intelligence." }
-    return appleIntelligenceCompatible
-      ? "Turn on Apple Intelligence in iOS Settings, or download \(Self.localCleanupName) in Advanced."
-      : "This \(deviceName) can't run Apple Intelligence. Download \(Self.localCleanupName) in Advanced."
-  }
 
   /// Shown instead of the model download on a device whose tier is not supported, and on the screen the
   /// keyboard's mic opens there.
