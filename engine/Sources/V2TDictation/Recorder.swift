@@ -100,7 +100,15 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
 
   private func loaded(_ problem: String?) {
     if state == .idle, let problem { return publish(.error, problem) }
-    if state == .idle || state == .transcribing { publish(state) }  // which no longer says it loads
+    publish(state, self.problem)  // which no longer says it loads
+  }
+
+  /// The state while `take` waits for one of its own models to load.
+  private var loadingState: String? {
+    guard state == .transcribing, let take, let inUse else { return nil }
+    if isLoading.speech, inUse.speech == equipment.speech { return "loading-stt" }
+    if isLoading.cleaner, inUse.cleaner == equipment.cleaner, inUse.cleans(take.app) { return "loading-cleanup" }
+    return nil
   }
 
   /// Does `action` once nothing is recorded, written or can come back. From then on nothing is recorded.
@@ -262,10 +270,10 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     guard !hasStopped else { return }
     (state, problem) = (isStopping ? .stopping : new, error)
     defer { checkDone() }
-    let settings = equipment.settings, isWaiting = state == .transcribing && (isLoading.speech || isLoading.cleaner)
+    let settings = equipment.settings
     var status: [String: JSONValue] = [
       "pid": .int(Int64(ProcessInfo.processInfo.processIdentifier)),
-      "state": .text(isWaiting ? isLoading.speech ? "loading-stt" : "loading-cleanup" : state.rawValue),
+      "state": .text(loadingState ?? state.rawValue),
       "stt": .text(equipment.speechLabel), "cleanup": .text(equipment.cleaner == nil ? "off" : equipment.cleanerLabel),
       "mode": .text(settings.mode), "streaming": true, "live_transcript": .bool(settings.liveTranscript),
       "reload": true, "restart_signal": "USR2",  // the signals this engine takes, for the app
