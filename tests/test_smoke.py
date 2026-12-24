@@ -206,6 +206,10 @@ class V2TSmokeTests(unittest.TestCase):
         notify = mock.patch.object(app, "_notify")
         notify.start()
         self.addCleanup(notify.stop)
+        # Nor save its recordings as they go on, on a thread that outlives it: tests/test_unfinished.py's part.
+        saving = mock.patch.object(app.unfinished, "Saving")
+        saving.start()
+        self.addCleanup(saving.stop)
         # Host frontmost app varies across dev Macs (Terminal, Ghostty, fluide):
         # isolate tests from whatever window has focus; per-app tests patch this explicitly.
         self.real_frontmost_app = app._frontmost_app

@@ -223,6 +223,11 @@ def recordings_dir() -> Path:
     return run_dir() / "recordings"
 
 
+def unfinished_dir() -> Path:
+    """The audio of the dictation under way, which a crash would lose (v2t/unfinished.py)."""
+    return run_dir() / "unfinished"
+
+
 _RECORDING_NAME = re.compile(
     r"^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)(?:-(\d+)|_(\d+))?\.wav$"
 )
@@ -1045,7 +1050,7 @@ HISTORY_COLUMNS: tuple[tuple[str, str], ...] = (
     ("paste_s", "REAL"),
     ("raw", "TEXT"),
     ("clean", "TEXT"),
-    ("outcome", "TEXT"),  # pasted | printed | error: <reason>
+    ("outcome", "TEXT"),  # pasted | printed | recovered (after a crash) | error: <reason>
     ("host", "TEXT"),
     ("version", "TEXT"),
     ("extra", "TEXT"),  # JSON
