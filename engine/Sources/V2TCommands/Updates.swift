@@ -112,9 +112,11 @@ struct Updates {
 
   private func route(of app: URL) -> Route {
     let copies = console.applications.map { $0.appendingPathComponent(Self.app).resolvingSymlinksInPath().path }
+    let its = app.resolvingSymlinksInPath().path
     // not a build folder's, nor a second one in the user's own folder: which of the two would open then?
-    guard copies.first(where: files.fileExists) == app.resolvingSymlinksInPath().path else { return .other }
-    if console.caskrooms.contains(where: files.fileExists) { return .cask }
+    guard copies.first(where: files.fileExists) == its else { return .other }
+    // Homebrew's copy is the one in /Applications, and its record of it can outlast it
+    if its == copies.first, console.caskrooms.contains(where: files.fileExists) { return .cask }
     return (try? verify(app)) == nil ? .other : .direct
   }
 

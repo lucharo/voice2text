@@ -114,7 +114,8 @@ extension Desk {
     #expect(try await route(desk, folder) == other, "not the one that opens")
   }
   let alone = try Desk.mac(GitHub(), app: "My Applications")
-  #expect(try await route(alone, "My Applications")[0] == "direct")
+  try alone.write(Data(), to: "Caskroom/1.2.3")
+  #expect(try await route(alone, "My Applications")[0] == "direct", "Homebrew's own copy is gone")
   let plain = try await alone.finish(["update"])
   #expect(plain.out.contains("v2t 1.3.0 is out (you have 1.2.3): get it the way you got this one"))
 }
