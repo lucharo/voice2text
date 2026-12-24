@@ -722,6 +722,12 @@ class ExerciseTests(unittest.TestCase):
                       "  6 letters due, 5 typed, 1 of those not sent to the app; 0 not in the app's text (looked 4 times, 0 unclear)",
                       rep.text_report(rep.analyse(ev)))
 
+    def test_the_keys_that_turn_the_page_owe_no_letter(self):
+        ev = []
+        for i, key in enumerate(("numbers", "symbols", "numbers-right", "symbols-right", "page", "shift", "numbers-5", "letters-.com", "symbols--")):
+            ev += [{"t": i * 100, "e": "down", "n": i, "key": key}, {"t": i * 100 + 40, "e": "up", "n": i, "verdict": "tap", "key": key}]
+        self.assertEqual(self.funnel(ev)["letters_due"], 3)
+
     def test_the_last_touch_and_letter_of_a_log_count_too(self):
         ev = self.letters("ab", [0, 1], sent={0}) + [{"t": 400, "e": "down", "n": 3, "key": "letters-c"}]
         f = self.funnel(ev)
