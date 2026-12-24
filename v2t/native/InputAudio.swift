@@ -3,12 +3,58 @@ import Foundation
 import SQLite3
 
 /// One live CoreAudio input device for the microphone picker.
-struct InputDeviceInfo: Identifiable, Equatable {
+struct InputDeviceInfo: Equatable {
     let uid: String
     let name: String
     let isDefault: Bool
+}
 
-    var id: String { uid }
+/// The microphone v2t records with: those connected, the one chosen, and what to call each. The window's picker and
+/// the menu both show it; a choice is saved through `AppState.chooseMicrophone`.
+struct MicrophoneChoice: Equatable {
+    /// The Mac's default input first.
+    var devices: [InputDeviceInfo] = [] { didSet { noteName() } }
+    /// `audio.device`: a device's UID, or a name written by hand; blank follows the Mac's default input. nil when the
+    /// engine has no such setting (one older than the app), so there is nothing to pick.
+    var saved: String? { didSet { noteName() } }
+    /// What the chosen one was called when it was last connected: its UID says nothing to anyone.
+    var lastNames: [String: String] = [:]
+
+    private var wanted: String { (saved ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The chosen microphone, if it is connected: the exact UID, else the name in any case, as the engine matches it.
+    var device: InputDeviceInfo? {
+        guard !wanted.isEmpty else { return nil }
+        return devices.first { $0.uid == wanted }
+            ?? devices.first { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }
+    }
+
+    var isMissing: Bool { !wanted.isEmpty && device == nil }
+
+    /// The row that is picked: blank for the Mac's default input.
+    var selection: String { device?.uid ?? wanted }
+
+    /// Every row to offer, as what to save and what to call it.
+    var options: [(id: String, title: String)] {
+        var rows: [(id: String, title: String)] = [("", defaultName.map { "System default (\($0))" } ?? "System default")]
+        rows += devices.map { ($0.uid, title(of: $0)) }
+        if isMissing { rows.append((selection, "\(missingName) (not connected)")) }
+        return rows
+    }
+
+    var defaultName: String? { devices.first(where: \.isDefault)?.name }
+    var missingName: String { lastNames[wanted] ?? "Chosen microphone" }
+
+    /// Two microphones of one model share a name, so the second is "Desk Mic 2".
+    private func title(of device: InputDeviceInfo) -> String {
+        let twins = devices.filter { $0.name == device.name }.map(\.uid).sorted()
+        guard let place = twins.firstIndex(of: device.uid), place > 0 else { return device.name }
+        return "\(device.name) \(place + 1)"
+    }
+
+    private mutating func noteName() {
+        if let device, lastNames != [wanted: device.name] { lastNames = [wanted: device.name] }
+    }
 }
 
 /// Reads the Mac's input devices (CoreAudio, falling back to the newest dictation
@@ -120,48 +166,6 @@ enum InputAudio {
         }
     }
 
-    /// Matches a configured `audio.device` value (exact UID, else case-insensitive name).
-    static func matchedDevice(selected: String, devices: [InputDeviceInfo]) -> InputDeviceInfo? {
-        let wanted = selected.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !wanted.isEmpty else { return nil }
-        if let byUID = devices.first(where: { $0.uid == wanted }) {
-            return byUID
-        }
-        return devices.first(where: { $0.name.caseInsensitiveCompare(wanted) == .orderedSame })
-    }
-
-    /// Picker tag for `selected`: `""` for System default, the live UID when connected,
-    /// or the trimmed configured string so a disconnected mic remains visible.
-    static func pickerSelection(selected: String, devices: [InputDeviceInfo]) -> String {
-        let wanted = selected.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !wanted.isEmpty else { return "" }
-        return matchedDevice(selected: wanted, devices: devices)?.uid ?? wanted
-    }
-
-    /// True when a specific microphone is configured but not currently connected.
-    static func isSelectedMissing(selected: String, devices: [InputDeviceInfo]) -> Bool {
-        let wanted = selected.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !wanted.isEmpty else { return false }
-        return matchedDevice(selected: wanted, devices: devices) == nil
-    }
-
-    /// Active microphone name to display in the menu bar / warnings.
-    static func effectiveInputName(selected: String, devices: [InputDeviceInfo], fallbackName: String) -> String {
-        if let match = matchedDevice(selected: selected, devices: devices) {
-            return match.name
-        }
-        if let liveDefault = devices.first(where: \.isDefault)?.name {
-            return liveDefault
-        }
-        return fallbackName.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Label for the "System default" menu/picker row.
-    static func systemDefaultLabel(defaultName: String) -> String {
-        let trimmed = defaultName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "System default" : "System default (\(trimmed))"
-    }
-
     /// The `device` recorded for the newest dictation in `history.sqlite`, or nil.
     static func lastHistoryDevice(historyURL: URL) -> String? {
         var db: OpaquePointer?
@@ -224,9 +228,11 @@ enum InputAudio {
 }
 
 /// Watches CoreAudio for input device connect/disconnect and default-input changes.
-/// Listener callbacks run on a dedicated background queue to avoid CoreAudio deadlocks.
+/// Both the callbacks and the reads run on a queue of their own: CoreAudio can take a while to answer just when a
+/// headset connects, and the main thread would wait with it.
 final class InputDeviceMonitor {
-    var onChange: (() -> Void)?
+    /// The input devices, on the main queue: once at the start, then at each change.
+    var onChange: (([InputDeviceInfo]) -> Void)?
     private let queue = DispatchQueue(label: "com.lucharo.voice2text.input-devices")
     private var handler: AudioObjectPropertyListenerBlock?
     private var registered = false
@@ -237,9 +243,11 @@ final class InputDeviceMonitor {
 
     func start() {
         guard !registered else { return }
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            DispatchQueue.main.async { self?.onChange?() }
+        let report = { [weak self] in
+            let devices = InputAudio.inputDevices()
+            DispatchQueue.main.async { self?.onChange?(devices) }
         }
+        let block: AudioObjectPropertyListenerBlock = { _, _ in report() }
         handler = block
         for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
             var address = AudioObjectPropertyAddress(
@@ -252,6 +260,7 @@ final class InputDeviceMonitor {
             )
         }
         registered = true
+        queue.async(execute: report)
     }
 
     func stop() {

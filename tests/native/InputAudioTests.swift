@@ -148,37 +148,48 @@ func runTests() {
         print("ok   MenuWarningView renders ⚠︎ + wrapped text + device detail and supports pointer + VoiceOver press")
     }
 
-    // 4. Device selection helpers match UID or CLI name, surface disconnected picks, and format default labels.
+    // 4. The microphone picker: what it offers, which row is picked, and a chosen one that is not connected.
     do {
-        let devices = [
-            InputDeviceInfo(uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone", isDefault: true),
-            InputDeviceInfo(uid: "USB-MIC-1", name: "Blue Yeti", isDefault: false),
-        ]
-        check(InputAudio.pickerSelection(selected: "", devices: devices) == "",
-              "blank selection maps to System default")
-        check(InputAudio.pickerSelection(selected: "USB-MIC-1", devices: devices) == "USB-MIC-1",
-              "exact UID matches connected device")
-        check(InputAudio.pickerSelection(selected: "blue yeti", devices: devices) == "USB-MIC-1",
-              "case-insensitive CLI name resolves to live UID")
-        check(InputAudio.pickerSelection(selected: "Missing Headset", devices: devices) == "Missing Headset",
-              "disconnected mic keeps its configured value visible")
-        check(!InputAudio.isSelectedMissing(selected: "", devices: devices),
-              "blank selection is never missing")
-        check(!InputAudio.isSelectedMissing(selected: "USB-MIC-1", devices: devices),
-              "connected device is not missing")
-        check(InputAudio.isSelectedMissing(selected: "Missing Headset", devices: devices),
-              "unconnected configured mic is flagged missing")
-        check(InputAudio.effectiveInputName(selected: "USB-MIC-1", devices: devices, fallbackName: "Other") == "Blue Yeti",
-              "effectiveInputName uses matched device name")
-        check(InputAudio.effectiveInputName(selected: "Missing Headset", devices: devices, fallbackName: "Other") == "MacBook Pro Microphone",
-              "effectiveInputName falls back to live default when selected mic is missing")
-        check(InputAudio.systemDefaultLabel(defaultName: "MacBook Pro Microphone") == "System default (MacBook Pro Microphone)",
-              "systemDefaultLabel includes active default name")
-        check(InputAudio.systemDefaultLabel(defaultName: "   ") == "System default",
-              "systemDefaultLabel omits parentheses when default name is blank")
-        // Smoke check live CoreAudio enumeration without requiring any specific hardware.
-        _ = InputAudio.inputDevices()
-        print("ok   InputAudio resolves configured microphones, disconnected states, and default labels")
+        let builtIn = InputDeviceInfo(uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone", isDefault: true)
+        let desk = InputDeviceInfo(uid: "USB-1", name: "Desk Mic", isDefault: false)
+        func rows(_ choice: MicrophoneChoice) -> [String] { choice.options.map { "\($0.id)=\($0.title)" } }
+        let connected = ["=System default (MacBook Pro Microphone)", "BuiltInMicrophoneDevice=MacBook Pro Microphone", "USB-1=Desk Mic"]
+
+        var choice = MicrophoneChoice(devices: [builtIn, desk], saved: "")
+        check(rows(choice) == connected && choice.selection == "" && !choice.isMissing, "blank picks the default input, got \(rows(choice))")
+        for saved in ["USB-1", " desk mic "] {
+            choice.saved = saved
+            check(rows(choice) == connected && choice.selection == "USB-1" && choice.device == desk && !choice.isMissing,
+                  "\(saved) picks the connected microphone, got \(choice.selection)")
+        }
+
+        choice.saved = "USB-1"
+        choice.devices = [builtIn]
+        check(rows(choice) == Array(connected.dropLast()) + ["USB-1=Desk Mic (not connected)"] && choice.selection == "USB-1" && choice.isMissing,
+              "unplugged, it stays picked under its own name, got \(rows(choice))")
+        let reopened = MicrophoneChoice(devices: [builtIn], saved: "USB-1", lastNames: choice.lastNames)
+        check(reopened.missingName == "Desk Mic", "its name outlives the app, got \(reopened.missingName)")
+        choice.saved = "00-11-22-33-44-55:input"
+        check(rows(choice).last == "00-11-22-33-44-55:input=Chosen microphone (not connected)", "an ID is never shown, got \(rows(choice))")
+
+        let twins = [InputDeviceInfo(uid: "USB-9", name: "Desk Mic", isDefault: true), desk]
+        check(rows(MicrophoneChoice(devices: twins, saved: "")) == ["=System default (Desk Mic)", "USB-9=Desk Mic 2", "USB-1=Desk Mic"],
+              "two with one name are told apart")
+        check(rows(MicrophoneChoice(devices: [], saved: "")) == ["=System default"], "no microphone at all")
+        print("ok   MicrophoneChoice offers the connected microphones and keeps a missing one by name")
+    }
+
+    // 5. The monitor hands over the devices at its start, without waiting for a change.
+    do {
+        let monitor = InputDeviceMonitor()
+        var heard: [[InputDeviceInfo]] = []
+        monitor.onChange = { heard.append($0) }
+        monitor.start()
+        let deadline = Date().addingTimeInterval(20)
+        while heard.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        monitor.stop()
+        check(heard.first == InputAudio.inputDevices(), "the monitor's first list is the Mac's")
+        print("ok   InputDeviceMonitor reads the microphones off the main thread")
     }
 }
 

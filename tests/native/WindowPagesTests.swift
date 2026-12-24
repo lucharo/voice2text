@@ -90,15 +90,8 @@ struct WindowPagesTests {
         state.choose = { chosen.append($0) }
         state.liveWordsSwitch.wrappedValue = true
         check(chosen.last == ["transcription.live_transcript", "true"], "Show words while speaking sets live_transcript")
-        state.inputDevices = [
-            InputDeviceInfo(uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone", isDefault: true),
-            InputDeviceInfo(uid: "USB-MIC-1", name: "Desk Mic", isDefault: false),
-        ]
-        state.selectedInputDevice = "USB-MIC-1"
-        check(InputAudio.pickerSelection(selected: state.selectedInputDevice, devices: state.inputDevices) == "USB-MIC-1",
-              "Microphone picker keeps the selected device UID")
-        state.choose(["audio.device", ""])
-        check(chosen.last == ["audio.device", ""], "Microphone picker writes audio.device through AppState.choose")
+        state.chooseMicrophone("USB-1")
+        check(chosen.last == ["audio.device", "USB-1"], "Microphone saves audio.device")
         var pill = ""
         state.choosePill = { pill = $0 }
         state.choosePill(AppState.pillStyles[1].0)
