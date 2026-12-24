@@ -11,6 +11,7 @@ import json
 import os
 import plistlib
 import queue
+import re
 import shlex
 import signal
 import socket
@@ -598,6 +599,31 @@ class V2TSmokeTests(unittest.TestCase):
             self.assertTrue(voice.process_next())
 
         process.assert_called_once()
+
+    def test_a_failed_paste_logs_its_traceback_without_the_dictated_text(self):
+        failing = (
+            "import sys\n"
+            "from unittest import mock\n"
+            "from v2t import app, config\n"
+            "sys.modules['AppKit'] = mock.Mock()\n"
+            "voice = app.VoiceToText(config.Config(cleanup_enabled=False))\n"
+            "voice._frontmost_pid = lambda: 1\n"
+            "refusing = mock.Mock(**{'changeCount.return_value': 1, 'pasteboardItems.return_value': [],\n"
+            "                        'setString_forType_.return_value': False})\n"
+            "words = '-'.join(['private', 'dictated', 'words'])\n"
+            "try:\n"
+            "    voice._paste(refusing, words, None)\n"
+            "except RuntimeError:\n"
+            "    app.logger.exception('Transcription failed')\n"
+        )
+        with tempfile.TemporaryDirectory() as home:
+            environ = {name: value for name, value in os.environ.items() if name != "LOGURU_DIAGNOSE"}
+            ran = subprocess.run([sys.executable, "-c", failing], capture_output=True, text=True, check=False,
+                                 env={**environ, "V2T_HOME": home}, cwd=Path(app.__file__).parents[1])
+
+        logged = re.sub(r"\x1b\[[0-9;]*m", "", ran.stderr)  # loguru colours it on GitHub
+        self.assertIn("RuntimeError: could not write to the clipboard", logged)
+        self.assertNotIn("private-dictated-words", logged)
 
     def test_empty_job_poll_keeps_the_hotkey_loop_alive(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
