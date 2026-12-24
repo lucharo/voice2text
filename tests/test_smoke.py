@@ -6582,7 +6582,7 @@ class V2TSmokeTests(unittest.TestCase):
             ("parakeet", "Parakeet v3 · MLX", False, True, False, "downloads 2.5 GB on first use"),
             (f"parakeet:{backends.PARAKEET_UNIFIED_EN}", "Parakeet Unified · English only",
              True, True, True, "2.5 GB, downloaded"),
-            ("qwen3-asr", "Qwen3-ASR 1.7B · 8-bit", False, False, False, "needs voice2text[qwen]"),
+            ("qwen3-asr", "Qwen3-ASR 1.7B · 8-bit", False, False, False, "needs an extra install, see v2t's docs"),
             ("whisper", "Whisper large-v3 turbo", False, True, False, "downloads 1.6 GB on first use"),
             (f"parakeet-coreml:{coreml.BARK_PRO_REPO}", "Bark 3.0 Pro · English only",
              False, True, False, "downloads 1.2 GB on first use"),
