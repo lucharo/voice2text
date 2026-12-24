@@ -154,21 +154,20 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
     Task { [self] in
       var text = ""
       do {
-        // a model that is slow, or still loading, is not given what has become too old
-        if let model = try? await model.value, isFresh(speech) { text = try await model.transcribe(samples) }
+        // a model that is slow, or still loading, is not given what is no longer the phrase: the dictation it has now comes first
+        if let model = try? await model.value, isStillWanted(speech) { text = try await model.transcribe(samples) }
       } catch { log("The speech model did not take what may be the wake phrase: \(error)") }
       queue.async { [self, text] in checked(speech, text) }
     }
   }
 
-  private func isFresh(_ speech: SpeechFinder.Speech) -> Bool {
-    queue.sync { finder.heard - speech.range.upperBound <= Self.stale }
-  }
+  private func isStillWanted(_ speech: SpeechFinder.Speech) -> Bool { queue.sync { checking == speech && isFresh(speech) } }
+  private func isFresh(_ speech: SpeechFinder.Speech) -> Bool { finder.heard - speech.range.upperBound <= Self.stale }
 
   private func checked(_ speech: SpeechFinder.Speech, _ text: String) {
     guard checking == speech else { return }  // a dictation came between
     checking = nil
-    if let phrase, WakePhrase.opens(text, with: phrase), finder.heard - speech.range.upperBound <= Self.stale, !isInCall(), begin() {
+    if let phrase, WakePhrase.opens(text, with: phrase), isFresh(speech), !isInCall(), begin() {
       log("Heard the wake phrase")
       (begun, waiting) = ((speech, phrase), nil)
     } else {

@@ -107,6 +107,40 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
     }
   }
 
+  @Test(arguments: [true, false])
+  func aModelStillLoadingIsNotGivenWhatIsNoLongerThePhrase(aDictationCame: Bool) async throws {
+    try await withDesk { desk in
+      let loaded = Gate()
+      var settings = Settings()
+      (settings.wakeEnabled, settings.liveTranscript) = (true, false)
+      desk.use(
+        desk.equipment(
+          settings,
+          speech: Task { [listener = desk.listener] in
+            await loaded.pass()
+            return listener
+          }))
+      try await desk.isListening()
+      desk.pause()
+      desk.sayPhrase()
+      if aDictationCame {
+        desk.listens()
+        try await desk.dictate(speech(1...1))
+        try await desk.reaches("loading-stt")
+      } else {
+        desk.pause(5)
+        desk.listens()
+      }
+      await loaded.open()
+      try await desk.reaches("idle")
+      desk.sayPhrase()
+      try await desk.reaches("recording")
+      #expect(await desk.listener.asked == (aDictationCame ? 2 : 1), "the dictation and the second phrase")
+      desk.pause(3)
+      try await desk.reaches("idle")
+    }
+  }
+
   @Test func hearsNoPhraseInACallADictationOrASentence() async throws {
     try await withListener { desk in
       desk.mac.call(true)
