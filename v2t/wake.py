@@ -10,6 +10,7 @@ from __future__ import annotations
 import collections
 import difflib
 import re
+import threading
 import unicodedata
 from typing import NamedTuple
 
@@ -370,7 +371,6 @@ class Listener:
     def __init__(self, heard, busy, *, device: int | None, name: str = "", generation=lambda: 0,
                  in_call=lambda: False, open_stream=None):
         import queue
-        import threading
 
         self.heard, self.busy, self.generation, self.in_call = heard, busy, generation, in_call
         self.call_checked = -10**9  # sample position of the last call check
@@ -396,17 +396,15 @@ class Listener:
         self.running = False
 
     def _open(self, callback):
-        import sounddevice as sd
+        from v2t import mic
 
-        stream = sd.InputStream(samplerate=self.rate, channels=1, dtype="float32", device=self.device,
-                                callback=callback)
+        stream = mic.InputStream(samplerate=self.rate, channels=1, dtype="float32", device=self.device,
+                                 callback=callback)
         stream.start()
         return stream
 
     def start(self) -> None:
         """Open the microphone and start the worker; a stream already open is kept."""
-        import threading
-
         if self.stream is None:
             self.stream = self.open_stream(self._callback)
         if self.worker is None:
@@ -418,8 +416,6 @@ class Listener:
         """Stop and close the microphone on its own thread (a stop can hang, PortAudio#1174), waiting up to `wait`
         seconds for it; `start` opens it again. The worker keeps waiting for blocks. Whether it has closed: a
         PortAudio re-init must not run while it is still stopping."""
-        import threading
-
         stream, self.stream = self.stream, None
         if stream is None:  # already closing (stop): wait for that close as for a new one
             if self.closer is not None and wait:
@@ -448,7 +444,7 @@ class Listener:
         return closed
 
     def _callback(self, indata, frame_count, time_info, status) -> None:
-        self.blocks.put(indata[:, 0].copy())  # the CoreAudio thread only queues
+        self.blocks.put(indata[:, 0].copy())  # the microphone's thread only queues
 
     def take(self, ended: int, begin, floor_db: float | None = None) -> bool:
         """Hand a dictation everything heard from sample `ended` on, then every later block: `begin(audio)` starts it
@@ -505,7 +501,20 @@ class Listener:
             block = self.blocks.get()
             if block is None:
                 return
+            if isinstance(block, threading.Event):  # see `flush`
+                block.set()
+                continue
             self.feed(block)
+
+    def flush(self) -> None:
+        """Hand on everything the microphone has given so far, for a dictation about to end. It waits a second at
+        most: a worker held up must not hold up the hotkey."""
+        if self.stream is not None:
+            self.stream.drain()
+        if self.worker is not None and self.worker.is_alive():
+            reached = threading.Event()
+            self.blocks.put(reached)
+            reached.wait(1.0)
 
     def feed(self, block: np.ndarray) -> None:
         """One block from the microphone: kept, handed to a dictation the phrase started, then cut into pieces
@@ -571,22 +580,28 @@ class Listener:
 class SilenceMeter:
     """Ends a dictation the phrase started: `silent()` once, after `silence_s` with no block louder than the room
     before it (`floor_db`, measured before the dictation and never raised by the dictation's own speech, so a long
-    monologue never reads as quiet). Fed the dictation's own blocks, from its audio callback."""
+    monologue never reads as quiet). Fed the dictation's own blocks, from its audio callback.
 
-    def __init__(self, floor_db: float, silence_s: float, silent, *, margin_db: float = 9.0,
-                 floor_dbfs: float = -55.0, clock=None):
-        import time
+    It counts sound, not time, in windows of `WINDOW_S`: after the engine was busy, seconds of sound come as one
+    block, whose level as a whole says nothing about the words in it."""
 
+    WINDOW_S = 0.01
+
+    def __init__(self, floor_db: float, silence_s: float, silent, *, rate: int = RATE, margin_db: float = 9.0,
+                 floor_dbfs: float = -55.0):
         self.threshold = max(floor_db + margin_db, floor_dbfs)
-        self.silence_s, self.silent = silence_s, silent
-        self.clock = clock or time.monotonic
-        self.last_speech = self.clock()
+        self.window = round(rate * self.WINDOW_S)
+        self.limit, self.silent = round(silence_s / self.WINDOW_S), silent
+        self.quiet = 0  # windows since the last loud one
+        self.audio = np.zeros(0, dtype=np.float32)  # the part of a window not yet complete
         self.fired = False
 
     def add(self, block: np.ndarray) -> None:
-        now = self.clock()
-        if Segmenter.level(block) > self.threshold:
-            self.last_speech = now
-        elif not self.fired and now - self.last_speech >= self.silence_s:
-            self.fired = True
-            self.silent()
+        audio = np.concatenate([self.audio, block])
+        whole = len(audio) - len(audio) % self.window
+        self.audio = audio[whole:]
+        for window in audio[:whole].reshape(-1, self.window):
+            self.quiet = 0 if Segmenter.level(window) > self.threshold else self.quiet + 1
+            if self.quiet >= self.limit and not self.fired:
+                self.fired = True
+                self.silent()
