@@ -396,10 +396,10 @@ class Listener:
         self.running = False
 
     def _open(self, callback):
-        import sounddevice as sd
+        from v2t import mic
 
-        stream = sd.InputStream(samplerate=self.rate, channels=1, dtype="float32", device=self.device,
-                                callback=callback)
+        stream = mic.InputStream(samplerate=self.rate, channels=1, dtype="float32", device=self.device,
+                                 callback=callback)
         stream.start()
         return stream
 
@@ -448,7 +448,7 @@ class Listener:
         return closed
 
     def _callback(self, indata, frame_count, time_info, status) -> None:
-        self.blocks.put(indata[:, 0].copy())  # the CoreAudio thread only queues
+        self.blocks.put(indata[:, 0].copy())  # the microphone's thread only queues
 
     def take(self, ended: int, begin, floor_db: float | None = None) -> bool:
         """Hand a dictation everything heard from sample `ended` on, then every later block: `begin(audio)` starts it

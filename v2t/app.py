@@ -33,9 +33,10 @@ import sounddevice as sd
 from loguru import logger
 from scipy.io import wavfile
 
-from . import backends, config, permissions, priority, wake
+from . import backends, config, mic, permissions, priority, wake
 from .config import Config
 from .hotkeys import Shortcut, ShortcutPress, parse_shortcut
+from .mic import PropertyAddress as _PropertyAddress
 
 
 MIC_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -410,10 +411,6 @@ def level_warning(levels: dict, audio_s: float, device: str | None) -> str:
         f"{levels['loud_frac']:.0%} of {audio_s:.0f}s (peak {levels['peak']:.2f}). "
         "Check System Settings → Sound → Input."
     )
-
-
-class _PropertyAddress(ctypes.Structure):
-    _fields_ = [("selector", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("element", ctypes.c_uint32)]
 
 
 _core_audio = None
@@ -1473,7 +1470,13 @@ class VoiceToText:
 
     def _end_capture(self) -> None:
         """Stop taking frames. The stream itself stops later, on its own thread, so
-        this is what guarantees the last block is in `frames` before they are read."""
+        this is what guarantees the last block is in `frames` before they are read:
+        sound the microphone already gave waits in the stream's buffer (mic.py)."""
+        if self.recording and self.stream is not None:
+            try:
+                self.stream.drain()
+            except Exception as error:
+                logger.warning(f"Could not read the end of the recording: {error}")
         with self.frames_lock:
             self.recording = False
             self.wake_meter = None
@@ -1577,7 +1580,7 @@ class VoiceToText:
         # named afresh for each stream this opens: a dictation the phrase started set the Mac's own mic's name
         self.input_device = _default_input_name()
         refreshed_at = time.perf_counter()
-        self.stream = sd.InputStream(
+        self.stream = mic.InputStream(
             samplerate=self.cfg.sample_rate,
             channels=1,
             dtype="float32",
