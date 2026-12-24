@@ -50,8 +50,6 @@ private final class Screen: @unchecked Sendable {
     let paster = paster(restoreAfter: 0.3)
     copy("mine")
     try await paster.paste("dictated") { true }
-    #expect(screen.pasted == ["dictated"])
-    #expect(clipboard.string(forType: .string) == "dictated", "for an app slow to take it")
     try await paster.paste("again") { true }
     #expect(screen.pasted == ["dictated", "again"])
     paster.settle()
@@ -59,6 +57,12 @@ private final class Screen: @unchecked Sendable {
     let change = clipboard.changeCount
     paster.settle()
     #expect(clipboard.changeCount == change, "once")
+  }
+
+  @Test func leavesTheTextThereForAnAppSlowToTakeIt() async throws {
+    copy("mine")
+    try await paster(restoreAfter: 60).paste("dictated") { true }  // longer than any Mac takes to get to the next line
+    #expect(clipboard.string(forType: .string) == "dictated")
   }
 
   @Test func clipboardManagersDoNotKeepADictation() async throws {
