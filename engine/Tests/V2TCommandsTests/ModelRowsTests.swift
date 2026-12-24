@@ -57,7 +57,7 @@ extension Desk {
 
 @Test(arguments: ["transcription", "cleanup"]) func choosingARowIsWhatItSaysItSets(picker: String) throws {
   let desk = try Desk(), rows = try desk.pickers(picker).rows
-  #expect(rows.count == (picker == "cleanup" ? 6 : 4))
+  #expect(rows.count == (picker == "cleanup" ? 7 : 4))
   for row in rows.reversed() {
     guard case .list(let change)? = row["set"] else { throw Broken(description: "\(row)") }
     var words: [String] = []
@@ -78,5 +78,5 @@ extension Desk {
   #expect(rows.filter { $0["current"] == true }.count == 1)
   _ = try desk.run(["config", "set", "cleanup.enabled", "false"])
   let off = try desk.pickers("cleanup")
-  #expect(off.rows.count == 6 && off.rows[0]["current"] == true && off.custom == "gemma:2b")
+  #expect(off.rows.count == 7 && off.rows[0]["current"] == true && off.custom == "gemma:2b")
 }

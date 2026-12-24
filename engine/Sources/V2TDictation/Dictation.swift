@@ -15,7 +15,7 @@ struct Dictation {
 
   init(take: Take, equipment: Equipment, recorder: Recorder) {
     (self.take, self.equipment, self.recorder) = (take, equipment, recorder)
-    cleans = equipment.cleaner != nil && equipment.settings.cleans(app: take.app?.name, bundle: take.app?.bundle).0
+    cleans = equipment.cleans(take.app)
     do { dictionary = try UserDictionary.read(in: recorder.folder) } catch {
       dictionary = nil
       log("Could not read the dictionary: \(error)")
@@ -186,7 +186,7 @@ struct Dictation {
   // MARK: what is kept
 
   private func keep(_ samples: [Float], from date: Date) -> URL? {
-    do { return try recorder.recordings.keep(samples, from: date, count: settings.keepLastAudio ? settings.keepAudioCount : 0) } catch {
+    do { return try recorder.keep(samples, from: date) } catch {
       log("Could not keep the recording's audio: \(error)")
       return nil
     }
@@ -196,7 +196,7 @@ struct Dictation {
     guard settings.saveHistory else { return }
     do {
       let id = try recorder.history.append(row)
-      if let kept { try recorder.recordings.name(kept, after: id) }
+      if let kept { try recorder.name(kept, after: id) }
     } catch { log("Could not save the history: \(error)") }
   }
 
@@ -221,4 +221,6 @@ private struct EarlyCleanup {
 
 /// For v2t.log, which holds no dictated text.
 /// Into the engine's log, which is its standard error.
-public func log(_ text: String) { FileHandle.standardError.write(Data("\(History.time()) \(text)\n".utf8)) }
+public func log(_ text: String) { log(text, to: .standardError) }
+/// A line that does not fit on a full disk is left out: `write(_:)` would end the app.
+func log(_ text: String, to file: FileHandle) { try? file.write(contentsOf: Data("\(History.time()) \(text)\n".utf8)) }

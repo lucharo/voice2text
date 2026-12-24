@@ -11,6 +11,7 @@ import json
 import os
 import plistlib
 import queue
+import re
 import shlex
 import signal
 import socket
@@ -31,7 +32,8 @@ import numpy as np
 from scipy.io import wavfile
 
 from v2t import (
-    app, backends, bench, cli, config, coreml, menubar, models, nemotron, permissions, priority, service, update, wake,
+    app, backends, bench, cli, config, coreml, menubar, mic, models, nemotron, permissions, priority, service, update,
+    wake,
 )
 
 
@@ -534,7 +536,7 @@ class V2TSmokeTests(unittest.TestCase):
             ["terminate", "initialize", "open", "open", "terminate", "initialize", "open"],
         )
         self.assertTrue(voice.recording)
-        self.assertIs(voice.stream, retried)
+        self.assertIs(voice.stream.stream, retried)
         retried.start.assert_called_once()
 
     def test_a_slow_open_is_logged_whatever_the_microphone_is_called(self):
@@ -597,6 +599,31 @@ class V2TSmokeTests(unittest.TestCase):
             self.assertTrue(voice.process_next())
 
         process.assert_called_once()
+
+    def test_a_failed_paste_logs_its_traceback_without_the_dictated_text(self):
+        failing = (
+            "import sys\n"
+            "from unittest import mock\n"
+            "from v2t import app, config\n"
+            "sys.modules['AppKit'] = mock.Mock()\n"
+            "voice = app.VoiceToText(config.Config(cleanup_enabled=False))\n"
+            "voice._frontmost_pid = lambda: 1\n"
+            "refusing = mock.Mock(**{'changeCount.return_value': 1, 'pasteboardItems.return_value': [],\n"
+            "                        'setString_forType_.return_value': False})\n"
+            "words = '-'.join(['private', 'dictated', 'words'])\n"
+            "try:\n"
+            "    voice._paste(refusing, words, None)\n"
+            "except RuntimeError:\n"
+            "    app.logger.exception('Transcription failed')\n"
+        )
+        with tempfile.TemporaryDirectory() as home:
+            environ = {name: value for name, value in os.environ.items() if name != "LOGURU_DIAGNOSE"}
+            ran = subprocess.run([sys.executable, "-c", failing], capture_output=True, text=True, check=False,
+                                 env={**environ, "V2T_HOME": home}, cwd=Path(app.__file__).parents[1])
+
+        logged = re.sub(r"\x1b\[[0-9;]*m", "", ran.stderr)  # loguru colours it on GitHub
+        self.assertIn("RuntimeError: could not write to the clipboard", logged)
+        self.assertNotIn("private-dictated-words", logged)
 
     def test_empty_job_poll_keeps_the_hotkey_loop_alive(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -765,16 +792,169 @@ class V2TSmokeTests(unittest.TestCase):
 
     def test_a_hanging_mic_stop_never_blocks_the_hotkey_thread(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
-        stream, _release = self._hanging_mic(voice)
+        stream, release = self._hanging_mic(voice)
+        stopping = app.threading.Event()
+        stream.stop.side_effect = lambda: (stopping.set(), release.wait(3))
 
         started = app.time.perf_counter()
         voice.stop_recording()
         took = app.time.perf_counter() - started
 
         self.assertLess(took, 0.5, "the hotkey callback returned while stop() hangs")
-        stream.stop.assert_called_once()
+        self.assertTrue(stopping.wait(5), "the closing thread did ask it to stop")
         frames, _duration = voice.jobs.get_nowait()
         self.assertEqual([f.shape for f in frames], [(1600, 1)], "the dictation still goes on")
+
+    class _PortAudio:
+        """A PortAudio input stream. With a callback, a block due while another thread holds
+        the interpreter is gone, and nothing says so. Without one it waits to be read."""
+
+        def __init__(self, callback=None, **options):
+            self.callback, self.options, self.waiting, self.overflowed = callback, options, [], False
+
+        def arrive(self, block, busy=False):
+            if self.callback is None:
+                self.waiting.append(block)
+            elif not busy:
+                self.callback(block, len(block), None, None)
+
+        read_available = property(lambda self: sum(map(len, self.waiting)))
+
+        def read(self, frames):
+            blocks, self.waiting = np.concatenate(self.waiting), []
+            assert frames == len(blocks)
+            return blocks, self.overflowed
+
+        def start(self):
+            pass
+
+        stop = close = start
+
+    def _streams(self):
+        """The PortAudio streams opened from here on. Each is read only when asked, as when
+        the engine is too busy for the reading thread to run."""
+        opened = []
+
+        def open_stream(**options):
+            opened.append(self._PortAudio(**options))
+            return opened[-1]
+
+        for patch in (mock.patch.object(app.sd, "InputStream", side_effect=open_stream),
+                      mock.patch.object(mic, "POLL_S", 60), mock.patch.object(mic, "_usual_device_blocks")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return opened
+
+    def test_what_is_said_while_the_engine_is_busy_is_in_the_recording(self):
+        config.ensure_dirs()
+        opened = self._streams()
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.start_recording(show=False)
+        spoken = [np.full((160, 1), level, dtype=np.float32) for level in (0.1, 0.2, 0.3, 0.4)]
+
+        opened[0].arrive(spoken[0])
+        voice.stream.drain()  # the reading thread's turn
+        opened[0].arrive(spoken[1], busy=True)
+        opened[0].arrive(spoken[2], busy=True)
+        voice.stream.drain()
+        opened[0].arrive(spoken[3], busy=True)  # and still busy when the key is let go
+        voice.stop_recording()
+
+        frames, _duration = voice.jobs.get_nowait()
+        np.testing.assert_array_equal(np.concatenate(frames), np.concatenate(spoken))
+
+    def test_what_is_said_while_the_engine_is_busy_reaches_the_wake_phrase(self):
+        opened = self._streams()
+        listener = wake.Listener(mock.Mock(), mock.Mock(), device=3)
+        listener.stream = listener.open_stream(listener._callback)
+        spoken = np.full((160, 1), 0.2, dtype=np.float32)
+
+        opened[0].arrive(spoken, busy=True)
+        listener.stream.drain()
+
+        np.testing.assert_array_equal(listener.blocks.get_nowait(), spoken[:, 0])
+        self.assertEqual(opened[0].options["device"], 3)
+
+    def test_the_last_words_of_a_wake_dictation_stopped_by_the_hotkey_are_in_it(self):
+        voice = self._wake_voice("Start dictating.")
+        opened = self._streams()
+        listener = voice.wake
+        listener.open_stream = listener._open
+        listener.start()
+        self.addCleanup(listener.stop)
+        voice._check_wake(self._heard(voice))
+        last = np.full((1600, 1), 0.125, dtype=np.float32)
+
+        opened[0].arrive(last, busy=True)  # the engine is still busy when the hotkey stops it
+        recording = voice.frames
+        voice.stop_recording()
+
+        np.testing.assert_array_equal(recording[-1], last)
+
+    def test_what_is_said_between_the_taps_of_a_double_tap_is_not_in_the_recording(self):
+        voice, _tap = self._tapper()
+        opened, clock = self._streams(), app.time.perf_counter
+        between, said = (np.full((160, 1), level, dtype=np.float32) for level in (0.5, 0.25))
+
+        for at, action in ((100.0, voice.on_press), (100.1, voice.on_release)):
+            clock.return_value = at
+            action("HOTKEY")
+        opened[0].arrive(between, busy=True)
+        clock.return_value = 100.3
+        voice.on_press("HOTKEY")
+        opened[0].arrive(said, busy=True)
+        clock.return_value = 100.4
+        voice.on_release("HOTKEY")
+        clock.return_value = 105.0
+        voice.on_press("HOTKEY")
+        voice.on_release("HOTKEY")
+
+        frames, _duration = voice.jobs.get_nowait()
+        np.testing.assert_array_equal(np.concatenate(frames), said)
+
+    def test_the_microphone_is_read_by_itself_and_a_failed_read_is_logged_once(self):
+        opened, heard = self._streams(), app.threading.Event()
+        blocks = []
+        stream = mic.InputStream(samplerate=16_000, callback=lambda *block: (blocks.append(block), heard.set()))
+        available = mock.PropertyMock(side_effect=[OSError("gone")] * 3 + [160] + [0] * 100_000)
+        opened[0].arrive(np.ones((160, 1), dtype=np.float32))
+        opened[0].overflowed = True
+
+        with (mock.patch.object(mic, "POLL_S", 0.001), mock.patch.object(mic.logger, "warning") as warning,
+              mock.patch.object(self._PortAudio, "read_available", available)):
+            stream.start()
+            self.assertTrue(heard.wait(5))
+            stream.stop()
+
+        self.assertEqual([(frames, status) for _block, frames, _time, status in blocks], [(160, "input overflow")])
+        self.assertEqual([str(call.args[0]) for call in warning.call_args_list], ["Could not read the microphone: gone"])
+
+    def test_a_long_buffer_does_not_make_the_microphones_own_blocks_long(self):
+        # PortAudio asks CoreAudio for blocks of 4096 frames with it, and the end of a dictation would wait in one
+        blocks = {7: 4096, 9: 256}  # the microphone it opened, and another
+
+        def size(_object, _address, _q, _n, size):
+            size._obj.value = 4 * len(blocks)
+            return 0
+
+        def get(device, _address, _q, _n, _size, value):
+            if device == 1:
+                value[:] = list(blocks)
+            else:
+                value._obj.value = blocks[device]
+            return 0
+
+        def put(device, _address, _q, _n, _size, value):
+            blocks[device] = value._obj.value
+            return 0
+
+        audio = types.SimpleNamespace(AudioObjectGetPropertyDataSize=size, AudioObjectGetPropertyData=get,
+                                      AudioObjectSetPropertyData=put)
+        with (mock.patch.object(mic.ctypes, "CDLL", return_value=audio),
+              mock.patch.object(app.sd, "InputStream", self._PortAudio)):
+            mic.InputStream(samplerate=16_000, callback=mock.Mock())
+
+        self.assertEqual(blocks, {7: 512, 9: 256})
 
     def test_a_block_being_appended_when_the_key_is_released_is_kept(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -1361,23 +1541,17 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(len(decoded), 1)
         self.assertIs(decoded[0], audio)
 
-    def test_whole_file_decoding_writes_a_wav_when_the_rates_differ(self):
+    def test_whole_file_decoding_brings_the_audio_to_the_models_rate(self):
         voice = app.VoiceToText(config.Config(save_history=False, sample_rate=48000))
-        seen = []
+        heard = []
+        voice.stt = types.SimpleNamespace(sample_rate=16000, decode=lambda audio: heard.append(audio.reshape(-1)) or "raw words")
+        tone = np.sin(2 * np.pi * 440 * np.arange(48000) / 48000).astype(np.float32)
 
-        def transcribe(path):
-            seen.append(wavfile.read(path)[0])
-            return "raw words"
+        text = voice._transcribe_whole(tone.reshape(-1, 1))
 
-        voice.stt = types.SimpleNamespace(
-            sample_rate=16000,
-            decode=mock.Mock(side_effect=AssertionError("audio is not at 16 kHz")),
-            transcribe=transcribe,
-        )
-
-        text = voice._transcribe_whole(np.ones((8, 1), dtype=np.float32))
-
-        self.assertEqual((text, seen), ("raw words", [48000]))
+        self.assertEqual((text, len(heard[0])), ("raw words", 16000))
+        same = np.sin(2 * np.pi * 440 * np.arange(16000) / 16000)
+        self.assertLess(np.abs(heard[0] - same)[100:-100].max(), 0.01, "the same tone, at the same pitch")
 
     def test_audio_past_full_scale_saturates_in_wavs_instead_of_wrapping(self):
         # resample_poly overshoots ±1.0 on loud transients; int16 must clip, not wrap (#312)
@@ -1386,7 +1560,6 @@ class V2TSmokeTests(unittest.TestCase):
         voice = app.VoiceToText(config.Config(save_history=False, sample_rate=48000))
         seen = []
         voice.stt = types.SimpleNamespace(
-            sample_rate=16000,
             transcribe=lambda path: seen.append(wavfile.read(path)[1].tolist()) or "raw",
         )
         voice._transcribe_whole(loud)
@@ -1732,23 +1905,31 @@ class V2TSmokeTests(unittest.TestCase):
                         "a piece begins after the recording, never with what was heard before it")
 
     def test_wake_dictation_ends_after_the_set_silence_however_long_the_speech(self):
-        now = {"t": 0.0}
         silent = []
-        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(now["t"]), clock=lambda: now["t"])
+        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(True))
         speech = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
         quiet = np.full(1600, 0.001, dtype=np.float32)
         for block in [speech] * 300:  # 30 s of steady speech: the room's floor never rises to meet it
             meter.add(block)
-            now["t"] += 0.1
         self.assertEqual(silent, [], "a long monologue never reads as quiet")
         for block in [quiet] * 29:
             meter.add(block)
-            now["t"] += 0.1
         self.assertEqual(silent, [], "not yet: 2.9 s")
         for block in [quiet] * 10:
             meter.add(block)
-            now["t"] += 0.1
         self.assertEqual(len(silent), 1, "once, after 3 s")
+
+    def test_a_wake_dictation_goes_on_after_a_quiet_word_in_sound_that_came_late(self):
+        silent = []
+        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(True))
+        quiet = np.full(16000 * 2, 0.0001, dtype=np.float32)
+        word = np.full(1600, 0.004, dtype=np.float32)  # as a whole block, the four seconds are below the threshold
+
+        meter.add(np.concatenate([quiet, word, quiet]))
+        self.assertEqual(silent, [], "2 s since the word")
+        meter.add(quiet)
+
+        self.assertEqual(silent, [True])
 
     def test_wake_resampler_keeps_a_streams_length_and_shape_in_odd_blocks(self):
         audio = np.sin(np.arange(16000 * 2) * 2 * np.pi * 220 / 16000).astype(np.float32)
@@ -2179,6 +2360,35 @@ class V2TSmokeTests(unittest.TestCase):
         )
         self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
         self.assertFalse(kept.with_suffix(".wav.tmp").exists())
+
+    def test_turning_off_kept_recordings_deletes_them_at_once(self):
+        config.ensure_dirs()
+        for setting, value in (("behavior.keep_last_audio", False), ("behavior.keep_audio_count", 0)):
+            voice, _events, _states = self._running_voice()
+            voice._keep_audio(np.zeros((8, 1), dtype=np.float32))
+            self._apply(voice, **{"behavior.save_history": False})
+            self.assertEqual(len(config.kept_recordings()), 1, "another setting deletes nothing")
+
+            self._apply(voice, **{setting: value})
+
+            self.assertEqual((config.kept_recordings(), config.last_audio_path().exists()), ([], False), setting)
+            config.set_value("behavior.keep_last_audio", "true")
+
+    def test_turning_off_kept_recordings_deletes_them_with_no_engine_running(self):
+        config.ensure_dirs()
+        kept = config.recordings_dir() / "2026-12-24T10-00-00Z-1.wav"
+        for setting, value in (("behavior.keep_last_audio", "false"), ("behavior.keep_audio_count", "0")):
+            config.recordings_dir().mkdir(parents=True, exist_ok=True)
+            for path in (kept, config.last_audio_path()):
+                path.write_bytes(b"RIFF")
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.cmd_config(["set", "behavior.save_history", "false"])
+                self.assertTrue(kept.exists(), "another setting deletes nothing")
+
+                cli.cmd_config(["set", setting, value])
+
+                self.assertEqual((kept.exists(), config.last_audio_path().exists()), (False, False), setting)
+                cli.cmd_config(["set", "behavior.keep_last_audio", "true"])
 
     def test_keep_last_audio_off_writes_no_wav_and_removes_an_old_one(self):
         lock = config.acquire_instance_lock()
@@ -4306,7 +4516,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(sizes, list(self._PIECE_SIZES), "process_audio decodes in pieces")
         paste.assert_called_once_with("part1 part2 part3")
 
-        # 1b. process_audio at a different capture rate -> temp WAV -> ParakeetSTT.transcribe -> PieceDecoder
+        # 1b. process_audio at a different capture rate -> resampled -> ParakeetSTT.decode -> PieceDecoder
         stt, sizes, _clear, modules = self._fake_parakeet_stt()
         voice_48 = app.VoiceToText(
             config.Config(cleanup_enabled=False, save_history=False, sample_rate=48000)
@@ -4315,12 +4525,12 @@ class V2TSmokeTests(unittest.TestCase):
         voice_48.processing = True
         with (
             mock.patch.dict(sys.modules, modules),
-            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+            mock.patch.object(app, "resample_runs", return_value=long_audio) as resample,
             mock.patch.object(voice_48, "paste_to_cursor") as paste,
         ):
             voice_48.process_audio([np.full((48000, 1), 0.5, dtype=np.float32)], 70.0)
-        self.assertEqual(sizes, list(self._PIECE_SIZES), "WAV fallback decodes in pieces")
-        self.assertEqual(read.call_args.args[1], 16000)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "resampled audio decodes in pieces")
+        self.assertEqual(resample.call_args.args[1:], ([(0, 48000, 48000)], 16000))
         paste.assert_called_once_with("part1 part2 part3")
 
         # 2. process_live fallback when streaming fails while the key is held
@@ -4691,7 +4901,8 @@ class V2TSmokeTests(unittest.TestCase):
             voice.paste_to_cursor("dictated")
             voice.restore_clipboard()
 
-        pasteboard.clearContents.assert_called_once()
+        pasteboard.prepareForNewContentsWithOptions_.assert_called_once()
+        pasteboard.clearContents.assert_not_called()
         pasteboard.writeObjects_.assert_not_called()
 
     class _Item:
@@ -4737,12 +4948,16 @@ class V2TSmokeTests(unittest.TestCase):
             return list(self.items)
 
         def clearContents(self):
-            self.items, self.changes = [], self.changes + 1
+            self.items, self.changes, self.options = [], self.changes + 1, 0
+
+        def prepareForNewContentsWithOptions_(self, options):
+            self.clearContents()
+            self.options = options
 
         def setString_forType_(self, text, kind):
-            item = self.item_class.alloc().init()
-            item.setData_forType_(text, kind)
-            self.items = [item]
+            if not self.items:
+                self.items = [self.item_class.alloc().init()]
+            self.items[0].setData_forType_(text, kind)
             return True
 
         def writeObjects_(self, items):
@@ -4758,6 +4973,30 @@ class V2TSmokeTests(unittest.TestCase):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
         self.addCleanup(voice.restore_clipboard)
         return voice, board
+
+    def test_a_dictation_on_the_clipboard_is_not_for_clipboard_managers_or_other_devices(self):
+        voice, board = self._clipboard("copied earlier")
+        password, only_this_mac = "org.nspasteboard.ConcealedType", 1
+        seen = []
+
+        def press():
+            seen.append((dict(board.items[0].data), board.options))
+
+        voice._paste(board, "dictated", press)
+        voice.restore_clipboard()
+        seen.append((dict(board.items[0].data), board.options))
+        board.copy("hunter2")
+        board.setString_forType_("", password)
+        voice._paste(board, "again", lambda: None)
+        voice.restore_clipboard()
+        seen.append((dict(board.items[0].data), board.options))
+
+        self.assertEqual(list(seen[0][0])[0], "org.nspasteboard.TransientType", "the text is never there without it")
+        self.assertEqual(seen, [
+            ({"org.nspasteboard.TransientType": "", board.TEXT: "dictated"}, only_this_mac),
+            ({board.TEXT: "copied earlier"}, 0),
+            ({board.TEXT: "hunter2", password: ""}, only_this_mac),
+        ])
 
     def test_an_app_slow_to_take_the_paste_still_gets_the_dictation(self):
         # #276: v2t put the old clipboard back 0.3 s after Cmd+V, so an app that read the
@@ -5208,6 +5447,29 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(row["device"], "MacBook Pro Microphone")
         self.assertEqual(row["loud_frac"], 1.0)
         self.assertEqual(config.read_status()["state"], "error")
+
+    def test_a_dictation_is_pasted_when_the_disk_is_full(self):
+        full = OSError(28, "No space left on device")
+        config.ensure_dirs()
+        for rate in (16000, 48000):  # as the model takes it, and one it must be brought to its rate for
+            voice = app.VoiceToText(config.Config(cleanup_enabled=False, sample_rate=rate))
+            voice.stt = mock.Mock(sample_rate=16000, decode=mock.Mock(return_value="buy milk"))
+
+            with (self.subTest(rate=rate), mock.patch.object(app.sd, "InputStream"),
+                  mock.patch.object(app.config, "write_status", side_effect=full),
+                  mock.patch.object(app.config, "append_history", side_effect=full),
+                  mock.patch.object(app.wavfile, "write", side_effect=full),
+                  mock.patch.object(voice, "paste_to_cursor") as paste, mock.patch.object(app.logger, "error") as error):
+                voice.start_recording(show=False)
+                voice._take_block(np.full((rate, 1), 0.1, dtype=np.float32))
+                voice.stop_recording()
+                voice.process_next(timeout=1)
+
+                paste.assert_called_once()
+                self.assertEqual(paste.call_args.args[0].strip(), "buy milk")
+                self.assertEqual(voice.state, "idle")
+                self.assertEqual([str(call.args[0]) for call in error.call_args_list],
+                                 ["Could not write the status: [Errno 28] No space left on device"], "once, not at every change")
 
     def test_a_dead_input_error_is_recorded_too(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -6372,7 +6634,9 @@ class V2TSmokeTests(unittest.TestCase):
 
                 self.assertEqual(self._rows(rows), [
                     ("off", "Off", None, True, False, ""),
-                    ("mlx", "Qwen3.5 0.8B (default)", True, True, True, "0.65 GB, downloaded"),
+                    ("mlx", "v2t cleanup 0.8B (default)", True, True, True, "0.44 GB, downloaded"),
+                    (f"mlx:{backends.MLX_CLEANUP_SMALL}", "Qwen3.5 0.8B", False, True, False,
+                     "downloads 0.65 GB on first use"),
                     (f"mlx:{backends.MLX_CLEANUP_BALANCED}", "Qwen3.5 2B", False, True, False,
                      "downloads 1.7 GB on first use"),
                     (f"mlx:{backends.MLX_CLEANUP_QUALITY}", "Qwen3.5 4B", False, True, False,
@@ -9157,6 +9421,30 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertFalse(listener.ensure_enabled())
         self.assertEqual(calls, [("enable", "TAP", True)])
 
+    def test_a_hotkey_that_stays_off_is_told_once_until_it_is_back(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice._set_state("idle")
+        on = types.SimpleNamespace(ensure_enabled=lambda: True)
+        off = types.SimpleNamespace(ensure_enabled=lambda: False)
+
+        def check(listener, times):
+            with (mock.patch.object(app, "_notify") as notify, mock.patch.object(app.logger, "warning") as warning,
+                  mock.patch.object(app.logger, "error") as error):
+                for _ in range(times):
+                    voice._keep_hotkey_on(listener)
+            status = config.read_status()
+            return notify.call_count, warning.call_count, error.call_count, status["state"], status["error"]
+
+        self.assertEqual(check(off, 2), (0, 1, 0, "idle", ""), "macOS turned it off for a moment")
+        self.assertEqual(check(on, 1), (0, 0, 0, "idle", ""))
+        self.assertEqual(check(off, 4 * 3600), (1, 1, 1, "error", app.HOTKEY_OFF), "an hour: told once, logged twice")
+        self.assertEqual(check(on, 1), (0, 0, 0, "idle", ""))
+        voice._set_state("error", "the microphone is gone")
+        check(off, 40)
+        self.assertEqual(check(on, 1), (0, 0, 0, "error", "the microphone is gone"), "another error stays")
+
     def test_the_fn_key_is_a_modifier_for_the_listener(self):
         class KeyCode:
             def __init__(self, vk):
@@ -9277,7 +9565,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice.on_release("HOTKEY")
 
         self.assertTrue(voice.latched)
-        self.assertIs(voice.stream, second)
+        self.assertIs(voice.stream.stream, second)
         self.assertEqual(voice.devices_input_id, 90)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
@@ -9302,7 +9590,7 @@ class V2TSmokeTests(unittest.TestCase):
         clock.return_value = 100.1
         voice.on_release("HOTKEY")
 
-        kept = (voice.parked, voice.stream is stream, stream.stop.called)
+        kept = (voice.parked, voice.stream.stream is stream, stream.stop.called)
         voice.audio_callback(np.ones((8, 1), dtype=np.float32), 8, None, None)
         voice.park_timer.fire()
         self.assertTrue(voice._await_mic_closed(5))
@@ -10854,6 +11142,35 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(record["rate_segments"], [[0.0, 16000], [2.0, 48000]])
         self.assertEqual((record["measured_rate"], record["rate_mismatch"]), (48000, True))
 
+    def test_a_microphone_that_gives_nothing_is_told_while_it_records(self):
+        voice, _tap = self._tapper()
+        clock, notices = app.time.perf_counter, []
+        voice.on_press("HOTKEY")
+        voice.hold_timer.fire()
+        voice.input_device = "AirPods"
+        silence = np.zeros((160, 1), dtype=np.float32)
+        room = np.full((160, 1), 0.0003, dtype=np.float32)
+
+        for block in (silence, silence, silence, silence, room, silence):  # 2 s, 4 s, ...
+            clock.return_value += 2.0
+            voice._take_block(block)
+            voice._check_input()
+            notices.append(config.read_status().get("notice"))
+
+        told = "No sound from AirPods"
+        self.assertEqual(notices, [None, told, told, told, None, None])
+        self.assertEqual(config.read_status()["state"], "recording")
+
+    def test_undo_remembers_whether_the_microphone_gave_sound(self):
+        for level, sound in ((0.0, False), (0.0003, True)):
+            blocks = [np.full((160, 1), level, dtype=np.float32)]
+            self.assertEqual(app.Capture(blocks).has_sound, sound, "audio from elsewhere is looked at")
+            self.assertEqual(app.Capture(app.Capture(blocks)).has_sound, sound)
+        capture = app.Capture()
+        capture.append(blocks[0])
+        capture.has_sound = True
+        self.assertTrue(app.Capture(capture).has_sound)
+
     def test_a_new_default_input_beside_the_one_recording_claims_no_switch(self):
         voice, _tap = self._tapper()
         clock = app.time.perf_counter
@@ -10938,7 +11255,7 @@ class V2TSmokeTests(unittest.TestCase):
         voice.on_release("HOTKEY")
 
         self.assertTrue(voice.latched)
-        self.assertIs(voice.stream, second)
+        self.assertIs(voice.stream.stream, second)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
         self.assertFalse(voice.rate_mismatch_seen, "the fresh stream starts clean")
@@ -10963,7 +11280,7 @@ class V2TSmokeTests(unittest.TestCase):
         clock.return_value = 100.4
         voice.on_release("HOTKEY")
 
-        self.assertIs(voice.stream, second)
+        self.assertIs(voice.stream.stream, second)
         self.assertTrue(voice._await_mic_closed(5))
         first.close.assert_called_once()
         # PortAudio's device list predates the new rate: re-read it before opening (#313)

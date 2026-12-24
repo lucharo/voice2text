@@ -13,4 +13,15 @@ enum Relaunch {
         """
         return ["/bin/sh", "-c", script, "sh", String(pid), app, open] + command
     }
+
+    /// Does `work` once nothing is being recorded: quitting drops a recording, and an update ends when it likes.
+    static func afterRecording(_ isRecording: @escaping () -> Bool, every interval: TimeInterval = 0.5, do work: @escaping () -> Void) {
+        guard isRecording() else { return work() }
+        let timer = Timer(timeInterval: interval, repeats: true) { timer in
+            guard !isRecording() else { return }
+            timer.invalidate()
+            work()
+        }
+        RunLoop.main.add(timer, forMode: .common)  // with the menu open too
+    }
 }

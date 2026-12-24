@@ -45,7 +45,7 @@ public struct Recordings: Sendable {
     return FileManager.default.fileExists(atPath: file.path) ? file : nil
   }
 
-  private func deleteAll() {
+  public func deleteAll() {
     for file in all() + [last] { try? FileManager.default.removeItem(at: file) }
     rmdir(kept.path)  // unless something else is in it
   }

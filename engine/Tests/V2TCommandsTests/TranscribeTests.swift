@@ -56,7 +56,7 @@ func cleansWhenAsked(flag: String, mode: String) async throws {
   #expect(await desk.shelf.broom.vocabulary == ["Kat"])
   let row = try #require(try History(in: desk.store, version: "").records().first)
   let kept = ["mode", "raw", "clean", "cleanup_engine", "cleanup_model"].map { row[$0] }
-  #expect(kept == [.text(mode), "hello there", "Hello there.", "mlx", "mlx-community/Qwen3.5-0.8B-4bit"])
+  #expect(kept == [.text(mode), "hello there", "Hello there.", "mlx", "lucharo/v2t-cleanup-0.8B-4bit"])
 }
 
 @Test func keepsWhatWasHeardWhenTheCleanupModelFails() async throws {

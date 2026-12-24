@@ -32,6 +32,7 @@ public struct Settings: Equatable, Sendable {
   public var saveHistory = true
   public var keepLastAudio = true
   public var keepAudioCount = 10
+  public var recordingsKept: Int { keepLastAudio ? keepAudioCount : 0 }
   public var ollamaURL = "http://localhost:11434"
   public var wakeEnabled = false
   public var wakePhrase = "dictate"
