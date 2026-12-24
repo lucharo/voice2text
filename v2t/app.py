@@ -566,11 +566,16 @@ def _hears(buffers: bytes | None) -> bool:
     return any(int.from_bytes(buffers[at : at + 4], "little") for at in range(8, len(buffers or b""), 16))
 
 
+def _device_ids() -> list[int] | None:
+    """CoreAudio's IDs of all the devices connected now; None when they cannot be read."""
+    ids = _audio_data(1, b"dev#", b"glob")  # kAudioHardwarePropertyDevices of kAudioObjectSystemObject
+    return None if ids is None else [int.from_bytes(ids[at : at + 4], "little") for at in range(0, len(ids), 4)]
+
+
 def _coreaudio_input_devices() -> list[tuple[int, str, str]]:
     """The microphones connected now, as `(device_id, uid, name)` in the system's order. About 1 ms."""
-    ids = _audio_data(1, b"dev#", b"glob") or b""  # kAudioHardwarePropertyDevices of kAudioObjectSystemObject
     devices = []
-    for device in (int.from_bytes(ids[at : at + 4], "little") for at in range(0, len(ids), 4)):
+    for device in _device_ids() or []:
         if _hears(_audio_data(device, b"slay", b"inpt")):  # kAudioDevicePropertyStreamConfiguration, input side
             uid, name = _device_uid(device) or "", _device_name(device) or ""
             if uid or name:
@@ -1930,7 +1935,8 @@ class VoiceToText:
             return
         current = self._target_input_id()
         gone = self.recording_input_id is not None and current != self.recording_input_id
-        if gone and _device_name(self.recording_input_id) is not None:
+        devices = _device_ids() if gone else None
+        if gone and (devices is None or self.recording_input_id in devices):  # unread is not gone: it may well be heard
             # the microphone recording is still there, so the stream stays on it (another
             # beside it: AirPods connecting); it is still the one to watch, and
             # the next recording opens on the new one

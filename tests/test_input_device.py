@@ -110,6 +110,7 @@ class ChosenMicrophoneTests(unittest.TestCase):
             mock.patch.dict(os.environ, {"V2T_HOME": folder.name, "V2T_CONFIG": f"{folder.name}/config.toml"}),
             mock.patch.object(app, "_coreaudio_input_devices", lambda: list(self.connected)),
             mock.patch.object(app, "_default_input_id", lambda: self.default[0]),
+            mock.patch.object(app, "_device_ids", lambda: [d[0] for d in self.connected]),
             mock.patch.object(app, "_device_name", lambda i: {d[0]: d[2] for d in self.connected}.get(i)),
             mock.patch.object(app, "_input_nominal_rate", return_value=48000.0),
             mock.patch.object(app, "_frontmost_app", return_value=(None, None)),
@@ -120,6 +121,7 @@ class ChosenMicrophoneTests(unittest.TestCase):
             mock.patch.object(app.sd, "_initialize", self._look),
             mock.patch.object(app.sd, "query_devices", self._query),
             mock.patch.object(app.sd, "InputStream", self._open, create=True),
+            mock.patch.object(mic, "_usual_device_blocks"),  # asks and sets the Mac's own devices
             mock.patch.object(mic, "POLL_S", 60),  # what waits in PortAudio's buffer is read only when asked for
         ):
             patch.start()
@@ -257,6 +259,20 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self.assertEqual(self.opened, ["Desk Mic", None])
         self.assertEqual(config.read_status().get("notice"), "Switched to MacBook Pro Microphone")
         self.assertEqual(float(self.voice.frames[-1][0, 0]), 0.25)
+
+    def test_one_still_heard_is_kept_while_macos_does_not_answer(self):
+        self.voice.start_recording()
+        with (mock.patch.object(app, "_device_ids", return_value=None), mock.patch.object(app, "_device_name", return_value=None),
+              mock.patch.object(app, "_coreaudio_input_devices", return_value=[])):
+            for default in (None, 81):
+                with mock.patch.object(app, "_default_input_id", return_value=default):
+                    self._speak(0.25, app.INPUT_CHECK_S)
+                    self.voice._check_input()
+        self.assertEqual((self.opened, self.voice.stream.active), (["Desk Mic"], True))
+        self.assertIsNone(config.read_status().get("notice"))
+        self._unplug()
+        self._check_after(app.INPUT_CHECK_S)
+        self.assertEqual(self.opened, ["Desk Mic", None])
 
     def test_a_microphone_that_gives_no_sound_is_named_unless_there_is_more_to_say_of_it(self):
         self.voice.start_recording()

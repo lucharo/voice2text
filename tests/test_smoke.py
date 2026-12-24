@@ -11119,7 +11119,8 @@ class V2TSmokeTests(unittest.TestCase):
         voice._set_state("recording", partial="so far")  # the live transcript's words
         app._default_input_id.return_value = 90
         names = {90: "MacBook Pro Microphone"}  # the Bluetooth one (89) is gone
-        with mock.patch.object(app, "_device_name", side_effect=names.get):
+        with (mock.patch.object(app, "_device_name", side_effect=names.get),
+              mock.patch.object(app, "_device_ids", side_effect=lambda: list(names))):
             clock.return_value += 1.0
             voice._check_input()
             self.assertNotIn("notice", config.read_status(), "not before it is heard")
@@ -11183,7 +11184,8 @@ class V2TSmokeTests(unittest.TestCase):
         # so the open stream stays on it
         app._default_input_id.return_value = 91
         names = {89: "MacBook Pro Microphone", 91: "AirPods"}
-        with mock.patch.object(app, "_device_name", side_effect=names.get):
+        with (mock.patch.object(app, "_device_name", side_effect=names.get),
+              mock.patch.object(app, "_device_ids", side_effect=lambda: list(names))):
             clock.return_value += 1.0
             voice._check_input()
             status = config.read_status()
@@ -11210,7 +11212,8 @@ class V2TSmokeTests(unittest.TestCase):
         voice.hold_timer.fire()
         app._default_input_id.return_value = 91  # AirPods connect: the stream stays on 89
         names = {89: "MacBook Pro Microphone", 91: "AirPods"}
-        with mock.patch.object(app, "_device_name", side_effect=names.get):
+        with (mock.patch.object(app, "_device_name", side_effect=names.get),
+              mock.patch.object(app, "_device_ids", side_effect=lambda: list(names))):
             clock.return_value += 1.0
             voice._check_input()
             del names[89]  # then the microphone recording goes away
