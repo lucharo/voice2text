@@ -867,26 +867,31 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func finishUpdate(failed: String?, info: [String: Any], program: EngineProgram) {
-        updating = false
         if let failed {
-            updateFailed = true
+            (updating, updateFailed) = (false, true)
             appendLog("update failed: \(failed)")
             rendered = ""
             render()
             return
         }
         appendLog("update done")
-        updateInfo = nil
-        updateCheckedAt = nil  // the next check reads the new versions
         if info["restart"] as? String == "app", let relaunch = info["relaunch"] as? [String], !relaunch.isEmpty {
+            // still "Updating…" while it waits, so that the menu does not offer the same update again
             Relaunch.afterRecording({ [weak self] in self?.phase == "recording" }) { [weak self] in
+                self?.forgetUpdate()
                 self?.relaunchApp(relaunch, program: program)
             }
         } else {
+            forgetUpdate()
             restartEngine()
             rendered = ""
             render()
         }
+    }
+
+    private func forgetUpdate() {
+        (updating, updateInfo) = (false, nil)
+        updateCheckedAt = nil  // the next check reads the new versions
     }
 
     /// Quits, and runs `command` (reopen, or rebuild and reopen) once this process
