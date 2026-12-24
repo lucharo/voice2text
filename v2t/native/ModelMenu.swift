@@ -23,6 +23,12 @@ enum ModelMenu {
         return item
     }
 
+    /// A row for each microphone on offer (`MicrophoneChoice.options`), which saves it.
+    static func microphones(_ options: [(id: String, title: String)], selection: String, action: Selector?, target: AnyObject?) -> [NSMenuItem] {
+        options.map { item(["label": $0.title, "set": [["audio.device", $0.id]], "available": true, "current": $0.id == selection],
+                           action: action, target: target) }
+    }
+
     static func secondary(_ text: String) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [
             .font: NSFont.menuFont(ofSize: 11),

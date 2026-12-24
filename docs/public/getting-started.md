@@ -36,7 +36,7 @@ On a new install, **Voice2Text** walks you through three steps:
 2. **Speech & cleanup**: installs the local engine if needed and downloads Parakeet v3 for the Neural Engine once (~630 MB), with progress shown. Cleanup starts **By app** (recommended): email, chat and browsers are tidied, while terminals, code editors and coding agents get your words as heard, for speed. Choose **Off** or **Every app** instead.
 3. **Try it**: test **Fn** right in the setup box, change your hotkey (or set **Press 🌐 key to** to **Do Nothing** in Keyboard Settings), and tick **Start at login**.
 
-Once loaded, the menu header shows **Ready** and the hotkey works within a second of future restarts. You can also toggle **Start at Login** anytime under **More › Settings**.
+Once loaded, the menu header shows **Ready** and the hotkey works within a second of future restarts. You can also toggle **Start at Login** anytime under **More › Quick Settings**.
 
 ### Everyday shortcuts
 
@@ -98,7 +98,7 @@ See [CLI and Local API](reference/cli.md) for every command, flag and coding-age
 
 ## Update
 
-Click the menu's update banner (**Version X available · Click to update and restart**) when the menu-bar icon shows an up-arrow badge — that updates both the engine and the app automatically (whether installed via the `.dmg`, the one-line installer, or Homebrew) and restarts.
+Click the menu's update card (**Version X available**) when the menu-bar icon shows an up-arrow badge — that updates both the engine and the app automatically (whether installed via the `.dmg`, the one-line installer, or Homebrew) and restarts.
 
 From a terminal, run `v2t update` to see the exact upgrade commands, or:
 

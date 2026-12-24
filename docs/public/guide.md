@@ -9,19 +9,25 @@ Everything you use day to day on an Apple Silicon Mac: the menu bar, the floatin
 
 ## Menu bar and window
 
-The menu bar opens with a status badge and an on/off switch, followed by four quick buttons for **History**, **Dictionary**, **Log** and the **Voice2Text** window (**More › Open Voice2Text…**, **⌘,**).
+Click the menu-bar icon for the panel. On top: what v2t is doing, and a switch that turns it on or off. Below that:
 
-- **Input**: always names the active microphone. If a dictation captures almost no speech-level sound (for example a Bluetooth headset whose call link dropped), a **⚠︎** warning card appears under the header until the next good recording. Clicking either opens System Settings → Sound → Input.
-- **Last transcription**: click (or press **⌘C** while the menu is open) to copy the latest dictation.
-- **Transcription, Cleanup and Pill**: show their current setting inline. Changing a model or setting applies in place once any active dictation finishes, without restarting Python.
-- **Updates**: when a new release is out, the menu-bar icon shows an up-arrow badge and offers one-click **Update and restart** with **Release Notes**.
-- **Take over**: if a terminal `v2t` process is running (or left a stale lock after its terminal closed), the menu offers **Take over** so the menu app can stop it and start its own engine cleanly.
+- **Last dictation**: click it (or press **⌘C** while the panel is open) to copy it.
+- **Speech, Cleanup, Microphone and Pill**: a tile each, with what is in use now. Click one to change it. A change applies in place once any dictation under way finishes.
+- **History, Dictionary and Settings** open that page of the window. **More** has the rest: recent dictations, quick settings, the config folder, the log, **Restart v2t** and **Quit**. **⌘,** opens the window, **⌘R** restarts v2t and **⌘Q** quits.
+
+Anything that needs you shows as a card above the last dictation, only while it does:
+
+- **A silent microphone**: a dictation held almost no speech-level sound, for example because a Bluetooth headset's call link dropped. The card stays until the next good recording and opens Sound → Input.
+- **An update**: the menu-bar icon shows an up-arrow badge, and one click updates and restarts v2t. **More › Release Notes** says what is new.
+- **Another v2t**: a terminal `v2t` is running, or left a stale lock after its terminal closed. One click stops it and starts the app's own.
+- **A permission** v2t does not have yet.
+- **What went wrong**, when v2t could not start or could not write a dictation. A click opens the log.
 
 The **Voice2Text** window has five pages: **General** (the key, microphone, pill, live words, a field to try it, Start at login), **Models** (the speech and cleanup models in use, each with a **Change** menu), **Dictionary** (words to spell exactly and replacements, with iCloud sync), **History** (search; each dictation with its timings, the app it went to, **Heard** for the words before cleanup, and **Copy**), and **Agents** (install skills and notes for coding agents).
 
 ### Choose the microphone
 
-**General › Microphone** lists the microphones connected now. **System default** follows the input chosen in System Settings → Sound; any other choice stays on that microphone whatever macOS switches to, so connecting AirPods no longer moves your dictations to them. While the chosen one is not connected, v2t records with the system default, the pill says so once, and it goes back when the microphone does. If it is unplugged while you speak, the same dictation goes on with the system default. The wake phrase always listens through the Mac's own microphone. From a terminal: `v2t config set audio.device "MacBook Pro Microphone"`, or `""` for the system default.
+**General › Microphone**, like the menu's **Microphone** tile, lists the microphones connected now. **System default** follows the input chosen in System Settings → Sound; any other choice stays on that microphone whatever macOS switches to, so connecting AirPods no longer moves your dictations to them. While the chosen one is not connected, v2t records with the system default, the pill says so once, and it goes back when the microphone does. If it is unplugged while you speak, the same dictation goes on with the system default. The wake phrase always listens through the Mac's own microphone. From a terminal: `v2t config set audio.device "MacBook Pro Microphone"`, or `""` for the system default.
 
 ## Floating pill and recent dictations
 
@@ -40,7 +46,7 @@ Press **⌃⌥V** in any app — browsers and Electron apps included — or choo
 | **Strict** | Also restructure sentences more heavily |
 | **Off** | Skip the cleanup model (dictionary replacements and acronym joining still run) |
 
-Choose **By app**, **Off** or **Every app**, and the cleanup model, under **Models › Cleanup** in the Voice2Text window. New installs start with **By app** (see [Per-app cleanup](#per-app-cleanup)). Choose **Casual** or **Strict** under **More › Settings**, or override for one terminal run:
+Choose **By app**, **Off** or **Every app**, and the cleanup model, under **Models › Cleanup** in the Voice2Text window. New installs start with **By app** (see [Per-app cleanup](#per-app-cleanup)). Choose **Casual** or **Strict** under **More › Quick Settings**, or override for one terminal run:
 
 ```bash
 v2t --strict
@@ -49,13 +55,13 @@ v2t --no-cleanup
 
 ### Per-app cleanup { #per-app-cleanup }
 
-With cleanup turned on, **By app** in the window's cleanup picker (**Choose Mode by App** under **More › Settings**, `cleanup.per_app = true`, on by default) picks raw vs cleaned text by the app in front when you start speaking; **Every app** cleans up everywhere:
+With cleanup turned on, **By app** in the window's cleanup picker (**Choose Mode by App** under **More › Quick Settings**, `cleanup.per_app = true`, on by default) picks raw vs cleaned text by the app in front when you start speaking; **Every app** cleans up everywhere:
 
 - **Terminals, code editors and coding agents** (Terminal, iTerm2, Ghostty, Warp, WezTerm, kitty, Alacritty, Hyper, Rio, Tabby, VS Code, Cursor, Zed, Xcode, Windsurf, Sublime Text, Claude, Codex, fluide) default to **Raw** (`none`), so shell commands and prompts stay verbatim.
 - **Messaging, email, browsers and other apps** default to **Cleanup** (`cleanup`).
 - With global cleanup off, every app gets raw text regardless of its per-app setting.
 
-Switch the frontmost app directly from the **For \<App\>** segmented control under **Cleanup** in the menu, edit `[cleanup.apps]` in [config.toml](reference/config.md), or run:
+Switch the app in front under **For \<App\>** in the menu's **Cleanup** tile, edit `[cleanup.apps]` in [config.toml](reference/config.md), or run:
 
 ```bash
 v2t config set cleanup.apps.Ghostty cleanup
