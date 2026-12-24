@@ -23,7 +23,7 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
   /// `earlier`: a cancelled one that goes on.
   init(_ id: Int, app: FrontApp?, from input: any AudioInput, phrase: String? = nil, after earlier: Take? = nil) {
     (self.id, self.app, self.input, self.phrase, samples) = (id, app, input, phrase ?? earlier?.phrase, earlier?.audio() ?? [])
-    heard = !samples.isEmpty
+    heard = earlier?.hasSound ?? false
     (news, tell) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 

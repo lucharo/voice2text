@@ -782,7 +782,10 @@ class Capture(list):
         meter = getattr(blocks, "meter", None)
         self.meter = meter.copy() if meter is not None else RateMeter(sum(len(b) for b in self))
         self.switched_to: str | None = getattr(blocks, "switched_to", None)
-        self.has_sound = bool(self)  # whether the microphone gave any; Undo's copy had
+        # whether the microphone gave any: kept through Undo's copy, and looked for in audio from elsewhere
+        self.has_sound = getattr(blocks, "has_sound", None)
+        if self.has_sound is None:
+            self.has_sound = any(np.abs(block).max(initial=0) >= DEAD_PEAK for block in self)
         # the wake phrase this recording opens with (v2t/wake.py), taken off its text; kept through Undo's copy
         self.wake_phrase: str | None = getattr(blocks, "wake_phrase", None)
         # how it started (hold | latched | wake), set as it stops: its history row says so whatever starts next

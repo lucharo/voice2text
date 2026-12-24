@@ -303,6 +303,15 @@ import V2TCore
     }
   }
 
+  @Test func remembersThroughUndoWhetherTheMicrophoneGaveSound() throws {
+    let microphone = Microphone()
+    for (sound, block) in [(false, [Float](repeating: 0, count: 160)), (true, speech(1...1))] {
+      let cancelled = Take(1, app: nil, from: microphone)
+      _ = cancelled.hear(block)
+      #expect(Take(2, app: nil, from: microphone, after: cancelled).hasSound == sound)
+    }
+  }
+
   @Test func saysWhichMicrophoneTookOver() async throws {
     try await withDesk { desk in
       try await desk.hold()

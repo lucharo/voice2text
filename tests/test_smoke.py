@@ -11035,6 +11035,16 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(notices, [None, told, told, told, None, None])
         self.assertEqual(config.read_status()["state"], "recording")
 
+    def test_undo_remembers_whether_the_microphone_gave_sound(self):
+        for level, sound in ((0.0, False), (0.0003, True)):
+            blocks = [np.full((160, 1), level, dtype=np.float32)]
+            self.assertEqual(app.Capture(blocks).has_sound, sound, "audio from elsewhere is looked at")
+            self.assertEqual(app.Capture(app.Capture(blocks)).has_sound, sound)
+        capture = app.Capture()
+        capture.append(blocks[0])
+        capture.has_sound = True
+        self.assertTrue(app.Capture(capture).has_sound)
+
     def test_a_new_default_input_beside_the_one_recording_claims_no_switch(self):
         voice, _tap = self._tapper()
         clock = app.time.perf_counter
