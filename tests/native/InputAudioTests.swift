@@ -172,9 +172,9 @@ func runTests() {
         choice.saved = "00-11-22-33-44-55:input"
         check(rows(choice).last == "00-11-22-33-44-55:input=Chosen microphone (not connected)", "an ID is never shown, got \(rows(choice))")
 
-        let twins = [InputDeviceInfo(uid: "USB-9", name: "Desk Mic", isDefault: true), desk]
-        check(rows(MicrophoneChoice(devices: twins, saved: "")) == ["=System default (Desk Mic)", "USB-9=Desk Mic 2", "USB-1=Desk Mic"],
-              "two with one name are told apart")
+        let twins = MicrophoneChoice(devices: [desk, InputDeviceInfo(uid: "USB-9", name: "Desk Mic", isDefault: true)], saved: "Desk Mic")
+        check(rows(twins) == ["=System default (Desk Mic)", "USB-9=Desk Mic 2", "USB-1=Desk Mic"], "two with one name are told apart, got \(rows(twins))")
+        check(twins.selection == "USB-1", "a name two share means Core Audio's first, as in the engine, got \(twins.selection)")
         check(rows(MicrophoneChoice(devices: [], saved: "")) == ["=System default"], "no microphone at all")
         print("ok   MicrophoneChoice offers the connected microphones and keeps a missing one by name")
     }

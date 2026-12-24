@@ -203,6 +203,25 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self.assertTrue(self.voice.recording)
         self.assertEqual(self.voice.recording_input_id, 81)
 
+    def test_one_that_never_opens_is_told_once(self):
+        self.fails = lambda device: device == "Desk Mic"
+        notices = []
+        for _ in range(2):
+            self.voice.start_recording()
+            notices.append(config.read_status().get("notice"))
+            self.voice.cancel_recording()
+        self.assertEqual(notices, ["Microphone missing, using MacBook Pro Microphone", None])
+
+    def test_one_that_comes_back_before_another_opens_goes_on_as_itself(self):
+        self.voice.start_recording()
+        self.voice.stream.active = False
+        self.fails = lambda device: True
+        self._check_after(app.INPUT_CHECK_S)
+        self.fails = lambda device: False
+        self._check_after(app.INPUT_CHECK_S)
+        self.assertNotIn("notice", config.read_status())
+        self.assertIsNone(self.voice.frames.switched_to)
+
     def test_unplugged_mid_dictation_what_was_said_stays_and_the_rest_comes_from_another(self):
         self.voice.start_recording()
         self._speak(0.25)
@@ -244,12 +263,17 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self._unplug()
         self.voice.stream.active = False
         self.fails = lambda device: True
-        self._check_after(app.INPUT_CHECK_S)
+        for seconds in (app.INPUT_CHECK_S, app.NOTICE_S + 1):  # and says so for as long as it takes
+            self._check_after(seconds)
+            self.assertEqual(config.read_status().get("notice"), "No microphone, trying again")
         self.assertTrue(self.voice.recording)
+        self.assertIsNone(self.voice.frames.switched_to)
         self.fails = lambda device: False
         self._check_after(app.INPUT_CHECK_S)
+        self.assertEqual(config.read_status().get("notice"), "Switched to MacBook Pro Microphone")
         self._speak(0.5)
         self.voice.stop_recording()
+        self.assertEqual(self.voice.current_audio[0].switched_to, "MacBook Pro Microphone")
         self.assertEqual(sum(map(len, self.voice.current_audio[0])), 32000)
 
     def test_a_stream_that_ends_beside_its_microphone_is_opened_again(self):
@@ -291,6 +315,24 @@ class ChosenMicrophoneTests(unittest.TestCase):
             self.voice._apply_settings()
         self.voice.start_recording()
         self.assertEqual(config.read_status().get("notice"), "Microphone missing, using MacBook Pro Microphone")
+
+    def test_a_stream_that_ends_after_its_microphone_went_is_replaced_at_once(self):
+        self.voice.start_recording()
+        self._unplug()
+        self._check_after(app.INPUT_CHECK_S)
+        self.assertEqual(self.opened, ["Desk Mic"], "it may still follow")
+        self.voice.stream.active = False
+        self._check_after(0.01)
+        self.assertEqual(self.opened, ["Desk Mic", None])
+
+    def test_one_that_ends_and_does_not_open_again_leaves_the_default(self):
+        self.voice.start_recording()
+        self.voice.stream.active = False
+        self.fails = lambda device: device == "Desk Mic"
+        self._check_after(app.INPUT_CHECK_S)
+        self.assertEqual(self.opened[-1], None)
+        self.assertEqual(config.read_status().get("notice"), "Switched to MacBook Pro Microphone")
+        self.assertEqual(self.voice.frames.switched_to, "MacBook Pro Microphone")
 
     def test_another_choice_applies_in_place_from_the_next_recording(self):
         self.voice.reloadable = True

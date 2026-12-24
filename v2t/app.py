@@ -138,6 +138,7 @@ NOTICE_S = 4.0
 # How long a stream whose microphone went may take to follow macOS to another before
 # v2t opens one itself. The one seen to follow took about a second (#241).
 INPUT_FOLLOW_S = 1.5
+NO_INPUT_NOTICE = "No microphone, trying again"
 
 
 # The helper process _prime_stt starts: it loads Core ML's speech model (argv[1] is
@@ -1689,7 +1690,7 @@ class VoiceToText:
             index = _portaudio_input_index(chosen, self.listed_inputs, list(sd.query_devices()))
             if index is None:
                 raise RuntimeError(f"PortAudio's list does not have {chosen[2]} where it should be")
-            self.input_device, self.missing_input_told = chosen[2], False
+            self.input_device = chosen[2]
             return {"device": index}
         self.input_device = _default_input_name()
         self.devices_input_id = _default_input_id()
@@ -1737,6 +1738,8 @@ class VoiceToText:
         created_at = time.perf_counter()
         self.recording = True
         self.stream.start()
+        if device:
+            self.missing_input_told = False  # the chosen one works, so its next absence is news again
         return (refreshed_at - began, created_at - refreshed_at, time.perf_counter() - created_at)
 
     def _open_microphone(self, show: bool, resume, source=None) -> None:
@@ -1869,7 +1872,7 @@ class VoiceToText:
         if not (self.recording and self.shown):
             return
         now = time.perf_counter()
-        ended = self.input_lost_at is None and self._stream_ended()
+        ended = self._stream_ended()  # once for each: it is closed then
         if now - self.input_checked_at < INPUT_CHECK_S and not ended:  # every moment without a stream loses speech
             return
         self.input_checked_at = now
@@ -1892,21 +1895,26 @@ class VoiceToText:
         with self.lifecycle_lock:
             if not (self.recording and self.shown):
                 return
+            shown, was_silent, before = self.notice, self.notice == NO_INPUT_NOTICE, self.recording_input_id
             if changed:
                 self.recording_input_id = self.default_seen_id = current
+            if changed or ended:  # it can also end with its microphone still there
                 self.input_lost_at = now
-                name = _device_name(current) or "another microphone"
-                logger.warning(f"The input went away during the recording; it goes on with {name}")
-                if isinstance(self.frames, Capture):
-                    self.frames.switched_to = name
-                self.notice, self.notice_until = f"Switched to {name}", now + NOTICE_S
-            else:
-                if expired:
+            if expired:
+                self.notice = ""
+            if self._go_on_recording(now):
+                name = _device_name(self.recording_input_id) or "another microphone"
+                heard = getattr(self.frames, "switched_to", None) or self.input_device
+                if changed or self.recording_input_id != before or (was_silent and name != heard):
+                    logger.warning(f"The input went away during the recording; it goes on with {name}")
+                    if isinstance(self.frames, Capture):
+                        self.frames.switched_to = name
+                    self.notice, self.notice_until = f"Switched to {name}", now + NOTICE_S
+                elif was_silent:
                     self.notice = ""
-                if ended:
-                    self.input_lost_at = now  # its stream ended with the microphone still there
-            self._go_on_recording(now)
-            if changed or expired:
+            else:
+                self.notice, self.notice_until = NO_INPUT_NOTICE, math.inf
+            if self.notice != shown:
                 self._set_state("recording", partial=self.partial)
 
     def _stream_ended(self) -> bool:
@@ -1917,33 +1925,34 @@ class VoiceToText:
             except Exception:  # PortAudio no longer knows it
                 return True
 
-    def _go_on_recording(self, now: float) -> None:
+    def _go_on_recording(self, now: float) -> bool:
         """After its microphone went, a recording whose stream did not follow macOS to another gets a new stream, and
-        goes on in the same recording. Tried again at every check until audio comes."""
+        goes on in the same recording. Tried again at every check until audio comes; False while nothing opens."""
         lost_at = self.input_lost_at
         if lost_at is None:
-            return
+            return True
         times = getattr(getattr(self.frames, "meter", None), "times", None)
         if times and times[-1] > lost_at:
             self.input_lost_at = None  # it is heard again
-            return
+            return True
         if self.stream is not None and not self._stream_ended() and now - lost_at < INPUT_FOLLOW_S:
-            return  # it may still follow
+            return True  # it may still follow
         device, phases = self.input_device, self.open_phases  # the history names the microphone it began on
         self._close_stream()
         if not self._await_mic_closed(MIC_REOPEN_WAIT_S):
-            return
+            return False
         try:
             self._open_some_stream(True)
         except Exception as error:
             logger.warning(f"Could not open another microphone yet ({error})")
             self._close_stream()
-            return
+            return False
         finally:
             self.input_device, self.open_phases, self.missing_input_notice = device, phases, ""
         self.input_rate = _input_nominal_rate(self.devices_input_id)
         self.recording_input_id = self.default_seen_id = self.devices_input_id
         self.input_lost_at = time.perf_counter()  # should this one say nothing either
+        return True
 
     def stop_recording(self):
         with self.lifecycle_lock:

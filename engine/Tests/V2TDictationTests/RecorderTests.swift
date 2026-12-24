@@ -308,8 +308,9 @@ import V2TCore
       desk.microphone.miss(insteadOf: "MacBook Pro Microphone")
       try await desk.hold()
       try await eventually("the notice") { desk.status["notice"] == "Microphone missing, using MacBook Pro Microphone" }
+      desk.microphone.send(speech(1...1))
       desk.hand.release()
-      try await desk.reaches("error")
+      try await desk.reaches("idle")
       desk.microphone.miss(insteadOf: nil)
       try await desk.hold()
       #expect(desk.status["notice"] == nil)

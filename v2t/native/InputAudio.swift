@@ -12,7 +12,7 @@ struct InputDeviceInfo: Equatable {
 /// The microphone v2t records with: those connected, the one chosen, and what to call each. The window's picker and
 /// the menu both show it; a choice is saved through `AppState.chooseMicrophone`.
 struct MicrophoneChoice: Equatable {
-    /// The Mac's default input first.
+    /// In Core Audio's order: of two with one name, a saved name means the first, as in the engine.
     var devices: [InputDeviceInfo] = [] { didSet { noteName() } }
     /// `audio.device`: a device's UID, or a name written by hand; blank follows the Mac's default input. nil when the
     /// engine has no such setting (one older than the app), so there is nothing to pick.
@@ -34,10 +34,14 @@ struct MicrophoneChoice: Equatable {
     /// The row that is picked: blank for the Mac's default input.
     var selection: String { device?.uid ?? wanted }
 
-    /// Every row to offer, as what to save and what to call it.
+    /// Every row to offer, as what to save and what to call it: the default input first, then by name.
     var options: [(id: String, title: String)] {
         var rows: [(id: String, title: String)] = [("", defaultName.map { "System default (\($0))" } ?? "System default")]
-        rows += devices.map { ($0.uid, title(of: $0)) }
+        let sorted = devices.sorted { one, other in
+            if one.isDefault != other.isDefault { return one.isDefault }
+            return title(of: one).localizedCaseInsensitiveCompare(title(of: other)) == .orderedAscending
+        }
+        rows += sorted.map { ($0.uid, title(of: $0)) }
         if isMissing { rows.append((selection, "\(missingName) (not connected)")) }
         return rows
     }
@@ -128,7 +132,7 @@ enum InputAudio {
         return stringProperty(deviceID, selector: kAudioDevicePropertyDeviceNameCFString)
     }
 
-    /// Live CoreAudio input devices, default first then alphabetical.
+    /// Live CoreAudio input devices, in its order.
     static func inputDevices() -> [InputDeviceInfo] {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
@@ -149,7 +153,7 @@ enum InputAudio {
             return []
         }
         let defaultID = defaultInputDeviceID()
-        let devices: [InputDeviceInfo] = deviceIDs.compactMap { id in
+        return deviceIDs.compactMap { id in
             guard id != kAudioObjectUnknown, hasInputChannels(id),
                   let uid = stringProperty(id, selector: kAudioDevicePropertyDeviceUID),
                   let name = stringProperty(id, selector: kAudioDevicePropertyDeviceNameCFString)
@@ -157,12 +161,6 @@ enum InputAudio {
                 return nil
             }
             return InputDeviceInfo(uid: uid, name: name, isDefault: id == defaultID)
-        }
-        return devices.sorted { lhs, rhs in
-            if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
-            let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
-            if order != .orderedSame { return order == .orderedAscending }
-            return lhs.uid < rhs.uid
         }
     }
 
