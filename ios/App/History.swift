@@ -13,6 +13,10 @@ import UIKit
   /// False while the file exists but could not be read.
   private(set) var loaded = false
   private var unlockObserver: NSObjectProtocol?
+  /// Dictations the app is recording or transcribing now: their recordings are not unfinished ones to take.
+  var underWay: Set<Dictation.ID> = []
+  /// Recordings whose text is in `items` but maybe not on disk yet: deleted at the next save that works.
+  private var transcribed: [String] = []
 
   /// The keyboard's dictations waiting to join History (#243); nil for a History of its own (UI tests' seeded one),
   /// which never takes the real ones.
@@ -35,7 +39,7 @@ import UIKit
     }
     unlockObserver = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
                                                             object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.load() }
+      MainActor.assumeIsolated { self?.unlocked() }
     }
   }
 
@@ -60,23 +64,33 @@ import UIKit
   /// The dictations with text: an unfinished one (#273) is only a recording waiting to be transcribed.
   var finished: [Dictation] { items.filter { !$0.isUnfinished } }
 
-  func add(_ d: Dictation) throws {
+  /// Adds a dictation, then deletes the `recording` it was transcribed from. While the iPhone is locked nothing can be
+  /// saved: the dictation is listed, and both wait for the unlock (or for the app to find the recording again, if iOS
+  /// ends it first).
+  func add(_ d: Dictation, recording: String? = nil) throws {
     try loadBeforeSaving()
     items.insert(d, at: 0)
+    if let recording { transcribed.append(recording) }
     try save()
+  }
+
+  /// The iPhone is unlocked: reads the file if it could not be read before, and saves what could not be saved.
+  func unlocked() {  // internal for tests: the notification that calls it is system-wide
+    load()
+    if loaded, !transcribed.isEmpty { try? save() }
   }
 
   /// Adds the dictations the keyboard finished by itself (#243) in date order, then removes them from its inbox; only
   /// after History is saved, so a failed save keeps them waiting. Ids History already has are not added twice (a quit
   /// between the save and the removal), except that a finished dictation replaces the unfinished entry it was
-  /// transcribed from (#273). A kept recording with no entry anywhere (the keyboard could not write it) joins as an
-  /// unfinished one. Waits while the file cannot be read yet (locked).
+  /// transcribed from (#273). A kept recording with no entry anywhere (iOS ended the app or the keyboard while it
+  /// recorded, or the keyboard could not write the entry) joins as an unfinished one. Waits while the file cannot be
+  /// read yet (locked).
   func takeKeyboardDictations() {
-    guard let inbox else { return }
     load()
     guard loaded else { return }
-    var waiting = KeyboardDictationInbox.read(from: inbox)
-    let known = Set(items.map(\.id) + waiting.map(\.id))
+    var waiting = inbox.map { KeyboardDictationInbox.read(from: $0) } ?? []
+    let known = underWay.union(items.map(\.id) + waiting.map(\.id))
     waiting += UnfinishedAudio.entries(in: audio).filter { !known.contains($0.id) }
     guard !waiting.isEmpty else { return }
     var merged = items, changed = false
@@ -94,7 +108,7 @@ import UIKit
       items = merged.sorted { $0.date > $1.date }
       do { try save() } catch { items = before; return }
     }
-    KeyboardDictationInbox.acknowledge(waiting, in: inbox)
+    if let inbox { KeyboardDictationInbox.acknowledge(waiting, in: inbox) }
   }
 
   func delete(_ id: Dictation.ID) throws {
@@ -128,6 +142,7 @@ import UIKit
     try KeyboardDictationInbox.clear(inbox)  // the keyboard's dictations not yet added hold text too
     try UnfinishedAudio.clear(audio)  // and the recordings not transcribed yet
     RecentDictations.write([], to: recent)  // and the keyboard's copy
+    transcribed = []
     items = []
     objectWillChange.send()  // Storage re-reads bytes and hasFiles
   }
@@ -157,6 +172,8 @@ import UIKit
   private func save() throws {
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     try JSONEncoder.v2t.encode(items).write(to: file, options: [.atomic, .completeFileProtection])
+    transcribed.forEach { UnfinishedAudio.remove($0, in: audio) }
+    transcribed = []
     RecentDictations.write(items, to: recent)
   }
 

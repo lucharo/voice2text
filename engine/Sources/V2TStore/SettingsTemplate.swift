@@ -37,6 +37,7 @@ extension Settings {
 
     [audio]
     sample_rate = 16000
+    device = ""            # blank = the Mac's default input | a microphone's name, e.g. "MacBook Pro Microphone"
 
     [behavior]
     pause_music = false

@@ -43,4 +43,23 @@ struct HistoryExportTests {
             == ["v2t-history-2026-11-12T190100.jsonl", "v2t-keyboard-log-x.jsonl"])
     #expect(try Data(contentsOf: url) == HistoryJSONL.make([newer, older]))
   }
+
+  /// Clear History deletes the exported copy too: it holds the same words.
+  @MainActor @Test func clearingHistoryDeletesItsExport() throws {
+    let url = try HistoryJSONL.write([older], to: FileManager.default.temporaryDirectory)
+
+    try DictationEndTests().service(StubSpeech()).clearHistory()
+
+    #expect(!FileManager.default.fileExists(atPath: url.path))
+  }
+
+  @Test func aNewKeyboardLogExportReplacesTheLastOne() throws {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    _ = try KeyboardLogExport.write(Data("old".utf8), to: dir, now: Date(timeIntervalSince1970: 1_794_510_000))
+
+    let url = try KeyboardLogExport.write(Data("new".utf8), to: dir, now: Date(timeIntervalSince1970: 1_794_510_060))
+
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["v2t-keyboard-log-2026-11-12T190100.jsonl"])
+    #expect(try Data(contentsOf: url) == Data("new".utf8))
+  }
 }

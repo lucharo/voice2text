@@ -651,6 +651,20 @@ struct TypingEngineTests {
     #expect(reported == ["marimo", "Kian"])
   }
 
+  /// A name kept in a card or password field is not autocorrected again there, but goes nowhere.
+  @Test func aWordKeptInAPrivateFieldIsNotReported() throws {
+    let (e, _) = try engine("I use ")
+    var kept: [String] = []
+    e.onLearn = { kept.append($0) }
+    e.onNewWord = { kept.append($0) }
+    e.keepsWords = false
+    type("marimo ", e)
+    e.delete()
+    e.pick("marimo")
+    #expect(e.learned == ["marimo"])
+    #expect(kept == [])
+  }
+
   /// A curly apostrophe from the long press stays inside the word, as the straight one does.
   @Test func aCurlyApostropheDoesNotEndTheWord() throws {
     let (e, p) = try engine("x ")

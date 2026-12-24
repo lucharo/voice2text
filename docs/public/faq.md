@@ -30,7 +30,7 @@ Copy the displayed cleaned text and paste it into the intended field.
 
 ## The microphone is silent or the text is nonsense
 
-Speak while watching System Settings → Sound → Input. The menu's **Microphone** tile names the one in use, and if a recording hears almost no speech-level sound (for example a Bluetooth headset whose call link dropped), a warning card appears in the menu until the next good recording; clicking either opens Sound → Input. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
+Speak while watching System Settings → Sound → Input. The menu's **Microphone** tile names the one in use, and if a recording hears almost no speech-level sound (for example a Bluetooth headset whose call link dropped), a warning card appears in the menu until the next good recording; clicking the card opens Sound → Input. The dictation bubble's waveform shows the sound `v2t` captures. Check `v2t status` and the log for input warnings.
 
 To retry the last recording (or any of the last 10 in `~/.v2t/run/recordings/`, named with their UTC timestamp and history id):
 

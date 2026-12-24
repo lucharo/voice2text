@@ -37,21 +37,31 @@ enum HistoryJSONL {
     return out
   }
 
+  static let prefix = "v2t-history-"
+
   static func fileName(_ now: Date) -> String {
-    "v2t-history-\(now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))).jsonl"
+    "\(prefix)\(now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))).jsonl"
   }
 
   /// Writes the export into `directory` and removes any earlier one there, so the dictated words sit in one
   /// temporary file at a time.
   static func write(_ items: [Dictation], to directory: URL, now: Date = Date()) throws -> URL {
-    let fm = FileManager.default
-    for f in (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-    where f.lastPathComponent.hasPrefix("v2t-history-") && f.pathExtension == "jsonl" {
-      try? fm.removeItem(at: f)
-    }
+    ExportFiles.remove(prefix, in: directory)
     let url = directory.appending(path: fileName(now))
     try make(items).write(to: url, options: [.atomic, .completeFileProtection])
     return url
+  }
+}
+
+/// The share sheet reads an export from a temporary file, which iOS may keep for days. They hold what the user said or
+/// typed, so each goes with the next export, with Clear, and when v2t next starts.
+enum ExportFiles {
+  static func remove(_ prefix: String, in directory: URL = FileManager.default.temporaryDirectory) {
+    let fm = FileManager.default
+    for f in (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+    where f.lastPathComponent.hasPrefix(prefix) && f.pathExtension == "jsonl" {
+      try? fm.removeItem(at: f)
+    }
   }
 }
 

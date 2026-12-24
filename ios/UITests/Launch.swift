@@ -9,6 +9,14 @@ extension XCUIApplication {
     app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = "0"
     app.launchEnvironment["V2T_DICTATE_WITH"] = "micKey"  // a key to tap, where the app's own default is holding space
     app.launchEnvironment["V2T_KEYBOARD_OPENS_ON_LETTERS"] = "1"
+    app.launchEnvironment["V2T_KEYBOARD_REQUEST"] = keyboardRequest
     return app
+  }
+
+  static let keyboardRequest = "ui-test"
+
+  /// Opens v2t as the keyboard's mic does when no session is on.
+  func openFromTheKeyboard() {
+    open(URL(string: "v2t://dictate?request=\(Self.keyboardRequest)")!)
   }
 }

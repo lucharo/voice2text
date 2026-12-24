@@ -391,6 +391,53 @@ import V2TCore
     }
   }
 
+  @Test func saysThatThereIsNoMicrophoneUntilThereIsOne() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      desk.microphone.move(to: nil)
+      try await eventually("the notice") { desk.status["notice"] == "No microphone, trying again" }
+      try await Task.sleep(for: .seconds(4.2))  // as long as the others are shown
+      #expect(desk.status["notice"] == "No microphone, trying again")
+      desk.microphone.move(to: "MacBook Pro Microphone")
+      try await eventually("another took over") { desk.status["notice"] == "Switched to MacBook Pro Microphone" }
+      desk.microphone.send(speech(2...2))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      try desk.expect(["device": "Studio Display", "input_switched_to": "MacBook Pro Microphone"])
+    }
+  }
+
+  @Test(arguments: [
+    (["Desk Mic"], "Switched to Desk Mic"), ([nil], "No microphone, trying again"),
+    (["Desk Mic", nil], "No microphone, trying again"),
+  ] as [([String?], String)])
+  func saysWhatBecameOfAMicrophoneThatWentBeforeTheKeyWasHeldForLong(moves: [String?], notice: String) async throws {
+    try await withDesk { desk in
+      desk.hand.wait(10)
+      desk.hand.press()
+      try await eventually("the microphone is open") { desk.microphone.isOpen }
+      for name in moves { desk.microphone.move(to: name) }
+      desk.hand.wait(1)
+      try await desk.reaches("recording")
+      try await eventually("the notice") { desk.status["notice"] == .text(notice) }
+    }
+  }
+
+  @Test func saysWhichMicrophoneStandsInForAMissingOne() async throws {
+    try await withDesk { desk in
+      desk.microphone.miss(insteadOf: "MacBook Pro Microphone")
+      try await desk.hold()
+      try await eventually("the notice") { desk.status["notice"] == "Microphone missing, using MacBook Pro Microphone" }
+      desk.microphone.send(speech(1...1))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      desk.microphone.miss(insteadOf: nil)
+      try await desk.hold()
+      #expect(desk.status["notice"] == nil)
+    }
+  }
+
   @Test func keepsNothingAndTouchesNothingWhereTheSettingsSaySo() async throws {
     try await withDesk { desk in
       var settings = Settings()

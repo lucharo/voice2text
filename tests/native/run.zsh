@@ -33,7 +33,7 @@ xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/ExternalEngine.swift" "$repo/tests/native/ExternalEngineTests.swift" \
   -o "$out/external-engine-tests"
 xcrun swiftc -parse-as-library -target "$target" \
-  "$repo/v2t/native/InputAudio.swift" "$repo/tests/native/InputAudioTests.swift" \
+  "$repo/v2t/native/InputAudio.swift" "$repo/v2t/native/ModelMenu.swift" "$repo/tests/native/InputAudioTests.swift" \
   -framework AppKit -framework CoreAudio -lsqlite3 -o "$out/input-audio-tests"
 xcrun swiftc -parse-as-library -target "$target" \
   "${dictionary[@]}" "$repo/tests/native/SpelledAcronymsTests.swift" \
@@ -63,13 +63,13 @@ xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/EngineInstall.swift" "$repo/v2t/native/EngineProgram.swift" "$repo/v2t/native/Relaunch.swift" "$repo/tests/native/EngineInstallTests.swift" \
   -framework ServiceManagement -o "$out/engine-install-tests"
 xcrun swiftc -parse-as-library -target "$target" \
-  "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "${dictionary[@]}" \
+  "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "$repo/v2t/native/InputAudio.swift" "${dictionary[@]}" \
   "$repo/tests/native/OnboardingTests.swift" \
-  -framework AppKit -framework CloudKit -framework SwiftUI -lsqlite3 -o "$out/onboarding-tests"
+  -framework AppKit -framework CloudKit -framework CoreAudio -framework SwiftUI -lsqlite3 -o "$out/onboarding-tests"
 xcrun swiftc -parse-as-library -target "$target" \
-  "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "${dictionary[@]}" \
+  "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "$repo/v2t/native/InputAudio.swift" "${dictionary[@]}" \
   "$repo/tests/native/WindowPagesTests.swift" \
-  -framework AppKit -framework CloudKit -framework SwiftUI -lsqlite3 -o "$out/window-pages-tests"
+  -framework AppKit -framework CloudKit -framework CoreAudio -framework SwiftUI -lsqlite3 -o "$out/window-pages-tests"
 "$out/dictionary-sync-tests"
 "$out/external-engine-tests"
 "$out/input-audio-tests"

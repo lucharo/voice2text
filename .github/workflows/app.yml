@@ -3,7 +3,7 @@ on: push
 permissions: {contents: read, actions: read}
 jobs:
   mac:
-    strategy: {fail-fast: false, matrix: {include: [{part: app, os: macos-26-intel}, {part: breaks, os: macos-26-intel}]}}
+    strategy: {fail-fast: false, matrix: {include: [{part: app, os: macos-26-intel}]}}
     name: mac (${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25

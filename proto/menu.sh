@@ -4,6 +4,7 @@ check) xcrun swiftc -typecheck -parse-as-library -target arm64-apple-macos13.0 v
 breaks) bash proto/breaks.sh $out; exit 0;;
 tests) zsh tests/native/run.zsh > $out/tests.log 2>&1; code=$?; grep -E 'FAIL|error:|passed' $out/tests.log; tail -3 $out/tests.log; exit $code;;
 esac
+bash proto/breaks.sh $out & breaks=$!
 # v2t itself with a stand-in for the engine alone, which needs Apple silicon; where `uv tool` would put it
 tool=$HOME/.local/share/uv/tools/voice2text; py=$tool/bin/python
 uv venv -q --python 3.13 $tool && uv pip install -q --python $py --no-deps . loguru "numpy<2.4"; echo "SAY engine $?"
@@ -40,18 +41,11 @@ if ! $RUNNER_TEMP/click Copy; then
   sleep 45; shot 1-after-a-minute; sample $pid 2 -file $out/sample2.txt > /dev/null 2>&1; echo "SAY still frozen? $($RUNNER_TEMP/click Copy)"
   exit 0
 fi
-key 53; icon
-for t in Speech Cleanup Pill More; do click $t; shot 2-$t; key 53; key 53; icon; done
-click Copy 0.6; shot 4-copied; echo "SAY copied: $(pbpaste)"; key 53
-osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 2
-icon; shot 3-dark; click Speech; shot 3-dark-Speech; key 53; key 53
-osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'; sleep 2
-stand '{"state":"recording"}'; icon; shot 5-recording; key 53
-stand '{"state":"error","error":"The speech model did not load: its files on this Mac are incomplete"}'; icon; shot 5-problem; key 53
-stand '{"state":"transcribing"}'; icon; click Speech; shot 5-transcribing-Speech; key 53; key 53
-stand '{"warning":"The microphone gave almost no sound"}'; icon; shot 6-notice; key 53
-stand '{}'; icon; click Switch 5; echo "SAY switched off: $(phase)"; shot 5-off
-echo "Parakeet v3's files on this Mac are incomplete" > $V2T_HOME/run/last-error; sleep 3; shot 5-could-not-start; rm -f $V2T_HOME/run/last-error; sleep 2
-click Switch 6; echo "SAY switched on: $(phase)"; shot 5-on-again
-click History 3; shot 7-history
+saved() { echo "SAY $1: $(grep -A3 '\[audio\]' $V2T_HOME/config.toml | tr '\n' ' ')"; }
+key 53; saved before; icon; shot 1-tiles; click Microphone; shot 2-Microphone; key 125; key 125; key 36; sleep 3; saved "picked the second row"
+shot 2-after-pick; icon; shot 3-reopened; click Microphone; shot 3-Microphone; key 125; key 36; sleep 3; saved "back to the default"
+printf '[hotkey]\nkey = "cmd_r"\n[cleanup]\nenabled = false\n[audio]\ndevice = "Desk Mic"\n' > $V2T_HOME/config.toml; sleep 4
+key 53; icon; shot 4-missing; click Microphone; shot 4-missing-menu; key 53; key 53
 kill -TERM $pid; tail -5 $out/app.log; tail -5 $V2T_HOME/run/v2t.log | sed 's/^/SAY log /'
+
+wait $breaks

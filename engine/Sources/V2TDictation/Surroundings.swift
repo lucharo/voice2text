@@ -5,10 +5,20 @@ import V2TStore
 /// A microphone, heard at 16 kHz in one channel.
 public protocol AudioInput: Sendable {
   /// Hears until `stop`, and gives the microphone's name. `hear` gets the audio in order, `switched` the name of another
-  /// microphone that took over. May take seconds.
-  func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String) -> Void) throws -> String
+  /// microphone that took over, or nil while its own is gone and there is none. May take seconds.
+  func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String?) -> Void) throws -> String
   /// Hears nothing more, from here on. A `start` within `seconds` has no wait.
   func stop(keepOpenFor seconds: Double)
+  /// The microphone to hear from the next `start` on, by its ID or its name; blank for the Mac's default input.
+  func use(_ microphone: String)
+  /// The microphone that stands in since the last `start` for the one to use, which is missing. Told once, until that one
+  /// has been back.
+  func standIn() -> String?
+}
+
+extension AudioInput {
+  public func use(_ microphone: String) {}
+  public func standIn() -> String? { nil }
 }
 
 public struct FrontApp: Equatable, Sendable {

@@ -12,7 +12,7 @@ Everything you use day to day on an Apple Silicon Mac: the menu bar, the floatin
 Click the menu-bar icon for the panel. On top: what v2t is doing, and a switch that turns it on or off. Below that:
 
 - **Last dictation**: click it (or press **⌘C** while the panel is open) to copy it.
-- **Speech, Cleanup, Microphone and Pill**: a tile each, with what is in use now. Click one to change it; **Microphone** opens System Settings → Sound → Input. A change applies in place once any dictation under way finishes.
+- **Speech, Cleanup, Microphone and Pill**: a tile each, with what is in use now. Click one to change it. A change applies in place once any dictation under way finishes.
 - **History, Dictionary and Settings** open that page of the window. **More** has the rest: recent dictations, quick settings, the config folder, the log, **Restart v2t** and **Quit**. **⌘,** opens the window, **⌘R** restarts v2t and **⌘Q** quits.
 
 Anything that needs you shows as a card above the last dictation, only while it does:
@@ -24,6 +24,10 @@ Anything that needs you shows as a card above the last dictation, only while it 
 - **What went wrong**, when v2t could not start or could not write a dictation. A click opens the log.
 
 The **Voice2Text** window has five pages: **General** (the key, microphone, pill, live words, a field to try it, Start at login), **Models** (the speech and cleanup models in use, each with a **Change** menu), **Dictionary** (words to spell exactly and replacements, with iCloud sync), **History** (search; each dictation with its timings, the app it went to, **Heard** for the words before cleanup, and **Copy**), and **Agents** (install skills and notes for coding agents).
+
+### Choose the microphone
+
+**General › Microphone**, like the menu's **Microphone** tile, lists the microphones connected now. **System default** follows the input chosen in System Settings → Sound; any other choice stays on that microphone whatever macOS switches to, so connecting AirPods no longer moves your dictations to them. While the chosen one is not connected, v2t records with the system default, the pill says so once, and it goes back when the microphone does. If it is unplugged while you speak, the same dictation goes on with the system default. The wake phrase always listens through the Mac's own microphone. From a terminal: `v2t config set audio.device "MacBook Pro Microphone"`, or `""` for the system default.
 
 ## Floating pill and recent dictations
 
