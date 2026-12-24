@@ -56,9 +56,11 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
     sending.sync {}
   }
 
-  /// Turns the listener back on where macOS turned it off without saying so. Call it now and then.
-  public func keepOn() {
-    if let tap = lock.withLock({ tap }), !CGEvent.tapIsEnabled(tap: tap) { turnOn() }
+  /// Turns the listener back on where macOS turned it off without saying so. Call it now and then. False where it was off.
+  public func keepOn() -> Bool {
+    guard let tap = lock.withLock({ tap }), !CGEvent.tapIsEnabled(tap: tap) else { return true }
+    turnOn()
+    return false
   }
 
   /// Another hotkey, once nothing is recorded or written.

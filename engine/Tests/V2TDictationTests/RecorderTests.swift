@@ -237,6 +237,45 @@ import V2TCore
     }
   }
 
+  @Test func saysItLoadsOnlyWhatTheDictationWaitsFor() async throws {
+    try await withDesk { desk in
+      let cleanup = Gate()
+      desk.use(
+        desk.equipment(
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await cleanup.pass()
+            return cleaner
+          }))
+      try await eventually("the speech model is loaded") { desk.status["stt_loading"] == false }
+      await desk.speechGate.close()
+      desk.mac.bringToFront("Terminal")  // where a dictation is not cleaned
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("transcribing")
+      #expect(desk.status["cleanup_loading"] == true)
+      await desk.speechGate.open()
+      try await desk.reaches("idle")
+      await cleanup.open()
+    }
+  }
+
+  @Test func saysAModelIsLoadedAfterTheOtherFailed() async throws {
+    try await withDesk { desk in
+      let cleanup = Gate()
+      desk.use(
+        desk.equipment(
+          speech: Task { throw Failed(description: "no disk") },
+          cleaner: Task { [cleaner = desk.cleaner] in
+            await cleanup.pass()
+            return cleaner
+          }))
+      try await desk.reaches("error")
+      #expect(desk.status["cleanup_loading"] == true)
+      await cleanup.open()
+      try await eventually("it no longer loads") { desk.status["cleanup_loading"] == false }
+      #expect(desk.status["state"] == "error" && desk.status["error"] == "The speech model did not load: no disk")
+    }
+  }
+
   @Test(arguments: ["speech", "cleanup", "paste"]) func keepsWhatItCouldNotPaste(problem: String) async throws {
     try await withDesk { desk in
       switch problem {
@@ -445,5 +484,37 @@ import V2TCore
 
   @Test func aLogThatCannotBeWrittenEndsNothing() throws {
     log("lost", to: try #require(FileHandle(forReadingAtPath: "/dev/null")))  // no write to it succeeds
+  }
+
+  @Test func aHotkeyThatStaysOffIsToldOnceUntilItIsBack() async throws {
+    try await withDesk { desk in
+      try await desk.reaches("idle")
+      let gone = "notify v2t: the hotkey does not work"
+      for _ in 1...4 { desk.recorder.hotkey(isOn: false) }
+      desk.recorder.hotkey(isOn: true)  // a blip
+      for _ in 1...4 { desk.recorder.hotkey(isOn: false) }
+      desk.recorder.report("until here")
+      try await eventually("it checked") { desk.status["warning"] == "until here" }
+      #expect(desk.status["state"] == "idle" && desk.mac.events == [])
+      for _ in 1...9 { desk.recorder.hotkey(isOn: false) }
+      try await desk.reaches("error")
+      desk.recorder.hotkey(isOn: true)
+      try await desk.reaches("idle")
+      #expect(desk.mac.events == [gone])
+    }
+    try await withDesk { desk in  // another error stays
+      let load = Gate(), problem: JSONValue = "The speech model did not load: no disk"
+      desk.use(desk.equipment(speech: Task { await load.pass(); throw Failed(description: "no disk") }))
+      try await eventually("it loads") { desk.status["stt_loading"] == true }
+      for _ in 1...9 { desk.recorder.hotkey(isOn: false) }
+      try await desk.reaches("error")
+      await load.open()
+      try await eventually("its load failed") { desk.status["error"] == problem }
+      desk.recorder.hotkey(isOn: true)
+      let isChecked = Gate()
+      desk.whenDone { Task { await isChecked.open() } }
+      await isChecked.pass()
+      #expect(desk.status["error"] == problem)
+    }
   }
 }

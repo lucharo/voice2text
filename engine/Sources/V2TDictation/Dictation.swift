@@ -15,7 +15,7 @@ struct Dictation {
 
   init(take: Take, equipment: Equipment, recorder: Recorder) {
     (self.take, self.equipment, self.recorder) = (take, equipment, recorder)
-    cleans = equipment.cleaner != nil && equipment.settings.cleans(app: take.app?.name, bundle: take.app?.bundle).0
+    cleans = equipment.cleans(take.app)
     do { dictionary = try UserDictionary.read(in: recorder.folder) } catch {
       dictionary = nil
       log("Could not read the dictionary: \(error)")

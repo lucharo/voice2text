@@ -33,9 +33,10 @@ import sounddevice as sd
 from loguru import logger
 from scipy.io import wavfile
 
-from . import backends, config, permissions, priority, wake
+from . import backends, config, mic, permissions, priority, wake
 from .config import Config
 from .hotkeys import Shortcut, ShortcutPress, parse_shortcut
+from .mic import PropertyAddress as _PropertyAddress
 
 
 MIC_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -78,6 +79,13 @@ MIC_REOPEN_WAIT_S = 0.3
 # turned back on (proved with a 2.5 s callback on macOS 26: off for good without the
 # re-enable, keys back at once with it). A handler slower than this is logged.
 SLOW_KEY_S = 0.25
+# A listener found off this many checks in a row (4 a second) does not come back by itself: in two
+# months of logs 33 of 36 were back within 2 checks, and the others stayed off until v2t was reopened.
+HOTKEY_OFF_CHECKS = 20
+HOTKEY_OFF = (
+    "macOS lets no key through to v2t. Quit v2t and open it again; if that does not help, turn it off and on "
+    "under System Settings, Privacy & Security, Accessibility."
+)
 # How long an Esc on the tap waits for the lifecycle lock before queueing its cancel:
 # more than a paste holds it (0.31 s in the log while the restore below ran inside it).
 ESC_LOCK_WAIT_S = 0.5
@@ -305,7 +313,6 @@ def _listener(
                 return True
             recover_shortcut()
             Quartz.CGEventTapEnable(tap, True)
-            logger.warning("The hotkey listener was off; turned it back on")
             return False
 
     options = {}
@@ -410,10 +417,6 @@ def level_warning(levels: dict, audio_s: float, device: str | None) -> str:
         f"{levels['loud_frac']:.0%} of {audio_s:.0f}s (peak {levels['peak']:.2f}). "
         "Check System Settings → Sound → Input."
     )
-
-
-class _PropertyAddress(ctypes.Structure):
-    _fields_ = [("selector", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("element", ctypes.c_uint32)]
 
 
 _core_audio = None
@@ -1011,7 +1014,7 @@ class VoiceToText:
         self.short_windows = None  # adds Core ML's shorter windows once the model is in use (coreml.ShortWindows)
         self.stop_exit = False  # _handle_signal raised SystemExit to stop (not a load error)
         self.cleanup_failed = ""  # why that load failed: dictations in hand are kept, not pasted
-        self.state = ""  # the last state published by _set_state
+        self.state = self.error = ""  # the last ones published by _set_state
         self.status_unwritten = False  # the last write of it failed
         self.latched = False  # hands-free recording after a double-tap
         self.trigger = "hold"  # hold | latched | wake: how the current recording started
@@ -1051,6 +1054,7 @@ class VoiceToText:
         self.kept_audio_ts: str | None = None  # UTC ISO timestamp shared with its history row
         self.park_timer: threading.Timer | None = None
         self.warning = ""  # about the last dictation, shown until the next one
+        self.hotkey_off_checks = 0  # in a row that found the hotkey listener off
         self.shown = False  # the recording is past the hold threshold and visible
         self.chorded = False  # the hotkey was part of a shortcut, not a dictation
         self.hold_timer: threading.Timer | None = None
@@ -1172,7 +1176,7 @@ class VoiceToText:
             if partial:  # what the streaming recogniser has heard so far
                 status["words"] = len(partial.split())
                 status["partial"] = _tail(partial)
-            self.state = state
+            self.state, self.error = state, clean_error
             try:
                 config.write_status(status)
                 self.status_unwritten = False
@@ -1480,12 +1484,25 @@ class VoiceToText:
 
     def _end_capture(self) -> None:
         """Stop taking frames. The stream itself stops later, on its own thread, so
-        this is what guarantees the last block is in `frames` before they are read."""
+        this is what guarantees the last block is in `frames` before they are read:
+        sound the microphone already gave waits in the stream's buffer (mic.py)."""
+        if self.recording:
+            self._drain_microphone()
         with self.frames_lock:
             self.recording = False
             self.wake_meter = None
             if self.wake is not None:
                 self.wake.forward = None  # its blocks fed only the dictation the phrase started
+
+    def _drain_microphone(self) -> None:
+        """Take what the recording's microphone has given and nothing has read yet."""
+        try:
+            if self.from_listener and self.wake is not None:
+                self.wake.flush()
+            elif self.stream is not None:
+                self.stream.drain()
+        except Exception as error:
+            logger.warning(f"Could not read the microphone: {error}")
 
     def _send_level(self, block: np.ndarray) -> None:
         """Send the input level (RMS, full scale 1) to the pill's waveform.
@@ -1584,7 +1601,7 @@ class VoiceToText:
         # named afresh for each stream this opens: a dictation the phrase started set the Mac's own mic's name
         self.input_device = _default_input_name()
         refreshed_at = time.perf_counter()
-        self.stream = sd.InputStream(
+        self.stream = mic.InputStream(
             samplerate=self.cfg.sample_rate,
             channels=1,
             dtype="float32",
@@ -1615,6 +1632,7 @@ class VoiceToText:
             try:
                 if reuse:  # the first tap of a double tap left it open: take frames again
                     self._end_park()
+                    self._drain_microphone()  # heard since that tap: not part of this recording
                     self.open_phases = None
                     with self.frames_lock:
                         self.recording = True
@@ -2709,7 +2727,9 @@ class VoiceToText:
         def silent():  # bound to this meter: a late call never ends another recording (one restored by Undo)
             threading.Thread(target=self._wake_silence, args=(meter,), name="v2t-wake-silence", daemon=True).start()
 
-        meter = self.wake_meter = wake.SilenceMeter(floor_db, self.cfg.wake_silence_s, silent)
+        meter = self.wake_meter = wake.SilenceMeter(
+            floor_db, self.cfg.wake_silence_s, silent, rate=self.cfg.sample_rate
+        )
 
     def _record_from(self, source: tuple[wake.Listener, wake.Resampler], show: bool, resume) -> None:
         """Start a recording fed by the wake listener's stream instead of opening one (see _start_from_wake)."""
@@ -3640,7 +3660,7 @@ class VoiceToText:
                     self._check_input()
                     self._reopen_wake()
                     self._take_wake_candidate()
-                    getattr(listener, "ensure_enabled", lambda: True)()
+                    self._keep_hotkey_on(listener)
                     if self._should_restart_for_microphone():
                         self._restart_for_microphone()
                     if self._begin_reload():
@@ -3661,6 +3681,25 @@ class VoiceToText:
             raise
         finally:
             self.shutdown()
+
+    def _keep_hotkey_on(self, listener) -> None:
+        """Turn the hotkey listener back on if macOS turned it off, and say so once if it does not stay on: without
+        that, v2t looked ready for a day while no key reached it."""
+        if getattr(listener, "ensure_enabled", lambda: True)():
+            if self.hotkey_off_checks >= HOTKEY_OFF_CHECKS:
+                logger.info("The hotkey listener is on again")
+                if self.state == "error" and self.error == HOTKEY_OFF:  # another error stays
+                    self._set_state("idle")
+            self.hotkey_off_checks = 0
+            return
+        self.hotkey_off_checks += 1
+        if self.hotkey_off_checks == 1:
+            logger.warning("The hotkey listener was off; turned it back on")
+        elif self.hotkey_off_checks == HOTKEY_OFF_CHECKS:
+            logger.error(f"The hotkey listener does not stay on. {HOTKEY_OFF}")
+            _notify("v2t: the hotkey does not work", HOTKEY_OFF)
+        if self.hotkey_off_checks >= HOTKEY_OFF_CHECKS and self.state == "idle":
+            self._set_state("error", HOTKEY_OFF)
 
     def _handle_signal(self, signum=None, _frame=None):
         if self.stopping:

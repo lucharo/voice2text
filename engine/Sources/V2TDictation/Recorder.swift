@@ -35,6 +35,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   /// Until then the second tap of two may come.
   private var tapEnds = DispatchTime.now()
   private var state = State.idle, problem = "", warning = "", partial = "", notice = "", hasOpenedSettings = false
+  private var checksWithoutKeys = 0
 
   /// `ownMicrophone` is the Mac's own, to listen for the wake phrase with. `keys` are asked for while v2t runs.
   public init(
@@ -99,8 +100,16 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   }
 
   private func loaded(_ problem: String?) {
-    if state == .idle, let problem { return publish(.error, problem) }
-    if state == .idle || state == .transcribing { publish(state) }  // which no longer says it loads
+    if let problem, state == .idle || self.problem == Self.noKeys { return publish(.error, problem) }
+    publish(state, self.problem)  // which no longer says it loads
+  }
+
+  /// The state while `take` waits for one of its own models to load.
+  private var loadingState: String? {
+    guard state == .transcribing, let take, let inUse else { return nil }
+    if isLoading.speech, inUse.speech == equipment.speech { return "loading-stt" }
+    if isLoading.cleaner, inUse.cleaner == equipment.cleaner, inUse.cleans(take.app) { return "loading-cleanup" }
+    return nil
   }
 
   /// Does `action` once nothing is recorded, written or can come back. From then on nothing is recorded.
@@ -125,6 +134,29 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       if state == .idle { publish(.idle) }
     }
   }
+
+  /// Whether keys reached v2t at this check, one a second. Says so once where they stay away: v2t would look ready while
+  /// no key does anything (`_keep_hotkey_on` in v2t/app.py).
+  func hotkey(isOn: Bool) {
+    queue.async { [self] in
+      let wasGone = checksWithoutKeys >= Self.keysAreGone
+      checksWithoutKeys = isOn ? 0 : checksWithoutKeys + 1
+      if isOn {
+        if wasGone, state == .error, problem == Self.noKeys { publish(.idle) }  // another error stays
+      } else if checksWithoutKeys >= Self.keysAreGone {
+        if !wasGone {
+          log("The hotkey listener does not stay on. \(Self.noKeys)")
+          desktop.notify("v2t: the hotkey does not work", Self.noKeys)
+        }
+        if state == .idle { publish(.error, Self.noKeys) }
+      }
+    }
+  }
+  private static let keysAreGone = 5
+  private static let noKeys = """
+    macOS lets no key through to v2t. Quit v2t and open it again; if that does not help, turn it off and on under System \
+    Settings, Privacy & Security, Accessibility.
+    """
 
   /// The end: what is being recorded is dropped, what was released is still pasted.
   func finish() async {
@@ -262,10 +294,10 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     guard !hasStopped else { return }
     (state, problem) = (isStopping ? .stopping : new, error)
     defer { checkDone() }
-    let settings = equipment.settings, isWaiting = state == .transcribing && (isLoading.speech || isLoading.cleaner)
+    let settings = equipment.settings
     var status: [String: JSONValue] = [
       "pid": .int(Int64(ProcessInfo.processInfo.processIdentifier)),
-      "state": .text(isWaiting ? isLoading.speech ? "loading-stt" : "loading-cleanup" : state.rawValue),
+      "state": .text(loadingState ?? state.rawValue),
       "stt": .text(equipment.speechLabel), "cleanup": .text(equipment.cleaner == nil ? "off" : equipment.cleanerLabel),
       "mode": .text(settings.mode), "streaming": true, "live_transcript": .bool(settings.liveTranscript),
       "reload": true, "restart_signal": "USR2",  // the signals this engine takes, for the app
