@@ -186,7 +186,7 @@ struct Dictation {
   // MARK: what is kept
 
   private func keep(_ samples: [Float], from date: Date) -> URL? {
-    do { return try recorder.recordings.keep(samples, from: date, count: settings.recordingsKept) } catch {
+    do { return try recorder.keep(samples, from: date) } catch {
       log("Could not keep the recording's audio: \(error)")
       return nil
     }
@@ -196,7 +196,7 @@ struct Dictation {
     guard settings.saveHistory else { return }
     do {
       let id = try recorder.history.append(row)
-      if let kept { try recorder.recordings.name(kept, after: id) }
+      if let kept, FileManager.default.fileExists(atPath: kept.path) { try recorder.recordings.name(kept, after: id) }  // or deleted since
     } catch { log("Could not save the history: \(error)") }
   }
 

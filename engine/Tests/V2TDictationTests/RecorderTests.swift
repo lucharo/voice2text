@@ -321,6 +321,21 @@ import V2TCore
     }
   }
 
+  @Test func keepsNoAudioOnceThatIsTurnedOffWhileItRecords() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      var settings = Settings()
+      settings.keepLastAudio = false
+      desk.use(desk.equipment(settings))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted == [text(1...1)])
+      let recordings = Recordings(in: desk.folder)
+      #expect(try desk.rows().count == 1 && recordings.all().isEmpty && !FileManager.default.fileExists(atPath: recordings.last.path))
+    }
+  }
+
   @Test func finishesARecordingWithTheModelsItBeganWith() async throws {
     try await withDesk { desk in
       try await desk.hold()

@@ -107,6 +107,10 @@ class Config:
     wake_phrase: str = "dictate"  # brief, as Luis asked; measured in utils/wake_word (19 Dec 2026)
     wake_silence_s: int = 3
 
+    @property
+    def keeps_audio(self) -> bool:
+        return self.keep_last_audio and self.keep_audio_count > 0
+
 
 def is_default_raw_app(app_name: str | None = None, bundle_id: str | None = None) -> bool:
     """Whether `(app_name, bundle_id)` is in the built-in terminal/editor/agent list
@@ -257,6 +261,21 @@ def kept_recordings() -> list[Path]:
         (path for path in directory.iterdir() if path.is_file() and path.suffix == ".wav"),
         key=_recording_sort_key,
     )
+
+
+def delete_recordings() -> None:
+    """Delete the kept audio of every dictation, and what a crash left half written."""
+    last_audio_path().unlink(missing_ok=True)
+    directory = recordings_dir()
+    if not directory.is_dir():
+        return
+    for path in directory.iterdir():
+        if path.is_file() and path.name.endswith((".wav", ".wav.tmp")):
+            path.unlink(missing_ok=True)
+    try:
+        directory.rmdir()
+    except OSError:  # something else is in it
+        pass
 
 
 def next_recording_path(stamp: str) -> Path:

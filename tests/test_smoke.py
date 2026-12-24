@@ -2193,6 +2193,22 @@ class V2TSmokeTests(unittest.TestCase):
             self.assertEqual((config.kept_recordings(), config.last_audio_path().exists()), ([], False), setting)
             config.set_value("behavior.keep_last_audio", "true")
 
+    def test_turning_off_kept_recordings_deletes_them_with_no_engine_running(self):
+        config.ensure_dirs()
+        kept = config.recordings_dir() / "2026-12-24T10-00-00Z-1.wav"
+        for setting, value in (("behavior.keep_last_audio", "false"), ("behavior.keep_audio_count", "0")):
+            config.recordings_dir().mkdir(parents=True, exist_ok=True)
+            for path in (kept, config.last_audio_path()):
+                path.write_bytes(b"RIFF")
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.cmd_config(["set", "behavior.save_history", "false"])
+                self.assertTrue(kept.exists(), "another setting deletes nothing")
+
+                cli.cmd_config(["set", setting, value])
+
+                self.assertEqual((kept.exists(), config.last_audio_path().exists()), (False, False), setting)
+                cli.cmd_config(["set", "behavior.keep_last_audio", "true"])
+
     def test_keep_last_audio_off_writes_no_wav_and_removes_an_old_one(self):
         lock = config.acquire_instance_lock()
         self.addCleanup(lock.close)

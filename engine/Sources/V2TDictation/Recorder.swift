@@ -59,6 +59,11 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   /// Dictation `id` is over; false where it was cancelled, and then nothing may be pasted.
   func isOver(_ id: Int) -> Bool { keys()?.end(id) ?? false }
 
+  /// Keeps a dictation's audio as the settings are now, not as when it began: turned off meanwhile, none may be left.
+  func keep(_ samples: [Float], from date: Date) throws -> URL? {
+    try queue.sync { try recordings.keep(samples, from: date, count: equipment.settings.recordingsKept) }
+  }
+
   /// Call it now and then.
   func keepOn() { wake.keepOn() }
 

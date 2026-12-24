@@ -1970,21 +1970,10 @@ class VoiceToText:
     def _drop_kept_audio(self) -> bool:
         """With the settings keeping no recordings, delete those there are; whether they keep none. Called at each
         dictation, at the start and as the settings change: who turns them off expects them gone, not at the next one."""
-        if self.cfg.keep_last_audio and self.cfg.keep_audio_count > 0:
+        if self.cfg.keeps_audio:
             return False
-        rec_dir = config.recordings_dir()
         try:
-            config.last_audio_path().unlink(missing_ok=True)
-            if rec_dir.is_dir():
-                for entry in rec_dir.iterdir():
-                    if entry.is_file() and (
-                        entry.suffix == ".wav" or entry.name.endswith(".wav.tmp")
-                    ):
-                        entry.unlink(missing_ok=True)
-                try:
-                    rec_dir.rmdir()
-                except OSError:
-                    pass
+            config.delete_recordings()
         except OSError as error:
             logger.warning(f"Could not delete the kept recordings: {error}")
         self.kept_audio = None
