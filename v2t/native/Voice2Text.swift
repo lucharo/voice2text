@@ -108,7 +108,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     /// Per-app processing mode metadata from `v2t config --json` (`modes`, default raw apps/bundles).
     private var processingConfig: [String: Any] = [:]
     /// Frontmost non-v2t app captured when the menu opens, for the per-app mode control (#233).
-    private var frontmostApp: (name: String, bundleID: String?, icon: NSImage?)?
+    private var frontmostApp: (name: String, bundleID: String?)?
     private var configFile: URL?
     private var configDate: Date?
     /// The engine that was running, too old to reload itself, when a setting changed.
@@ -1529,12 +1529,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     ]
 
     /// Frontmost app being dictated into (ignoring Voice2Text itself when its own window is focused).
-    private static func captureFrontmostApp() -> (name: String, bundleID: String?, icon: NSImage?)? {
+    private static func captureFrontmostApp() -> (name: String, bundleID: String?)? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         if app.processIdentifier == ProcessInfo.processInfo.processIdentifier { return nil }
         if let own = Bundle.main.bundleIdentifier, app.bundleIdentifier == own { return nil }
         guard let name = app.localizedName ?? app.bundleIdentifier, !name.isEmpty else { return nil }
-        return (name: name, bundleID: app.bundleIdentifier, icon: app.icon)
+        return (name: name, bundleID: app.bundleIdentifier)
     }
 
     private var processingModes: [ProcessingModeOption] {
@@ -1601,7 +1601,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         addModes(for: target, to: picker, areEnabled: true)
     }
 
-    private func addModes(for target: (name: String, bundleID: String?, icon: NSImage?), to submenu: NSMenu, areEnabled: Bool) {
+    private func addModes(for target: (name: String, bundleID: String?), to submenu: NSMenu, areEnabled: Bool) {
         let resolved = resolvedMode(for: target.name, bundleID: target.bundleID)
         let header = NSMenuItem(title: "For \(target.name)", action: nil, keyEquivalent: "")
         header.attributedTitle = secondary("For \(target.name) (\(subtitleForModeSource(resolved.source)))")
