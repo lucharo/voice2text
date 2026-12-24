@@ -218,9 +218,9 @@ private struct CardStyle: ButtonStyle {
     /// No card until the pointer is there.
     var isPlain = false
 
-    func makeBody(configuration: Configuration) -> some View { Body(configuration: configuration, isPlain: isPlain) }
+    func makeBody(configuration: Configuration) -> some View { Hoverable(configuration: configuration, isPlain: isPlain) }
 
-    private struct Body: View {
+    private struct Hoverable: View {
         let configuration: Configuration, isPlain: Bool
         @State private var isUnderPointer = false
 

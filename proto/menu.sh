@@ -1,5 +1,8 @@
 out=$RUNNER_TEMP/out; mkdir -p $out; app=$RUNNER_TEMP/Voice2Text.app; id=com.lucharo.voice2text
-zsh tests/native/run.zsh > $out/tests.log 2>&1; tests=$?; echo "SAY tests exit $tests"; grep -E 'FAIL|error:|passed' $out/tests.log
+case $1 in
+check) xcrun swiftc -typecheck -parse-as-library -target arm64-apple-macos13.0 v2t/native/*.swift v2t/native/dictionary/*.swift > $out/check.log 2>&1; code=$?; grep -E 'error|warning' -A3 $out/check.log | head -80; exit $code;;
+tests) zsh tests/native/run.zsh > $out/tests.log 2>&1; code=$?; grep -E 'FAIL|error:|passed' $out/tests.log; tail -3 $out/tests.log; exit $code;;
+esac
 uv run --frozen --python 3.13 v2t menubar build $app --identity -; echo "SAY build $?"
 export V2T_HOME=$RUNNER_TEMP/v2t; mkdir -p $V2T_HOME; printf '[hotkey]\nkey = "cmd_r"\n[cleanup]\nenabled = false\n' > $V2T_HOME/config.toml
 uv tool install -q --python 3.13 .; echo "SAY engine $?"
@@ -31,4 +34,3 @@ osascript -e 'tell application "System Events" to tell appearance preferences to
 icon; se -e 'click checkbox 1 of window 1' ; sleep 6; echo "SAY after the switch: $(phase)"; shot 4-off; esc
 icon; press History; sleep 3; shot 5-history
 kill -TERM $pid; tail -5 $out/app.log; sips -g pixelWidth $out/1-ready.png
-exit $tests

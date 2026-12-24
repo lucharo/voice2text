@@ -2,15 +2,14 @@ name: menu-app
 on: push
 permissions: {contents: read, actions: read}
 jobs:
-  app:
-    strategy: {fail-fast: false, matrix: {os: [macos-26]}}
-    runs-on: ${{ matrix.os }}
+  mac:
+    strategy: {fail-fast: false, matrix: {part: [check, tests, app]}}
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-      - run: xcrun swiftc -typecheck -parse-as-library -target arm64-apple-macos13.0 v2t/native/*.swift v2t/native/dictionary/*.swift
-      - run: bash proto/menu.sh
+      - run: bash proto/menu.sh ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "menu-${{ matrix.os }}", path: "${{ runner.temp }}/out", retention-days: 3}
+        with: {name: "${{ matrix.part }}", path: "${{ runner.temp }}/out", retention-days: 3}
