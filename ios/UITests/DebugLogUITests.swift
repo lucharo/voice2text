@@ -165,7 +165,8 @@ import XCTest
     let lost = all("lost")
     XCTAssertEqual(lost.count, 1)
     XCTAssertTrue((lost.first?["by"] as? String ?? "").contains("TouchThief"), "\(lost)")
-    let touches = all("touch").filter { !($0["reached"] is NSNull) }
+    // a lost tap's line is written once it is known to be lost, after its neighbours': by the time each lifted
+    let touches = all("touch").filter { !($0["reached"] is NSNull) }.sorted { ($0["t"] as? Double ?? 0) < ($1["t"] as? Double ?? 0) }
     XCTAssertEqual(touches.map { $0["reached"] as? Bool }, [true, true, false, true, true])
     XCTAssertEqual(all("down").count, 4)
     let letters = all("drawn").filter { $0["kind"] as? String == "key" }

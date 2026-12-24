@@ -210,9 +210,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       self?.dlog("lost", [.init("p", .pt(p)), .init("cancelled", .b(cancelled)), .init("by", .s(holders.joined(separator: " ")))],
                  generation: generation)
     }
-    stray.onTouch = { [weak self] c in
+    stray.onTouch = { [weak self] c, generation in
       self?.dlog("touch", [.init("ms", .d((c.ended - c.began) * 1000)), .init("radius", .d(c.radius)), .init("cancelled", .b(c.cancelled)),
-                           .init("reached", c.reached.map { .b($0) } ?? .null)], at: c.ended)
+                           .init("reached", c.reached.map { .b($0) } ?? .null)], at: c.ended, generation: generation)
     }
     view.addGestureRecognizer(stray)
     view.bringSubviewToFront(panel)  // the recording view covers the keys (key previews draw outside them)
@@ -704,12 +704,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let keysMs = (CACurrentMediaTime() - t0) * 1000
     if let log = debugLog, log.isOn {
       // when the next frame shows the edit (#226)
-      frameProbe.arm(kind: name, lift: lift ?? (name == "key" ? keyboardView.lastLift : nil), edited: t0) { [weak self] f in
+      let lift = lift ?? (name == "key" ? keyboardView.lastLift : nil)
+      frameProbe.arm(kind: name, lift: lift, edited: t0) { [weak self] f in
         self?.dlog("frame", [.init("kind", .s(f.kind)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(f.fromEdit)),
                              .init("commit", f.commit.map { .d($0) } ?? .null), .init("tick", .d(f.tick)), .init("vsync", .d(f.vsync)),
                              .init("period", .d(f.period))])
       }
-      keyboardView.frameBoost.trial?.arm(lift: name == "key" ? lift ?? keyboardView.lastLift : nil) { [weak self] f in
+      keyboardView.frameBoost.trial?.arm(lift: lift) { [weak self] f in
         self?.dlog("drawn", [.init("kind", .s(name)), .init("sooner", .b(f.sooner)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null),
                              .init("spare", .d(f.spare)), .init("immediate", .b(f.immediate)), .init("updates", .i(f.updates)), .init("missed", .i(f.missed))])
       }

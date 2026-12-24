@@ -13,7 +13,7 @@ import V2TKeyboardCore
     override var majorRadius: CGFloat { size }
   }
 
-  @Test func eachTouchIsReportedOnceWithItsLargestContactAndWhetherTheKeysGotIt() {
+  @Test func eachTouchIsReportedOnceWithItsLargestContactAndWhetherTheKeysGotIt() async {
     let keys = KeyboardView(layout: KeyboardLayout(width: 402)), bar = UIView(), event = UIEvent()
     let watcher = StrayTouchLog(target: nil, action: nil)
     watcher.keys = keys
@@ -27,24 +27,30 @@ import V2TKeyboardCore
     keys.debugLog = log
     log.start(until: .distantFuture)
     var seen: [String] = []
-    watcher.onTouch = { seen.append("\(Int(($0.ended - $0.began) * 1000)) ms, \($0.radius) pt, cancelled \($0.cancelled), reached \($0.reached.map(String.init) ?? "nil")") }
+    watcher.onTouch = { c, _ in seen.append("\(Int((c.ended - c.began) * 1000)) ms, \(c.radius) pt, cancelled \(c.cancelled), reached \(c.reached.map { "\($0)" } ?? "nil")") }
 
-    func tap(on view: UIView, sizes: [CGFloat], keysGetIt: Bool, cancelled: Bool) {
+    func tap(on view: UIView, sizes: [CGFloat], keysGetIt: Bool, late: Bool = false, cancelled: Bool) {
       let finger = Finger()
       finger.hit = view
       finger.size = sizes[0]
       watcher.touchesBegan([finger], with: event)
-      if keysGetIt { keys.touchesBegan([finger], with: nil) }
+      if keysGetIt, !late { keys.touchesBegan([finger], with: nil) }
       for size in sizes.dropFirst() { finger.size = size; watcher.touchesMoved([finger], with: event) }
       finger.time = 0.25
       cancelled ? watcher.touchesCancelled([finger], with: event) : watcher.touchesEnded([finger], with: event)
+      if late { keys.touchesBegan([finger], with: nil) }  // a recogniser that held it back let it go
       if keysGetIt { keys.touchesCancelled([finger], with: nil) }
     }
     tap(on: keys, sizes: [8, 21, 12], keysGetIt: true, cancelled: false)
     tap(on: keys, sizes: [5], keysGetIt: false, cancelled: true)
+    tap(on: keys, sizes: [7], keysGetIt: true, late: true, cancelled: false)
     tap(on: bar, sizes: [9], keysGetIt: false, cancelled: false)
-    #expect(seen == ["250 ms, 21.0 pt, cancelled false, reached true", "250 ms, 5.0 pt, cancelled true, reached false",
-                     "250 ms, 9.0 pt, cancelled false, reached nil"])
+    let atOnce = ["250 ms, 21.0 pt, cancelled false, reached true", "250 ms, 9.0 pt, cancelled false, reached nil"]
+    #expect(seen == atOnce)
+    await withCheckedContinuation { done in
+      DispatchQueue.main.asyncAfter(deadline: .now() + StrayTouchLog.settle) { done.resume() }
+    }
+    #expect(seen == atOnce + ["250 ms, 5.0 pt, cancelled true, reached false", "250 ms, 7.0 pt, cancelled false, reached true"])
   }
 
   @Test func onlyAnActiveLogTracksArrivalsOrWaitsForMissingStarts() async throws {

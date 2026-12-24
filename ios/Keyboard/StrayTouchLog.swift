@@ -16,13 +16,13 @@ final class StrayTouchLog: UIGestureRecognizer, UIGestureRecognizerDelegate {
   var onStray: ((CGPoint, String) -> Void)?
   /// The point, cancellation, recognisers and Clear generation at touch end, before any wait.
   var onLost: ((CGPoint, Bool, [String], Int) -> Void)?
-  /// Called with each touch once it ends.
-  var onTouch: ((Contact) -> Void)?
+  /// Called with each touch once it ends and is known to have reached the keys or not, and the Clear generation then.
+  var onTouch: ((Contact, Int) -> Void)?
 
   /// A finger from landing to lift: `radius` is the largest its contact measured, in points, and `reached` whether the
   /// keys got its start (nil when it landed off them).
   struct Contact {
-    var began: TimeInterval, ended: TimeInterval, radius: CGFloat, cancelled: Bool, reached: Bool?
+    var began: TimeInterval, ended: TimeInterval, radius: CGFloat, cancelled: Bool, reached: Bool? = nil
   }
   private var contacts: [ObjectIdentifier: (began: TimeInterval, radius: CGFloat)] = [:]
 
@@ -74,21 +74,24 @@ final class StrayTouchLog: UIGestureRecognizer, UIGestureRecognizerDelegate {
   }
 
   private func check(_ touches: Set<UITouch>, cancelled: Bool) {
-    guard let keys else { return }
+    guard let keys, let log = keys.debugLog, log.isOn else { return }
+    let generation = log.generation.current  // before any wait: a Clear meanwhile drops these lines
     for touch in touches {
-      let reached = touch.view?.isDescendant(of: keys) == true ? keys.took(touch) : nil
-      if let c = contacts.removeValue(forKey: ObjectIdentifier(touch)) {
-        onTouch?(Contact(began: c.began, ended: touch.timestamp, radius: max(c.radius, touch.majorRadius), cancelled: cancelled, reached: reached))
-      }
+      let landed = contacts.removeValue(forKey: ObjectIdentifier(touch)) ?? (touch.timestamp, touch.majorRadius)
+      var contact = Contact(began: landed.began, ended: touch.timestamp, radius: max(landed.radius, touch.majorRadius), cancelled: cancelled)
+      if touch.view?.isDescendant(of: keys) == true { contact.reached = keys.took(touch) }
       // Most starts arrived already. Only a missing start needs recogniser details and a delayed recheck.
-      guard reached == false, let log = keys.debugLog, log.isOn else { continue }
-      let generation = log.generation.current
+      guard contact.reached == false else { onTouch?(contact, generation); continue }
       let p = touch.location(in: keys)
       let holders = (touch.gestureRecognizers ?? []).filter { $0 !== self }
         .map { "\(type(of: $0)):\($0.state.rawValue)\($0.delaysTouchesBegan ? ":delays" : "")" }
-      DispatchQueue.main.asyncAfter(deadline: .now() + Self.settle) { [weak self, weak keys, weak log] in
-        guard let keys, !keys.took(touch), let log, keys.debugLog === log, log.isOn else { return }
-        self?.onLost?(p, cancelled, holders, generation)
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.settle) { [weak self, weak keys, weak log, contact] in
+        guard let self, let keys, let log, keys.debugLog === log, log.isOn else { return }
+        let reached = keys.took(touch)
+        var settled = contact
+        settled.reached = reached
+        onTouch?(settled, generation)
+        if !reached { onLost?(p, cancelled, holders, generation) }
       }
     }
   }
