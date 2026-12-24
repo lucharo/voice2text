@@ -19,6 +19,10 @@ The menu bar opens with a status badge and an on/off switch, followed by four qu
 
 The **Voice2Text** window has five pages: **General** (the key, microphone, pill, live words, a field to try it, Start at login), **Models** (the speech and cleanup models in use, each with a **Change** menu), **Dictionary** (words to spell exactly and replacements, with iCloud sync), **History** (search; each dictation with its timings, the app it went to, **Heard** for the words before cleanup, and **Copy**), and **Agents** (install skills and notes for coding agents).
 
+### Choose the microphone
+
+**General › Microphone** lists the microphones connected now. **System default** follows the input chosen in System Settings → Sound; any other choice stays on that microphone whatever macOS switches to, so connecting AirPods no longer moves your dictations to them. While the chosen one is not connected, v2t records with the system default, the pill says so once, and it goes back when the microphone does. If it is unplugged while you speak, the same dictation goes on with the system default. The wake phrase always listens through the Mac's own microphone. From a terminal: `v2t config set audio.device "MacBook Pro Microphone"`, or `""` for the system default.
+
 ## Floating pill and recent dictations
 
 While you speak, a small pill sits near your text cursor (or at the bottom of the screen, or hidden — pick under **Pill** in the menu) with a live waveform and an elapsed-time counter (`0:00`, `0:14`, `1:05`). It renews across macOS Spaces and full-screen apps, and shows startup states (**Starting…**, **Loading speech model…**, **Restarting…**).

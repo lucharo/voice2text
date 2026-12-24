@@ -186,7 +186,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     try await Task.sleep(for: .milliseconds(300))
 
     #expect(d.state == .idle)
-    #expect(mic.ends == 1)
+    #expect(mic.ends == 1)  // what it recorded waits in History: UnfinishedDictationTests
     #expect(box.texts == [])
   }
 

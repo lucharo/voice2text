@@ -641,7 +641,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     if [.URL, .emailAddress].contains(type) { t.capitalization = .none }
     engine.traits = t
     // Never count words typed in password, one-time-code, payment or secure fields (#191).
-    let allowPersonal = hasFullAccess && Settings.shared.personalLearningEnabled && Self.unloggedReason(p) == nil
+    engine.keepsWords = Self.unloggedReason(p) == nil
+    let allowPersonal = hasFullAccess && Settings.shared.personalLearningEnabled && engine.keepsWords
     engine.recordPersonal = allowPersonal
     detailsKind = MyDetails.kind(for: p.textContentType ?? nil)
     if !allowPersonal { engine.discardPendingPersonal() }

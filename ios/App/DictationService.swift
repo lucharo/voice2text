@@ -115,12 +115,14 @@ import V2TSpeech
   private var language = ""
   /// Cleans the current recording's settled sentences while it is recorded, when cleanup is on.
   private var liveCleanup: LiveCleanup?
+  /// The current recording on disk, in case iOS ends v2t before it is transcribed.
+  private var saved: SavedRecording?
   /// The stopped dictation being transcribed now, so Cancel or the end of the session can stop it.
   private var finishing: Finish?
   /// Dictations cancelled while recording and still transcribed for History after a newer one stopped (#378): the
   /// end of the session stops them too, but the keyboard's Cancel after Done only stops `finishing`.
   private var earlierFinishes: [Finish] = []
-  private typealias Finish = (id: Int, task: Task<Void, Never>, live: LiveTranscription?, cleanup: LiveCleanup?)
+  private typealias Finish = (id: Int, task: Task<Void, Never>, live: LiveTranscription?, cleanup: LiveCleanup?, saved: SavedRecording)
   /// Keeps background execution alive while `finish()` completes after "Stop after each recording" cools down audio.
   private(set) var backgroundTask: UIBackgroundTaskIdentifier = .invalid  // read by tests
 
@@ -159,7 +161,7 @@ import V2TSpeech
     self.microphoneChoice = Settings(defaults: defaults).microphoneChoice
     self.now = now
     observers = [
-      DictationChannel.observe(DictationChannel.start) { [weak self] in self?.start() },
+      DictationChannel.observe(DictationChannel.start) { [weak self] in self?.keyboardAskedToStart() },
       DictationChannel.observe(DictationChannel.stop) { [weak self] in self?.stop() },
       DictationChannel.observe(DictationChannel.cancel) { [weak self] in self?.cancelTranscription() },
       DictationChannel.observe(DictationChannel.microphoneChanged) { [weak self] in self?.applyMicrophoneChoice() },
@@ -351,6 +353,7 @@ import V2TSpeech
   func clearHistory() {
     storageError = nil
     do { try history.clear() } catch { storageError = "Couldn't clear History: \(error.localizedDescription)" }
+    ExportFiles.remove(HistoryJSONL.prefix)
   }
 
   /// Loads the model; `allowDownload` only from the user's Download or Try again.
@@ -432,11 +435,17 @@ import V2TSpeech
     }
   }
 
+  /// The user turned the microphone off: a dictation under way ends as at Done, and is typed.
+  func turnOff() { handleAudioLoss() }
+
+  /// Ends the session at once. A dictation still transcribing stops, so nothing keeps decoding, and waits in History.
   func coolDown() {
     if let noteInterrupted { noteInterrupted(); return }
-    cancelTranscription()  // a dictation still transcribing ends with the session: nothing keeps decoding
-    earlierFinishes.forEach(abandon)
+    cancelTranscription(keep: true)
+    earlierFinishes.forEach { abandon($0, keep: true) }
     earlierFinishes = []
+    if let saved { keepUnfinished(saved) }
+    saved = nil
     stopMeter()
     live?.abandon()
     live = nil
@@ -450,9 +459,9 @@ import V2TSpeech
     publish(.needsApp)
   }
 
-  /// iOS took the microphone away (a call, Siri, an engine stopped by a route change). A dictation under way stops as
-  /// at Done and is transcribed from what was recorded (#273); one already stopped keeps transcribing from the samples
-  /// it has. Either way it still types its text; only the microphone is released, and the finish publishes the session
+  /// The microphone went away (a call, Siri, an engine stopped by a route change, or `turnOff`). A dictation under way
+  /// stops as at Done and is transcribed from what was recorded (#273); one already stopped keeps transcribing from the
+  /// samples it has. Either way it still types its text; only the microphone is released, and the finish publishes the session
   /// as off. With no dictation under way the session ends as coolDown does.
   func audioLost() {  // internal for tests: the notifications that call it are system-wide
     if state == .listening { stop() }
@@ -535,8 +544,20 @@ import V2TSpeech
     defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.heartbeatKey)
   }
 
-  /// The keyboard opened the app (v2t://dictate): start the session and begin recording at once, so the
-  /// user can swipe back and keep talking.
+  /// The start notification: only one the keyboard asked for records (`DictationChannel.startAskedKey`).
+  func keyboardAskedToStart() {
+    guard DictationChannel.takeStart(from: defaults) else { return }
+    start()
+  }
+
+  /// v2t://dictate opened the app: from the keyboard, it records at once; from anywhere else, nothing happens.
+  func opened(_ url: URL) {
+    guard DictationChannel.keyboardAsked(url, defaults: defaults) else { return }
+    handleKeyboardLaunch()
+  }
+
+  /// The keyboard opened the app: start the session and begin recording at once, so the user can swipe back and keep
+  /// talking.
   func handleKeyboardLaunch() {
     cameFromKeyboard = true
     guard canDictate else { return }  // the hand-off screen offers the download or Try again, or says it is unsupported
@@ -560,6 +581,9 @@ import V2TSpeech
     recorder.begin()
     language = Settings.shared.speechLanguage
     let language = language
+    let saved = SavedRecording(language: language, in: history.audio)
+    history.underWay.insert(saved.id)
+    self.saved = saved
     live = LiveTranscription(source: recorder, isReady: { [weak self] in self?.engineState == .ready }) { [engine] in
       try await engine.transcribe($0, language: language)
     }
@@ -637,8 +661,9 @@ import V2TSpeech
     return dictionary.applyReplacements(SpelledAcronyms.join(text))
   }
 
-  /// Appends the level for the keyboard's waveform.
+  /// Appends the level for the keyboard's waveform, and saves the recording so far every few seconds.
   private func sampleLevel() {
+    saved?.save(from: recorder)
     levels.append(DictationChannel.meterLevel(rms: recorder.level))
     if levels.count > DictationChannel.levelHistory { levels.removeFirst(levels.count - DictationChannel.levelHistory) }
     DictationChannel.writeLevels(levels)
@@ -652,12 +677,14 @@ import V2TSpeech
   }
 
   func stop() {
-    guard state == .listening else { return }
+    guard state == .listening, let saved else { return }
+    self.saved = nil
     stopMeter()
     let stoppedAt = ContinuousClock.now
     live?.stopFeeding()
     liveCleanup?.stop()  // a segment still queued is cleaned with the tail, not sent while the tail is decoded
     let samples = recorder.end()
+    if samples.count > Self.minimumSamples { saved.finish(samples) }
     if warmMinutes < 0 {
       // Request background execution time before deactivating audio so iOS does not suspend the app mid-decode.
       // If denied, keep the session alive until `finish()` delivers the text and cool down in its defer.
@@ -678,28 +705,43 @@ import V2TSpeech
     self.liveCleanup = nil
     pendingTranscriptions += 1
     let task = Task {
-      await finish(samples, id: id, request: request, language: language, live: live, liveCleanup: liveCleanup, stoppedAt: stoppedAt)
+      await finish(samples, id: id, request: request, language: language, live: live, liveCleanup: liveCleanup, saved: saved, stoppedAt: stoppedAt)
       pendingTranscriptions -= 1
       if finishing?.id == id { finishing = nil }
       earlierFinishes.removeAll { $0.id == id }
       if pendingTranscriptions == 0 { endFinishBackgroundTask() }  // the last of several to finish
     }
     if let earlier = finishing { earlierFinishes.append(earlier) }
-    finishing = (id, task, live, liveCleanup)
+    finishing = (id, task, live, liveCleanup, saved)
   }
 
-  private func abandon(_ f: Finish) {
+  private func abandon(_ f: Finish, keep: Bool) {
     f.task.cancel()
     f.live?.abandon()
     f.cleanup?.abandon()
+    if keep { keepUnfinished(f.saved) } else { discard(f.saved) }
   }
 
-  /// The keyboard's Cancel after Done, or the session ending: the dictation being transcribed stops after the
-  /// piece already in the model, and nothing it produces is typed or kept in History. The keyboard is free at once.
-  func cancelTranscription() {
+  /// There is nothing to transcribe, or the user does not want it.
+  private func discard(_ r: SavedRecording) {
+    r.remove()
+    history.underWay.remove(r.id)
+  }
+
+  /// It was not transcribed: it waits in History, which the app tries again whenever it comes forward.
+  private func keepUnfinished(_ r: SavedRecording, because reason: String? = nil) {
+    history.underWay.remove(r.id)
+    history.takeKeyboardDictations()
+    resumeErrors[r.id] = reason
+  }
+
+  /// The keyboard's Cancel after Done, or (`keep`) the session or the background time ending: the dictation being
+  /// transcribed stops after the piece already in the model, and nothing it produces is typed. The keyboard is free at
+  /// once. Cancelled, nothing of it is kept; otherwise its recording waits in History.
+  func cancelTranscription(keep: Bool = false) {
     guard let f = finishing else { return }
     finishing = nil
-    abandon(f)
+    abandon(f, keep: keep)
     dictationLog.log("transcription cancelled")
     if f.id == recording {
       if warmMinutes < 0, recorder.running {
@@ -721,10 +763,14 @@ import V2TSpeech
     // UIKit calls this on the main thread and expects the task ended before it returns, or it ends the app
     backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "v2t.finish") { [weak self] in
       MainActor.assumeIsolated {
-        self?.cancelTranscription()
-        self?.endFinishBackgroundTask()
+        self?.backgroundTimeRanOut()
       }
     }
+  }
+
+  func backgroundTimeRanOut() {  // internal for tests
+    cancelTranscription(keep: true)
+    endFinishBackgroundTask()
   }
 
   private func endFinishBackgroundTask() {
@@ -743,7 +789,7 @@ import V2TSpeech
 
   private func finish(
     _ samples: [Float], id: Int, request: String, language: String, live: LiveTranscription?, liveCleanup: LiveCleanup?,
-    stoppedAt: ContinuousClock.Instant
+    saved: SavedRecording, stoppedAt: ContinuousClock.Instant
   ) async {
     defer { liveCleanup?.abandon() }  // an early return (a stray tap, no text) leaves nothing cleaning
     // only the latest recording owns the state: a reset session may already be listening again
@@ -763,14 +809,21 @@ import V2TSpeech
         if earlierFinishes.isEmpty { endFinishBackgroundTask() }
       }
     }
-    guard samples.count > Self.minimumSamples else { return }
+    func failed(_ reason: String) {
+      lastText = reason
+      keepUnfinished(saved, because: reason)
+      guard id == recording else { return }
+      defaults.set(request, forKey: DictationChannel.failedIdKey)
+      DictationChannel.post(DictationChannel.changed)
+    }
+    guard samples.count > Self.minimumSamples else { discard(saved); return }
     if let preparing {
-      // a download or repair the user started (Download, Try again) is under way: wait for it, so the
-      // recording, held in memory only, is transcribed once it finishes instead of being dropped
+      // a download or repair the user started (Download, Try again) is under way: wait for it, so the recording is
+      // typed once it finishes
       await preparing.value
     } else if engineState != .ready {
       // load a model that is on the device, but never download one behind the user's back
-      guard store.isOnDevice else { lastText = "Couldn't transcribe: the speech model is not on this \(recommendation.deviceName)."; return }
+      guard store.isOnDevice else { failed("Couldn't transcribe: the speech model is not on this \(recommendation.deviceName)."); return }
       await prepareModel(allowDownload: false)
     }
     guard !Task.isCancelled else { return }  // cancelled while the model loaded: nothing to decode
@@ -786,7 +839,8 @@ import V2TSpeech
       }
       let speech = ContinuousClock.now - stoppedAt
       var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !text.isEmpty, !Task.isCancelled else { return }
+      guard !Task.isCancelled else { return }
+      guard !text.isEmpty else { discard(saved); return }
       let heard = text
       dictionary.reload()  // the keyboard may have added words since
       var cleanup: Duration?
@@ -818,18 +872,20 @@ import V2TSpeech
       let timings = DictationTimings(
         audio: Double(samples.count) / 16_000, speech: speech.seconds, cleanup: cleanup?.seconds,
         total: (ContinuousClock.now - stoppedAt).seconds, piecesWhileRecording: pieces, cleanedWhileRecording: cleanedWhileRecording)
-      try? history.add(Dictation(text: text, heard: text == heard ? nil : heard, date: Date(), language: language, timings: timings))
+      try? history.add(Dictation(id: saved.id, text: text, heard: text == heard ? nil : heard, date: Date(), language: language, timings: timings),
+                       recording: saved.name)
+      history.underWay.remove(saved.id)
       dictationLog.log("text ready \(timings.summary, privacy: .public)")
     } catch {
       guard !Task.isCancelled else { return }  // the user ended it: not an error to show
-      lastText = "Couldn't transcribe: \(error.localizedDescription)"
+      failed("Couldn't transcribe: \(error.localizedDescription)")
     }
   }
 
   // MARK: unfinished dictations
 
-  /// Transcribes History's unfinished dictations (#273), the recordings the keyboard kept but did not transcribe
-  /// (iOS ended it after the user left mid-dictation, or the model failed there), one at a time; once at a time.
+  /// Transcribes History's unfinished dictations (#273), the recordings the keyboard or the app kept but did not
+  /// transcribe (iOS ended it mid-dictation, or the model failed), one at a time; once at a time.
   /// `first`: the card's Transcribe, which starts with that dictation and does not wait for the keyboard's mark to lapse.
   func transcribeUnfinished(first: Dictation.ID? = nil) {
     let now = first != nil
