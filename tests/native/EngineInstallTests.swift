@@ -121,6 +121,17 @@ struct EngineInstallTests {
         _ = reopen(["/bin/sh", "-c", ask], refusals: 0, waitingFor: old.processIdentifier)
         check(!FileManager.default.fileExists(atPath: marker), "nothing runs before the old app has gone")
 
+        // 7. An update that ends while a dictation is recorded waits for it.
+        var asked = 0, relaunches: [Int] = []
+        Relaunch.afterRecording({ asked += 1; return asked < 4 }, every: 0.01) { relaunches.append(asked) }
+        check(relaunches == [], "not while it records")
+        let end = Date() + 10
+        while relaunches.isEmpty, Date() < end { RunLoop.main.run(until: Date() + 0.02) }
+        RunLoop.main.run(until: Date() + 0.05)
+        check(relaunches == [4], "once, as soon as it is over")
+        Relaunch.afterRecording({ false }) { relaunches.append(0) }
+        check(relaunches == [4, 0], "at once when nothing is recorded")
+
         print("EngineInstallTests: all passed")
     }
 }
