@@ -1361,23 +1361,17 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(len(decoded), 1)
         self.assertIs(decoded[0], audio)
 
-    def test_whole_file_decoding_writes_a_wav_when_the_rates_differ(self):
+    def test_whole_file_decoding_brings_the_audio_to_the_models_rate(self):
         voice = app.VoiceToText(config.Config(save_history=False, sample_rate=48000))
-        seen = []
+        heard = []
+        voice.stt = types.SimpleNamespace(sample_rate=16000, decode=lambda audio: heard.append(audio.reshape(-1)) or "raw words")
+        tone = np.sin(2 * np.pi * 440 * np.arange(48000) / 48000).astype(np.float32)
 
-        def transcribe(path):
-            seen.append(wavfile.read(path)[0])
-            return "raw words"
+        text = voice._transcribe_whole(tone.reshape(-1, 1))
 
-        voice.stt = types.SimpleNamespace(
-            sample_rate=16000,
-            decode=mock.Mock(side_effect=AssertionError("audio is not at 16 kHz")),
-            transcribe=transcribe,
-        )
-
-        text = voice._transcribe_whole(np.ones((8, 1), dtype=np.float32))
-
-        self.assertEqual((text, seen), ("raw words", [48000]))
+        self.assertEqual((text, len(heard[0])), ("raw words", 16000))
+        same = np.sin(2 * np.pi * 440 * np.arange(16000) / 16000)
+        self.assertLess(np.abs(heard[0] - same)[100:-100].max(), 0.01, "the same tone, at the same pitch")
 
     def test_audio_past_full_scale_saturates_in_wavs_instead_of_wrapping(self):
         # resample_poly overshoots ±1.0 on loud transients; int16 must clip, not wrap (#312)
@@ -1386,7 +1380,6 @@ class V2TSmokeTests(unittest.TestCase):
         voice = app.VoiceToText(config.Config(save_history=False, sample_rate=48000))
         seen = []
         voice.stt = types.SimpleNamespace(
-            sample_rate=16000,
             transcribe=lambda path: seen.append(wavfile.read(path)[1].tolist()) or "raw",
         )
         voice._transcribe_whole(loud)
@@ -4306,7 +4299,7 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(sizes, list(self._PIECE_SIZES), "process_audio decodes in pieces")
         paste.assert_called_once_with("part1 part2 part3")
 
-        # 1b. process_audio at a different capture rate -> temp WAV -> ParakeetSTT.transcribe -> PieceDecoder
+        # 1b. process_audio at a different capture rate -> resampled -> ParakeetSTT.decode -> PieceDecoder
         stt, sizes, _clear, modules = self._fake_parakeet_stt()
         voice_48 = app.VoiceToText(
             config.Config(cleanup_enabled=False, save_history=False, sample_rate=48000)
@@ -4315,12 +4308,12 @@ class V2TSmokeTests(unittest.TestCase):
         voice_48.processing = True
         with (
             mock.patch.dict(sys.modules, modules),
-            mock.patch.object(backends, "read_audio", return_value=long_audio) as read,
+            mock.patch.object(app, "resample_runs", return_value=long_audio) as resample,
             mock.patch.object(voice_48, "paste_to_cursor") as paste,
         ):
             voice_48.process_audio([np.full((48000, 1), 0.5, dtype=np.float32)], 70.0)
-        self.assertEqual(sizes, list(self._PIECE_SIZES), "WAV fallback decodes in pieces")
-        self.assertEqual(read.call_args.args[1], 16000)
+        self.assertEqual(sizes, list(self._PIECE_SIZES), "resampled audio decodes in pieces")
+        self.assertEqual(resample.call_args.args[1:], ([(0, 48000, 48000)], 16000))
         paste.assert_called_once_with("part1 part2 part3")
 
         # 2. process_live fallback when streaming fails while the key is held
@@ -5210,25 +5203,27 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(config.read_status()["state"], "error")
 
     def test_a_dictation_is_pasted_when_the_disk_is_full(self):
-        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
-        voice.stt = mock.Mock(sample_rate=16000, decode=mock.Mock(return_value="buy milk"))
         full = OSError(28, "No space left on device")
         config.ensure_dirs()
+        for rate in (16000, 48000):  # as the model takes it, and one it must be brought to its rate for
+            voice = app.VoiceToText(config.Config(cleanup_enabled=False, sample_rate=rate))
+            voice.stt = mock.Mock(sample_rate=16000, decode=mock.Mock(return_value="buy milk"))
 
-        with (mock.patch.object(app.config, "write_status", side_effect=full),
-              mock.patch.object(app.config, "append_history", side_effect=full),
-              mock.patch.object(app.wavfile, "write", side_effect=full),
-              mock.patch.object(voice, "paste_to_cursor") as paste, mock.patch.object(app.logger, "error") as error):
-            voice.start_recording(show=False)
-            voice._take_block(np.full((16000, 1), 0.1, dtype=np.float32))
-            voice.stop_recording()
-            voice.process_next(timeout=1)
+            with (self.subTest(rate=rate), mock.patch.object(app.sd, "InputStream"),
+                  mock.patch.object(app.config, "write_status", side_effect=full),
+                  mock.patch.object(app.config, "append_history", side_effect=full),
+                  mock.patch.object(app.wavfile, "write", side_effect=full),
+                  mock.patch.object(voice, "paste_to_cursor") as paste, mock.patch.object(app.logger, "error") as error):
+                voice.start_recording(show=False)
+                voice._take_block(np.full((rate, 1), 0.1, dtype=np.float32))
+                voice.stop_recording()
+                voice.process_next(timeout=1)
 
-        paste.assert_called_once()
-        self.assertEqual(paste.call_args.args[0].strip(), "buy milk")
-        self.assertEqual(voice.state, "idle")
-        self.assertEqual([str(call.args[0]) for call in error.call_args_list],
-                         ["Could not write the status: [Errno 28] No space left on device"], "once, not at every change")
+                paste.assert_called_once()
+                self.assertEqual(paste.call_args.args[0].strip(), "buy milk")
+                self.assertEqual(voice.state, "idle")
+                self.assertEqual([str(call.args[0]) for call in error.call_args_list],
+                                 ["Could not write the status: [Errno 28] No space left on device"], "once, not at every change")
 
     def test_a_dead_input_error_is_recorded_too(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
