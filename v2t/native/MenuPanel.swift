@@ -274,16 +274,19 @@ private struct NoticeCard: View {
 }
 
 /// The panel under the menu-bar icon. It takes the keyboard but not the front from the app in use, and goes at a click
-/// elsewhere, at Esc, or when `close` is called.
+/// elsewhere, at Esc, or when `close` is called. Taller than the screen, it scrolls.
 final class MenuPanelController {
     let model = MenuPanelModel()
     /// Before it shows.
     var willOpen: () -> Void = {}
-    /// The menu whose key equivalents work while the panel shows.
+    /// Asked as it opens. False while a dictation is on its way: the ⌘V that pastes goes to whoever has the keyboard.
+    var takesKeyboard: () -> Bool = { true }
+    /// The menu whose key equivalents work while the panel has the keyboard.
     var shortcuts: () -> NSMenu? = { nil }
 
     private let item: NSStatusItem
-    private lazy var host = NSHostingView(rootView: MenuPanelView(model: model))
+    private lazy var host = PanelHost(rootView: MenuPanelView(model: model))
+    private let scroll = NSScrollView()
     private lazy var panel = makePanel()
     private var monitors: [Any] = [], keyObserver: NSObjectProtocol?
     private(set) var isOpen = false
@@ -307,7 +310,9 @@ final class MenuPanelController {
         willOpen()
         isOpen = true
         place()
-        panel.makeKeyAndOrderFront(nil)
+        panel.takesKeyboard = takesKeyboard()
+        panel.orderFrontRegardless()
+        if panel.takesKeyboard { panel.makeKey() }
         DispatchQueue.main.async { [item] in item.button?.highlight(true) }  // the click's own end takes the highlight away
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         monitors = [
@@ -346,12 +351,15 @@ final class MenuPanelController {
         let size = host.fittingSize, icon = window.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? .zero
         let x = min(max(icon.midX - size.width / 2, screen.minX + 8), screen.maxX - size.width - 8)
+        let height = min(size.height, screen.height - 8)
         // under the icon, and on the screen whatever: an icon not yet placed in the menu bar is at the bottom of it
-        let y = min(max(icon.minY - 6 - size.height, screen.minY + 8), screen.maxY - size.height)
-        panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        let y = min(max(icon.minY - 6 - height, screen.minY + 8), screen.maxY - height)
+        panel.setFrame(NSRect(x: x, y: y, width: size.width, height: height), display: true)
+        host.frame.size = size
+        scroll.hasVerticalScroller = height < size.height
     }
 
-    private func makePanel() -> NSPanel {
+    private func makePanel() -> KeyPanel {
         let panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false
         panel.level = .popUpMenu
@@ -366,7 +374,12 @@ final class MenuPanelController {
             guard let self, shortcuts()?.performKeyEquivalent(with: event) == true else { return false }
             return true
         }
-        panel.contentView = ground(under: host)
+        scroll.documentView = host
+        scroll.drawsBackground = false
+        scroll.scrollerStyle = .overlay
+        scroll.verticalScrollElasticity = .none
+        scroll.horizontalScrollElasticity = .none
+        panel.contentView = ground(under: scroll)
         return panel
     }
 
@@ -402,9 +415,15 @@ final class MenuPanelController {
     }
 }
 
+/// Its buttons work at the first click while the panel does not have the keyboard.
+private final class PanelHost: NSHostingView<MenuPanelView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 private final class KeyPanel: NSPanel {
     var onEscape: () -> Void = {}, onShortcut: (NSEvent) -> Bool = { _ in false }
-    override var canBecomeKey: Bool { true }
+    var takesKeyboard = true
+    override var canBecomeKey: Bool { takesKeyboard }
     override func cancelOperation(_ sender: Any?) { onEscape() }
     override func performKeyEquivalent(with event: NSEvent) -> Bool { onShortcut(event) || super.performKeyEquivalent(with: event) }
 }
