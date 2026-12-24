@@ -59,7 +59,7 @@ final class FakeApple: Sendable {
     #expect(out.answered)
     #expect(apple.sessions.map(\.asked) == [[CleanupPrompt.appleFrame(heard)]])
     #expect(apple.sessions.map(\.ahead) == [[CleanupPrompt.appleFrameStart]])
-    #expect(apple.sessions[0].instructions == CleanupPrompt.messages(for: heard, mode: .casual, vocabulary: ["Kubernetes"])[0].content)
+    #expect(apple.sessions.first?.instructions == CleanupPrompt.messages(for: heard, mode: .casual, vocabulary: ["Kubernetes"])[0].content)
     #expect(CleanupPrompt.appleFrame(heard).hasPrefix(CleanupPrompt.appleFrameStart))
   }
 
@@ -69,7 +69,7 @@ final class FakeApple: Sendable {
     let out = await cleaner.cleanReporting(heard, terms: ["Kubernetes"])
     #expect(out.answered)
     #expect(apple.sessions.map(\.asked) == [[], [CleanupPrompt.appleFrame(heard)]])
-    #expect(apple.sessions[1].instructions.contains("Kubernetes"))
+    #expect(apple.sessions.last?.instructions.contains("Kubernetes") == true)
   }
 
   @Test func eachChunkAndEachLaterRequestGetsItsOwnSession() async {
