@@ -107,7 +107,8 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
     }
   }
 
-  @Test func aModelStillLoadingIsNotGivenWhatADictationCameAfter() async throws {
+  @Test(arguments: [true, false])
+  func aModelStillLoadingIsNotGivenWhatIsNoLongerThePhrase(aDictationCame: Bool) async throws {
     try await withDesk { desk in
       let loaded = Gate()
       var settings = Settings()
@@ -122,14 +123,19 @@ private func withListener(_ body: (Desk) async throws -> Void) async throws {
       try await desk.isListening()
       desk.pause()
       desk.sayPhrase()
-      desk.listens()
-      try await desk.dictate(speech(1...1))
-      try await desk.reaches("loading-stt")
+      if aDictationCame {
+        desk.listens()
+        try await desk.dictate(speech(1...1))
+        try await desk.reaches("loading-stt")
+      } else {
+        desk.pause(5)
+        desk.listens()
+      }
       await loaded.open()
       try await desk.reaches("idle")
       desk.sayPhrase()
       try await desk.reaches("recording")
-      #expect(await desk.listener.asked == 2, "the dictation and the second phrase")
+      #expect(await desk.listener.asked == (aDictationCame ? 2 : 1), "the dictation and the second phrase")
       desk.pause(3)
       try await desk.reaches("idle")
     }
