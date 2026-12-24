@@ -119,9 +119,14 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
 
   /// A microphone switched off: the dictation goes on with the default one, now or once macOS has another.
   private func replaceLostInput(again: Bool = false) {
-    guard !isOwn, let switched, let lost = input, retry != nil || !lost.isAlive else { return }
+    guard !isOwn, let switched, let lost = input else { return }
+    let isAlive = lost.isAlive
+    if retry == nil {
+      if isAlive == nil { control.asyncAfter(deadline: .now() + retryAfter) { [weak self] in self?.replaceLostInput() } }
+      guard isAlive == false else { return }
+    }
     retry?.cancel()
-    guard let device = try? devices.defaultID(), device != lost.id || lost.isAlive,
+    guard let device = try? devices.defaultID(), device != lost.id || isAlive == true,
       let next = try? devices.open(device, replaceOnceLost)
     else {
       if again, !isUnheard {  // not at once: macOS may take a moment to name another
@@ -180,7 +185,7 @@ protocol OpenInput: AnyObject, Sendable {
   var id: AudioDeviceID { get }
   var name: String { get }
   var ears: Ears { get }
-  var isAlive: Bool { get }
+  var isAlive: Bool? { get }  // nil while macOS does not say: it may well be heard
   func close()
 }
 
@@ -252,9 +257,11 @@ private final class InputDevice: OpenInput, @unchecked Sendable {  // `converter
     }
   }
 
-  var isAlive: Bool {
+  var isAlive: Bool? {
     var alive: UInt32 = 0
-    return read(id, kAudioDevicePropertyDeviceIsAlive, into: &alive) == noErr && alive != 0
+    let status = read(id, kAudioDevicePropertyDeviceIsAlive, into: &alive)
+    if status == noErr { return alive != 0 }
+    return status == kAudioHardwareBadObjectError || status == kAudioHardwareBadDeviceError ? false : nil
   }
 
   func close() {

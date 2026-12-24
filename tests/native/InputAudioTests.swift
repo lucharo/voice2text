@@ -195,25 +195,24 @@ func runTests() {
     }
 
     // 6. While CoreAudio does not say which there are, or what one of them is, nothing is handed over, and it is asked
-    // again. A device that never says what it is does not hold back the others for good.
+    // again. A device that does not say what it is for long does not hold back the others, and is there once it does.
     do {
         let builtIn = InputDeviceInfo(uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone", isDefault: true)
         let desk = InputDeviceInfo(uid: "USB-1", name: "Desk Mic", isDefault: false)
         let part = (list: [builtIn], isWhole: false), whole = (list: [builtIn, desk], isWhole: true)
-        func first(_ answers: [(list: [InputDeviceInfo], isWhole: Bool)?]) -> [InputDeviceInfo]? {
-            var left = answers
+        func heard(_ answers: [(list: [InputDeviceInfo], isWhole: Bool)?]) -> [[InputDeviceInfo]] {
+            var left = answers, heard: [[InputDeviceInfo]] = []
             let monitor = InputDeviceMonitor(read: { left.count > 1 ? left.removeFirst() : left[0] }, retryAfter: 0.01)
-            var heard: [[InputDeviceInfo]] = []
             monitor.onChange = { heard.append($0) }
             monitor.start()
             let deadline = Date().addingTimeInterval(20)
-            while heard.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            while heard.last != whole.list, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
             monitor.stop()
-            return heard.first
+            return heard
         }
-        check(first([nil, nil, nil, nil, nil, whole]) == whole.list, "it waits for CoreAudio to say which there are")
-        check(first([part, part, whole]) == whole.list, "it waits for one that does not say what it is yet")
-        check(first([part]) == part.list, "one that never says what it is does not hold back the others")
+        check(heard([nil, nil, nil, nil, nil, whole]) == [whole.list], "it waits for CoreAudio to say which there are")
+        check(heard([part, part, whole]) == [whole.list], "it waits for one that does not say what it is yet")
+        check(heard([part, part, part, part, whole]) == [part.list, part.list, whole.list], "one that does not for long does not hold back the others")
         print("ok   InputDeviceMonitor asks again when CoreAudio does not answer")
     }
 }

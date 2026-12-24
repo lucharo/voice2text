@@ -329,6 +329,28 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self.assertEqual(self.opened, [None, None])
         self.assertIn(0.25, [float(block[0, 0]) for block in self.voice.frames])
 
+    def test_a_default_stream_whose_read_hangs_as_its_microphone_goes_is_replaced_and_its_sound_kept(self):
+        self.voice.cfg.input_device, self.default = "", self.DESK
+        self.voice.start_recording()
+        self._leave_in_the_buffer(0.25)
+        stream, reading, go_on = self.voice.stream, threading.Event(), threading.Event()
+        self.addCleanup(go_on.set)
+        read = stream.stream.read
+        stream.stream.read = lambda frames: (reading.set(), go_on.wait(5), read(frames))[-1]
+        reader = threading.Thread(target=stream.drain)
+        reader.start()
+        self.assertTrue(reading.wait(5))
+        self._unplug()
+        self.default = self.BUILT_IN
+        with mock.patch.object(mic, "READ_WAIT_S", 0.01):
+            self._check_after(app.INPUT_CHECK_S)
+        go_on.set()
+        reader.join(5)
+        self.voice._await_mic_closed(5)
+        self._check_after(app.INPUT_CHECK_S)
+        self.assertEqual(self.opened, [None, None], "its last sound is no sign that it follows")
+        self.assertIn(0.25, [float(block[0, 0]) for block in self.voice.frames])
+
     def test_sound_still_in_the_buffer_when_the_wait_is_over_says_it_followed(self):
         self._lose_the_default()
         self._leave_in_the_buffer(0.5)

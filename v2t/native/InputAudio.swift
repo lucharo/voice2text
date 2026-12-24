@@ -241,6 +241,8 @@ final class InputDeviceMonitor {
     private let queue = DispatchQueue(label: "com.lucharo.voice2text.input-devices")
     private var handler: AudioObjectPropertyListenerBlock?
     private var registered = false
+    /// The next look at a list that is not whole. Touched on `queue` only.
+    private var retry: DispatchWorkItem?
 
     init(read: @escaping () -> (list: [InputDeviceInfo], isWhole: Bool)? = InputAudio.inputDevices, retryAfter: Double = 1) {
         (self.read, self.retryAfter) = (read, retryAfter)
@@ -268,16 +270,20 @@ final class InputDeviceMonitor {
         queue.async { [weak self] in self?.report() }
     }
 
-    /// On `queue`. While CoreAudio does not say, the list there was stays, and it is asked again. A list that is not
-    /// whole is waited for only `patience` times: a device that never says what it is would hold back the others.
-    private func report(patience: Int = 3) {
-        let devices = read()
-        if let devices, devices.isWhole || patience == 0 {
-            return DispatchQueue.main.async { [weak self] in self?.onChange?(devices.list) }
+    /// On `queue`. While CoreAudio does not say, the list there was stays, and it is asked again, less and less often.
+    /// A list that is not whole is handed over only after a while: a device that never says what it is would hold back
+    /// the others.
+    private func report(waiting: Double? = nil) {
+        retry?.cancel()
+        let wait = waiting ?? retryAfter, devices = read()
+        if let devices, devices.isWhole || wait > 2 * retryAfter {
+            DispatchQueue.main.async { [weak self] in self?.onChange?(devices.list) }
         }
-        queue.asyncAfter(deadline: .now() + retryAfter) { [weak self] in
-            self?.report(patience: devices == nil ? patience : patience - 1)
-        }
+        guard devices?.isWhole != true else { return }
+        let longer = min(2 * wait, 10 * retryAfter)
+        let next = DispatchWorkItem { [weak self] in self?.report(waiting: longer) }
+        retry = next
+        queue.asyncAfter(deadline: .now() + wait, execute: next)
     }
 
     func stop() {

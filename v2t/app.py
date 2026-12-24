@@ -1622,15 +1622,16 @@ class VoiceToText:
             if self.wake is not None:
                 self.wake.forward = None  # its blocks fed only the dictation the phrase started
 
-    def _drain_microphone(self) -> None:
-        """Take what the recording's microphone has given and nothing has read yet."""
+    def _drain_microphone(self) -> bool:
+        """Take what the recording's microphone has given and nothing has read yet. False when a read of it hangs."""
         try:
             if self.from_listener and self.wake is not None:
                 self.wake.flush()
             elif self.stream is not None:
-                self.stream.drain()
+                return self.stream.drain()
         except Exception as error:
             logger.warning(f"Could not read the microphone: {error}")
+        return True
 
     def _send_level(self, block: np.ndarray) -> None:
         """Send the input level (RMS, full scale 1) to the pill's waveform.
@@ -1957,8 +1958,10 @@ class VoiceToText:
                 return
             shown, was_silent, before = self.notice, self.notice == NO_INPUT_NOTICE, self.recording_input_id
             if (gone or ended) and self.input_lost_at is None:  # it can also end with its microphone still there
-                self._drain_microphone()  # what it heard before it went
-                self.input_lost_at = time.perf_counter()  # so none of that says that the stream followed
+                # What it heard before it went, so none of that says that the stream followed. While a read hangs
+                # there is no telling, so the stream is replaced; its sound is still kept if the read ever ends.
+                ended = not self._drain_microphone() or ended
+                self.input_lost_at = time.perf_counter()
             if expired:
                 self.notice = ""
             if self._go_on_recording(now, ended):

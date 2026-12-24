@@ -67,13 +67,14 @@ private final class PretendMac: @unchecked Sendable {  // `lock` is held around 
   struct Refusal: Error {}
   struct State {
     var connected = [PretendMac.own, PretendMac.desk], defaultID: AudioDeviceID? = PretendMac.own.id, refused: AudioDeviceID?
+    var isUnsure = false  // whether a microphone is there
     var asked: [AudioDeviceID] = [], opened: [Input] = [], heard: [Float] = [], switched: [String?] = []
   }
 
   final class Input: OpenInput {
     let id: AudioDeviceID, name: String, ears = Ears(), lost: @Sendable () -> Void
     private let mac: PretendMac
-    var isAlive: Bool { mac.now.connected.contains { $0.id == id } }
+    var isAlive: Bool? { mac.now.isUnsure ? nil : mac.now.connected.contains { $0.id == id } }
     init(_ listing: InputListing, of mac: PretendMac, _ lost: @escaping @Sendable () -> Void) {
       (id, name, self.mac, self.lost) = (listing.id, listing.name, mac, lost)
     }
@@ -174,6 +175,17 @@ func saysOnceThatThereIsNoMicrophoneAndGoesOnWithTheNextThereIs(refuses: Bool) a
   #expect(mac.now.switched == [nil, PretendMac.own.name])
   mac.now.opened[1].ears([0.3])
   #expect(mac.now.heard == [0.1, 0.3])
+}
+
+@Test func keepsAMicrophoneWhileMacOSDoesNotSayWhetherItIsThere() async throws {
+  let mac = PretendMac(), microphone = Microphone(devices: mac.devices, retryAfter: 0.01)
+  try mac.unplugWhileDictating(with: microphone) { $0.isUnsure = true }
+  try await Task.sleep(for: .milliseconds(100))  // a few more looks
+  mac.now.opened[0].ears([0.2])
+  #expect(mac.now.opened.count == 1)
+  #expect(mac.now.heard == [0.1, 0.2])
+  mac.change { $0.isUnsure = false }
+  try await mac.waits(for: "another took over") { $0.switched == [PretendMac.own.name] }
 }
 
 /// Its ID can be the same again, but what was open before hears nothing more.
