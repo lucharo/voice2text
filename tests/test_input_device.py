@@ -344,6 +344,21 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self._check_after(app.INPUT_FOLLOW_S)
         self.assertEqual(self.opened, [None, None])
 
+    def test_a_default_stream_beside_a_chosen_microphone_that_does_not_open_is_named_for_what_it_follows(self):
+        airpods = (120, "BT-1", "AirPods")
+        self.fails = lambda device: device == "Desk Mic"
+        self.voice.start_recording()
+        for lost, next_one in ((self.BUILT_IN, airpods), (airpods, self.BUILT_IN)):
+            self.connected.remove(lost)
+            self.connected.append(next_one)
+            self.default = next_one
+            self._check_after(app.INPUT_CHECK_S)
+            self._speak(0.5)
+            self.voice._check_input()
+            self.assertEqual(config.read_status().get("notice"), f"Switched to {next_one[2]}")
+            self.assertEqual(self.voice.frames.switched_to, next_one[2])
+        self.assertEqual(self.opened, ["Desk Mic", None])
+
     def test_a_stop_that_hangs_keeps_the_check_away_from_the_devices(self):
         self.voice.start_recording()
         self._speak(0.25)

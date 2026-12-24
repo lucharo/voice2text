@@ -1955,7 +1955,7 @@ class VoiceToText:
                 self.input_lost_at = now
             if expired:
                 self.notice = ""
-            if self._go_on_recording(now, ended, current):
+            if self._go_on_recording(now, ended):
                 name = _device_name(self.recording_input_id) or "another microphone"
                 heard = getattr(self.frames, "switched_to", None) or self.input_device
                 if self.recording_input_id != before or (was_silent and name != heard):
@@ -1982,10 +1982,10 @@ class VoiceToText:
             except Exception:  # PortAudio no longer knows it
                 return True
 
-    def _go_on_recording(self, now: float, ended: bool, current: int | None) -> bool:
+    def _go_on_recording(self, now: float, ended: bool) -> bool:
         """After its microphone went, a recording whose stream did not follow macOS to another gets a new stream, and
         goes on in the same recording. Tried again at every check until one opens; False while none does.
-        `current` is the recording's microphone once the stream is heard to follow there, and not before."""
+        One that did follow is on the default input, whichever is chosen: known once it is heard, and not before."""
         lost_at = self.input_lost_at
         if lost_at is None:
             return True
@@ -1993,8 +1993,9 @@ class VoiceToText:
             self._drain_microphone()  # nothing of it is read once it is closed
             if not ended and self.input_heard_at >= lost_at:
                 self.input_lost_at = None  # it followed
-                if current is not None:
-                    self.recording_input_id = self.default_seen_id = current
+                followed_to = _default_input_id()
+                if followed_to is not None:
+                    self.recording_input_id = self.default_seen_id = followed_to
                 return True
             if not ended and now - lost_at < INPUT_FOLLOW_S:
                 return True  # it may still follow
