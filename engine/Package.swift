@@ -39,7 +39,7 @@ let package = Package(
     .testTarget(name: "V2TDictationTests", dependencies: ["V2TDictation"]),
     .testTarget(name: "V2TStoreTests", dependencies: ["V2TStore"], resources: [.copy("golden.json")]),
     .target(
-      name: "V2TCommands", dependencies: ["V2TStore", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
+      name: "V2TCommands", dependencies: ["V2TCore", "V2TDictation", "V2TStore", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
     .testTarget(name: "V2TCommandsTests", dependencies: ["V2TCommands"], resources: [.copy("golden.json")]),
     // the models on Core ML
     .target(
