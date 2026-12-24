@@ -481,4 +481,36 @@ import V2TCore
     #expect(take.hear([Float](repeating: 0, count: 320)) == 0)
     #expect(take.audio().count == 960 && take.audio(from: 950).count == 10 && take.audio(from: 2000) == [])
   }
+
+  @Test func aHotkeyThatStaysOffIsToldOnceUntilItIsBack() async throws {
+    try await withDesk { desk in
+      try await desk.reaches("idle")
+      let gone = "notify v2t: the hotkey does not work"
+      for _ in 1...4 { desk.recorder.hotkey(isOn: false) }
+      desk.recorder.hotkey(isOn: true)  // a blip
+      for _ in 1...4 { desk.recorder.hotkey(isOn: false) }
+      desk.recorder.report("until here")
+      try await eventually("it checked") { desk.status["warning"] == "until here" }
+      #expect(desk.status["state"] == "idle" && desk.mac.events == [])
+      for _ in 1...9 { desk.recorder.hotkey(isOn: false) }
+      try await desk.reaches("error")
+      desk.recorder.hotkey(isOn: true)
+      try await desk.reaches("idle")
+      #expect(desk.mac.events == [gone])
+    }
+    try await withDesk { desk in  // another error stays
+      let load = Gate(), problem: JSONValue = "The speech model did not load: no disk"
+      desk.use(desk.equipment(speech: Task { await load.pass(); throw Failed(description: "no disk") }))
+      try await eventually("it loads") { desk.status["stt_loading"] == true }
+      for _ in 1...9 { desk.recorder.hotkey(isOn: false) }
+      try await desk.reaches("error")
+      await load.open()
+      try await eventually("its load failed") { desk.status["error"] == problem }
+      desk.recorder.hotkey(isOn: true)
+      let isChecked = Gate()
+      desk.whenDone { Task { await isChecked.open() } }
+      await isChecked.pass()
+      #expect(desk.status["error"] == problem)
+    }
+  }
 }

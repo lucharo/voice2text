@@ -9345,6 +9345,30 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertFalse(listener.ensure_enabled())
         self.assertEqual(calls, [("enable", "TAP", True)])
 
+    def test_a_hotkey_that_stays_off_is_told_once_until_it_is_back(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice._set_state("idle")
+        on = types.SimpleNamespace(ensure_enabled=lambda: True)
+        off = types.SimpleNamespace(ensure_enabled=lambda: False)
+
+        def check(listener, times):
+            with (mock.patch.object(app, "_notify") as notify, mock.patch.object(app.logger, "warning") as warning,
+                  mock.patch.object(app.logger, "error") as error):
+                for _ in range(times):
+                    voice._keep_hotkey_on(listener)
+            status = config.read_status()
+            return notify.call_count, warning.call_count, error.call_count, status["state"], status["error"]
+
+        self.assertEqual(check(off, 2), (0, 1, 0, "idle", ""), "macOS turned it off for a moment")
+        self.assertEqual(check(on, 1), (0, 0, 0, "idle", ""))
+        self.assertEqual(check(off, 4 * 3600), (1, 1, 1, "error", app.HOTKEY_OFF), "an hour: told once, logged twice")
+        self.assertEqual(check(on, 1), (0, 0, 0, "idle", ""))
+        voice._set_state("error", "the microphone is gone")
+        check(off, 40)
+        self.assertEqual(check(on, 1), (0, 0, 0, "error", "the microphone is gone"), "another error stays")
+
     def test_the_fn_key_is_a_modifier_for_the_listener(self):
         class KeyCode:
             def __init__(self, vk):
