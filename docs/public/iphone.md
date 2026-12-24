@@ -62,7 +62,7 @@ The **Speech model** section ticks the model in use, says so when your iPhone mo
 3. Back in v2t, switch to the v2t keyboard in the field with the globe key. iOS does not tell an app whether its
    keyboard is on, so v2t knows only once its keyboard has opened with Full Access.
 4. On **Turn on the microphone**, tap **Continue** and allow it. If you said no before, the button opens iOS Settings.
-5. On **Download speech**, tap **Download** (about 630 MB, once). The mic needs it; typing doesn't. Then
+5. On **Download speech**, tap **Download** (454 or 630 MB, once, as [above](#will-it-work-on-my-device)). The mic needs it; typing doesn't. Then
    transcription works offline.
 
 The app has **Try**, a field to type or dictate into; **Notes**; **History**; **Dictionary**; and **Settings**. A
