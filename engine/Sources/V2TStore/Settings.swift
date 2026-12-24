@@ -28,6 +28,8 @@ public struct Settings: Equatable, Sendable {
   private var modeByApp: [[UnicodeScalar]: String] = [:]
   public var hotkey = Hotkey.modifier("fn")
   public var sampleRate = 16_000
+  /// The microphone to dictate with, by its Core Audio ID or its name. Blank for the Mac's default input.
+  public var microphone = ""
   public var pauseMusic = false
   public var saveHistory = true
   public var keepLastAudio = true
@@ -124,6 +126,7 @@ public struct Settings: Equatable, Sendable {
     "cleanup.per_app": .flag(\.cleanupPerApp),
     "hotkey.key": .hotkey,
     "audio.sample_rate": .count(\.sampleRate, 1...Int.max, "a positive integer"),
+    "audio.device": .text(\.microphone),
     "behavior.pause_music": .flag(\.pauseMusic),
     "behavior.save_history": .flag(\.saveHistory),
     "behavior.keep_last_audio": .flag(\.keepLastAudio),

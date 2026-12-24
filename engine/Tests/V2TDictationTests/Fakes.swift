@@ -75,7 +75,7 @@ final class Microphone: AudioInput, @unchecked Sendable {
   private let lock = NSLock()
   private var name: String
   private var hear: (@Sendable ([Float]) -> Void)?, switched: (@Sendable (String) -> Void)?
-  private var problem: String?, stops: [Double] = []
+  private var problem: String?, stops: [Double] = [], uses: [String] = [], other: String?
 
   init(_ name: String = "Studio Display") { self.name = name }
 
@@ -102,6 +102,10 @@ final class Microphone: AudioInput, @unchecked Sendable {
       hear?(Array(samples[start..<min(start + 1600, samples.count)]))
     }
   }
+  var used: [String] { lock.withLock { uses } }
+  func use(_ microphone: String) { lock.withLock { uses.append(microphone) } }
+  func standIn() -> String? { lock.withLock { other } }
+  func miss(insteadOf name: String?) { lock.withLock { other = name } }
   /// Another is there from its next start on.
   func become(_ name: String) { lock.withLock { self.name = name } }
   func move(to name: String) { lock.withLock { switched }?(name) }

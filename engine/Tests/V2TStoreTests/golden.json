@@ -2424,6 +2424,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2458,6 +2459,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2468,7 +2470,42 @@
     "wake.silence_s": 3,
     "cleanup.apps": {}
    },
-   "after": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"strict\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n"
+   "after": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"strict\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\ndevice = \"\"            # blank = the Mac's default input | a microphone's name, e.g. \"MacBook Pro Microphone\"\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n"
+  },
+  {
+   "text": null,
+   "set": [
+    [
+     "audio.device",
+     " Luis’s \"AirPods\" "
+    ]
+   ],
+   "values": {
+    "transcription.backend": "parakeet-coreml",
+    "transcription.model": "",
+    "transcription.favour_dictionary": true,
+    "transcription.live_transcript": false,
+    "transcription.preview": "backend",
+    "transcription.preview_language": "auto",
+    "cleanup.enabled": true,
+    "cleanup.engine": "mlx",
+    "cleanup.model": "",
+    "cleanup.mode": "casual",
+    "cleanup.per_app": true,
+    "hotkey.key": "fn",
+    "audio.sample_rate": 16000,
+    "audio.device": " Luis’s \"AirPods\" ",
+    "behavior.pause_music": false,
+    "behavior.save_history": true,
+    "behavior.keep_last_audio": true,
+    "behavior.keep_audio_count": 10,
+    "ollama.url": "http://localhost:11434",
+    "wake.enabled": false,
+    "wake.phrase": "dictate",
+    "wake.silence_s": 3,
+    "cleanup.apps": {}
+   },
+   "after": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = true  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"casual\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\ndevice = \" Luis’s \\\"AirPods\\\" \"            # blank = the Mac's default input | a microphone's name, e.g. \"MacBook Pro Microphone\"\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 10  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n"
   },
   {
    "text": null,
@@ -2500,6 +2537,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2512,7 +2550,7 @@
      "Slack": "none"
     }
    },
-   "after": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = false  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"casual\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 0  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n\n[cleanup.apps]\nSlack = \"none\"\n"
+   "after": "# v2t config — every key is optional; delete what you don't override.\n\n[transcription]\nbackend = \"parakeet-coreml\"  # parakeet-coreml (default: Parakeet v3 on the Neural Engine)\n                       # | parakeet (Parakeet on MLX) | whisper (needs voice2text[whisper])\n                       # | qwen3-asr (Qwen3-ASR 1.7B: more accurate, slower; needs voice2text[qwen])\nmodel = \"\"             # blank = backend default (Parakeet v3 Core ML files / parakeet-tdt-0.6b-v3\n                       # / whisper-large-v3-turbo / Qwen3-ASR-1.7B-8bit); littlebearlabs/parakeet-unified-en-0.6b-mlx\n                       # with backend = \"parakeet\" is English-only and more accurate;\n                       # ConwayResearch/Underdog-Bark-3.0-Pro with parakeet-coreml is English-only,\n                       # better on noisy speech (1.23 GB, compiled once into ~/.v2t/models)\nfavour_dictionary = false  # the speech model writes a dictionary word where the sound fits it nearly\n                       # as well as its own guess (parakeet-coreml only) | false: it never does\nlive_transcript = false   # experimental: show the words in the pill while you speak\npreview = \"backend\"    # backend (default): those words come from the backend | nemotron: from\n                       # Nemotron Unified ASR streaming, every 0.56 s (the pasted text is unchanged)\npreview_language = \"auto\"  # nemotron's language: auto | en | es | fr | de | ...\n\n[cleanup]\nenabled = true\nengine = \"mlx\"         # mlx (in-process via mlx-lm, default) | ollama | apple (Apple Intelligence,\n                       # macOS 26 with it turned on; runs through the menu app)\nmodel = \"\"             # blank = engine default (Qwen3.5-0.8B-4bit / qwen3:4b-instruct-2507-q4_K_M)\nmode = \"casual\"        # casual (punctuation + fillers only, default) | strict (restructures)\nper_app = true         # pick processing mode by frontmost app (terminals/editors/agents default to raw)\n\n# Per-app processing mode overrides (\"none\" | \"cleanup\"), keyed by app name or bundle ID:\n# [cleanup.apps]\n# Ghostty = \"cleanup\"\n# Slack = \"none\"\n\n[hotkey]\nkey = \"fn\"             # fn (🌐) | cmd_r | cmd_l | alt_r | alt_l | ctrl_r | ctrl_l | e.g. \"cmd+u\"\n\n[audio]\nsample_rate = 16000\ndevice = \"\"            # blank = the Mac's default input | a microphone's name, e.g. \"MacBook Pro Microphone\"\n\n[behavior]\npause_music = false\nsave_history = true    # one row per transcription in history/history.sqlite\nkeep_last_audio = true # keep recent recordings in run/recordings/ and run/last-recording.wav (v2t transcribe any that came out cut)\nkeep_audio_count = 0  # how many recent recordings to keep (0 keeps none)\n\n[ollama]\nurl = \"http://localhost:11434\"\n\n[wake]\nenabled = false        # say the phrase and a hands-free dictation starts; listens through the Mac's own\n                       # microphone only (macOS shows its orange dot), paused while another app records\nphrase = \"dictate\"     # any words; the dictation starts with what you say after it\nsilence_s = 3          # a dictation the phrase started ends after this many seconds of silence (or the hotkey)\n\n[cleanup.apps]\nSlack = \"none\"\n"
   },
   {
    "text": "",
@@ -2536,6 +2574,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2574,6 +2613,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2612,6 +2652,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "shift+cmd+u",
     "audio.sample_rate": 48000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2646,6 +2687,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2680,6 +2722,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2714,6 +2757,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2748,6 +2792,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2796,6 +2841,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "ctrl+alt+f20",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2830,6 +2876,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2876,6 +2923,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2921,6 +2969,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2955,6 +3004,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -2993,6 +3043,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -3030,6 +3081,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -3075,6 +3127,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,
@@ -3374,6 +3427,12 @@
    "after": "[audio]\nsample_rate = true\n"
   },
   {
+   "text": "[audio]\ndevice = 5\n",
+   "set": [],
+   "values": null,
+   "after": "[audio]\ndevice = 5\n"
+  },
+  {
    "text": "[ollama]\nurl = 5\n",
    "set": [],
    "values": null,
@@ -3432,6 +3491,7 @@
     "cleanup.per_app": true,
     "hotkey.key": "fn",
     "audio.sample_rate": 16000,
+    "audio.device": "",
     "behavior.pause_music": false,
     "behavior.save_history": true,
     "behavior.keep_last_audio": true,

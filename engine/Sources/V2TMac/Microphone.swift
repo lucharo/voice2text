@@ -6,10 +6,10 @@ import V2TDictation
 ///
 /// It listens to one device directly at the rate that runs at and converts from there. So nothing has to guess what rate the
 /// audio came at, as Python does since PortAudio moves an open stream to another device without a word (#241). When the
-/// device goes away in the middle of a dictation, the new default one takes over.
+/// device goes away in the middle of a dictation, the default one takes over.
 ///
-/// Or it is the Mac's own, whatever the default is: to open a Bluetooth headset's would turn the music that plays on it into a
-/// phone call's.
+/// It is the default input, or the one to `use` while that is there. Or it is the Mac's own, whatever the default is: to open
+/// a Bluetooth headset's would turn the music that plays on it into a phone call's.
 ///
 /// `start` can take seconds with a Bluetooth microphone: call it where nothing waits.
 public final class Microphone: AudioInput, @unchecked Sendable {  // what changes is touched on `control` only
@@ -21,6 +21,8 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
   private let control = DispatchQueue(label: "v2t.microphone", qos: .userInteractive)
   private var input: InputDevice?, switched: (@Sendable (String) -> Void)?, closing: DispatchWorkItem?
   private var defaultChanged: PropertyListener?
+  /// The one to use, whether another stands in for it, and whether that was told.
+  private var wanted = "", isMissing = false, isTold = false
   private let isOwn: Bool
 
   /// `own`: the Mac's own microphone, not the default input.
@@ -32,20 +34,50 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
     }
   }
 
-  /// Hears the default input until `stop`, and gives its name. `hear` gets the audio in order, a few milliseconds at a time;
+  public func use(_ microphone: String) {
+    control.async { [self] in
+      guard microphone != wanted else { return }
+      (wanted, isMissing, isTold) = (microphone, false, false)
+    }
+  }
+
+  public func standIn() -> String? {
+    control.sync {
+      guard isMissing, !isTold, let input else { return nil }
+      isTold = true
+      return input.name
+    }
+  }
+
+  /// Hears the microphone until `stop`, and gives its name. `hear` gets the audio in order, a few milliseconds at a time;
   /// `switched` the name of a microphone that took over. Neither may call back in here.
   public func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String) -> Void) throws -> String {
     try control.sync {
       closing?.cancel()
-      let device = try isOwn ? InputDevice.ownID() : InputDevice.defaultID()
-      if input?.id != device || input?.isAlive != true {
-        close()
-        input = try InputDevice(device, lost: replaceOnceLost)
-      }
+      if isOwn { try open(InputDevice.ownID()) } else { try openWanted() }
       self.switched = switched
       input!.ears.hear = hear
       return input!.name
     }
+  }
+
+  /// Opens the one to use, or the default where that is missing or does not open.
+  private func openWanted() throws {
+    if let device = InputListing.find(wanted, in: InputDevice.connected()) {
+      do {
+        try open(device)
+        (isMissing, isTold) = (false, false)
+        return
+      } catch { log("\(error.localizedDescription), so the default microphone stands in") }
+    }
+    try open(InputDevice.defaultID())
+    isMissing = !wanted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  private func open(_ device: AudioDeviceID) throws {
+    if input?.id == device, input?.isAlive == true { return }
+    close()
+    input = try InputDevice(device, lost: replaceOnceLost)
   }
 
   deinit { input?.close() }
@@ -76,10 +108,12 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
     }
   }
 
-  /// A microphone switched off: the dictation goes on with the one macOS has moved to, now or once it has.
+  /// A microphone switched off: the dictation goes on with the default one, now or once macOS has another.
   private func replaceLostInput() {
     guard !isOwn, let switched, let lost = input, !lost.isAlive, let device = try? InputDevice.defaultID(), device != lost.id else { return }
-    guard let next = try? InputDevice(device, lost: replaceOnceLost) else { return }
+    guard let next = try? InputDevice(device, lost: replaceOnceLost) else {
+      return control.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.replaceLostInput() }
+    }
     let hear = lost.ears.hear
     close()
     next.ears.hear = hear
@@ -97,6 +131,19 @@ extension Microphone {
       return read(process, kAudioProcessPropertyIsRunningInput, into: &hears) == noErr && hears != 0
         && read(process, kAudioProcessPropertyPID, into: &pid) == noErr && !own.contains(pid)
     }
+  }
+}
+
+/// A microphone as Core Audio lists it.
+struct InputListing: Equatable {
+  let id: AudioDeviceID, uid: String, name: String
+
+  /// The one with the ID `wanted`, else the first of that name, in capitals or not (`_match_coreaudio_device` in v2t/app.py).
+  static func find(_ wanted: String, in list: @autoclosure () -> [InputListing]) -> AudioDeviceID? {
+    let wanted = wanted.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !wanted.isEmpty else { return nil }
+    let list = list(), found = list.first { $0.uid == wanted } ?? list.first { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }
+    return found?.id
   }
 }
 
@@ -127,22 +174,28 @@ private final class InputDevice: @unchecked Sendable {  // `converter` is touche
 
   /// A Mac mini has none, unless its display does.
   static func ownID() throws -> AudioDeviceID {
-    let device = objects(kAudioHardwarePropertyDevices).first { id in
-      let name = name(of: id)?.lowercased() ?? ""
-      return ["macbook", "built-in", "imac", "studio display"].contains(where: name.contains) && format(of: id).mChannelsPerFrame > 0
+    let device = connected().first { device in
+      ["macbook", "built-in", "imac", "studio display"].contains(where: device.name.lowercased().contains)
     }
     guard let device else { throw Microphone.Failure("This Mac has no microphone of its own") }
-    return device
+    return device.id
   }
 
-  private static func name(of id: AudioDeviceID) -> String? {
-    var name: Unmanaged<CFString>?
-    _ = read(id, kAudioObjectPropertyName, into: &name)
-    return name.map { $0.takeRetainedValue() as String }
+  /// The microphones there are now.
+  static func connected() -> [InputListing] {
+    objects(kAudioHardwarePropertyDevices).filter { format(of: $0).mChannelsPerFrame > 0 }.map {
+      InputListing(id: $0, uid: text(of: $0, kAudioDevicePropertyDeviceUID) ?? "", name: text(of: $0, kAudioObjectPropertyName) ?? "")
+    }
+  }
+
+  private static func text(of id: AudioDeviceID, _ property: AudioObjectPropertySelector) -> String? {
+    var text: Unmanaged<CFString>?
+    _ = read(id, property, into: &text)
+    return text.map { $0.takeRetainedValue() as String }
   }
 
   init(_ id: AudioDeviceID, lost: @escaping @Sendable () -> Void) throws {
-    (self.id, name) = (id, Self.name(of: id) ?? "The microphone")
+    (self.id, name) = (id, Self.text(of: id, kAudioObjectPropertyName) ?? "The microphone")
 
     converter = SpeechAudio(from: Self.format(of: id))
     listeners = [

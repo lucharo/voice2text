@@ -12,7 +12,7 @@ public final class Engine: Sendable {
   public typealias Hearing = @Sendable (Hotkey, @escaping @Sendable () -> Bool, @escaping @Sendable (DictationCommand) -> Void)
     -> any HotkeySource
 
-  private let folder: StoreFolder, models: any Models, recorder: Recorder, keys: any HotkeySource
+  private let folder: StoreFolder, models: any Models, microphone: any AudioInput, recorder: Recorder, keys: any HotkeySource
   private let asked: AsyncStream<Request>, ask: AsyncStream<Request>.Continuation, signals: Signals
   enum Request: Sendable { case reload, undo, restart, end(End) }
 
@@ -21,10 +21,11 @@ public final class Engine: Sendable {
     in folder: StoreFolder, version: String, models: any Models, microphone: any AudioInput, ownMicrophone: any AudioInput,
     desktop: any Desktop, hearing: Hearing
   ) throws {
-    (self.folder, self.models) = (folder, models)
+    (self.folder, self.models, self.microphone) = (folder, models, microphone)
     (asked, ask) = AsyncStream.makeStream()
     signals = Signals { [ask] in ask.yield($0) }  // before the settings are read: the Mac app sends one when it has changed them
     let settings = try Settings.read(in: folder), link = Link()
+    microphone.use(settings.microphone)
     recorder = Recorder(
       Self.equipment(settings, models), in: folder, version: version, microphone: microphone, ownMicrophone: ownMicrophone,
       desktop: desktop
@@ -75,6 +76,7 @@ public final class Engine: Sendable {
       return recorder.report("config.toml does not load, so the old settings stay: \(error)")
     }
     keys.use(settings.hotkey)
+    microphone.use(settings.microphone)
     recorder.change { [models] old, writing in Self.equipment(settings, models, after: old, writing) }
   }
 

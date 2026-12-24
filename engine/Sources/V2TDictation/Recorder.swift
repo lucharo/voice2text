@@ -223,6 +223,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     (cancelled, warning, partial, notice) = (nil, "", "", "")
     if equipment.settings.pauseMusic { desktop.pauseMusic() }
     publish(.recording)
+    if let name = take.input.standIn() { tell("Microphone missing, using \(name)") }
     inUse = equipment
     writing = Task(priority: .userInitiated) { [self, equipment] in await write(take, with: equipment) }
   }
@@ -248,7 +249,11 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     guard !take.isFinished else { return }
     take.note { $0.switchedTo = name }
     guard take === self.take, take.facts.isShown else { return }
-    let text = "Switched to \(name)"
+    tell("Switched to \(name)")
+  }
+
+  /// Says `text` beside the recording for a moment.
+  private func tell(_ text: String) {
     notice = text
     publish(.recording)
     queue.asyncAfter(deadline: .now() + 4) { [self] in

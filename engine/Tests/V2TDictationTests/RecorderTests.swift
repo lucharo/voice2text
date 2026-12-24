@@ -303,6 +303,19 @@ import V2TCore
     }
   }
 
+  @Test func saysWhichMicrophoneStandsInForAMissingOne() async throws {
+    try await withDesk { desk in
+      desk.microphone.miss(insteadOf: "MacBook Pro Microphone")
+      try await desk.hold()
+      try await eventually("the notice") { desk.status["notice"] == "Microphone missing, using MacBook Pro Microphone" }
+      desk.hand.release()
+      try await desk.reaches("error")
+      desk.microphone.miss(insteadOf: nil)
+      try await desk.hold()
+      #expect(desk.status["notice"] == nil)
+    }
+  }
+
   @Test func keepsNothingAndTouchesNothingWhereTheSettingsSaySo() async throws {
     try await withDesk { desk in
       var settings = Settings()

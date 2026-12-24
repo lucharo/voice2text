@@ -48,3 +48,13 @@ func hearsADeviceAtAnyRateAs16kHzWithoutSeams(rate: Double, block: Int) throws {
   let samples = try convert(rate: 48_000, tone: 12_000)  // would come back as 4 kHz
   #expect(split(samples, tone: 4_000).tone < 0.001)
 }
+
+@Test func findsAMicrophoneByItsIDOrItsName() {
+  let list = [
+    InputListing(id: 81, uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone"),
+    InputListing(id: 109, uid: "USB-1", name: "Desk Mic"), InputListing(id: 110, uid: "USB-2", name: "Desk Mic"),
+    InputListing(id: 111, uid: "", name: ""),
+  ]
+  let found = ["USB-2", " desk mic ", "macbook pro MICROPHONE", "usb-2", "AirPods", "  ", ""].map { InputListing.find($0, in: list) }
+  #expect(found == [110, 109, 81, nil, nil, nil, nil])
+}
