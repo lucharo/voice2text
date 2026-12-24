@@ -17,7 +17,7 @@ struct MenuPanelTests {
 
     static func main() {
         describesTheState()
-        tellsHowLongAgo()
+        keepsNamesShort()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
@@ -43,19 +43,16 @@ struct MenuPanelTests {
         print("ok   the header says what v2t does, and what to do next")
     }
 
-    static func tellsHowLongAgo() {
-        let now = MenuPanelContent.date("2026-12-24T10:20:00+00:00")!
-        check(MenuPanelContent.date("2026-12-24T11:20:00.123456+01:00") == now, "a date with fractions and a time zone")
-        let local = DateComponents(calendar: .init(identifier: .gregorian), year: 2026, month: 12, day: 24, hour: 10, minute: 20)
-        for text in ["2026-12-24T10:20:00", "2026-12-24 10:20:00.5"] {
-            check(MenuPanelContent.date(text) == local.date, "a date without a time zone is local: \(text)")
+    static func keepsNamesShort() {
+        let cases: [(MenuPanelContent.Tile.Kind, String, String)] = [
+            (.speech, "Parakeet v3 · Core ML (default)", "Parakeet v3"), (.cleanup, "Apple Intelligence (on this Mac)", "Apple Intelligence"),
+            (.microphone, "MacBook Pro Microphone", "MacBook Pro"), (.microphone, "Microphone", "Microphone"), (.pill, "Off", "Off"),
+        ]
+        for (kind, name, short) in cases {
+            let value = MenuPanelContent.Tile(kind: kind, name: name).value
+            check(value == short, "\(name): got \(value)")
         }
-        check(MenuPanelContent.date("yesterday") == nil, "no date")
-        check(MenuPanelContent.age(of: now.addingTimeInterval(-59), at: now) == "just now", "under a minute")
-        check(MenuPanelContent.age(of: now.addingTimeInterval(-120), at: now).contains("2"), "two minutes")
-        check(MenuPanelContent.age(of: now.addingTimeInterval(1), at: now) == "", "a date to come")
-        check(MenuPanelContent.age(of: nil, at: now) == "", "no date, no age")
-        print("ok   the last dictation says how long ago it was")
+        print("ok   a tile's name is as short as it needs")
     }
 
     static func opensGrowsAndCloses() {
@@ -64,7 +61,7 @@ struct MenuPanelTests {
         controller.willOpen = { opened += 1 }
         var content = MenuPanelContent()
         content.title = "Ready"
-        content.tiles = [.init(kind: .speech, value: "Parakeet v3"), .init(kind: .pill, value: "Off")]
+        content.tiles = [.init(kind: .speech, name: "Parakeet v3"), .init(kind: .pill, name: "Off")]
         controller.show(content)
         check(opened == 0 && !controller.isOpen, "it shows nothing by itself")
 

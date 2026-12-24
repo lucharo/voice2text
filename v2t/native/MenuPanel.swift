@@ -16,8 +16,15 @@ struct MenuPanelContent: Equatable {
     struct Tile: Equatable, Identifiable {
         enum Kind: String { case speech, cleanup, microphone, pill }
         let kind: Kind
-        var value: String
+        /// What is in use, with all the picker says of it: "Parakeet v3 · Core ML".
+        var name: String
         var id: Kind { kind }
+        /// The name as short as a tile needs it: "Parakeet v3"; "MacBook Pro" for a "MacBook Pro Microphone".
+        var value: String {
+            let end = [" · ", " ("].compactMap { name.range(of: $0)?.lowerBound }.min() ?? name.endIndex
+            let short = String(name[..<end])
+            return kind == .microphone && short.hasSuffix(" Microphone") ? String(short.dropLast(" Microphone".count)) : short
+        }
         var title: String {
             switch kind {
             case .speech: "Speech"
@@ -36,7 +43,10 @@ struct MenuPanelContent: Equatable {
         }
     }
 
-    struct Dictation: Equatable { var text: String, date: Date? }
+    struct Dictation: Equatable {
+        /// `when` as the recent dictations have it: "4 min", "Yesterday".
+        var text: String, when: String
+    }
 
     var title = "", detail = ""
     /// The state's symbol, in place of the app's icon while v2t is not simply ready.
@@ -63,27 +73,6 @@ struct MenuPanelContent: Equatable {
             }
         }
     }
-
-    /// "2 min ago"; nothing for a date to come, which a changed clock gives.
-    static func age(of date: Date?, at now: Date = Date()) -> String {
-        guard let date, date <= now else { return "" }
-        if now.timeIntervalSince(date) < 60 { return "just now" }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        return formatter.localizedString(for: date, relativeTo: now)
-    }
-
-    /// A date as the history has it, with or without a time zone.
-    static func date(_ text: String) -> Date? {
-        let withZone = ISO8601DateFormatter()
-        withZone.formatOptions = [.withInternetDateTime]
-        let whole = text.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-        if let date = withZone.date(from: whole) { return date }
-        let local = DateFormatter()
-        local.locale = Locale(identifier: "en_US_POSIX")
-        local.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        return local.date(from: whole.replacingOccurrences(of: " ", with: "T"))
-    }
 }
 
 final class MenuPanelModel: ObservableObject {
@@ -107,7 +96,7 @@ final class MenuPanelModel: ObservableObject {
 
 struct MenuPanelView: View {
     @ObservedObject var model: MenuPanelModel
-    static let width: CGFloat = 320
+    static let width: CGFloat = 340
 
     var body: some View {
         let content = model.content
@@ -122,8 +111,8 @@ struct MenuPanelView: View {
                         MenuAnchor { frame in
                             Button { model.showMenu(tile.kind, frame()) } label: { TileLabel(tile: tile) }
                                 .buttonStyle(CardStyle())
-                                .accessibilityLabel("\(tile.title), \(tile.value)")
-                                .help(tile.value)
+                                .accessibilityLabel("\(tile.title), \(tile.name)")
+                                .help(tile.name)
                         }
                     }
                 }
@@ -150,7 +139,7 @@ struct MenuPanelView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(content.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
                 if !content.detail.isEmpty {
-                    Text(content.detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(content.detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
             Spacer(minLength: 0)
@@ -164,11 +153,10 @@ struct MenuPanelView: View {
     }
 
     private func lastDictation(_ last: MenuPanelContent.Dictation) -> some View {
-        let age = MenuPanelContent.age(of: last.date)
-        return Button(action: model.copy) {
+        Button(action: model.copy) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(model.hasCopied ? "Copied" : age.isEmpty ? "Last dictation" : "Last dictation · \(age)")
+                    Text(model.hasCopied ? "Copied" : last.when.isEmpty ? "Last dictation" : "Last dictation · \(last.when)")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                     Text(last.text).font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.leading)
                 }
@@ -244,15 +232,15 @@ private struct SymbolSquare: View {
 private struct TileLabel: View {
     let tile: MenuPanelContent.Tile
     var body: some View {
-        HStack(spacing: 9) {
-            SymbolSquare(symbol: tile.symbol, side: 30)
+        HStack(spacing: 8) {
+            SymbolSquare(symbol: tile.symbol, side: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(tile.title).font(.system(size: 11)).foregroundStyle(.secondary)
                 Text(tile.value).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 0)
         }
-        .padding(11)
+        .padding(10)
     }
 }
 
@@ -384,7 +372,12 @@ final class MenuPanelController {
             if #available(macOS 26.0, *) {
                 let glass = NSGlassEffectView()
                 glass.cornerRadius = radius
-                glass.tintColor = NSColor.windowBackgroundColor.withAlphaComponent(0.4)  // so grey text reads on any wallpaper
+                // so grey text reads on any wallpaper; asked again when the Mac turns dark, which `withAlphaComponent` alone is not
+                glass.tintColor = NSColor(name: nil) { appearance in
+                    var tint = NSColor.clear
+                    appearance.performAsCurrentDrawingAppearance { tint = NSColor.windowBackgroundColor.withAlphaComponent(0.4) }
+                    return tint
+                }
                 glass.contentView = view
                 return glass
             }

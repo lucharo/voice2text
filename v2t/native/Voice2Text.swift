@@ -1153,7 +1153,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         content.canSwitch = !busy
         content.showsSwitch = !externalEngine.isLiveTerminal
         content.notices = notices(other: other, microphone: microphone, accessibility: accessibility, audioWarning: audioWarning)
-        content.last = lastTranscription.map { .init(text: excerpt($0, limit: 160), date: lastTranscribedAt) }
+        content.last = lastTranscription.map { .init(text: excerpt($0, limit: 160), when: lastTranscribedAt.map { RecentDictationsStore.formatWhen($0) } ?? "") }
         content.tiles = tiles(speech: stt, cleanup: cleanup, microphone: inputDevice)
         panel.show(content)
         renderMore(busy: busy)
@@ -1163,14 +1163,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         // the name the picker gives the model, else the engine's own
         func name(_ picker: String, _ running: String) -> String {
             let chosen = Self.currentLabel(models[picker] as? [[String: Any]] ?? [])
-            return chosen.isEmpty ? running : chosen.replacingOccurrences(of: " (default)", with: "")
+            return chosen.isEmpty ? running : chosen
         }
         let speech = name("transcription", speech), cleaner = cleanup == "off" ? "Off" : name("cleanup", cleanup)
         return [
-            speech.isEmpty ? nil : .init(kind: .speech, value: speech),
-            cleaner.isEmpty ? nil : .init(kind: .cleanup, value: cleaner),
-            microphone.isEmpty ? nil : .init(kind: .microphone, value: microphone),
-            .init(kind: .pill, value: pill.style.shortTitle),
+            speech.isEmpty ? nil : .init(kind: .speech, name: speech),
+            cleaner.isEmpty ? nil : .init(kind: .cleanup, name: cleaner),
+            microphone.isEmpty ? nil : .init(kind: .microphone, name: microphone),
+            .init(kind: .pill, name: pill.style.shortTitle),
         ].compactMap { $0 }
     }
 
@@ -1406,7 +1406,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         defer { sqlite3_finalize(row) }
         if sqlite3_step(row) == SQLITE_ROW, let text = sqlite3_column_text(row, 0) {
             lastTranscription = String(cString: text)
-            lastTranscribedAt = sqlite3_column_text(row, 1).flatMap { MenuPanelContent.date(String(cString: $0)) }
+            lastTranscribedAt = sqlite3_column_text(row, 1).flatMap { RecentDictationsStore.parseTimestamp(String(cString: $0)) }
         }
     }
 

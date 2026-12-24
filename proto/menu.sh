@@ -10,27 +10,76 @@ defaults write $id onboardingDone -bool true
 phase() { python3 -c "import json;d=json.load(open('$V2T_HOME/run/status.json'));print(d.get('state'),d.get('stt'))" 2>/dev/null || echo none; }
 $app/Contents/MacOS/Voice2Text > $out/app.log 2>&1 & pid=$!
 for i in $(seq 60); do case "$(phase)" in idle*) break;; esac; sleep 3; done; echo "SAY after $((i*3)) s: $(phase)"
-python3 - <<'P'
-import datetime, os, sqlite3
-con = sqlite3.connect(os.environ["V2T_HOME"] + "/history/history.sqlite")
-ts = (datetime.datetime.now() - datetime.timedelta(minutes=2)).isoformat(timespec="seconds")
+cat > $RUNNER_TEMP/row.py <<'P'
+import datetime
+from v2t import config
+ts = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=4)).isoformat(timespec="seconds")
 text = "Could we move the review to Thursday? I need one more day with the numbers before I share them."
-names = {row[1] for row in con.execute("PRAGMA table_info(transcriptions)")}
-row = {k: v for k, v in dict(ts=ts, raw=text, clean=text, app="Mail", model="parakeet", duration=6.0).items() if k in names}
-con.execute(f"INSERT INTO transcriptions ({','.join(row)}) VALUES ({','.join('?' * len(row))})", list(row.values())); con.commit()
+con = config._history_db()
+con.execute("INSERT INTO transcriptions (ts, raw, clean, app, device, audio_s, outcome) VALUES (?,?,?,?,?,?,?)",
+            (ts, text, text, "Mail", "MacBook Pro Microphone", 6.0, "pasted"))
+con.commit()
 P
-se() { timeout 20 osascript -e 'tell application "System Events" to tell process "Voice2Text"' "$@" -e 'end tell' 2>&1; }
+uv run --frozen --python 3.13 python $RUNNER_TEMP/row.py; echo "SAY row $?"
+cat > $RUNNER_TEMP/sharp.swift <<'Q'
+import CoreGraphics
+let d = CGMainDisplayID(), all = CGDisplayCopyAllDisplayModes(d, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as! [CGDisplayMode]
+print("SAY modes", all.map { "\($0.width)x\($0.height)@\($0.pixelWidth / max($0.width, 1))" }.joined(separator: " "))
+if let m = all.filter({ $0.pixelWidth == 2 * $0.width && $0.width >= 800 }).min(by: { $0.width < $1.width }) {
+    var c: CGDisplayConfigRef?; CGBeginDisplayConfiguration(&c); CGConfigureDisplayWithDisplayMode(c, d, m, nil)
+    print("SAY sharp", m.width, CGCompleteDisplayConfiguration(c, .permanently).rawValue)
+}
+Q
+xcrun swift $RUNNER_TEMP/sharp.swift; sleep 3
 timeout() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+se() { timeout 25 osascript -e 'tell application "System Events" to tell process "Voice2Text"' "$@" -e 'end tell' 2>&1; }
 icon() { se -e 'click menu bar item 1 of menu bar 1' > /dev/null; sleep 1.5; }
-press() { se -e 'set found to missing value' -e 'repeat with e in (entire contents of window 1)' -e 'try' -e "if (description of e) starts with \"$1\" or (name of e) starts with \"$1\" then set found to contents of e" -e 'end try' -e 'end repeat' -e 'if found is missing value then return "no '"$1"'"' -e 'perform action "AXPress" of found' -e 'return "pressed '"$1"'"'; }
+cat > $RUNNER_TEMP/press.scpt <<'A'
+on run argv
+  set wanted to item 1 of argv
+  tell application "System Events" to tell process "Voice2Text"
+    repeat with e in (get entire contents of window 1)
+      set words1 to ""
+      try
+        set words1 to (description of e) as text
+      end try
+      set words2 to ""
+      try
+        set words2 to (name of e) as text
+      end try
+      if words1 starts with wanted or words2 starts with wanted then
+        perform action "AXPress" of e
+        return "SAY pressed " & wanted
+      end if
+    end repeat
+  end tell
+  return "SAY found no " & wanted
+end run
+A
+cat > $RUNNER_TEMP/tree.scpt <<'A'
+set out to ""
+tell application "System Events" to tell process "Voice2Text"
+  repeat with e in (get entire contents of window 1)
+    try
+      set out to out & "SAY ax " & (role of e) & " | " & (description of e) & linefeed
+    end try
+  end repeat
+end tell
+return out
+A
+press() { timeout 25 osascript $RUNNER_TEMP/press.scpt "$1" 2>&1; }
 shot() { screencapture -x $out/$1.png; }
 esc() { osascript -e 'tell application "System Events" to key code 53'; sleep 0.7; }
-icon; shot 1-ready; se -e 'get {role, description, name} of entire contents of window 1' | head -c 3000; echo
-for t in Speech Cleanup Pill More; do press $t & sleep 6; shot 2-$t; esc; se -e 'count windows' | sed "s/^/SAY windows after closing $t's menu: /"; done
+icon; shot 1-ready; timeout 25 osascript $RUNNER_TEMP/tree.scpt 2>&1 | head -40
 esc; se -e 'count windows' | sed "s/^/SAY windows after Esc: /"
+for t in Speech Cleanup Pill More; do
+  icon; press $t & sleep 7; shot 2-$t; esc; se -e 'count windows' | sed "s/^/SAY windows after closing the menu of $t: /"; esc
+done
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 2
 icon; shot 3-dark; esc
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'; sleep 2
-icon; se -e 'click checkbox 1 of window 1' ; sleep 6; echo "SAY after the switch: $(phase)"; shot 4-off; esc
-icon; press History; sleep 3; shot 5-history
-kill -TERM $pid; tail -5 $out/app.log; sips -g pixelWidth $out/1-ready.png
+icon; press "Copy the last"; shot 4-copied; echo "SAY copied: $(pbpaste)"; esc
+icon; press Voice2Text; sleep 6; echo "SAY after the switch: $(phase)"; shot 5-off; press Voice2Text; sleep 8; echo "SAY switched on: $(phase)"; esc
+tccutil reset Accessibility $id; tccutil reset Microphone $id; sleep 3; icon; shot 6-notice; esc
+icon; press History; sleep 3; shot 7-history
+kill -TERM $pid; tail -5 $out/app.log; sips -g pixelWidth $out/1-ready.png | sed 's/^/SAY /'
