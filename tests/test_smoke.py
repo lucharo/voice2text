@@ -210,6 +210,14 @@ class V2TSmokeTests(unittest.TestCase):
         saving = mock.patch.object(app.unfinished, "Saving")
         saving.start()
         self.addCleanup(saving.stop)
+        # Nor reach the Mac's real microphone: its stop runs on after the test, and a later test that
+        # re-reads the devices would free it meanwhile, which crashed a run. Tests about it patch these again.
+        real = AssertionError("a test opened the real microphone")
+        for name, stand_in in (("InputStream", mock.Mock(side_effect=real)), ("_terminate", mock.Mock()),
+                               ("_initialize", mock.Mock())):
+            patch = mock.patch.object(app.sd, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
         # Host frontmost app varies across dev Macs (Terminal, Ghostty, fluide):
         # isolate tests from whatever window has focus; per-app tests patch this explicitly.
         self.real_frontmost_app = app._frontmost_app
