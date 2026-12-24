@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Words no longer go missing while the Mac is busy.** Whenever v2t was working during a dictation, for example on the live preview, the microphone's sound at that moment was thrown away, about 5 to 10% of a long recording. macOS now holds the sound until v2t can take it. In a test with the engine kept busy, 15% of the sound was lost before and 0.2% now.
-- **A full disk no longer loses your dictation.** v2t could not write what it was doing, so it dropped the dictation and stopped. It now goes on and pastes your text; only the history row and the kept recording are missing until there is room (both engines).
+- **A full disk no longer loses your dictation.** v2t could not write what it was doing, so it dropped the dictation and stopped. It now goes on and pastes your text; only the history row and the kept recording are missing until there is room (both engines). Whisper, which is not the default, still needs room for a temporary recording.
 - **An update no longer cuts off what you are saying.** v2t quits to reopen as the new version, and it did so in the middle of a dictation, which was lost. It now waits until you let go.
 - **v2t tells you when your microphone gives no sound.** After 3 s of nothing at all, such as from a headset that did not connect, the pill says "No sound from" and its name, instead of only after you have said everything (both engines).
 - **v2t tells you when macOS stops passing it your keys.** It could look ready for hours while the hotkey did nothing. After 5 s of that a notification now says so and how to get it back, and the menu bar icon shows a warning. The log says it twice rather than four times a second, which once made it 33 MB (both engines).
