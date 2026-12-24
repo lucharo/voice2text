@@ -42,11 +42,12 @@ public enum OfferedSpeech: CaseIterable, Sendable {
 
 /// The models v2t offers to clean dictations. The settings name one with `cleanup.engine` and `cleanup.model`.
 public enum OfferedCleanup: Equatable, Sendable {
-  case qwenSmall, qwenMiddle, qwenLarge, apple
+  /// v2t's own: Qwen3.5 0.8B fine-tuned for its casual cleanup, the default (`MLX_CLEANUP_DEFAULT` in v2t/backends.py).
+  case v2tSmall, qwenSmall, qwenMiddle, qwenLarge, apple
   /// One the user's own Ollama has, by its tag there.
   case ollama(String)
 
-  static let onMLX = [qwenSmall, qwenMiddle, qwenLarge]
+  static let onMLX = [v2tSmall, qwenSmall, qwenMiddle, qwenLarge]
   fileprivate static let ollamaDefault = ollama("qwen3:4b-instruct-2507-q4_K_M")
   /// Those the pickers list.
   public static let all = onMLX + [ollamaDefault, apple]
@@ -60,11 +61,12 @@ public enum OfferedCleanup: Equatable, Sendable {
     }
   }
   /// What `cleanup.model` says; blank for its engine's default.
-  public var model: String { self == .qwenMiddle || self == .qwenLarge || (engine == "ollama" && self != Self.ollamaDefault) ? name : "" }
+  public var model: String { self == .v2tSmall || self == .apple || self == Self.ollamaDefault ? "" : name }
 
   /// Its full name, which the history keeps.
   public var name: String {
     switch self {
+    case .v2tSmall: "lucharo/v2t-cleanup-0.8B-4bit"
     case .qwenSmall: "mlx-community/Qwen3.5-0.8B-4bit"
     case .qwenMiddle: "mlx-community/Qwen3.5-2B-4bit"
     case .qwenLarge: "mlx-community/Qwen3.5-4B-4bit"
@@ -75,7 +77,8 @@ public enum OfferedCleanup: Equatable, Sendable {
   /// What the model pickers call it.
   public var title: String {
     switch self {
-    case .qwenSmall: "Qwen3.5 0.8B (default)"
+    case .v2tSmall: "v2t cleanup 0.8B (default)"
+    case .qwenSmall: "Qwen3.5 0.8B"
     case .qwenMiddle: "Qwen3.5 2B"
     case .qwenLarge: "Qwen3.5 4B"
     case .apple: "Apple Intelligence (on this Mac)"
@@ -85,6 +88,7 @@ public enum OfferedCleanup: Equatable, Sendable {
   /// Its short name, for the menu and the log.
   public var label: String {
     switch self {
+    case .v2tSmall: "v2t-cleanup-0.8B"
     case .qwenSmall: "Qwen3.5-0.8B"
     case .qwenMiddle: "Qwen3.5-2B"
     case .qwenLarge: "Qwen3.5-4B"
@@ -112,9 +116,9 @@ extension Settings {
     case "apple": return (.apple, nil)
     case "ollama": return (cleanupModel.isEmpty ? OfferedCleanup.ollamaDefault : .ollama(cleanupModel), nil)
     default:
-      if cleanupModel.isEmpty { return (.qwenSmall, nil) }
+      if cleanupModel.isEmpty { return (.v2tSmall, nil) }
       if let model = OfferedCleanup.onMLX.first(where: { $0.name == cleanupModel }) { return (model, nil) }
-      return (.qwenSmall, Self.notice(cleanupModel, instead: "Qwen3.5 0.8B"))
+      return (.v2tSmall, Self.notice(cleanupModel, instead: "v2t cleanup 0.8B"))
     }
   }
 
