@@ -111,6 +111,8 @@ public struct Equipment: Sendable {
   public init(settings: Settings, speech: Task<any SpeechModel, any Error>, cleaner: Task<any CleanupModel, any Error>?) {
     (self.settings, self.speech, self.cleaner) = (settings, speech, cleaner)
   }
+
+  func cleans(_ app: FrontApp?) -> Bool { cleaner != nil && settings.cleans(app: app?.name, bundle: app?.bundle).0 }
 }
 
 extension Settings {
