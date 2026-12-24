@@ -1015,6 +1015,7 @@ class VoiceToText:
         self.stop_exit = False  # _handle_signal raised SystemExit to stop (not a load error)
         self.cleanup_failed = ""  # why that load failed: dictations in hand are kept, not pasted
         self.state = self.error = ""  # the last ones published by _set_state
+        self.status_unwritten = False  # the last write of it failed
         self.latched = False  # hands-free recording after a double-tap
         self.trigger = "hold"  # hold | latched | wake: how the current recording started
         self.job_frames = None  # the recording being transcribed: its Capture says how it started, once it stopped
@@ -1176,7 +1177,13 @@ class VoiceToText:
                 status["words"] = len(partial.split())
                 status["partial"] = _tail(partial)
             self.state, self.error = state, clean_error
-            config.write_status(status)
+            try:
+                config.write_status(status)
+                self.status_unwritten = False
+            except OSError as error:  # a full disk: the menu is behind, but the dictation goes on
+                if not self.status_unwritten:
+                    logger.error(f"Could not write the status: {error}")
+                self.status_unwritten = True
             self._send_live(status)
 
     def _send_live(self, event: dict) -> None:
@@ -2043,13 +2050,15 @@ class VoiceToText:
     def _transcribe_whole(self, audio: np.ndarray) -> str:
         """Whole-file decoding of one recording.
 
-        A backend that decodes arrays at the capture rate (Parakeet) gets the audio
-        as it is: the temporary WAV, read back through ffmpeg, cost 0.166 s against
-        0.121 s median per short clip with the same text (450 clips, 2026-10-14).
-        Anything else goes through a temporary WAV.
+        A backend that decodes arrays (all but Whisper) gets the audio in memory, at its
+        own rate: the temporary WAV, read back through ffmpeg, cost 0.166 s against
+        0.121 s median per short clip with the same text (450 clips, 2026-10-14), and
+        a full disk cannot hold it. Whisper goes through a temporary WAV.
         """
         rate = getattr(self.stt, "sample_rate", None)
-        if isinstance(rate, int) and rate == self.cfg.sample_rate:
+        if isinstance(rate, int):
+            if rate != self.cfg.sample_rate:
+                audio = resample_runs(audio, [(0, len(audio), self.cfg.sample_rate)], rate)
             return self.stt.decode(audio)
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
             wavfile.write(f.name, self.cfg.sample_rate, pcm16(audio))

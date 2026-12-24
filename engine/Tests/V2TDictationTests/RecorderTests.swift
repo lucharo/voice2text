@@ -526,6 +526,10 @@ import V2TCore
     #expect(take.audio().count == 960 && take.audio(from: 950).count == 10 && take.audio(from: 2000) == [])
   }
 
+  @Test func aLogThatCannotBeWrittenEndsNothing() throws {
+    log("lost", to: try #require(FileHandle(forReadingAtPath: "/dev/null")))  // no write to it succeeds
+  }
+
   @Test func aHotkeyThatStaysOffIsToldOnceUntilItIsBack() async throws {
     try await withDesk { desk in
       try await desk.reaches("idle")
