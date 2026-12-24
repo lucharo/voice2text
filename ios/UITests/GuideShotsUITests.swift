@@ -38,7 +38,7 @@ import XCTest
     app.launchEnvironment["V2T_FIXTURE_AUDIO"] = DictationUITests.fixture
     app.launch()
     downloadModelIfNeeded(app)  // without the model the keyboard's mic opens the download screen instead (#124)
-    app.open(URL(string: "v2t://dictate")!)
+    app.openFromTheKeyboard()
     XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 10), app.debugDescription)
   }
 
@@ -64,7 +64,7 @@ import XCTest
       app.launchEnvironment["V2T_FIXTURE_MIC_FAILS"] = failure
       app.launch()
       downloadModelIfNeeded(app)  // without the model the mic opens the download screen before trying the microphone
-      app.open(URL(string: "v2t://dictate")!)
+      app.openFromTheKeyboard()
       XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10), app.debugDescription)
       XCTAssertFalse(app.staticTexts["Mic is ready"].exists || app.staticTexts["Listening"].exists)
       shot("32-handoff-microphone-\(failure)")

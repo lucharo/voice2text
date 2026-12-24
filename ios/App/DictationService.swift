@@ -544,8 +544,14 @@ import V2TSpeech
     defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.heartbeatKey)
   }
 
-  /// The keyboard opened the app (v2t://dictate): start the session and begin recording at once, so the
-  /// user can swipe back and keep talking.
+  /// v2t://dictate opened the app: from the keyboard, it records at once; from anywhere else, nothing happens.
+  func opened(_ url: URL) {
+    guard DictationChannel.keyboardAsked(url, defaults: defaults) else { return }
+    handleKeyboardLaunch()
+  }
+
+  /// The keyboard opened the app: start the session and begin recording at once, so the user can swipe back and keep
+  /// talking.
   func handleKeyboardLaunch() {
     cameFromKeyboard = true
     guard canDictate else { return }  // the hand-off screen offers the download or Try again, or says it is unsupported

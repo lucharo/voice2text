@@ -151,6 +151,24 @@ final class TestClock: @unchecked Sendable {
     #expect(Set(recordings) == Set(dictation.history.items.compactMap(\.audio)))
   }
 
+  /// Another app or a web page opening v2t://dictate does not start a recording; the keyboard, which names the
+  /// request it wrote, does.
+  @Test func onlyTheKeyboardsLinkStartsARecording() async throws {
+    let dictation = try service(StubSpeech())
+    await dictation.prepareModel()
+    defaults.set("asked", forKey: DictationChannel.requestIdKey)
+
+    for link in ["v2t://dictate", "v2t://dictate?request=", "v2t://dictate?request=guessed", "v2t://notes?request=asked"] {
+      dictation.opened(URL(string: link)!)
+      #expect(dictation.state != .listening, "\(link)")
+      #expect(!dictation.cameFromKeyboard, "\(link)")
+    }
+    dictation.opened(DictationChannel.url(request: "asked"))
+
+    #expect(dictation.state == .listening)
+    dictation.coolDown()
+  }
+
   /// #280: a keyboard that reopens mid-dictation (after a lock or an app switch) times the recording from when the
   /// app began it, which the app writes as it starts listening.
   @Test func startingARecordingWritesWhenItBegan() async throws {

@@ -204,7 +204,7 @@ import UIKit
     while let r = responder {
       if r.isKind(of: UIApplication.self), r.responds(to: sel) {
         let fn = unsafeBitCast(r.method(for: sel), to: OpenFn.self)
-        fn(r, sel, DictationChannel.url as NSURL, [:] as NSDictionary, nil)
+        fn(r, sel, DictationChannel.url(request: requestId) as NSURL, [:] as NSDictionary, nil)
         return
       }
       responder = r.next

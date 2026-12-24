@@ -158,7 +158,23 @@ enum DictationChannel {
   static func sessionIsAlive(in defaults: UserDefaults) -> Bool {
     Date().timeIntervalSince1970 - defaults.double(forKey: heartbeatKey) < heartbeatTimeout
   }
-  static let url = URL(string: "v2t://dictate")!
+  /// What the keyboard opens the app with, naming its request: another app or a web page can open v2t://dictate too,
+  /// but cannot know the request the keyboard just wrote to the App Group, so it does not start a recording.
+  static func url(request: String) -> URL {
+    var c = URLComponents(string: "v2t://dictate")!
+    c.queryItems = [URLQueryItem(name: "request", value: request)]
+    return c.url!
+  }
+
+  /// Whether `url` is the keyboard asking for a dictation now. UI tests, which open the link in its place, name the
+  /// request they launch the app with (V2T_KEYBOARD_REQUEST).
+  static func keyboardAsked(_ url: URL, defaults: UserDefaults,
+                            uiTestRequest: String? = ProcessInfo.processInfo.environment["V2T_KEYBOARD_REQUEST"]) -> Bool {
+    guard url.scheme == "v2t", url.host == "dictate",
+          let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "request" })?.value,
+          !asked.isEmpty else { return false }
+    return asked == defaults.string(forKey: requestIdKey) || asked == uiTestRequest
+  }
   /// The name of the microphone the warm session records from; empty when no session.
   static let microphoneNameKey = "dictation.microphone"
 

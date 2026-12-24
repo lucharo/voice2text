@@ -128,7 +128,7 @@ import XCTest
     downloadModelIfNeeded(app)
     let before = historyCount(app)
 
-    app.open(URL(string: "v2t://dictate")!)
+    app.openFromTheKeyboard()
     XCTAssertTrue(app.buttons["Stop and stay here"].waitForExistence(timeout: 60), app.debugDescription)
     sleep(6)  // the clip is 3 s, and the recording is saved every 3 s
     app.terminate()

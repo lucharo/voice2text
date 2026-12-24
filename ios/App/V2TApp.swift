@@ -178,9 +178,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
           let env = ProcessInfo.processInfo.environment
           if env["V2T_LAYOUT"] == nil, env["V2T_ICLOUD_PREVIEW"] == nil { iCloud.start() }
         }
-        .onOpenURL { url in
-          if url.scheme == "v2t", url.host == "dictate" { dictation.handleKeyboardLaunch() }
-        }
+        .onOpenURL { dictation.opened($0) }
         .task {
           await dictation.loadModelIfOnDevice()  // downloads only when the user taps Download (#124)
           history.takeKeyboardDictations()
