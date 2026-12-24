@@ -196,7 +196,7 @@ struct Dictation {
     guard settings.saveHistory else { return }
     do {
       let id = try recorder.history.append(row)
-      if let kept, FileManager.default.fileExists(atPath: kept.path) { try recorder.recordings.name(kept, after: id) }  // or deleted since
+      if let kept { try recorder.name(kept, after: id) }
     } catch { log("Could not save the history: \(error)") }
   }
 

@@ -64,6 +64,11 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     try queue.sync { try recordings.keep(samples, from: date, count: equipment.settings.recordingsKept) }
   }
 
+  /// Names a kept recording after its history row, unless it was deleted since.
+  func name(_ file: URL, after row: Int64) throws {
+    try queue.sync { if FileManager.default.fileExists(atPath: file.path) { try recordings.name(file, after: row) } }
+  }
+
   /// Call it now and then.
   func keepOn() { wake.keepOn() }
 

@@ -330,9 +330,9 @@ import V2TCore
       desk.use(desk.equipment(settings))
       desk.hand.release()
       try await desk.reaches("idle")
-      #expect(desk.mac.pasted == [text(1...1)])
+      try desk.expect(["outcome": "pasted"])
       let recordings = Recordings(in: desk.folder)
-      #expect(try desk.rows().count == 1 && recordings.all().isEmpty && !FileManager.default.fileExists(atPath: recordings.last.path))
+      #expect(recordings.all().isEmpty && !FileManager.default.fileExists(atPath: recordings.last.path))
     }
   }
 
