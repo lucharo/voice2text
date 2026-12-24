@@ -264,8 +264,8 @@ flowchart LR
   shows the dictation as **Not transcribed yet**, and v2t transcribes it when you next open it.
 
 <figure markdown>
-  ![The end of the speech model section with How we chose this model, then Storage: the speech model at 1.86 GB with Delete speech model, and Dictations with the line Text only. A recording is kept only until it is transcribed, then Clear History](images/iphone/storage.png){ width="340" }
-  <figcaption>Settings › Advanced: Storage, under the speech model. Sizes are the Simulator's; a phone's may differ.</figcaption>
+  ![Cleanup model with Apple Intelligence ticked and Faster cleanup under it, then Storage: the speech model at 1.35 GB with Delete speech model, and Dictations with the line Text, and recordings not transcribed yet, then Clear History](images/iphone/storage.png){ width="340" }
+  <figcaption>Settings › Advanced: Storage, under the models. Sizes are the Simulator's; a phone's may differ.</figcaption>
 </figure>
 
 <figure markdown>
