@@ -420,7 +420,7 @@ import V2TCore
       for name in moves { desk.microphone.move(to: name) }
       desk.hand.wait(1)
       try await desk.reaches("recording")
-      try await eventually("the notice") { desk.status["notice"] == notice }
+      try await eventually("the notice") { desk.status["notice"] == .text(notice) }
     }
   }
 
