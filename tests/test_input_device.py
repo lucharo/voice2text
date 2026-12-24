@@ -297,14 +297,15 @@ class ChosenMicrophoneTests(unittest.TestCase):
 
         def read(frames):
             stream.read_available = 0
+            self.clock.return_value += 0.001
             return np.full((frames, 1), value, dtype=np.float32), False
 
         stream.configure_mock(read_available=160, read=read)
 
-    def _lose_the_default(self, next_one=BUILT_IN):
+    def _lose_the_default(self, next_one=BUILT_IN, said=0.25):
         self.voice.cfg.input_device, self.default = "", self.DESK
         self.voice.start_recording()
-        self._speak(0.25)
+        self._speak(said)
         self._unplug()
         self.default = next_one
         self._leave_in_the_buffer(0.25)  # heard before it went, so no sign that it follows
@@ -320,6 +321,13 @@ class ChosenMicrophoneTests(unittest.TestCase):
             self.voice._check_input()
             self.assertEqual(self.opened, [None, None])
             self.assertEqual(config.read_status().get("notice"), "Switched to MacBook Pro Microphone")
+
+    def test_the_first_sound_there_is_can_be_the_last_of_the_microphone_that_went(self):
+        self._lose_the_default(said=0.0)
+        self._speak(0.0, app.INPUT_FOLLOW_S)
+        self.voice._check_input()
+        self.assertEqual(self.opened, [None, None])
+        self.assertIn(0.25, [float(block[0, 0]) for block in self.voice.frames])
 
     def test_sound_still_in_the_buffer_when_the_wait_is_over_says_it_followed(self):
         self._lose_the_default()

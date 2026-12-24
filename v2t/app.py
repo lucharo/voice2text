@@ -1958,7 +1958,7 @@ class VoiceToText:
             shown, was_silent, before = self.notice, self.notice == NO_INPUT_NOTICE, self.recording_input_id
             if (gone or ended) and self.input_lost_at is None:  # it can also end with its microphone still there
                 self._drain_microphone()  # what it heard before it went
-                self.input_lost_at = now
+                self.input_lost_at = time.perf_counter()  # so none of that says that the stream followed
             if expired:
                 self.notice = ""
             if self._go_on_recording(now, ended):
@@ -1997,7 +1997,7 @@ class VoiceToText:
             return True
         if self.stream is not None:
             self._drain_microphone()  # nothing of it is read once it is closed
-            if not ended and self.input_heard_at >= lost_at:
+            if not ended and self.input_heard_at > lost_at:
                 self.input_lost_at = None  # it followed
                 followed_to = _default_input_id()
                 if followed_to is not None:
