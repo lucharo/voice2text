@@ -477,9 +477,7 @@ struct ModelStatus: View {
     let row: ModelRow
 
     var body: some View {
-        if !row.available && row.note.hasPrefix("needs voice2text") {
-            StatusLabel(text: "Needs " + row.note.dropFirst("needs ".count), symbol: "puzzlepiece.extension")
-        } else if !row.available {
+        if !row.available {
             StatusLabel(text: row.note.isEmpty ? "Not available" : row.note.prefix(1).uppercased() + row.note.dropFirst(),
                         symbol: "exclamationmark.circle")
         } else if row.downloaded == true {
