@@ -75,10 +75,6 @@ engine, so they are one version.
 not lose the others, and a cleanup model that fails leaves the words as they were heard. `v2t serve` answers on this Mac
 only, one recording at a time, and refuses web pages it was not told about.
 
-`v2t transcribe` reads 16-bit WAV files at 16 kHz itself and hands anything else to ffmpeg. A file that cannot be read does
-not lose the others, and a cleanup model that fails leaves the words as they were heard. `v2t serve` answers on this Mac
-only, one recording at a time, and refuses web pages it was not told about.
-
 ## Tests
 
 ```bash
