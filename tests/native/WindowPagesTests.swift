@@ -90,6 +90,8 @@ struct WindowPagesTests {
         state.choose = { chosen.append($0) }
         state.liveWordsSwitch.wrappedValue = true
         check(chosen.last == ["transcription.live_transcript", "true"], "Show words while speaking sets live_transcript")
+        state.chooseMicrophone("USB-1")
+        check(chosen.last == ["audio.device", "USB-1"], "Microphone saves audio.device")
         var pill = ""
         state.choosePill = { pill = $0 }
         state.choosePill(AppState.pillStyles[1].0)

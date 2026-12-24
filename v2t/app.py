@@ -147,6 +147,10 @@ NOTICE_S = 4.0
 # room), and after how long of that the pill says so. A Bluetooth headset takes up to 2 s to give its first sound.
 DEAD_PEAK = 1e-4
 DEAD_INPUT_S = 3.0
+# How long a stream whose microphone went may take to follow macOS to another before
+# v2t opens one itself. The one seen to follow took about a second (#241).
+INPUT_FOLLOW_S = 1.5
+NO_INPUT_NOTICE = "No microphone, trying again"
 
 
 # The helper process _prime_stt starts: it loads Core ML's speech model (argv[1] is
@@ -491,11 +495,9 @@ def _input_nominal_rate(device: int | None) -> float | None:
     return rate.value
 
 
-def _device_name(device: int | None) -> str | None:
-    """CoreAudio's name for `device`, read live (PortAudio's list is a snapshot, which
-    still names a microphone that has gone away)."""
-    name = ctypes.c_void_p(0)  # a CFStringRef the caller owns
-    if device is None or not _audio_property(device, b"lnam", name) or not name.value:
+def _cfstring_value(pointer: ctypes.c_void_p) -> str | None:
+    """Decode and release a CFStringRef owned by the caller."""
+    if not pointer.value:
         return None
     try:
         foundation = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -504,14 +506,110 @@ def _device_name(device: int | None) -> str | None:
         foundation.CFRelease.argtypes = [ctypes.c_void_p]
         text = ctypes.create_string_buffer(512)
         try:
-            ok = foundation.CFStringGetCString(name, text, len(text), 0x08000100)  # UTF-8
+            ok = foundation.CFStringGetCString(pointer, text, len(text), 0x08000100)  # UTF-8
         finally:
-            foundation.CFRelease(name)
+            foundation.CFRelease(pointer)
     except (OSError, AttributeError):
         return None
     if not ok:
         return None
     return text.value.decode("utf-8", "replace") or None
+
+
+def _device_name(device: int | None) -> str | None:
+    """CoreAudio's name for `device`, read live (PortAudio's list is a snapshot, which
+    still names a microphone that has gone away)."""
+    name = ctypes.c_void_p(0)  # a CFStringRef the caller owns
+    if device is None or not _audio_property(device, b"lnam", name):
+        return None
+    return _cfstring_value(name)
+
+
+def _device_uid(device: int | None) -> str | None:
+    """CoreAudio's stable UID for `device`, read live."""
+    uid = ctypes.c_void_p(0)  # a CFStringRef the caller owns
+    if device is None or not _audio_property(device, b"uid ", uid):
+        return None
+    return _cfstring_value(uid)
+
+
+def _audio_data(object_id: int, selector: bytes, scope: bytes) -> bytes | None:
+    """One CoreAudio property of any size; None when it cannot be read."""
+    get = _core_audio_get()
+    if get is None:
+        return None
+    address = _PropertyAddress(int.from_bytes(selector, "big"), int.from_bytes(scope, "big"), 0)
+    size = ctypes.c_uint32(0)
+    try:
+        measure = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio").AudioObjectGetPropertyDataSize
+        measure.argtypes = [
+            ctypes.c_uint32,
+            ctypes.POINTER(_PropertyAddress),
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        measure.restype = ctypes.c_int32
+        if measure(object_id, ctypes.byref(address), 0, None, ctypes.byref(size)) != 0:
+            return None
+        data = ctypes.create_string_buffer(size.value)
+        if get(object_id, ctypes.byref(address), 0, None, ctypes.byref(size), data) != 0:
+            return None
+    except (OSError, AttributeError, ctypes.ArgumentError):
+        return None
+    return data.raw[: size.value]
+
+
+def _hears(buffers: bytes | None) -> bool:
+    """Whether an AudioBufferList has a channel: a UInt32 count, 4 bytes of padding, then 16 bytes for each buffer,
+    its channels first."""
+    return any(int.from_bytes(buffers[at : at + 4], "little") for at in range(8, len(buffers or b""), 16))
+
+
+def _device_ids() -> list[int] | None:
+    """CoreAudio's IDs of all the devices connected now; None when they cannot be read."""
+    ids = _audio_data(1, b"dev#", b"glob")  # kAudioHardwarePropertyDevices of kAudioObjectSystemObject
+    return None if ids is None else [int.from_bytes(ids[at : at + 4], "little") for at in range(0, len(ids), 4)]
+
+
+def _coreaudio_input_devices() -> list[tuple[int, str, str]]:
+    """The microphones connected now, as `(device_id, uid, name)` in the system's order. About 1 ms."""
+    devices = []
+    for device in _device_ids() or []:
+        if _hears(_audio_data(device, b"slay", b"inpt")):  # kAudioDevicePropertyStreamConfiguration, input side
+            uid, name = _device_uid(device) or "", _device_name(device) or ""
+            if uid or name:
+                devices.append((device, uid, name))
+    return devices
+
+
+def _match_coreaudio_device(
+    configured: str, devices: list[tuple[int, str, str]]
+) -> tuple[int, str, str] | None:
+    """Find `configured` (exact UID, else case-insensitive name) among CoreAudio input devices."""
+    wanted = configured.strip()
+    if not wanted:
+        return None
+    for entry in devices:
+        if entry[1] and entry[1] == wanted:
+            return entry
+    folded = wanted.casefold()
+    for entry in devices:
+        if entry[2] and entry[2].casefold() == folded:
+            return entry
+    return None
+
+
+def _portaudio_input_index(
+    chosen: tuple[int, str, str], devices: list[tuple[int, str, str]], pa_devices: list[dict]
+) -> int | None:
+    """Where PortAudio lists `chosen`, one of the CoreAudio `devices` there were when it made its list. PortAudio knows
+    names only, so of several microphones with one name it is the one at the same place among them."""
+    same_name = [device for device in devices if device[2] == chosen[2]]
+    indexes = [i for i, d in enumerate(pa_devices) if d["max_input_channels"] > 0 and d["name"] == chosen[2]]
+    if chosen not in same_name or len(indexes) != len(same_name):
+        return None  # its list is out of date
+    return indexes[same_name.index(chosen)]
 
 
 class RateMeter:
@@ -1049,7 +1147,13 @@ class VoiceToText:
         self.from_listener = False  # the recording takes the wake listener's blocks, none from a stream of its own
         self.input_device: str | None = None  # device the current recording uses
         self.open_phases: tuple[float, float, float] | None = None  # last open: devices, open, start
-        self.devices_input_id: int | None = None  # CoreAudio's default input at PortAudio's last init
+        self.devices_input_id: int | None = None  # target CoreAudio input at PortAudio's last init
+        self.listed_inputs: list[tuple[int, str, str]] = []  # CoreAudio's microphones then, as PortAudio lists them
+        self.missing_input_notice = ""  # said when the next recording shows: the chosen microphone is not there
+        self.missing_input_told = False  # once is enough until it has been back
+        self.input_lost_at: float | None = None  # the recording's microphone went, and no sound has come since
+        self.input_heard_at = 0.0  # when sound came after that
+        self.stream_follows = False  # opened on the default input: macOS may move it to another when that goes
         # After a tap the stream stays open, taking no frames, until a second tap could
         # no longer come (DOUBLE_TAP_S), so a double tap opens the microphone once.
         self.parked = False
@@ -1246,9 +1350,10 @@ class VoiceToText:
             except Exception as error:
                 logger.warning(f"Could not close audio input cleanly: {error}")
 
-        self.mic_closer = threading.Thread(target=close, name="v2t-mic-close", daemon=True)
+        closer = threading.Thread(target=close, name="v2t-mic-close", daemon=True)
         self.mic_closed_at = time.perf_counter()
-        self.mic_closer.start()
+        closer.start()
+        self.mic_closer = closer  # once it runs: another thread may wait for it, which a thread not begun refuses
 
     def _park_stream(self, at: float | None) -> None:
         """Keep the open stream after a tap, taking no frames, until DOUBLE_TAP_S after
@@ -1437,6 +1542,8 @@ class VoiceToText:
             logger.error(f"Could not apply the new settings in place ({error}); restarting v2t")
             self._reload()
             return
+        if "input_device" in changed:
+            self.missing_input_told = False  # the next recording opens the new choice: _devices_current sees to it
         if any(name.startswith("wake_") for name in changed):
             self._start_wake()  # on, off, or listening for a new phrase
         self._drop_kept_audio()
@@ -1489,8 +1596,12 @@ class VoiceToText:
             if not self.recording:
                 return
             self.frames.append(indata.copy())
-            if not getattr(self.frames, "has_sound", True):
-                self.frames.has_sound = bool(np.abs(indata).max(initial=0) >= DEAD_PEAK)
+            silent = not getattr(self.frames, "has_sound", True)
+            # a stream whose microphone went can go on in pure silence too
+            if (silent or self.input_lost_at is not None) and np.abs(indata).max(initial=0) >= DEAD_PEAK:
+                self.input_heard_at = time.perf_counter()
+                if silent:
+                    self.frames.has_sound = True
             meter = getattr(self.frames, "meter", None)
             if meter is not None:
                 meter.add(time.perf_counter(), len(indata))
@@ -1512,15 +1623,16 @@ class VoiceToText:
             if self.wake is not None:
                 self.wake.forward = None  # its blocks fed only the dictation the phrase started
 
-    def _drain_microphone(self) -> None:
-        """Take what the recording's microphone has given and nothing has read yet."""
+    def _drain_microphone(self) -> bool:
+        """Take what the recording's microphone has given and nothing has read yet. False when a read of it hangs."""
         try:
             if self.from_listener and self.wake is not None:
                 self.wake.flush()
             elif self.stream is not None:
-                self.stream.drain()
+                return self.stream.drain()
         except Exception as error:
             logger.warning(f"Could not read the microphone: {error}")
+        return True
 
     def _send_level(self, block: np.ndarray) -> None:
         """Send the input level (RMS, full scale 1) to the pill's waveform.
@@ -1534,6 +1646,16 @@ class VoiceToText:
             self._send_live({"level": round(self.level_peak, 5)})
             self.level_peak, self.level_sent_at = 0.0, now
 
+    def _chosen_input(self) -> tuple[int, str, str] | None:
+        """The microphone `audio.device` names, if it is connected."""
+        chosen = self.cfg.input_device.strip()
+        return _match_coreaudio_device(chosen, _coreaudio_input_devices()) if chosen else None
+
+    def _target_input_id(self) -> int | None:
+        """CoreAudio's ID of the microphone a recording started now would use: the chosen one, else the default."""
+        chosen = self._chosen_input()
+        return chosen[0] if chosen else _default_input_id()
+
     def _refresh_audio_devices(self) -> None:
         """Re-read the device list so the stream follows the current default mic.
 
@@ -1546,7 +1668,7 @@ class VoiceToText:
         the snapshot is stale and after an open that failed.
         """
         self.devices_input_id = None  # a failed re-init is retried next time
-        current = _default_input_id()
+        current = self._target_input_id()
         if (self.wake is not None or self.wake_retired) and not self._wake_streams_closed(MIC_REOPEN_WAIT_S):
             # a listener stream would not survive PortAudio's re-init, and re-initialising while one still stops
             # hangs (PortAudio#1174): this open fails as any open on a stuck microphone does
@@ -1557,6 +1679,7 @@ class VoiceToText:
         except Exception as error:
             # Already torn down by an earlier failed refresh; still re-init.
             logger.warning(f"Could not release audio devices: {error}")
+        self.listed_inputs = _coreaudio_input_devices()
         sd._initialize()
         self.devices_input_id = current
         if self.wake is not None:  # opened again from the model thread, off this key press's path
@@ -1564,18 +1687,18 @@ class VoiceToText:
         self.wake_retired = []  # all closed: _wake_streams_closed said so
 
     def _devices_current(self) -> bool:
-        """Whether PortAudio's snapshot was taken with the default input CoreAudio
+        """Whether PortAudio's snapshot was taken with the target input CoreAudio
         reports now. Re-initialising PortAudio before every open (#14) made each
         open a cold one, and a double tap opened the microphone three times; a few
         milliseconds on a fresh process, seconds in an engine whose memory macOS
         had paged out (7 Nov: 0.68 s, 2.19 s and 1.77 s for one double tap)."""
-        current = _default_input_id()
+        current = self._target_input_id()
         return current is not None and current == self.devices_input_id
 
     def _input_changed(self) -> bool:
-        """Whether CoreAudio's default input is known to differ from the one PortAudio
+        """Whether the target CoreAudio input is known to differ from the one PortAudio
         last read (an unreadable one is not known to differ)."""
-        current = _default_input_id()
+        current = self._target_input_id()
         return current is not None and current != self.devices_input_id
 
     def _reopen_needed(self) -> bool:
@@ -1611,23 +1734,68 @@ class VoiceToText:
             finally:
                 self.starting = False
 
-    def _open_stream(self, refresh: bool) -> tuple[float, float, float]:
+    def _pick_input(self, default: bool) -> dict:
+        """What sd.InputStream needs to open the chosen microphone; nothing opens the default input, which stands in
+        for one that is not there, or that did not open (`default`)."""
+        self.missing_input_notice = ""
+        if not self.cfg.input_device.strip():
+            self.input_device = _default_input_name()
+            return {}
+        if not default and (chosen := self._chosen_input()):
+            index = _portaudio_input_index(chosen, self.listed_inputs, list(sd.query_devices()))
+            if index is None:
+                raise RuntimeError(f"PortAudio's list does not have {chosen[2]} where it should be")
+            self.input_device = chosen[2]
+            return {"device": index}
+        self.input_device = _default_input_name()
+        self.devices_input_id = _default_input_id()
+        if not self.missing_input_told:  # by its setting it may be known by an ID that says nothing to anyone
+            instead = self.input_device or "the default microphone"
+            logger.warning(f"The chosen microphone is not available; recording with {instead}")
+            self.missing_input_notice = f"Microphone missing, using {instead}"
+        return {}
+
+    def _open_some_stream(self, refresh: bool) -> tuple[float, float, float]:
+        """`_open_stream`, and again when that fails: the microphone may be the same device while its format or the
+        snapshot went stale (a Bluetooth profile switch), so re-read first. A chosen one that still does not open leaves
+        the default one, before any speech is lost."""
+        ways = [(refresh, False)] + [(True, False)] * (not refresh)
+        ways += [(True, True)] * bool(self.cfg.input_device.strip())
+        was_recording = self.recording
+        while True:
+            again, default = ways.pop(0)
+            try:
+                return self._open_stream(again, default)
+            except Exception as error:
+                self.recording = was_recording
+                if not ways:
+                    raise
+                logger.warning(f"Could not open the microphone ({error}); re-reading audio devices")
+                self._close_stream()
+                if not self._await_mic_closed(MIC_REOPEN_WAIT_S):
+                    raise
+
+    def _open_stream(self, refresh: bool, default: bool = False) -> tuple[float, float, float]:
         """Open and start a new input stream; (devices, open, start) seconds."""
         began = time.perf_counter()
         if refresh:
             self._refresh_audio_devices()
         # named afresh for each stream this opens: a dictation the phrase started set the Mac's own mic's name
-        self.input_device = _default_input_name()
+        device = self._pick_input(default)
         refreshed_at = time.perf_counter()
         self.stream = mic.InputStream(
             samplerate=self.cfg.sample_rate,
             channels=1,
             dtype="float32",
             callback=self.audio_callback,
+            **device,
         )
         created_at = time.perf_counter()
         self.recording = True
         self.stream.start()
+        self.stream_follows = not device
+        if device:
+            self.missing_input_told = False  # the chosen one works, so its next absence is news again
         return (refreshed_at - began, created_at - refreshed_at, time.perf_counter() - created_at)
 
     def _open_microphone(self, show: bool, resume, source=None) -> None:
@@ -1664,19 +1832,7 @@ class VoiceToText:
                         or self.rate_mismatch_seen
                         or self._nominal_rate_changed()
                     )
-                    try:
-                        self.open_phases = self._open_stream(refresh)
-                    except Exception as error:
-                        if refresh:
-                            raise
-                        # the default input is the same device, but its format or the
-                        # snapshot went stale anyway (a Bluetooth profile switch): re-read
-                        logger.warning(f"Could not open the microphone ({error}); re-reading audio devices")
-                        self.recording = False
-                        self._close_stream()
-                        if not self._await_mic_closed(MIC_REOPEN_WAIT_S):
-                            raise
-                        self.open_phases = self._open_stream(True)
+                    self.open_phases = self._open_some_stream(refresh)
                     self.rate_mismatch_seen = False
                     self.input_rate = _input_nominal_rate(self.devices_input_id)
                     took = time.perf_counter() - opened_at
@@ -1708,6 +1864,7 @@ class VoiceToText:
             self.delivered = False
             self.target_app = _frontmost_app()
             self.recording_input_id = self.default_seen_id = self.devices_input_id
+            self.input_lost_at = None
             if show:
                 self._show_recording()
 
@@ -1720,7 +1877,10 @@ class VoiceToText:
             self._withdraw_undo()
             self.level_peak = self.level_sent_at = 0.0  # none of the last recording's
             self.warning = ""  # the last dictation's; a tap or chord keeps it
-            self.notice, self.input_checked_at = "", time.perf_counter()
+            self.input_checked_at = time.perf_counter()
+            self.notice, self.notice_until = self.missing_input_notice, self.input_checked_at + NOTICE_S
+            self.missing_input_told = self.missing_input_told or bool(self.notice)
+            self.missing_input_notice = ""
             self.partial = ""
             if self.cfg.pause_music:
                 result = subprocess.run(
@@ -1759,51 +1919,112 @@ class VoiceToText:
         )
 
     def _check_input(self) -> None:
-        """While a shown recording runs, notice its microphone giving nothing at all, or going away (the default
-        input changed and the old one is gone) and say so on the pill. A Bluetooth microphone switched off mid-dictation moved macOS
-        to the built-in one; the open stream followed it, so the recording goes on, at
-        that input's rate, which the rate check then corrects (#241). Called every turn
-        of the main loop and of a streamed recording's, at most every INPUT_CHECK_S."""
+        """While a shown recording runs, notice its microphone giving nothing at all, or going away (another is
+        now the one to use and the old one is gone) and say so on the pill. A Bluetooth
+        microphone switched off mid-dictation moved macOS to the built-in one; the open
+        stream followed it, so the recording goes on, at that input's rate, which the
+        rate check then corrects (#241). One opened on a chosen microphone does not:
+        `_go_on_recording` opens another. Called every turn of the main loop and of
+        a streamed recording's; the microphones are looked at every INPUT_CHECK_S."""
         if not (self.recording and self.shown):
             return
-        now = time.perf_counter()
-        if now - self.input_checked_at < INPUT_CHECK_S:
+        now, frames = time.perf_counter(), self.frames
+        ended = self._stream_ended()  # once for each: it is closed then
+        if now - self.input_checked_at < INPUT_CHECK_S and not ended:  # every moment without a stream loses speech
             return
         self.input_checked_at = now
-        current = _default_input_id()
-        changed = current is not None and self.recording_input_id is not None and current != self.recording_input_id
-        if changed and _device_name(self.recording_input_id) is not None:
-            # the microphone recording is still there, so the stream stays on it (a new
-            # default beside it: AirPods connecting); it is still the one to watch, and
-            # the next recording opens on the new default
-            if current != self.default_seen_id:
+        if not self._await_mic_closed(0):  # a stop that hangs would hold up this look at the devices for good
+            return
+        current = self._target_input_id()
+        gone = self.recording_input_id is not None and current != self.recording_input_id
+        devices = _device_ids() if gone else None
+        if gone and (devices is None or self.recording_input_id in devices):  # unread is not gone: it may well be heard
+            # the microphone recording is still there, so the stream stays on it (another
+            # beside it: AirPods connecting); it is still the one to watch, and
+            # the next recording opens on the new one
+            if current is not None and current != self.default_seen_id:
                 self.default_seen_id = current
                 logger.info(
-                    f"The default input is now {_device_name(current) or 'another microphone'}; "
+                    f"The next recording will use {_device_name(current) or 'another microphone'}; "
                     "this recording stays on its microphone"
                 )
-            changed = False
+            gone = False
+        ended = ended or (gone and not self.stream_follows)
         dead = not getattr(self.frames, "has_sound", True) and now - self.record_start >= DEAD_INPUT_S
         expired = bool(self.notice) and (now >= self.notice_until or (self.notice_until == math.inf and not dead))
-        if not (changed or expired or (dead and not self.notice)):
+        if not (gone or expired or ended or self.input_lost_at is not None or (dead and not self.notice)):
             return
         with self.lifecycle_lock:
-            if not (self.recording and self.shown):
+            if not (self.recording and self.shown and self.frames is frames):  # what was seen is another recording's
                 return
-            if changed:
-                self.recording_input_id = self.default_seen_id = current
-                name = _device_name(current) or "another microphone"
-                logger.warning(f"The input went away during the recording; it goes on with {name}")
-                if isinstance(self.frames, Capture):
-                    self.frames.switched_to = name
-                self.notice, self.notice_until = f"Switched to {name}", now + NOTICE_S
-            elif dead:
+            shown, was_silent, before = self.notice, self.notice == NO_INPUT_NOTICE, self.recording_input_id
+            if (gone or ended) and self.input_lost_at is None:  # it can also end with its microphone still there
+                # What it heard before it went, so none of that says that the stream followed. While a read hangs
+                # there is no telling, so the stream is replaced; its sound is still kept if the read ever ends.
+                ended = not self._drain_microphone() or ended
+                self.input_lost_at = time.perf_counter()
+            if expired:
+                self.notice = ""
+            if self._go_on_recording(now, ended):
+                name = _device_name(self.recording_input_id) or "another microphone"
+                heard = getattr(self.frames, "switched_to", None) or self.input_device
+                if self.recording_input_id != before or (was_silent and name != heard):
+                    logger.warning(f"The input went away during the recording; it goes on with {name}")
+                    if isinstance(self.frames, Capture):
+                        self.frames.switched_to = name
+                    self.notice, self.notice_until = f"Switched to {name}", now + NOTICE_S
+                elif was_silent:
+                    self.notice = ""
+            else:
+                self.notice, self.notice_until = NO_INPUT_NOTICE, math.inf
+            if dead and not self.notice:
                 name = getattr(self.frames, "switched_to", None) or self.input_device or "the microphone"
                 logger.warning(f"No sound from {name} in {now - self.record_start:.0f}s of recording")
                 self.notice, self.notice_until = f"No sound from {name}", math.inf  # until there is some
-            else:
-                self.notice = ""
-            self._set_state("recording", partial=self.partial)
+            if self.notice != shown:
+                self._set_state("recording", partial=self.partial)
+
+    def _stream_ended(self) -> bool:
+        """Whether the open stream has stopped by itself. Asked under the lock, which keeps it from being closed."""
+        with self.lifecycle_lock:
+            try:
+                return self.stream is not None and not self.stream.active
+            except Exception:  # PortAudio no longer knows it
+                return True
+
+    def _go_on_recording(self, now: float, ended: bool) -> bool:
+        """After its microphone went, a recording whose stream did not follow macOS to another gets a new stream, and
+        goes on in the same recording. Tried again at every check until one opens; False while none does.
+        One that did follow is on the default input, whichever is chosen: known once it is heard, and not before."""
+        lost_at = self.input_lost_at
+        if lost_at is None:
+            return True
+        if self.stream is not None:
+            self._drain_microphone()  # nothing of it is read once it is closed
+            if not ended and self.input_heard_at > lost_at:
+                self.input_lost_at = None  # it followed
+                followed_to = _default_input_id()
+                if followed_to is not None:
+                    self.recording_input_id = self.default_seen_id = followed_to
+                return True
+            if not ended and now - lost_at < INPUT_FOLLOW_S:
+                return True  # it may still follow
+        device, phases = self.input_device, self.open_phases  # the history names the microphone it began on
+        self._close_stream()
+        if not self._await_mic_closed(MIC_REOPEN_WAIT_S):
+            return False
+        try:
+            self._open_some_stream(True)
+        except Exception as error:
+            logger.warning(f"Could not open another microphone yet ({error})")
+            self._close_stream()
+            return False
+        finally:
+            self.input_device, self.open_phases, self.missing_input_notice = device, phases, ""
+        self.input_rate = _input_nominal_rate(self.devices_input_id)
+        self.recording_input_id = self.default_seen_id = self.devices_input_id
+        self.input_lost_at = None
+        return True
 
     def stop_recording(self):
         with self.lifecycle_lock:
@@ -2767,12 +2988,13 @@ class VoiceToText:
             listener.forward = lambda block: self._take_block(resampler(block).reshape(-1, 1))
             with self.frames_lock:
                 self.recording = True
-            self.input_device = listener.name
+            self.input_device, self.missing_input_notice = listener.name, ""  # the choice is not for this one
             self.cancel_requested = False
             self.current_audio = None
             self.delivered = False
             self.target_app = _frontmost_app()
             self.recording_input_id = self.default_seen_id = None  # the Mac's own: no default input to follow
+            self.input_lost_at = None
             if show:
                 self._show_recording()
 

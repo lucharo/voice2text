@@ -6210,7 +6210,7 @@ class V2TSmokeTests(unittest.TestCase):
                 "transcription.preview": "backend", "transcription.preview_language": "auto",
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
                 "cleanup.mode": "casual", "cleanup.per_app": True, "cleanup.apps": {},
-                "hotkey.key": "alt_r", "audio.sample_rate": 16000,
+                "hotkey.key": "alt_r", "audio.sample_rate": 16000, "audio.device": "",
                 "behavior.pause_music": False, "behavior.save_history": True,
                 "behavior.keep_last_audio": True, "behavior.keep_audio_count": 10,
                 "ollama.url": "http://localhost:11434",
@@ -6398,7 +6398,7 @@ class V2TSmokeTests(unittest.TestCase):
             with (
                 mock.patch.object(app, "_frontmost_app", return_value=frontmost),
                 mock.patch.object(voice, "paste_to_cursor", side_effect=pasted.append),
-                mock.patch.object(voice, "_open_stream", side_effect=lambda _r: setattr(voice, "recording", True) or (0.0, 0.0, 0.0)),
+                mock.patch.object(voice, "_open_stream", side_effect=lambda *_: setattr(voice, "recording", True) or (0.0, 0.0, 0.0)),
                 mock.patch.object(voice, "_close_stream"),
                 mock.patch.object(voice, "_devices_current", return_value=True),
                 mock.patch.object(voice, "_nominal_rate_changed", return_value=False),
@@ -11177,8 +11177,12 @@ class V2TSmokeTests(unittest.TestCase):
         voice._set_state("recording", partial="so far")  # the live transcript's words
         app._default_input_id.return_value = 90
         names = {90: "MacBook Pro Microphone"}  # the Bluetooth one (89) is gone
-        with mock.patch.object(app, "_device_name", side_effect=names.get):
+        with (mock.patch.object(app, "_device_name", side_effect=names.get),
+              mock.patch.object(app, "_device_ids", side_effect=lambda: list(names))):
             clock.return_value += 1.0
+            voice._check_input()
+            self.assertNotIn("notice", config.read_status(), "not before it is heard")
+            self._speak(voice, clock, 3, 48000)
             voice._check_input()
             shown = config.read_status()
             clock.return_value += app.NOTICE_S
@@ -11187,7 +11191,6 @@ class V2TSmokeTests(unittest.TestCase):
         notice = shown.get("notice")
         self.assertEqual((shown.get("partial"), cleared.get("partial")), ("so far", "so far"))
         self.assertNotIn("notice", cleared)
-        self._speak(voice, clock, 3, 48000)
         voice.on_release("HOTKEY")
         voice.stt = self._whole_file_stt()
         with mock.patch.object(voice, "paste_to_cursor"):
@@ -11239,7 +11242,8 @@ class V2TSmokeTests(unittest.TestCase):
         # so the open stream stays on it
         app._default_input_id.return_value = 91
         names = {89: "MacBook Pro Microphone", 91: "AirPods"}
-        with mock.patch.object(app, "_device_name", side_effect=names.get):
+        with (mock.patch.object(app, "_device_name", side_effect=names.get),
+              mock.patch.object(app, "_device_ids", side_effect=lambda: list(names))):
             clock.return_value += 1.0
             voice._check_input()
             status = config.read_status()
@@ -11266,11 +11270,14 @@ class V2TSmokeTests(unittest.TestCase):
         voice.hold_timer.fire()
         app._default_input_id.return_value = 91  # AirPods connect: the stream stays on 89
         names = {89: "MacBook Pro Microphone", 91: "AirPods"}
-        with mock.patch.object(app, "_device_name", side_effect=names.get):
+        with (mock.patch.object(app, "_device_name", side_effect=names.get),
+              mock.patch.object(app, "_device_ids", side_effect=lambda: list(names))):
             clock.return_value += 1.0
             voice._check_input()
             del names[89]  # then the microphone recording goes away
             clock.return_value += 1.0
+            voice._check_input()
+            self._speak(voice, clock, 1, 48000)  # and the stream follows
             voice._check_input()
 
         self.assertEqual(config.read_status().get("notice"), "Switched to AirPods")

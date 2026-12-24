@@ -69,6 +69,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Current microphone (live CoreAudio default input, else newest history row), shown
     /// in the menu so a dead Bluetooth HFP link is visible before dictating (#26).
     private var currentInputDevice: String?
+    private var microphones = MicrophoneChoice()
+    private let inputDeviceMonitor = InputDeviceMonitor()
     private let pill = Pill()
     private lazy var recentDictations = RecentDictationsController(
         historyURL: { [weak self] in
@@ -191,6 +193,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.render()
         }
         dictionarySync.start()
+        microphones.lastNames = keptMicrophoneNames
+        inputDeviceMonitor.onChange = { [weak self] devices in
+            guard let self else { return }
+            self.microphones.devices = devices
+            self.loadInputDevice()
+            self.render()
+        }
+        inputDeviceMonitor.start()
         render()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.refresh()
@@ -222,6 +232,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        inputDeviceMonitor.stop()
         recentDictations.teardown()
         takeover?.cancel()
         takeover = nil
@@ -554,6 +565,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return message.isEmpty ? "Could not read settings from the dictation engine." : message
         }
         settings = read
+        loadInputDevice()
         models = CleanupRows.filtered(value["models"] as? [String: Any] ?? [:]) { AppleIntelligence.availability }
         processingConfig = value["processing"] as? [String: Any] ?? [:]
         modelsReadAt = Date()
@@ -1466,8 +1478,16 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private var keptMicrophoneNames: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "microphoneNames") as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "microphoneNames") }
+    }
+
+    /// The microphone the next recording uses: the chosen one while it is connected, else the Mac's default input.
     private func loadInputDevice() {
-        currentInputDevice = InputAudio.currentInputDevice(
+        microphones.saved = settings["audio.device"] as? String
+        if microphones.lastNames != keptMicrophoneNames { keptMicrophoneNames = microphones.lastNames }
+        currentInputDevice = microphones.device?.name ?? InputAudio.currentInputDevice(
             historyURL: home.appendingPathComponent("history/history.sqlite"))
     }
 
@@ -1997,6 +2017,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         assign(\.hotkey, settings["hotkey.key"] as? String ?? "fn")
         assign(\.pillStyle, pill.style.rawValue)
         assign(\.inputDevice, currentInputDevice ?? "")
+        assign(\.microphones, microphones)
         assign(\.liveWords, settings["transcription.live_transcript"] as? Bool ?? false)
         assign(\.wakeEnabled, settings["wake.enabled"] as? Bool ?? false)
         assign(\.wakePhrase, settings["wake.phrase"] as? String ?? "dictate")

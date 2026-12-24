@@ -148,6 +148,7 @@ key = 'fn'    # held
 SETTINGS = [
     (None, []),
     (None, [("cleanup.mode", "strict")]),
+    (None, [("audio.device", " Luis’s \"AirPods\" ")]),
     (None, [("cleanup.apps.Slack", "none"), ("transcription.favour_dictionary", "false"), ("behavior.keep_audio_count", "0")]),
     ("", [("transcription.model", '/models/whisper-🎙️-"ünï"\\x\t')]),
     ('[cleanup]\nmode = "casual"', [("cleanup.engine", "ollama"), ("cleanup.mode", "strict")]),
@@ -180,7 +181,7 @@ SETTINGS = [
     ('cleanup = {mode = "casual"}\n', [("cleanup.engine", "ollama")]),
     ("[cleanup]\nmode = \n", [("cleanup.mode", "strict")]),
     *[(text, []) for text in (
-        "[cleanup]\nenabled = 1\n", "[audio]\nsample_rate = 16000.0\n", "[audio]\nsample_rate = true\n", "[ollama]\nurl = 5\n",
+        "[cleanup]\nenabled = 1\n", "[audio]\nsample_rate = 16000.0\n", "[audio]\nsample_rate = true\n", "[audio]\ndevice = 5\n", "[ollama]\nurl = 5\n",
         "[hotkey]\nkey = 5\n", '[cleanup]\napps = "none"\n', '[cleanup.apps]\n" " = "none"\n', "[cleanup.apps]\nSlack = 1\n",
         '[behavior]\nkeep_last_audio = "true"\n', "[transcription]\nmodel = 2026-01-01\n",
         '[wake]\nphrase = "cafe\u0301 olé, 2½"\n',
