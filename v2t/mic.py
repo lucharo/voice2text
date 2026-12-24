@@ -22,7 +22,7 @@ BUFFER_S = 4.0
 # promptly the pill's level and the live preview follow the voice.
 POLL_S = 0.01
 BLOCK_S = 0.01
-# How long a stop, or the end of a recording, waits for a read under way.
+# How long the end of a recording waits for a read under way.
 READ_WAIT_S = 1.0
 # CoreAudio's usual block, in the device's own frames (11 ms at 48 kHz).
 DEVICE_FRAMES = 512
@@ -51,15 +51,17 @@ class InputStream:
         self.stream.start()
         threading.Thread(target=self._read, name="v2t-mic", daemon=True).start()
 
-    def drain(self) -> None:
-        """Give the callback everything that has arrived. It never waits for more."""
+    def drain(self) -> bool:
+        """Give the callback everything that has arrived. It never waits for more: PortAudio is asked only for
+        what it has. False when the read before it hangs."""
         if not self.reading.acquire(timeout=READ_WAIT_S):
-            return  # a read that hangs must not hold up the hotkey
+            return False  # it must not hold up the hotkey
         try:
             frames = 0 if self.ended.is_set() else self.stream.read_available
             if frames > 0:
                 block, overflowed = self.stream.read(frames)
                 self.callback(block, frames, None, "input overflow" if overflowed else None)
+            return True
         finally:
             self.reading.release()
 
@@ -75,14 +77,21 @@ class InputStream:
                 failed = True
 
     def stop(self) -> None:
-        self.ended.set()
-        if self.reading.acquire(timeout=READ_WAIT_S):  # a read still under way; none follows it
-            self.reading.release()
+        self._end_reads()
         self.stream.stop()
 
     def close(self) -> None:
-        self.ended.set()
+        self._end_reads()
         self.stream.close()
+
+    def _end_reads(self) -> None:
+        """Wait for a read under way, however long; none follows it. PortAudio frees the stream
+        in a close, and a read still in it would go on in freed memory. With a read that never
+        returns the stream stays open and its closing thread stays alive, which the engine
+        treats as a stop that hangs: it restarts itself."""
+        self.ended.set()
+        with self.reading:
+            pass
 
 
 class PropertyAddress(ctypes.Structure):

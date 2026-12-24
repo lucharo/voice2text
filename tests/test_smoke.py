@@ -937,6 +937,56 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual([(frames, status) for _block, frames, _time, status in blocks], [(160, "input overflow")])
         self.assertEqual([str(call.args[0]) for call in warning.call_args_list], ["Could not read the microphone: gone"])
 
+    def _held_read(self, opened):
+        """A read of the microphone opened last that returns only once the returned event is set."""
+        reading, release = app.threading.Event(), app.threading.Event()
+        self.addCleanup(release.set)
+        block = np.ones((160, 1), dtype=np.float32)
+        opened[-1].arrive(block)
+        opened[-1].read = lambda _frames: (reading.set(), release.wait(10), (block, False))[-1]
+        return reading, release
+
+    def test_the_microphone_is_neither_stopped_nor_freed_during_a_read(self):
+        opened = self._streams()
+        for action in ("stop", "close"):
+            with self.subTest(action), mock.patch.object(mic, "READ_WAIT_S", 0):
+                stream = mic.InputStream(samplerate=16_000, callback=mock.Mock())
+                reading, release = self._held_read(opened)
+                ended = app.threading.Event()
+                setattr(opened[-1], action, ended.set)
+                threads = [app.threading.Thread(target=call) for call in (stream.drain, getattr(stream, action))]
+                threads[0].start()
+                self.assertTrue(reading.wait(5))
+                threads[1].start()
+
+                during_the_read = ended.wait(0.2)
+                release.set()
+
+                self.assertEqual((during_the_read, ended.wait(5)), (False, True))
+                for thread in threads:
+                    thread.join(5)
+
+    def test_a_microphone_read_that_never_returns_restarts_the_engine(self):
+        config.ensure_dirs()
+        opened = self._streams()
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.start_recording(show=False)
+        reading, release = self._held_read(opened)
+        reader = app.threading.Thread(target=voice.stream.drain)
+        reader.start()
+        self.assertTrue(reading.wait(5))
+
+        with mock.patch.object(mic, "READ_WAIT_S", 0), mock.patch.object(app, "MIC_STUCK_S", 0.0):
+            voice.cancel_recording()
+            voice.cancelled_audio = None  # its Undo has lapsed
+            closed = voice._await_mic_closed(0.2)
+            restarts = voice._should_restart_for_microphone()
+
+        self.assertEqual((closed, restarts), (False, True))
+        release.set()
+        reader.join(5)
+        self.assertTrue(voice._await_mic_closed(5), "a read that does return lets the microphone close")
+
     def test_a_long_buffer_does_not_make_the_microphones_own_blocks_long(self):
         # PortAudio asks CoreAudio for blocks of 4096 frames with it, and the end of a dictation would wait in one
         blocks = {7: 4096, 9: 256}  # the microphone it opened, and another
@@ -6160,7 +6210,7 @@ class V2TSmokeTests(unittest.TestCase):
                 "transcription.preview": "backend", "transcription.preview_language": "auto",
                 "cleanup.enabled": True, "cleanup.engine": "mlx", "cleanup.model": "",
                 "cleanup.mode": "casual", "cleanup.per_app": True, "cleanup.apps": {},
-                "hotkey.key": "alt_r", "audio.sample_rate": 16000,
+                "hotkey.key": "alt_r", "audio.sample_rate": 16000, "audio.device": "",
                 "behavior.pause_music": False, "behavior.save_history": True,
                 "behavior.keep_last_audio": True, "behavior.keep_audio_count": 10,
                 "ollama.url": "http://localhost:11434",
@@ -6348,7 +6398,7 @@ class V2TSmokeTests(unittest.TestCase):
             with (
                 mock.patch.object(app, "_frontmost_app", return_value=frontmost),
                 mock.patch.object(voice, "paste_to_cursor", side_effect=pasted.append),
-                mock.patch.object(voice, "_open_stream", side_effect=lambda _r: setattr(voice, "recording", True) or (0.0, 0.0, 0.0)),
+                mock.patch.object(voice, "_open_stream", side_effect=lambda *_: setattr(voice, "recording", True) or (0.0, 0.0, 0.0)),
                 mock.patch.object(voice, "_close_stream"),
                 mock.patch.object(voice, "_devices_current", return_value=True),
                 mock.patch.object(voice, "_nominal_rate_changed", return_value=False),
@@ -11127,8 +11177,12 @@ class V2TSmokeTests(unittest.TestCase):
         voice._set_state("recording", partial="so far")  # the live transcript's words
         app._default_input_id.return_value = 90
         names = {90: "MacBook Pro Microphone"}  # the Bluetooth one (89) is gone
-        with mock.patch.object(app, "_device_name", side_effect=names.get):
+        with (mock.patch.object(app, "_device_name", side_effect=names.get),
+              mock.patch.object(app, "_device_ids", side_effect=lambda: list(names))):
             clock.return_value += 1.0
+            voice._check_input()
+            self.assertNotIn("notice", config.read_status(), "not before it is heard")
+            self._speak(voice, clock, 3, 48000)
             voice._check_input()
             shown = config.read_status()
             clock.return_value += app.NOTICE_S
@@ -11137,7 +11191,6 @@ class V2TSmokeTests(unittest.TestCase):
         notice = shown.get("notice")
         self.assertEqual((shown.get("partial"), cleared.get("partial")), ("so far", "so far"))
         self.assertNotIn("notice", cleared)
-        self._speak(voice, clock, 3, 48000)
         voice.on_release("HOTKEY")
         voice.stt = self._whole_file_stt()
         with mock.patch.object(voice, "paste_to_cursor"):
@@ -11189,7 +11242,8 @@ class V2TSmokeTests(unittest.TestCase):
         # so the open stream stays on it
         app._default_input_id.return_value = 91
         names = {89: "MacBook Pro Microphone", 91: "AirPods"}
-        with mock.patch.object(app, "_device_name", side_effect=names.get):
+        with (mock.patch.object(app, "_device_name", side_effect=names.get),
+              mock.patch.object(app, "_device_ids", side_effect=lambda: list(names))):
             clock.return_value += 1.0
             voice._check_input()
             status = config.read_status()
@@ -11216,11 +11270,14 @@ class V2TSmokeTests(unittest.TestCase):
         voice.hold_timer.fire()
         app._default_input_id.return_value = 91  # AirPods connect: the stream stays on 89
         names = {89: "MacBook Pro Microphone", 91: "AirPods"}
-        with mock.patch.object(app, "_device_name", side_effect=names.get):
+        with (mock.patch.object(app, "_device_name", side_effect=names.get),
+              mock.patch.object(app, "_device_ids", side_effect=lambda: list(names))):
             clock.return_value += 1.0
             voice._check_input()
             del names[89]  # then the microphone recording goes away
             clock.return_value += 1.0
+            voice._check_input()
+            self._speak(voice, clock, 1, 48000)  # and the stream follows
             voice._check_input()
 
         self.assertEqual(config.read_status().get("notice"), "Switched to AirPods")

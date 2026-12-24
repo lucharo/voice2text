@@ -137,6 +137,26 @@ enum DictationChannel {
   /// The id of the keyboard request the result answers (the request id the app saw when recording began).
   static let resultIdKey = "dictation.resultId"
   static let requestIdKey = "dictation.requestId"
+  /// The request the keyboard asks the warm session to start recording for. `start` is a system-wide notification any
+  /// app can post, so the app records only when the keyboard also wrote this to the App Group, and once.
+  static let startAskedKey = "dictation.startAsked"
+  static func askToStart(in defaults: UserDefaults) {
+    defaults.set(defaults.string(forKey: requestIdKey), forKey: startAskedKey)
+    post(start)
+  }
+  static func takeStart(from defaults: UserDefaults) -> Bool {
+    guard let asked = defaults.string(forKey: startAskedKey), !asked.isEmpty else { return false }
+    defaults.removeObject(forKey: startAskedKey)
+    return asked == defaults.string(forKey: requestIdKey)
+  }
+  /// The id of the keyboard request the app could not transcribe: its recording waits in History.
+  static let failedIdKey = "dictation.failedId"
+  /// True once, for the keyboard whose request that is.
+  static func takeFailure(of request: String, from defaults: UserDefaults) -> Bool {
+    guard !request.isEmpty, defaults.string(forKey: failedIdKey) == request else { return false }
+    defaults.removeObject(forKey: failedIdKey)
+    return true
+  }
   /// The last result id a keyboard typed, so a result is typed once, even by a keyboard attached later.
   static let deliveredIdKey = "dictation.deliveredId"
   /// The field the result belongs in (UITextDocumentProxy.documentIdentifier), stamped when the keyboard asks
@@ -150,7 +170,23 @@ enum DictationChannel {
   static func sessionIsAlive(in defaults: UserDefaults) -> Bool {
     Date().timeIntervalSince1970 - defaults.double(forKey: heartbeatKey) < heartbeatTimeout
   }
-  static let url = URL(string: "v2t://dictate")!
+  /// What the keyboard opens the app with, naming its request: another app or a web page can open v2t://dictate too,
+  /// but cannot know the request the keyboard just wrote to the App Group, so it does not start a recording.
+  static func url(request: String) -> URL {
+    var c = URLComponents(string: "v2t://dictate")!
+    c.queryItems = [URLQueryItem(name: "request", value: request)]
+    return c.url!
+  }
+
+  /// Whether `url` is the keyboard asking for a dictation now. UI tests, which open the link in its place, name the
+  /// request they launch the app with (V2T_KEYBOARD_REQUEST).
+  static func keyboardAsked(_ url: URL, defaults: UserDefaults,
+                            uiTestRequest: String? = ProcessInfo.processInfo.environment["V2T_KEYBOARD_REQUEST"]) -> Bool {
+    guard url.scheme == "v2t", url.host == "dictate",
+          let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "request" })?.value,
+          !asked.isEmpty else { return false }
+    return asked == defaults.string(forKey: requestIdKey) || asked == uiTestRequest
+  }
   /// The name of the microphone the warm session records from; empty when no session.
   static let microphoneNameKey = "dictation.microphone"
 

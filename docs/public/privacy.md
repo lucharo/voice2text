@@ -5,8 +5,8 @@ receives nothing about you or your use of it.
 
 ## On iPhone and iPad
 
-- **Your speech** is transcribed on the device. The recording stays on it, and so does the text, unless you
-  send your notes somewhere (below).
+- **Your speech** is transcribed on the device. The recording stays on it until it is text, then it is deleted; it
+  is never in a device backup. The text stays too, unless you send your notes somewhere (below).
 - **Voice notes** are kept on the device until you delete them: the text, the length and a small outline of how loud
   the recording was. The recording itself is deleted once it is text. If you turn on **Send saved notes** in
   **Settings › Notes**, off by default, v2t sends the text, date and id of each note you save to the one
@@ -21,16 +21,18 @@ receives nothing about you or your use of it.
   The keyboard asks for Full Access so it can ask the v2t app to record and store learned counts; it sends
   nothing anywhere.
 - **Cleanup** with Apple Intelligence runs on the device too.
-- **History** is kept on the device until you delete it, in the app or by deleting the app.
+- **History** is kept on the device until you delete it, in the app or by deleting the app. If you back up the device,
+  Apple's backup includes your History, notes and settings, as it does other apps'.
 - **Your dictionary and the words you keep on the keyboard** are kept on the device and, unless you
   turn off **Sync with iCloud** on the Dictionary screen, copied to your other iPhones and iPads
   through your private iCloud database. Only your iCloud account can open that database, v2t's
   maintainer cannot see it, and it counts toward your iCloud storage. The words are encrypted on
   the device before they go; with Advanced Data Protection on, only your devices hold the keys.
   Nothing else goes to iCloud: never audio.
-- **Model downloads** are the only other time v2t itself uses the network. When you tap Download, for speech or for
-  **Faster cleanup**, the app fetches the model's files from [Hugging Face](https://huggingface.co/privacy), which, like any
-  website, sees your device's IP address. v2t sends nothing else with the request.
+- **Model downloads** are the only other time v2t connects to a website. When you tap Download, the app fetches the speech
+  model's files from [Hugging Face](https://huggingface.co/privacy), and those for **Faster cleanup** from
+  [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Like any website,
+  they see your device's IP address and the app's name and version, and nothing about you or what you say.
 
 TestFlight builds also share crash reports and feedback with the maintainer when you choose to
 send them through TestFlight; Apple's [TestFlight terms](https://www.apple.com/legal/internet-services/itunes/testflight/)

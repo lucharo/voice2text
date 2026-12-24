@@ -17,11 +17,11 @@ import V2TSpeech
     return d
   }()
 
-  func keyboard(_ speech: WordsSpeech, seconds: Double = 2, inbox: URL? = nil) throws -> (LocalDictation, LocalDictationTests.Box) {
+  func keyboard(_ speech: WordsSpeech, seconds: Double = 2, source: AudioSource? = nil, inbox: URL? = nil) throws -> (LocalDictation, LocalDictationTests.Box) {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let words = PersonalDictionary(file: dir.appending(path: "dictionary.txt"))
     try words.save(PersonalDictionary.header)
-    let d = LocalDictation(source: KeyboardMic(seconds: seconds), speech: SpeechLoader(model: speech, language: { "en" }, defaults: defaults),
+    let d = LocalDictation(source: source ?? KeyboardMic(seconds: seconds), speech: SpeechLoader(model: speech, language: { "en" }, defaults: defaults),
                            dictionary: words, cleaner: { nil }, inbox: inbox ?? self.inbox, audio: audio, language: { "en" })
     let box = LocalDictationTests.Box()
     d.onText = { box.texts.append($0) }
@@ -319,5 +319,217 @@ import V2TSpeech
     #expect(audio.running == false)
     #expect(dictation.history.items.map(\.text) == ["<208800> <192000> <231200>"])
     #expect(dictation.state == .needsApp)
+  }
+
+  func waitForTheWork(_ dictation: DictationService) async throws {
+    let deadline = Date().addingTimeInterval(10)
+    while dictation.pendingTranscriptions > 0, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(dictation.pendingTranscriptions == 0)
+  }
+
+  func waitForASave() async throws {
+    let deadline = Date().addingTimeInterval(10)
+    while recordings.isEmpty, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(recordings.count == 1)
+  }
+
+  /// A full disk, as far as the recording can tell: nothing in the folder can be written.
+  func setWritable(_ writable: Bool) throws {
+    for f in recordings {
+      try FileManager.default.setAttributes([.posixPermissions: writable ? 0o644 : 0o444], ofItemAtPath: audio.appending(path: f).path)
+    }
+    try FileManager.default.setAttributes([.posixPermissions: writable ? 0o755 : 0o555], ofItemAtPath: audio.path)
+  }
+
+  /// Recording, with the first two seconds saved to disk.
+  func recordingSavedSoFar(_ speech: StubSpeech) async throws -> DictationService {
+    let dictation = try service(speech, recorder: RecordingAudio())
+    await dictation.prepareModel()
+    dictation.warmUp()
+    dictation.start()
+    try await waitForASave()
+    return dictation
+  }
+
+  /// iOS ends v2t mid-dictation: the next launch finds what was recorded and transcribes it.
+  @Test func aRecordingIOSCutsShortIsTranscribedAtTheNextLaunch() async throws {
+    let first = try await recordingSavedSoFar(StubSpeech())
+
+    let relaunched = try service(StubSpeech())  // with `first` never stopped, as if iOS had ended it
+    relaunched.history.takeKeyboardDictations()
+    let found = relaunched.history.items
+    await relaunched.resumeUnfinished()
+
+    #expect(found.map(\.isUnfinished) == [true])
+    #expect(relaunched.history.items.map(\.text) == ["<32000>"])
+    #expect(relaunched.history.items.map(\.id) == found.map(\.id))
+    #expect(recordings == [])
+    first.coolDown()
+  }
+
+  /// Opening v2t mid-dictation does not take the recording being made for one left unfinished, and Done deletes it
+  /// once its text is in History.
+  @Test func theRecordingBeingMadeIsNotTakenAsUnfinished() async throws {
+    let dictation = try await recordingSavedSoFar(StubSpeech())
+
+    dictation.history.takeKeyboardDictations()
+    #expect(dictation.history.items == [])
+    dictation.stop()
+    dictation.history.takeKeyboardDictations()  // nor while it is transcribed
+    #expect(dictation.history.items == [])
+    try await waitForTheWork(dictation)
+
+    #expect(dictation.history.items.map(\.text) == ["<48000>"])
+    #expect(recordings == [])
+    dictation.coolDown()
+  }
+
+  /// The model fails after Done: the whole recording waits in History, the keyboard is told, and it can be tried again.
+  @Test func aDictationTheAppCannotTranscribeWaitsInHistory() async throws {
+    let speech = StubSpeech()
+    await speech.failDecodes(of: 48_000)
+    defaults.set("asked", forKey: DictationChannel.requestIdKey)
+    let dictation = try await recordingSavedSoFar(speech)
+
+    dictation.stop()
+    try await waitForTheWork(dictation)
+
+    let kept = try #require(dictation.history.items.first)
+    #expect(dictation.history.items.count == 1)
+    #expect(UnfinishedAudio.read(kept.audio ?? "", in: audio)?.count == 48_000)
+    #expect(dictation.resumeErrors[kept.id] != nil)
+    #expect(DictationChannel.takeFailure(of: "another", from: defaults) == false)
+    #expect(DictationChannel.takeFailure(of: "asked", from: defaults))
+    #expect(DictationChannel.takeFailure(of: "asked", from: defaults) == false)  // said once
+    dictation.coolDown()
+  }
+
+  /// iOS ends the app's background time before the text is ready: the dictation waits in History.
+  @Test func runningOutOfBackgroundTimeKeepsTheDictation() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    dictation.start()
+    await speech.holdTheNextDecode()
+    dictation.stop()
+    await speech.waitUntilHeld()
+
+    dictation.backgroundTimeRanOut()
+    await speech.release()
+    try await waitForTheWork(dictation)
+
+    #expect(dictation.history.items.map(\.isUnfinished) == [true])
+    await dictation.resumeUnfinished()
+    #expect(dictation.history.items.map(\.text) == ["<208800> <192000> <231200>"])
+    #expect(recordings == [])
+    dictation.coolDown()
+  }
+
+  /// Turning off Keep the mic ready mid-dictation ends it as Done does.
+  @Test func turningTheMicrophoneOffWhileListeningTypesTheDictation() async throws {
+    let mic = StoppedAudio()
+    let dictation = try service(StubSpeech(), recorder: mic)
+    await dictation.prepareModel()
+    dictation.warmUp()
+    dictation.start()
+
+    dictation.turnOff()
+    try await waitForTheWork(dictation)
+
+    #expect(mic.running == false)
+    #expect(dictation.state == .needsApp)
+    #expect(defaults.string(forKey: DictationChannel.resultKey) == "<208800> <192000> <231200>")
+    #expect(dictation.history.items.count == 1)
+  }
+
+  /// The iPhone is locked when the text is ready: History cannot be written, so the recording stays until the unlock.
+  @Test func textFinishedWhileLockedIsSavedOnUnlock() throws {
+    let file = dir.appending(path: "h.json")
+    let history = History(file: file, audio: audio)
+    let id = UUID()
+    let name = try #require(UnfinishedAudio.write([Float](repeating: 0.1, count: 16_000), id: id, language: "en", in: audio))
+    try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)  // the file cannot be written
+
+    #expect(throws: (any Error).self) { try history.add(Dictation(id: id, text: "said while locked", date: Date(), language: "en"), recording: name) }
+    #expect(history.items.map(\.text) == ["said while locked"])
+    #expect(recordings == [name])
+
+    try FileManager.default.removeItem(at: file)
+    history.unlocked()
+    #expect(History(file: file).items.map(\.text) == ["said while locked"])
+    #expect(recordings == [])
+  }
+
+  /// Cancel while the keyboard records types nothing, and what was said waits in History, as with the app recording.
+  @Test func cancelWhileTheKeyboardRecordsKeepsTheRecording() async throws {
+    let (d, box) = try keyboard(WordsSpeech("hello"))
+
+    d.start()
+    d.cancel()
+
+    let kept = KeyboardDictationInbox.read(from: inbox)
+    #expect(d.state == .idle)
+    #expect(box.texts == [])
+    #expect(kept.map(\.isUnfinished) == [true])
+    #expect(kept.compactMap(\.audio) == recordings)
+    #expect(kept.first.flatMap { UnfinishedAudio.read($0.audio ?? "", in: audio)?.count } == 32_000)
+  }
+
+  /// iOS ends the keyboard while it records: History finds what was saved so far.
+  @Test func aKeyboardIOSEndsWhileRecordingLeavesItsRecording() async throws {
+    let (d, _) = try keyboard(WordsSpeech("hello"), source: RecordingAudio())
+    d.start()
+    try await waitForASave()
+
+    let history = History(file: dir.appending(path: "h.json"), inbox: inbox, audio: audio)
+    history.takeKeyboardDictations()
+
+    #expect(history.items.map(\.isUnfinished) == [true])
+    #expect(history.items.first.flatMap { UnfinishedAudio.read($0.audio ?? "", in: audio)?.count } == 32_000)
+    d.cancel()
+  }
+
+  /// A save that fails is made up for by the next, with nothing missing or twice.
+  @Test func aFailedSaveIsTriedAgain() throws {
+    let tone = (0..<48_000).map { Float($0 % 100) / 100 }
+    let recording = SavedRecording(language: "en", in: audio, every: .zero)
+    recording.save(from: RecordingAudio(tone[..<16_000]))
+    try setWritable(false)
+    recording.save(from: RecordingAudio(tone[..<32_000]))
+    #expect(UnfinishedAudio.read(recording.name, in: audio)?.count == 16_000)
+
+    try setWritable(true)
+    recording.save(from: RecordingAudio(tone[...]))
+
+    let saved = try #require(UnfinishedAudio.read(recording.name, in: audio))
+    #expect(UnfinishedAudio.pcm(saved) == UnfinishedAudio.pcm(tone))
+  }
+
+  /// The disk fills up before Done, so only the start of the recording is on it: the dictation is still one entry.
+  @Test func aRecordingSavedInPartIsNotASecondDictation() async throws {
+    let speech = WordsSpeech("hello", holdLoad: true)
+    let (d, box) = try keyboard(speech, source: RecordingAudio())
+    d.start()
+    try await waitForASave()
+
+    try setWritable(false)
+    d.keyboardClosed()
+    #expect(recordings.first.flatMap { UnfinishedAudio.read($0, in: audio)?.count } == 32_000)  // of 48,000
+    try setWritable(true)
+    await speech.releaseLoad()
+    try await waitUntilIdle(d)
+
+    let history = History(file: dir.appending(path: "h.json"), inbox: inbox, audio: audio)
+    history.takeKeyboardDictations()
+    #expect(box.texts == ["hello"])
+    #expect(history.items.map(\.text) == ["hello"])
+    #expect(recordings == [])
+  }
+
+  /// A recording is never in a device backup.
+  @Test func recordingsAreLeftOutOfBackups() throws {
+    _ = try #require(UnfinishedAudio.write([0.1], id: UUID(), language: "en", in: audio))
+    #expect(try audio.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
   }
 }

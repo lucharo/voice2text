@@ -69,6 +69,15 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
 
 /// One at a time: they get the process's signals.
 @Suite(.serialized) struct EngineTests {
+  @Test func usesTheMicrophoneTheSettingsName() async throws {
+    try await withEngine { desk, _, engine, _ in
+      try Settings.set([("audio.device", "Desk Mic")], in: desk.folder)
+      engine.request(.reload)
+      try await eventually("the new one") { desk.microphone.used == ["", "Desk Mic"] }
+      #expect(desk.ownMicrophone.used.isEmpty, "the wake phrase is heard through the Mac's own")
+    }
+  }
+
   @Test func dictatesUntilItIsStopped() async throws {
     try await withEngine { desk, shelf, engine, running in
       try await desk.dictate(speech(1...1))

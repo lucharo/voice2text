@@ -6,6 +6,35 @@ import SwiftUI
 // start at login), and the dictionary as a page, the way the iPhone app shows it. Every change goes through the
 // menu app's own code (AppState's actions), so the menu and the window stay one path.
 
+/// The microphone to record with, and a line on what stands in for it while it is not connected.
+struct MicrophoneRows: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        let microphones = state.microphones
+        LabeledContent("Microphone") {
+            HStack(spacing: 8) {
+                if microphones.saved == nil {
+                    Text(state.inputDevice.isEmpty ? "System default" : state.inputDevice)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Picker("Microphone", selection: Binding(get: { microphones.selection },
+                                                            set: { state.chooseMicrophone($0) })) {
+                        ForEach(microphones.options, id: \.id) { Text($0.title).tag($0.id) }
+                    }
+                    .labelsHidden()
+                }
+                Button("Sound Settings…") { state.openSoundSettings() }
+            }
+        }
+        if microphones.isMissing {
+            Label("\(microphones.missingName) isn’t connected. v2t uses \(microphones.defaultName ?? "the Mac’s default input") until it is back.",
+                  systemImage: "exclamationmark.triangle")
+                .font(.callout)
+        }
+    }
+}
+
 /// Dictation: the key, hands-free, the microphone, the pill, live words, and a field to try it.
 struct DictationSettingsSection: View {
     @ObservedObject var state: AppState
@@ -17,13 +46,7 @@ struct DictationSettingsSection: View {
             LabeledContent("Hands-free") {
                 Text("Double-tap \(state.hotkeyName), tap again to stop").foregroundStyle(.secondary)
             }
-            LabeledContent("Microphone") {
-                HStack(spacing: 8) {
-                    Text(state.inputDevice.isEmpty ? "System default" : state.inputDevice)
-                        .foregroundStyle(.secondary).lineLimit(1)
-                    Button("Sound Settings…") { state.openSoundSettings() }
-                }
-            }
+            MicrophoneRows(state: state)
             Picker("Pill", selection: Binding(get: { state.pillStyle }, set: { state.choosePill($0) })) {
                 ForEach(AppState.pillStyles, id: \.0) { Text($0.1).tag($0.0) }
             }

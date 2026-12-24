@@ -17,7 +17,7 @@ pill_start=$(grep -n "^/// Near the text cursor is the default" "$repo/v2t/nativ
   sed -n "${pill_start},\$p" "$repo/v2t/native/Voice2Text.swift"
 } > "$build/PillSlice.swift"
 xcrun swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
-  "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "$repo"/v2t/native/dictionary/*.swift \
+  "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "$repo/v2t/native/InputAudio.swift" "$repo"/v2t/native/dictionary/*.swift \
   "$build/PillSlice.swift" "${0:A:h}"/*.swift \
-  -framework AppKit -framework ApplicationServices -framework CloudKit -framework SwiftUI -lsqlite3 -o "$build/window-preview"
+  -framework AppKit -framework ApplicationServices -framework CloudKit -framework CoreAudio -framework SwiftUI -lsqlite3 -o "$build/window-preview"
 "$build/window-preview" --out "$out" --data "$data" "$@"

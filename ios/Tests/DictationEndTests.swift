@@ -70,13 +70,31 @@ final class StoppedAudio: AudioSource, @unchecked Sendable {
   var microphone: Microphone? { nil }
 }
 
+/// A microphone that has given `heard` so far, and the rest at Stop.
+final class RecordingAudio: AudioSource, @unchecked Sendable {
+  let heard: [Float], rest: [Float]
+  init(heard: Int = 32_000, rest: Int = 16_000) {
+    self.heard = [Float](repeating: 0.5, count: heard)
+    self.rest = [Float](repeating: -0.5, count: rest)
+  }
+  init(_ heard: ArraySlice<Float>) { (self.heard, rest) = (Array(heard), []) }
+  private(set) var running = false
+  func warmUp() throws { running = true }
+  func coolDown() { running = false }
+  func begin() {}
+  func end() -> [Float] { heard + rest }
+  func captured(from offset: Int) -> [Float] { Array(heard.dropFirst(offset)) }
+  var level: Float { 0 }
+  var microphone: Microphone? { nil }
+}
+
 /// The clock the service reads, moved on by the test.
 final class TestClock: @unchecked Sendable {
   var now = Date(timeIntervalSince1970: 1_800_000_000)
 }
 
-/// A dictation can always be ended: Cancel after Done, turning the session off, or the session's own expiry
-/// stops the transcription, and nothing it produces afterwards is typed or kept.
+/// A dictation can always be ended: Cancel after Done, or the session ending, stops the transcription, and nothing it
+/// produces afterwards is typed. Cancelled, nothing is kept; ended any other way, its recording waits in History.
 @MainActor struct DictationEndTests {
   let dir = FileManager.default.temporaryDirectory.appending(path: "v2t-end-\(UUID().uuidString)")
   let defaults = UserDefaults(suiteName: "v2t-end-\(UUID().uuidString)")!
@@ -124,6 +142,55 @@ final class TestClock: @unchecked Sendable {
     #expect(dictation.lastText == "")
   }
 
+  var recordings: [String] { (try? FileManager.default.contentsOfDirectory(atPath: dir.appending(path: "audio").path)) ?? [] }
+
+  /// Nothing typed, and `count` dictations waiting in History with their recordings.
+  func expectKeptUnfinished(_ dictation: DictationService, count: Int = 1) {
+    #expect(defaults.string(forKey: DictationChannel.resultKey) == nil)
+    #expect(dictation.history.items.map(\.isUnfinished) == Array(repeating: true, count: count))
+    #expect(Set(recordings) == Set(dictation.history.items.compactMap(\.audio)))
+  }
+
+  /// Another app or a web page opening v2t://dictate does not start a recording; the keyboard, which names the
+  /// request it wrote, does.
+  @Test func onlyTheKeyboardsLinkStartsARecording() async throws {
+    let dictation = try service(StubSpeech())
+    await dictation.prepareModel()
+    defaults.set("asked", forKey: DictationChannel.requestIdKey)
+
+    for link in ["v2t://dictate", "v2t://dictate?request=", "v2t://dictate?request=guessed", "v2t://notes?request=asked"] {
+      dictation.opened(URL(string: link)!)
+      #expect(dictation.state != .listening, "\(link)")
+      #expect(!dictation.cameFromKeyboard, "\(link)")
+    }
+    dictation.opened(DictationChannel.url(request: "asked"))
+
+    #expect(dictation.state == .listening)
+    dictation.coolDown()
+  }
+
+  /// With the mic ready, another app posting the start notification records nothing; the keyboard's request records once.
+  @Test func onlyTheKeyboardsStartRecords() async throws {
+    let dictation = try service(StubSpeech())
+    await dictation.prepareModel()
+    dictation.warmUp()
+    defaults.set("asked", forKey: DictationChannel.requestIdKey)
+
+    dictation.keyboardAskedToStart()
+    #expect(dictation.state == .idle)
+    defaults.set("stale", forKey: DictationChannel.startAskedKey)
+    dictation.keyboardAskedToStart()
+    #expect(dictation.state == .idle)
+
+    DictationChannel.askToStart(in: defaults)
+    dictation.keyboardAskedToStart()
+    #expect(dictation.state == .listening)
+    dictation.stop()
+    dictation.keyboardAskedToStart()  // the same notification again
+    #expect(dictation.state != .listening)
+    dictation.coolDown()
+  }
+
   /// #280: a keyboard that reopens mid-dictation (after a lock or an app switch) times the recording from when the
   /// app began it, which the app writes as it starts listening.
   @Test func startingARecordingWritesWhenItBegan() async throws {
@@ -152,7 +219,7 @@ final class TestClock: @unchecked Sendable {
     dictation.coolDown()
   }
 
-  @Test func turningTheSessionOffWhileTranscribingStopsDecodingAndDeliversNothing() async throws {
+  @Test func theSessionEndingWhileTranscribingStopsDecodingAndKeepsTheRecording() async throws {
     let speech = StubSpeech()
     let dictation = try await transcribingWithTheFirstPieceHeld(speech)
 
@@ -161,7 +228,7 @@ final class TestClock: @unchecked Sendable {
 
     #expect(dictation.state == .needsApp)
     #expect(await speech.decodes == [208_800])
-    expectNothingDelivered(dictation)
+    expectKeptUnfinished(dictation)
   }
 
   /// Cancel while the dictation waits for the model to load: once it loads, nothing is decoded.
@@ -210,7 +277,7 @@ final class TestClock: @unchecked Sendable {
     #expect(dictation.state == .needsApp)
     #expect(dictation.warmUntil == nil)
     #expect(await speech.decodes == [208_800])
-    expectNothingDelivered(dictation)
+    expectKeptUnfinished(dictation)
   }
 
   /// Positive control for the stubs: left alone, the same dictation is transcribed and typed.
@@ -403,9 +470,9 @@ final class TestClock: @unchecked Sendable {
     #expect(dictation.history.items.count == 1)
   }
 
-  /// Turning the session off stops every dictation still transcribing: one cancelled while recording too, after a
+  /// The session ending stops every dictation still transcribing: one cancelled while recording too, after a
   /// newer one has stopped (#378).
-  @Test func turningTheSessionOffStopsADictationCancelledBeforeTheLatest() async throws {
+  @Test func theSessionEndingStopsADictationCancelledBeforeTheLatest() async throws {
     let speech = StubSpeech()
     let dictation = try service(speech)
     await dictation.prepareModel()
@@ -420,7 +487,7 @@ final class TestClock: @unchecked Sendable {
 
     #expect(await speech.decodes == [208_800])  // the cancelled one's other pieces, and the latest, never decode
     #expect(dictation.pendingTranscriptions == 0)
-    expectNothingDelivered(dictation)
+    expectKeptUnfinished(dictation, count: 2)
   }
 
   /// A dictation cancelled while recording keeps its place when a newer one is cancelled after Done and iOS then

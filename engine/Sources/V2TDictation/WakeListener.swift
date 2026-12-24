@@ -27,7 +27,7 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
   /// Speech being written down, the last that came meanwhile, and what opened with the phrase, which may be another by now.
   private var checking: SpeechFinder.Speech?, waiting: SpeechFinder.Speech?, begun: (speech: SpeechFinder.Speech, phrase: String)?
   /// Who records the dictation the phrase started.
-  private var hear: (@Sendable ([Float]) -> Void)?, switched: (@Sendable (String) -> Void)?
+  private var hear: (@Sendable ([Float]) -> Void)?, switched: (@Sendable (String?) -> Void)?
 
   /// `begin` starts a dictation that records from here, unless another goes on. `changed` hears how the listening goes.
   init(
@@ -67,7 +67,7 @@ final class WakeListener: AudioInput, @unchecked Sendable {  // what changes is 
 
   // MARK: AudioInput, for the dictation
 
-  func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String) -> Void) throws -> String {
+  func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String?) -> Void) throws -> String {
     try queue.sync {
       guard state == .listening else { throw Closed() }
       if let begun {
