@@ -295,6 +295,34 @@ import V2TCore
     }
   }
 
+  @Test func asksAMicrophoneThatRefusedOnceAgain() async throws {
+    try await withDesk { desk in
+      desk.mac.bringToFront("Terminal")  // where a dictation is not cleaned
+      desk.microphone.fail("busy", times: 1)
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted == [text(1...1)] && desk.microphone.startsAsked == 2)
+      #expect(desk.microphone.openAfterStops == [0, 0], "closed before the second try")
+    }
+  }
+
+  @Test func undoWithoutAMicrophoneWritesWhatWasSaidBefore() async throws {
+    try await withDesk { desk in
+      desk.mac.bringToFront("Terminal")  // where a dictation is not cleaned
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      desk.hand.escape()
+      try await desk.reaches("cancelled")
+      desk.hand.release()
+
+      desk.microphone.fail("no access")
+      desk.hand.undo()
+      try await eventually("it is pasted") { desk.mac.pasted == [text(1...1)] }
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(text(1...1)), "outcome": "pasted"])
+    }
+  }
+
   @Test func sendsTheUserToSettingsOnceForAMicrophoneThatGivesNothing() async throws {
     try await withDesk { desk in
       desk.microphone.fail("no access")
@@ -363,6 +391,7 @@ import V2TCore
       try "Qwen\n".write(to: desk.folder.dictionary, atomically: true, encoding: .utf8)
       _ = try Recordings(in: desk.folder).keep([0.1], from: Date(), count: 1)
       desk.use(desk.equipment(settings))
+      try await eventually("those there are go at once") { Recordings(in: desk.folder).all().isEmpty }
       desk.mac.bringToFront("Terminal")
       try await desk.dictate(speech(1...1))
       try await desk.reaches("idle")
@@ -370,6 +399,21 @@ import V2TCore
       #expect(try desk.rows().isEmpty && Recordings(in: desk.folder).all().isEmpty)
       #expect(await desk.listener.favoured == [])
       #expect(desk.mac.events == ["pause music", "resume music"])
+    }
+  }
+
+  @Test func keepsNoAudioOnceThatIsTurnedOffWhileItRecords() async throws {
+    try await withDesk { desk in
+      try await desk.hold()
+      desk.microphone.send(speech(1...1))
+      var settings = Settings()
+      settings.keepLastAudio = false
+      desk.use(desk.equipment(settings))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      try desk.expect(["outcome": "pasted"])
+      let recordings = Recordings(in: desk.folder)
+      #expect(recordings.all().isEmpty && !FileManager.default.fileExists(atPath: recordings.last.path))
     }
   }
 
@@ -494,5 +538,37 @@ import V2TCore
     #expect(take.hear(block) == 0.5)
     #expect(take.hear([Float](repeating: 0, count: 320)) == 0)
     #expect(take.audio().count == 960 && take.audio(from: 950).count == 10 && take.audio(from: 2000) == [])
+  }
+
+  @Test func aHotkeyThatStaysOffIsToldOnceUntilItIsBack() async throws {
+    try await withDesk { desk in
+      try await desk.reaches("idle")
+      let gone = "notify v2t: the hotkey does not work"
+      for _ in 1...4 { desk.recorder.hotkey(isOn: false) }
+      desk.recorder.hotkey(isOn: true)  // a blip
+      for _ in 1...4 { desk.recorder.hotkey(isOn: false) }
+      desk.recorder.report("until here")
+      try await eventually("it checked") { desk.status["warning"] == "until here" }
+      #expect(desk.status["state"] == "idle" && desk.mac.events == [])
+      for _ in 1...9 { desk.recorder.hotkey(isOn: false) }
+      try await desk.reaches("error")
+      desk.recorder.hotkey(isOn: true)
+      try await desk.reaches("idle")
+      #expect(desk.mac.events == [gone])
+    }
+    try await withDesk { desk in  // another error stays
+      let load = Gate(), problem: JSONValue = "The speech model did not load: no disk"
+      desk.use(desk.equipment(speech: Task { await load.pass(); throw Failed(description: "no disk") }))
+      try await eventually("it loads") { desk.status["stt_loading"] == true }
+      for _ in 1...9 { desk.recorder.hotkey(isOn: false) }
+      try await desk.reaches("error")
+      await load.open()
+      try await eventually("its load failed") { desk.status["error"] == problem }
+      desk.recorder.hotkey(isOn: true)
+      let isChecked = Gate()
+      desk.whenDone { Task { await isChecked.open() } }
+      await isChecked.pass()
+      #expect(desk.status["error"] == problem)
+    }
   }
 }

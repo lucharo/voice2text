@@ -35,6 +35,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   /// Until then the second tap of two may come.
   private var tapEnds = DispatchTime.now()
   private var state = State.idle, problem = "", warning = "", partial = "", notice = "", hasOpenedSettings = false
+  private var checksWithoutKeys = 0
 
   /// `ownMicrophone` is the Mac's own, to listen for the wake phrase with. `keys` are asked for while v2t runs.
   public init(
@@ -59,6 +60,16 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   /// Dictation `id` is over; false where it was cancelled, and then nothing may be pasted.
   func isOver(_ id: Int) -> Bool { keys()?.end(id) ?? false }
 
+  /// Keeps a dictation's audio as the settings are now, not as when it began: turned off meanwhile, none may be left.
+  func keep(_ samples: [Float], from date: Date) throws -> URL? {
+    try queue.sync { try recordings.keep(samples, from: date, count: equipment.settings.recordingsKept) }
+  }
+
+  /// Names a kept recording after its history row, unless it was deleted since.
+  func name(_ file: URL, after row: Int64) throws {
+    try queue.sync { if FileManager.default.fileExists(atPath: file.path) { try recordings.name(file, after: row) } }
+  }
+
   /// Call it now and then.
   func keepOn() { wake.keepOn() }
 
@@ -71,6 +82,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       let old = equipment
       equipment = make(old, writing)
       if equipment.notice != old.notice { warning = equipment.notice }
+      if equipment.settings.recordingsKept == 0 { recordings.deleteAll() }  // now, not at the next dictation
       // one replaced before any dictation used it need not load any more
       if old.speech != equipment.speech, old.speech != inUse?.speech { old.speech.cancel() }
       if old.cleaner != equipment.cleaner, old.cleaner != inUse?.cleaner { old.cleaner?.cancel() }
@@ -99,7 +111,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   }
 
   private func loaded(_ problem: String?) {
-    if state == .idle, let problem { return publish(.error, problem) }
+    if let problem, state == .idle || self.problem == Self.noKeys { return publish(.error, problem) }
     publish(state, self.problem)  // which no longer says it loads
   }
 
@@ -133,6 +145,29 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       if state == .idle { publish(.idle) }
     }
   }
+
+  /// Whether keys reached v2t at this check, one a second. Says so once where they stay away: v2t would look ready while
+  /// no key does anything (`_keep_hotkey_on` in v2t/app.py).
+  func hotkey(isOn: Bool) {
+    queue.async { [self] in
+      let wasGone = checksWithoutKeys >= Self.keysAreGone
+      checksWithoutKeys = isOn ? 0 : checksWithoutKeys + 1
+      if isOn {
+        if wasGone, state == .error, problem == Self.noKeys { publish(.idle) }  // another error stays
+      } else if checksWithoutKeys >= Self.keysAreGone {
+        if !wasGone {
+          log("The hotkey listener does not stay on. \(Self.noKeys)")
+          desktop.notify("v2t: the hotkey does not work", Self.noKeys)
+        }
+        if state == .idle { publish(.error, Self.noKeys) }
+      }
+    }
+  }
+  private static let keysAreGone = 5
+  private static let noKeys = """
+    macOS lets no key through to v2t. Quit v2t and open it again; if that does not help, turn it off and on under System \
+    Settings, Privacy & Security, Accessibility.
+    """
 
   /// The end: what is being recorded is dropped, what was released is still pasted.
   func finish() async {
@@ -203,8 +238,8 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     // one the wake phrase started comes back where it was, unless v2t no longer listens there
     let isWoken = phrase != nil || (earlier?.phrase != nil && waking == .listening)
     let new = Take(id, app: desktop.frontApp(), from: isWoken ? wake : microphone, phrase: phrase, after: earlier)
-    do {
-      let name = try new.input.start(
+    func start() throws -> String {
+      try new.input.start(
         hear: { [live, keys] in
           if let level = new.hear($0) { live.level(level) }
           if new.hasFallenSilent(with: $0) { keys()?.fallSilent(id) }
@@ -213,9 +248,25 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
           guard let self else { return }
           queue.async { self.moved(new, to: name) }
         })
+    }
+    do {
+      let name: String
+      do { name = try start() } catch {
+        // a Bluetooth headset that changes how it works can refuse once, and the devices are read again at the next try
+        log("Could not open the microphone (\(error)); trying once more")
+        new.input.stop(keepOpenFor: 0)
+        Thread.sleep(forTimeInterval: Self.reopenWait)
+        name = try start()
+      }
       new.note { $0.microphone = name }
       if isWoken { new.endOnSilence(of: equipment.settings.wakeSilenceSeconds, floor: wake.floor) }
       take = new
+    } catch where earlier != nil {
+      // Undo: what was said before the cancel is written as it is, rather than lost with the microphone
+      log("Could not open the microphone (\(error)); writing what was said before the cancel")
+      take = new
+      show()
+      stop()
     } catch {
       take = nil
       _ = isOver(id)
@@ -224,6 +275,9 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       openMicrophoneSettings()
     }
   }
+
+  /// Before the microphone is asked again: as long as Python's engine waits for the last close.
+  static let reopenWait = 0.3
 
   private func show() {
     guard let take, !take.facts.isShown else { return }

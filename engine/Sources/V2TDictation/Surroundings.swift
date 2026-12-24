@@ -48,8 +48,8 @@ public protocol HotkeySource: AnyObject, Sendable {
   func start() -> Bool
   /// Returns once the commands of every key until then are given.
   func stop()
-  /// Hears them again where macOS stopped that without saying so.
-  func keepOn()
+  /// Hears them again where macOS stopped that without saying so. False where it had.
+  func keepOn() -> Bool
   /// Another hotkey, once nothing is recorded or written.
   func use(_ hotkey: Hotkey)
   func undo()

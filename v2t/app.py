@@ -79,6 +79,13 @@ MIC_REOPEN_WAIT_S = 0.3
 # turned back on (proved with a 2.5 s callback on macOS 26: off for good without the
 # re-enable, keys back at once with it). A handler slower than this is logged.
 SLOW_KEY_S = 0.25
+# A listener found off this many checks in a row (4 a second) does not come back by itself: in two
+# months of logs 33 of 36 were back within 2 checks, and the others stayed off until v2t was reopened.
+HOTKEY_OFF_CHECKS = 20
+HOTKEY_OFF = (
+    "macOS lets no key through to v2t. Quit v2t and open it again; if that does not help, turn it off and on "
+    "under System Settings, Privacy & Security, Accessibility."
+)
 # How long an Esc on the tap waits for the lifecycle lock before queueing its cancel:
 # more than a paste holds it (0.31 s in the log while the restore below ran inside it).
 ESC_LOCK_WAIT_S = 0.5
@@ -312,7 +319,6 @@ def _listener(
                 return True
             recover_shortcut()
             Quartz.CGEventTapEnable(tap, True)
-            logger.warning("The hotkey listener was off; turned it back on")
             return False
 
     options = {}
@@ -1103,7 +1109,7 @@ class VoiceToText:
         self.short_windows = None  # adds Core ML's shorter windows once the model is in use (coreml.ShortWindows)
         self.stop_exit = False  # _handle_signal raised SystemExit to stop (not a load error)
         self.cleanup_failed = ""  # why that load failed: dictations in hand are kept, not pasted
-        self.state = ""  # the last state published by _set_state
+        self.state = self.error = ""  # the last ones published by _set_state
         self.latched = False  # hands-free recording after a double-tap
         self.trigger = "hold"  # hold | latched | wake: how the current recording started
         self.job_frames = None  # the recording being transcribed: its Capture says how it started, once it stopped
@@ -1148,6 +1154,7 @@ class VoiceToText:
         self.kept_audio_ts: str | None = None  # UTC ISO timestamp shared with its history row
         self.park_timer: threading.Timer | None = None
         self.warning = ""  # about the last dictation, shown until the next one
+        self.hotkey_off_checks = 0  # in a row that found the hotkey listener off
         self.shown = False  # the recording is past the hold threshold and visible
         self.chorded = False  # the hotkey was part of a shortcut, not a dictation
         self.hold_timer: threading.Timer | None = None
@@ -1269,7 +1276,7 @@ class VoiceToText:
             if partial:  # what the streaming recogniser has heard so far
                 status["words"] = len(partial.split())
                 status["partial"] = _tail(partial)
-            self.state = state
+            self.state, self.error = state, clean_error
             config.write_status(status)
             self._send_live(status)
 
@@ -1513,6 +1520,7 @@ class VoiceToText:
             self.missing_input_told = False  # the next recording opens the new choice: _devices_current sees to it
         if any(name.startswith("wake_") for name in changed):
             self._start_wake()  # on, off, or listening for a new phrase
+        self._drop_kept_audio()
         with self.lifecycle_lock:
             self.reloading = False
         self._set_state("idle")
@@ -2187,29 +2195,29 @@ class VoiceToText:
         )
         return resample_runs(audio, runs, expected)
 
+    def _drop_kept_audio(self) -> bool:
+        """With the settings keeping no recordings, delete those there are; whether they keep none. Called at each
+        dictation, at the start and as the settings change: who turns them off expects them gone, not at the next one."""
+        if self.cfg.keeps_audio:
+            return False
+        try:
+            config.delete_recordings()
+        except OSError as error:
+            logger.warning(f"Could not delete the kept recordings: {error}")
+        self.kept_audio = None
+        self.kept_audio_ts = None
+        return True
+
     def _keep_audio(self, audio: np.ndarray) -> None:
         """Keep the last `keep_audio_count` recordings in run/recordings/ (owner-only,
         tagged with the history row id once recorded) and hardlink the latest as
         run/last-recording.wav, so any recent dictation that came out cut or wrong can
         be transcribed again with `v2t transcribe`. Never fatal."""
+        if self._drop_kept_audio():
+            return
         last_path = config.last_audio_path()
         rec_dir = config.recordings_dir()
-        keep_count = self.cfg.keep_audio_count if self.cfg.keep_last_audio else 0
-        if keep_count <= 0:
-            last_path.unlink(missing_ok=True)
-            if rec_dir.is_dir():
-                for entry in rec_dir.iterdir():
-                    if entry.is_file() and (
-                        entry.suffix == ".wav" or entry.name.endswith(".wav.tmp")
-                    ):
-                        entry.unlink(missing_ok=True)
-                try:
-                    rec_dir.rmdir()
-                except OSError:
-                    pass
-            self.kept_audio = None
-            self.kept_audio_ts = None
-            return
+        keep_count = self.cfg.keep_audio_count
         temp_path = None
         last_temp = last_path.with_suffix(".wav.tmp")
         try:
@@ -3822,6 +3830,7 @@ class VoiceToText:
         signal.signal(signal.SIGUSR1, self.request_undo)
         try:
             self._engine_activity = priority.begin_activity("Voice2Text push-to-talk engine")
+            self._drop_kept_audio()
             self.warmup()
             self.startup_complete = True
             self._set_state("idle")
@@ -3855,7 +3864,7 @@ class VoiceToText:
                     self._check_input()
                     self._reopen_wake()
                     self._take_wake_candidate()
-                    getattr(listener, "ensure_enabled", lambda: True)()
+                    self._keep_hotkey_on(listener)
                     if self._should_restart_for_microphone():
                         self._restart_for_microphone()
                     if self._begin_reload():
@@ -3876,6 +3885,25 @@ class VoiceToText:
             raise
         finally:
             self.shutdown()
+
+    def _keep_hotkey_on(self, listener) -> None:
+        """Turn the hotkey listener back on if macOS turned it off, and say so once if it does not stay on: without
+        that, v2t looked ready for a day while no key reached it."""
+        if getattr(listener, "ensure_enabled", lambda: True)():
+            if self.hotkey_off_checks >= HOTKEY_OFF_CHECKS:
+                logger.info("The hotkey listener is on again")
+                if self.state == "error" and self.error == HOTKEY_OFF:  # another error stays
+                    self._set_state("idle")
+            self.hotkey_off_checks = 0
+            return
+        self.hotkey_off_checks += 1
+        if self.hotkey_off_checks == 1:
+            logger.warning("The hotkey listener was off; turned it back on")
+        elif self.hotkey_off_checks == HOTKEY_OFF_CHECKS:
+            logger.error(f"The hotkey listener does not stay on. {HOTKEY_OFF}")
+            _notify("v2t: the hotkey does not work", HOTKEY_OFF)
+        if self.hotkey_off_checks >= HOTKEY_OFF_CHECKS and self.state == "idle":
+            self._set_state("error", HOTKEY_OFF)
 
     def _handle_signal(self, signum=None, _frame=None):
         if self.stopping:

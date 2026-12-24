@@ -556,6 +556,11 @@ def cmd_config(argv: list[str]) -> int:
             p.error("usage: v2t config set SECTION.KEY VALUE [SECTION.KEY VALUE ...]")
         pairs = list(zip(a.set[1::2], a.set[2::2]))
         cfg = config.set_values(pairs)
+        if not cfg.keeps_audio:  # now, whether or not an engine runs
+            try:
+                config.delete_recordings()
+            except OSError as error:
+                raise SystemExit(f"Saved, but the kept recordings could not be deleted: {error}") from None
         if not a.json:
             eff = config.settings(cfg)
             for setting, _ in pairs:

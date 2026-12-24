@@ -2368,6 +2368,35 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
         self.assertFalse(kept.with_suffix(".wav.tmp").exists())
 
+    def test_turning_off_kept_recordings_deletes_them_at_once(self):
+        config.ensure_dirs()
+        for setting, value in (("behavior.keep_last_audio", False), ("behavior.keep_audio_count", 0)):
+            voice, _events, _states = self._running_voice()
+            voice._keep_audio(np.zeros((8, 1), dtype=np.float32))
+            self._apply(voice, **{"behavior.save_history": False})
+            self.assertEqual(len(config.kept_recordings()), 1, "another setting deletes nothing")
+
+            self._apply(voice, **{setting: value})
+
+            self.assertEqual((config.kept_recordings(), config.last_audio_path().exists()), ([], False), setting)
+            config.set_value("behavior.keep_last_audio", "true")
+
+    def test_turning_off_kept_recordings_deletes_them_with_no_engine_running(self):
+        config.ensure_dirs()
+        kept = config.recordings_dir() / "2026-12-24T10-00-00Z-1.wav"
+        for setting, value in (("behavior.keep_last_audio", "false"), ("behavior.keep_audio_count", "0")):
+            config.recordings_dir().mkdir(parents=True, exist_ok=True)
+            for path in (kept, config.last_audio_path()):
+                path.write_bytes(b"RIFF")
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.cmd_config(["set", "behavior.save_history", "false"])
+                self.assertTrue(kept.exists(), "another setting deletes nothing")
+
+                cli.cmd_config(["set", setting, value])
+
+                self.assertEqual((kept.exists(), config.last_audio_path().exists()), (False, False), setting)
+                cli.cmd_config(["set", "behavior.keep_last_audio", "true"])
+
     def test_keep_last_audio_off_writes_no_wav_and_removes_an_old_one(self):
         lock = config.acquire_instance_lock()
         self.addCleanup(lock.close)
@@ -9344,6 +9373,30 @@ class V2TSmokeTests(unittest.TestCase):
         enabled[0] = False
         self.assertFalse(listener.ensure_enabled())
         self.assertEqual(calls, [("enable", "TAP", True)])
+
+    def test_a_hotkey_that_stays_off_is_told_once_until_it_is_back(self):
+        lock = config.acquire_instance_lock()
+        self.addCleanup(lock.close)
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice._set_state("idle")
+        on = types.SimpleNamespace(ensure_enabled=lambda: True)
+        off = types.SimpleNamespace(ensure_enabled=lambda: False)
+
+        def check(listener, times):
+            with (mock.patch.object(app, "_notify") as notify, mock.patch.object(app.logger, "warning") as warning,
+                  mock.patch.object(app.logger, "error") as error):
+                for _ in range(times):
+                    voice._keep_hotkey_on(listener)
+            status = config.read_status()
+            return notify.call_count, warning.call_count, error.call_count, status["state"], status["error"]
+
+        self.assertEqual(check(off, 2), (0, 1, 0, "idle", ""), "macOS turned it off for a moment")
+        self.assertEqual(check(on, 1), (0, 0, 0, "idle", ""))
+        self.assertEqual(check(off, 4 * 3600), (1, 1, 1, "error", app.HOTKEY_OFF), "an hour: told once, logged twice")
+        self.assertEqual(check(on, 1), (0, 0, 0, "idle", ""))
+        voice._set_state("error", "the microphone is gone")
+        check(off, 40)
+        self.assertEqual(check(on, 1), (0, 0, 0, "error", "the microphone is gone"), "another error stays")
 
     def test_the_fn_key_is_a_modifier_for_the_listener(self):
         class KeyCode:

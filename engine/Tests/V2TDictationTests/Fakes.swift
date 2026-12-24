@@ -75,17 +75,24 @@ final class Microphone: AudioInput, @unchecked Sendable {
   private let lock = NSLock()
   private var name: String
   private var hear: (@Sendable ([Float]) -> Void)?, switched: (@Sendable (String) -> Void)?
-  private var problem: String?, stops: [Double] = [], uses: [String] = [], other: String?
+  private var problem: String?, failures = 0, starts = 0, stops: [Double] = [], uses: [String] = [], other: String?
 
   init(_ name: String = "Studio Display") { self.name = name }
 
   var isOpen: Bool { lock.withLock { hear != nil } }
   var openAfterStops: [Double] { lock.withLock { stops } }
-  func fail(_ problem: String?) { lock.withLock { self.problem = problem } }
+  /// How often v2t has asked it to start.
+  var startsAsked: Int { lock.withLock { starts } }
+  /// Fails the next `times` starts, or every one.
+  func fail(_ problem: String?, times: Int = .max) { lock.withLock { (self.problem, failures) = (problem, times) } }
 
   func start(hear: @escaping @Sendable ([Float]) -> Void, switched: @escaping @Sendable (String) -> Void) throws -> String {
     try lock.withLock {
-      if let problem { throw Failed(description: problem) }
+      starts += 1
+      if let problem, failures > 0 {
+        failures -= 1
+        throw Failed(description: problem)
+      }
       (self.hear, self.switched) = (hear, switched)
       return name
     }
@@ -198,7 +205,7 @@ final class Hand: HotkeySource, @unchecked Sendable {
     }
   }
   func stop() { lock.withLock { isHeard = false } }
-  func keepOn() {}
+  func keepOn() -> Bool { lock.withLock { isAllowed } }
   func use(_ hotkey: Hotkey) { lock.withLock { keys.use(hotkey) } }
   func undo() { perform(lock.withLock { keys.undo(at: now) }) }
   func wake() -> Bool {

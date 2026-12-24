@@ -40,6 +40,7 @@ struct ConfigCommand: ParsableCommand {
 
     let changes = stride(from: 1, to: change.count, by: 2).map { (setting: change[$0], value: change[$0 + 1]) }
     let settings = try changes.isEmpty ? Settings.read(in: folder) : Settings.set(changes, in: folder), values = settings.values
+    if !changes.isEmpty, settings.recordingsKept == 0 { Recordings(in: folder).deleteAll() }  // no engine need run for it
     if json { return console.say(try Self.json(settings, for: console)) }
     if changes.isEmpty {
       console.say("\n[effective config]")

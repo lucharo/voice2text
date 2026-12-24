@@ -39,7 +39,7 @@ public final class Engine: Sendable {
     let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
     timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(500))
     timer.setEventHandler { [keys, recorder] in
-      keys.keepOn()
+      recorder.hotkey(isOn: keys.keepOn())
       recorder.keepOn()
     }
     timer.activate()
