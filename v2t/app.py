@@ -33,9 +33,10 @@ import sounddevice as sd
 from loguru import logger
 from scipy.io import wavfile
 
-from . import backends, config, permissions, priority, wake
+from . import backends, config, mic, permissions, priority, wake
 from .config import Config
 from .hotkeys import Shortcut, ShortcutPress, parse_shortcut
+from .mic import PropertyAddress as _PropertyAddress
 
 
 MIC_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -410,10 +411,6 @@ def level_warning(levels: dict, audio_s: float, device: str | None) -> str:
         f"{levels['loud_frac']:.0%} of {audio_s:.0f}s (peak {levels['peak']:.2f}). "
         "Check System Settings → Sound → Input."
     )
-
-
-class _PropertyAddress(ctypes.Structure):
-    _fields_ = [("selector", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("element", ctypes.c_uint32)]
 
 
 _core_audio = None
@@ -1473,12 +1470,25 @@ class VoiceToText:
 
     def _end_capture(self) -> None:
         """Stop taking frames. The stream itself stops later, on its own thread, so
-        this is what guarantees the last block is in `frames` before they are read."""
+        this is what guarantees the last block is in `frames` before they are read:
+        sound the microphone already gave waits in the stream's buffer (mic.py)."""
+        if self.recording:
+            self._drain_microphone()
         with self.frames_lock:
             self.recording = False
             self.wake_meter = None
             if self.wake is not None:
                 self.wake.forward = None  # its blocks fed only the dictation the phrase started
+
+    def _drain_microphone(self) -> None:
+        """Take what the recording's microphone has given and nothing has read yet."""
+        try:
+            if self.from_listener and self.wake is not None:
+                self.wake.flush()
+            elif self.stream is not None:
+                self.stream.drain()
+        except Exception as error:
+            logger.warning(f"Could not read the microphone: {error}")
 
     def _send_level(self, block: np.ndarray) -> None:
         """Send the input level (RMS, full scale 1) to the pill's waveform.
@@ -1577,7 +1587,7 @@ class VoiceToText:
         # named afresh for each stream this opens: a dictation the phrase started set the Mac's own mic's name
         self.input_device = _default_input_name()
         refreshed_at = time.perf_counter()
-        self.stream = sd.InputStream(
+        self.stream = mic.InputStream(
             samplerate=self.cfg.sample_rate,
             channels=1,
             dtype="float32",
@@ -1608,6 +1618,7 @@ class VoiceToText:
             try:
                 if reuse:  # the first tap of a double tap left it open: take frames again
                     self._end_park()
+                    self._drain_microphone()  # heard since that tap: not part of this recording
                     self.open_phases = None
                     with self.frames_lock:
                         self.recording = True
@@ -2700,7 +2711,9 @@ class VoiceToText:
         def silent():  # bound to this meter: a late call never ends another recording (one restored by Undo)
             threading.Thread(target=self._wake_silence, args=(meter,), name="v2t-wake-silence", daemon=True).start()
 
-        meter = self.wake_meter = wake.SilenceMeter(floor_db, self.cfg.wake_silence_s, silent)
+        meter = self.wake_meter = wake.SilenceMeter(
+            floor_db, self.cfg.wake_silence_s, silent, rate=self.cfg.sample_rate
+        )
 
     def _record_from(self, source: tuple[wake.Listener, wake.Resampler], show: bool, resume) -> None:
         """Start a recording fed by the wake listener's stream instead of opening one (see _start_from_wake)."""
