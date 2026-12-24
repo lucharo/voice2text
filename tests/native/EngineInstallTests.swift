@@ -94,6 +94,33 @@ struct EngineInstallTests {
         EngineProgram.useSwift(false, defaults: defaults)
         check(EngineProgram.chosen(python: "/tool/python", held: held, defaults: defaults) == python, "and back")
 
+        // 6. After an update the app opens again once the old one has gone, also when macOS refuses at first.
+        let opened = bundle.appendingPathComponent("opened").path, open = bundle.appendingPathComponent("open").path
+        func reopen(_ command: [String], refusals: Int, waitingFor pid: pid_t = 0) -> [String] {
+            try? FileManager.default.removeItem(atPath: opened)
+            let script = "#!/bin/sh\necho \"$1\" >> '\(opened)'\n[ $(wc -l < '\(opened)') -gt \(refusals) ]\n"
+            FileManager.default.createFile(atPath: open, contents: Data(script.utf8), attributes: [.posixPermissions: 0o755])
+            let gone = pid == 0 ? pid_t(Int32.max) : pid  // no process has the highest number
+            let arguments = Relaunch.arguments(waitingFor: gone, app: "/A b.app", command: command, open: open)
+            let shell = Process()
+            shell.executableURL = URL(fileURLWithPath: arguments[0])
+            shell.arguments = Array(arguments.dropFirst())
+            try! shell.run()
+            shell.waitUntilExit()
+            return ((try? String(contentsOfFile: opened, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        check(reopen([open, "/A b.app"], refusals: 0) == ["/A b.app"], "opened once when macOS agrees")
+        check(reopen([open, "/A b.app"], refusals: 2) == Array(repeating: "/A b.app", count: 3), "asked again until macOS agrees")
+        check(reopen(["/usr/bin/false"], refusals: 0) == ["/A b.app"], "a failed swap still opens the app")
+        let old = Process()
+        old.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        old.arguments = ["1"]
+        try! old.run()
+        let marker = bundle.appendingPathComponent("running").path
+        let ask = "kill -0 \(old.processIdentifier) 2>/dev/null && touch '\(marker)'; true"
+        _ = reopen(["/bin/sh", "-c", ask], refusals: 0, waitingFor: old.processIdentifier)
+        check(!FileManager.default.fileExists(atPath: marker), "nothing runs before the old app has gone")
+
         print("EngineInstallTests: all passed")
     }
 }

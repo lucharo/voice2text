@@ -892,8 +892,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// teardown of this app's process group does not take it along, and it needs no
     /// engine: a relaunch into an app brew replaced works before v2t is installed.
     private func relaunchApp(_ command: [String], program: EngineProgram?) {
-        let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.5; done; shift; exec \"$@\""
-        let arguments = ["/bin/sh", "-c", script, "sh", String(getpid())] + command
+        let arguments = Relaunch.arguments(waitingFor: getpid(), app: Bundle.main.bundlePath, command: command)
         let environment = (program.map(engineEnvironment) ?? ProcessInfo.processInfo.environment).map { "\($0)=\($1)" }
         let log = home.appendingPathComponent("run/v2t.log").path
         guard Self.spawnInOwnSession(arguments, environment: environment, log: log) else {

@@ -6744,6 +6744,14 @@ class V2TSmokeTests(unittest.TestCase):
 
         self.assertEqual((bundle / "Contents/MacOS/Voice2Text").read_text(), "original")
 
+    def test_a_swapped_app_that_macos_will_not_open_fails_so_the_opening_is_tried_again(self):
+        run = subprocess.run
+        with (
+            mock.patch.object(update.subprocess, "run", side_effect=lambda _, **options: run(["false"], **options)),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            update._open_app(Path("/Applications/Voice2Text.app"))
+
     def test_update_in_a_terminal_prints_stage_and_swap_for_direct_app(self):
         output = io.StringIO()
         with (
