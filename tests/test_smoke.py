@@ -937,6 +937,56 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual([(frames, status) for _block, frames, _time, status in blocks], [(160, "input overflow")])
         self.assertEqual([str(call.args[0]) for call in warning.call_args_list], ["Could not read the microphone: gone"])
 
+    def _held_read(self, opened):
+        """A read of the microphone opened last that returns only once the returned event is set."""
+        reading, release = app.threading.Event(), app.threading.Event()
+        self.addCleanup(release.set)
+        block = np.ones((160, 1), dtype=np.float32)
+        opened[-1].arrive(block)
+        opened[-1].read = lambda _frames: (reading.set(), release.wait(10), (block, False))[-1]
+        return reading, release
+
+    def test_the_microphone_is_neither_stopped_nor_freed_during_a_read(self):
+        opened = self._streams()
+        for action in ("stop", "close"):
+            with self.subTest(action), mock.patch.object(mic, "READ_WAIT_S", 0):
+                stream = mic.InputStream(samplerate=16_000, callback=mock.Mock())
+                reading, release = self._held_read(opened)
+                ended = app.threading.Event()
+                setattr(opened[-1], action, ended.set)
+                threads = [app.threading.Thread(target=call) for call in (stream.drain, getattr(stream, action))]
+                threads[0].start()
+                self.assertTrue(reading.wait(5))
+                threads[1].start()
+
+                during_the_read = ended.wait(0.2)
+                release.set()
+
+                self.assertEqual((during_the_read, ended.wait(5)), (False, True))
+                for thread in threads:
+                    thread.join(5)
+
+    def test_a_microphone_read_that_never_returns_restarts_the_engine(self):
+        config.ensure_dirs()
+        opened = self._streams()
+        voice = app.VoiceToText(config.Config(cleanup_enabled=False))
+        voice.start_recording(show=False)
+        reading, release = self._held_read(opened)
+        reader = app.threading.Thread(target=voice.stream.drain)
+        reader.start()
+        self.assertTrue(reading.wait(5))
+
+        with mock.patch.object(mic, "READ_WAIT_S", 0), mock.patch.object(app, "MIC_STUCK_S", 0.0):
+            voice.cancel_recording()
+            voice.cancelled_audio = None  # its Undo has lapsed
+            closed = voice._await_mic_closed(0.2)
+            restarts = voice._should_restart_for_microphone()
+
+        self.assertEqual((closed, restarts), (False, True))
+        release.set()
+        reader.join(5)
+        self.assertTrue(voice._await_mic_closed(5), "a read that does return lets the microphone close")
+
     def test_a_long_buffer_does_not_make_the_microphones_own_blocks_long(self):
         # PortAudio asks CoreAudio for blocks of 4096 frames with it, and the end of a dictation would wait in one
         blocks = {7: 4096, 9: 256}  # the microphone it opened, and another
