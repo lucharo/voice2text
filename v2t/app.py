@@ -143,8 +143,10 @@ STANDARD_RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 # long the pill then names the new one.
 INPUT_CHECK_S = 0.5
 NOTICE_S = 4.0
-# Audio quieter than this throughout came from a microphone that gives nothing: a working one hears its room.
+# A recording quieter than this throughout came from a microphone that gives nothing (a working one hears its
+# room), and after how long of that the pill says so. A Bluetooth headset takes up to 2 s to give its first sound.
 DEAD_PEAK = 1e-4
+DEAD_INPUT_S = 3.0
 # How long a stream whose microphone went may take to follow macOS to another before
 # v2t opens one itself. The one seen to follow took about a second (#241).
 INPUT_FOLLOW_S = 1.5
@@ -879,6 +881,10 @@ class Capture(list):
         meter = getattr(blocks, "meter", None)
         self.meter = meter.copy() if meter is not None else RateMeter(sum(len(b) for b in self))
         self.switched_to: str | None = getattr(blocks, "switched_to", None)
+        # whether the microphone gave any: kept through Undo's copy, and looked for in audio from elsewhere
+        self.has_sound = getattr(blocks, "has_sound", None)
+        if self.has_sound is None:
+            self.has_sound = any(np.abs(block).max(initial=0) >= DEAD_PEAK for block in self)
         # the wake phrase this recording opens with (v2t/wake.py), taken off its text; kept through Undo's copy
         self.wake_phrase: str | None = getattr(blocks, "wake_phrase", None)
         # how it started (hold | latched | wake), set as it stops: its history row says so whatever starts next
@@ -911,6 +917,13 @@ def _notify(title: str, text: str) -> None:
         )
     except OSError:  # no osascript: not macOS
         pass
+
+
+# What clipboard managers go by (nspasteboard.org): text that is only passing through, which they
+# do not keep, and a password, which its app kept off the user's other devices.
+PASSING_THROUGH = "org.nspasteboard.TransientType"
+CONCEALED = "org.nspasteboard.ConcealedType"
+THIS_MAC_ONLY = 1  # NSPasteboardContentsCurrentHostOnly: no Universal Clipboard
 
 
 def _pasteboard_items(saved: list) -> list:
@@ -1577,8 +1590,12 @@ class VoiceToText:
             if not self.recording:
                 return
             self.frames.append(indata.copy())
-            if self.input_lost_at is not None and np.abs(indata).max(initial=0) >= DEAD_PEAK:
-                self.input_heard_at = time.perf_counter()  # a stream whose microphone went can also give pure silence
+            silent = not getattr(self.frames, "has_sound", True)
+            # a stream whose microphone went can go on in pure silence too
+            if (silent or self.input_lost_at is not None) and np.abs(indata).max(initial=0) >= DEAD_PEAK:
+                self.input_heard_at = time.perf_counter()
+                if silent:
+                    self.frames.has_sound = True
             meter = getattr(self.frames, "meter", None)
             if meter is not None:
                 meter.add(time.perf_counter(), len(indata))
@@ -1895,7 +1912,7 @@ class VoiceToText:
         )
 
     def _check_input(self) -> None:
-        """While a shown recording runs, notice its microphone going away (another is
+        """While a shown recording runs, notice its microphone giving nothing at all, or going away (another is
         now the one to use and the old one is gone) and say so on the pill. A Bluetooth
         microphone switched off mid-dictation moved macOS to the built-in one; the open
         stream followed it, so the recording goes on, at that input's rate, which the
@@ -1926,8 +1943,9 @@ class VoiceToText:
             gone = False
         changed = gone and current is not None
         ended = ended or (gone and not self.stream_follows)
-        expired = bool(self.notice) and now >= self.notice_until
-        if not (gone or expired or ended or self.input_lost_at is not None):
+        dead = not getattr(self.frames, "has_sound", True) and now - self.record_start >= DEAD_INPUT_S
+        expired = bool(self.notice) and (now >= self.notice_until or (self.notice_until == math.inf and not dead))
+        if not (gone or expired or ended or self.input_lost_at is not None or (dead and not self.notice)):
             return
         with self.lifecycle_lock:
             if not (self.recording and self.shown):
@@ -1952,6 +1970,10 @@ class VoiceToText:
                     self.notice = ""
             else:
                 self.notice, self.notice_until = NO_INPUT_NOTICE, math.inf
+            if dead and not self.notice:
+                name = getattr(self.frames, "switched_to", None) or self.input_device or "the microphone"
+                logger.warning(f"No sound from {name} in {now - self.record_start:.0f}s of recording")
+                self.notice, self.notice_until = f"No sound from {name}", math.inf  # until there is some
             if self.notice != shown:
                 self._set_state("recording", partial=self.partial)
 
@@ -3109,14 +3131,18 @@ class VoiceToText:
             try:
                 if dictated_change is not None and pasteboard.changeCount() != dictated_change:
                     return  # the user (or an app) wrote the clipboard since: keep theirs
-                pasteboard.clearContents()
+                if any(kind == CONCEALED for values in saved for kind, _ in values):
+                    pasteboard.prepareForNewContentsWithOptions_(THIS_MAC_ONLY)
+                else:
+                    pasteboard.clearContents()
                 if saved:
                     pasteboard.writeObjects_(_pasteboard_items(saved))
             finally:
                 release_lock()
 
         try:
-            pasteboard.clearContents()
+            pasteboard.prepareForNewContentsWithOptions_(THIS_MAC_ONLY)
+            pasteboard.setString_forType_("", PASSING_THROUGH)  # first: a manager may look at any moment
             if not pasteboard.setString_forType_(text, text_type):
                 raise RuntimeError("could not write to the clipboard")
             dictated_change = pasteboard.changeCount()

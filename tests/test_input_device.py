@@ -258,6 +258,24 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self.assertEqual(config.read_status().get("notice"), "Switched to MacBook Pro Microphone")
         self.assertEqual(float(self.voice.frames[-1][0, 0]), 0.25)
 
+    def test_a_microphone_that_gives_no_sound_is_named_unless_there_is_more_to_say_of_it(self):
+        self.voice.start_recording()
+
+        def told(level, seconds):
+            self._speak(level, seconds)
+            self.voice._check_input()
+            return config.read_status().get("notice")
+
+        self.assertEqual(told(0.0, app.DEAD_INPUT_S), "No sound from Desk Mic")
+        self._unplug()
+        self.assertEqual(told(0.0, app.INPUT_CHECK_S), "Switched to MacBook Pro Microphone")
+        self.assertEqual(told(0.0, app.NOTICE_S), "No sound from MacBook Pro Microphone")
+        self.fails, self.voice.stream.stream.active = lambda device: True, False
+        self.assertEqual(told(0.0, app.INPUT_CHECK_S), "No microphone, trying again")
+        self.fails = lambda device: False
+        self.assertEqual(told(0.0, app.INPUT_CHECK_S), "No sound from MacBook Pro Microphone")
+        self.assertIsNone(told(0.25, app.INPUT_CHECK_S))
+
     def _leave_in_the_buffer(self, value):
         stream = self.voice.stream.stream
 
