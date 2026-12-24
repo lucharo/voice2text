@@ -43,6 +43,7 @@ struct Shelf: Models {
   func cleanup(for settings: Settings) -> ModelChoice<any CleanupModel> {
     let (offered, notice) = settings.offeredCleanup, folder = folder, files: HubModel
     switch offered {
+    case .v2tSmall: files = .v2tCleanup
     case .qwenSmall: files = .qwen35
     case .qwenMiddle: files = .qwen35_2B
     case .qwenLarge: files = .qwen35_4B

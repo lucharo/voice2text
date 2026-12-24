@@ -6,14 +6,20 @@ import Testing
 /// What the app in front sees when Cmd+V arrives, and who is in front.
 private final class Screen: @unchecked Sendable {
   private let lock = NSLock()
-  private var texts: [String?] = [], app: pid_t = 1
+  private var texts: [String?] = [], kinds: [[NSPasteboard.PasteboardType]] = [], app: pid_t = 1
 
   var pasted: [String?] { lock.withLock { texts } }
   var front: pid_t {
     get { lock.withLock { app } }
     set { lock.withLock { app = newValue } }
   }
-  func paste(_ clipboard: NSPasteboard) { lock.withLock { texts.append(clipboard.string(forType: .string)) } }
+  var types: [[NSPasteboard.PasteboardType]] { lock.withLock { kinds } }
+  func paste(_ clipboard: NSPasteboard) {
+    lock.withLock {
+      texts.append(clipboard.string(forType: .string))
+      kinds.append(clipboard.types ?? [])
+    }
+  }
 }
 
 @Suite(.serialized) struct PasterTests {
@@ -44,8 +50,6 @@ private final class Screen: @unchecked Sendable {
     let paster = paster(restoreAfter: 0.3)
     copy("mine")
     try await paster.paste("dictated") { true }
-    #expect(screen.pasted == ["dictated"])
-    #expect(clipboard.string(forType: .string) == "dictated", "for an app slow to take it")
     try await paster.paste("again") { true }
     #expect(screen.pasted == ["dictated", "again"])
     paster.settle()
@@ -53,6 +57,22 @@ private final class Screen: @unchecked Sendable {
     let change = clipboard.changeCount
     paster.settle()
     #expect(clipboard.changeCount == change, "once")
+  }
+
+  @Test func leavesTheTextThereForAnAppSlowToTakeIt() async throws {
+    copy("mine")
+    try await paster(restoreAfter: 60).paste("dictated") { true }  // longer than any Mac takes to get to the next line
+    #expect(clipboard.string(forType: .string) == "dictated")
+  }
+
+  @Test func clipboardManagersDoNotKeepADictation() async throws {
+    let marked = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    let paster = paster(restoreAfter: 0.05)
+    copy("mine")
+    try await paster.paste("dictated") { true }
+    paster.settle()
+    #expect(screen.types.map(\.first) == [marked], "before the text, so that is never there without it")
+    #expect(holdsWhatWasCopied("mine") && clipboard.types?.contains(marked) == false)
   }
 
   @Test func bringsItBackByItself() async throws {

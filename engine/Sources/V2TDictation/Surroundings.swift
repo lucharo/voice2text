@@ -38,8 +38,8 @@ public protocol HotkeySource: AnyObject, Sendable {
   func start() -> Bool
   /// Returns once the commands of every key until then are given.
   func stop()
-  /// Hears them again where macOS stopped that without saying so.
-  func keepOn()
+  /// Hears them again where macOS stopped that without saying so. False where it had.
+  func keepOn() -> Bool
   /// Another hotkey, once nothing is recorded or written.
   func use(_ hotkey: Hotkey)
   func undo()
@@ -111,6 +111,8 @@ public struct Equipment: Sendable {
   public init(settings: Settings, speech: Task<any SpeechModel, any Error>, cleaner: Task<any CleanupModel, any Error>?) {
     (self.settings, self.speech, self.cleaner) = (settings, speech, cleaner)
   }
+
+  func cleans(_ app: FrontApp?) -> Bool { cleaner != nil && settings.cleans(app: app?.name, bundle: app?.bundle).0 }
 }
 
 extension Settings {

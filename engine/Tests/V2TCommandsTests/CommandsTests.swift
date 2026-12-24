@@ -53,6 +53,14 @@ struct Golden: Decodable {
   #expect(all.contains("\n[effective config]\n  transcription.backend = \"parakeet-coreml\"\n") && all.hasSuffix("\n  cleanup.apps = {\"Slack\":\"none\"}\n"))
 }
 
+@Test func deletesTheKeptRecordingsAsTheyAreTurnedOff() throws {
+  let desk = try Desk([".v2t/run/recordings/2026-12-24T10-00-00Z-1.wav": "RIFF", ".v2t/run/last-recording.wav": "RIFF"])
+  _ = try desk.run(["config", "set", "behavior.save_history", "false"])
+  #expect(desk.text(".v2t/run/last-recording.wav") == "RIFF", "another setting deletes nothing")
+  _ = try desk.run(["config", "set", "behavior.keep_last_audio", "false"])
+  #expect(desk.text(".v2t/run/last-recording.wav") == nil && desk.text(".v2t/run/recordings/2026-12-24T10-00-00Z-1.wav") == nil)
+}
+
 @Test(arguments: [["cleanup.mode", "loose"], ["cleanup.mode"], ["cleanup.mode", "strict", "hotkey.key"]]) func changesNoSettingByAWrongCommand(change: [String]) throws {
   let desk = try Desk([".v2t/config.toml": "# mine\n"])
   #expect(throws: (any Error).self) { try desk.run(["config", "set"] + change) }
