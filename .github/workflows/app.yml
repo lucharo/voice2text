@@ -1,18 +1,16 @@
-name: menu-looks
+name: menu-app
 on: push
-permissions: {contents: read}
+permissions: {contents: read, actions: read}
 jobs:
-  looks:
-    strategy: {fail-fast: false, matrix: {os: [macos-26, macos-26-intel]}}
+  app:
+    strategy: {fail-fast: false, matrix: {os: [macos-26]}}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - run: |
-          cd proto && xcrun swiftc -target $(uname -m)-apple-macos26.0 main.swift -framework AppKit -framework SwiftUI -o $RUNNER_TEMP/looks
-          mkdir $RUNNER_TEMP/out
-          mkdir -p /tmp/icons; for n in Notes Mail Messages; do sips -s format png -Z 128 "$(ls /System/Applications/$n.app/Contents/Resources/*.icns | head -1)" --out /tmp/icons/$n.png; done
-          for o in C A; do $RUNNER_TEMP/looks $o icon.png $RUNNER_TEMP/up-$o & p=$!; for i in $(seq 40); do [ -e $RUNNER_TEMP/up-$o ] && break; sleep 1; done; sleep 2; screencapture -x $RUNNER_TEMP/out/$o.png; kill $p; done
-          sips -g pixelWidth -g pixelHeight $RUNNER_TEMP/out/*.png
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - run: xcrun swiftc -typecheck -parse-as-library -target arm64-apple-macos13.0 v2t/native/*.swift v2t/native/dictionary/*.swift
+      - run: bash proto/menu.sh
       - uses: actions/upload-artifact@v4
-        with: {name: "looks-${{ matrix.os }}", path: "${{ runner.temp }}/out", retention-days: 3}
+        if: always()
+        with: {name: "menu-${{ matrix.os }}", path: "${{ runner.temp }}/out", retention-days: 3}
