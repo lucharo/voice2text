@@ -879,7 +879,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateInfo = nil
         updateCheckedAt = nil  // the next check reads the new versions
         if info["restart"] as? String == "app", let relaunch = info["relaunch"] as? [String], !relaunch.isEmpty {
-            relaunchApp(relaunch, program: program)
+            Relaunch.afterRecording({ [weak self] in self?.phase == "recording" }) { [weak self] in
+                self?.relaunchApp(relaunch, program: program)
+            }
         } else {
             restartEngine()
             rendered = ""
