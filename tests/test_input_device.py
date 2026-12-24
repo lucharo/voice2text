@@ -294,6 +294,8 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self._leave_in_the_buffer(0.25)  # heard before it went, so no sign that it follows
         self._check_after(app.INPUT_CHECK_S)
         self.assertEqual(self.opened, [None], "it may still follow")
+        self.assertIsNone(config.read_status().get("notice"), "nor is it known to have")
+        self.assertIsNone(self.voice.frames.switched_to)
 
     def test_a_default_stream_that_goes_on_in_silence_is_replaced_after_a_while(self):
         self._lose_the_default()
@@ -301,6 +303,7 @@ class ChosenMicrophoneTests(unittest.TestCase):
             self._speak(0.0, app.INPUT_FOLLOW_S)
             self.voice._check_input()
             self.assertEqual(self.opened, [None, None])
+            self.assertEqual(config.read_status().get("notice"), "Switched to MacBook Pro Microphone")
 
     def test_sound_still_in_the_buffer_when_the_wait_is_over_says_it_followed(self):
         self._lose_the_default()
@@ -333,6 +336,8 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self._speak(0.5)
         self._check_after(app.INPUT_FOLLOW_S)
         self.assertEqual(self.opened, [None])
+        self.assertEqual(config.read_status().get("notice"), "Switched to MacBook Pro Microphone")
+        self.assertEqual(self.voice.frames.switched_to, "MacBook Pro Microphone")
         self.connected.remove(self.default)  # and the one it followed to goes as well, in silence
         self.default = self.DESK
         self._check_after(app.INPUT_CHECK_S)

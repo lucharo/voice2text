@@ -11122,6 +11122,9 @@ class V2TSmokeTests(unittest.TestCase):
         with mock.patch.object(app, "_device_name", side_effect=names.get):
             clock.return_value += 1.0
             voice._check_input()
+            self.assertNotIn("notice", config.read_status(), "not before it is heard")
+            self._speak(voice, clock, 3, 48000)
+            voice._check_input()
             shown = config.read_status()
             clock.return_value += app.NOTICE_S
             voice._check_input()
@@ -11129,7 +11132,6 @@ class V2TSmokeTests(unittest.TestCase):
         notice = shown.get("notice")
         self.assertEqual((shown.get("partial"), cleared.get("partial")), ("so far", "so far"))
         self.assertNotIn("notice", cleared)
-        self._speak(voice, clock, 3, 48000)
         voice.on_release("HOTKEY")
         voice.stt = self._whole_file_stt()
         with mock.patch.object(voice, "paste_to_cursor"):
@@ -11213,6 +11215,8 @@ class V2TSmokeTests(unittest.TestCase):
             voice._check_input()
             del names[89]  # then the microphone recording goes away
             clock.return_value += 1.0
+            voice._check_input()
+            self._speak(voice, clock, 1, 48000)  # and the stream follows
             voice._check_input()
 
         self.assertEqual(config.read_status().get("notice"), "Switched to AirPods")
