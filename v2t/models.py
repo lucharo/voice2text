@@ -101,7 +101,7 @@ def _row(choice: backends.ModelChoice, cfg: config.Config, current: bool, defaul
     downloaded = _downloaded(choice, cfg)
     available, note = True, ""
     if not _extra_installed(choice.extra):
-        available, note = False, f"needs voice2text[{choice.extra}]"
+        available, note = False, "needs an extra install, see v2t's docs"
     elif choice.backend == "apple":
         note = "built into macOS"
     elif choice.backend == "ollama" and downloaded is None:
