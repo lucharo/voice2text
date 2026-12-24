@@ -9177,6 +9177,9 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertEqual(check(on, 1), (0, 0, 0, "idle", ""))
         self.assertEqual(check(off, 4 * 3600), (1, 1, 1, "error", app.HOTKEY_OFF), "an hour: told once, logged twice")
         self.assertEqual(check(on, 1), (0, 0, 0, "idle", ""))
+        voice._set_state("error", "the microphone is gone")
+        check(off, 40)
+        self.assertEqual(check(on, 1), (0, 0, 0, "error", "the microphone is gone"), "another error stays")
 
     def test_the_fn_key_is_a_modifier_for_the_listener(self):
         class KeyCode:

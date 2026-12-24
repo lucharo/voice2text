@@ -1017,7 +1017,7 @@ class VoiceToText:
         self.short_windows = None  # adds Core ML's shorter windows once the model is in use (coreml.ShortWindows)
         self.stop_exit = False  # _handle_signal raised SystemExit to stop (not a load error)
         self.cleanup_failed = ""  # why that load failed: dictations in hand are kept, not pasted
-        self.state = ""  # the last state published by _set_state
+        self.state = self.error = ""  # the last ones published by _set_state
         self.latched = False  # hands-free recording after a double-tap
         self.trigger = "hold"  # hold | latched | wake: how the current recording started
         self.job_frames = None  # the recording being transcribed: its Capture says how it started, once it stopped
@@ -1178,7 +1178,7 @@ class VoiceToText:
             if partial:  # what the streaming recogniser has heard so far
                 status["words"] = len(partial.split())
                 status["partial"] = _tail(partial)
-            self.state = state
+            self.state, self.error = state, clean_error
             config.write_status(status)
             self._send_live(status)
 
@@ -3666,7 +3666,7 @@ class VoiceToText:
         if getattr(listener, "ensure_enabled", lambda: True)():
             if self.hotkey_off_checks >= HOTKEY_OFF_CHECKS:
                 logger.info("The hotkey listener is on again")
-                if self.state == "error":
+                if self.state == "error" and self.error == HOTKEY_OFF:  # another error stays
                     self._set_state("idle")
             self.hotkey_off_checks = 0
             return

@@ -134,7 +134,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       let wasGone = checksWithoutKeys >= Self.keysAreGone
       checksWithoutKeys = isOn ? 0 : checksWithoutKeys + 1
       if isOn {
-        if wasGone, state == .error { publish(.idle) }
+        if wasGone, state == .error, problem == Self.noKeys { publish(.idle) }  // another error stays
       } else if checksWithoutKeys >= Self.keysAreGone {
         if !wasGone {
           log("The hotkey listener does not stay on. \(Self.noKeys)")
