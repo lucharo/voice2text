@@ -70,8 +70,8 @@ step you skip stays at the top of **Try** with the button that finishes it, and 
 up** until it is done. Afterwards, **Settings** › **Advanced** › **Permissions** shows whether the keyboard, Full
 Access and the microphone are on. While the microphone is off, **Try** says so, with a button to turn it on.
 
-**Settings** is a few rows, each opening one page with nothing under it: **Dictation** (**Keep the mic ready** and
-**Tidy punctuation**), **Keyboard** (**Languages**, **Dictate with** and the emoji skin tone), **Notes** (the Action button and **Send
+**Settings** starts with **Keep the mic ready** and **Tidy punctuation**. The rows under them each open one page with
+nothing under it: **Keyboard** (**Languages**, **Dictate with** and the emoji skin tone), **Notes** (the Action button and **Send
 notes**), **My details** (your name, emails, phone numbers and address, for forms), **Advanced** (permissions, the microphone, the models and storage) and **About**. TestFlight builds add
 **Developer**.
 
@@ -192,7 +192,7 @@ waits. Turning the setting off keeps waiting notes on the device.
 ### The microphone session
 
 The keyboard dictates through it. Dictating turns it on when it is off (it opens v2t once), or
-turn it on yourself with **Keep the mic ready**, in v2t's **Settings** › **Dictation**.
+turn it on yourself with **Keep the mic ready**, in v2t's **Settings**.
 
 - iOS shows the orange microphone dot while the session is on. v2t keeps only what you say between
   starting a dictation and tapping Done or Cancel; it records and saves nothing else.
@@ -206,7 +206,7 @@ turn it on yourself with **Keep the mic ready**, in v2t's **Settings** › **Dic
 - The session turns off 15 minutes after your last dictation. Change that with **Keep the mic
   ready for**, in **Advanced**: 5 minutes, 15 minutes, 1 hour, or until you turn it off
   yourself, as below. A dictation still being transcribed by then is stopped with it.
-- To turn it off now, open v2t's **Settings** › **Dictation** and turn off **Keep the mic ready**. This also stops a dictation
+- To turn it off now, open v2t's **Settings** and turn off **Keep the mic ready**. This also stops a dictation
   still being transcribed, which is then lost. After that, dictating opens v2t again.
 
 ### What happens to your words

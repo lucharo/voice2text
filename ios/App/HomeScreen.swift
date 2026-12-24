@@ -82,14 +82,12 @@ struct TryPage: View {
   }
 }
 
-/// The Settings tab: a few rows, each opening one page with no page under it (Luis, 18 Dec 2026: "at maximum one
-/// level deep"). Finish setting up shows only while iOS still needs a step; Developer only in a test build.
+/// The Settings tab: the two dictation switches (Luis, 24 Dec 2026: they "shouldn't be one level deep"), then a few
+/// rows, each opening one page with no page under it (18 Dec: "at maximum one level deep"). Finish setting up shows
+/// only while iOS still needs a step; Developer only in a test build.
 struct SettingsPage: View {
   let keyboardSeen: Date?
   let build: DebuggingVisibility.Build
-  @EnvironmentObject var dictation: DictationService
-  @EnvironmentObject var localCleanup: LocalCleanupService
-  @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
   /// Read again each time the tab's first page shows, as the Keyboard page writes it.
   @State private var languages = KeyboardLanguages.current(in: .shared)
 
@@ -104,7 +102,10 @@ struct SettingsPage: View {
         }
       }
       Section {
-        row("Dictation", symbol: "waveform", value: tidies ? "Tidy" : "As heard", id: "v2t.dictation.open") { DictationPage() }
+        MicReadyToggle()
+        CleanupToggle()
+      }
+      Section {
         row("Keyboard", symbol: "keyboard", value: languages.name, id: "v2t.keyboard.open") { KeyboardPage() }
         row("Notes", symbol: "note.text", id: "v2t.notes.open") { NotesSettingsPage() }
         row("My details", symbol: "person.crop.circle", id: "v2t.details.open") { MyDetailsPage() }
@@ -124,9 +125,6 @@ struct SettingsPage: View {
     .frame(maxWidth: .infinity)
     .background(Color(.systemGroupedBackground))
   }
-
-  /// Tidy only when cleanup is on and can run here, as the Dictation page's switch shows it.
-  private var tidies: Bool { cleanup && localCleanup.cleanup(for: dictation.recommendation) != .dictionaryOnly }
 
   private func row(_ title: String, symbol: String, value: String? = nil, id: String,
                    @ViewBuilder page: @escaping () -> some View) -> some View {
@@ -152,18 +150,6 @@ struct SettingsSubpage<Rows: View>: View {
       .frame(maxWidth: 720)
       .frame(maxWidth: .infinity)
       .background(Color(.systemGroupedBackground))
-  }
-}
-
-/// The mic session and cleanup.
-struct DictationPage: View {
-  var body: some View {
-    SettingsSubpage(title: "Dictation") {
-      Section {
-        MicReadyToggle()
-        CleanupToggle()
-      }
-    }
   }
 }
 
@@ -728,9 +714,9 @@ struct CleanupModelSection: View {
     } header: {
       Text("Cleanup model")
     } footer: {
-      // only while the ticked model does not run: the switch on Dictation is off, or the keyboard dictates itself
+      // only while the ticked model does not run: the switch in Settings is off, or the keyboard dictates itself
       if !cleanup {
-        Text("Tidy punctuation is off in Dictation.").accessibilityIdentifier("v2t.cleanupModel.offNote")
+        Text("Tidy punctuation is off.").accessibilityIdentifier("v2t.cleanupModel.offNote")
       } else if local.cleanup(for: rec) == .localModel, keyboardRecordsItself, SpeechLoader.runs(dictation.speech) {
         Text("Dictate in the keyboard can't run it, so you get the words as heard.")
           .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
