@@ -755,7 +755,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appendLog("switched to \(engineProgram?.path ?? "no engine")")
         runConfig([])  // the models it offers are its own, and so is how it updates
         (updateInfo, updateCheckedAt) = (nil, nil)
-        if let engine { stopThenStart(engine) }
+        if phase == "no-engine", engineProgram != nil { phase = "off" }  // the one picked is here
+        if let engine { stopThenStart(engine) } else { render() }
     }
 
     /// Runs `v2t <arguments>` off the main thread and parses the JSON it prints.
