@@ -5,7 +5,9 @@ import UIKit.UIGestureRecognizerSubclass
 /// the recording panel or the space around them), and for each finger that lands on the keys but never reaches
 /// them (`lost`: a gesture recogniser took it first). A letter missing from a word with a gap of about two keys'
 /// time where it belongs reads as a tap that never reached the keys; these say whether such taps reach the keyboard
-/// at all, where they land, and which recognisers held them. It watches only: it never recognises, delays or
+/// at all, where they land, and which recognisers held them. Every finger also gets a `touch` line once it lifts,
+/// with how large its contact was: read from the keyboard's window, the first place in this process a touch comes to,
+/// so a tap with no `touch` line is one iOS never passed on. It watches only: it never recognises, delays or
 /// cancels a touch, so the views under it get every touch as before.
 final class StrayTouchLog: UIGestureRecognizer, UIGestureRecognizerDelegate {
   /// The keys' view: touches in it are logged as `down` already.
@@ -14,6 +16,15 @@ final class StrayTouchLog: UIGestureRecognizer, UIGestureRecognizerDelegate {
   var onStray: ((CGPoint, String) -> Void)?
   /// The point, cancellation, recognisers and Clear generation at touch end, before any wait.
   var onLost: ((CGPoint, Bool, [String], Int) -> Void)?
+  /// Called with each touch once it ends.
+  var onTouch: ((Contact) -> Void)?
+
+  /// A finger from landing to lift: `radius` is the largest its contact measured, in points, and `reached` whether the
+  /// keys got its start (nil when it landed off them).
+  struct Contact {
+    var began: TimeInterval, ended: TimeInterval, radius: CGFloat, cancelled: Bool, reached: Bool?
+  }
+  private var contacts: [ObjectIdentifier: (began: TimeInterval, radius: CGFloat)] = [:]
 
   /// How long after a touch ends to ask whether the keys got it: a recogniser that delays touches hands the start
   /// and the end over together once it fails, after the end reaches this recogniser.
@@ -32,11 +43,23 @@ final class StrayTouchLog: UIGestureRecognizer, UIGestureRecognizerDelegate {
     keys?.debugLog?.isOn == true
   }
 
+  /// A recogniser that takes a touch would otherwise end this one, and the touch it took would go unreported.
+  override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+  override func reset() { contacts = [:] }
+
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    guard let onStray else { return }
     for touch in touches {
+      contacts[ObjectIdentifier(touch)] = (touch.timestamp, touch.majorRadius)
       guard let keys, let hit = touch.view, !hit.isDescendant(of: keys) else { continue }
-      onStray(touch.location(in: keys), String(describing: type(of: hit)))
+      onStray?(touch.location(in: keys), String(describing: type(of: hit)))
+    }
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    for touch in touches {
+      let id = ObjectIdentifier(touch)
+      if let c = contacts[id], touch.majorRadius > c.radius { contacts[id]?.radius = touch.majorRadius }
     }
   }
 
@@ -53,9 +76,12 @@ final class StrayTouchLog: UIGestureRecognizer, UIGestureRecognizerDelegate {
   private func check(_ touches: Set<UITouch>, cancelled: Bool) {
     guard let keys else { return }
     for touch in touches {
+      let reached = touch.view?.isDescendant(of: keys) == true ? keys.took(touch) : nil
+      if let c = contacts.removeValue(forKey: ObjectIdentifier(touch)) {
+        onTouch?(Contact(began: c.began, ended: touch.timestamp, radius: max(c.radius, touch.majorRadius), cancelled: cancelled, reached: reached))
+      }
       // Most starts arrived already. Only a missing start needs recogniser details and a delayed recheck.
-      guard let hit = touch.view, hit.isDescendant(of: keys), !keys.took(touch),
-            let log = keys.debugLog, log.isOn else { continue }
+      guard reached == false, let log = keys.debugLog, log.isOn else { continue }
       let generation = log.generation.current
       let p = touch.location(in: keys)
       let holders = (touch.gestureRecognizers ?? []).filter { $0 !== self }
