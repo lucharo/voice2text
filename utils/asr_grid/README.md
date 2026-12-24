@@ -491,7 +491,8 @@ Paired on Voice Arena, the distilled 0.8B against shipped 2B: +2.0 points (−0.
 better, 1 worse); against shipped 0.8B, +3.3 (0.0 to +6.6). Its median cleanup took 1.24 s on this
 CPU against 1.71 s for 2B. The merged model converts with `mlx_lm.convert -q --q-bits 4` (4.5 bits
 per weight). On a Mac (3 Dec 2026) the MLX build gave the same Voice Arena ZER (raw 47.7% there:
-+6.0, +2.0 to +10.6); 84% of its synth v1 dev outputs were identical to the GGUF build's, and on 60
++6.0, +2.0 to +10.6; against the MLX build of shipped 0.8B, +4.0, +0.7 to +7.9, 7 clips better and
+1 worse, unchanged when re-guarded on 24 Dec after #319 and #347); 84% of its synth v1 dev outputs were identical to the GGUF build's, and on 60
 of the maintainer's own dictations its cleanup took 0.209 s median and 0.575 s p90, against 0.267 s
 and 1.002 s for the shipped 2B and 0.125 s and 0.394 s for the shipped 0.8B. A six-step prompt
 search on the distilled model (`opt:cpu-student`, $5.41) raised its dev score from 59.3% to 60.9%
