@@ -44,15 +44,20 @@ private final class Shelf: Models, @unchecked Sendable {
   }
 }
 
+private func makeEngine(_ desk: Desk, _ shelf: Shelf) throws -> Engine {
+  try Engine(
+    in: desk.folder, version: "1.2.3", models: shelf, microphone: desk.microphone, ownMicrophone: desk.ownMicrophone,
+    desktop: desk.mac
+  ) { [hand = desk.hand] hotkey, _, send in
+    hand.use(hotkey)
+    hand.send = send
+    return hand
+  }
+}
+
 private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error>) async throws -> Void) async throws {
   try await withDesk(isBare: true) { desk in
-    let shelf = Shelf(desk), hand = desk.hand
-    let engine = try Engine(in: desk.folder, version: "1.2.3", models: shelf, microphone: desk.microphone, desktop: desk.mac) {
-      hotkey, _, send in
-      hand.use(hotkey)
-      hand.send = send
-      return hand
-    }
+    let shelf = Shelf(desk), hand = desk.hand, engine = try makeEngine(desk, shelf)
     let running = Task { try await engine.run() }
     try await eventually("it listens") { hand.isListening }
     try await body(desk, shelf, engine, running)
@@ -72,6 +77,18 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
       engine.request(.end(.stop))
       #expect(try await running.value == .stop)
       #expect(!desk.hand.isListening && desk.status == [:] && desk.mac.events.last == "settle")
+    }
+  }
+
+  @Test func withoutTheHotkeyItListensForNothing() async throws {
+    try await withDesk(isBare: true) { desk in
+      try "[wake]\nenabled = true\n".write(to: desk.folder.config, atomically: true, encoding: .utf8)
+      desk.hand.isAllowed = false
+      let engine = try makeEngine(desk, Shelf(desk))
+      try await eventually("it listens for the phrase") { desk.ownMicrophone.isOpen }
+      await #expect(throws: (any Error).self) { try await engine.run() }
+      try await eventually("it no longer does") { !desk.ownMicrophone.isOpen }
+      #expect(desk.status == [:])
     }
   }
 

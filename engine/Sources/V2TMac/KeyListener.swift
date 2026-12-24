@@ -67,6 +67,18 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
   /// Undo from the pill or the menu.
   public func undo() { change { $0.undo(at: Self.now) } }
 
+  public func wake() -> Bool {
+    var starts = false
+    change {
+      let commands = $0.wake(at: Self.now)
+      starts = commands.contains { if case .wake = $0 { true } else { false } }
+      return commands
+    }
+    return starts
+  }
+
+  public func fallSilent(_ id: Int) { change { $0.fallSilent(id, at: Self.now) } }
+
   /// Dictation `id` is over; false where it was cancelled, and then nothing may be pasted (`DictationKeys.end`).
   public func end(_ id: Int) -> Bool { lock.withLock { keys.end(id) } }
 

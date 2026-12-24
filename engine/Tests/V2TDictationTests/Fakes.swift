@@ -36,7 +36,9 @@ func speech(_ sentences: ClosedRange<Int>) -> [Float] {
   }
 }
 func level(_ n: Int) -> Float { 0.1 + Float(n) / 100 }
-func sentence(_ n: Int) -> String { "so this is sentence \(n) of all the ones said." }
+/// The one that says the wake phrase.
+let wakePhrase = -3
+func sentence(_ n: Int) -> String { n == wakePhrase ? "dictate," : "so this is sentence \(n) of all the ones said." }
 func text(_ sentences: ClosedRange<Int>) -> String { sentences.map(sentence).joined(separator: " ") }
 
 /// Writes down what `speech` says.
@@ -71,8 +73,11 @@ actor Cleaner: CleanupModel {
 
 final class Microphone: AudioInput, @unchecked Sendable {
   private let lock = NSLock()
+  private var name: String
   private var hear: (@Sendable ([Float]) -> Void)?, switched: (@Sendable (String) -> Void)?
   private var problem: String?, stops: [Double] = []
+
+  init(_ name: String = "Studio Display") { self.name = name }
 
   var isOpen: Bool { lock.withLock { hear != nil } }
   var openAfterStops: [Double] { lock.withLock { stops } }
@@ -82,7 +87,7 @@ final class Microphone: AudioInput, @unchecked Sendable {
     try lock.withLock {
       if let problem { throw Failed(description: problem) }
       (self.hear, self.switched) = (hear, switched)
-      return "Studio Display"
+      return name
     }
   }
   func stop(keepOpenFor seconds: Double) {
@@ -97,13 +102,15 @@ final class Microphone: AudioInput, @unchecked Sendable {
       hear?(Array(samples[start..<min(start + 1600, samples.count)]))
     }
   }
+  /// Another is there from its next start on.
+  func become(_ name: String) { lock.withLock { self.name = name } }
   func move(to name: String) { lock.withLock { switched }?(name) }
 }
 
 final class Mac: Desktop, @unchecked Sendable {
   let gate = Gate(open: true)
   private let lock = NSLock()
-  private var texts: [String] = [], log: [String] = [], asked = 0, declined = 0
+  private var texts: [String] = [], log: [String] = [], asked = 0, declined = 0, call = (isOn: false, checks: 0)
   private var front = FrontApp(name: "Notes", bundle: "com.apple.Notes"), problem: String?
 
   var pasted: [String] { lock.withLock { texts } }
@@ -113,6 +120,16 @@ final class Mac: Desktop, @unchecked Sendable {
   func bringToFront(_ name: String) { lock.withLock { front = FrontApp(name: name, bundle: nil) } }
   func failToPaste(_ problem: String) { lock.withLock { self.problem = problem } }
 
+  /// How often v2t has asked about a call.
+  var callChecks: Int { lock.withLock { call.checks } }
+  func call(_ isOn: Bool) { lock.withLock { call.isOn = isOn } }
+
+  func isInCall() -> Bool {
+    lock.withLock {
+      call.checks += 1
+      return call.isOn
+    }
+  }
   func frontApp() -> FrontApp? { lock.withLock { front } }
   func paste(_ text: String, isWanted: @escaping @Sendable () -> Bool) async throws {
     lock.withLock { asked += 1 }
@@ -132,6 +149,8 @@ final class Mac: Desktop, @unchecked Sendable {
 /// A user with a finger on the hotkey, and a clock of their own.
 final class Hand: HotkeySource, @unchecked Sendable {
   var send: @Sendable (DictationCommand) -> Void = { _ in }
+  /// Whether macOS lets it hear the keys.
+  var isAllowed = true
   private let lock = NSLock()
   private var keys: DictationKeys, now = 100.0, isHeard = false
 
@@ -169,29 +188,39 @@ final class Hand: HotkeySource, @unchecked Sendable {
   var isListening: Bool { lock.withLock { isHeard } }
   var hotkey: Hotkey { lock.withLock { keys.hotkey } }
   func start() -> Bool {
-    lock.withLock { isHeard = true }
-    return true
+    lock.withLock {
+      isHeard = isAllowed
+      return isAllowed
+    }
   }
   func stop() { lock.withLock { isHeard = false } }
   func keepOn() {}
   func use(_ hotkey: Hotkey) { lock.withLock { keys.use(hotkey) } }
   func undo() { perform(lock.withLock { keys.undo(at: now) }) }
+  func wake() -> Bool {
+    let commands = lock.withLock { keys.wake(at: now) }
+    perform(commands)
+    return !commands.isEmpty
+  }
+  func fallSilent(_ id: Int) { perform(lock.withLock { keys.fallSilent(id, at: now) }) }
   func end(_ id: Int) -> Bool { lock.withLock { keys.end(id) } }
 }
 
 /// v2t from the keys to the paste, with a made-up microphone, models and Mac, and files in a folder of its own.
 final class Desk: @unchecked Sendable {
-  let folder: StoreFolder, microphone = Microphone(), mac = Mac()
+  let folder: StoreFolder, microphone = Microphone(), ownMicrophone = Microphone("MacBook Pro Microphone"), mac = Mac()
   let speechGate = Gate(open: true), listener: Listener, cleaner = Cleaner()
   let hand = Hand(.modifier("fn"))
-  private var recorder: Recorder!
+  private(set) var recorder: Recorder!
 
   /// `isBare`: without a recorder, for an engine that has its own.
   init(_ folder: StoreFolder, isBare: Bool = false) {
     self.folder = folder
     listener = Listener(speechGate)
     if isBare { return }
-    recorder = Recorder(equipment(), in: folder, version: "1.2.3", microphone: microphone, desktop: mac) { [hand] in hand.end($0) }
+    recorder = Recorder(
+      equipment(), in: folder, version: "1.2.3", microphone: microphone, ownMicrophone: ownMicrophone, desktop: mac
+    ) { [hand] in hand }
     hand.send = { [recorder] in recorder!.perform($0) }
   }
 

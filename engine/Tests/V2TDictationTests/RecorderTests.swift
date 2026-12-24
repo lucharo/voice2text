@@ -424,7 +424,7 @@ import V2TCore
   }
 
   @Test func forgetsNothingNotedAtTheSameTime() {
-    let take = Take(1, app: nil)
+    let take = Take(1, app: nil, from: Microphone())
     DispatchQueue.concurrentPerform(iterations: 2) { who in
       for count in 1...20_000 {
         if who == 0 { take.note { $0.switchedTo = "\(count)" } } else { take.note { $0.microphone = "\(count)" } }
@@ -434,7 +434,7 @@ import V2TCore
   }
 
   @Test func givesALevelEvery20MillisecondsWhileItShows() {
-    let take = Take(1, app: nil), block = [Float](repeating: 0.5, count: 160)
+    let take = Take(1, app: nil, from: Microphone()), block = [Float](repeating: 0.5, count: 160)
     #expect(take.hear(block) == nil && take.hear(block) == nil)
     take.note { $0.isShown = true }
     #expect(take.hear([0.25, -0.25] + [Float](repeating: 0, count: 158)) == nil)

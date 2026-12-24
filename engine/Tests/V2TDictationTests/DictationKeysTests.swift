@@ -349,6 +349,25 @@ private final class Keyboard {
     #expect(again.isKept && again.commands == [.stop])
   }
 
+  @Test func theWakePhraseStartsAHandsFreeOneThatSilenceOrTheKeyEnds() throws {
+    let board = try Keyboard()
+    #expect(board.keys.wake(at: 100) == [.wake(1)])
+    #expect(board.keys.wake(at: 101) == [], "one goes on")
+    #expect(board.keys.fallSilent(1, at: 102) == [.stop])
+    #expect(board.keys.fallSilent(1, at: 103) == [] && board.keys.wake(at: 103) == [], "it is being written")
+    _ = board.end(1)
+    #expect(board.keys.wake(at: 104) == [.wake(2)])
+    #expect(board.press(at: 105) + board.release(at: 105.1) == [.stop])
+
+    _ = (board.end(2), board.press(at: 200), board.advance(to: 201))
+    #expect(board.keys.wake(at: 202) == [] && board.keys.fallSilent(3, at: 202) == [], "the key is held")
+    #expect(board.type(escape, at: 203) == [.cancel])
+    #expect(board.keys.fallSilent(3, at: 204) == [])
+    #expect(board.keys.wake(at: 205) == [.wake(4)])
+    #expect(board.undo(at: 206) == [], "too late to undo the last one")
+    #expect(board.keys.fallSilent(3, at: 207) == [], "that was another one")
+  }
+
   /// Whatever is pressed, the recorder is never asked for something it cannot do.
   @Test(arguments: ["fn", "cmd_l", "cmd+u"]) func asksForNothingOutOfOrder(hotkey: String) throws {
     let board = try Keyboard(hotkey)
@@ -358,7 +377,7 @@ private final class Keyboard {
       now += [0.05, 0.1, 0.3, 0.6, 2][Int(random.next() % 5)]
       let flags: UInt64 = [0, fn, command][Int(random.next() % 3)], code = [u, z, escape, 0][Int(random.next() % 4)]
       let commands: [DictationCommand]
-      switch random.next() % 8 {
+      switch random.next() % 9 {
       case 0, 1: commands = board.send(.modifier, [63, 55][Int(random.next() % 2)], flags, at: now).commands
       case 2, 3: commands = board.send(.down, code, flags, repeats: random.next() % 4 == 0, at: now).commands
       case 4: commands = board.send(.up, code, flags, at: now).commands
@@ -368,6 +387,7 @@ private final class Keyboard {
         writing = 0
         continue
       case 6: commands = board.advance(to: now)
+      case 7: commands = random.next() % 2 == 0 ? board.keys.wake(at: now) : board.keys.fallSilent(open, at: now)
       default:  // a quick tap of the hotkey
         let (kind, code): (KeyEvent.Kind, Int) = hotkey == "cmd+u" ? (.down, u) : (.modifier, hotkey == "fn" ? 63 : 55)
         commands = board.send(kind, code, fn | command, at: now).commands
@@ -388,6 +408,9 @@ private final class Keyboard {
         case .handsFree(let id):
           #expect(open == id && !isShown || open == 0 && writing == 0)
           (open, isShown, mayUndo) = (id, true, false)
+        case .wake(let id):
+          #expect(open == 0 && writing == 0)
+          (open, isShown, mayUndo) = (id, true, false)
         case .stop:
           #expect(open != 0 && isShown)
           (writing, open) = (open, 0)
@@ -403,7 +426,7 @@ private final class Keyboard {
         }
       }
     }
-    #expect(seen.count == 8, "each was asked for at least once: \(seen)")
+    #expect(seen.count == 9, "each was asked for at least once: \(seen)")
   }
 }
 
