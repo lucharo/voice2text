@@ -165,12 +165,17 @@ enum RecentDictationsAnchor {
 protocol RecentPasteboardClient: AnyObject {
     var changeCount: Int { get }
     func snapshotItems() -> [[(NSPasteboard.PasteboardType, Data)]]
+    /// Puts up text to paste, not to keep.
+    @discardableResult func passThrough(_ string: String) -> Bool
     func clearContents()
     @discardableResult func setString(_ string: String) -> Bool
     func restoreItems(_ items: [[(NSPasteboard.PasteboardType, Data)]])
 }
 
 final class LivePasteboardClient: RecentPasteboardClient {
+    // what clipboard managers go by (nspasteboard.org): text they do not keep, and a password
+    static let passingThrough = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     private let pasteboard: NSPasteboard
 
     init(_ pasteboard: NSPasteboard = .general) {
@@ -187,6 +192,14 @@ final class LivePasteboardClient: RecentPasteboardClient {
         }
     }
 
+    @discardableResult
+    func passThrough(_ string: String) -> Bool {
+        pasteboard.prepareForNewContents(with: .currentHostOnly)  // not on the user's other devices either
+        guard pasteboard.setString(string, forType: .string) else { return false }
+        pasteboard.setString("", forType: Self.passingThrough)
+        return true
+    }
+
     func clearContents() {
         pasteboard.clearContents()
     }
@@ -197,7 +210,9 @@ final class LivePasteboardClient: RecentPasteboardClient {
     }
 
     func restoreItems(_ items: [[(NSPasteboard.PasteboardType, Data)]]) {
-        pasteboard.clearContents()
+        // a password goes back as its app put it there: on this Mac only
+        let isPassword = items.joined().contains { $0.0 == Self.concealed }
+        pasteboard.prepareForNewContents(with: isPassword ? .currentHostOnly : [])
         guard !items.isEmpty else { return }
         let objects: [NSPasteboardItem] = items.map { pairs in
             let item = NSPasteboardItem()
@@ -409,8 +424,7 @@ final class RecentDictationsPaster {
             return
         }
 
-        pasteboard.clearContents()
-        guard pasteboard.setString(text) else {
+        guard pasteboard.passThrough(text) else {
             pasteboard.restoreItems(saved)
             releaseLock()
             return

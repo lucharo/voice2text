@@ -30,6 +30,9 @@ final class FakePasteboard: RecentPasteboardClient {
 
     func snapshotItems() -> [[(NSPasteboard.PasteboardType, Data)]] { items }
 
+    @discardableResult
+    func passThrough(_ string: String) -> Bool { setString(string) }
+
     func clearContents() {
         items = []
         changeCount += 1
@@ -233,6 +236,29 @@ func runTests() {
         paster.paste("fallback copy")
         check(cmdVCount == countBeforeFallback && pb.stringValue == "fallback copy",
               "without Accessibility, paste falls back to copy")
+
+        // Clipboard managers do not keep pasted text (nspasteboard.org), and do keep copied text. On a clipboard of
+        // the test's own, never the user's.
+        let own = NSPasteboard(name: NSPasteboard.Name("ai.v2t.tests.recent"))
+        own.clearContents()
+        own.setString("mine", forType: .string)
+        let marked = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+        var restoreOwn: (() -> Void)?
+        var whilePasting: (String?, Bool)?
+        let livePaster = RecentDictationsPaster(
+            pasteboard: LivePasteboardClient(own), canPostPaste: { true },
+            postCommandV: { whilePasting = (own.string(forType: .string), own.types?.contains(marked) == true) },
+            scheduleRestore: { _, work in
+                restoreOwn = work
+                return {}
+            }
+        )
+        livePaster.paste("dictated")
+        check(whilePasting?.0 == "dictated" && whilePasting?.1 == true, "pasted text is marked as passing through")
+        restoreOwn?()
+        check(own.string(forType: .string) == "mine" && own.types?.contains(marked) == false, "what was there is not")
+        livePaster.copy("copied")
+        check(own.string(forType: .string) == "copied" && own.types?.contains(marked) == false, "nor is copied text")
 
         // 4b: Bidirectional clipboard.lock coordination via real flock(2):
         // (i) Engine holds clipboard.lock -> native paste waits until engine restores original

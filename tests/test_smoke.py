@@ -4691,7 +4691,8 @@ class V2TSmokeTests(unittest.TestCase):
             voice.paste_to_cursor("dictated")
             voice.restore_clipboard()
 
-        pasteboard.clearContents.assert_called_once()
+        pasteboard.prepareForNewContentsWithOptions_.assert_called_once()
+        pasteboard.clearContents.assert_not_called()
         pasteboard.writeObjects_.assert_not_called()
 
     class _Item:
@@ -4737,12 +4738,16 @@ class V2TSmokeTests(unittest.TestCase):
             return list(self.items)
 
         def clearContents(self):
-            self.items, self.changes = [], self.changes + 1
+            self.items, self.changes, self.options = [], self.changes + 1, 0
+
+        def prepareForNewContentsWithOptions_(self, options):
+            self.clearContents()
+            self.options = options
 
         def setString_forType_(self, text, kind):
-            item = self.item_class.alloc().init()
-            item.setData_forType_(text, kind)
-            self.items = [item]
+            if not self.items:
+                self.items = [self.item_class.alloc().init()]
+            self.items[0].setData_forType_(text, kind)
             return True
 
         def writeObjects_(self, items):
@@ -4758,6 +4763,29 @@ class V2TSmokeTests(unittest.TestCase):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
         self.addCleanup(voice.restore_clipboard)
         return voice, board
+
+    def test_a_dictation_on_the_clipboard_is_not_for_clipboard_managers_or_other_devices(self):
+        voice, board = self._clipboard("copied earlier")
+        password, only_this_mac = "org.nspasteboard.ConcealedType", 1
+        seen = []
+
+        def press():
+            seen.append((dict(board.items[0].data), board.options))
+
+        voice._paste(board, "dictated", press)
+        voice.restore_clipboard()
+        seen.append((dict(board.items[0].data), board.options))
+        board.copy("hunter2")
+        board.setString_forType_("", password)
+        voice._paste(board, "again", lambda: None)
+        voice.restore_clipboard()
+        seen.append((dict(board.items[0].data), board.options))
+
+        self.assertEqual(seen, [
+            ({board.TEXT: "dictated", "org.nspasteboard.TransientType": ""}, only_this_mac),
+            ({board.TEXT: "copied earlier"}, 0),
+            ({board.TEXT: "hunter2", password: ""}, only_this_mac),
+        ])
 
     def test_an_app_slow_to_take_the_paste_still_gets_the_dictation(self):
         # #276: v2t put the old clipboard back 0.3 s after Cmd+V, so an app that read the

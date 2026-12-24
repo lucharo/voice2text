@@ -815,6 +815,13 @@ def _notify(title: str, text: str) -> None:
         pass
 
 
+# What clipboard managers go by (nspasteboard.org): text that is only passing through, which they
+# do not keep, and a password, which its app kept off the user's other devices.
+PASSING_THROUGH = "org.nspasteboard.TransientType"
+CONCEALED = "org.nspasteboard.ConcealedType"
+THIS_MAC_ONLY = 1  # NSPasteboardContentsCurrentHostOnly: no Universal Clipboard
+
+
 def _pasteboard_items(saved: list) -> list:
     """NSPasteboardItems holding each saved item's types and data."""
     from AppKit import NSPasteboardItem
@@ -2868,16 +2875,20 @@ class VoiceToText:
             try:
                 if dictated_change is not None and pasteboard.changeCount() != dictated_change:
                     return  # the user (or an app) wrote the clipboard since: keep theirs
-                pasteboard.clearContents()
+                if any(kind == CONCEALED for values in saved for kind, _ in values):
+                    pasteboard.prepareForNewContentsWithOptions_(THIS_MAC_ONLY)
+                else:
+                    pasteboard.clearContents()
                 if saved:
                     pasteboard.writeObjects_(_pasteboard_items(saved))
             finally:
                 release_lock()
 
         try:
-            pasteboard.clearContents()
+            pasteboard.prepareForNewContentsWithOptions_(THIS_MAC_ONLY)
             if not pasteboard.setString_forType_(text, text_type):
                 raise RuntimeError("could not write to the clipboard")
+            pasteboard.setString_forType_("", PASSING_THROUGH)
             dictated_change = pasteboard.changeCount()
             press()
         except BaseException:
