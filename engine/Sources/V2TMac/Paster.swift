@@ -51,7 +51,8 @@ public final class Paster: @unchecked Sendable {  // what changes is touched on 
     }
     let items = try contents()
     guard isWanted() else { return }
-    clipboard.clearContents()
+    clipboard.prepareForNewContents(with: .currentHostOnly)
+    clipboard.setString("", forType: .passingThrough)  // first: a manager may look at any moment
     let isWritten = clipboard.setString(text, forType: .string), until = DispatchTime.now() + restoreAfter
     let change = clipboard.changeCount
     replaced = Replaced(items: items, change: change, lease: lease, until: until)
@@ -81,7 +82,8 @@ public final class Paster: @unchecked Sendable {  // what changes is touched on 
     guard let replaced else { return }
     self.replaced = nil
     guard clipboard.changeCount == replaced.change else { return }  // something was copied since: that stays
-    clipboard.clearContents()
+    let isPassword = replaced.items.joined().contains { $0.0 == .concealed }
+    clipboard.prepareForNewContents(with: isPassword ? .currentHostOnly : [])
     let items = replaced.items.map { forms in
       let item = NSPasteboardItem()
       for (type, data) in forms { item.setData(data, forType: type) }
@@ -101,6 +103,14 @@ public final class Paster: @unchecked Sendable {  // what changes is touched on 
       return event
     }
   }
+}
+
+/// What clipboard managers go by (nspasteboard.org).
+extension NSPasteboard.PasteboardType {
+  /// Text they do not keep.
+  static let passingThrough = Self("org.nspasteboard.TransientType")
+  /// A password, which its app kept off the user's other devices.
+  static let concealed = Self("org.nspasteboard.ConcealedType")
 }
 
 /// The lock on `run/clipboard.lock`, until this goes.
