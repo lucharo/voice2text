@@ -329,6 +329,7 @@ class Release:
                     "type": "appStoreVersionLocalizations", "id": localization["id"],
                     "attributes": {"description": text}}},
                     f"set the description ({locale})")
+                localization["attributes"]["description"] = text  # so the check below sees it
 
         missing += self.check_listing(version, localizations)
         if missing and not self.dry_run:  # Apple's check at the submission below is the authoritative one

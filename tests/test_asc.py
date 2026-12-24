@@ -321,6 +321,11 @@ class Release(unittest.TestCase):
         self.assertEqual(fake.writes, [])
         self.assertIn("would set the description (en-GB)", fake.out)
 
+    def test_an_empty_description_with_a_file_is_not_reported_missing(self):
+        fake = self.described(listed="", descriptions={"description.en-GB.txt": "Text"}, dry_run=True)
+
+        self.assertIn("dry run: the listing has everything the API can check", fake.out)
+
     def test_the_repos_description_is_what_a_release_reads_and_fits_apples_limit(self):
         text = (asc.Release("ios-v1.1", "New", False).descriptions / "description.en-GB.txt").read_text().strip()
 
