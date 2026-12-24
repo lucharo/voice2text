@@ -35,25 +35,29 @@ timeout() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 se() { timeout 25 osascript -e 'tell application "System Events" to tell process "Voice2Text"' "$@" -e 'end tell' 2>&1; }
 icon() { se -e 'click menu bar item 1 of menu bar 1' > /dev/null; sleep 1.5; }
 cat > $RUNNER_TEMP/press.scpt <<'A'
+-- Clicks a control of the panel the way a person would: at its middle.
+-- Buttons in the panel's order: copy, the four tiles, then History, Dictionary, Settings, More; the switch is the one checkbox.
 on run argv
   set wanted to item 1 of argv
+  set order to {"Copy the last", "Speech", "Cleanup", "Microphone", "Pill", "History", "Dictionary", "Settings", "More"}
   tell application "System Events" to tell process "Voice2Text"
-    repeat with e in (get entire contents of window 1)
-      set words1 to ""
-      try
-        set words1 to (description of e) as text
-      end try
-      set words2 to ""
-      try
-        set words2 to (name of e) as text
-      end try
-      if words1 starts with wanted or words2 starts with wanted then
-        perform action "AXPress" of e
-        return "SAY pressed " & wanted
-      end if
-    end repeat
+    if wanted is "Voice2Text" then
+      set e to first checkbox of (entire contents of window 1)
+    else
+      set n to 0
+      repeat with i from 1 to count of order
+        if item i of order is wanted then set n to i
+      end repeat
+      if n is 0 then return "SAY found no " & wanted
+      set all to (every button of (entire contents of window 1))
+      if (count of all) < n then return "SAY found no " & wanted & " among " & (count of all)
+      set e to item n of all
+    end if
+    set {x, y} to position of e
+    set {w, h} to size of e
+    click at {x + w div 2, y + h div 2}
   end tell
-  return "SAY found no " & wanted
+  return "SAY pressed " & wanted & " at " & (x + w div 2) & "," & (y + h div 2)
 end run
 A
 cat > $RUNNER_TEMP/tree.scpt <<'A'
@@ -61,7 +65,7 @@ set out to ""
 tell application "System Events" to tell process "Voice2Text"
   repeat with e in (get entire contents of window 1)
     try
-      set out to out & "SAY ax " & (role of e) & " | " & (description of e) & linefeed
+      set out to out & "SAY ax " & (role of e) & " | " & (value of attribute "AXDescription" of e) & " | " & (position of e as text) & linefeed
     end try
   end repeat
 end tell
