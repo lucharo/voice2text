@@ -1,0 +1,15 @@
+name: trial-app
+on: push
+permissions: {contents: read, actions: read}
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - run: gh run download 51481456557 -n v2t-program -D $RUNNER_TEMP/dl && mkdir $RUNNER_TEMP/prog && tar -C $RUNNER_TEMP/prog -xzf $RUNNER_TEMP/dl/v2t.tgz
+        env: {GH_TOKEN: "${{ github.token }}"}
+      - run: uv run --frozen --python 3.13 v2t menubar build $RUNNER_TEMP/out/Voice2Text.app --identity - --engine $RUNNER_TEMP/prog && COPYFILE_DISABLE=1 tar -C $RUNNER_TEMP/out -czf $RUNNER_TEMP/app.tgz Voice2Text.app && shasum -a 256 $RUNNER_TEMP/app.tgz
+      - uses: actions/upload-artifact@v4
+        with: {name: app, path: "${{ runner.temp }}/app.tgz", retention-days: 3}
