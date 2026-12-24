@@ -75,6 +75,12 @@ engine, so they are one version.
 not lose the others, and a cleanup model that fails leaves the words as they were heard. `v2t serve` answers on this Mac
 only, one recording at a time, and refuses web pages it was not told about.
 
+## Trying it in the app
+
+`v2t menubar install --engine DIR` puts a built engine in the Mac app: `DIR` holds `v2t`, the `.bundle` folders built beside
+it, and a copy of `v2t/skills`. That app's menu has Swift Engine (Trial), which switches between it and Python's, on the same
+settings and history. Released apps do not hold it yet.
+
 ## Tests
 
 ```bash

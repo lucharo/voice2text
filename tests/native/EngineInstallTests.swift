@@ -73,6 +73,27 @@ struct EngineInstallTests {
         check(LoginItem.shouldBootoutLegacyAgent(loaded: true, jobPID: 9999, currentPID: 4242), "may bootout a different pid")
         check(LoginItem.shouldBootoutLegacyAgent(loaded: true, jobPID: nil, currentPID: 4242), "may bootout an idle loaded registration")
 
+        // 5. The app runs Python's engine until its menu switches to the Swift one it was built with.
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-engine-\(getpid()).app")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        let program = bundle.appendingPathComponent("Contents/MacOS/v2t")
+        try! FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        check(EngineProgram.held(in: bundle) == nil, "an app built without the Swift engine holds none")
+        FileManager.default.createFile(atPath: program.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+        let held = EngineProgram.held(in: bundle), python = EngineProgram(path: "/tool/python", prefix: ["-m", "v2t"])
+        check(held == EngineProgram(path: program.path, prefix: []), "the engine in the app takes the command alone")
+
+        let defaults = UserDefaults(suiteName: "v2t-engine-program-tests")!
+        defaults.removePersistentDomain(forName: "v2t-engine-program-tests")
+        defer { defaults.removePersistentDomain(forName: "v2t-engine-program-tests") }
+        check(EngineProgram.chosen(python: "/tool/python", held: held, defaults: defaults) == python, "Python's until switched")
+        check(EngineProgram.chosen(python: nil, held: held, defaults: defaults) == nil, "the switch is never on by itself")
+        EngineProgram.useSwift(true, defaults: defaults)
+        check(EngineProgram.chosen(python: "/tool/python", held: held, defaults: defaults) == held, "Swift's once switched")
+        check(EngineProgram.chosen(python: "/tool/python", held: nil, defaults: defaults) == python, "Python's in an app without the other")
+        EngineProgram.useSwift(false, defaults: defaults)
+        check(EngineProgram.chosen(python: "/tool/python", held: held, defaults: defaults) == python, "and back")
+
         print("EngineInstallTests: all passed")
     }
 }
