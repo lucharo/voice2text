@@ -113,7 +113,7 @@ import UIKit
     switch state {
     case .idle:
       newRequest()
-      DictationChannel.post(DictationChannel.start)
+      DictationChannel.askToStart(in: defaults)
     case .listening:
       stampDocument()  // the field the user is in when they stop is where the text goes
       DictationChannel.post(DictationChannel.stop)

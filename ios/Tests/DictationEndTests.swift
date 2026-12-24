@@ -169,6 +169,28 @@ final class TestClock: @unchecked Sendable {
     dictation.coolDown()
   }
 
+  /// With the mic ready, another app posting the start notification records nothing; the keyboard's request records once.
+  @Test func onlyTheKeyboardsStartRecords() async throws {
+    let dictation = try service(StubSpeech())
+    await dictation.prepareModel()
+    dictation.warmUp()
+    defaults.set("asked", forKey: DictationChannel.requestIdKey)
+
+    dictation.keyboardAskedToStart()
+    #expect(dictation.state == .idle)
+    defaults.set("stale", forKey: DictationChannel.startAskedKey)
+    dictation.keyboardAskedToStart()
+    #expect(dictation.state == .idle)
+
+    DictationChannel.askToStart(in: defaults)
+    dictation.keyboardAskedToStart()
+    #expect(dictation.state == .listening)
+    dictation.stop()
+    dictation.keyboardAskedToStart()  // the same notification again
+    #expect(dictation.state != .listening)
+    dictation.coolDown()
+  }
+
   /// #280: a keyboard that reopens mid-dictation (after a lock or an app switch) times the recording from when the
   /// app began it, which the app writes as it starts listening.
   @Test func startingARecordingWritesWhenItBegan() async throws {

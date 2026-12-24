@@ -137,6 +137,18 @@ enum DictationChannel {
   /// The id of the keyboard request the result answers (the request id the app saw when recording began).
   static let resultIdKey = "dictation.resultId"
   static let requestIdKey = "dictation.requestId"
+  /// The request the keyboard asks the warm session to start recording for. `start` is a system-wide notification any
+  /// app can post, so the app records only when the keyboard also wrote this to the App Group, and once.
+  static let startAskedKey = "dictation.startAsked"
+  static func askToStart(in defaults: UserDefaults) {
+    defaults.set(defaults.string(forKey: requestIdKey), forKey: startAskedKey)
+    post(start)
+  }
+  static func takeStart(from defaults: UserDefaults) -> Bool {
+    guard let asked = defaults.string(forKey: startAskedKey), !asked.isEmpty else { return false }
+    defaults.removeObject(forKey: startAskedKey)
+    return asked == defaults.string(forKey: requestIdKey)
+  }
   /// The id of the keyboard request the app could not transcribe: its recording waits in History.
   static let failedIdKey = "dictation.failedId"
   /// True once, for the keyboard whose request that is.

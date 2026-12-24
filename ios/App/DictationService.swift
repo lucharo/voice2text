@@ -161,7 +161,7 @@ import V2TSpeech
     self.microphoneChoice = Settings(defaults: defaults).microphoneChoice
     self.now = now
     observers = [
-      DictationChannel.observe(DictationChannel.start) { [weak self] in self?.start() },
+      DictationChannel.observe(DictationChannel.start) { [weak self] in self?.keyboardAskedToStart() },
       DictationChannel.observe(DictationChannel.stop) { [weak self] in self?.stop() },
       DictationChannel.observe(DictationChannel.cancel) { [weak self] in self?.cancelTranscription() },
       DictationChannel.observe(DictationChannel.microphoneChanged) { [weak self] in self?.applyMicrophoneChoice() },
@@ -542,6 +542,12 @@ import V2TSpeech
   func beat() {
     if let until = warmUntil, now() > until, [.idle, .transcribing, .cleaningUp].contains(state) { coolDown(); return }
     defaults.set(Date().timeIntervalSince1970, forKey: DictationChannel.heartbeatKey)
+  }
+
+  /// The start notification: only one the keyboard asked for records (`DictationChannel.startAskedKey`).
+  func keyboardAskedToStart() {
+    guard DictationChannel.takeStart(from: defaults) else { return }
+    start()
   }
 
   /// v2t://dictate opened the app: from the keyboard, it records at once; from anywhere else, nothing happens.
