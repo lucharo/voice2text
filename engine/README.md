@@ -11,7 +11,7 @@ Cohere Transcribe 2 Nano and Bark 3.0 Pro, and will need macOS 14. For users:
 | `V2TStore` | the settings, dictionary and history (`v2t/config.py`), the last recordings, and what the running engine says it does | Foundation, SQLite |
 | `V2TDictation` | from a key press to the pasted text (`v2t/app.py`): `Engine`, which the program runs | Foundation |
 | `V2TCommands` | `v2t history`, `dictionary`, `config`, `status`, `stop` and `agents` (`v2t/cli.py`); next those that need a model | Foundation, [ArgumentParser](https://github.com/apple/swift-argument-parser) |
-| `V2TMac` | Parakeet v3 on Core ML, hearing the hotkey and the microphone, pasting, pausing music; next the other models | Apple's frameworks |
+| `V2TMac` | Parakeet v3 and Bark 3.0 Pro on Core ML, hearing the hotkey and the microphone, pasting, pausing music; next the other models | Apple's frameworks |
 | [`V2TMLXCleanup`](mlx-cleanup), a package of its own | Qwen3.5 cleanup on the GPU | MLX |
 
 All but `V2TMac` import nothing of Apple's beyond Foundation, and CI tests them on Linux. `V2TCore` takes what the iPhone app
@@ -26,8 +26,12 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
   dictation into chunks, applies the guards and reports what it did.
 - **`Parakeet.folder()`**: where the speech model is, downloaded there the first time. `HubCache` keeps models in Hugging
   Face's own cache, as the Python engine does, so neither downloads what the other has.
-- **`Parakeet.shortEncoder(for:under:)`** and **`add`**: the 5 s and 8 s windows, taken into use after the 15 s one is ready.
+- **`Parakeet.addShortWindows(under:)`**: adds the encoder's 5 s and 8 s windows, which make a short dictation quicker, while
+  the 15 s one is already in use. Call it once the model has loaded; if it throws, say so in the log and carry on.
   The app carries their program (`short-windows.lzma`, from `short_windows.py`) and runs it on the downloaded weights.
+- **`Parakeet(bark:)`**, from **`Parakeet.barkFolder(under:)`**: Bark 3.0 Pro, a fine-tune of Parakeet v3 for English, on macOS
+  15 or later. Python downloads the 16-bit models and makes the encoder smaller itself; Swift downloads them ready made, from
+  [`lucharo/underdog-bark-3.0-pro-coreml-int8`](https://huggingface.co/lucharo/underdog-bark-3.0-pro-coreml-int8).
 - **`Parakeet.warmIfIdle()`**: called as a recording starts, it wakes a model that has not run for a minute. The weights
   Core ML runs on the CPU stay in memory (`PinnedFiles`), so macOS cannot drop them between dictations.
 - **`MLXCleanup.bringBack()`**: called at the same moment, it reads back what macOS swapped out of the cleanup model.

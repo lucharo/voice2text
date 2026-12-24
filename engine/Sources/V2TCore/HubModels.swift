@@ -37,4 +37,29 @@ extension HubModel {
       File("Preprocessor.mlmodelc/weights/weight.bin", 491_072, "129b76e3aeafa8afa3ea76d995b964b145fe83700d579f6ff42c4c38fa0968ea"),
       File("parakeet_v3_vocab.json", 151_122, "c684822ec3b671ebc449c433a7012398d39b8bb0"),
     ])
+
+  /// Bark 3.0 Pro on Core ML (CC-BY-4.0), its encoder in 8 bits: the models v2t/coreml.py builds in `bark_pro_folder()`,
+  /// ready made. English only, macOS 15 on. From
+  /// huggingface.co/api/models/lucharo/underdog-bark-3.0-pro-coreml-int8/tree/main?recursive=true, 23 Dec 2026.
+  public static let bark = HubModel(
+    repo: "lucharo/underdog-bark-3.0-pro-coreml-int8", revision: "c1c79563413aff979c0e48771d597903ebf3b6d4",
+    files: [
+      File("Decoder.mlmodelc/analytics/coremldata.bin", 243, "e2c3770dddaabf85959b0e8faa1347eef2ad5878eed1849a99513cbb87f2243d"),
+      File("Decoder.mlmodelc/coremldata.bin", 496, "54c1a48ab1e7630539bf93167c5d215c1497aefad7b23dcb2fcb754a55a76a96"),
+      File("Decoder.mlmodelc/model.mil", 13_106, "d9ad011f9643656b80a9d1493ce347ef7afed206"),
+      File("Decoder.mlmodelc/weights/weight.bin", 23_604_992, "b6bfa9053e8e20d1e80a7522ddba5c66e2c8c77cfc956d4ebccf749baf4d3d69"),
+      File("Encoder_v2.mlmodelc/analytics/coremldata.bin", 243, "851f4451157f19aed3def78af4f161ae28cddf2cffb7daa02aca3c949e88de57"),
+      File("Encoder_v2.mlmodelc/coremldata.bin", 352, "80c15d4d0baa2929facffb0abd39aaa20d21e3fcb76d8fcc24c31d3b85cc4db0"),
+      File("Encoder_v2.mlmodelc/model.mil", 1_598_852, "a64066b11b2dd9d21d8f206e61e1401eba7224b9"),
+      File("Encoder_v2.mlmodelc/weights/weight.bin", 599_158_098, "05baec20ab569a328e6d01c7872ed4b94d63ce75938649b5d1ba4cd8bb5f2691"),
+      File("JointDecisionv3.mlmodelc/analytics/coremldata.bin", 243, "0621ea4f318fb012c592583314019d0aa20845cd979a7a33c021d4e6bb7bcefd"),
+      File("JointDecisionv3.mlmodelc/coremldata.bin", 475, "68f5b922167086eff1b94116376fca97e08dad22d6e8b9e232bafd6678213603"),
+      File("JointDecisionv3.mlmodelc/model.mil", 9_719, "ed2221cb76a65f96c24653e516254ec416afff51"),
+      File("JointDecisionv3.mlmodelc/weights/weight.bin", 12_642_764, "90257de4d4582921c31db6efe9668017274b7c4cfdfe5aac9b9183233f7a9bdd"),
+      File("Preprocessor.mlmodelc/analytics/coremldata.bin", 243, "60a628c0407d99f16e0b4174a986c44f29d068c25c30c0dd791ec065237f7030"),
+      File("Preprocessor.mlmodelc/coremldata.bin", 449, "d4c77473b5f7c5189ab41ec4ee9d23686acc36839f7fadd1cf6a9ed34cb754a3"),
+      File("Preprocessor.mlmodelc/model.mil", 22_048, "6fbe731a23f47e50a23421c544d8843dd424f9b4"),
+      File("Preprocessor.mlmodelc/weights/weight.bin", 1_184_512, "7a31e2bd311bfa97ea3fe73d4a6c029824327a71590397bd8784089a88754a77"),
+      File("parakeet_v3_vocab.json", 143_080, "35808bc2ec37f995050956dd92de791a8ca3eeeb"),
+    ])
 }
