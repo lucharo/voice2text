@@ -19,15 +19,17 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
   }
 
   private let control = DispatchQueue(label: "v2t.microphone", qos: .userInteractive)
-  private var input: InputDevice?, switched: (@Sendable (String) -> Void)?, closing: DispatchWorkItem?
+  private var input: (any OpenInput)?, switched: (@Sendable (String) -> Void)?, closing: DispatchWorkItem?
   private var defaultChanged: PropertyListener?
   /// The one to use, whether another stands in for it, and whether that was told.
   private var wanted = "", isMissing = false, isTold = false
-  private let isOwn: Bool
+  private let isOwn: Bool, devices: InputDevices
 
   /// `own`: the Mac's own microphone, not the default input.
-  public init(own: Bool = false) {
-    isOwn = own
+  public convenience init(own: Bool = false) { self.init(own: own, devices: .coreAudio) }
+
+  init(own: Bool = false, devices: InputDevices) {
+    (isOwn, self.devices) = (own, devices)
     if own { return }
     defaultChanged = PropertyListener(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, on: control) {
       [weak self] in self?.replaceLostInput()
@@ -63,21 +65,21 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
 
   /// Opens the one to use, or the default where that is missing or does not open.
   private func openWanted() throws {
-    if let device = InputListing.find(wanted, in: InputDevice.connected()) {
+    if let device = InputListing.find(wanted, in: devices.connected()) {
       do {
         try open(device)
         (isMissing, isTold) = (false, false)
         return
       } catch { log("\(error.localizedDescription), so the default microphone stands in") }
     }
-    try open(InputDevice.defaultID())
+    try open(devices.defaultID())
     isMissing = !wanted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private func open(_ device: AudioDeviceID) throws {
     if input?.id == device, input?.isAlive == true { return }
     close()
-    input = try InputDevice(device, lost: replaceOnceLost)
+    input = try devices.open(device, replaceOnceLost)
   }
 
   deinit { input?.close() }
@@ -110,8 +112,8 @@ public final class Microphone: AudioInput, @unchecked Sendable {  // what change
 
   /// A microphone switched off: the dictation goes on with the default one, now or once macOS has another.
   private func replaceLostInput() {
-    guard !isOwn, let switched, let lost = input, !lost.isAlive, let device = try? InputDevice.defaultID(), device != lost.id else { return }
-    guard let next = try? InputDevice(device, lost: replaceOnceLost) else {
+    guard !isOwn, let switched, let lost = input, !lost.isAlive, let device = try? devices.defaultID(), device != lost.id else { return }
+    guard let next = try? devices.open(device, replaceOnceLost) else {
       return control.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.replaceLostInput() }
     }
     let hear = lost.ears.hear
@@ -147,8 +149,26 @@ struct InputListing: Equatable {
   }
 }
 
+/// Where a `Microphone` gets its devices. `open` is given what to call once the device goes away.
+struct InputDevices: Sendable {
+  let connected: @Sendable () -> [InputListing]
+  let defaultID: @Sendable () throws -> AudioDeviceID
+  let open: @Sendable (AudioDeviceID, @escaping @Sendable () -> Void) throws -> any OpenInput
+
+  static let coreAudio = InputDevices(
+    connected: { InputDevice.connected() }, defaultID: { try InputDevice.defaultID() }, open: { try InputDevice($0, lost: $1) })
+}
+
+protocol OpenInput: AnyObject, Sendable {
+  var id: AudioDeviceID { get }
+  var name: String { get }
+  var ears: Ears { get }
+  var isAlive: Bool { get }
+  func close()
+}
+
 /// Who gets a device's audio now. Its lock lets a `stop` wait for a block already on its way.
-private final class Ears: @unchecked Sendable {
+final class Ears: @unchecked Sendable {
   private let lock = NSLock()
   private var current: (@Sendable ([Float]) -> Void)?
 
@@ -160,7 +180,7 @@ private final class Ears: @unchecked Sendable {
 }
 
 /// One device, open.
-private final class InputDevice: @unchecked Sendable {  // `converter` is touched on `audio` only
+private final class InputDevice: OpenInput, @unchecked Sendable {  // `converter` is touched on `audio` only
   let id: AudioDeviceID, name: String, ears = Ears()
   private let audio = DispatchQueue(label: "v2t.microphone.audio", qos: .userInteractive)
   private var converter: SpeechAudio?, process: AudioDeviceIOProcID?, listeners: [PropertyListener] = []

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Testing
 
 @testable import V2TMac
@@ -57,4 +58,77 @@ func hearsADeviceAtAnyRateAs16kHzWithoutSeams(rate: Double, block: Int) throws {
   ]
   let found = ["USB-2", " desk mic ", "macbook pro MICROPHONE", "usb-2", "AirPods", "  ", ""].map { InputListing.find($0, in: list) }
   #expect(found == [110, 109, 81, nil, nil, nil, nil])
+}
+
+/// A Mac whose microphones come and go as a test says, and whose own is the default input. No real one is opened.
+private final class PretendMac: @unchecked Sendable {  // the microphone's queue touches it only while the test waits for that
+  static let own = InputListing(id: 81, uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone")
+  static let desk = InputListing(id: 109, uid: "USB-1", name: "Desk Mic")
+  struct Refusal: Error {}
+
+  final class Input: OpenInput, @unchecked Sendable {
+    let id: AudioDeviceID, name: String, ears = Ears(), lost: @Sendable () -> Void
+    var isAlive = true
+    init(_ listing: InputListing, _ lost: @escaping @Sendable () -> Void) { (id, name, self.lost) = (listing.id, listing.name, lost) }
+    func close() {}
+  }
+
+  var connected = [PretendMac.own, PretendMac.desk], refused: AudioDeviceID?, asked: [AudioDeviceID] = [], opened: [Input] = []
+  var heard: [Float] = [], switched: [String] = []
+
+  var devices: InputDevices {
+    InputDevices(connected: { self.connected }, defaultID: { Self.own.id }) { id, lost in
+      self.asked.append(id)
+      guard id != self.refused, let listing = self.connected.first(where: { $0.id == id }) else { throw Refusal() }
+      self.opened.append(Input(listing, lost))
+      return self.opened.last!
+    }
+  }
+
+  /// The microphone a dictation is heard with, and the one it says stands in for the chosen one.
+  func dictate(with microphone: Microphone) throws -> [String?] {
+    let name = try microphone.start(hear: { _ in }, switched: { _ in })
+    defer { microphone.stop() }
+    return [name, microphone.standIn()]
+  }
+}
+
+@Test func usesTheChosenMicrophoneWheneverItIsThereAndTellsOfEachAbsenceOnce() throws {
+  let mac = PretendMac(), microphone = Microphone(devices: mac.devices), own = PretendMac.own.name, desk = PretendMac.desk.name
+  #expect(try mac.dictate(with: microphone) == [own, nil], "none is chosen")
+  microphone.use("desk mic")
+  for _ in 1...2 {
+    mac.connected = [PretendMac.own, PretendMac.desk]
+    #expect(try mac.dictate(with: microphone) == [desk, nil])
+    mac.connected = [PretendMac.own]
+    #expect(try mac.dictate(with: microphone) == [own, own])
+    #expect(try mac.dictate(with: microphone) == [own, nil])
+  }
+}
+
+@Test func triesAChosenMicrophoneThatDoesNotOpenAgainForEachDictation() throws {
+  let mac = PretendMac(), microphone = Microphone(devices: mac.devices), own = PretendMac.own.name
+  microphone.use("USB-1")
+  mac.refused = PretendMac.desk.id
+  #expect(try mac.dictate(with: microphone) == [own, own])
+  #expect(try mac.dictate(with: microphone) == [own, nil])
+  mac.refused = nil
+  #expect(try mac.dictate(with: microphone) == [PretendMac.desk.name, nil])
+  #expect(mac.asked == [109, 81, 109, 81, 109])
+}
+
+@Test func goesOnWithTheDefaultMicrophoneOnceTheChosenOneIsUnplugged() throws {
+  let mac = PretendMac(), microphone = Microphone(devices: mac.devices)
+  microphone.use("USB-1")
+  _ = try microphone.start(hear: { mac.heard += $0 }, switched: { mac.switched.append($0) })
+  mac.opened[0].ears([0.1])
+  mac.connected = [PretendMac.own]
+  mac.opened[0].isAlive = false
+  mac.opened[0].lost()
+  #expect(microphone.standIn() == nil, "the switch itself is told")  // and it has happened once this answers
+  try #require(mac.opened.map(\.id) == [109, 81])
+  mac.opened[0].ears([0.2])  // a block that was still on its way
+  mac.opened[1].ears([0.3])
+  #expect(mac.heard == [0.1, 0.3])
+  #expect(mac.switched == [PretendMac.own.name])
 }
