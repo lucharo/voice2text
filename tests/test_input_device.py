@@ -422,6 +422,18 @@ class ChosenMicrophoneTests(unittest.TestCase):
         self._check_after(app.INPUT_CHECK_S)
         self.assertEqual(self.opened, ["Desk Mic", None])
 
+    def test_the_check_can_come_just_as_a_stop_begins_to_close_the_microphone(self):
+        self.voice.start_recording()
+        asked, start = [], threading.Thread.start
+
+        def check_then_start(thread):
+            asked.append(self.voice._await_mic_closed(0))
+            start(thread)
+
+        with mock.patch.object(app.threading.Thread, "start", check_then_start):
+            self.voice._close_stream()
+        self.assertEqual(asked, [True])
+
     def test_what_was_seen_of_a_dictation_that_is_over_leaves_the_next_one_alone(self):
         self.voice.start_recording()
         self.voice.stream.stream.active = False

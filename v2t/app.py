@@ -1350,9 +1350,10 @@ class VoiceToText:
             except Exception as error:
                 logger.warning(f"Could not close audio input cleanly: {error}")
 
-        self.mic_closer = threading.Thread(target=close, name="v2t-mic-close", daemon=True)
+        closer = threading.Thread(target=close, name="v2t-mic-close", daemon=True)
         self.mic_closed_at = time.perf_counter()
-        self.mic_closer.start()
+        closer.start()
+        self.mic_closer = closer  # once it runs: another thread may wait for it, which a thread not begun refuses
 
     def _park_stream(self, at: float | None) -> None:
         """Keep the open stream after a tap, taking no frames, until DOUBLE_TAP_S after

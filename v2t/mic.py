@@ -52,7 +52,8 @@ class InputStream:
         threading.Thread(target=self._read, name="v2t-mic", daemon=True).start()
 
     def drain(self) -> bool:
-        """Give the callback everything that has arrived. It never waits for more. False when a read hangs."""
+        """Give the callback everything that has arrived. It never waits for more: PortAudio is asked only for
+        what it has. False when the read before it hangs."""
         if not self.reading.acquire(timeout=READ_WAIT_S):
             return False  # it must not hold up the hotkey
         try:
