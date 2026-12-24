@@ -57,6 +57,7 @@ struct MenuPanelTests {
 
     static func opensGrowsAndCloses() {
         let item = NSStatusBar.system.statusItem(withLength: 30), controller = MenuPanelController(item: item)
+        wait("the icon is in the menu bar") { (item.button?.window?.frame.minY ?? 0) > (NSScreen.main?.frame.midY ?? 0) }
         var opened = 0
         controller.willOpen = { opened += 1 }
         var content = MenuPanelContent()

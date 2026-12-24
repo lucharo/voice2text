@@ -343,7 +343,9 @@ final class MenuPanelController {
         let size = host.fittingSize, icon = window.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? .zero
         let x = min(max(icon.midX - size.width / 2, screen.minX + 8), screen.maxX - size.width - 8)
-        panel.setFrame(NSRect(x: x, y: icon.minY - 6 - size.height, width: size.width, height: size.height), display: true)
+        // under the icon, and on the screen whatever: an icon not yet placed in the menu bar is at the bottom of it
+        let y = min(max(icon.minY - 6 - size.height, screen.minY + 8), screen.maxY - size.height)
+        panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
     }
 
     private func makePanel() -> NSPanel {
