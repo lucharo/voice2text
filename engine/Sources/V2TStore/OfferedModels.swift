@@ -20,6 +20,15 @@ public enum OfferedSpeech: CaseIterable, Sendable {
     case .bark: "ConwayResearch/Underdog-Bark-3.0-Pro"
     }
   }
+  /// What the model pickers call it.
+  public var title: String {
+    switch self {
+    case .parakeet: "Parakeet v3 (default)"  // the app looks for this ending
+    case .qwen: "Qwen3-ASR 1.7B"
+    case .nano: "Cohere Nano"
+    case .bark: "Bark 3.0 Pro · English only"
+    }
+  }
   /// Its short name, for the menu and the log.
   public var label: String {
     switch self {
@@ -38,6 +47,20 @@ public enum OfferedCleanup: Equatable, Sendable {
   case ollama(String)
 
   static let onMLX = [qwenSmall, qwenMiddle, qwenLarge]
+  fileprivate static let ollamaDefault = ollama("qwen3:4b-instruct-2507-q4_K_M")
+  /// Those the pickers list.
+  public static let all = onMLX + [ollamaDefault, apple]
+
+  /// What `cleanup.engine` says.
+  public var engine: String {
+    switch self {
+    case .apple: "apple"
+    case .ollama: "ollama"
+    default: "mlx"
+    }
+  }
+  /// What `cleanup.model` says; blank for its engine's default.
+  public var model: String { self == .qwenMiddle || self == .qwenLarge || (engine == "ollama" && self != Self.ollamaDefault) ? name : "" }
 
   /// Its full name, which the history keeps.
   public var name: String {
@@ -47,6 +70,16 @@ public enum OfferedCleanup: Equatable, Sendable {
     case .qwenLarge: "mlx-community/Qwen3.5-4B-4bit"
     case .apple: "apple-intelligence"
     case .ollama(let tag): tag
+    }
+  }
+  /// What the model pickers call it.
+  public var title: String {
+    switch self {
+    case .qwenSmall: "Qwen3.5 0.8B (default)"
+    case .qwenMiddle: "Qwen3.5 2B"
+    case .qwenLarge: "Qwen3.5 4B"
+    case .apple: "Apple Intelligence (on this Mac)"
+    case .ollama: "Ollama · \(label)"
     }
   }
   /// Its short name, for the menu and the log.
@@ -77,7 +110,7 @@ extension Settings {
   public var offeredCleanup: (model: OfferedCleanup, notice: String?) {
     switch cleanupEngine {
     case "apple": return (.apple, nil)
-    case "ollama": return (.ollama(cleanupModel.isEmpty ? "qwen3:4b-instruct-2507-q4_K_M" : cleanupModel), nil)
+    case "ollama": return (cleanupModel.isEmpty ? OfferedCleanup.ollamaDefault : .ollama(cleanupModel), nil)
     default:
       if cleanupModel.isEmpty { return (.qwenSmall, nil) }
       if let model = OfferedCleanup.onMLX.first(where: { $0.name == cleanupModel }) { return (model, nil) }

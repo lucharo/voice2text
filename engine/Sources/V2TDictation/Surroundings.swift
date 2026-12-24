@@ -62,17 +62,22 @@ public struct ModelChoice<Model: Sendable>: Sendable {
   /// A loaded model goes on being used for as long as the settings choose one of the same id: its name, and what else it
   /// was loaded with.
   public let id: String
+  /// What this Mac lacks for it, such as "needs macOS 15".
+  public let needs: String?
+  /// Where its files are. Nil where v2t does not download it.
+  public let files: @Sendable () -> ModelFiles?
   public let load: @Sendable () async throws -> Model
   /// Brings its memory back while the user speaks, not after (#168).
   public let wake: @Sendable (Model) async -> Void
 
   public init(
     _ name: String, label: String, previews: Bool = true, notice: String? = nil, id: String? = nil,
+    needs: String? = nil, files: @escaping @Sendable () -> ModelFiles? = { nil },
     wake: @escaping @Sendable (Model) async -> Void = { _ in },
     load: @escaping @Sendable () async throws -> Model
   ) {
     (self.name, self.label, self.previews, self.notice, self.id) = (name, label, previews, notice, id ?? name)
-    (self.wake, self.load) = (wake, load)
+    (self.needs, self.files, self.wake, self.load) = (needs, files, wake, load)
   }
 }
 

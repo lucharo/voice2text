@@ -17,6 +17,10 @@ final class Desk: @unchecked Sendable {
   typealias Said = (out: String, err: String, status: Int32)
   let home = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-\(UUID().uuidString.prefix(8))", isDirectory: true)
   var shelf = Shelf(), copy: (@Sendable (String) -> Bool)?
+  /// Without them `config --json` is like that of Python, which has others.
+  var hasModels = true
+  /// What the commands fetch from the internet: nothing, unless the test says.
+  var download: @Sendable (URL, URL) async throws -> Void = { from, _ in throw Broken(description: "asked for \(from)") }
   private let lock = NSLock()
   private var out = "", err = ""
   var store: StoreFolder { StoreFolder(environment: ["HOME": home.path]) }
@@ -36,9 +40,10 @@ final class Desk: @unchecked Sendable {
     try data.write(to: self[name])
   }
   /// Puts a stand-in for ffmpeg where the commands look for one. It is given `-nostdin -i <file> …`.
-  func putFfmpeg(_ script: String) throws {
-    try write(Data("#!/bin/sh\n\(script)\n".utf8), to: "bin/ffmpeg")
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: self["bin/ffmpeg"].path)
+  func putFfmpeg(_ script: String) throws { try putTool("bin/ffmpeg", script) }
+  func putTool(_ name: String, _ script: String) throws {
+    try write(Data("#!/bin/sh\n\(script)\n".utf8), to: name)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: self[name].path)
   }
 
   /// Runs one command. Text in both directions says `{home}` for this folder.
@@ -56,18 +61,24 @@ final class Desk: @unchecked Sendable {
     var status: Int32 = 0
     let parsed = try Root.parseAsRoot(named(args))
     guard var command = parsed as? any AsyncParsableCommand else { throw Broken(description: "\(args) does not take its time") }
-    do { try await Console.$current.withValue(console("")) { try await command.run() } } catch let end as ExitCode { status = end.rawValue }
+    do { try await Console.$current.withValue(console()) { try await command.run() } } catch let end as ExitCode { status = end.rawValue }
     return said(status)
   }
 
-  private func console(_ given: String) -> Console {
+  func console(_ given: String = "") -> Console {
     var console = Console()
     console.folder = store
     console.skills = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../v2t/skills").standardizedFileURL
     console.timeZone = TimeZone(identifier: "Asia/Kolkata")!
-    console.models = { [shelf] _ in shelf }
+    if hasModels { console.models = { [shelf] _ in shelf } }
+    console.ollama = self["ollama"]
     console.version = "1.2.3"
     console.toolFolders = [self["bin"].path]
+    console.program = self["Applications/Voice2Text.app/Contents/Resources/v2t"]
+    console.applications = [self["Applications"], self["My Applications"]]
+    console.caskrooms = [self["Caskroom"].path]
+    console.macTools = self["mac"]
+    console.download = download
     console.copy = copy
     console.input = { Data(given.utf8) }
     console.output = { text in self.lock.withLock { self.out += text } }
@@ -86,18 +97,18 @@ struct Broken: Error, CustomStringConvertible { let description: String }
 
 /// Models that take no time, under the names of the real ones.
 struct Shelf: Models {
-  var ear = Ear(), broom = Broom()
+  var ear = Ear(), broom = Broom(), files: [String: ModelFiles] = [:], needs: [String: String] = [:]
 
   func speech(for settings: Settings) -> ModelChoice<any SpeechModel> {
     let (model, notice) = settings.offeredSpeech
-    return ModelChoice(model.name, label: model.label, notice: notice) {
+    return ModelChoice(model.name, label: model.label, notice: notice, needs: needs[model.name], files: { files[model.name] }) {
       try await ear.load()
       return ear
     }
   }
   func cleanup(for settings: Settings) -> ModelChoice<any CleanupModel> {
     let (model, notice) = settings.offeredCleanup
-    return ModelChoice(model.name, label: model.label, notice: notice) {
+    return ModelChoice(model.name, label: model.label, notice: notice, needs: needs[model.name], files: { files[model.name] }) {
       try await broom.load()
       return broom
     }

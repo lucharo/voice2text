@@ -32,6 +32,12 @@ public struct HubModel: Sendable {
   public func isWhole(in folder: URL) -> Bool { files.allSatisfy { $0.isWhole(at: folder.appendingPathComponent($0.path)) } }
 }
 
+/// Where a model is, or would be downloaded to.
+public struct ModelFiles: Sendable {
+  public let areThere: Bool, folder: URL, bytes: Int
+  public init(areThere: Bool, folder: URL, bytes: Int) { (self.areThere, self.folder, self.bytes) = (areThere, folder, bytes) }
+}
+
 /// Hugging Face's cache on this machine, laid out as its Python library does, so a model downloaded by either is found by
 /// both.
 public struct HubCache: Sendable {
@@ -68,13 +74,22 @@ public struct HubCache: Sendable {
     return model.isWhole(in: folder) ? folder : nil
   }
 
+  /// Whether the model is on this Mac, there or `elsewhere`, and the folder that grows while it is downloaded.
+  public func files(of model: HubModel, elsewhere: URL? = nil) -> ModelFiles {
+    ModelFiles(areThere: folder(of: model) != nil || elsewhere.map { has(model, at: $0) } == true, folder: home(of: model), bytes: model.bytes)
+  }
+
+  private func has(_ model: HubModel, at elsewhere: URL) -> Bool {
+    model.files.allSatisfy { size(of: elsewhere.appendingPathComponent($0.path)) != nil }
+  }
+
   /// `elsewhere`, another app's copy of the model, when every file is there; else this cache's folder, downloaded first
   /// if need be. `elsewhere` must be an app's that puts a file in place only once it is whole, as FluidAudio does (it
   /// compares the size, then moves the file). Its sizes are not compared here: it may have taken another commit.
   public func folder(
     of model: HubModel, elsewhere: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }
   ) async throws -> URL {
-    if model.files.allSatisfy({ size(of: elsewhere.appendingPathComponent($0.path)) != nil }) { return elsewhere }
+    if has(model, at: elsewhere) { return elsewhere }
     return try await download(model, progress: progress)
   }
 

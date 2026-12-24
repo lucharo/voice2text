@@ -20,6 +20,7 @@ struct Golden: Decodable {
 
 @Test(arguments: Golden.shared.cases.indices) func printsAndWritesWhatPythonDoes(number: Int) throws {
   let golden = Golden.shared.cases[number], desk = try Desk(golden.files)
+  desk.hasModels = false
   let wispr = try Database(desk["flow.sqlite"])
   try wispr.run("CREATE TABLE Dictionary (phrase TEXT, replacement TEXT, isDeleted INTEGER, frequencyUsed INTEGER)")
   for row in Golden.shared.wispr { try wispr.run("INSERT INTO Dictionary VALUES (?, ?, ?, ?)", row) }
@@ -89,6 +90,12 @@ struct Golden: Decodable {
     engine.waitUntilExit()
     #expect(engine.terminationReason == .uncaughtSignal && engine.terminationStatus == signal)
   }
+}
+
+@Test func clearsWhatAnEngineThatCrashedLeft() throws {
+  let desk = try Desk([".v2t/run/v2t.lock": "4194304", ".v2t/run/status.json": #"{"pid": 4194304, "state": "recording"}"#])
+  #expect(try desk.run(["stop"]).status == 1)
+  #expect(desk.text(".v2t/run/status.json") == nil)
 }
 
 @Test func saysWhereItsSkillsBelong() throws {

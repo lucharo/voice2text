@@ -40,7 +40,7 @@ struct ConfigCommand: ParsableCommand {
 
     let changes = stride(from: 1, to: change.count, by: 2).map { (setting: change[$0], value: change[$0 + 1]) }
     let settings = try changes.isEmpty ? Settings.read(in: folder) : Settings.set(changes, in: folder), values = settings.values
-    if json { return console.say(try Self.json(settings, in: folder)) }
+    if json { return console.say(try Self.json(settings, for: console)) }
     if changes.isEmpty {
       console.say("\n[effective config]")
       for name in Settings.names { console.say("  \(name) = \(try values[name]!.json())") }
@@ -51,15 +51,18 @@ struct ConfigCommand: ParsableCommand {
     }
   }
 
-  private static func json(_ settings: Settings, in folder: StoreFolder) throws -> String {
+  private static func json(_ settings: Settings, for console: Console) throws -> String {
+    let folder = console.folder
     func list(_ names: Set<String>) -> JSONValue { .list(names.sorted().map { .text($0) }) }
     func mode(_ id: String, _ label: String) -> JSONValue { .object(["id": .text(id), "label": .text(label)]) }
-    return try JSONValue.object([
+    var all: [String: JSONValue] = [
       "home": .text(folder.home.path), "config": .text(folder.config.path), "settings": .object(settings.values),
       "processing": .object([
         "modes": .list([mode("none", "Raw"), mode("cleanup", "Cleanup")]),
         "default_raw_apps": list(Settings.rawNames), "default_raw_bundles": list(Settings.rawBundles),
       ]),
-    ]).json()
+    ]
+    if let models = console.models { all["models"] = ModelRows(settings: settings, models: models(folder), ollama: console.ollama).json }
+    return try JSONValue.object(all).json()
   }
 }
