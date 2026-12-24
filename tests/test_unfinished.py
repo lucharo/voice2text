@@ -1,5 +1,6 @@
 """What a crash leaves of a dictation, and what v2t makes of it when it starts again (#452)."""
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -77,10 +78,16 @@ class UnfinishedTests(unittest.TestCase):
 
     def cut_off(self, audio: np.ndarray, rate: int = RATE, stamp: str = "2026-12-24T10-00-00Z") -> Path:
         """What a crash at the end of `audio` leaves."""
-        saving = unfinished.Saving([audio], rate)
+        saving = unfinished.Saving(app.Capture([audio]), rate)
         saving.finish()
         saving.thread.join(10)
         return saving.path.rename(saving.path.with_name(f"{stamp}-0123abcd.wav"))
+
+    @staticmethod
+    def took(blocks: app.Capture, level: float) -> None:
+        """A second more from the microphone."""
+        blocks.append(said(level=level))
+        blocks.meter.add(100.0 + len(blocks), RATE)
 
     def recover(self, voice: app.VoiceToText) -> None:
         voice.cut_off = unfinished.left()
@@ -147,7 +154,7 @@ class UnfinishedTests(unittest.TestCase):
 
         voice.shutdown()
 
-        self.assertEqual(len(unfinished.read(unfinished.left()[0])[0]), 1.5 * RATE)
+        self.assertEqual(len(unfinished.read(unfinished.left()[0])), 1.5 * RATE)
 
     def test_undo_saves_all_of_it_again(self):
         voice = self.recording()
@@ -155,19 +162,82 @@ class UnfinishedTests(unittest.TestCase):
         voice.undo_cancelled()
         voice._take_block(said())
         voice.frames.saving.save()
-        self.assertEqual([len(unfinished.read(file)[0]) for file in unfinished.left()], [2 * RATE])
+        self.assertEqual([len(unfinished.read(file)) for file in unfinished.left()], [2 * RATE])
 
     def test_nothing_is_saved_that_could_not_be_given_back(self):
         voice = self.engine(keep_last_audio=False, save_history=False)
         voice.start_recording()
         self.assertIsNone(voice.frames.saving)
 
-    def test_one_that_crashes_v2t_again_is_not_tried_at_every_start(self):
+    def test_one_that_crashes_v2t_again_is_tried_once_more_and_no_more(self):
         self.cut_off(said())
-        voice = self.engine()
-        voice.stt.decode.side_effect = lambda audio: self.assertEqual(unfinished.left(), []) or "buy milk"
+        for left in (1, 1, 0):
+            voice = self.engine(keep_last_audio=False)
+            voice.stt.decode.side_effect = KeyboardInterrupt  # nothing after it runs, as in a crash
+            with contextlib.suppress(KeyboardInterrupt):
+                self.recover(voice)
+            self.assertEqual((len(unfinished.left()), voice.stt.decode.call_count), (left, left))
+        self.notify.assert_not_called()
+
+    def test_it_is_there_until_the_history_has_its_text(self):
+        """A full disk or a locked database at the start after the crash, and no kept recordings to fall back on."""
+        file = self.cut_off(said())
+        for _ in range(3):  # however often: nothing crashed
+            with mock.patch.object(config, "append_history", side_effect=OSError(28, "No space left on device")):
+                self.recover(self.engine(keep_last_audio=False))
+            self.assertEqual(unfinished.left(), [file])
+        self.notify.assert_not_called()
+        self.recover(self.engine(keep_last_audio=False))
+        self.assertEqual(([row["clean"] for row in config.read_history()], unfinished.left()), (["buy milk"], []))
+        self.notify.assert_called_once_with(
+            "v2t stopped while you were dictating", "What you had said is in Recent Dictations.")
+
+    def test_a_kept_recording_without_its_text_is_told(self):
+        for name, broken in {
+            "history": lambda voice: mock.patch.object(config, "append_history", side_effect=OSError(28, "full")),
+            "model": lambda voice: mock.patch.object(voice.stt, "decode", side_effect=ValueError("no")),
+        }.items():
+            with self.subTest(name):
+                self.notify.reset_mock()
+                self.cut_off(said())
+                voice = self.engine()
+                with broken(voice):
+                    self.recover(voice)
+                self.assertEqual((unfinished.left(), len(config.kept_recordings())), ([], 1))
+                self.notify.assert_called_once_with(
+                    "v2t stopped while you were dictating", "Its recording is kept: v2t transcribe writes it.")
+                config.delete_recordings()
+
+    def test_a_model_that_fails_leaves_it_for_the_next_start(self):
+        self.cut_off(said())
+        voice = self.engine(keep_last_audio=False)
+        voice.stt.decode.side_effect = ValueError("no")
         self.recover(voice)
-        self.assertEqual(config.read_history()[-1]["outcome"], "recovered")
+        self.assertEqual(len(unfinished.left()), 1)
+        self.recover(self.engine(keep_last_audio=False))
+        self.assertEqual((len(config.read_history()), unfinished.left()), (1, []))
+
+    def test_a_microphone_that_gives_another_rate_is_saved_at_the_speed_of_the_voice(self):
+        """As its text is made from it (RateMeter): a headset at 48 kHz on a stream asked for 16 kHz, then the Mac's own."""
+        tone, rates = 440, [48000] * 400 + [RATE] * 200  # 10 ms blocks: 4 s, then 2 s
+        capture, now, phase = app.Capture(), 100.0, 0.0
+        saving = unfinished.Saving(capture, RATE, every=3600)
+        self.addCleanup(saving.remove)
+        for n, rate in enumerate(rates, 1):
+            count = rate // 100
+            block = 0.5 * np.sin(phase + 2 * np.pi * tone * np.arange(count) / rate)
+            phase, now = phase + 2 * np.pi * tone * 0.01, now + 0.01
+            capture.append(block.astype(np.float32).reshape(-1, 1))
+            capture.meter.add(now, count)
+            if n % 199 == 0:  # the last one, of 30 ms, is too short to measure on its own
+                saving.save()
+        saving.save()
+        audio = unfinished.read(saving.path)[:, 0]
+        self.assertAlmostEqual(len(audio) / RATE, 6.0, delta=0.05)
+        for second in range(6):
+            part = audio[second * RATE : (second + 1) * RATE]
+            crossings = np.count_nonzero(np.diff(np.signbit(part)))
+            self.assertAlmostEqual(crossings / 2 / (len(part) / RATE), tone, delta=5)
 
     def test_it_waits_while_the_user_dictates(self):
         self.cut_off(said())
@@ -211,20 +281,19 @@ class UnfinishedTests(unittest.TestCase):
         self.assertEqual((row["raw"], row["clean"], row["audio_s"]), ("buy milk", "Buy milk.", 0.25))
 
     def test_a_disk_that_was_full_for_a_while_leaves_no_gap(self):
-        blocks = [said(level=0.1)]
+        blocks = app.Capture()
+        self.took(blocks, 0.1)
         saving = unfinished.Saving(blocks, RATE)
         self.addCleanup(saving.remove)
         saving.save()
-        blocks.append(said(level=0.2))
+        self.took(blocks, 0.2)
         sync = os.fsync
         with mock.patch.object(unfinished.os, "fsync", side_effect=OSError(28, "No space left on device")):
             saving.save()  # it may have written some of it
-        blocks.append(said(level=0.3))
+        self.took(blocks, 0.3)
         self.assertIs(unfinished.os.fsync, sync)
         saving.save()
-        audio, rate = unfinished.read(saving.path)
-        self.assertEqual(rate, RATE)
-        np.testing.assert_allclose(audio, np.concatenate([said(level=n / 10) for n in (1, 2, 3)]), atol=1e-4)
+        np.testing.assert_allclose(unfinished.read(saving.path), np.concatenate([said(level=n / 10) for n in (1, 2, 3)]), atol=1e-4)
 
     def test_the_file_is_as_the_swift_engine_writes_it(self):
         file = self.cut_off(np.array([[0], [1]], dtype=np.float32))

@@ -453,20 +453,36 @@ extension Recorder {
   }
 
   private func recover(_ file: URL, with equipment: Equipment) async throws {
-    let unfinished = Unfinished(file, in: folder)
-    guard let samples = try Unfinished.read(file), !AudioLevels(samples).isDead else { return unfinished.remove() }
-    let title = "v2t stopped while you were dictating", date = Unfinished.date(of: file) ?? Date()
-    guard equipment.settings.saveHistory else {
-      let kept = try keep(samples, from: date)
-      unfinished.remove()
-      if kept != nil { desktop.notify(title, "Its recording is kept: v2t transcribe writes it.") }
-      return
+    guard let file = try Unfinished.nextTry(file) else { return log("Deleting a recording cut off by a crash: no try gave a text") }
+    guard let samples = try Unfinished.read(file), !AudioLevels(samples).isDead else {
+      return try FileManager.default.removeItem(at: file)
     }
-    let take = Take(samples, from: date, in: unfinished, input: microphone)
-    _ = try await Dictation(take: take, equipment: equipment, recorder: self).write()
-    guard take.facts.isWritten else { return }  // nothing was said
-    log("Recovered a dictation cut off by a crash")
-    desktop.notify(title, "What you had said is in Recent Dictations.")
+    let date = Unfinished.date(of: file) ?? Date(), settings = equipment.settings
+    var isKept = false, isWritten: Bool? = false  // nil: nothing was said
+    if settings.saveHistory {
+      let take = Take(samples, from: date, input: microphone)
+      do {
+        _ = try await Dictation(take: take, equipment: equipment, recorder: self).write()
+        (isKept, isWritten) = (take.facts.isKept, take.facts.isWritten)
+      } catch {
+        guard take.facts.isKept else { throw error }  // the next start tries again
+        log("Could not write a dictation cut off by a crash: \(error)")
+        isKept = true
+      }
+    } else {
+      do { isKept = try keep(samples, from: date) != nil } catch { log("Could not keep the recording's audio: \(error)") }
+    }
+    if isWritten == false, !isKept, settings.saveHistory || settings.recordingsKept > 0 {
+      return try Unfinished.putBack(file)  // a full disk may have room at the next start
+    }
+    try? FileManager.default.removeItem(at: file)
+    let title = "v2t stopped while you were dictating"
+    if isWritten == true {
+      log("Recovered a dictation cut off by a crash")
+      desktop.notify(title, "What you had said is in Recent Dictations.")
+    } else if isKept, isWritten == false {
+      desktop.notify(title, "Its recording is kept: v2t transcribe writes it.")
+    }
   }
 }
 

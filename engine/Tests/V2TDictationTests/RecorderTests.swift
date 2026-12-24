@@ -475,27 +475,71 @@ import V2TCore
     }
   }
 
-  @Test func triesOneThatCrashesV2TAgainOnlyOnce() async throws {
-    try await withDesk(before: { try leave(speech(1...1), in: $0) }) { desk in
+  /// What v2t finds there as it starts with the settings `change` makes, until `body` returns.
+  private func start(_ desk: Desk, _ change: (inout Settings) -> Void, _ body: () async throws -> Void) async throws {
+    var settings = Settings()
+    change(&settings)
+    let recorder = Recorder(
+      desk.equipment(settings), in: desk.folder, version: "", microphone: desk.microphone, ownMicrophone: desk.ownMicrophone,
+      desktop: desk.mac) { nil }
+    try await body()
+    await recorder.finish()
+  }
+  private func names(_ files: [URL]) -> [String] { files.map(\.lastPathComponent) }
+
+  @Test func triesOneThatCrashesV2TOnceMoreAndNoMore() async throws {
+    try await withDesk(isBare: true, before: { try leave(speech(1...1), in: $0) }) { desk in
       await desk.speechGate.close()
-      try await eventually("it is being written") { await desk.listener.asked == 1 }
+      try await start(desk, { $0.keepLastAudio = false }) {
+        try await eventually("it is being written") { await desk.listener.asked == 1 }
+        let file = try #require(Unfinished.left(in: desk.folder).first)
+        #expect(file.lastPathComponent == "2026-12-24T10-00-00Z-0123abcd~1.wav", "what a crash now would leave")
+        // which the start after that finds, and a crash in that one too
+        let again = try #require(try Unfinished.nextTry(file))
+        #expect(names(Unfinished.left(in: desk.folder)) == ["2026-12-24T10-00-00Z-0123abcd~2.wav"])
+        #expect(try Unfinished.nextTry(again) == nil && Unfinished.left(in: desk.folder) == [])
+        await desk.speechGate.open()
+      }
+    }
+  }
+
+  @Test func leavesItThereUntilTheHistoryHasItsText() async throws {
+    try await withDesk(isBare: true, before: { try leave(speech(1...1), in: $0) }) { desk in
+      let left = Unfinished.left(in: desk.folder), history = desk.folder.history
+      try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)  // no database can be there
+      for time in 1...3 {
+        try await start(desk, { $0.keepLastAudio = false }) {
+          try await eventually("it is transcribed") { await desk.listener.asked == time }
+        }
+        #expect(names(Unfinished.left(in: desk.folder)) == names(left) && desk.mac.events.allSatisfy { !$0.hasPrefix("notify") })
+      }
+      try FileManager.default.removeItem(at: history)
+      try await start(desk, { $0.keepLastAudio = false }) {
+        try await eventually("it is told") { desk.mac.events.contains("notify v2t stopped while you were dictating") }
+      }
+      try desk.expect(["outcome": "recovered"])
       #expect(Unfinished.left(in: desk.folder) == [])
-      await desk.speechGate.open()
-      try await eventually("it is written") { try desk.rows().count == 1 }
+    }
+  }
+
+  @Test func tellsOfAKeptRecordingWhoseTextTheHistoryCannotTake() async throws {
+    try await withDesk(isBare: true, before: { try leave(speech(1...1), in: $0) }) { desk in
+      try FileManager.default.createDirectory(at: desk.folder.history, withIntermediateDirectories: true)
+      try await start(desk, { _ in }) {
+        try await eventually("it is told") { desk.mac.events.contains("notify v2t stopped while you were dictating") }
+      }
+      #expect(Unfinished.left(in: desk.folder) == [])
+      #expect(names(Recordings(in: desk.folder).all()) == ["2026-12-24T10-00-00Z.wav"])
     }
   }
 
   @Test func keepsTheRecordingWhereThereIsNoHistory() async throws {
-    var settings = Settings()
-    settings.saveHistory = false
     try await withDesk(isBare: true, before: { try leave(speech(1...1), in: $0) }) { desk in
-      let recorder = Recorder(
-        desk.equipment(settings), in: desk.folder, version: "", microphone: desk.microphone, ownMicrophone: desk.ownMicrophone,
-        desktop: desk.mac) { nil }
-      try await eventually("it is told") { !desk.mac.events.isEmpty }
-      #expect(Recordings(in: desk.folder).all().map(\.lastPathComponent) == ["2026-12-24T10-00-00Z.wav"])
+      try await start(desk, { $0.saveHistory = false }) {
+        try await eventually("it is told") { !desk.mac.events.isEmpty }
+      }
+      #expect(names(Recordings(in: desk.folder).all()) == ["2026-12-24T10-00-00Z.wav"] && Unfinished.left(in: desk.folder) == [])
       #expect(await desk.listener.asked == 0)
-      await recorder.finish()
     }
   }
 

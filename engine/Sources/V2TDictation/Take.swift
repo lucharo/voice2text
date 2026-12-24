@@ -5,7 +5,9 @@ import V2TStore
 /// from the task that writes it.
 final class Take: @unchecked Sendable {  // `lock` is held around all that changes
   struct Facts {
-    var microphone: String?, switchedTo: String?, isShown = false, isHandsFree = false, isPasted = false, isWritten = false
+    var microphone: String?, switchedTo: String?, isShown = false, isHandsFree = false, isPasted = false
+    /// Of one a crash cut off. `isWritten`: whether the history has its text, nil where nothing was said.
+    var isKept = false, isWritten: Bool?
   }
 
   let id: Int, app: FrontApp?, input: any AudioInput
@@ -30,10 +32,10 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
     (news, tell) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 
-  /// What a crash left of one, in `file`.
-  init(_ samples: [Float], from date: Date, in file: Unfinished, input: any AudioInput) {
+  /// What a crash left of one.
+  init(_ samples: [Float], from date: Date, input: any AudioInput) {
     (id, app, self.input, phrase, self.samples) = (0, nil, input, nil, samples)
-    (heard, cutOff, self.file) = (true, date, file)
+    (heard, cutOff) = (true, date)
     (news, tell) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     finish()
   }

@@ -102,7 +102,7 @@ By default, v2t keeps the last 10 recordings under `~/.v2t/run/recordings/` (nam
 v2t transcribe ~/.v2t/run/last-recording.wav
 ```
 
-While you speak, v2t also saves the dictation to `~/.v2t/run/unfinished/` every 3 seconds, readable only by you and left out of Time Machine, and deletes it once it is text. If v2t or the Mac stops in the middle, what you had said is in your history after the next start.
+While you speak, v2t also saves the dictation to `~/.v2t/run/unfinished/` every 3 seconds, readable only by you and left out of Time Machine, and deletes it once it is text. If v2t or the Mac stops in the middle, what you had said is in your history after the next start. The file stays until the history has its text or until two tries gave no text.
 
 Adjust `behavior.keep_audio_count`, or disable `behavior.save_history` or `behavior.keep_last_audio` in [config.toml](reference/config.md).
 

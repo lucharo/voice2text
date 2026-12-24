@@ -3,9 +3,10 @@ import Foundation
 /// The audio of a dictation still under way, saved as it grows: a crash or a power cut then costs its last few seconds, not
 /// all of it (#452).
 ///
-/// One 16-bit WAV each in run/unfinished, for this user only and out of backups, gone as soon as its text is made or the
-/// dictation is dropped. What is there when v2t starts was cut off, and is turned into text then. v2t's Python keeps and
-/// finds the same files (v2t/unfinished.py).
+/// One 16-bit, 16 kHz WAV each in run/unfinished, for this user only and out of backups, gone as soon as its text is made or
+/// the dictation is dropped. What is there when v2t starts was cut off, and is turned into text then: it stays until that
+/// text is in the history, but its name counts the tries (`…~1.wav`), so that one that crashes v2t cannot do so at every
+/// start. v2t's Python keeps and finds the same files (v2t/unfinished.py).
 public final class Unfinished: @unchecked Sendable {  // what changes is touched on `queue` only
   /// Seconds between two saves.
   public static let pause = 3.0
@@ -17,8 +18,6 @@ public final class Unfinished: @unchecked Sendable {  // what changes is touched
     self.folder = folder
     file = folder.unfinished.appendingPathComponent("\(Recordings.stamp(date))-\(UUID().uuidString.prefix(8).lowercased()).wav")
   }
-  /// One that is there.
-  public init(_ file: URL, in folder: StoreFolder) { (self.folder, self.file) = (folder, file) }
 
   /// Adds what `audio` holds after the samples it is given the number of. What could not be written (a full disk) is tried
   /// again with the next. `failed` hears why, once.
@@ -82,11 +81,36 @@ public final class Unfinished: @unchecked Sendable {  // what changes is touched
     return files.filter { $0.pathExtension == "wav" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
 
+  /// How often one is tried.
+  private static let tries = 2
+
+  /// The recording under the name of its next try. Nil where it has had its last: it is gone then.
+  public static func nextTry(_ file: URL) throws -> URL? {
+    let (name, tried) = parts(file)
+    guard tried < tries else {
+      try FileManager.default.removeItem(at: file)
+      return nil
+    }
+    return try move(file, to: "\(name)~\(tried + 1).wav")
+  }
+
+  /// That try did not count: nothing crashed, but its text could not be written.
+  public static func putBack(_ file: URL) throws { _ = try move(file, to: "\(parts(file).name).wav") }
+
+  private static func parts(_ file: URL) -> (name: Substring, tried: Int) {
+    let parts = file.deletingPathExtension().lastPathComponent.split(separator: "~")
+    return (parts.first ?? "", parts.count > 1 ? Int(parts[1]) ?? 0 : 0)
+  }
+  private static func move(_ file: URL, to name: String) throws -> URL {
+    let new = file.deletingLastPathComponent().appendingPathComponent(name)
+    try FileManager.default.moveItem(at: file, to: new)
+    return new
+  }
+
   /// The samples, 16,000 a second. Nil where it is no such recording.
   public static func read(_ file: URL) throws -> [Float]? {
     let data = [UInt8](try Data(contentsOf: file))
-    guard data.count >= header, data.starts(with: "RIFF".utf8), data[24] == 0x80, data[25] == 0x3E, data[26] == 0, data[27] == 0
-    else { return nil }
+    guard data.starts(with: Recordings.wav([])) else { return nil }
     return stride(from: header, to: data.count - 1, by: 2).map {
       Float(Int16(bitPattern: UInt16(data[$0]) | UInt16(data[$0 + 1]) << 8)) / 32767
     }

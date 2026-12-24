@@ -40,7 +40,7 @@ struct Dictation {
     guard !samples.isEmpty else { return nil }
     recorder.say(.transcribing, of: take)
     let kept = keep(samples, from: date)
-    if take.cutOff != nil { take.removeFile() }  // before its text: one that crashes v2t is not tried again at every start
+    take.note { $0.isKept = kept != nil }
     let levels = AudioLevels(samples), seconds = Double(samples.count) / 16_000
     var row = levels.record
     row["ts"] = .text(History.time(date))
@@ -81,7 +81,8 @@ struct Dictation {
       save(row, kept)
       throw error
     }
-    save(row, kept)
+    let isWritten = save(row, kept)
+    if row["clean"] != nil { take.note { $0.isWritten = isWritten } }
     if let warning, take.cutOff == nil { recorder.desktop.notify("v2t: check your microphone", warning) }
     return warning
   }
@@ -138,7 +139,7 @@ struct Dictation {
     let (text, fired) = dictionary?.apply(to: said) ?? (said, [])
     row["clean"] = .text(text)
     row["replacements"] = .int(Int64(fired.count))
-    if take.cutOff != nil { return take.note { $0.isWritten = true } }
+    if take.cutOff != nil { return }
     let began = Self.now
     try await recorder.desktop.paste(text) { [take, recorder] in
       guard recorder.isOver(take.id) else { return false }  // Esc came first
@@ -195,12 +196,17 @@ struct Dictation {
     }
   }
 
-  private func save(_ row: History.Record, _ kept: URL?) {
-    guard settings.saveHistory else { return }
+  /// Whether the history has it.
+  @discardableResult private func save(_ row: History.Record, _ kept: URL?) -> Bool {
+    guard settings.saveHistory else { return false }
     do {
       let id = try recorder.history.append(row)
-      if let kept { try recorder.name(kept, after: id) }
-    } catch { log("Could not save the history: \(error)") }
+      do { if let kept { try recorder.name(kept, after: id) } } catch { log("Could not name the kept recording: \(error)") }
+      return true
+    } catch {
+      log("Could not save the history: \(error)")
+      return false
+    }
   }
 
   fileprivate static var now: Double { ProcessInfo.processInfo.systemUptime }
