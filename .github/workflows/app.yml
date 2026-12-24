@@ -11,7 +11,8 @@ jobs:
       - run: |
           cd proto && xcrun swiftc -target $(uname -m)-apple-macos26.0 main.swift -framework AppKit -framework SwiftUI -o $RUNNER_TEMP/looks
           mkdir $RUNNER_TEMP/out
-          for o in A B C; do $RUNNER_TEMP/looks $o icon.png $RUNNER_TEMP/up-$o & p=$!; for i in $(seq 40); do [ -e $RUNNER_TEMP/up-$o ] && break; sleep 1; done; sleep 2; screencapture -x $RUNNER_TEMP/out/$o.png; kill $p; done
+          mkdir -p /tmp/icons; for n in Notes Mail Messages; do sips -s format png -Z 128 "$(ls /System/Applications/$n.app/Contents/Resources/*.icns | head -1)" --out /tmp/icons/$n.png; done
+          for o in C A; do $RUNNER_TEMP/looks $o icon.png $RUNNER_TEMP/up-$o & p=$!; for i in $(seq 40); do [ -e $RUNNER_TEMP/up-$o ] && break; sleep 1; done; sleep 2; screencapture -x $RUNNER_TEMP/out/$o.png; kill $p; done
           sips -g pixelWidth -g pixelHeight $RUNNER_TEMP/out/*.png
       - uses: actions/upload-artifact@v4
         with: {name: "looks-${{ matrix.os }}", path: "${{ runner.temp }}/out", retention-days: 3}

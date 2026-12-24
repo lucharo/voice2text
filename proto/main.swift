@@ -143,7 +143,7 @@ struct Control: View {
 struct Words: View {
     func item(_ app: String, _ path: String, _ time: String, _ text: String, hot: Bool = false) -> some View {
         HStack(alignment: .top, spacing: 10 * k) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 24 * k, height: 24 * k)
+            Image(nsImage: NSImage(contentsOfFile: "/tmp/icons/\(app).png") ?? NSImage()).resizable().frame(width: 24 * k, height: 24 * k)
             VStack(alignment: .leading, spacing: 2 * k) {
                 HStack { Text(app).font(f(11, .medium)); Spacer(); Text(hot ? "Click to copy" : time).font(f(11)) }.foregroundStyle(.secondary)
                 Text(text).font(f(13)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
