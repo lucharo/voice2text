@@ -2,7 +2,7 @@ extension HubModel {
   /// v2t's own cleanup, Qwen3.5 0.8B fine-tuned for the casual prompt, 4-bit, on MLX (Apache-2.0): the default,
   /// `MLX_CLEANUP_DEFAULT` in v2t/backends.py. Only the files it runs from, as uploaded from the training run.
   public static let v2tCleanup = HubModel(
-    repo: "lucharo/v2t-cleanup-0.8B-4bit", revision: "main",
+    repo: "lucharo/v2t-cleanup-0.8B-4bit", revision: "937837d886600bcb5d855f8e8a01ac579c889446",
     files: [
       File("chat_template.jinja", 7_755, "0ef09f214eaa6d9bca297988afc1454b5827b2c7"),
       File("config.json", 2_625, "bc46b2d9e34e9279a09f4c02eea8fdc968a7a936"),
