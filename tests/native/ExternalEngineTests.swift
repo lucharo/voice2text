@@ -308,13 +308,14 @@ func runTests() {
         with open(ready_path, "w") as rf:
             rf.write(str(os.getpid()))
         os.close(0); os.close(1); os.close(2)
-        time.sleep(30)
+        time.sleep(90)
         """
         let spawner = Process()
         spawner.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         spawner.arguments = ["-c", script, lockURL.path, readyURL.path]
         try! spawner.run()
-        let ready = waitUntil(5.0) { fm.fileExists(atPath: readyURL.path) }
+        // python3 can take over 5 s to start on a fresh Mac
+        let ready = waitUntil(30) { fm.fileExists(atPath: readyURL.path) }
         stopProcess(spawner)
         check(ready, "orphan fake holder wrote ready marker")
         let pidStr = (try? String(contentsOf: readyURL, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -362,14 +363,14 @@ fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
 fh.seek(0); fh.truncate(); fh.write(str(os.getpid())); fh.flush()
 with open(sys.argv[2], "w") as rf:
     rf.write(str(os.getpid()))
-time.sleep(30)
+time.sleep(90)
 """#
         let shellCode = #"""
 import fcntl, os, subprocess, sys, termios, time
 os.setsid()
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 subprocess.Popen([sys.executable, "-c", sys.argv[1], sys.argv[2], sys.argv[3]])
-time.sleep(30)
+time.sleep(90)
 """#
         let driverCode = #"""
 import os, pty, subprocess, sys, time
@@ -380,7 +381,7 @@ shell = subprocess.Popen(
     stdin=slave, stdout=slave, stderr=slave, close_fds=True,
 )
 os.close(slave)
-deadline = time.time() + 10
+deadline = time.time() + 60
 while time.time() < deadline and not os.path.exists(kill_path):
     time.sleep(0.05)
 shell.kill()
@@ -393,7 +394,7 @@ os.close(master)
         try! driver.run()
         defer { stopProcess(driver) }
 
-        let ready = waitUntil(5.0) { fm.fileExists(atPath: readyURL.path) }
+        let ready = waitUntil(30) { fm.fileExists(atPath: readyURL.path) }
         check(ready, "live pty fake holder acquired lock")
         let pidStr = (try? String(contentsOf: readyURL, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let childPID = pid_t(pidStr) ?? 0
