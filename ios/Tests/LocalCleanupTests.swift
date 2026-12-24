@@ -165,7 +165,7 @@ struct KeyboardCleanup {
     s.pick()
     #expect(s.cleanup(for: appleOn) == .localModel)
     #expect(Settings(defaults: defaults).localCleanupPicked)
-    s.pickApple()
+    s.unpick()
     #expect(s.cleanup(for: appleOn) == .appleIntelligence)
     #expect(!Settings(defaults: defaults).localCleanupPicked)
   }
@@ -206,7 +206,7 @@ struct KeyboardCleanup {
   }
 
   /// Picked at an earlier launch, then failing in a dictation: the pick is cleared too, so the keyboard (which reads
-  /// it) gets Apple's model back, and Advanced shows why.
+  /// it) gets Apple's model back, and Settings shows why.
   @Test func aPickedModelThatFailsInADictationIsUnpicked() async throws {
     Settings(defaults: defaults).localCleanupPicked = true
     let s = try service(downloaded: true)
@@ -231,7 +231,7 @@ struct KeyboardCleanup {
     let s = LocalCleanupService(store: store, settings: Settings(defaults: defaults))
     s.pick()
     let first = try #require(s.work)
-    s.pickApple()
+    s.unpick()
     s.pick()
 
     await first.value
@@ -241,8 +241,62 @@ struct KeyboardCleanup {
     #expect(Settings(defaults: defaults).localCleanupPicked)
     #expect(s.work != nil)  // the new pick's download
     #expect(s.phase == .downloading(0))
-    s.pickApple()
+    s.unpick()
     await s.work?.value
+  }
+
+  /// The menu in Settings: what it shows, and what picking each writes for the keyboard to read.
+  @Test func eachTidyChoiceShowsAsPickedAndIsKept() throws {
+    let s = try service(downloaded: true), kept = Settings(defaults: defaults)
+    #expect(s.tidy(for: appleOn) == .apple)  // a new install
+
+    s.setTidy(.off)
+    #expect(s.tidy(for: appleOn) == .off)
+    #expect([kept.cleanupEnabled, kept.localCleanupPicked] == [false, false])
+
+    s.setTidy(.faster)
+    #expect(s.tidy(for: appleOn) == .faster)
+    #expect([kept.cleanupEnabled, kept.localCleanupPicked] == [true, true])
+
+    s.setTidy(.apple)
+    #expect(s.tidy(for: appleOn) == .apple)
+    #expect([kept.cleanupEnabled, kept.localCleanupPicked] == [true, false])
+  }
+
+  @Test func withoutAppleIntelligenceTidyIsOffUntilFasterCleanupIsThere() throws {
+    #expect(try service(downloaded: false).tidy(for: appleOff) == .off)
+    #expect(try service(downloaded: true).tidy(for: appleOff) == .faster)
+  }
+
+  /// Off while Faster cleanup downloads stops the download; the row says Faster cleanup from the moment it is picked.
+  @Test func turningTidyOffStopsTheDownload() async throws {
+    let server = try await StallServer.start()
+    defer { server.stop() }
+    let store = LocalCleanupStore(model: .qwen25.with(url: URL(string: "http://127.0.0.1:\(server.port)/model.aar")!),
+                                  root: root.appending(path: UUID().uuidString))
+    let s = LocalCleanupService(store: store, settings: Settings(defaults: defaults))
+    s.setTidy(.faster)
+    let download = try #require(s.work)
+    #expect(s.tidy(for: appleOn) == .faster)
+
+    s.setTidy(.off)
+    await download.value
+
+    #expect(s.tidy(for: appleOn) == .off)
+    #expect(s.phase == .idle)
+    #expect(s.work == nil)
+  }
+
+  /// Why Faster cleanup failed goes once something else is picked.
+  @Test func pickingAnotherChoiceClearsTheFailure() async throws {
+    let s = try service(downloaded: true)
+    s.setTidy(.faster)  // stand-in files: the load fails
+    await s.work?.value
+    #expect(s.phase == .failed(LocalCleanupService.loadFailedMessage))
+
+    s.setTidy(.apple)
+
+    #expect(s.phase == .idle)
   }
 
   @Test func deletingGoesBackToApplesModel() throws {

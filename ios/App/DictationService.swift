@@ -47,7 +47,7 @@ import V2TSpeech
 
   /// Re-read whenever the app comes forward, so turning Apple Intelligence on or off in Settings shows here.
   @Published private(set) var recommendation: Recommendation
-  /// The cleanup model the user can download in Advanced (#343).
+  /// The cleanup model the user can download in Settings (#343).
   let localCleanup: LocalCleanupService
   /// What tidies each dictation: Apple's model, or the downloaded one when the user picked it (or the device has no
   /// Apple Intelligence), or none.

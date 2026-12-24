@@ -82,7 +82,7 @@ struct TryPage: View {
   }
 }
 
-/// The Settings tab: the two dictation switches (Luis, 24 Dec 2026: they "shouldn't be one level deep"), then a few
+/// The Settings tab: the two dictation settings (Luis, 24 Dec 2026: they "shouldn't be one level deep"), then a few
 /// rows, each opening one page with no page under it (18 Dec: "at maximum one level deep"). Finish setting up shows
 /// only while iOS still needs a step; Developer only in a test build.
 struct SettingsPage: View {
@@ -103,7 +103,7 @@ struct SettingsPage: View {
       }
       Section {
         MicReadyToggle()
-        CleanupToggle()
+        TidyRows()
       }
       Section {
         row("Keyboard", symbol: "keyboard", value: languages.name, id: "v2t.keyboard.open") { KeyboardPage() }
@@ -406,25 +406,91 @@ struct MicReadyToggle: View {
   }
 }
 
-/// Cleanup on or off, naming the model that cleans (Apple Intelligence, or the one downloaded in Advanced, #343);
-/// greyed out, with why, where neither can run.
-struct CleanupToggle: View {
+/// What tidies dictations: nothing, Apple Intelligence, the default wherever it is available, or Faster cleanup
+/// (Qwen2.5 0.5B, #343), downloaded when picked. Measured on an iPhone 16 Pro over 188 real dictations: Qwen took
+/// 1.13 s per dictation (median) against 2.53 s for Apple's model, but left 55% of filler words in against 23%.
+struct TidyRows: View {
   @EnvironmentObject var dictation: DictationService
-  @EnvironmentObject var localCleanup: LocalCleanupService
-  @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
+  @EnvironmentObject var local: LocalCleanupService
+  @AppStorage(Settings.keyboardRecordsItselfKey, store: Settings.shared.defaults) private var keyboardRecordsItself = false
+
   var body: some View {
     let rec = dictation.recommendation
-    let kind = localCleanup.cleanup(for: rec)
-    // where nothing can clean it reads off, whatever is saved for when something can
-    Toggle(isOn: kind == .dictionaryOnly ? .constant(false) : $cleanup) {
-      Text("Tidy punctuation")
-      // why it is greyed out; no line explaining the switch otherwise
-      if kind == .dictionaryOnly {
-        Text(rec.cleanupUnavailable)
+    let tidy = local.tidy(for: rec)
+    Menu {
+      ForEach(LocalCleanupService.Tidy.allCases, id: \.self) { choice in
+        Toggle(isOn: Binding(get: { tidy == choice }, set: { _ in local.setTidy(choice) })) {
+          Text(choice.name)
+          if let detail = detail(choice) { Text(detail) }
+        }
+        .disabled(choice == .apple && rec.cleanup != .appleIntelligence)
+      }
+    } label: {
+      LabeledContent("Tidy punctuation") {
+        HStack(spacing: 6) {
+          Text(tidy.name)
+          Image(systemName: "chevron.up.chevron.down").font(.footnote).accessibilityHidden(true)
+        }
+      }
+      .multilineTextAlignment(.leading)  // a menu's label centres wrapped lines
+      .contentShape(.rect)
+    }
+    .menuOrder(.fixed)
+    .tint(.primary)  // a row of Settings, not a link
+    .disabled(rec.tier == .notSupported)
+    .accessibilityIdentifier("v2t.cleanup")
+    status
+    if tidy == .faster, local.cleanup(for: rec) == .localModel, keyboardRecordsItself, SpeechLoader.runs(dictation.speech) {
+      Text("Dictate in the keyboard can't run it, so you get the words as heard.").font(.footnote).foregroundStyle(.secondary)
+        .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
+    }
+  }
+
+  private func detail(_ choice: LocalCleanupService.Tidy) -> String? {
+    let rec = dictation.recommendation
+    return switch choice {
+    case .off: nil
+    case .apple:
+      rec.cleanup == .appleIntelligence ? "Takes out more filler words · built in"
+        : rec.appleIntelligenceCompatible ? "Off or not ready on this \(rec.deviceName)" : "This \(rec.deviceName) can't run it"
+    case .faster: "Twice as fast, leaves more filler words · \(local.model.downloadMB) MB"
+    }
+  }
+
+  /// The download under way, the first load, or why it failed.
+  @ViewBuilder private var status: some View {
+    switch local.phase {
+    case .downloading(let p):
+      VStack(alignment: .leading, spacing: 6) {
+        ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
+        if dictation.recommendation.cleanup == .appleIntelligence {
+          Text("Apple Intelligence tidies your dictations until it's ready.").font(.footnote).foregroundStyle(.secondary)
+        }
+        Button("Cancel download") { local.cancelDownload() }.font(.footnote)
+          .accessibilityIdentifier("v2t.cleanupModel.cancel")
+      }
+      .accessibilityIdentifier("v2t.cleanupModel.progress")
+    case .installing:
+      Text("Checking and unpacking it…").font(.footnote).foregroundStyle(.secondary)
+    case .preparing:
+      Text(ModelChoiceRow.preparing).font(.footnote).foregroundStyle(.secondary)
+        .accessibilityIdentifier("v2t.cleanupModel.preparing")
+    case .failed(let message):
+      VStack(alignment: .leading, spacing: 6) {
+        Text(message).font(.footnote).foregroundStyle(.red)
+        Button("Try again") { local.setTidy(.faster) }.font(.footnote)
+      }
+      .accessibilityIdentifier("v2t.cleanupModel.failed")
+    case .idle:
+      // picked, then v2t was closed before the download ended
+      if local.picked, !local.isReady {
+        VStack(alignment: .leading, spacing: 6) {
+          Text("The download stopped.").font(.footnote).foregroundStyle(.secondary)
+          Button("Continue") { local.setTidy(.faster) }.font(.footnote)
+        }
+        .accessibilityIdentifier("v2t.cleanupModel.stopped")
       }
     }
-    .disabled(kind == .dictionaryOnly)
-    .accessibilityIdentifier("v2t.cleanup")
   }
 }
 
@@ -614,7 +680,6 @@ struct AdvancedPage: View {
         }
       }
       SpeechModelSection()
-      if dictation.recommendation.tier != .notSupported { CleanupModelSection() }
       Section("Storage") { StorageRows() }
     }
   }
@@ -674,82 +739,6 @@ struct SpeechModelSection: View {
   }
 
   private func use(_ model: SpeechEngine.Model) { Task { await dictation.pickModel(model) } }
-}
-
-/// Which model tidies dictations (#343): Apple Intelligence, the default wherever it is available, or Faster cleanup
-/// (Qwen2.5 0.5B), downloaded when picked. Measured on an iPhone 16 Pro over 188 real dictations: Qwen took 1.13 s per dictation
-/// (median) against 2.53 s for Apple's model, but left 55% of filler words in against 23%.
-struct CleanupModelSection: View {
-  @EnvironmentObject var dictation: DictationService
-  @EnvironmentObject var local: LocalCleanupService
-  @AppStorage("cleanupEnabled", store: Settings.shared.defaults) private var cleanup = true
-  @AppStorage(Settings.keyboardRecordsItselfKey, store: Settings.shared.defaults) private var keyboardRecordsItself = false
-  @State private var confirmDelete = false
-
-  var body: some View {
-    let rec = dictation.recommendation
-    let apple = rec.cleanup == .appleIntelligence
-    let device = rec.deviceName
-    Section {
-      ModelChoiceRow(title: "Apple Intelligence",
-                     detail: apple ? "Takes out more filler words · built in"
-                       : rec.appleIntelligenceCompatible ? "Off or not ready on this \(device)." : "This \(device) can't run it.",
-                     selected: apple && !local.picked) { local.pickApple() }
-        .disabled(!apple)
-        .accessibilityIdentifier("v2t.cleanupModel.apple")
-      ModelChoiceRow(title: Recommendation.localCleanupName,
-                     detail: "Twice as fast, leaves more filler words · \(local.model.downloadMB) MB",
-                     selected: local.picked || local.cleanup(for: rec) == .localModel) { local.pick() }
-        .accessibilityIdentifier("v2t.cleanupModel.local")
-      status(apple: apple)
-      if local.bytes > 0, !local.phase.isBusy {
-        Button(local.isReady ? "Delete faster cleanup" : "Delete the partial download", role: .destructive) { confirmDelete = true }
-          .accessibilityIdentifier("v2t.cleanupModel.delete")
-          .confirmationDialog("Delete faster cleanup?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { local.delete() }
-          } message: {
-            Text(apple ? "Apple Intelligence tidies your dictations instead." : "Your dictations get no cleanup until you download it again (\(local.model.downloadMB) MB).")
-          }
-      }
-    } header: {
-      Text("Cleanup model")
-    } footer: {
-      // only while the ticked model does not run: the switch in Settings is off, or the keyboard dictates itself
-      if !cleanup {
-        Text("Tidy punctuation is off.").accessibilityIdentifier("v2t.cleanupModel.offNote")
-      } else if local.cleanup(for: rec) == .localModel, keyboardRecordsItself, SpeechLoader.runs(dictation.speech) {
-        Text("Dictate in the keyboard can't run it, so you get the words as heard.")
-          .accessibilityIdentifier("v2t.cleanupModel.keyboardNote")
-      }
-    }
-  }
-
-  /// The download under way, the first load, or why it failed.
-  @ViewBuilder private func status(apple: Bool) -> some View {
-    switch local.phase {
-    case .downloading(let p):
-      VStack(alignment: .leading, spacing: 6) {
-        ProgressView(value: p) { Text("Downloading \(Int(p * 100))%").font(.footnote) }
-        if apple { Text("Apple Intelligence tidies your dictations until it's ready.").font(.footnote).foregroundStyle(.secondary) }
-        Button("Cancel download") { local.cancelDownload() }.font(.footnote)
-          .accessibilityIdentifier("v2t.cleanupModel.cancel")
-      }
-      .accessibilityIdentifier("v2t.cleanupModel.progress")
-    case .installing:
-      Text("Checking and unpacking it…").font(.footnote).foregroundStyle(.secondary)
-    case .preparing:
-      Text(ModelChoiceRow.preparing).font(.footnote).foregroundStyle(.secondary)
-        .accessibilityIdentifier("v2t.cleanupModel.preparing")
-    case .failed(let message):
-      VStack(alignment: .leading, spacing: 6) {
-        Text(message).font(.footnote).foregroundStyle(.red)
-        Button("Try again") { local.pick() }.font(.footnote)
-      }
-      .accessibilityIdentifier("v2t.cleanupModel.failed")
-    case .idle:
-      EmptyView()
-    }
-  }
 }
 
 /// A model's name over what it costs.

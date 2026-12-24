@@ -34,9 +34,9 @@ import XCTest
   func testEveryPageIsOneLevelDeep() {
     openSettings(app)
     shot("settings-tab")
-    // the dictation switches are here, not a page down; Keyboard, Notes, My details, Advanced, Developer (a test build)
+    // the dictation settings are here, not a page down; Keyboard, Notes, My details, Advanced, Developer (a test build)
     // and About each open one, with Finish setting up while it shows
-    XCTAssertTrue(app.switches["v2t.warm"].exists && app.switches["v2t.cleanup"].exists, app.debugDescription)
+    XCTAssertTrue(app.switches["v2t.warm"].exists && app.buttons["v2t.cleanup"].exists, app.debugDescription)
     let finishSetup = app.buttons["v2t.permissions.open"].exists
     XCTAssertTrue(app.buttons["v2t.developer.open"].exists, app.debugDescription)
     XCTAssertEqual(linksOnPage(), finishSetup ? 7 : 6, app.debugDescription)
