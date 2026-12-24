@@ -44,6 +44,7 @@ public final class Engine: Sendable {
     timer.activate()
     defer { timer.cancel() }
     guard keys.start() else {
+      await recorder.finish()  // it may listen for the wake phrase already
       throw Failure(description: "macOS does not let v2t hear the hotkey: it needs the Accessibility permission")
     }
 

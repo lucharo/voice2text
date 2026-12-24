@@ -149,6 +149,8 @@ final class Mac: Desktop, @unchecked Sendable {
 /// A user with a finger on the hotkey, and a clock of their own.
 final class Hand: HotkeySource, @unchecked Sendable {
   var send: @Sendable (DictationCommand) -> Void = { _ in }
+  /// Whether macOS lets it hear the keys.
+  var isAllowed = true
   private let lock = NSLock()
   private var keys: DictationKeys, now = 100.0, isHeard = false
 
@@ -186,8 +188,10 @@ final class Hand: HotkeySource, @unchecked Sendable {
   var isListening: Bool { lock.withLock { isHeard } }
   var hotkey: Hotkey { lock.withLock { keys.hotkey } }
   func start() -> Bool {
-    lock.withLock { isHeard = true }
-    return true
+    lock.withLock {
+      isHeard = isAllowed
+      return isAllowed
+    }
   }
   func stop() { lock.withLock { isHeard = false } }
   func keepOn() {}
