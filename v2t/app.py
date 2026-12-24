@@ -1472,16 +1472,23 @@ class VoiceToText:
         """Stop taking frames. The stream itself stops later, on its own thread, so
         this is what guarantees the last block is in `frames` before they are read:
         sound the microphone already gave waits in the stream's buffer (mic.py)."""
-        if self.recording and self.stream is not None:
-            try:
-                self.stream.drain()
-            except Exception as error:
-                logger.warning(f"Could not read the end of the recording: {error}")
+        if self.recording:
+            self._drain_microphone()
         with self.frames_lock:
             self.recording = False
             self.wake_meter = None
             if self.wake is not None:
                 self.wake.forward = None  # its blocks fed only the dictation the phrase started
+
+    def _drain_microphone(self) -> None:
+        """Take what the recording's microphone has given and nothing has read yet."""
+        try:
+            if self.from_listener and self.wake is not None:
+                self.wake.flush()
+            elif self.stream is not None:
+                self.stream.drain()
+        except Exception as error:
+            logger.warning(f"Could not read the microphone: {error}")
 
     def _send_level(self, block: np.ndarray) -> None:
         """Send the input level (RMS, full scale 1) to the pill's waveform.
@@ -1611,6 +1618,7 @@ class VoiceToText:
             try:
                 if reuse:  # the first tap of a double tap left it open: take frames again
                     self._end_park()
+                    self._drain_microphone()  # heard since that tap: not part of this recording
                     self.open_phases = None
                     with self.frames_lock:
                         self.recording = True
@@ -2703,7 +2711,9 @@ class VoiceToText:
         def silent():  # bound to this meter: a late call never ends another recording (one restored by Undo)
             threading.Thread(target=self._wake_silence, args=(meter,), name="v2t-wake-silence", daemon=True).start()
 
-        meter = self.wake_meter = wake.SilenceMeter(floor_db, self.cfg.wake_silence_s, silent)
+        meter = self.wake_meter = wake.SilenceMeter(
+            floor_db, self.cfg.wake_silence_s, silent, rate=self.cfg.sample_rate
+        )
 
     def _record_from(self, source: tuple[wake.Listener, wake.Resampler], show: bool, resume) -> None:
         """Start a recording fed by the wake listener's stream instead of opening one (see _start_from_wake)."""

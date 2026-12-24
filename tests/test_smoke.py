@@ -849,6 +849,43 @@ class V2TSmokeTests(unittest.TestCase):
         np.testing.assert_array_equal(listener.blocks.get_nowait(), spoken[:, 0])
         self.assertEqual(opened[0].options["device"], 3)
 
+    def test_the_last_words_of_a_wake_dictation_stopped_by_the_hotkey_are_in_it(self):
+        voice = self._wake_voice("Start dictating.")
+        opened = self._streams()
+        listener = voice.wake
+        listener.open_stream = listener._open
+        listener.start()
+        self.addCleanup(listener.stop)
+        voice._check_wake(self._heard(voice))
+        last = np.full((1600, 1), 0.125, dtype=np.float32)
+
+        opened[0].arrive(last, busy=True)  # the engine is still busy when the hotkey stops it
+        recording = voice.frames
+        voice.stop_recording()
+
+        np.testing.assert_array_equal(recording[-1], last)
+
+    def test_what_is_said_between_the_taps_of_a_double_tap_is_not_in_the_recording(self):
+        voice, _tap = self._tapper()
+        opened, clock = self._streams(), app.time.perf_counter
+        between, said = (np.full((160, 1), level, dtype=np.float32) for level in (0.5, 0.25))
+
+        for at, action in ((100.0, voice.on_press), (100.1, voice.on_release)):
+            clock.return_value = at
+            action("HOTKEY")
+        opened[0].arrive(between, busy=True)
+        clock.return_value = 100.3
+        voice.on_press("HOTKEY")
+        opened[0].arrive(said, busy=True)
+        clock.return_value = 100.4
+        voice.on_release("HOTKEY")
+        clock.return_value = 105.0
+        voice.on_press("HOTKEY")
+        voice.on_release("HOTKEY")
+
+        frames, _duration = voice.jobs.get_nowait()
+        np.testing.assert_array_equal(np.concatenate(frames), said)
+
     def test_the_microphone_is_read_by_itself_and_a_failed_read_is_logged_once(self):
         opened, heard = self._streams(), app.threading.Event()
         blocks = []
@@ -1849,23 +1886,31 @@ class V2TSmokeTests(unittest.TestCase):
                         "a piece begins after the recording, never with what was heard before it")
 
     def test_wake_dictation_ends_after_the_set_silence_however_long_the_speech(self):
-        now = {"t": 0.0}
         silent = []
-        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(now["t"]), clock=lambda: now["t"])
+        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(True))
         speech = (0.1 * np.sin(np.arange(1600) / 3)).astype(np.float32)
         quiet = np.full(1600, 0.001, dtype=np.float32)
         for block in [speech] * 300:  # 30 s of steady speech: the room's floor never rises to meet it
             meter.add(block)
-            now["t"] += 0.1
         self.assertEqual(silent, [], "a long monologue never reads as quiet")
         for block in [quiet] * 29:
             meter.add(block)
-            now["t"] += 0.1
         self.assertEqual(silent, [], "not yet: 2.9 s")
         for block in [quiet] * 10:
             meter.add(block)
-            now["t"] += 0.1
         self.assertEqual(len(silent), 1, "once, after 3 s")
+
+    def test_a_wake_dictation_goes_on_after_a_quiet_word_in_sound_that_came_late(self):
+        silent = []
+        meter = wake.SilenceMeter(-60.0, 3, lambda: silent.append(True))
+        quiet = np.full(16000 * 2, 0.0001, dtype=np.float32)
+        word = np.full(1600, 0.004, dtype=np.float32)  # as a whole block, the four seconds are below the threshold
+
+        meter.add(np.concatenate([quiet, word, quiet]))
+        self.assertEqual(silent, [], "2 s since the word")
+        meter.add(quiet)
+
+        self.assertEqual(silent, [True])
 
     def test_wake_resampler_keeps_a_streams_length_and_shape_in_odd_blocks(self):
         audio = np.sin(np.arange(16000 * 2) * 2 * np.pi * 220 / 16000).astype(np.float32)
