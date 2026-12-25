@@ -1,16 +1,11 @@
 name: menu-app
 on: push
-permissions: {contents: read, actions: read}
+permissions: {contents: read}
 jobs:
   mac:
-    name: mac (${{ matrix.engine }})
-    strategy: {fail-fast: false, matrix: {engine: [new]}}
-    runs-on: macos-26
-    timeout-minutes: 50
+    name: mac (swift)
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-      - run: bash trial/miss.sh ${{ matrix.engine }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: "${{ matrix.engine }}", path: "${{ runner.temp }}/out", retention-days: 7}
+      - run: python3 trial/mutants.py

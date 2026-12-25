@@ -55,6 +55,8 @@ public struct DictationKeys: Sendable {
 
   private var key = Key.up, dictation = Dictation.none, id = 0
   private var lastTap = -Double.infinity, undoUntil: Double?
+  /// How often the hotkey has gone down.
+  public private(set) var presses = 0
   private var escapeIsKept = false, undoIsKept = false
   /// The hotkey's own key while it is down, kept from the front app, and its modifiers until one of them goes up.
   private var chordKey: Int?, chordModifiers: UInt64?
@@ -129,7 +131,19 @@ public struct DictationKeys: Sendable {
     return true
   }
 
-  /// macOS turned the listener off for a while: takes the keys as they are now, or a hold whose release was missed never ends.
+  /// Whether the hotkey is down as far as is known here, and letting go of it would still mean something.
+  public var isHeld: Bool { if case .down = key { true } else { false } }
+
+  /// Whether the keys as macOS has them say the hotkey is up. While it is held that may be wrong: a key another app posts
+  /// beside it can make macOS forget it.
+  public func isUp(flags: UInt64, isDown: (Int) -> Bool) -> Bool {
+    switch hotkey {
+    case .modifier(let name): !Modifier.named[name]!.isDown(in: flags)
+    case .chord(_, let code, let modifiers): flags & modifiers != modifiers || !isDown(code)
+    }
+  }
+
+  /// Takes the keys as they are now, where a release was missed: a hold would never end without it.
   public mutating func catchUp(flags: UInt64, isDown: (Int) -> Bool, at now: Double) -> [DictationCommand] {
     settle(at: now)
     switch hotkey {
@@ -232,6 +246,7 @@ public struct DictationKeys: Sendable {
   }
 
   private mutating func press(at now: Double) {
+    presses += 1
     switch dictation {
     case .opening, .held: return  // its release was missed: the next one ends it
     case .handsFree, .processing: break  // letting go stops it; or nothing starts until the last one is written
