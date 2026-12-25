@@ -3,13 +3,13 @@ on: push
 permissions: {contents: read, actions: read}
 jobs:
   mac:
-    name: mac (forced)
-    runs-on: macos-26
+    name: mac (probe)
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-      - run: bash trial/forced.sh
+      - run: bash trial/probe.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: forced, path: "${{ runner.temp }}/out", retention-days: 7}
+        with: {name: probe, path: "${{ runner.temp }}/out", retention-days: 7}
