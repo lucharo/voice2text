@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
 
 - **The first setup window opens in front.** It opened behind Terminal, or behind the Finder after the direct download, and v2t has no Dock icon to find it by.
 - **An open menu no longer jumps to the corner of the screen.** It did when its content changed in the moment macOS had taken the icon out of the menu bar. It also always makes room for a new notice now; at times it stayed as small as before and cut the bottom off.
