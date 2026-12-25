@@ -204,12 +204,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       view.addSubview(v)
     }
     view.bringSubviewToFront(keyboardView)
-    let stray = StrayTouchLog(target: nil, action: nil)
     stray.keys = keyboardView
     stray.onStray = { [weak self] p, hit in self?.dlog("stray", [.init("p", .pt(p)), .init("in", .s(hit))]) }
     stray.onLost = { [weak self] p, cancelled, holders, generation in
       self?.dlog("lost", [.init("p", .pt(p)), .init("cancelled", .b(cancelled)), .init("by", .s(holders.joined(separator: " ")))],
                  generation: generation)
+    }
+    stray.onTouch = { [weak self] c, generation in
+      self?.dlog("touch", [.init("ms", .d((c.ended - c.began) * 1000)), .init("radius", .d(c.radius)), .init("cancelled", .b(c.cancelled)),
+                           .init("reached", c.reached.map { .b($0) } ?? .null)], at: c.ended, generation: generation)
     }
     view.addGestureRecognizer(stray)
     view.bringSubviewToFront(panel)  // the recording view covers the keys (key previews draw outside them)
@@ -284,6 +287,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     releaseEdgeTouches()
+    view.window?.addGestureRecognizer(stray)  // from the view: the window is the first to see a touch
+    #if targetEnvironment(simulator)
+    if let key = Settings.shared.plantedLostTouch { keyboardView.addGestureRecognizer(TouchThief(key: key)) }
+    #endif
     if hasFullAccess {
       haptics.prepare()  // the first key's tap comes with the key too
       if dictationKeys.holdsSpace { holdHaptic.prepare() }
@@ -316,6 +323,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     webCapture?.tearDown()
     frameProbe.stop()
     keyboardView.frameBoost.stop()
+    view.addGestureRecognizer(stray)  // off the window, which outlives this keyboard
     dlog("disappear")
     debugLog?.flush(wait: true)  // iOS may end a closed keyboard before a queued write runs
   }
@@ -503,6 +511,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // one with the log on, before v2t is opened (a path compare, no StoreKit call while the keyboard appears)
     let install = DebuggingVisibility.install(of: Bundle.main.bundleURL)
     guard let until = DebuggingVisibility.keyboardLogUntil(settings: .shared, thisInstall: install) else {
+      keyboardView.frameBoost.trial = nil
       debugLog?.stop()
       setDebugLog(nil)
       return
@@ -514,7 +523,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                                    generation: writable ? KeyboardLogStore.generation : nil))
     }
     debugLog?.start(until: until)
-    dlog("appear", [.init("fullAccess", .b(hasFullAccess)), .init("store", .s(debugLog?.directory == KeyboardLogStore.localDirectory ? "keyboard" : "group")),
+    let sooner = FrameTrial.next()
+    keyboardView.frameBoost.trial = FrameTrial(view: keyboardView, sooner: sooner)
+    dlog("appear", [.init("sooner", .b(sooner)), .init("fullAccess", .b(hasFullAccess)), .init("store", .s(debugLog?.directory == KeyboardLogStore.localDirectory ? "keyboard" : "group")),
                     .init("layout", .s(language.rawValue)), .init("languages", .list(engine.suggester.lexicons.map { .s($0.language) })),
                     .init("width", .d(Double(view.bounds.width))), .init("form", .s("\(keyboardView.layout.form)")),
                     .init("wall", .s(Date().ISO8601Format())),  // anchors the uptime clock, which restarts with the phone
@@ -693,10 +704,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     let keysMs = (CACurrentMediaTime() - t0) * 1000
     if let log = debugLog, log.isOn {
       // when the next frame shows the edit (#226)
-      frameProbe.arm(kind: name, lift: lift ?? (name == "key" ? keyboardView.lastLift : nil), edited: t0) { [weak self] f in
+      let lift = lift ?? (name == "key" ? keyboardView.lastLift : nil)
+      frameProbe.arm(kind: name, lift: lift, edited: t0) { [weak self] f in
         self?.dlog("frame", [.init("kind", .s(f.kind)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(f.fromEdit)),
                              .init("commit", f.commit.map { .d($0) } ?? .null), .init("tick", .d(f.tick)), .init("vsync", .d(f.vsync)),
                              .init("period", .d(f.period))])
+      }
+      keyboardView.frameBoost.trial?.arm(lift: lift) { [weak self] f in
+        self?.dlog("drawn", [.init("kind", .s(name)), .init("sooner", .b(f.sooner)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null),
+                             .init("spare", .d(f.spare)), .init("immediate", .b(f.immediate)), .init("updates", .i(f.updates)), .init("missed", .i(f.missed))])
       }
     }
     afterSending { [weak self] in
@@ -732,6 +748,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
   private var refreshTimes = (bar: 0.0, bold: 0.0)
   /// Times when the frame after an edit is shown, while the debug log records.
   private let frameProbe = FrameProbe()
+  private let stray = StrayTouchLog(target: nil, action: nil)
 
   /// Whether the field held text at the last refresh, and whether its keyboard type is a numeric one: what
   /// `KeyboardPage.afterHostEdit` needs when the host changes the text.
@@ -835,7 +852,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     UIDevice.current.playInputClick()
   }
 
-  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?) {
+  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?, landed: TimeInterval?) {
     typedSinceHost = true
     // `before`: how much text the app has before this letter, which shows one it did not keep; -1 when it won't say
     dlog("key", [.init("text", .s(text)), .init("p", point.map { .pt($0) } ?? .null), .init("search", .b(emojiSearch != nil)),
@@ -849,7 +866,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       }
       return
     }
-    edit(returnToLetters: text == " " || text == "'") { $0.character(text, at: point, now: CACurrentMediaTime()) }
+    edit(returnToLetters: text == " " || text == "'") { $0.character(text, at: point, landed: landed, now: CACurrentMediaTime()) }
   }
 
   func keyboardView(_ v: KeyboardView, action: KeyAction) {

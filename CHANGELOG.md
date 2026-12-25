@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Updating from the menu also works when the engine was installed at one version.** The Homebrew line in the release notes asked for `voice2text==0.8.2`, and uv then keeps to 0.8.2 without calling it a failure, so an update brought the new app and left the old engine. The app now installs such an engine again without the fixed version, one that an earlier update left behind too: click the update in the menu. The release notes no longer name a version.
+- **An update that leaves the old engine says so.** The app asks the engine for its version before it calls an update done. If it is still old, or uv is no longer on the Mac, the menu says "The engine is still 0.8.2" and a click copies the command that updates it.
+- **The one-line installer says so when the old app is still running.** macOS can lose the request to quit, and the installer then said the new version was installed while the old one stayed open.
+
 ## 0.9.0
 
 - **The default cleanup model is now v2t's own, fine-tuned for its cleanup.** It is Qwen3.5 0.8B trained on 192 made-up dictations for the casual cleanup prompt, never on the test clips or anyone's real dictations, and it downloads 0.44 GB on first use (`lucharo/v2t-cleanup-0.8B-4bit`). On Voice Arena's 151 public dictation clips, 53.6% of its drafts need no edit, against 47.7% for the raw transcript (+6.0 points, 95% interval +2.0 to +10.6), 49.7% for Qwen3.5 0.8B, the previous default (+4.0 points paired, 95% interval +0.7 to +7.9; 7 clips better, 1 worse), and 52.3% for Qwen3.5 2B, all re-checked on 24 Dec with the guards of #319 and #347. Over 60 real dictations its cleanup took 0.21 s at the median and 0.57 s for the slowest one in ten, against 0.13 / 0.39 s for Qwen3.5 0.8B and 0.27 / 1.00 s for the 2B. If you chose a cleanup model yourself, v2t keeps it; Qwen3.5 0.8B stays in the Cleanup Model menu (#253).
