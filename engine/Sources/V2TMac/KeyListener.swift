@@ -8,20 +8,18 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
   /// Marks the keys v2t presses itself, as when it pastes: "v2t\0" as a number, the one Python uses.
   public static let ownKeys: Int64 = 0x7632_7400
 
-  /// How often a hotkey that is held is looked at, in case macOS never tells of its release.
-  static let look = 0.25
+  /// How often a hotkey that is held is looked at, in case macOS never tells of its release. Two looks come before
+  /// `DictationKeys.hold`, so that a tap stays one.
+  static let look = 0.2
 
   /// The keyboard as macOS has it, whatever this listener was given.
   struct Keyboard: Sendable {
     var flags: @Sendable () -> UInt64 = { CGEventSource.flagsState(.hidSystemState).rawValue }
     var isDown: @Sendable (Int) -> Bool = { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) }
-    /// How many keys have come up so far, and modifiers changed.
-    var releases: @Sendable () -> Int = {
-      KeyListener.releases.reduce(0) { $0 + Int(CGEventSource.counterForEventType(.hidSystemState, eventType: $1)) }
-    }
+    /// How many events of a type there have been.
+    var count: @Sendable (CGEventType) -> Int = { Int(CGEventSource.counterForEventType(.hidSystemState, eventType: $0)) }
   }
   var keyboard = Keyboard()  // set before the first key
-  private static let releases: [CGEventType] = [.flagsChanged, .keyUp]
 
   private let isPaused: @Sendable () -> Bool, send: @Sendable (DictationCommand) -> Void
   private let lock = NSLock(), sending = DispatchQueue(label: "v2t-keys-commands", qos: .userInteractive)
@@ -30,10 +28,10 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
   private var timerIsFor: Double?
   private let lookTimer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
   private var isLooking = false
-  /// How many of `Keyboard.releases` were given to this listener, and how many were not by the time the hotkey went down.
-  private var heard = 0, unheardAtPress = 0
-  /// `Keyboard.releases` at the last look, where macOS had the held hotkey as up.
-  private var releasesWhenUp: Int?
+  /// How many events of each type came here, and how many `releases` had not by the time the hotkey went down.
+  private var heard: [CGEventType: Int] = [:], unheardAtPress = 0
+  /// The `releases` counted by the last look, where macOS had the held hotkey as up.
+  private var countedWhenUp: Int?
 
   /// `send` gets the commands one at a time and in order, on a queue of its own: it may take its time, which macOS does not
   /// allow whoever keeps a key waiting, and may call `end`. `isPaused` is asked at a press of the hotkey,
@@ -116,7 +114,7 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
       turnOn()
       return false
     }
-    if Self.releases.contains(type) { lock.withLock { heard += 1 } }  // v2t's own too: macOS counts them
+    lock.withLock { heard[type, default: 0] += 1 }  // v2t's own too: macOS counts them
     guard event.getIntegerValueField(.eventSourceUserData) != Self.ownKeys, let key = KeyEvent(type, event, at: Self.now) else {
       return false
     }
@@ -127,12 +125,18 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
       isKept = answer.isKept
       if $0.presses != presses {
         // a press with no release before it: that one was missed, or this is it, read as a press
-        unheardAtPress = keyboard.releases() - heard - (wasHeld ? 1 : 0)
-        releasesWhenUp = nil
+        let (counted, heard) = releases(of: $0.hotkey)
+        (unheardAtPress, countedWhenUp) = (counted - heard - (wasHeld ? 1 : 0), nil)
       }
       return answer.commands
     }
     return isKept
+  }
+
+  /// How many events that may be the hotkey's release macOS has counted, and how many of them came here.
+  private func releases(of hotkey: Hotkey) -> (counted: Int, heard: Int) {
+    let types: [CGEventType] = if case .modifier = hotkey { [.flagsChanged] } else { [.flagsChanged, .keyUp] }
+    return types.reduce(into: (0, 0)) { $0 = ($0.0 + keyboard.count($1), $0.1 + heard[$1, default: 0]) }
   }
 
   /// Lets go of a hotkey that is up though macOS never said so: at two looks in a row macOS has it as up, and a release it
@@ -140,13 +144,13 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
   /// the dictation short.
   private func releaseIfMissed() {
     change {
-      let flags = keyboard.flags(), releases = keyboard.releases()
+      let flags = keyboard.flags(), (counted, heard) = releases(of: $0.hotkey)
       guard $0.isHeld, $0.isUp(flags: flags, isDown: keyboard.isDown) else {
-        releasesWhenUp = nil
+        countedWhenUp = nil
         return []
       }
-      defer { releasesWhenUp = releases }
-      guard let counted = releasesWhenUp, counted - heard > unheardAtPress else { return [] }
+      defer { countedWhenUp = counted }
+      guard let countedBefore = countedWhenUp, countedBefore - heard > unheardAtPress else { return [] }
       return $0.catchUp(flags: flags, isDown: keyboard.isDown, at: Self.now)
     }
   }
