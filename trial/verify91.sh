@@ -31,7 +31,7 @@ dictate() {  # started from here it has the keyboard permission this Mac gives i
   quit $1-opened; k=$(grep -c "Speech model ready" $V2T_HOME/run/v2t.log); $app/Contents/MacOS/Voice2Text > /dev/null 2>&1 & ready $1-again
   for i in $(seq 100); do [ "$(grep -c "Speech model ready" $V2T_HOME/run/v2t.log)" -gt ${k:-0} ] && break; sleep 2; done; sleep 8; echo "SAY $1 model ready in this start: $(grep -c "Speech model ready" $V2T_HOME/run/v2t.log) > ${k:-0}"
   open -a TextEdit; sleep 3; old=$(sqlite3 $V2T_HOME/history/history.sqlite "select count(*) from transcriptions" 2>/dev/null || echo 0)
-  for n in 1 2; do (sleep 0.7; afplay $RUNNER_TEMP/a.wav) & $RUNNER_TEMP/hold 4
+  for n in 1 2; do (sleep 0.7; afplay $RUNNER_TEMP/a.wav) & $RUNNER_TEMP/hold 9
     for i in $(seq 40); do [ "$(sqlite3 $V2T_HOME/history/history.sqlite "select count(*) from transcriptions" 2>/dev/null)" = $((old+n)) ] && break; sleep 1; done; sleep 2; done
   sqlite3 $V2T_HOME/history/history.sqlite "select id, clean, app, outcome from transcriptions" | sed "s/^/SAY $1 wrote: /"
 }
