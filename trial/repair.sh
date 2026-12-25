@@ -10,7 +10,7 @@ state() { python3 -c "import json;print(json.load(open('$H/run/status.json')).ge
 c() { $RUNNER_TEMP/click $1 $2; sleep 2; }
 shot() { lim 20 screencapture -x $out/$1.png; }
 begin() { rm -f $H/run/status.json; env PATH=$2 $app/Contents/MacOS/Voice2Text > /dev/null 2>&1 & for i in $(seq 40); do [ "$(state)" = idle ] && break; sleep 1; done; sleep 4; c 0.7708 0.0195; shot $1-1; }
-end() { pkill -x Voice2Text; sleep 4; pkill -f tools/voice2text/bin/python; sleep 1; grep -aE "updating|update |Nothing to|restart req" $H/run/v2t.log | cut -c1-330 | sed "s/^/SAY $1 log: /"; : > $H/run/v2t.log; }
+end() { pkill -x Voice2Text; for i in $(seq 20); do h=$(lsof -t $H/run/v2t.lock 2>/dev/null); [ -z "$h" ] && ! pgrep -xq Voice2Text && break; [ $i -gt 5 ] && [ -n "$h" ] && kill -9 $h; sleep 1; done; echo "SAY $1 ended after $i s, lock held by: $(lsof -t $H/run/v2t.lock 2>/dev/null | wc -l | tr -d " ")"; grep -aE "updating|update |Nothing to|restart req" $H/run/v2t.log | cut -c1-330 | sed "s/^/SAY $1 log: /"; : > $H/run/v2t.log; }
 sys=/usr/bin:/bin:/usr/sbin:/sbin; bad=$RUNNER_TEMP/bad; mkdir -p $bad; printf '#!/bin/sh\necho no network; exit 2\n' > $bad/uv; chmod +x $bad/uv
 begin nouv $sys; echo x | pbcopy; c 0.77 0.171; shot nouv-2; echo "SAY nouv copied: $(pbpaste)"; end nouv
 begin fails $bad:$sys; c 0.77 0.171; sleep 6; c 0.7708 0.0195; shot fails-2; echo x | pbcopy; c 0.77 0.171; shot fails-3; echo "SAY fails copied: $(pbpaste)"; end fails
