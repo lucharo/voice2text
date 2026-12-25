@@ -855,9 +855,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         (engineProblem, engineCommandCopied) = (nil, false)
         rendered = ""
         render()
-        let receipt = URL(fileURLWithPath: program.path).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("uv-receipt.toml")
-        let steps = commands.map { EngineUpdate.unpinned($0, receipt: try? String(contentsOf: receipt, encoding: .utf8)) }
+        let tool = URL(fileURLWithPath: program.path).deletingLastPathComponent().deletingLastPathComponent()
+        let receipt = try? String(contentsOf: tool.appendingPathComponent("uv-receipt.toml"), encoding: .utf8)
+        let steps = commands.map { EngineUpdate.unpinned($0, receipt: receipt) }
         appendLog("updating to \(info["latest"] as? String ?? "?"): "
             + steps.map { $0.joined(separator: " ") }.joined(separator: "; "))
         let environment = engineEnvironment(program)
@@ -886,7 +886,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
                 }
                 if EngineUpdate.isEngine(command), let latest = info["latest"] as? String {
                     let now = Self.engineJSON(program, ["update", "--json"], environment)
-                    stuck = EngineUpdate.problem(version: now?["engine_version"] as? String, wanted: latest, step: command)
+                    stuck = EngineUpdate.problem(version: now?["engine_version"] as? String, wanted: latest, step: command, receipt: receipt)
                     if let stuck { failed = [failed, stuck.text].compactMap { $0 }.joined(separator: "; ") }
                 }
             }
@@ -922,10 +922,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         engineProblem ?? EngineUpdate.withoutUV(updateInfo, app: Self.runningVersion)
     }
 
-    @objc private func copyEngineCommand() {
+    @objc private func helpOldEngine() {
         guard let notice = engineNotice else { return }
+        guard let command = notice.command else {
+            NSWorkspace.shared.open(EngineUpdate.help)
+            return
+        }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(notice.command, forType: .string)
+        NSPasteboard.general.setString(command, forType: .string)
         engineCommandCopied = true
         rendered = ""
         render()
@@ -1356,8 +1360,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         }
         if appState.onboarding != nil { note("Finish setting up", symbol: "checklist", #selector(openWindow)) }
         if !updating, let notice = engineNotice {
-            note(notice.text, engineCommandCopied ? "Copied. Run it in Terminal, restart v2t" : "Click to copy the command that updates it",
-                 help: notice.command, #selector(copyEngineCommand))
+            note(notice.text,
+                 notice.command == nil ? "Click to see how to update it"
+                     : engineCommandCopied ? "Copied. Run it in Terminal, restart v2t" : "Click to copy the command that updates it",
+                 help: notice.command ?? "", #selector(helpOldEngine))
         }
         if updating {
             note("Updating to v\(availableUpdate ?? "")…", "v2t restarts when it is done", symbol: "arrow.up.circle")

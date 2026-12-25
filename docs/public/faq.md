@@ -26,6 +26,8 @@ The menu keeps offering the same update, or the microphone cannot be chosen and 
 uv tool install --upgrade --python 3.13 --compile-bytecode voice2text
 ```
 
+If you added packages of your own to it, name them in that command again with `--with`, or `--with-editable` for a folder.
+
 ## It records, but does not paste
 
 Click a text field before releasing Fn and check Accessibility permission. Recover the result from **Last dictation** in the menu (a click copies it, or ⌘C with the menu open) or:

@@ -14,5 +14,6 @@ m always 'return nil
             }
         }
         return engine'; m added 'engine.map { added + [$0] }' 'engine.map { [$0] }'; m quote 'word.range(of: "^[A-Za-z0-9_./=:-]+$", options: .regularExpression) != nil' 'true'
-m route 'info["engine_route"] as? String == "uv", ' ''; m offered 'info["update"] as? Bool == false,' 'true,'; m current 'version.compare(app, options: .numeric) == .orderedAscending else' 'true else'; m rest 'let end = receipt.range(of' 'let end = "".range(of'
+m route 'info["engine_route"] as? String == "uv", ' ''; m offered 'info["update"] as? Bool == false,' 'true,'; m current 'version.compare(app, options: .numeric) == .orderedAscending else' 'true else'; m useless 'isHeld && step.contains("upgrade") ? nil : ' ''; m never 'isHeld && step.contains("upgrade") ? nil' 'isHeld ? nil'; m unheld 'isHeld && step.contains("upgrade") ? nil' 'step.contains("upgrade") ? nil'
+m rest 'let end = receipt.range(of' 'let end = "".range(of'
 xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/*.swift v2t/native/dictionary/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework Carbon -framework CloudKit -framework CoreAudio -framework Security -framework ServiceManagement -framework SwiftUI 2>&1 | grep error: | sed 's/^/SAY /'; echo "SAY whole app checked"
