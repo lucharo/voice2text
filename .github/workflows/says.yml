@@ -1,0 +1,19 @@
+name: says
+on: push
+permissions: {contents: read}
+jobs:
+  says:
+    strategy: {fail-fast: false, matrix: {part: [old, new]}}
+    name: says (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env: {V2T_PYTHON: /usr/bin/python3}
+    steps:
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 0}
+      - run: sudo apt-get update && sudo apt-get install -y python3-numpy libsqlite3-dev
+      - if: matrix.part == 'old'
+        run: git checkout 6106f904c564d9db1148827356fca52dae965080 -- engine/Sources/V2TDictation/Recorder.swift
+      - run: swift build --build-tests --package-path engine 2>&1 | tail -3
+      - run: |
+          set +e; for i in $(seq 10); do timeout 120 swift test --skip-build --package-path engine --filter RecorderTests > /tmp/$i.log 2>&1; r=$?; f=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/$i.log | grep -oE 'Test [A-Za-z]+\(.*recorded an issue at [A-Za-z.]+:[0-9]+.*' | cut -c1-200 | head -3 | tr '\n' ';'); n=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/$i.log | grep -oE 'Test run with [0-9]+ tests?' | tail -1); echo "exit=$r $n $f"; done | sort | uniq -c | sed "s/^ */SAY ${{ matrix.part }} x/"
