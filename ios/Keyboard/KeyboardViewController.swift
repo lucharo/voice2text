@@ -852,7 +852,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     UIDevice.current.playInputClick()
   }
 
-  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?) {
+  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?, landed: TimeInterval?) {
     typedSinceHost = true
     // `before`: how much text the app has before this letter, which shows one it did not keep; -1 when it won't say
     dlog("key", [.init("text", .s(text)), .init("p", point.map { .pt($0) } ?? .null), .init("search", .b(emojiSearch != nil)),
@@ -866,7 +866,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       }
       return
     }
-    edit(returnToLetters: text == " " || text == "'") { $0.character(text, at: point, now: CACurrentMediaTime()) }
+    edit(returnToLetters: text == " " || text == "'") { $0.character(text, at: point, landed: landed, now: CACurrentMediaTime()) }
   }
 
   func keyboardView(_ v: KeyboardView, action: KeyAction) {
