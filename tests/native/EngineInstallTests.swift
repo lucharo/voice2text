@@ -88,12 +88,12 @@ struct EngineInstallTests {
             check(step == expected, "\(requirements) gave \(step)")
         }
         check(EngineUpdate.unpinned(upgrade, receipt: nil) == upgrade, "without uv's record the engine's own command runs")
-        let held = "[tool]\nrequirements = [{ name = \"voice2text\", specifier = \"==0.8.2\" }]\n"
+        let heldReceipt = "[tool]\nrequirements = [{ name = \"voice2text\", specifier = \"==0.8.2\" }]\n"
         for other in [
             ["/opt/homebrew/bin/brew", "upgrade", "--cask", "voice2text"],
             ["/t/voice2text/bin/python", "-m", "v2t", "update", "--stage-app", "0.9.0"],
         ] {
-            check(EngineUpdate.unpinned(other, receipt: held) == other && !EngineUpdate.isEngine(other), "only uv's step changes the engine")
+            check(EngineUpdate.unpinned(other, receipt: heldReceipt) == other && !EngineUpdate.isEngine(other), "only uv's step changes the engine")
         }
 
         // uv is gone, so nothing can be offered: said only for an engine uv installed that is older than the app.
