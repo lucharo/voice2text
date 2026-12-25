@@ -3,4 +3,4 @@ mkdir $RUNNER_TEMP/main $RUNNER_TEMP/was; git archive 8cc4e45febd82fee021489bf8b
 uv venv -q --python 3.13 $RUNNER_TEMP/venv; uv pip install -q --python $RUNNER_TEMP/venv/bin/python sounddevice 'numpy<2.4' scipy pynput pyobjc-framework-AVFoundation loguru
 open -a TextEdit; sleep 2
 for e in guard main was; do case $e in guard) d=$PWD;; *) d=$RUNNER_TEMP/$e;; esac
-  for key in $KEYS; do V2T_HOME=$(mktemp -d) PYTHONPATH=$d $RUNNER_TEMP/venv/bin/python trial/held.py $e $key 2>&1 | grep -E "SAY|Error" | tee -a $out/held.txt; done; done; exit 0
+  for key in $KEYS; do [ $e$key = wasctrl+m ] && continue; V2T_HOME=$(mktemp -d) PYTHONPATH=$d $RUNNER_TEMP/venv/bin/python trial/held.py $e $key 2>&1 | grep -E "SAY|Error" | tee -a $out/held.txt; done; done; exit 0

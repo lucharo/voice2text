@@ -17,9 +17,8 @@ def end(*_a, **_k):
 voice.start_recording, voice.stop_recording, voice.cancel_recording = start, end, end
 voice._show_recording = lambda: setattr(voice, "shown", True)
 voice._start_hotkey_thread()
-options = dict(current_hotkey=lambda: voice.hotkey)
-try: listener = app._listener(voice.key_down, voice.key_up, voice.consume_escape, voice.take_undo_shortcut, paused=app.hotkey_paused, **options)
-except TypeError: listener = app._listener(voice.key_down, voice.key_up, voice.consume_escape, voice.take_undo_shortcut, **options)
+try: listener = app._listener(voice.key_down, voice.key_up, voice.consume_escape, voice.take_undo_shortcut, paused=getattr(app, "hotkey_paused", None), current_hotkey=lambda: voice.hotkey)
+except TypeError: listener = app._listener(voice.key_down, voice.key_up, voice.consume_escape, voice.take_undo_shortcut)
 if hasattr(listener, "unheard"): voice.unheard = listener.unheard
 listener.start(); listener.wait(); time.sleep(0.5)
 def post(k, down, f, modifier=False, src=None):
