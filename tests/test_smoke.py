@@ -6876,6 +6876,9 @@ class V2TSmokeTests(unittest.TestCase):
              [*install, "--with", "cowsay", "--with", "rich<15", "voice2text[qwen,whisper]"]),
             ('{ name = "voice2text", extras = ["qwen"] }, { name = "rich", specifier = "<15" }',
              ["tool", "upgrade", "--compile-bytecode", "voice2text"]),
+            # installed again, this one would come from PyPI
+            ('{ name = "voice2text", specifier = "==0.5.16" }, { name = "mine", editable = "/src/mine" }',
+             ["tool", "upgrade", "--compile-bytecode", "voice2text"]),
         ):
             with self.subTest(requirements=requirements):
                 (prefix / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{requirements}]\n")

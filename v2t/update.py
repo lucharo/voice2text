@@ -151,18 +151,22 @@ def _uv_upgrade(prefix: Path | None) -> list[str]:
 
     `uv tool upgrade` keeps to the version asked for at install (`voice2text==0.8.2`), says
     "Nothing to upgrade" and exits 0, so such an engine is installed again without it, with
-    the same extras, added packages and Python.
+    the same extras, added packages and Python. One with a package added from a folder, git
+    or URL is only upgraded, since installing it again could take that package from PyPI.
     """
+    upgrade = ["tool", "upgrade", "--compile-bytecode", "voice2text"]
     engine, added = "", []
     for requirement in _requirements(prefix):
         extras = ",".join(requirement.get("extras", []))
         named = requirement["name"] + (f"[{extras}]" if extras else "")
-        if requirement["name"] != "voice2text":
+        if requirement["name"] == "voice2text":
+            engine = named if "specifier" in requirement else ""
+        elif requirement.keys() <= {"name", "extras", "specifier"}:
             added += ["--with", named + requirement.get("specifier", "")]
-        elif "specifier" in requirement:
-            engine = named
+        else:
+            return upgrade
     if not engine:
-        return ["tool", "upgrade", "--compile-bytecode", "voice2text"]
+        return upgrade
     python = f"{sys.version_info.major}.{sys.version_info.minor}"
     return ["tool", "install", "--upgrade", "--python", python, "--compile-bytecode", *added, engine]
 
