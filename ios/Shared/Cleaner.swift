@@ -25,8 +25,8 @@ enum LocalCleanupHook {
 
 /// One request to Apple's model: a session with its instructions. Tests stand in for it.
 protocol AppleSession: Sendable {
-  /// Loads the model, reading the instructions and `prefix` ahead of the request.
-  func prewarm(_ prefix: String)
+  /// Loads the model ahead of the request.
+  func prewarm()
   func respond(to prompt: String, maximumTokens: Int) async throws -> String
 }
 
@@ -36,7 +36,8 @@ typealias AppleSessionMaker = @Sendable (_ instructions: String) -> (any AppleSe
 #if canImport(FoundationModels)
 private struct DeviceSession: AppleSession {
   let session: LanguageModelSession
-  func prewarm(_ prefix: String) { session.prewarm(promptPrefix: Prompt(prefix)) }
+  // no prompt prefix: timed on a Mac, giving one made the first word no sooner (#459)
+  func prewarm() { session.prewarm() }
   func respond(to prompt: String, maximumTokens: Int) async throws -> String {
     try await session.respond(to: prompt, options: GenerationOptions(sampling: .greedy, maximumResponseTokens: maximumTokens)).content
   }
@@ -100,7 +101,7 @@ struct Cleaner: Sendable {
     return Task.detached(priority: .utility) { [makeSession, ready] in
       let instructions = Self.instructions(.casual, terms)
       guard let session = makeSession(instructions) else { return }
-      session.prewarm(CleanupPrompt.appleFrameStart)
+      session.prewarm()
       ready.hold(session, instructions: instructions)
     }
   }

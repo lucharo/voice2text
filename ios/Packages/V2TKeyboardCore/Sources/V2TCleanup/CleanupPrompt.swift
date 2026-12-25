@@ -168,11 +168,8 @@ public enum CleanupPrompt {
   /// cuts), with no answers instead of 5 and 8 guard reverts instead of 19; spoken words and formatted WER
   /// showed no difference (#126).
   public static func appleFrame(_ chunk: String) -> String {
-    "\(appleFrameStart)\(chunk)\n\"\"\"\nCleaned:"
+    "Dictation:\n\"\"\"\n\(chunk)\n\"\"\"\nCleaned:"
   }
-
-  /// What every `appleFrame` begins with, known before there is a chunk.
-  public static let appleFrameStart = "Dictation:\n\"\"\"\n"
 
   /// Chat messages for one cleanup call: system prompt, examples, then the text. `vocabulary` is the
   /// user's dictionary (names, products, jargon), appended to the system prompt.

@@ -4,16 +4,16 @@ import V2TCleanup
 import os
 @testable import V2T
 
-/// Apple's model, standing in: every session made, what it was asked to load ahead and what it was asked. It answers
+/// Apple's model, standing in: every session made, how often it was loaded ahead and what it was asked. It answers
 /// with the dictation as it was sent.
 final class FakeApple: Sendable {
   final class Session: AppleSession {
     let instructions: String
-    private let seen = OSAllocatedUnfairLock<(ahead: [String], asked: [String])>(initialState: ([], []))
+    private let seen = OSAllocatedUnfairLock<(ahead: Int, asked: [String])>(initialState: (0, []))
     init(_ instructions: String) { self.instructions = instructions }
-    var ahead: [String] { seen.withLock { $0.ahead } }
+    var ahead: Int { seen.withLock { $0.ahead } }
     var asked: [String] { seen.withLock { $0.asked } }
-    func prewarm(_ prefix: String) { seen.withLock { $0.ahead.append(prefix) } }
+    func prewarm() { seen.withLock { $0.ahead += 1 } }
     func respond(to prompt: String, maximumTokens: Int) async throws -> String {
       seen.withLock { $0.asked.append(prompt) }
       return prompt.components(separatedBy: "\"\"\"")[1].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -39,7 +39,7 @@ final class FakeApple: Sendable {
   func warmed() async throws -> Session? {
     let deadline = Date().addingTimeInterval(10)
     while Date() < deadline {
-      if let s = sessions.first, !s.ahead.isEmpty { return s }
+      if let s = sessions.first, s.ahead > 0 { return s }
       try await Task.sleep(for: .milliseconds(10))
     }
     return nil
@@ -58,9 +58,8 @@ final class FakeApple: Sendable {
     #expect(out.text == heard)
     #expect(out.answered)
     #expect(apple.sessions.map(\.asked) == [[CleanupPrompt.appleFrame(heard)]])
-    #expect(apple.sessions.map(\.ahead) == [[CleanupPrompt.appleFrameStart]])
+    #expect(apple.sessions.map(\.ahead) == [1])
     #expect(apple.sessions.first?.instructions == CleanupPrompt.messages(for: heard, mode: .casual, vocabulary: ["Kubernetes"])[0].content)
-    #expect(CleanupPrompt.appleFrame(heard).hasPrefix(CleanupPrompt.appleFrameStart))
   }
 
   @Test func aDictionaryChangedMeanwhileGetsASessionWithTheNewWords() async {
