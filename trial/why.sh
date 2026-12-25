@@ -6,6 +6,7 @@ s=s.replace('private lazy var host','lazy var host',1).replace('private func pla
 s=s.replace('        let opened = panel.isVisible\n','        let opened = panel.isVisible\n        trace.append("place open=\\(opened) fit=\\(size.height)")\n',1)
 s=s.replace('final class MenuPanelController {\n','final class MenuPanelController {\n    var trace: [String] = []\n',1)
 s=s.replace('        guard isOpen else { return }\n        isOpen = false\n','        guard isOpen else { return }\n        trace.append("close")\n        isOpen = false\n',1)
+s=s.replace('private final class PanelHost','final class PanelHost',1)
 open(p,'w').write(s)
 p='tests/native/MenuPanelTests.swift'; s=open(p).read()
 a='        wait("it makes room for another notice") { panel.frame.height > grown.height + 30 }\n'
@@ -16,6 +17,7 @@ s=s.replace(a,'''        let end = Date().addingTimeInterval(5)
         print("SEE grew=\\(grew) open=\\(controller.isOpen) visible=\\(panel.isVisible) panel=\\(panel.frame.height) fits=\\(controller.host.fittingSize.height) trace=\\(controller.trace.joined(separator: "; "))")
         if !grew { controller.place(); print("SEE placed again: \\(panel.frame.height)"); exit(0) }
 ''')
+s=s.replace('private final class PanelHost','final class PanelHost',1)
 open(p,'w').write(s)
 P
 xcrun swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/MenuPanel.swift tests/native/MenuPanelTests.swift -framework AppKit -framework SwiftUI -o $RUNNER_TEMP/t || exit 1
