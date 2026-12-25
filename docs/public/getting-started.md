@@ -30,7 +30,7 @@ It installs `uv` if needed, installs the local engine on Python 3.13, verifies a
 
 **Prefer no Terminal?** Download `Voice2Text.dmg` from the [latest release](https://github.com/lucharo/voice2text/releases/latest), drag **Voice2Text** to **Applications**, and open it. First-time setup installs the local engine automatically.
 
-On a new install, **Voice2Text** walks you through three steps. If you do not see its window, open **Voice2Text** again: in 0.9.0 it can be behind your other windows.
+On a new install, **Voice2Text** walks you through three steps:
 
 1. **Permissions**: **Microphone** and **Accessibility** (the screen moves on by itself once both are granted).
 2. **Speech & cleanup**: installs the local engine if needed and downloads Parakeet v3 for the Neural Engine once (~630 MB), with progress shown. Cleanup starts **By app** (recommended): email, chat and browsers are tidied, while terminals, code editors and coding agents get your words as heard, for speed. Choose **Off** or **Every app** instead.

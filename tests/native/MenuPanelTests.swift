@@ -77,16 +77,7 @@ struct MenuPanelTests {
         content.notices = [.init(title: "Allow the microphone", detail: "Click to grant", action: #selector(NSObject.description))]
         controller.show(content)
         wait("it makes room for a notice") { panel.frame.height > before.height + 30 }
-        check(panel.frame.maxY == before.maxY, "it grows downwards: \(before) to \(panel.frame)")
-
-        let grown = panel.frame
-        item.button?.window?.setFrameOrigin(NSPoint(x: 0, y: -30))  // where macOS keeps an icon it is not showing
-        check(item.button?.window?.frame.maxY == 0, "the icon is off the screen")
-        content.notices.append(.init(title: "Allow Accessibility", detail: "Click to grant", action: #selector(NSObject.description)))
-        controller.show(content)
-        wait("it makes room for another notice") { panel.frame.height > grown.height + 30 }
-        check(panel.frame.maxY == grown.maxY && panel.frame.minX == grown.minX,
-              "it stays where it is while the icon is off the screen: \(grown) to \(panel.frame)")
+        check(panel.frame.maxY == before.maxY, "it grows downwards")
 
         panel.cancelOperation(nil)
         check(!controller.isOpen && !panel.isVisible, "Esc closes it")

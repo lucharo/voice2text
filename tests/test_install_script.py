@@ -172,13 +172,45 @@ echo "open $*" >> {log!r}
 
     def test_installs_engine_and_signed_app_with_existing_uv(self) -> None:
         self._install_fakes(with_uv=True)
-        res = self._run()
+        res = self._run({"V2T_INSTALL_NO_OPEN": "1"})
         self.assertEqual(res.returncode, 0, res.stderr)
         calls = self.log.read_text().splitlines()
         self.assertIn("uv tool install --upgrade --python 3.13 --compile-bytecode voice2text", calls)
-        self.assertTrue(any(c == f"open {self.app_dir / 'Voice2Text.app'}" for c in calls))
         installed = self.app_dir / "Voice2Text.app/Contents/MacOS/Voice2Text"
         self.assertEqual(installed.read_text(), "new-build")
+
+    def test_opens_the_app_again_when_it_will_show_its_setup_window(self) -> None:
+        self._install_fakes(with_uv=True)
+        (self.bin_dir / "sleep").unlink()  # a link to the real one
+        _write_exe(self.bin_dir / "sleep", f"#!/bin/sh\necho \"sleep $*\" >> {str(self.log)!r}\n")
+        opened = f"open {self.app_dir / 'Voice2Text.app'}"
+        hint = "If you do not see it, move this window aside: it may be behind."
+        cases = {  # what the Mac holds: files in v2t's folder, what the app remembers, whether setup opens
+            "new": ((), (), True),
+            "only the empty folders v2t makes": (("history/",), (), True),
+            "settings": (("config.toml",), (), False),
+            "history": (("history/history.sqlite",), (), False),
+            "old history": (("history/transcriptions.jsonl",), (), False),
+            "setup left midway": (("config.toml",), ("onboardingStarted",), True),
+            "setup done": ((), ("onboardingStarted", "onboardingDone"), False),
+        }
+        for n, (name, (files, remembered, setup)) in enumerate(cases.items()):
+            with self.subTest(name):
+                self.log.write_text("")
+                data = self.root / f"data-{n}"
+                data.mkdir()
+                if any(file.startswith("history") for file in files):
+                    (data / "history").mkdir()
+                for file in files:
+                    if not file.endswith("/"):
+                        (data / file).touch()
+                known = "|".join(f"'read com.lucharo.voice2text {key}'" for key in remembered) or "none"
+                _write_exe(self.bin_dir / "defaults", f'#!/bin/sh\ncase "$*" in {known}) echo 1 ;; *) exit 1 ;; esac\n')
+                res = self._run({"V2T_HOME": str(data)})
+                self.assertEqual(res.returncode, 0, res.stderr)
+                calls = [c for c in self.log.read_text().splitlines() if c.startswith(("open ", "sleep "))]
+                self.assertEqual(calls, [opened, "sleep 3", opened] if setup else [opened])
+                self.assertEqual(hint in res.stdout, setup)
 
     def test_installs_uv_when_missing_then_installs_engine(self) -> None:
         self._install_fakes(with_uv=False)
