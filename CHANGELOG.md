@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
 
+- **The first setup window opens in front.** It opened behind Terminal, or behind the Finder after the direct download, and v2t has no Dock icon to find it by.
+- **An open menu no longer jumps to the corner of the screen.** It did when its content changed in the moment macOS had taken the icon out of the menu bar. It also always makes room for a new notice now; at times it stayed as small as before and cut the bottom off.
 - **Updating from the menu also works when the engine was installed at one version.** The Homebrew line in the release notes asked for `voice2text==0.8.2`, and uv then keeps to 0.8.2 without calling it a failure, so an update brought the new app and left the old engine. The app now installs such an engine again without the fixed version, one that an earlier update left behind too: click the update in the menu. The release notes no longer name a version.
 - **An update that leaves the old engine says so.** The app asks the engine for its version before it calls an update done. If it is still old, or uv is no longer on the Mac, the menu says "The engine is still 0.8.2" and a click copies the command that updates it.
 - **The one-line installer says so when the old app is still running.** macOS can lose the request to quit, and the installer then said the new version was installed while the old one stayed open.

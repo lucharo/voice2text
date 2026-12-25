@@ -405,8 +405,8 @@ final class AppWindow: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { window?.isVisible == true }
 
-    /// `activate` brings the app forward, for a click in the menu; a window opened at
-    /// launch or from the command line (`--window`) opens behind whatever has the focus.
+    /// `activate` brings the app forward, for a click in the menu and the first setup; any other
+    /// window opened at launch, or from the command line (`--window`), opens behind whatever has the focus.
     func show(_ section: WindowSection? = nil, activate: Bool) {
         if let section { state.section = section }
         let window = self.window ?? makeWindow()
@@ -414,6 +414,7 @@ final class AppWindow: NSObject, NSWindowDelegate {
         if activate {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()  // macOS may refuse to activate an app that another one started
         } else if !window.isVisible {
             window.orderBack(nil)
         }

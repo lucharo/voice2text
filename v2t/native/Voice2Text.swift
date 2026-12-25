@@ -1946,10 +1946,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         ) else { return }
         defaults.set(true, forKey: "onboardingStarted")
         appState.onboarding = .permissions
-        // After launch has finished, when an app opened from Finder is active: it comes
-        // to the front then, and one started in the background opens behind.
+        // In front, unlike other windows opened at launch: the one-line installer starts the app
+        // from Terminal, and behind it nothing shows a new user that setup is waiting.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.showWindow(nil, activate: false)
+            self?.showWindow(nil, activate: true)
         }
     }
 

@@ -144,13 +144,9 @@ private final class Listener {
 @Test func startsWhileSomebodyLooksWhetherOneRuns() throws {
   try withStore { folder in
     try folder.makePrivate(folder.run)
-    let look = open(folder.run.appendingPathComponent("v2t.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    let look = open(folder.run.appendingPathComponent("v2t.lock").path, O_RDWR | O_CREAT, 0o600)
     #expect(flock(look, LOCK_SH | LOCK_NB) == 0)
-    // a thread of its own: the other tests can keep every shared one waiting for longer than the lock is tried
-    Thread.detachNewThread {
-      usleep(50_000)
-      close(look)
-    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { close(look) }
     #expect(try RunLock(in: folder) != nil)
   }
 }

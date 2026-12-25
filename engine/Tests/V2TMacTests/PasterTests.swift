@@ -79,15 +79,13 @@ private final class Screen: @unchecked Sendable {
     let paster = paster(restoreAfter: 0.05)
     copy("mine")
     try await paster.paste("dictated") { true }
-    // its lock says when it is done: AppKit throws where one thread reads a clipboard while another writes it
-    let lease = open(lock.path, O_RDWR | O_CLOEXEC), end = Date() + 10
-    defer { close(lease) }
-    while flock(lease, LOCK_EX | LOCK_NB) != 0, Date() < end { try await Task.sleep(for: .milliseconds(5)) }
+    let end = Date() + 10
+    while !holdsWhatWasCopied("mine"), Date() < end { try await Task.sleep(for: .milliseconds(5)) }
     #expect(holdsWhatWasCopied("mine"))
   }
 
   @Test func leavesWhatWasCopiedSince() async throws {
-    let paster = paster(restoreAfter: 0.5)  // not while "newer" is being copied
+    let paster = paster(restoreAfter: 0.05)
     copy("mine")
     try await paster.paste("dictated") { true }
     copy("newer")

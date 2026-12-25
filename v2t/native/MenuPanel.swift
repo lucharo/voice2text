@@ -86,6 +86,8 @@ final class MenuPanelModel: ObservableObject {
     var open: (Place) -> Void = { _ in }
     /// Shows a tile's or More's menu under the control's frame, in the panel's coordinates (origin top left).
     var showMenu: (MenuPanelContent.Tile.Kind?, CGRect) -> Void = { _, _ in }
+    /// Once the view has taken in new `content`: until then it still measures as the old one.
+    var didTakeContent: () -> Void = {}
 
     func copy() {
         copyLast()
@@ -130,6 +132,7 @@ struct MenuPanelView: View {
         .padding(10)
         .frame(width: Self.width)
         .coordinateSpace(name: MenuAnchor<EmptyView>.space)
+        .onChange(of: content) { _ in model.didTakeContent() }
     }
 
     private func header(_ content: MenuPanelContent) -> some View {
@@ -296,6 +299,9 @@ final class MenuPanelController {
         item.button?.target = self
         item.button?.action = #selector(toggle)
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        model.didTakeContent = { [weak self] in
+            DispatchQueue.main.async { if self?.isOpen == true { self?.place() } }  // not from within SwiftUI's own update
+        }
     }
 
     @objc private func toggle() { isOpen ? close() : open() }
@@ -303,7 +309,6 @@ final class MenuPanelController {
     func show(_ content: MenuPanelContent) {
         guard model.content != content else { return }
         model.content = content
-        if isOpen { DispatchQueue.main.async { [weak self] in self?.place() } }  // once SwiftUI has laid it out
     }
 
     func open() {
@@ -349,11 +354,15 @@ final class MenuPanelController {
     private func place() {
         guard let button = item.button, let window = button.window else { return }
         let size = host.fittingSize, icon = window.convertToScreen(button.convert(button.bounds, to: nil))
-        let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? .zero
-        let x = min(max(icon.midX - size.width / 2, screen.minX + 8), screen.maxX - size.width - 8)
+        // Once open it only grows downwards: macOS can take the icon out of the menu bar for a moment
+        let opened = panel.isVisible
+        let screen = ((opened ? panel.screen : window.screen) ?? NSScreen.main)?.visibleFrame ?? .zero
+        let left = opened ? panel.frame.minX : icon.midX - size.width / 2
+        let top = opened ? panel.frame.maxY : icon.minY - 6
+        let x = min(max(left, screen.minX + 8), screen.maxX - size.width - 8)
         let height = min(size.height, screen.height - 8)
-        // under the icon, and on the screen whatever: an icon not yet placed in the menu bar is at the bottom of it
-        let y = min(max(icon.minY - 6 - height, screen.minY + 8), screen.maxY - height)
+        // on the screen whatever: an icon not yet placed in the menu bar is at the bottom of it
+        let y = min(max(top - height, screen.minY + 8), screen.maxY - height)
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: height), display: true)
         host.frame.size = size
         scroll.hasVerticalScroller = height < size.height
