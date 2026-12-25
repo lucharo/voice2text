@@ -13,8 +13,11 @@ typed() { lim 20 osascript -e "tell application \"System Events\" to keystroke \
 if [ $1 = finder ]; then
   echo "SAY $(spctl --status 2>&1)"
   for n in 1 2 3; do clean; rm -rf $app; xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;$(uuidgen)" $T/new.dmg
-    hdiutil attach -nobrowse -quiet -mountpoint $T/dmg $T/new.dmg; lim 60 osascript -e "tell application \"Finder\" to duplicate (POSIX file \"$T/dmg/Voice2Text.app\" as alias) to folder \"Applications\" of startup disk with replacing" 2>&1 | grep -i error | sed 's/^/SAY copy: /'
-    hdiutil detach -quiet $T/dmg; echo "SAY finder $n: mark $(xattr -p com.apple.quarantine $app 2>&1 | cut -c1-20)"
+    hdiutil attach -quiet $T/new.dmg; sleep 3; V=$(ls -d /Volumes/*oice2* /Volumes/*v2t* 2>/dev/null | head -1); echo "SAY finder $n: mounted $V, $(ls "$V" | tr '\n' ' ')"; shot finder-$n-dmg
+    lim 60 osascript -e "tell application \"Finder\" to duplicate item \"Voice2Text.app\" of disk \"$(basename "$V")\" to folder \"Applications\" of startup disk with replacing" 2>&1 | grep -i error | sed 's/^/SAY copy: /'
+    # where this Mac lets no script drag it: copied and marked as the Finder would
+    [ -d $app ] || { ditto "$V/Voice2Text.app" $app; xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;$(uuidgen)" $app; echo "SAY finder $n: copied and marked by the script"; }
+    hdiutil detach -quiet "$V"; echo "SAY finder $n: mark $(xattr -p com.apple.quarantine $app 2>&1 | cut -c1-20)"
     lim 30 osascript -e 'tell application "Finder"' -e 'activate' -e 'open folder "Applications" of startup disk' -e 'end tell' > /dev/null 2>&1; sleep 2; place Finder; shot finder-$n-before
     lim 60 osascript -e 'tell application "Finder" to open application file "Voice2Text.app" of folder "Applications" of startup disk' 2>&1 | grep -i error | sed 's/^/SAY finder: /' & sleep 3; letin finder-$n; up; sleep 7; echo "SAY finder $n: $($T/order)"; shot finder-$n; done
 else
