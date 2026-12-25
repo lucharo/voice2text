@@ -6862,6 +6862,30 @@ class V2TSmokeTests(unittest.TestCase):
             "relaunch": ["/usr/bin/open", str(update.SYSTEM_APP)],
         })
 
+    def test_update_installs_an_engine_held_at_one_version_again(self):
+        # uv tool upgrade says "Nothing to upgrade" and exits 0 for these
+        tools = Path(self.tempdir.name)
+        prefix = tools / "voice2text"
+        prefix.mkdir()
+        python = f"{sys.version_info.major}.{sys.version_info.minor}"
+        install = ["tool", "install", "--upgrade", "--python", python, "--compile-bytecode"]
+        for requirements, expected in (
+            ('{ name = "voice2text", specifier = "==0.5.16" }', [*install, "voice2text"]),
+            ('{ name = "voice2text", extras = ["qwen", "whisper"], specifier = "==0.5.16" }, '
+             '{ name = "cowsay" }, { name = "rich", specifier = "<15" }',
+             [*install, "--with", "cowsay", "--with", "rich<15", "voice2text[qwen,whisper]"]),
+            ('{ name = "voice2text", extras = ["qwen"] }, { name = "rich", specifier = "<15" }',
+             ["tool", "upgrade", "--compile-bytecode", "voice2text"]),
+        ):
+            with self.subTest(requirements=requirements):
+                (prefix / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{requirements}]\n")
+                with (
+                    mock.patch.object(update, "__version__", "0.5.16"),
+                    mock.patch.object(update, "_which", return_value="/bin/uv"),
+                ):
+                    result = update.check(None, None, now=0.0, fetch=lambda: "0.5.17", prefix=prefix)
+                self.assertEqual(result["commands"], [["/usr/bin/env", f"UV_TOOL_DIR={tools}", "/bin/uv", *expected]])
+
     def test_update_leaves_a_source_engine_alone_and_upgrades_only_the_cask(self):
         result = self._update_check(engine_route="uv-source", app_route="cask")
 

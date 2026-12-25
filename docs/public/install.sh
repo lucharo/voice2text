@@ -103,17 +103,21 @@ choose_app_dir() {
   printf '%s\n' "$HOME/Applications"
 }
 
+app_runs() {
+  command -v pgrep >/dev/null 2>&1 && pgrep -x Voice2Text >/dev/null 2>&1
+}
+
 quit_running_app() {
   if [ "${V2T_INSTALL_NO_QUIT:-0}" = "1" ]; then
     return 0
   fi
-  if command -v pgrep >/dev/null 2>&1 && pgrep -x Voice2Text >/dev/null 2>&1; then
+  if app_runs; then
     say "Stopping running Voice2Text before updating..."
     if command -v osascript >/dev/null 2>&1; then
       osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
     fi
     i=0
-    while pgrep -x Voice2Text >/dev/null 2>&1 && [ "$i" -lt 10 ]; do
+    while app_runs && [ "$i" -lt 10 ]; do
       sleep 0.5
       i=$((i + 1))
     done
@@ -184,12 +188,19 @@ main() {
   say "Installing Voice2Text into $app_dir..."
   install_bundle_atomically "$work_dir/unpacked/$APP_NAME" "$app_dir"
 
-  if [ "${V2T_INSTALL_NO_OPEN:-0}" != "1" ]; then
+  # macOS can lose the request to quit, and opening the app then only shows the old one
+  old_runs=0
+  if [ "${V2T_INSTALL_NO_QUIT:-0}" != "1" ] && app_runs; then old_runs=1; fi
+  if [ "$old_runs" = "0" ] && [ "${V2T_INSTALL_NO_OPEN:-0}" != "1" ]; then
     say "Opening Voice2Text..."
     open "$dest"
   fi
 
   printf '\nVoice2Text %s is installed at %s.\n' "$version" "$dest"
+  if [ "$old_runs" = "1" ]; then
+    printf 'The old version is still running. Quit it from its menu-bar icon, then open Voice2Text again.\n'
+    return 0
+  fi
   printf 'Follow the setup window for Microphone, Accessibility and the speech model.\n'
 }
 
