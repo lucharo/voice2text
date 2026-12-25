@@ -90,6 +90,7 @@ class ShortcutTapTests(unittest.TestCase):
         )
         self.hardware_down = False
         self.hardware_flags = 0
+        self.counted = {self.UP: 7, self.FLAGS: 5}
         quartz = types.SimpleNamespace(
             kCGEventFlagMaskSecondaryFn=1 << 23,
             kCGEventFlagMaskAlternate=self.ALT, kCGEventFlagMaskCommand=self.CMD,
@@ -98,6 +99,7 @@ class ShortcutTapTests(unittest.TestCase):
             kCGKeyboardEventKeycode=0, kCGKeyboardEventAutorepeat=2, kCGEventSourceUserData=3,
             kCGEventSourceStateHIDSystemState=1,
             CGEventSourceKeyState=lambda *_: self.hardware_down,
+            CGEventSourceCounterForEventType=lambda _source, kind: self.counted[kind],
             CGEventSourceFlagsState=lambda *_: self.hardware_flags,
             CGEventGetIntegerValueField=lambda event, field: event[field],
             CGEventGetFlags=lambda event: event[1],
@@ -167,6 +169,27 @@ class ShortcutTapTests(unittest.TestCase):
         self.assertTrue(self.event(self.DOWN, u, self.CMD))
         self.assertTrue(self.event(self.UP, u, self.CMD))
         self.assertEqual(len(self.events), 4)
+
+    def test_counts_the_releases_macos_had_and_those_it_was_given(self):
+        self.assertEqual(self.listener.releases(), (12, 0))
+        self.counted = {self.UP: 8, self.FLAGS: 7}
+        for kind, keycode in ((self.FLAGS, 63), (self.DOWN, 0), (self.UP, 0)):
+            self.event(kind, keycode)
+        self.listener._handle_message(None, 0xFFFFFFFE, None, None, False)
+        self.assertEqual(self.listener.releases(), (15, 2))
+
+    def test_a_hotkey_is_up_only_when_its_flag_and_its_key_are(self):
+        key = types.SimpleNamespace
+        fn, right = key(vk=63), key(name="cmd_r", value=key(vk=54))
+        for hotkey, down, flags, up in (
+            (fn, True, 0, False), (fn, False, 1 << 23, False), (fn, False, self.CMD, True),
+            (right, False, self.CMD, False),  # macOS never has a right-hand key as down
+            (right, False, 1 << 23, True),
+            (self.chord, True, self.CMD | self.SHIFT, False), (self.chord, False, self.CMD, True), (self.chord, True, 0, True),
+        ):
+            with self.subTest(hotkey=hotkey, down=down, flags=flags):
+                self.hardware_down, self.hardware_flags = down, flags
+                self.assertEqual(bool(app._hotkey_is_up(hotkey)), up)
 
     def test_v2t_paste_after_a_modifier_release_keeps_the_held_key_captured(self):
         self.chord = parse_shortcut("ctrl+v")

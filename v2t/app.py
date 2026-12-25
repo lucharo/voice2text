@@ -35,7 +35,7 @@ from scipy.io import wavfile
 
 from . import backends, config, mic, permissions, priority, unfinished, wake
 from .config import Config
-from .hotkeys import Shortcut, ShortcutPress, parse_shortcut
+from .hotkeys import MODIFIERS, Shortcut, ShortcutPress, parse_shortcut
 from .mic import PropertyAddress as _PropertyAddress
 from .unfinished import pcm16
 
@@ -87,6 +87,12 @@ HOTKEY_OFF = (
     "macOS lets no key through to v2t. Quit v2t and open it again; if that does not help, turn it off and on "
     "under System Settings, Privacy & Security, Accessibility."
 )
+# How often a hotkey that is held is looked at, in case macOS never tells of its release: it does not for a key that
+# came up while the listener was off, and once kept it back with the listener on (a GitHub Mac, 24 Dec 2026). The
+# recording then ran on with nobody holding the key.
+HELD_CHECK_S = 0.25
+# and how long a key macOS has counted may take to reach the listener
+HELD_SETTLE_S = 0.03
 # How long an Esc on the tap waits for the lifecycle lock before queueing its cancel:
 # more than a paste holds it (0.31 s in the log while the restore below ran inside it).
 ESC_LOCK_WAIT_S = 0.5
@@ -199,6 +205,20 @@ def _resolve_hotkey(name: str):
     return keys[shortcut] if isinstance(shortcut, str) else shortcut
 
 
+def _hotkey_is_up(hotkey) -> bool:
+    """Whether macOS has the hotkey as let go. It never shows a right-hand Command, Option or Control as a key that is
+    down, only as its flag. A key another app posts can make it forget a hotkey that is still held, so alone this
+    proves nothing (_release_if_missed)."""
+    import Quartz
+
+    source = Quartz.kCGEventSourceStateHIDSystemState
+    flags = Quartz.CGEventSourceFlagsState(source)
+    if isinstance(hotkey, Shortcut):
+        return flags & hotkey.modifiers != hotkey.modifiers or not Quartz.CGEventSourceKeyState(source, hotkey.keycode)
+    flag = MODIFIERS.get(getattr(hotkey, "name", "").partition("_")[0], Quartz.kCGEventFlagMaskSecondaryFn)
+    return not flags & flag and not Quartz.CGEventSourceKeyState(source, getattr(hotkey, "value", hotkey).vk)
+
+
 def hotkey_paused() -> bool:
     """Whether the menu app is recording a new shortcut (HOTKEY_PAUSE_FILE names a live app)."""
     try:
@@ -241,6 +261,7 @@ def _listener(
     turned_off = (by_timeout, getattr(Quartz, "kCGEventTapDisabledByUserInput", 0xFFFFFFFF))
     press = ShortcutPress()
     captured_event = False
+    releases = (Quartz.kCGEventFlagsChanged, Quartz.kCGEventKeyUp)
 
     def send_release(flags: int, *, key_down: bool = True) -> None:
         if shortcut := press.release(flags, key_down=key_down):
@@ -293,6 +314,13 @@ def _listener(
             keyboard.KeyCode.from_vk(FN_VK): kCGEventFlagMaskSecondaryFn,
         }
         _v2t_tap = None
+        _heard = 0
+
+        def releases(self) -> tuple[int, int]:
+            """How many key-ups and modifier changes macOS has had from the keyboard since it started, and how many
+            this listener was given since it did."""
+            source = Quartz.kCGEventSourceStateHIDSystemState
+            return sum(Quartz.CGEventSourceCounterForEventType(source, kind) for kind in releases), self._heard
 
         def _create_event_tap(self):
             priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
@@ -311,6 +339,7 @@ def _listener(
                 logger.warning(f"macOS turned the hotkey listener off ({reason}); turned it back on")
                 return
             t0 = time.perf_counter()
+            self._heard += event_type in releases
             captured_event = capture(event_type, event)
             if not captured_event:
                 super()._handle_message(proxy, event_type, event, refcon, *rest)
@@ -1219,6 +1248,9 @@ class VoiceToText:
         self.chords_pending = 0
         self.queued_presses = 0  # hotkey presses queued so far: numbers each one
         self.hotkey_held_queued = False  # the last hotkey event queued was a press
+        self.releases = lambda: (0, 0)  # the listener's, once it runs
+        self.unheard_at_press = 0  # how many of the first it was not given as the hotkey went down
+        self.found_missed = 0  # how often in a row _release_if_missed has found the held hotkey's release missed
         self.chords_for: dict[int, int] = {}  # queued press number -> chords waiting to cancel it
         # what the queued hotkey events will leave, worked out as they are queued (on_release's
         # rules), so a key typed right after a queued double tap is not taken for a shortcut
@@ -3410,6 +3442,11 @@ class VoiceToText:
                     self._predict_release(at)
                 self.hotkey_pending += 1  # until the hotkey thread has handled it
                 self.presses_pending += kind == "down"
+                if kind == "down":
+                    had, heard = self.releases()
+                    # a press with no release before it: that one was lost, or this is it, read as a press
+                    self.unheard_at_press = had - heard - self.hotkey_held_queued
+                    self.found_missed = 0
                 self.hotkey_held_queued = kind == "down"
                 if kind == "down":
                     self.last_press_queued_at = at
@@ -3456,8 +3493,32 @@ class VoiceToText:
 
     def _hotkey_loop(self) -> None:
         priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
+        looked = 0.0
         while True:
-            self._handle_key_event(*self.key_events.get())
+            try:
+                event = self.key_events.get(timeout=HELD_CHECK_S if self.hotkey_held_queued else None)
+            except queue.Empty:
+                pass
+            else:
+                self._handle_key_event(*event)
+            if self.hotkey_held_queued and time.perf_counter() - looked >= HELD_CHECK_S:  # typing does not put it off
+                looked = time.perf_counter()
+                self._release_if_missed()
+
+    def _release_if_missed(self) -> None:
+        """Let go of a hotkey that is up though macOS never said so: twice in a row, macOS has it up and has counted a
+        release that the listener was not given. Up alone is not enough: a key another app posts beside the hotkey
+        does that too (_hotkey_is_up), and would cut the dictation short."""
+        missed = False
+        if _hotkey_is_up(self.hotkey):
+            counted, _ = self.releases()
+            time.sleep(HELD_SETTLE_S)
+            _, heard = self.releases()
+            missed = counted - heard > self.unheard_at_press
+        self.found_missed = self.found_missed + 1 if missed else 0
+        if self.found_missed == 2:
+            logger.warning("macOS did not tell that the hotkey was let go; letting go of it")
+            self.key_up(self.hotkey)
 
     def _start_hotkey_thread(self) -> None:
         self.hotkey_thread = threading.Thread(target=self._hotkey_loop, name="v2t-hotkey", daemon=True)
@@ -3997,6 +4058,7 @@ class VoiceToText:
                 self.key_down, self.key_up, self.consume_escape, self.take_undo_shortcut,
                 current_hotkey=lambda: self.hotkey, paused=hotkey_paused,
             ) as listener:
+                self.releases = getattr(listener, "releases", self.releases)
                 # with the hotkey live: the first dictation records while these load (#212,
                 # #244); the cleanup model loads while the helper prepares the speech model
                 self._load_deferred_cleanup()
