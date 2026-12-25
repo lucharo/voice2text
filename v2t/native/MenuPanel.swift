@@ -86,6 +86,8 @@ final class MenuPanelModel: ObservableObject {
     var open: (Place) -> Void = { _ in }
     /// Shows a tile's or More's menu under the control's frame, in the panel's coordinates (origin top left).
     var showMenu: (MenuPanelContent.Tile.Kind?, CGRect) -> Void = { _, _ in }
+    /// Once the view has taken in new `content`: until then it still measures as the old one.
+    var didTakeContent: () -> Void = {}
 
     func copy() {
         copyLast()
@@ -130,6 +132,7 @@ struct MenuPanelView: View {
         .padding(10)
         .frame(width: Self.width)
         .coordinateSpace(name: MenuAnchor<EmptyView>.space)
+        .onChange(of: content) { _ in model.didTakeContent() }
     }
 
     private func header(_ content: MenuPanelContent) -> some View {
@@ -296,6 +299,9 @@ final class MenuPanelController {
         item.button?.target = self
         item.button?.action = #selector(toggle)
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        model.didTakeContent = { [weak self] in
+            DispatchQueue.main.async { if self?.isOpen == true { self?.place() } }  // not from within SwiftUI's own update
+        }
     }
 
     @objc private func toggle() { isOpen ? close() : open() }
@@ -303,7 +309,6 @@ final class MenuPanelController {
     func show(_ content: MenuPanelContent) {
         guard model.content != content else { return }
         model.content = content
-        if isOpen { DispatchQueue.main.async { [weak self] in self?.place() } }  // once SwiftUI has laid it out
     }
 
     func open() {
