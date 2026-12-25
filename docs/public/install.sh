@@ -107,6 +107,14 @@ app_runs() {
   command -v pgrep >/dev/null 2>&1 && pgrep -x Voice2Text >/dev/null 2>&1
 }
 
+# Whether the app will open its setup window, by the app's own rule (OnboardingFlow.shouldBegin)
+needs_setup() {
+  if [ "$(defaults read "$BUNDLE_ID" onboardingDone 2>/dev/null)" = "1" ]; then return 1; fi
+  if [ "$(defaults read "$BUNDLE_ID" onboardingStarted 2>/dev/null)" = "1" ]; then return 0; fi
+  data="${V2T_HOME:-$HOME/.v2t}"
+  [ ! -e "$data/config.toml" ] && [ ! -e "$data/history/history.sqlite" ] && [ ! -e "$data/history/transcriptions.jsonl" ]
+}
+
 quit_running_app() {
   if [ "${V2T_INSTALL_NO_QUIT:-0}" = "1" ]; then
     return 0
@@ -188,16 +196,15 @@ main() {
   say "Installing Voice2Text into $app_dir..."
   install_bundle_atomically "$work_dir/unpacked/$APP_NAME" "$app_dir"
 
-  first_time=0  # as the app decides whether to show its setup window
-  data="${V2T_HOME:-$HOME/.v2t}"
-  if [ ! -e "$data/config.toml" ] && [ ! -e "$data/history" ]; then first_time=1; fi
+  setup=0
+  if needs_setup; then setup=1; fi
   # macOS can lose the request to quit, and opening the app then only shows the old one
   old_runs=0
   if [ "${V2T_INSTALL_NO_QUIT:-0}" != "1" ] && app_runs; then old_runs=1; fi
   if [ "$old_runs" = "0" ] && [ "${V2T_INSTALL_NO_OPEN:-0}" != "1" ]; then
     say "Opening Voice2Text..."
     open "$dest"
-    if [ "$first_time" = "1" ]; then
+    if [ "$setup" = "1" ]; then
       sleep 3  # up to 0.9.0 the setup window opens behind Terminal; opening the app again brings it forward
       open "$dest"
     fi
@@ -209,7 +216,7 @@ main() {
     return 0
   fi
   printf 'Follow the setup window for Microphone, Accessibility and the speech model.\n'
-  if [ "$first_time" = "1" ]; then
+  if [ "$setup" = "1" ]; then
     printf 'If you do not see it, move this window aside: it may be behind.\n'
   fi
 }
