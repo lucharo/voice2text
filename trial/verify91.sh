@@ -28,8 +28,8 @@ ready() {
   for i in $(seq 45); do [ "$(state)" = idle ] && break; sleep 2; done; echo "SAY $1: $(state) after $((i*2)) s"; lim 20 screencapture -x $out/$1-ready.png
   tail -5 $V2T_HOME/run/v2t.log 2>&1 | cut -c1-220 | sed "s/^/SAY $1 log: /"; cp $V2T_HOME/run/v2t.log $out/$1-ready.log; }
 dictate() {  # started from here it has the keyboard permission this Mac gives its scripts; opened from the Finder it has not
-  quit $1-opened; $app/Contents/MacOS/Voice2Text > /dev/null 2>&1 & ready $1-again
-  for i in $(seq 100); do grep -qE "Speech model ready|loaded \(" $V2T_HOME/run/v2t.log 2>/dev/null && break; sleep 2; done
+  quit $1-opened; k=$(grep -c "Speech model ready" $V2T_HOME/run/v2t.log); $app/Contents/MacOS/Voice2Text > /dev/null 2>&1 & ready $1-again
+  for i in $(seq 100); do [ "$(grep -c "Speech model ready" $V2T_HOME/run/v2t.log)" -gt ${k:-0} ] && break; sleep 2; done; sleep 8; echo "SAY $1 model ready in this start: $(grep -c "Speech model ready" $V2T_HOME/run/v2t.log) > ${k:-0}"
   open -a TextEdit; sleep 3; old=$(sqlite3 $V2T_HOME/history/history.sqlite "select count(*) from transcriptions" 2>/dev/null || echo 0)
   for n in 1 2; do (sleep 0.7; afplay $RUNNER_TEMP/a.wav) & $RUNNER_TEMP/hold 4
     for i in $(seq 40); do [ "$(sqlite3 $V2T_HOME/history/history.sqlite "select count(*) from transcriptions" 2>/dev/null)" = $((old+n)) ] && break; sleep 1; done; sleep 2; done
