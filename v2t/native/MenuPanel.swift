@@ -349,13 +349,14 @@ final class MenuPanelController {
     private func place() {
         guard let button = item.button, let window = button.window else { return }
         let size = host.fittingSize, icon = window.convertToScreen(button.convert(button.bounds, to: nil))
-        // macOS can take the icon off the screen for a moment: an open panel stays where it is then
-        let stays = panel.isVisible && !NSScreen.screens.contains { $0.frame.intersects(icon) }
-        let screen = ((stays ? panel.screen : window.screen) ?? NSScreen.main)?.visibleFrame ?? .zero
-        let x = stays ? panel.frame.minX : min(max(icon.midX - size.width / 2, screen.minX + 8), screen.maxX - size.width - 8)
+        // Once open it only grows downwards: macOS can take the icon out of the menu bar for a moment
+        let opened = panel.isVisible
+        let screen = ((opened ? panel.screen : window.screen) ?? NSScreen.main)?.visibleFrame ?? .zero
+        let left = opened ? panel.frame.minX : icon.midX - size.width / 2
+        let top = opened ? panel.frame.maxY : icon.minY - 6
+        let x = min(max(left, screen.minX + 8), screen.maxX - size.width - 8)
         let height = min(size.height, screen.height - 8)
-        // under the icon, and on the screen whatever: an icon not yet placed in the menu bar is at the bottom of it
-        let top = stays ? panel.frame.maxY : icon.minY - 6
+        // on the screen whatever: an icon not yet placed in the menu bar is at the bottom of it
         let y = min(max(top - height, screen.minY + 8), screen.maxY - height)
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: height), display: true)
         host.frame.size = size
