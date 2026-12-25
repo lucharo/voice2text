@@ -5,6 +5,7 @@ The App Store Connect API is the one thing faked: FakeConnect answers GETs from 
 import importlib.util
 import io
 import re
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -37,6 +38,7 @@ class FakeConnect:
         self.submissions = list(submissions)
         self.items = items or {}  # {submission id: [App Store version ids]}
         self.whats_new = whats_new
+        self.description = "d"
         self.screenshots = {"APP_IPHONE_67": 3, "APP_IPAD_PRO_3GEN_129": 2}
         self.category = {"id": "PRODUCTIVITY"}
         self.item_state = "READY_FOR_REVIEW"  # of every review submission item
@@ -72,7 +74,7 @@ class FakeConnect:
             return {"data": self.attached.get(m[1])}
         if re.fullmatch(r"appStoreVersions/.+/appStoreVersionLocalizations", path):
             return {"data": [{"id": "loc", "attributes": {
-                "locale": "en-GB", "description": "d", "keywords": "k", "supportUrl": "u",
+                "locale": "en-GB", "description": self.description, "keywords": "k", "supportUrl": "u",
                 "whatsNew": self.whats_new}}]}
         if path == "appStoreVersionLocalizations/loc/appScreenshotSets":
             return {"data": [{"id": kind, "attributes": {"screenshotDisplayType": kind}} for kind in self.screenshots]}
@@ -110,10 +112,13 @@ def submission(id: str, state: str) -> dict:
 
 
 class Release(unittest.TestCase):
-    def run_release(self, fake: FakeConnect, tag="ios-v1.0", whats_new="", dry_run=False) -> str:
+    def run_release(self, fake: FakeConnect, tag="ios-v1.0", whats_new="", dry_run=False, descriptions=None) -> str:
+        """`descriptions`: {file name: text} of the listing's description files; none unless a test gives some."""
         out = io.StringIO()
-        with mock.patch.object(asc, "call", fake), redirect_stdout(out):
-            asc.Release(tag, whats_new, dry_run).run()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(asc, "call", fake), redirect_stdout(out):
+            for name, text in (descriptions or {}).items():
+                (Path(folder) / name).write_text(text)
+            asc.Release(tag, whats_new, dry_run, Path(folder)).run()
         return out.getvalue()
 
     def test_first_release_attaches_the_newest_build_and_submits(self):
@@ -282,6 +287,49 @@ class Release(unittest.TestCase):
         self.assertEqual(fake.writes, [])
         self.assertIn("would attach build 113", out)
         self.assertIn("would open a review submission", out)
+
+    def described(self, **options) -> FakeConnect:
+        """Releases 1.1 with every other part of the listing in place, so the description is the only change left."""
+        fake = FakeConnect([version("v1", "1.1", "PREPARE_FOR_SUBMISSION"), version("v0", "1.0", "READY_FOR_SALE")],
+                           {"1.1": [build("b113", "113")]}, attached={"v1": build("b113", "113")},
+                           submissions=[submission("s1", "READY_FOR_REVIEW")], items={"s1": ["v1"]}, whats_new="New")
+        fake.description = options.pop("listed", "d")
+        fake.out = self.run_release(fake, tag="ios-v1.1", whats_new="New", **options)
+        return fake
+
+    def test_description_is_written_from_its_file_before_the_submission(self):
+        fake = self.described(descriptions={"description.en-GB.txt": "A keyboard you can talk to.\n"})
+
+        self.assertEqual(fake.writes, [("PATCH", "appStoreVersionLocalizations/loc"), ("PATCH", "reviewSubmissions/s1")])
+        self.assertEqual(fake.bodies[("PATCH", "appStoreVersionLocalizations/loc")], {"data": {
+            "type": "appStoreVersionLocalizations", "id": "loc",
+            "attributes": {"description": "A keyboard you can talk to."}}})
+
+    def test_description_already_listed_is_not_written_again(self):
+        fake = self.described(listed="Same text", descriptions={"description.en-GB.txt": "Same text\n"})
+
+        self.assertEqual(fake.writes, [("PATCH", "reviewSubmissions/s1")])
+
+    def test_language_without_a_description_file_keeps_its_text(self):
+        fake = self.described(descriptions={"description.es-ES.txt": "Un teclado"})
+
+        self.assertEqual(fake.writes, [("PATCH", "reviewSubmissions/s1")])
+
+    def test_dry_run_says_it_would_set_the_description_and_writes_nothing(self):
+        fake = self.described(descriptions={"description.en-GB.txt": "Other"}, dry_run=True)
+
+        self.assertEqual(fake.writes, [])
+        self.assertIn("would set the description (en-GB)", fake.out)
+
+    def test_an_empty_description_with_a_file_is_not_reported_missing(self):
+        fake = self.described(listed="", descriptions={"description.en-GB.txt": "Text"}, dry_run=True)
+
+        self.assertIn("dry run: the listing has everything the API can check", fake.out)
+
+    def test_the_repos_description_is_what_a_release_reads_and_fits_apples_limit(self):
+        text = (asc.Release("ios-v1.1", "New", False).descriptions / "description.en-GB.txt").read_text().strip()
+
+        self.assertTrue(0 < len(text) <= 4000, len(text))
 
     def test_dry_run_of_an_update_reports_the_missing_message_and_still_checks_the_listing(self):
         fake = FakeConnect([version("v1", "1.0", "READY_FOR_SALE"), version("v2", "1.1", "PREPARE_FOR_SUBMISSION")],

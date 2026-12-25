@@ -33,7 +33,7 @@ Eligible iOS changes on `main` run the [TestFlight workflow](https://github.com/
 
 #### How do I promote a TestFlight build to the App Store?
 
-To promote a tested build, push an annotated `ios-v<version>-<build>` tag with the release notes as its message, for example `ios-v1.0.1-123`. Omitting the build selects the newest processed build of that version. The [App Store workflow](https://github.com/lucharo/voice2text/blob/main/.github/workflows/appstore.yml) submits it for Apple's review and enables release after approval. Manual dispatch is a read-only dry run.
+To promote a tested build, push an annotated `ios-v<version>-<build>` tag with the release notes as its message, for example `ios-v1.0.1-123`. Omitting the build selects the newest processed build of that version. The listing's description comes from `ios/AppStore/description.en-GB.txt`, so change it there first. The [App Store workflow](https://github.com/lucharo/voice2text/blob/main/.github/workflows/appstore.yml) submits it for Apple's review and enables release after approval. Manual dispatch is a read-only dry run.
 
 After a version reaches the App Store, raise `MARKETING_VERSION` in `ios/project.yml` before uploading another build. App Store review and external TestFlight beta review have independent states.
 

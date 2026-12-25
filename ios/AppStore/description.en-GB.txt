@@ -1,0 +1,23 @@
+v2t is a keyboard you can talk to. Hold the space bar, let go, speak, tap Done, and v2t types the text where your cursor was, in any app.
+
+Your speech is transcribed on your device. The audio never leaves it, and v2t has no account, no analytics, no ads and no tracking.
+
+DICTATION
+• Works in any app: hold the space bar, or bring back the mic key
+• English, Spanish and French, one or several at once
+• Tidying adds punctuation and capitals and drops "um" and repeated words, also on the device
+• A dictionary for names and jargon, and replacements for words it keeps getting wrong
+• History keeps the text of your dictations on your device until you delete it
+• Voice notes from the Action button
+
+TYPING
+• Swipe typing, autocorrect and word suggestions that learn your words
+• English, Spanish and French layouts
+• Emoji panel with search
+• Slide on the space bar to move the cursor
+• Your name, email, phone and address offered in forms
+
+SETUP
+Download the speech model once (454 MB on devices that can run Apple Intelligence, 630 MB on others), add the v2t keyboard in Settings, and allow Full Access so the keyboard can ask the v2t app to record. Typing works without the model and without Full Access. After the download, dictation works offline.
+
+v2t is open source: github.com/lucharo/voice2text
