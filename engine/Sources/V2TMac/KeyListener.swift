@@ -9,7 +9,8 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
   public static let ownKeys: Int64 = 0x7632_7400
 
   /// How often a hotkey that is held is looked at, in case macOS never tells of its release. Two looks come before
-  /// `DictationKeys.hold`, so that a tap stays one.
+  /// `DictationKeys.hold`, so a quick tap stays one. A slower tap, up only after the first look, ends as a dictation of half
+  /// a second: accepted, as it takes a missed release and still ends by itself.
   static let look = 0.2
 
   /// The keyboard as macOS has it, whatever this listener was given.
