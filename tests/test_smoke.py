@@ -9483,6 +9483,42 @@ class V2TSmokeTests(unittest.TestCase):
         self.assertFalse(listener.ensure_enabled())
         self.assertEqual(calls, [("enable", "TAP", True)])
 
+    def test_a_release_macos_never_tells_of_ends_the_recording(self):
+        voice, _tap = self._tapper()
+        ended, looks = threading.Event(), iter([True, True])
+        stop = voice.stop_recording
+        app.time.perf_counter.return_value = 100.0
+
+        def look(_hotkey):
+            app.time.perf_counter.return_value += 1
+            return next(looks, False)
+
+        with (mock.patch.object(app, "HELD_CHECK_S", 0.001), mock.patch.object(app, "_hotkey_is_down", look),
+              mock.patch.object(voice, "stop_recording", lambda: (stop(), ended.set()))):
+            voice.key_down("HOTKEY")
+            voice._start_hotkey_thread()
+            self.assertTrue(ended.wait(10), "nobody holds the key")
+        self.assertFalse(voice.recording)
+        self.assertFalse(voice.hotkey_held_queued, "it is not looked at any more")
+
+    def test_a_hotkey_is_let_go_only_once_macos_had_it_down_and_then_up(self):
+        voice, _tap = self._tapper()
+        for looks, queued in (
+            ([True, False, False], ["up"]),
+            ([True, False, False, False, False], ["up"]),  # once, however late the thread gets to it
+            ([True] * 4, []),
+            ([True, False, True, False], []),
+            ([False] * 4, []),  # a key pressed over the network, which macOS may never report as down
+        ):
+            with self.subTest(looks), mock.patch.object(app, "_hotkey_is_down", side_effect=looks):
+                voice.key_down("HOTKEY")
+                voice.key_events.get_nowait()
+                for _ in looks:
+                    voice._release_if_missed()
+                self.assertEqual([kind for kind, *_ in list(voice.key_events.queue)], queued)
+                while not voice.key_events.empty():
+                    voice.key_events.get_nowait()
+
     def test_a_hotkey_that_stays_off_is_told_once_until_it_is_back(self):
         lock = config.acquire_instance_lock()
         self.addCleanup(lock.close)

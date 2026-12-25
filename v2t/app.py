@@ -87,6 +87,10 @@ HOTKEY_OFF = (
     "macOS lets no key through to v2t. Quit v2t and open it again; if that does not help, turn it off and on "
     "under System Settings, Privacy & Security, Accessibility."
 )
+# How often a hotkey that is held is looked at, in case macOS never tells of its release: it does not for a key that
+# came up while the listener was off, and once kept it back with the listener on (a GitHub Mac, 24 Dec 2026). The
+# recording then ran on with nobody holding the key.
+HELD_CHECK_S = 0.25
 # How long an Esc on the tap waits for the lifecycle lock before queueing its cancel:
 # more than a paste holds it (0.31 s in the log while the restore below ran inside it).
 ESC_LOCK_WAIT_S = 0.5
@@ -197,6 +201,14 @@ def _resolve_hotkey(name: str):
     except ValueError as error:
         raise SystemExit(str(error)) from None
     return keys[shortcut] if isinstance(shortcut, str) else shortcut
+
+
+def _hotkey_is_down(hotkey) -> bool:
+    """Whether macOS has the hotkey's own key down, whatever is typed or pasted beside it."""
+    import Quartz
+
+    keycode = hotkey.keycode if isinstance(hotkey, Shortcut) else getattr(hotkey, "value", hotkey).vk
+    return bool(Quartz.CGEventSourceKeyState(Quartz.kCGEventSourceStateHIDSystemState, keycode))
 
 
 def hotkey_paused() -> bool:
@@ -1219,6 +1231,8 @@ class VoiceToText:
         self.chords_pending = 0
         self.queued_presses = 0  # hotkey presses queued so far: numbers each one
         self.hotkey_held_queued = False  # the last hotkey event queued was a press
+        self.press_seen_down = 0  # the last press whose key _release_if_missed found down
+        self.found_up = 0  # how often in a row it has found that key up since
         self.chords_for: dict[int, int] = {}  # queued press number -> chords waiting to cancel it
         # what the queued hotkey events will leave, worked out as they are queued (on_release's
         # rules), so a key typed right after a queued double tap is not taken for a shortcut
@@ -3457,7 +3471,24 @@ class VoiceToText:
     def _hotkey_loop(self) -> None:
         priority.set_thread_qos(priority.QOS_USER_INTERACTIVE)
         while True:
-            self._handle_key_event(*self.key_events.get())
+            try:
+                event = self.key_events.get(timeout=HELD_CHECK_S if self.hotkey_held_queued else None)
+            except queue.Empty:
+                self._release_if_missed()
+            else:
+                self._handle_key_event(*event)
+
+    def _release_if_missed(self) -> None:
+        """Let go of a hotkey that is up though macOS never said so. Only a key macOS did report as down counts (one
+        pressed over the network may never be), found up twice in a row."""
+        press = self.queued_presses
+        if _hotkey_is_down(self.hotkey):
+            self.press_seen_down, self.found_up = press, 0
+        elif self.press_seen_down == press:
+            self.found_up += 1
+            if self.found_up == 2:
+                logger.warning("macOS did not tell that the hotkey was let go; letting go of it")
+                self.key_up(self.hotkey)
 
     def _start_hotkey_thread(self) -> None:
         self.hotkey_thread = threading.Thread(target=self._hotkey_loop, name="v2t-hotkey", daemon=True)
