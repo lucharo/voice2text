@@ -107,6 +107,81 @@ enum EngineInstaller {
     }
 }
 
+/// The engine's half of an update, which the app checks and, where the engine cannot, does itself. `uv tool upgrade` never
+/// moves an engine installed at one version (`voice2text==0.8.2`), says "Nothing to upgrade" and exits 0, and engines up to
+/// 0.9.0 ask for just that.
+enum EngineUpdate {
+    /// What the menu says when the engine stayed old, and the command that updates it; nil when only a person can write it.
+    struct Problem: Equatable {
+        let text: String
+        let command: String?
+    }
+
+    static let help = URL(string: "https://v2t.luischav.es/faq/#an-update-left-the-old-engine")!
+
+    /// The step that updates the engine, not brew's or the app's own.
+    static func isEngine(_ step: [String]) -> Bool { step.contains("tool") && step.contains { $0.hasPrefix("voice2text") } }
+
+    /// `step`, or for an engine held at one version the same uv installing it again without that, with its extras and
+    /// added packages. `receipt` is uv's record of what it was asked to install.
+    static func unpinned(_ step: [String], receipt: String?) -> [String] {
+        guard isEngine(step), let tool = step.firstIndex(of: "tool"), let receipt, let packages = packages(receipt) else { return step }
+        return step[..<tool] + ["tool", "install", "--upgrade", "--python", "3.13", "--compile-bytecode"] + packages
+    }
+
+    /// nil unless v2t is held at one version and everything beside it comes from the index too: installed again, a package
+    /// from a folder, git or a URL would come from PyPI.
+    private static func packages(_ receipt: String) -> [String]? {
+        guard let start = receipt.range(of: "requirements = [") else { return nil }
+        let end = receipt.range(of: #"\n[a-z\[]"#, options: .regularExpression, range: start.upperBound..<receipt.endIndex)
+        var engine: String?, added: [String] = []
+        for entry in receipt[start.upperBound..<(end?.lowerBound ?? receipt.endIndex)].matches(of: #/\{([^{}]*)\}/#) {
+            var rest = String(entry.1)
+            func take(_ pattern: Regex<(Substring, Substring)>) -> String? {
+                guard let match = rest.firstMatch(of: pattern) else { return nil }
+                let value = String(match.1)
+                rest.removeSubrange(match.range)
+                return value
+            }
+            guard let name = take(#/\bname = "([^"]+)"/#) else { return nil }
+            let extras = take(#/\bextras = \[([^\]]*)\]/#).map { "[" + $0.filter { !"\" ".contains($0) } + "]" } ?? ""
+            let version = take(#/\bspecifier = "([^"]*)"/#)
+            guard rest.allSatisfy({ ", ".contains($0) }) else { return nil }
+            if name != "voice2text" {
+                added += ["--with", name + extras + (version ?? "")]
+            } else if version != nil {
+                engine = name + extras
+            } else {
+                return nil
+            }
+        }
+        return engine.map { added + [$0] }
+    }
+
+    /// What is wrong when the engine now says it is `version` (nil: it did not answer) after `step` asked for `wanted`.
+    static func problem(version: String?, wanted: String, step: [String], receipt: String? = nil) -> Problem? {
+        if let version, version.compare(wanted, options: .numeric) != .orderedAscending { return nil }
+        let text = version.map { "The engine is still \($0)" } ?? "The updated engine does not answer"
+        // held, and not safe to install again (`unpinned`): `uv tool upgrade` will never move it
+        let isHeld = receipt?.range(of: #"name = "voice2text"[^}]*specifier"#, options: .regularExpression) != nil
+        return Problem(text: text, command: isHeld && step.contains("upgrade") ? nil : step.map(quoted).joined(separator: " "))
+    }
+
+    /// An engine older than the `app` that nothing can update, because uv, which installed it, is gone: the site's
+    /// installer brings both. nil for a source checkout, or an engine v2t did not install.
+    static func withoutUV(_ info: [String: Any]?, app: String?) -> Problem? {
+        guard let info, let app, info["engine_route"] as? String == "uv", info["update"] as? Bool == false,
+              info["latest"] is String, let version = info["engine_version"] as? String,
+              version.compare(app, options: .numeric) == .orderedAscending else { return nil }
+        return Problem(text: "The engine is still \(version)", command: "curl -fsSL https://v2t.luischav.es/install.sh | sh")
+    }
+
+    private static func quoted(_ word: String) -> String {
+        word.range(of: "^[A-Za-z0-9_./=:-]+$", options: .regularExpression) != nil
+            ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}
+
 /// Manages "Start at login" through macOS Login Items (`SMAppService.mainApp`),
 /// migrating or clearing any legacy LaunchAgent written by `v2t service install`.
 enum LoginItem {

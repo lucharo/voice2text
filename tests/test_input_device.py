@@ -121,6 +121,7 @@ class ChosenMicrophoneTests(unittest.TestCase):
             mock.patch.object(app.sd, "_initialize", self._look),
             mock.patch.object(app.sd, "query_devices", self._query),
             mock.patch.object(app.sd, "InputStream", self._open, create=True),
+            mock.patch.object(app.unfinished, "Saving"),  # its thread can still write once the folder is going
             mock.patch.object(mic, "_usual_device_blocks"),  # asks and sets the Mac's own devices
             mock.patch.object(mic, "POLL_S", 60),  # what waits in PortAudio's buffer is read only when asked for
         ):

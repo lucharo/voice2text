@@ -466,6 +466,44 @@ Why `C2` over the alternatives:
   is out-of-vocabulary (`thag'd`), rare (`ut`), or a missing proper noun (`clade` → `Claude`) remain out of scope for
   a static Tatoeba bigram table.
 
+### The pause where a letter is missing (2026-12-25)
+
+In real typing logs (39 words with a letter missing inside, 21 with a wrong one; numbers only), the time between the two
+letters either side of a missing one is about 1.9 times the word's median gap: one more tap's worth. Ordinary gaps are 1.0 and
+8% reach 1.5; before a wrong letter it is 1.04. Autocorrect did not use times until now.
+
+The keyboard now passes the time each finger landed, and `Suggester.longPauses` marks a gap of 1.3 times the word's median
+or more (three gaps at least; none of 1.5 s or more, which is someone thinking; none after a delete, shift, a held accent or a
+page of numbers). When autocorrect is about to change the letters, the best word with a letter missing at a mark takes the
+place of its choice if it scores less than 2 nats below it: "wuld" with a pause after the w is "would", not "wild".
+
+It never makes autocorrect change letters it would leave, so no right word is newly changed. The first idea, a discount on the
+missing letter's cost in the search, repaired more but did change right words the lists lack: 93 of 12,000 at 2 nats, 8 at 0.25.
+
+`PauseEval` types public words with made-up times drawn from those figures. The ratio and the nats were picked on one half of
+each set (Enron: the development split) as the setting that repairs the most while no set of other slips loses more than 1 fix
+in 2,000; from 2.5 nats swapped and extra letters lose more than that. On the other half:
+
+| Set | Words | Right, pause ignored | Right, pause used | Repaired / lost |
+| --- | --- | --- | --- | --- |
+| Missing letter, English sentences | 4,821 | 85.2% (4,107) | 87.2% (4,206) | 100 / 1 |
+| Missing letter, Spanish sentences | 5,610 | 79.1% (4,439) | 82.4% (4,621) | 184 / 2 |
+| Missing letter, Enron, real taps | 4,439 | 75.2% (3,340) | 78.0% (3,463) | 124 / 1 |
+| Wikipedia misspellings, English | 2,065 | 87.8% (1,814) | 87.8% (1,814) | 1 / 1 |
+| Wikipedia misspellings, Spanish | 7,848 | 89.4% (7,013) | 89.3% (7,010) | 6 / 9 |
+| Mistapped words, Enron, real taps | 15,410 | 86.2% (13,277) | 86.1% (13,270) | 0 / 7 |
+| Swapped or extra letter, English and Spanish | 2,286 | 96.2% (2,198) | 96.2% (2,198) | 0 / 0 |
+
+Right words changed, pause ignored and used: 7,745 and 7,745 of 20,000 dictionary words the lists lack, 290 and 290 of 716
+Spanish words with only English on, 1 and 1 of 7,088 words of English sentences, 37 and 37 of 6,909 of Spanish ones, each with
+a long pause inside.
+
+A key costs the same: mean 0.76 ms before and after with English and Spanish on, 1.76 and 1.75 ms with the person's own words
+too (`KeyLatencyBench` on GitHub's Linux runner, three alternating runs). Without times the bar and the corrections are the same to
+the last digit of their scores.
+
+The times are made up from 60 words, so the share repaired on a phone is not known; the next logs will show it.
+
 ## Where Gboard and SwiftKey differ
 
 - **Space can insert a prediction.** SwiftKey's space bar inserts the middle prediction when autocorrect is on,

@@ -7,7 +7,7 @@ import UIKit
   typealias Finger = KeyboardFeelTests.Finger
 
   var actions: [KeyAction] = [], cursor = 0, held = 0, typed = ""
-  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?) { typed += text }
+  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?, landed: TimeInterval?) { typed += text }
   func keyboardView(_ v: KeyboardView, action: KeyAction) { actions.append(action) }
   func keyboardViewDelete(_ v: KeyboardView, wholeWord: Bool) {}
   func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint], gesture: Int) {}
