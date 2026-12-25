@@ -8,11 +8,32 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
   /// Marks the keys v2t presses itself, as when it pastes: "v2t\0" as a number, the one Python uses.
   public static let ownKeys: Int64 = 0x7632_7400
 
+  /// How often a hotkey that is held is looked at, in case macOS never tells of its release.
+  static let look = 0.25
+
+  /// The keyboard as macOS has it, whatever this listener was given.
+  struct Keyboard: Sendable {
+    var flags: @Sendable () -> UInt64 = { CGEventSource.flagsState(.hidSystemState).rawValue }
+    var isDown: @Sendable (Int) -> Bool = { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) }
+    /// How many keys have come up so far, and modifiers changed.
+    var releases: @Sendable () -> Int = {
+      KeyListener.releases.reduce(0) { $0 + Int(CGEventSource.counterForEventType(.hidSystemState, eventType: $1)) }
+    }
+  }
+  var keyboard = Keyboard()  // set before the first key
+  private static let releases: [CGEventType] = [.flagsChanged, .keyUp]
+
   private let isPaused: @Sendable () -> Bool, send: @Sendable (DictationCommand) -> Void
   private let lock = NSLock(), sending = DispatchQueue(label: "v2t-keys-commands", qos: .userInteractive)
   private var keys: DictationKeys, tap: CFMachPort?
   private let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
   private var timerIsFor: Double?
+  private let lookTimer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
+  private var isLooking = false
+  /// How many of `Keyboard.releases` were given to this listener, and how many were not by the time the hotkey went down.
+  private var heard = 0, unheardAtPress = 0
+  /// `Keyboard.releases` at the last look, where macOS had the held hotkey as up.
+  private var releasesWhenUp: Int?
 
   /// `send` gets the commands one at a time and in order, on a queue of its own: it may take its time, which macOS does not
   /// allow whoever keeps a key waiting, and may call `end`. `isPaused` is asked at a press of the hotkey,
@@ -26,9 +47,14 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
       }
     }
     timer.activate()
+    lookTimer.setEventHandler { [weak self] in self?.releaseIfMissed() }
+    lookTimer.activate()
   }
 
-  deinit { timer.cancel() }
+  deinit {
+    timer.cancel()
+    lookTimer.cancel()
+  }
 
   /// Starts hearing keys. False without the Accessibility permission.
   public func start() -> Bool {
@@ -90,25 +116,43 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
       turnOn()
       return false
     }
+    if Self.releases.contains(type) { lock.withLock { heard += 1 } }  // v2t's own too: macOS counts them
     guard event.getIntegerValueField(.eventSourceUserData) != Self.ownKeys, let key = KeyEvent(type, event, at: Self.now) else {
       return false
     }
     var isKept = false
     change {
+      let (wasHeld, presses) = ($0.isHeld, $0.presses)
       let answer = $0.handle(key, isPaused: isPaused())
       isKept = answer.isKept
+      if $0.presses != presses {
+        // a press with no release before it: that one was missed, or this is it, read as a press
+        unheardAtPress = keyboard.releases() - heard - (wasHeld ? 1 : 0)
+        releasesWhenUp = nil
+      }
       return answer.commands
     }
     return isKept
   }
 
-  private func turnOn() {
-    let hardware = CGEventSourceStateID.hidSystemState
+  /// Lets go of a hotkey that is up though macOS never said so: at two looks in a row macOS has it as up, and a release it
+  /// had counted by the first has not come here by the second. Up alone is not enough (`DictationKeys.isUp`): it would cut
+  /// the dictation short.
+  private func releaseIfMissed() {
     change {
-      $0.catchUp(
-        flags: CGEventSource.flagsState(hardware).rawValue,
-        isDown: { CGEventSource.keyState(hardware, key: CGKeyCode($0)) }, at: Self.now)
+      let flags = keyboard.flags(), releases = keyboard.releases()
+      guard $0.isHeld, $0.isUp(flags: flags, isDown: keyboard.isDown) else {
+        releasesWhenUp = nil
+        return []
+      }
+      defer { releasesWhenUp = releases }
+      guard let counted = releasesWhenUp, counted - heard > unheardAtPress else { return [] }
+      return $0.catchUp(flags: flags, isDown: keyboard.isDown, at: Self.now)
     }
+  }
+
+  private func turnOn() {
+    change { $0.catchUp(flags: keyboard.flags(), isDown: keyboard.isDown, at: Self.now) }
     if let tap = lock.withLock({ tap }) { CGEvent.tapEnable(tap: tap, enable: true) }
   }
 
@@ -116,6 +160,10 @@ public final class KeyListener: HotkeySource, @unchecked Sendable {  // `lock` i
     lock.withLock {
       let commands = work(&keys)
       if !commands.isEmpty { sending.async { [send] in commands.forEach(send) } }
+      if keys.isHeld != isLooking {
+        isLooking = keys.isHeld
+        lookTimer.schedule(deadline: isLooking ? .now() + Self.look : .distantFuture, repeating: Self.look)
+      }
       guard keys.deadline != timerIsFor else { return }
       timerIsFor = keys.deadline
       timer.schedule(deadline: timerIsFor.map { .now() + max(0, $0 - Self.now) } ?? .distantFuture)

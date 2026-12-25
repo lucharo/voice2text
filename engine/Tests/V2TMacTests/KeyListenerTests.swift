@@ -106,6 +106,55 @@ import V2TStore
     #expect(await next(1) == [.open(2)])
   }
 
+  /// A keyboard that says what a test wants, and how often it was looked at.
+  final class Keyboard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isUp: (Int) -> Bool = { _ in false }, looks = 0, releases = 0, sent: [DictationCommand] = []
+
+    func put(_ listener: KeyListener) {
+      listener.keyboard = .init(
+        flags: { [self] in
+          lock.withLock {
+            looks += 1
+            return isUp(looks) ? 0 : CGEventFlags.maskSecondaryFn.rawValue
+          }
+        }, isDown: { _ in false }, releases: { [self] in lock.withLock { releases } })
+    }
+    func count(_ more: Int = 1) { lock.withLock { releases += more } }
+    func letGo(_ isUp: @escaping (Int) -> Bool) { lock.withLock { (self.isUp, looks) = (isUp, 0) } }
+    func send(_ command: DictationCommand) { lock.withLock { sent.append(command) } }
+    var commands: [DictationCommand] { lock.withLock { sent } }
+    var looked: Int { lock.withLock { looks } }
+  }
+
+  /// `unheard` is what macOS had counted before and not given; `then`, what comes once macOS has the key as up: at each
+  /// look, or at every other one.
+  @Test(arguments: [
+    ("its release was missed", 0, ["count"], true, true),
+    ("its release was read as a press", 0, ["count", "press"], true, true),
+    ("a key beside it made macOS forget it", 0, ["count", "own"], true, false),
+    ("another release was missed, before it", 1, [], true, false),
+    ("up at every other look", 0, ["count"], false, false),
+  ] as [(String, Int, [String], Bool, Bool)])
+  func looksWhetherAHeldKeyIsUp(name: String, unheard: Int, then: [String], eachLook: Bool, ends: Bool) async throws {
+    let keyboard = Keyboard(), listener = KeyListener(hotkey: try Hotkey("fn"), isPaused: { false }, send: keyboard.send)
+    keyboard.put(listener)
+    keyboard.count(unheard + 1)
+    _ = try fn(down: true, on: listener)
+    while keyboard.commands.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+    for step in then {
+      switch step {
+      case "count": keyboard.count()
+      case "press": _ = try fn(down: true, on: listener)
+      default: _ = try listener.handle(.keyUp, key(9, down: false, own: true))
+      }
+    }
+    keyboard.letGo { eachLook || !$0.isMultiple(of: 2) }
+    while keyboard.looked < 6, !keyboard.commands.contains(.stop) { try await Task.sleep(for: .milliseconds(5)) }
+    listener.stop()
+    #expect(keyboard.commands == [.open(1), .show] + (ends ? [.stop] : []), "\(name)")
+  }
+
   @Test func endsAHoldItMissedTheEndOf() async throws {
     _ = try fn(down: true)
     #expect(await next(2) == [.open(1), .show])

@@ -87,9 +87,8 @@ HOTKEY_OFF = (
     "macOS lets no key through to v2t. Quit v2t and open it again; if that does not help, turn it off and on "
     "under System Settings, Privacy & Security, Accessibility."
 )
-# How often a hotkey that is held is looked at, in case macOS never tells of its release: it does not for a key that
-# came up while the listener was off, and once kept it back with the listener on (a GitHub Mac, 24 Dec 2026). The
-# recording then ran on with nobody holding the key.
+# How often a hotkey that is held is looked at, in case macOS never tells of its release, as for a key that came up while
+# the listener was off. The recording then ran on with nobody holding the key.
 HELD_CHECK_S = 0.25
 # and how long a key macOS has counted may take to reach the listener
 HELD_SETTLE_S = 0.03
