@@ -4,13 +4,13 @@ permissions: {contents: read, actions: read}
 jobs:
   mac:
     name: mac (${{ matrix.part }})
-    strategy: {fail-fast: false, matrix: {include: [{part: finder, on: macos-15}]}}
+    strategy: {fail-fast: false, matrix: {include: [{part: stays, on: macos-26-intel}]}}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-      - run: bash trial/asks.sh ${{ matrix.part }}
+      - run: bash trial/${{ matrix.part }}.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "${{ matrix.part }}", path: "${{ runner.temp }}/out", retention-days: 7}
