@@ -147,7 +147,7 @@ public struct DictationKeys: Sendable {
   public mutating func catchUp(flags: UInt64, isDown: (Int) -> Bool, at now: Double) -> [DictationCommand] {
     settle(at: now)
     switch hotkey {
-    case .modifier(let name): if !Modifier.named[name]!.isDown(in: flags) { release(at: now) }
+    case .modifier: if isUp(flags: flags, isDown: isDown) { release(at: now) }
     case .chord:
       if let chordKey, !isDown(chordKey) { self.chordKey = nil }
       if let needed = chordModifiers, chordKey == nil || flags & needed != needed { releaseChord(at: now) }

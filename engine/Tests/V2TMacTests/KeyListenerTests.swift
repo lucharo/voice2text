@@ -127,15 +127,16 @@ import V2TStore
     var looked: Int { lock.withLock { looks } }
   }
 
-  /// `unheard` is what macOS had counted before and not given; `then`, what comes once the key is up, `isUp` at a look.
+  /// `unheard` is what macOS had counted before and not given; `then`, what comes once macOS has the key as up: at each
+  /// look, or at every other one.
   @Test(arguments: [
-    ("its release was missed", 0, ["count"], { _ in true }, true),
-    ("its release was read as a press", 0, ["count", "press"], { _ in true }, true),
-    ("a key beside it made macOS forget it", 0, ["count", "own"], { _ in true }, false),
-    ("another release was missed, before it", 1, [], { _ in true }, false),
-    ("up at every other look", 0, ["count"], { !$0.isMultiple(of: 2) }, false),
-  ] as [(String, Int, [String], @Sendable (Int) -> Bool, Bool)])
-  func looksWhetherAHeldKeyIsUp(name: String, unheard: Int, then: [String], isUp: @escaping @Sendable (Int) -> Bool, ends: Bool) async throws {
+    ("its release was missed", 0, ["count"], true, true),
+    ("its release was read as a press", 0, ["count", "press"], true, true),
+    ("a key beside it made macOS forget it", 0, ["count", "own"], true, false),
+    ("another release was missed, before it", 1, [], true, false),
+    ("up at every other look", 0, ["count"], false, false),
+  ] as [(String, Int, [String], Bool, Bool)])
+  func looksWhetherAHeldKeyIsUp(name: String, unheard: Int, then: [String], eachLook: Bool, ends: Bool) async throws {
     let keyboard = Keyboard(), listener = KeyListener(hotkey: try Hotkey("fn"), isPaused: { false }, send: keyboard.send)
     keyboard.put(listener)
     keyboard.count(unheard + 1)
@@ -148,7 +149,7 @@ import V2TStore
       default: _ = try listener.handle(.keyUp, key(9, down: false, own: true))
       }
     }
-    keyboard.letGo(isUp)
+    keyboard.letGo { eachLook || !$0.isMultiple(of: 2) }
     while keyboard.looked < 6, !keyboard.commands.contains(.stop) { try await Task.sleep(for: .milliseconds(5)) }
     listener.stop()
     #expect(keyboard.commands == [.open(1), .show] + (ends ? [.stop] : []), "\(name)")
