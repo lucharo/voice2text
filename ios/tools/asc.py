@@ -20,7 +20,8 @@ its own job in testflight.yml, so rerunning that job after a timeout waits again
 `release ios-v1.1` submits the newest processed build of version 1.1; `release ios-v1.1-104` submits build 104,
 which must be version 1.1. It reuses the App Store version, the build link and any draft or rejected submission
 it finds, so a rerun after a failure picks up where the last one stopped, and a rerun after a successful
-submission changes nothing. `--dry-run` makes only GET calls: it prints each change it would make, then checks
+submission changes nothing. The listing's description comes from ios/AppStore/description.<locale>.txt; a language
+without a file keeps the description it has. `--dry-run` makes only GET calls: it prints each change it would make, then checks
 the listing and exits 1 if something a review needs is missing.
 """
 import base64
@@ -40,6 +41,7 @@ import jwt
 API = "https://api.appstoreconnect.apple.com"
 APP_ID = "6831059370"  # "v2t" in App Store Connect
 EXPORT_OPTIONS = Path(__file__).with_name("ExportOptions-manual.plist")
+DESCRIPTIONS = Path(__file__).parents[1] / "AppStore"  # description.<locale>.txt: the App Store listing's text
 # How long `wait` polls for a build to be listed as VALID. In the 26 testflight.yml runs that reached the wait
 # (6 to 12 Nov 2026), Apple listed builds 102 to 123 1.5 to 3.5 minutes after the upload, 124 after 6.6, 125 after
 # 8.6 and 127 after 12.7; 126 was still unlisted at 30.4 minutes (the old limit; run 43292640253) and listed by
@@ -193,7 +195,7 @@ def state_of(version: dict) -> str:
 
 
 class Release:
-    def __init__(self, tag: str, whats_new: str, dry_run: bool):
+    def __init__(self, tag: str, whats_new: str, dry_run: bool, descriptions: Path = DESCRIPTIONS):
         match = TAG.fullmatch(tag)
         if not match:
             sys.exit(f"tag {tag!r} is not ios-v<version> or ios-v<version>-<build>, e.g. ios-v1.0 or ios-v1.0-104")
@@ -201,6 +203,7 @@ class Release:
         self.build_number = match["build"]
         self.whats_new = whats_new.strip()
         self.dry_run = dry_run
+        self.descriptions = descriptions
 
     def write(self, method: str, path: str, body: dict, what: str) -> dict:
         if self.dry_run:
@@ -316,6 +319,17 @@ class Release:
                         "type": "appStoreVersionLocalizations", "id": localization["id"],
                         "attributes": {"whatsNew": self.whats_new}}},
                         f"set What's New ({localization['attributes']['locale']})")
+
+        for localization in localizations:
+            locale = localization["attributes"]["locale"]
+            file = self.descriptions / f"description.{locale}.txt"
+            text = file.read_text().strip() if file.exists() else ""
+            if text and (localization["attributes"].get("description") or "").strip() != text:
+                self.write("PATCH", f"appStoreVersionLocalizations/{localization['id']}", {"data": {
+                    "type": "appStoreVersionLocalizations", "id": localization["id"],
+                    "attributes": {"description": text}}},
+                    f"set the description ({locale})")
+                localization["attributes"]["description"] = text  # so the check below sees it
 
         missing += self.check_listing(version, localizations)
         if missing and not self.dry_run:  # Apple's check at the submission below is the authoritative one
