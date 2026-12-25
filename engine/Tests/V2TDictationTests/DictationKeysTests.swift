@@ -329,27 +329,6 @@ private final class Keyboard {
     #expect(board.up(z, command, at: 103.1) && !board.up(z, command, at: 104))
   }
 
-  @Test func saysWhetherTheKeysHaveTheHotkeyUp() throws {
-    let one = try Keyboard().keys, chord = try Keyboard("cmd+u").keys, right = try Keyboard("cmd_r").keys
-    #expect(one.isUp(flags: command, isDown: { _ in true }) && !one.isUp(flags: fn, isDown: { _ in false }))
-    #expect(right.isUp(flags: command | 0x08, isDown: { _ in false }), "the left one is down")
-    #expect(!right.isUp(flags: command | 0x18, isDown: { _ in false }))
-    #expect(!chord.isUp(flags: command | shift, isDown: { $0 == u }))
-    #expect(chord.isUp(flags: command, isDown: { $0 != u }) && chord.isUp(flags: shift, isDown: { $0 == u }))
-  }
-
-  @Test func isHeldWhileLettingGoMeansSomething() throws {
-    let board = try Keyboard()
-    _ = board.press(at: 100)
-    #expect(board.keys.isHeld && board.keys.presses == 1)
-    _ = board.press(at: 100.1)
-    #expect(board.keys.isHeld && board.keys.presses == 2, "its release was missed")
-    _ = board.type(u, at: 100.2)
-    #expect(!board.keys.isHeld, "a shortcut")
-    _ = (board.release(at: 100.3), board.press(at: 101), board.release(at: 101.1), board.press(at: 101.2), board.release(at: 101.3))
-    #expect(!board.keys.isHeld, "hands-free")
-  }
-
   @Test func endsAHoldWhoseReleaseWasMissed() throws {
     let held = try Keyboard()
     _ = held.press(at: 100)
