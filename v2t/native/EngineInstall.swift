@@ -111,11 +111,13 @@ enum EngineInstaller {
 /// moves an engine installed at one version (`voice2text==0.8.2`), says "Nothing to upgrade" and exits 0, and engines up to
 /// 0.9.0 ask for just that.
 enum EngineUpdate {
-    /// What the menu says when the engine stayed old, and the command that updates it.
+    /// What the menu says when the engine stayed old, and the command that updates it; nil when only a person can write it.
     struct Problem: Equatable {
         let text: String
-        let command: String
+        let command: String?
     }
+
+    static let help = URL(string: "https://v2t.luischav.es/faq/#an-update-left-the-old-engine")!
 
     /// The step that updates the engine, not brew's or the app's own.
     static func isEngine(_ step: [String]) -> Bool { step.contains("tool") && step.contains { $0.hasPrefix("voice2text") } }
@@ -157,10 +159,12 @@ enum EngineUpdate {
     }
 
     /// What is wrong when the engine now says it is `version` (nil: it did not answer) after `step` asked for `wanted`.
-    static func problem(version: String?, wanted: String, step: [String]) -> Problem? {
+    static func problem(version: String?, wanted: String, step: [String], receipt: String? = nil) -> Problem? {
         if let version, version.compare(wanted, options: .numeric) != .orderedAscending { return nil }
         let text = version.map { "The engine is still \($0)" } ?? "The updated engine does not answer"
-        return Problem(text: text, command: step.map(quoted).joined(separator: " "))
+        // held, and not safe to install again (`unpinned`): `uv tool upgrade` will never move it
+        let isHeld = receipt?.range(of: #"name = "voice2text"[^}]*specifier"#, options: .regularExpression) != nil
+        return Problem(text: text, command: isHeld && step.contains("upgrade") ? nil : step.map(quoted).joined(separator: " "))
     }
 
     /// An engine older than the `app` that nothing can update, because uv, which installed it, is gone: the site's

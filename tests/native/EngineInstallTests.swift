@@ -87,6 +87,12 @@ struct EngineInstallTests {
             let step = EngineUpdate.unpinned(upgrade, receipt: "[tool]\nrequirements = \(requirements)\n\(entrypoints)")
             check(step == expected, "\(requirements) gave \(step)")
         }
+        let mine = #"requirements = [{ name = "voice2text", specifier = "==0.8.2" }, { name = "mine", editable = "/src/mine" }]"#
+        check(EngineUpdate.problem(version: "0.8.2", wanted: "0.9.0", step: upgrade, receipt: mine) == .init(
+            text: "The engine is still 0.8.2", command: nil), "never offers the command that cannot move a held engine")
+        check(EngineUpdate.problem(version: "0.8.2", wanted: "0.9.0", step: install + ["voice2text"], receipt: mine)?.command != nil
+              && EngineUpdate.problem(version: "0.8.2", wanted: "0.9.0", step: upgrade, receipt: #"[{ name = "voice2text" }]"#)?.command != nil,
+              "a command that can move it is offered")
         check(EngineUpdate.unpinned(upgrade, receipt: nil) == upgrade, "without uv's record the engine's own command runs")
         let heldReceipt = "[tool]\nrequirements = [{ name = \"voice2text\", specifier = \"==0.8.2\" }]\n"
         for other in [
