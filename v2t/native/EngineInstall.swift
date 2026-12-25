@@ -107,6 +107,22 @@ enum EngineInstaller {
     }
 }
 
+/// Whether the update's engine step did what was asked. uv exits 0 with "Nothing to upgrade" when the engine was
+/// installed at one version (`voice2text==0.8.2`), so its word is not enough.
+enum EngineUpdate {
+    static let command = "uv tool install --upgrade --python 3.13 --compile-bytecode voice2text"
+
+    /// The step that updates the engine, not brew's or the app's own.
+    static func isEngine(_ step: [String]) -> Bool { step.contains("tool") && step.contains { $0.hasPrefix("voice2text") } }
+
+    /// What is wrong when the engine now says it is `version` (nil: it did not answer) and `wanted` was asked for.
+    static func problem(version: String?, wanted: String) -> String? {
+        guard let version else { return "the new engine does not answer. In Terminal, run: \(command)" }
+        guard version.compare(wanted, options: .numeric) == .orderedAscending else { return nil }
+        return "the engine is still \(version), not \(wanted). In Terminal, run: \(command)"
+    }
+}
+
 /// Manages "Start at login" through macOS Login Items (`SMAppService.mainApp`),
 /// migrating or clearing any legacy LaunchAgent written by `v2t service install`.
 enum LoginItem {

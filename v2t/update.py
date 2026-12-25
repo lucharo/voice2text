@@ -4,8 +4,9 @@ The menu app's "Version X.Y.Z available" row reads `v2t update --check --json`. 
 the two halves v2t ships as:
 
 - the engine: `uv tool install voice2text`, upgraded with `uv tool upgrade
-  voice2text`. An editable or path install (a source checkout) and anything not
-  installed by uv (pip, uvx, `uv run`) is left to whoever installed it.
+  voice2text`, or installed again when it was installed at a fixed version, which
+  that never moves. An editable or path install (a source checkout) and anything
+  not installed by uv (pip, uvx, `uv run`) is left to whoever installed it.
 - the menu app: the Homebrew cask in /Applications (`brew upgrade --cask
   voice2text`), a direct notarised release download in /Applications or
   ~/Applications (downloaded from GitHub Releases, signature-verified against
@@ -126,19 +127,48 @@ def _which(name: str) -> str | None:
     return shutil.which(name, path=path)
 
 
+def _requirements(prefix: Path | None) -> list[dict]:
+    """What uv was asked to install in this engine's tool folder; [] when uv did not install it."""
+    receipt = (prefix or Path(sys.prefix)) / "uv-receipt.toml"
+    try:
+        return tomllib.loads(receipt.read_text())["tool"]["requirements"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return []
+
+
 def engine_route(prefix: Path | None = None) -> str:
     """`uv` for a uv tool install from an index, `uv-source` for one from a path,
     git URL or editable checkout, else `other`."""
-    receipt = (prefix or Path(sys.prefix)) / "uv-receipt.toml"
-    try:
-        requirements = tomllib.loads(receipt.read_text())["tool"]["requirements"]
-    except (OSError, KeyError, tomllib.TOMLDecodeError):
-        return "other"
-    for requirement in requirements:
+    for requirement in _requirements(prefix):
         if requirement.get("name") == "voice2text":
             sourced = {"editable", "path", "directory", "git", "url"} & requirement.keys()
             return "uv-source" if sourced else "uv"
     return "other"
+
+
+def _uv_upgrade(prefix: Path | None) -> list[str]:
+    """uv's arguments that bring the engine to the newest version.
+
+    `uv tool upgrade` keeps to the version asked for at install (`voice2text==0.8.2`), says
+    "Nothing to upgrade" and exits 0, so such an engine is installed again without it, with
+    the same extras, added packages and Python. One with a package added from a folder, git
+    or URL is only upgraded, since installing it again could take that package from PyPI.
+    """
+    upgrade = ["tool", "upgrade", "--compile-bytecode", "voice2text"]
+    engine, added = "", []
+    for requirement in _requirements(prefix):
+        extras = ",".join(requirement.get("extras", []))
+        named = requirement["name"] + (f"[{extras}]" if extras else "")
+        if requirement["name"] == "voice2text":
+            engine = named if "specifier" in requirement else ""
+        elif requirement.keys() <= {"name", "extras", "specifier"}:
+            added += ["--with", named + requirement.get("specifier", "")]
+        else:
+            return upgrade
+    if not engine:
+        return upgrade
+    python = f"{sys.version_info.major}.{sys.version_info.minor}"
+    return ["tool", "install", "--upgrade", "--python", python, "--compile-bytecode", *added, engine]
 
 
 def _is_direct_release_bundle(bundle: Path) -> bool:
@@ -337,7 +367,7 @@ def check(
         # the tool folder this engine lives in, which a bundle may have baked from a
         # custom UV_TOOL_DIR the app's environment no longer sets
         tools = str((prefix or Path(sys.prefix)).parent)
-        commands.append(["/usr/bin/env", f"UV_TOOL_DIR={tools}", uv, "tool", "upgrade", "--compile-bytecode", "voice2text"])
+        commands.append(["/usr/bin/env", f"UV_TOOL_DIR={tools}", uv, *_uv_upgrade(prefix)])
         if menu == "local" and app is not None:
             # compiled from the engine's package, so rebuilt from the new one; a failed
             # build leaves the old bundle in place (menubar.build swaps only on success),
