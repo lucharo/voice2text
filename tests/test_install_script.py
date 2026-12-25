@@ -172,31 +172,13 @@ echo "open $*" >> {log!r}
 
     def test_installs_engine_and_signed_app_with_existing_uv(self) -> None:
         self._install_fakes(with_uv=True)
-        res = self._run({"V2T_INSTALL_NO_OPEN": "1"})
+        res = self._run()
         self.assertEqual(res.returncode, 0, res.stderr)
         calls = self.log.read_text().splitlines()
         self.assertIn("uv tool install --upgrade --python 3.13 --compile-bytecode voice2text", calls)
+        self.assertTrue(any(c == f"open {self.app_dir / 'Voice2Text.app'}" for c in calls))
         installed = self.app_dir / "Voice2Text.app/Contents/MacOS/Voice2Text"
         self.assertEqual(installed.read_text(), "new-build")
-
-    def test_a_first_install_opens_the_app_twice_to_bring_its_setup_window_forward(self) -> None:
-        self._install_fakes(with_uv=True)
-        (self.bin_dir / "sleep").unlink()  # a link to the real one
-        _write_exe(self.bin_dir / "sleep", f"#!/bin/sh\necho \"sleep $*\" >> {str(self.log)!r}\n")
-        opened = f"open {self.app_dir / 'Voice2Text.app'}"
-        hint = "If you do not see it, move this window aside: it may be behind."
-        for has, first in ((None, True), ("config.toml", False), ("history", False)):
-            with self.subTest(has=has):
-                self.log.write_text("")
-                data = self.root / f"data-{has}"
-                data.mkdir()
-                if has:
-                    (data / has).touch()
-                res = self._run({"V2T_HOME": str(data)})
-                self.assertEqual(res.returncode, 0, res.stderr)
-                calls = [c for c in self.log.read_text().splitlines() if c.startswith(("open ", "sleep "))]
-                self.assertEqual(calls, [opened, "sleep 3", opened] if first else [opened])
-                self.assertEqual(hint in res.stdout, first)
 
     def test_installs_uv_when_missing_then_installs_engine(self) -> None:
         self._install_fakes(with_uv=False)

@@ -188,19 +188,12 @@ main() {
   say "Installing Voice2Text into $app_dir..."
   install_bundle_atomically "$work_dir/unpacked/$APP_NAME" "$app_dir"
 
-  first_time=0  # as the app decides whether to show its setup window
-  data="${V2T_HOME:-$HOME/.v2t}"
-  if [ ! -e "$data/config.toml" ] && [ ! -e "$data/history" ]; then first_time=1; fi
   # macOS can lose the request to quit, and opening the app then only shows the old one
   old_runs=0
   if [ "${V2T_INSTALL_NO_QUIT:-0}" != "1" ] && app_runs; then old_runs=1; fi
   if [ "$old_runs" = "0" ] && [ "${V2T_INSTALL_NO_OPEN:-0}" != "1" ]; then
     say "Opening Voice2Text..."
     open "$dest"
-    if [ "$first_time" = "1" ]; then
-      sleep 3  # up to 0.9.0 the setup window opens behind Terminal; opening the app again brings it forward
-      open "$dest"
-    fi
   fi
 
   printf '\nVoice2Text %s is installed at %s.\n' "$version" "$dest"
@@ -209,9 +202,6 @@ main() {
     return 0
   fi
   printf 'Follow the setup window for Microphone, Accessibility and the speech model.\n'
-  if [ "$first_time" = "1" ]; then
-    printf 'If you do not see it, move this window aside: it may be behind.\n'
-  fi
 }
 
 main "$@"
