@@ -335,7 +335,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     take.input.stop(keepOpenFor: 0)
     take.finish()
     take.save()  // the end of it, which its text is still to be made from
-    if isLoading.speech || isLoading.cleaner { publish(.transcribing) }  // which says what it waits for
+    publish(.transcribing)  // now: the piece in hand can take a slow Mac seconds
   }
 
   private func cancel() {

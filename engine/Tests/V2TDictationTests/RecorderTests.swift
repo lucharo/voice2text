@@ -211,6 +211,21 @@ import V2TCore
     }
   }
 
+  @Test func saysTheRecordingIsOverWhileAPieceOfItIsStillWritten() async throws {
+    try await withDesk { desk in
+      await desk.speechGate.close()
+      try await desk.hold()
+      desk.microphone.send(speech(1...40))
+      try await eventually("the first of its pieces is written") { await desk.listener.asked == 1 }
+      desk.hand.release()
+      try await desk.reaches("transcribing")
+      #expect(await desk.listener.answered == 0)
+      await desk.speechGate.open()
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(text(1...40))])
+    }
+  }
+
   @Test func saysItLoadsWhileTheModelsAreNotReady() async throws {
     try await withDesk { desk in
       let speech = Gate(), cleanup = Gate()
