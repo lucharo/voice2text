@@ -872,6 +872,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
                 } catch {
                     failed = "\(executable): \(error.localizedDescription)"
                 }
+                if failed == nil, EngineUpdate.isEngine(command), let latest = info["latest"] as? String {
+                    let now = Self.engineJSON(program, ["update", "--json"], environment)
+                    failed = EngineUpdate.problem(version: now?["engine_version"] as? String, wanted: latest)
+                }
             }
             DispatchQueue.main.async { self?.finishUpdate(failed: failed, info: info, program: program) }
         }

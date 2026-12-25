@@ -200,6 +200,28 @@ echo "open $*" >> {log!r}
         leftovers = [p.name for p in self.app_dir.iterdir() if p.name.startswith(".Voice2Text")]
         self.assertEqual(leftovers, [])
 
+    def test_says_the_old_app_still_runs_when_it_ignores_the_request_to_quit(self) -> None:
+        self._install_fakes(with_uv=True)
+        _write_exe(self.bin_dir / "osascript", f"#!/bin/sh\necho quit >> {str(self.log)!r}\n")
+        (self.bin_dir / "sleep").unlink()  # a link to the real one
+        _write_exe(self.bin_dir / "sleep", "#!/bin/sh\n")
+        gone = self.root / "gone"
+        _write_exe(self.bin_dir / "pgrep", f"#!/bin/sh\n[ ! -e {str(gone)!r} ]\n")
+        warning = "The old version is still running. Quit it from its menu-bar icon, then open Voice2Text again."
+        for quits in (False, True):
+            with self.subTest(quits=quits):
+                self.log.write_text("")
+                if quits:
+                    _write_exe(self.bin_dir / "osascript", f"#!/bin/sh\necho quit >> {str(self.log)!r}\n: > {str(gone)!r}\n")
+                res = self._run({"V2T_INSTALL_NO_QUIT": "0"})
+                self.assertEqual(res.returncode, 0, res.stderr)
+                calls = self.log.read_text().splitlines()
+                self.assertIn("quit", calls)
+                self.assertEqual(
+                    (warning in res.stdout, any(call.startswith("open ") for call in calls)), (not quits, quits))
+                installed = self.app_dir / "Voice2Text.app/Contents/MacOS/Voice2Text"
+                self.assertEqual(installed.read_text(), "new-build")
+
     def test_refuses_wrong_team_id_and_preserves_existing_app(self) -> None:
         self._install_fakes(with_uv=True, team_id="WRONGTEAM9")
         old = self.app_dir / "Voice2Text.app/Contents/MacOS"

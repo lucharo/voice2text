@@ -197,6 +197,12 @@ final class Settings: @unchecked Sendable {
     set { defaults.set(newValue, forKey: "previewGlobeKey") }
   }
 
+  /// UI tests only: the key (its id) whose first tap the keyboard never gets (`TouchThief`). The app clears it on every launch.
+  var plantedLostTouch: String? {
+    get { defaults.string(forKey: "plantedLostTouch") }
+    set { defaults.set(newValue, forKey: "plantedLostTouch") }
+  }
+
   /// UI tests only: what starts a dictation, whatever Settings › Keyboard says. The app clears it on every launch, so a
   /// test run on a phone leaves its owner's choice alone.
   var previewDictateWith: DictateWith? {
