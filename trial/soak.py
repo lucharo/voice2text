@@ -11,11 +11,13 @@ SAID = ["My kite is flying over the blue lake.", "Please move the meeting to Thu
   "The garden was quiet in the morning. A small bird sat on the wall and looked at the water. After a while the wind came up, the "
   "leaves began to move, and the bird flew away over the houses. Nobody saw it leave, but the old man at the window smiled, closed "
   "his book, and went to make a cup of tea.", "Open the window before you start cooking."]
-def run(*a, **k): return sp.run(a, capture_output=True, text=True, timeout=k.pop("timeout", 60), **k)
+def run(*a): return sp.run(a, capture_output=True, text=True, errors="replace", timeout=60)
 def say(*a): print("SAY", *a, flush=True)
-def ids(engine):
-    pat = "Voice2Text.app/Contents/MacOS/v2[t]" if engine == "swift" else "tools/voice2text/bin/[p]ython"
-    return run("pgrep", "-f", pat).stdout.split()
+def ids(engine):  # the engine by its own word, and what it started
+    try: pid = json.load(open(f"{T}/home-{engine}/run/status.json"))["pid"]
+    except (OSError, ValueError, KeyError): return []
+    if not run("ps", "-o", "comm=", "-p", str(pid)).stdout.strip(): return []
+    return [str(pid), *run("pgrep", "-P", str(pid)).stdout.split()]
 def cpu(pids):
     s = 0.0
     for l in run("ps", "-o", "time=", "-p", ",".join(pids)).stdout.split():
@@ -84,7 +86,7 @@ for engine in order:
         if n + 1 in (1, 5) or (n + 1) % 10 == 0: memory.append((n + 1, *mem(ids(engine))))
     used = cpu(ids(engine)) - before; got = rows(home)
     time.sleep(15); a = cpu(ids(engine)); time.sleep(40); idle = (cpu(ids(engine)) - a) / 40 * 100
-    same = ids(engine) == me; stop(p, engine)
+    same = ids(engine)[:1] == me[:1]; stop(p, engine)
     errors = [wrong(words(SAID[i % len(SAID)]), words(r[0])) for i, r in enumerate(got)]
     ok = [r for r in got if r[5] == "pasted"]; wait = sorted((r[3] or 0) + (r[4] or 0) for r in ok); short = sorted((r[3] or 0) + (r[4] or 0) for r in ok if r[2] < 12)
     result[engine] = {"first_start_s": first, "starts_s": starts, "asked": total, "rows": len(got), "pasted": len(ok), "wrong_words": sum(errors),
