@@ -137,6 +137,9 @@ public final class TypingEngine {
   /// Currently composing eligible word (not resynced, not in an address, typed while `recordPersonal` is true),
   /// recorded if the host clears the field without a trailing space (e.g. tapping Send in Messages).
   private var composingPersonal: (word: String, previous: String?, sentenceStart: Bool)?
+  /// When the finger of the last letter typed landed; nil once something else happened since (a delete, shift, a moved
+  /// cursor), so that no key counts the time that took as a pause inside the word.
+  private var lastLanded: TimeInterval?
   private var lastSpaceAt: TimeInterval = -1
   private var lastShiftAt: TimeInterval = -1
   static let doubleTap: TimeInterval = 0.35
@@ -152,7 +155,9 @@ public final class TypingEngine {
 
   // MARK: keys
 
-  public func character(_ s: String, at point: CGPoint? = nil, now: TimeInterval = 0) {
+  /// `landed`: when the finger touched the key, on the clock of the word's other keys. Nil for a key typed without one
+  /// or held for an accent, whose time says nothing about the pace.
+  public func character(_ s: String, at point: CGPoint? = nil, landed: TimeInterval? = nil, now: TimeInterval = 0) {
     guard let ch = s.first else { return }
     if s.count > 1, ch == "." {  // a domain (".com"): one key, typed as its characters so the word before it is an address
       if autoSpace, before.hasSuffix(" ") { proxy.deleteBackward(); autoSpace = false }
@@ -189,7 +194,9 @@ public final class TypingEngine {
       revertOffer = nil
       let text = shift == .off ? s : s.uppercased()  // "ß" uppercases to two letters, "SS"
       proxy.insertText(text)
-      composing += text.map { TypedKey($0, at: point) }
+      let gap = composing.isEmpty ? nil : landed.flatMap { l in lastLanded.map { l - $0 } }
+      composing += text.map { TypedKey($0, at: point, gap: gap) }
+      lastLanded = landed
       updateComposingPersonal()
       if shift == .on { shift = .off }
       if traits.capitalization == .all { shift = .on }
@@ -279,6 +286,7 @@ public final class TypingEngine {
 
   public func delete() {
     revertOffer = nil
+    lastLanded = nil
     pendingPersonal = nil  // backspacing into a finished word means it was not kept
     pendingAfterAddressMark = false
     if let c = lastCorrection, before.hasSuffix(c.replacement + " ") {
@@ -335,6 +343,7 @@ public final class TypingEngine {
   }
 
   public func shiftTap(now: TimeInterval = 0) {
+    lastLanded = nil
     switch shift {
     case .off: shift = now - lastShiftAt < Self.doubleTap ? .locked : .on
     case .on: shift = now - lastShiftAt < Self.doubleTap ? .locked : .off
@@ -585,11 +594,13 @@ public final class TypingEngine {
     suggester.languagePrior.recentLanguage = self.suggester.languagePrior.recentLanguage
     if suggester.personal == nil { suggester.personal = self.suggester.personal }
     self.suggester = suggester
+    lastLanded = nil  // the page key's own tap, too, is no pause
     if moved { composing = composing.map { TypedKey($0.character) } }
   }
 
   /// The host moved the cursor or changed the text itself: forget our state and read the word at the cursor.
   public func resync() {
+    lastLanded = nil
     let tail = composingPersonal
     composingPersonal = nil
     pendingAfterAddressMark = false

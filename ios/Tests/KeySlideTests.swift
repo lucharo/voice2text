@@ -9,7 +9,7 @@ import UIKit
 
   /// What the keys did, in order: the text typed and the actions.
   var did: [String] = [], history = 0
-  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?) { did.append(text); if v.shift == .on { v.setShift(.off, manual: false) } }
+  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?, landed: TimeInterval?) { did.append(text); if v.shift == .on { v.setShift(.off, manual: false) } }
   func keyboardView(_ v: KeyboardView, action: KeyAction) {
     did.append("\(action)")
     if case .page(let p) = action { v.setLayout(layout(p)) }
