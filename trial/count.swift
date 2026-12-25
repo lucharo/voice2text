@@ -1,2 +1,2 @@
 import CoreGraphics
-print(CGEventSource.counterForEventType(.hidSystemState, eventType: .flagsChanged))
+print("macOS counted", CGEventSource.counterForEventType(.hidSystemState, eventType: .flagsChanged), "modifier changes, Command", CGEventSource.flagsState(.hidSystemState).contains(.maskCommand) ? "held" : "up")

@@ -3,14 +3,14 @@ on: push
 permissions: {contents: read, actions: read}
 jobs:
   mac:
-    strategy: {matrix: {n: [1, 2, 3]}}
-    name: mac (probe${{ matrix.n }})
-    runs-on: macos-26-intel
-    timeout-minutes: 60
+    name: mac (${{ matrix.engine }})
+    strategy: {fail-fast: false, matrix: {engine: [new]}}
+    runs-on: macos-26
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-      - run: bash trial/probe.sh
+      - run: bash trial/miss.sh ${{ matrix.engine }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "probe${{ matrix.n }}", path: "${{ runner.temp }}/out", retention-days: 7}
+        with: {name: "${{ matrix.engine }}", path: "${{ runner.temp }}/out", retention-days: 7}
