@@ -22,10 +22,13 @@ letin() {  # macOS asks before a downloaded app first opens: clicks Open, as a p
     pgrep -f "tools/voice2text/bin/python" > /dev/null && { echo "SAY $1: opened without asking"; return; }; sleep 3; done
   lim 20 screencapture -x $out/$1-letin.png; echo "SAY $1: neither asked nor open; $(lim 20 osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to get name of buttons of window 1' 2>&1 | head -1)"
   xattr -dr com.apple.quarantine $app; pkill -x Voice2Text; sleep 2; open $app & sleep 3; }
-begin() { export V2T_HOME=$RUNNER_TEMP/home-$1; mkdir -p $V2T_HOME; launchctl setenv V2T_HOME $V2T_HOME; printf '[hotkey]\nkey = "cmd_r"\n[cleanup]\nenabled = false\n' > $V2T_HOME/config.toml; }
-ready() { for i in $(seq 100); do [ "$(state)" = idle ] && break; sleep 3; done; echo "SAY $1: $(state) after $((i*3)) s"; }
-dictate() {
-  for i in $(seq 100); do grep -qE "Speech model ready|loaded \(" $V2T_HOME/run/v2t.log && break; sleep 2; done
+begin() { [ -n "$GITHUB_ACTIONS" ] || exit 1; export V2T_HOME=$HOME/.v2t; rm -rf $V2T_HOME; mkdir -p $V2T_HOME; printf '[hotkey]\nkey = "cmd_r"\n[cleanup]\nenabled = false\n' > $V2T_HOME/config.toml; }
+ready() {
+  for i in $(seq 45); do [ "$(state)" = idle ] && break; sleep 2; done; echo "SAY $1: $(state) after $((i*2)) s"; lim 20 screencapture -x $out/$1-ready.png
+  tail -5 $V2T_HOME/run/v2t.log 2>&1 | cut -c1-220 | sed "s/^/SAY $1 log: /"; cp $V2T_HOME/run/v2t.log $out/$1-ready.log; }
+dictate() {  # started from here it has the keyboard permission this Mac gives its scripts; opened from the Finder it has not
+  quit $1-opened; $app/Contents/MacOS/Voice2Text > /dev/null 2>&1 & ready $1-again
+  for i in $(seq 100); do grep -qE "Speech model ready|loaded \(" $V2T_HOME/run/v2t.log 2>/dev/null && break; sleep 2; done
   open -a TextEdit; sleep 3; old=$(sqlite3 $V2T_HOME/history/history.sqlite "select count(*) from transcriptions" 2>/dev/null || echo 0)
   for n in 1 2; do (sleep 0.7; afplay $RUNNER_TEMP/a.wav) & $RUNNER_TEMP/hold 4
     for i in $(seq 40); do [ "$(sqlite3 $V2T_HOME/history/history.sqlite "select count(*) from transcriptions" 2>/dev/null)" = $((old+n)) ] && break; sleep 1; done; sleep 2; done
