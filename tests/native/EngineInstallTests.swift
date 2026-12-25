@@ -69,7 +69,7 @@ struct EngineInstallTests {
 
         // An engine held at one version, which its own updater cannot move, is installed again without it.
         let install = Array(upgrade[..<3]) + ["tool", "install", "--upgrade", "--python", "3.13", "--compile-bytecode"]
-        let end = "entrypoints = [\n    { name = \"v2t\", install-path = \"/bin/v2t\", from = \"voice2text\" },\n]\n"
+        let entrypoints = "entrypoints = [\n    { name = \"v2t\", install-path = \"/bin/v2t\", from = \"voice2text\" },\n]\n"
         for (requirements, expected) in [
             (#"[{ name = "voice2text", specifier = "==0.8.2" }]"#, install + ["voice2text"]),
             ("""
@@ -84,7 +84,7 @@ struct EngineInstallTests {
             // installed again, this one would come from PyPI
             (#"[{ name = "voice2text", specifier = "==0.8.2" }, { name = "mine", editable = "/src/mine" }]"#, upgrade),
         ] {
-            let step = EngineUpdate.unpinned(upgrade, receipt: "[tool]\nrequirements = \(requirements)\n\(end)")
+            let step = EngineUpdate.unpinned(upgrade, receipt: "[tool]\nrequirements = \(requirements)\n\(entrypoints)")
             check(step == expected, "\(requirements) gave \(step)")
         }
         check(EngineUpdate.unpinned(upgrade, receipt: nil) == upgrade, "without uv's record the engine's own command runs")
