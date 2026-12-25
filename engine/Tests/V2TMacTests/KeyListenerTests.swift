@@ -106,6 +106,64 @@ import V2TStore
     #expect(await next(1) == [.open(2)])
   }
 
+  /// A keyboard that says what a test wants, and how often it was looked at.
+  final class Keyboard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isUp: (Int) -> Bool = { _ in false }, looks = 0, counts: [CGEventType: Int] = [:], sent: [DictationCommand] = []
+
+    func put(_ listener: KeyListener) {
+      listener.keyboard = .init(
+        flags: { [self] in
+          lock.withLock {
+            looks += 1
+            return isUp(looks) ? 0 : CGEventFlags([.maskSecondaryFn, .maskControl]).rawValue
+          }
+        }, isDown: { _ in true }, count: { [self] type in lock.withLock { counts[type, default: 0] } })
+    }
+    func count(_ type: CGEventType, _ more: Int = 1) { lock.withLock { counts[type, default: 0] += more } }
+    func letGo(_ isUp: @escaping (Int) -> Bool) { lock.withLock { (self.isUp, looks) = (isUp, 0) } }
+    func send(_ command: DictationCommand) { lock.withLock { sent.append(command) } }
+    var commands: [DictationCommand] { lock.withLock { sent } }
+    var looked: Int { lock.withLock { looks } }
+  }
+
+  /// `unheard` is what macOS had counted before and not given; `then`, what comes once macOS has the key as up: at each
+  /// look, or at every other one.
+  @Test(arguments: [
+    ("its release was missed", "fn", 0, ["change"], true, true),
+    ("the release of a shortcut's key was missed", "ctrl+m", 0, ["key"], true, true),
+    ("the release of its modifier was missed", "ctrl+m", 0, ["change"], true, true),
+    ("its release was read as a press", "fn", 0, ["change", "press"], true, true),
+    ("v2t's own key made macOS forget it", "fn", 0, ["change", "own"], true, false),
+    ("another key's release was missed", "fn", 0, ["key"], true, false),
+    ("another release was missed, before it", "fn", 1, [], true, false),
+    ("up at every other look", "fn", 0, ["change"], false, false),
+  ] as [(String, String, Int, [String], Bool, Bool)])
+  func looksWhetherAHeldKeyIsUp(
+    name: String, hotkey: String, unheard: Int, then: [String], eachLook: Bool, ends: Bool
+  ) async throws {
+    let keyboard = Keyboard(), listener = KeyListener(hotkey: try Hotkey(hotkey), isPaused: { false }, send: keyboard.send)
+    keyboard.put(listener)
+    keyboard.count(.flagsChanged, unheard + 1)
+    _ = try fn(down: true, on: listener)
+    if hotkey != "fn" { _ = try listener.handle(.keyDown, key(46, .maskControl)) }
+    while keyboard.commands.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+    for step in then {
+      switch step {
+      case "change": keyboard.count(.flagsChanged)
+      case "key": keyboard.count(.keyUp)
+      case "press": _ = try fn(down: true, on: listener)
+      default: _ = try listener.handle(.flagsChanged, key(55, own: true))
+      }
+    }
+    keyboard.letGo { eachLook || !$0.isMultiple(of: 2) }
+    while keyboard.looked < 6, !keyboard.commands.contains(.stop) { try await Task.sleep(for: .milliseconds(5)) }
+    listener.stop()
+    #expect(keyboard.commands == [.open(1), .show] + (ends ? [.stop] : []), "\(name)")
+  }
+
+  @Test func looksTwiceBeforeATapIsAHold() { #expect(KeyListener.look * 2 < DictationKeys.hold) }
+
   @Test func endsAHoldItMissedTheEndOf() async throws {
     _ = try fn(down: true)
     #expect(await next(2) == [.open(1), .show])
