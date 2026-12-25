@@ -672,35 +672,6 @@ class ExerciseTests(unittest.TestCase):
         self.assertEqual(j["stray_touches"], {"SuggestionBar": 2})
 
 
-    def test_window_touches_are_counted_with_their_size(self):
-        ev = [{"t": 0, "e": "touch", "ms": 60, "radius": 20.0, "cancelled": False, "reached": True},
-              {"t": 10, "e": "touch", "ms": 9, "radius": 6.0, "cancelled": True, "reached": False},
-              {"t": 20, "e": "touch", "ms": 50, "radius": 12.0, "cancelled": False, "reached": None}]
-        r = rep.analyse(ev)
-        self.assertEqual(rep.json_report(r)["window_touches"], {"touches": 3, "cancelled": 1, "radius_pt": {
-            "reached": {"median": 20.0, "p95": 20.0, "n": 1}, "not": {"median": 6.0, "p95": 6.0, "n": 1}}})
-        self.assertIn("Touches at the keyboard's window\n  3, cancelled 1\n    reached the keys 1: contact radius median 20.0 p95 20.0 pt, "
-                      "smallest 20.0\n    never reached the keys 1: contact radius median 6.0 p95 6.0 pt, smallest 6.0", rep.text_report(r))
-
-    def test_the_frame_trial_compares_its_two_kinds_of_opening(self):
-        def drawn(t, lift, spare, updates, missed, immediate=False):
-            return {"t": t, "e": "drawn", "kind": "key", "fromLift": lift, "spare": spare, "updates": updates, "missed": missed, "immediate": immediate}
-        ev = [{"t": 0, "e": "appear"}, drawn(1, 99, 9, 9, 9),  # a build before the trial: on neither side
-              {"t": 10, "e": "appear", "sooner": False}, drawn(11, 48.0, 4.0, 3, 0), {"t": 12, "e": "frame", "kind": "key", "period": 16.7},
-              {"t": 13, "e": "disappear"},
-              {"t": 20, "e": "appear", "sooner": True}, drawn(21, 24.0, -2.0, 12, 2, True), drawn(22, 26.0, 1.0, 8, 0),
-              {"t": 23, "e": "frame", "kind": "key", "period": 8.3}, {"t": 24, "e": "lost", "p": [1, 1], "by": ""}]
-        nothing = {"letters": 0, "touches": 0, "dropped_letters": 0}
-        self.assertEqual(rep.trial_json(ev), {
-            "today": nothing | {"openings": 1, "never_reached_keys": 0, "lift_to_screen_ms": {"median": 48.0, "p95": 48.0, "n": 1}, "frames": 1,
-                                "frames_at_120": 0, "drawn": 1, "shown_at_once": 0, "letters_late": 0, "updates": 3, "updates_missed": 0},
-            "sooner": nothing | {"openings": 1, "never_reached_keys": 1, "lift_to_screen_ms": {"median": 25.0, "p95": 26.0, "n": 2}, "frames": 1,
-                                 "frames_at_120": 1, "drawn": 2, "shown_at_once": 1, "letters_late": 1, "updates": 20, "updates_missed": 2}})
-        lines = rep.trial_lines(ev)
-        self.assertTrue(lines[2].startswith("  today: 1 openings, 0 letters; lift to screen median 48.0"), lines)
-        self.assertIn("edits drawn late 1 of 2 (50%), updates late 2 of 20 (10%)", lines[5])
-        self.assertEqual(rep.trial_lines(ev[:2]), [])
-
     def test_touches_lost_before_the_keys_are_counted_by_recogniser(self):
         gate = "_UISystemGestureGateGestureRecognizer:5:delays"
         ev = [{"t": 0, "e": "lost", "p": [40, 90], "cancelled": True, "by": gate},

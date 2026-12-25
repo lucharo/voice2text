@@ -9,47 +9,10 @@ $app/Contents/MacOS/Voice2Text > /dev/null 2>&1 &
 for i in $(seq 40); do python3 -c "import json;print(json.load(open('$H/run/status.json')).get('state'))" 2>/dev/null | grep -q idle && break; sleep 2; done; echo "SAY ready after $((i*2)) s"
 offer() { $v update --json --app $app --app-version 0.9.0 | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["update"],d["engine_version"],d["latest"],d["restart"],[c[2:] for c in d["commands"]])'; }
 echo "SAY offers: $(offer)"
-ui() { lim 60 osascript - "$@" <<'A' 2>&1
-on run a
-  tell application "System Events" to tell process "Voice2Text"
-    set n to 0
-    repeat with e in (entire contents of window 1)
-      try
-        set r to role of e
-        set t to ""
-        try
-          set t to t & "|" & (name of e as text)
-        end try
-        try
-          set t to t & "|" & (description of e as text)
-        end try
-        if r is not "AXStaticText" then
-          try
-            set t to t & "|" & (value of e as text)
-          end try
-        else
-          set t to t & "|" & (value of e as text)
-        end if
-        if item 1 of a is "list" then
-          log r & t
-        else if r is item 2 of a and (t contains item 3 of a) then
-          if item 1 of a is "click" then
-            click e
-          else
-            set value of e to item 4 of a
-          end if
-          return "did " & r & t
-        end if
-      end try
-    end repeat
-    return "end"
-  end tell
-end run
-A
-}
-open $app; sleep 4; lim 20 screencapture -x $out/1-window.png; ui list > $out/1-list.txt; grep -iE "AXCheckBox|AXPopUp|Microphone|phrase|Shortcut" $out/1-list.txt | cut -c1-160 | head -20 | sed 's/^/SAY sees: /'
-echo "SAY phrase: $(ui click AXCheckBox phrase | tail -1)"; sleep 3; lim 20 screencapture -x $out/2-phrase.png
-echo "SAY shortcut: $(ui click AXButton 'Custom Shortcut' | tail -1)"; sleep 2; echo "SAY type: $(ui set AXTextField shortcut cmd+u | tail -1)"; sleep 1; echo "SAY save: $(ui click AXButton Save | tail -1)"; sleep 3
-lim 20 screencapture -x $out/3-shortcut.png; ui list | grep -i "AXStaticText" | grep -iE "hotkey|choose|invalid" | cut -c1-240 | sed 's/^/SAY says: /'
-ui click AXButton Cancel > /dev/null; lim 20 osascript -e 'tell application "System Events" to tell process "Voice2Text" to click menu bar item 1 of menu bar 2' > /dev/null 2>&1; sleep 3; lim 20 screencapture -x $out/4-menu.png
+xcrun swiftc trial/click.swift -o $RUNNER_TEMP/click 2>/dev/null || xcrun swiftc $GITHUB_WORKSPACE/trial/click.swift -o $RUNNER_TEMP/click; c() { $RUNNER_TEMP/click $1 $2; }
+shot() { sleep 2; lim 20 screencapture -x $out/$1.png; }
+keys() { lim 20 osascript -e "tell application \"System Events\" to $1"; }
+open $app; sleep 4; shot 1-window; c 0.8046 0.4964; shot 2-phrase
+c 0.7546 0.2441; shot 3-shortcut; keys 'keystroke "cmd+u"'; shot 4-typed; keys 'key code 36'; shot 5-saved; keys 'key code 53'; sleep 1
+c 0.7708 0.0195; shot 6-menu
 grep -E "refused|updat" $H/run/v2t.log | cut -c1-260 | sed 's/^/SAY log: /'; cp $H/run/v2t.log $out/; cp $H/config.toml $out/ 2>/dev/null; pgrep -x Voice2Text > /dev/null && echo "SAY still running"; exit 0

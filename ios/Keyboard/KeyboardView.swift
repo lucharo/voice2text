@@ -4,9 +4,7 @@ import V2TKeyboardCore
 /// What the key area reports to the controller. Character keys fire on release, as Apple's do, so a finger
 /// can slide off a wrong key; delete fires on touch-down and repeats.
 @MainActor protocol KeyboardViewDelegate: AnyObject {
-  /// `landed`: when the finger touched the key, the touch's own time; nil when no finger did, when it was held for an
-  /// accent, or when it landed on another key and slid.
-  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?, landed: TimeInterval?)
+  func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?)
   func keyboardView(_ v: KeyboardView, action: KeyAction)
   func keyboardViewDelete(_ v: KeyboardView, wholeWord: Bool)
   func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint], gesture: Int)
@@ -283,7 +281,7 @@ final class KeyboardView: UIView {
   private func activate(_ k: Key) {
     lastLift = nil  // no finger: the edit's lift to frame is not timed, rather than timed from an earlier tap
     switch k.action {
-    case .character: delegate?.keyboardView(self, typed: k.output(shift: shift, manual: shiftManual)!, at: k.center, landed: nil)
+    case .character: delegate?.keyboardView(self, typed: k.output(shift: shift, manual: shiftManual)!, at: k.center)
     case .delete: delegate?.keyboardViewDelete(self, wholeWord: false)
     default: delegate?.keyboardView(self, action: k.action)
     }
@@ -615,7 +613,7 @@ final class KeyboardView: UIView {
       // hold other marks, so the one chosen stays
       let now = track.key.longPress(shift: shift, manual: shiftManual)
       let pick = track.key.startsSwipe && now.count == track.alternatives.count ? now[track.chosen] : track.alternatives[track.chosen]
-      delegate?.keyboardView(self, typed: pick, at: nil, landed: nil)
+      delegate?.keyboardView(self, typed: pick, at: nil)
     }
   }
 
@@ -696,10 +694,7 @@ final class KeyboardView: UIView {
         if key.isCharacter, landed?.key.action == .shift, shift == .off { delegate?.keyboardView(self, action: .shift) }
         switch key.action {
         case .page: break  // acted when the finger landed
-        case .character:
-          let finger = landed ?? tracks[id]
-          delegate?.keyboardView(self, typed: key.output(shift: shift, manual: shiftManual)!, at: at,
-                                 landed: finger?.key.id == key.id ? finger?.began : nil)
+        case .character: delegate?.keyboardView(self, typed: key.output(shift: shift, manual: shiftManual)!, at: at)
         case .delete: break
         default: delegate?.keyboardView(self, action: key.action)
         }

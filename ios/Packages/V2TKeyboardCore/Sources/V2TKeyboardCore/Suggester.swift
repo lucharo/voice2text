@@ -6,13 +6,9 @@ import Foundation
 public struct TypedKey: Equatable, Sendable {
   public let character: Character
   public let point: CGPoint?
-  /// Seconds from the landing of the word's previous key to this one's; nil when that is not known (the first key,
-  /// one typed after a delete, text read back from the document, a key with no finger).
-  public let gap: TimeInterval?
-  public init(_ character: Character, at point: CGPoint? = nil, gap: TimeInterval? = nil) {
+  public init(_ character: Character, at point: CGPoint? = nil) {
     self.character = character
     self.point = point
-    self.gap = gap
   }
 }
 
@@ -143,14 +139,6 @@ public final class Suggester: @unchecked Sendable {
   /// nats.
   public var ambiguousTapCost: Double = 1
   public var ambiguousTapGap: Double = 2
-  /// A pause this many times the word's median gap is where a letter may be missing (`longPauses`).
-  public var pauseRatio: Double = 1.3
-  /// When autocorrect is about to change the letters, the best word with a letter missing where the typist paused takes
-  /// the place of its choice if it scores less than this many nats below it. Letters it would leave it still leaves, so
-  /// no right word is newly changed. Taken off the cost of a missing letter instead, 2 newly changed 93 of 12,000 right
-  /// words the lists lack, and 0.25 still 8. With `pauseRatio`, the setting that repaired the most on PauseEval's tuning
-  /// half while no set of other slips lost more than 1 fix in 2,000 (ios/AUTOCORRECT.md). 0 turns the rule off.
-  public var pauseCredit: Double = 2
   /// Weight on a version 3 lexicon's anchored signed bigram PMI (`min(contextCap, max(0, pmi - backoff))`, 0 for
   /// unseen pairs). Non-negative so `correctionFloor` and out-of-corpus words keep their baseline floor. Set to 0
   /// to fall back to the legacy top-24 `bigramWeight` lift.
@@ -191,8 +179,6 @@ public final class Suggester: @unchecked Sendable {
     var prefix: [UInt8]
     var cost: Double
     var edits: Int
-    /// The touches a letter was missed before, a bit each.
-    var missed: UInt64 = 0
   }
 
   /// Up to `limit` suggestions, best first: the typed word when it is a word, corrections and completions.
@@ -219,8 +205,6 @@ public final class Suggester: @unchecked Sendable {
     /// The finished words that are not the letters as typed, at their score as a correction. The bar holds each
     /// word once, at its best score, which for some is as a completion of fewer letters ("belive": believe).
     var corrections: [Suggestion]
-    /// Those of them with a letter missing where the typist paused, at their best score as one. Empty without a pause.
-    var afterPause: [Suggestion]
   }
 
   /// What `search` depends on besides the keys.
@@ -233,7 +217,7 @@ public final class Suggester: @unchecked Sendable {
     searchTuning + [frequencyWeight, completionPenalty, Double(minCompletionPrefix), properNounPenalty, acronymPenalty, bigramWeight,
                     lastLetterPenalty, languagePrior.otherLanguage, languagePrior.cap, languagePrior.shortWordCap, followerLanguageGap,
                     contextWeight, contextCap, personalUnigramWeight, personalUnigramWarmup, personalUnigramCap,
-                    personalBigramPrior, personalContextWeight, personalContextCap, pauseRatio]
+                    personalBigramPrior, personalContextWeight, personalContextCap]
       + (languagePrior.recentLanguage.map { $0.unicodeScalars.map { Double($0.value) } } ?? [])
   }
 
@@ -258,15 +242,13 @@ public final class Suggester: @unchecked Sendable {
     let allLexicons = lexicons + (personalLex.map { [$0] } ?? [])
     let states = search(typed, allLexicons: allLexicons, personalLex: personalLex, personalKnownVersion: personalSnap?.version ?? 0)
     var scored: [String: Suggestion] = [:], lastLetter: [String: Suggestion] = [:], corrections: [String: Suggestion] = [:]
-    var afterPause: [String: Suggestion] = [:]
-    let pauses = longPauses(typed)
     let literalLower = literal.lowercased(), typedLower = literal == literalLower
     let priors = languagePrior.priors(lexicons, primary: layout.language.rawValue, context: context)
     let followed = followerLanguages(context)
     let bonuses = lexicons.indices.map { bigramWeight > 0 && followed[$0] ? context.followerBonus(in: lexicons[$0], weight: bigramWeight) : [:] }
     let slices = contextSlices(for: context, followed: followed)
     let personalFollowers = personal?.followers(of: context.previous, sentenceStart: context.sentenceStart)
-    func offer(_ word: String, _ kind: Suggestion.Kind, _ raw: Double, lastLetter missed: Bool = false, atPause: Bool = false) {
+    func offer(_ word: String, _ kind: Suggestion.Kind, _ raw: Double, lastLetter missed: Bool = false) {
       var score = raw
       if typedLower {
         switch EntryCase(word) {
@@ -283,9 +265,6 @@ public final class Suggester: @unchecked Sendable {
       }
       if kind == .correction, (corrections[key]?.score ?? -.infinity) < score {
         corrections[key] = Suggestion(word: w, kind: kind, score: score)
-      }
-      if kind == .correction, atPause, (afterPause[key]?.score ?? -.infinity) < score {
-        afterPause[key] = Suggestion(word: w, kind: kind, score: score)
       }
       if let old = scored[key], old.score >= score { return }
       scored[key] = Suggestion(word: w, kind: kind, score: score)
@@ -306,7 +285,7 @@ public final class Suggester: @unchecked Sendable {
           let wordPrior = isPersonal ? personalOnlyPrior(w) : blendedPrior(f, word: w)
           let baseCtx = isPersonal ? 0.0 : contextScore(s.lex, i, slices: slices, bonuses: bonuses)
           let ctx = blendedContext(base: baseCtx, word: w, wordPrior: wordPrior, followers: personalFollowers)
-          offer(w, kind, -s.cost + wordPrior + lang + ctx, atPause: s.missed & pauses != 0)
+          offer(w, kind, -s.cost + wordPrior + lang + ctx)
         }
         i += 1
       }
@@ -379,24 +358,8 @@ public final class Suggester: @unchecked Sendable {
     }
     // ties by word: a dictionary's order changes from one launch to the next
     func sorted(_ d: [String: Suggestion]) -> [Suggestion] { d.values.sorted { $0.score != $1.score ? $0.score > $1.score : $0.word < $1.word } }
-    return Ranking(bar: sorted(scored), lastLetter: sorted(lastLetter), corrections: sorted(corrections), afterPause: sorted(afterPause))
+    return Ranking(bar: sorted(scored), lastLetter: sorted(lastLetter), corrections: sorted(corrections))
   }
-
-  /// The touches that landed long after the one before them, a bit each: `pauseRatio` times the word's median gap or
-  /// more, where one more tap would fit. None before three gaps are known, for a pause of `longestPause` or more (the
-  /// typist stopped to think), or in a word with a key that is not one plain letter (an apostrophe takes a page of its own).
-  func longPauses(_ typed: [TypedKey]) -> UInt64 {
-    let gaps = typed.compactMap(\.gap).sorted()
-    guard gaps.count >= 3, typed.allSatisfy({ Lexicon.fold(String($0.character)).count == 1 }) else { return 0 }
-    let median = (gaps[(gaps.count - 1) / 2] + gaps[gaps.count / 2]) / 2
-    var out: UInt64 = 0
-    for (n, key) in typed.enumerated() {
-      if let g = key.gap, median > 0, g >= pauseRatio * median, g < Self.longestPause { out |= 1 << UInt64(n) }
-    }
-    return out
-  }
-
-  static let longestPause: TimeInterval = 1.5
 
   /// The three commonest words that start with `prefix` and go on, within `range` (the prefix's own entries).
   /// One and two letters are read from the lexicon's table: their ranges run to thousands of words, more than a
@@ -452,16 +415,7 @@ public final class Suggester: @unchecked Sendable {
     // two words run together whose pair, if any, lost, and whose best correction is unlikely: a compound the lists
     // lack, left as typed
     if best.score < compoundFloor, isCompound(literal) { return nil }
-    /// A stretched word loses one tap and no more; a capitalised word in mid-sentence is likely a name
-    /// (ios/AUTOCORRECT.md item 8): it may become a name the lists know ("Britian" -> "Britain") but never a common
-    /// word ("Figma" -> "Firma", "Susan" -> "Usan"). An unknown name can still become a known one ("Kian" -> "Lian");
-    /// never correcting names lost 1.9 points of RealTypoEval's English fixes for two fewer changed words in 14,000 of
-    /// correct text.
-    let staysName = !context.sentenceStart && Self.isTitleCase(literal)
-    func allowed(_ word: String) -> Bool {
-      oneTapFewer?.contains(Lexicon.fold(word)) != false && (!staysName || isNameEntry(word))
-    }
-    guard allowed(best.word) else { return nil }
+    if let oneTapFewer, !oneTapFewer.contains(Lexicon.fold(best.word)) { return nil }
     // two different words about as likely as each other ("ica": ova against ice): the letters stay
     let others = (rank.corrections + rank.lastLetter).filter { $0.word.lowercased() != best.word.lowercased() }
     if let second = others.map(\.score).max(), best.score - second < runnerUpLead { return nil }
@@ -469,11 +423,14 @@ public final class Suggester: @unchecked Sendable {
     let shown = all.first { $0.word.lowercased() == best.word.lowercased() }?.score ?? best.score
     if let longer = all.first(where: { $0.kind == .completion }), longer.word.lowercased() != best.word.lowercased(),
        longer.score - max(best.score, shown) >= completionLead { return nil }
+    // a capitalised word in mid-sentence is likely a name (ios/AUTOCORRECT.md item 8): it may become a name
+    // the lists know ("Britian" -> "Britain") but never a common word ("Figma" -> "Firma", "Susan" -> "Usan").
+    // An unknown name can still become a known one ("Kian" -> "Lian"); never correcting names lost 1.9
+    // points of RealTypoEval's English fixes for two fewer changed words in 14,000 of correct text.
+    if !context.sentenceStart, Self.isTitleCase(literal), !isNameEntry(best.word) { return nil }
     let typedScore = all.first { $0.kind == .typed }?.score ?? -.infinity
-    guard typedScore == -.infinity ? best.score >= correctionFloor : best.score - typedScore >= autocorrectMargin else { return nil }
-    // the letters are changed either way: to the word whose missing letter falls where the typist paused, if it is close
-    if let paused = rank.afterPause.first(where: { allowed($0.word) }), best.score - paused.score < pauseCredit { return paused.word }
-    return best.word
+    if typedScore == -.infinity { return best.score >= correctionFloor ? best.word : nil }
+    return best.score - typedScore >= autocorrectMargin ? best.word : nil
   }
 
   /// Frequency steps (0-255) a spelling with an apostrophe or accent must beat the word as typed by to replace
@@ -868,7 +825,7 @@ public final class Suggester: @unchecked Sendable {
         for s in beams[n - 1] where s.edits < maxEdits && h != h1 {
           let p = s.prefix + [h, h1]
           let r = allLexicons[s.lex].prefixRange(p, in: s.range)
-          if !r.isEmpty { next.append(State(lex: s.lex, range: r, prefix: p, cost: s.cost + editPenalty * 0.8, edits: s.edits + 1, missed: s.missed)) }
+          if !r.isEmpty { next.append(State(lex: s.lex, range: r, prefix: p, cost: s.cost + editPenalty * 0.8, edits: s.edits + 1)) }
         }
       }
       next.reserveCapacity(next.count + beam.count * (options.count + 2))
@@ -877,7 +834,7 @@ public final class Suggester: @unchecked Sendable {
         for (c, cost) in options {
           let p = s.prefix + [c]
           let r = lex.prefixRange(p, in: s.range)
-          if !r.isEmpty { next.append(State(lex: s.lex, range: r, prefix: p, cost: s.cost + cost, edits: s.edits, missed: s.missed)) }
+          if !r.isEmpty { next.append(State(lex: s.lex, range: r, prefix: p, cost: s.cost + cost, edits: s.edits)) }
         }
         guard s.edits < maxEdits else { continue }
         let kids = lex.children(s.prefix, in: s.range)
@@ -885,10 +842,10 @@ public final class Suggester: @unchecked Sendable {
         let hitVowel = Self.vowels.contains(h)
         for (x, r) in kids where !options.contains(where: { $0.0 == x }) {
           let cost = (hitVowel && Self.vowels.contains(x) ? vowelSubstitutionPenalty : substitutionPenalty) + (n == 0 ? firstTouchPenalty : 0)
-          if cost < .infinity { next.append(State(lex: s.lex, range: r, prefix: s.prefix + [x], cost: s.cost + cost, edits: s.edits + 1, missed: s.missed)) }
+          if cost < .infinity { next.append(State(lex: s.lex, range: r, prefix: s.prefix + [x], cost: s.cost + cost, edits: s.edits + 1)) }
         }
         // this touch was a mistake: skip it
-        next.append(State(lex: s.lex, range: s.range, prefix: s.prefix, cost: s.cost + editPenalty + (n == 0 ? firstTouchPenalty : 0), edits: s.edits + 1, missed: s.missed))
+        next.append(State(lex: s.lex, range: s.range, prefix: s.prefix, cost: s.cost + editPenalty + (n == 0 ? firstTouchPenalty : 0), edits: s.edits + 1))
         // a letter was missed before this touch
         if s.prefix.count >= 1 {
           for (x, xr) in kids {
@@ -896,7 +853,7 @@ public final class Suggester: @unchecked Sendable {
             let r = lex.prefixRange(p, in: xr)
             // a doubled letter typed once ("helo", "tomorow") is the commonest miss, so it costs half
             let cost = x == s.prefix.last ? editPenalty * 0.5 : editPenalty
-            if !r.isEmpty { next.append(State(lex: s.lex, range: r, prefix: p, cost: s.cost + cost, edits: s.edits + 1, missed: s.missed | 1 << UInt64(n))) }
+            if !r.isEmpty { next.append(State(lex: s.lex, range: r, prefix: p, cost: s.cost + cost, edits: s.edits + 1)) }
           }
         }
       }

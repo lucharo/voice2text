@@ -20,7 +20,6 @@ Reports:
   (where iOS holds touches back for its own edge gestures) against the rest;
 - bar time: from a character key to the suggestion bar it leads to, which is the keyboard's own work per key
   (the engine and the suggestions), against the 8 ms of one frame at 120 Hz;
-- the frame trial (`drawn` lines, FrameTrial): the two kinds of opening side by side, for lag, late updates and lost taps;
 - edit time (`kt` lines): the keyboard's own handling of each key, split into the engine and the document, the
   bar's words and the bold slot, by kind (key, delete, pick, swipe-apply, emoji);
 - frame time (`frame` lines): from a finger's lift to the first frame showing what it typed, an estimate read
@@ -224,15 +223,6 @@ class Report:
     frame_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromLift by kind
     frame_late: Counter = field(default_factory=Counter)  # frame lines 1 s or more after their lift, by kind
     frame_edit_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromEdit by kind
-    contacts: int = 0  # touch lines: fingers the keyboard's window saw lift
-    contacts_cancelled: int = 0
-    contact_radius: dict = field(default_factory=lambda: defaultdict(list))  # on the keys: "reached" them, or "not"
-    # drawn lines: UIKit's updates while the frame trial (FrameTrial) watched them
-    drawn_ms: list = field(default_factory=list)
-    drawn_spare: list = field(default_factory=list)
-    drawn_immediate: int = 0
-    updates: int = 0
-    updates_missed: int = 0
     frame_period_ms: list = field(default_factory=list)  # frame lines' period: the display link's frame length
     # the same periods by the phone's state then (appear and power lines): "Low Power Mode", "thermal fair", "normal"
     frame_period_by_state: dict = field(default_factory=lambda: defaultdict(list))
@@ -770,18 +760,6 @@ def analyse(events: list[dict]) -> Report:
             key_at = None  # the bar a delete brings back is not the last character's
         elif e == "stray":
             r.stray[ev.get("in", "?")] += 1
-        elif e == "touch":
-            r.contacts += 1
-            r.contacts_cancelled += bool(ev.get("cancelled"))
-            if ev.get("reached") is not None:  # it landed on the keys
-                r.contact_radius["reached" if ev["reached"] else "not"].append(ev.get("radius", 0))
-        elif e == "drawn":
-            r.updates += ev.get("updates", 0)
-            r.updates_missed += ev.get("missed", 0)
-            r.drawn_immediate += bool(ev.get("immediate"))
-            r.drawn_spare.append(ev.get("spare", 0))
-            if isinstance(ev.get("fromLift"), (int, float)) and 0 <= ev["fromLift"] < 1000:
-                r.drawn_ms.append(ev["fromLift"])
         elif e == "lost":
             r.lost[ev.get("by") or "none"] += 1
             r.lost_cancelled += bool(ev.get("cancelled"))
@@ -959,45 +937,6 @@ def dropped_letter(typed: str, corrected: str, downs: list[tuple[float, str]]) -
     return (typed, corrected, b[at], gaps[at - 1] / statistics.median(others))
 
 
-def trial_sides(events: list[dict]) -> dict[str, list[dict]]:
-    """The events of each side of the frame trial: `sooner` openings, which also ask UIKit for sooner frames, and `today`'s."""
-    sides: dict[str, list[dict]] = {}
-    side = None
-    for ev in events:
-        if ev.get("e") == "appear":
-            side = {True: "sooner", False: "today"}.get(ev.get("sooner"))
-        if side:
-            sides.setdefault(side, []).append(ev)
-    return sides
-
-
-def trial_json(events: list[dict]) -> dict:
-    out = {}
-    for side, evs in trial_sides(events).items():
-        r = analyse(evs)
-        fast = sum(p < 10 for p in r.frame_period_ms)
-        out[side] = {"openings": r.sessions, "letters": r.letters_typed, "touches": r.contacts, "never_reached_keys": sum(r.lost.values()),
-                     "dropped_letters": len(r.dropped), "lift_to_screen_ms": spread_json(r.drawn_ms), "frames": len(r.frame_period_ms),
-                     "frames_at_120": fast, "drawn": len(r.drawn_spare), "shown_at_once": r.drawn_immediate, "letters_late": sum(s < 0 for s in r.drawn_spare),
-                     "updates": r.updates, "updates_missed": r.updates_missed}
-    return out
-
-
-def trial_lines(events: list[dict]) -> list[str]:
-    t = trial_json(events)
-    if not t:
-        return []
-    out = ["", "Frame trial (every other opening also asks UIKit for sooner frames)"]
-    for side, s in sorted(t.items(), reverse=True):  # today's first
-        ms = s["lift_to_screen_ms"]
-        out += [f"  {side}: {s['openings']} openings, {s['letters']} letters; lift to screen "
-                + (f"median {ms['median']:.1f} p95 {ms['p95']:.1f} ms" if ms else "not measured")
-                + f"; at 120 Hz {pct(s['frames_at_120'], s['frames'])}, shown at once {pct(s['shown_at_once'], s['drawn'])}",
-                f"    edits drawn late {pct(s['letters_late'], s['drawn'])}, updates late {pct(s['updates_missed'], s['updates'])}; "
-                f"touches {s['touches']}, never reached the keys {s['never_reached_keys']}, letters autocorrect put back {s['dropped_letters']}"]
-    return out
-
-
 def window(events: list[dict], after: str | None = None, before: str | None = None) -> list[dict]:
     """The keyboard sessions opened at or after `after` and before `before` (ISO 8601, as an appear line's wall), and
     the exercise lines written in that time: a timing run's own, in a log that holds the phone's earlier typing too.
@@ -1050,10 +989,6 @@ def text_report(r: Report) -> str:
         out += ["", "Touches on the keys that never reached them",
                 f"  {n}, cancelled by iOS {r.lost_cancelled}; the recognisers each went to (class:state):"]
         out += [f"    {by}: {k}" for by, k in r.lost.most_common()]
-    if r.contacts:
-        out += ["", "Touches at the keyboard's window", f"  {r.contacts}, cancelled {r.contacts_cancelled}"]
-        for name, v in sorted(r.contact_radius.items(), reverse=True):
-            out.append(f"    {'reached the keys' if name == 'reached' else 'never reached the keys'} {len(v)}: contact radius {spread(v)} pt, smallest {min(v):.1f}")
     if r.touches:
         app = f"{r.app_missing} not in the app's text (looked {r.app_checks} times, {r.app_unclear} unclear)" if r.app_checks else "the app's text was not logged"
         out += ["", "From touch to letter",
@@ -1184,7 +1119,6 @@ def json_report(r: Report) -> dict:
         "decode_ms": spread_json(r.decode_ms),
         "dropped_letters": [{"typed": a, "corrected": b, "letter": c, "gap_ratio": round(x, 2)} for a, b, c, x in r.dropped],
         "stray_touches": dict(r.stray),
-        "window_touches": {"touches": r.contacts, "cancelled": r.contacts_cancelled, "radius_pt": {k: spread_json(v) for k, v in r.contact_radius.items()}},
         "lost_touches": {"by": dict(r.lost), "cancelled": r.lost_cancelled},
         "touch_to_letter": {"touches": r.touches, "never_reached_keys": sum(r.lost.values()), "cancelled": r.touches_cancelled,
                             "no_lift": r.touches_unfinished, "letters_due": r.letters_due, "letters_typed": r.letters_typed,
@@ -1218,10 +1152,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no events in {a.log}", file=sys.stderr)
         return 1
     r = analyse(events)
-    if a.json:
-        print(json.dumps(json_report(r) | {"frame_trial": trial_json(events) or None}, indent=2))
-    else:
-        print("\n".join([text_report(r), *trial_lines(events)]))
+    print(json.dumps(json_report(r), indent=2) if a.json else text_report(r))
     return 0
 
 

@@ -223,7 +223,7 @@ if [[ "$publish" == true ]]; then
     if [[ ! -s "$notes" ]]; then
       echo "Release $version of voice2text." > "$notes"
     fi
-    printf '\n---\n\nNotarised Developer ID build of %s.\n\n- **One-line Mac install:** `curl -fsSL https://v2t.luischav.es/install.sh | sh`\n- **Direct download:** open `Voice2Text-%s.dmg`, drag **Voice2Text** to Applications, and open it (setup installs the local engine automatically).\n- **Homebrew:** `brew install --cask %s` + `uv tool install --upgrade --python 3.13 --compile-bytecode voice2text`\n' "$head_sha" "$version" "$cask_token" >> "$notes"
+    printf '\n---\n\nNotarised Developer ID build of %s.\n\n- **One-line Mac install:** `curl -fsSL https://v2t.luischav.es/install.sh | sh`\n- **Direct download:** open `Voice2Text-%s.dmg`, drag **Voice2Text** to Applications, and open it (setup installs the local engine automatically).\n- **Homebrew:** `brew install --cask %s` + `uv tool install --python 3.13 --compile-bytecode voice2text==%s`\n' "$head_sha" "$version" "$cask_token" "$version" >> "$notes"
     gh release create "$tag" --repo "$gh_repo" --verify-tag --title "voice2text $version" --notes-file "$notes"
   fi
   # The tag is proven to be HEAD, so replacing the asset only ever rebuilds the same source.

@@ -49,24 +49,6 @@ import XCTest
 
   func flip(_ s: XCUIElement) { s.switches.firstMatch.exists ? s.switches.firstMatch.tap() : s.tap() }
 
-  func openKeyboard() {
-    backHome(app)
-    revealAbove(field, in: app)
-    // a tap while the list still glides after the swipe can miss the field: tap until a keyboard shows
-    for _ in 0..<3 where !(key("letters-q").exists || app.keyboards.firstMatch.exists) {
-      field.tap()
-      _ = key("letters-q").waitForExistence(timeout: 2) || app.keyboards.firstMatch.waitForExistence(timeout: 1)
-    }
-    for _ in 0..<5 where !key("letters-q").waitForExistence(timeout: 3) {
-      // a fresh Simulator shows Apple's keyboard tips first; each has a Continue button over the globe
-      let tip = app.buttons["Continue"].firstMatch
-      if tip.exists { tip.tap(); continue }
-      let globe = app.buttons["Next keyboard"]
-      if globe.exists { globe.tap() }
-    }
-    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 10), app.debugDescription)
-  }
-
   func waitForText(_ want: String) {
     let settled = Date().addingTimeInterval(3)
     while text != want, Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
@@ -92,7 +74,21 @@ import XCTest
     shot("20-debug-log-switch-on")
 
     // the keyboard: its dot shows, and what is typed is recorded
-    openKeyboard()
+    backHome(app)
+    revealAbove(field, in: app)
+    // a tap while the list still glides after the swipe can miss the field: tap until a keyboard shows
+    for _ in 0..<3 where !(key("letters-q").exists || app.keyboards.firstMatch.exists) {
+      field.tap()
+      _ = key("letters-q").waitForExistence(timeout: 2) || app.keyboards.firstMatch.waitForExistence(timeout: 1)
+    }
+    for _ in 0..<5 where !key("letters-q").waitForExistence(timeout: 3) {
+      // a fresh Simulator shows Apple's keyboard tips first; each has a Continue button over the globe
+      let tip = app.buttons["Continue"].firstMatch
+      if tip.exists { tip.tap(); continue }
+      let globe = app.buttons["Next keyboard"]
+      if globe.exists { globe.tap() }
+    }
+    XCTAssertTrue(key("letters-q").waitForExistence(timeout: 10), app.debugDescription)
     XCTAssertTrue(app.descendants(matching: .any)["v2t.debugLog"].waitForExistence(timeout: 5), "no debug log dot in the bar")
     for ch in "teh" { key("letters-\(ch)").tap() }
     key("space").tap()
@@ -129,51 +125,6 @@ import XCTest
     shot("22-debug-log-recorded")
     flip(logSwitch)
     XCTAssertEqual(logSwitch.value as? String, "0")
-  }
-
-  /// The keyboard's log lines, read from the App Group: the Simulator keeps its folders where a test can read them.
-  func logLines() throws -> [[String: Any]] {
-    let home = URL(fileURLWithPath: NSHomeDirectory())  // …/data/Containers/Data/Application/<id>
-    let groups = home.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appending(path: "Shared/AppGroup")
-    let files = try FileManager.default.contentsOfDirectory(at: groups, includingPropertiesForKeys: nil)
-      .map { $0.appending(path: "KeyboardLog/keyboard.jsonl") }.filter { FileManager.default.fileExists(atPath: $0.path) }
-    let file = try XCTUnwrap(files.first, "no keyboard log under \(groups.path)")
-    return try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
-      .compactMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-  }
-
-  /// A tap taken by another gesture recogniser before the keys see it, as iOS can: the log says so.
-  func testALostTapIsReported() throws {
-    app.launchEnvironment["V2T_PLANT_LOST_TOUCH"] = "letters-x"
-    launch()
-    addTeardownBlock { @MainActor in
-      let app = XCUIApplication.v2t()
-      app.terminate()
-      app.launchEnvironment["V2T_KEYBOARD_LOG_OFF"] = "1"
-      app.launch()
-      app.terminate()
-    }
-    scrollToDebugging()
-    flip(logSwitch)
-    openKeyboard()
-    for ch in "nexxt" { key("letters-\(ch)").tap() }  // the first x never reaches the keys
-    waitForText("Next")
-    sleep(2)  // the lost tap is looked at again half a second after it lifts, and the log written within a second
-
-    let lines = try logLines()
-    func all(_ e: String) -> [[String: Any]] { lines.filter { $0["e"] as? String == e } }
-    let lost = all("lost")
-    XCTAssertEqual(lost.count, 1)
-    XCTAssertTrue((lost.first?["by"] as? String ?? "").contains("TouchThief"), "\(lost)")
-    // a lost tap's line is written once it is known to be lost, after its neighbours': by the time each lifted
-    let touches = all("touch").filter { !($0["reached"] is NSNull) }.sorted { ($0["t"] as? Double ?? 0) < ($1["t"] as? Double ?? 0) }
-    XCTAssertEqual(touches.map { $0["reached"] as? Bool }, [true, true, false, true, true])
-    XCTAssertEqual(all("down").count, 4)
-    let letters = all("drawn").filter { $0["kind"] as? String == "key" }
-    XCTAssertEqual(letters.count, 4)
-    let gates = all("edge-gates").first.map { "\($0)" } ?? "none"
-    let numbers = letters.map { "fromLift \($0["fromLift"] ?? "-") spare \($0["spare"] ?? "-") immediate \($0["immediate"] ?? "-") updates \($0["updates"] ?? "-") missed \($0["missed"] ?? "-")" }
-    print("v2t-frame-trial sooner=\(all("appear").map { $0["sooner"] as? Bool }) \(gates)\n" + numbers.joined(separator: "\n"))
   }
 
   /// Keep it on (#281): the log runs with no 24-hour limit, and the choice is remembered when the log is next

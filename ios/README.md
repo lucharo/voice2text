@@ -310,14 +310,13 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 
 | `e` | Fields | When |
 | --- | --- | --- |
-| `appear`, `disappear` | full access, store, layout, languages, width, form, wall (the clock time), maxFPS (the screen's top rate), over60 (the keyboard may draw above 60 Hz), sooner (this opening's side of the frame trial), os, model (hardware id), reduceMotion, lowPower, thermal, battery (0 to 1, -1 unknown) and charging (Low Power Mode and heat can each hold the screen at 60 Hz; iOS gives a keyboard no public way to name the app it types in), build | the keyboard opens or closes |
+| `appear`, `disappear` | full access, store, layout, languages, width, form, wall (the clock time), maxFPS (the screen's top rate), over60 (the keyboard may draw above 60 Hz), os, model (hardware id), reduceMotion, lowPower, thermal, battery (0 to 1, -1 unknown) and charging (Low Power Mode and heat can each hold the screen at 60 Hz; iOS gives a keyboard no public way to name the app it types in), build | the keyboard opens or closes |
 | `field` | keyboardType, contentType, autocorrect, capitalization, return | a new text field |
 | `skip`, `resume`, `auto-off` | reason | a field the log never records; the 24 hours are up |
 | `down` | n (finger), key, p, fingers down | a finger lands |
 | `power` | lowPower, thermal, battery, charging | Low Power Mode or the thermal state changed while the keyboard was open, and after each `resume` |
 | `stray` | p (in the keys' coordinates), in (the view it landed in) | a finger lands on the keyboard off the keys (`StrayTouchLog`) |
 | `lost` | p (in the keys' coordinates), cancelled, by (the gesture recognisers the touch went to, as class:state, `:delays` when one holds touches back) | a finger lands on the keys but its start never reaches them, half a second after it lifts (`StrayTouchLog`) |
-| `touch` | ms (landing to lift), radius (the contact's largest, in points), cancelled, reached (whether the keys got it; null off the keys) | a finger the keyboard's window saw lifts (`StrayTouchLog`); a tap with no `touch` line is one iOS never passed on |
 | `up` | n, key, liftKey, p, ms, travel, verdict (tap, slide (typed the key it lifted over), off (slid off, nothing typed), swipe, accent, trackpad, dictate (space held, then let go), rolled, cancelled), path (24 points) | it lifts |
 | `rollover`, `swipe-start` | n, key, p, by | a finger typed early by a newer one lifting, or landing on a page key; a finger becomes a swipe |
 | `key`, `act`, `cursor` | text, p, search (typed into emoji search) and before (how many characters the app has before the cursor, -1 when it does not say); action and search; by | a character, another key, the space-bar trackpad |
@@ -331,7 +330,6 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `history` | chars | a recent dictation typed again from the keyboard |
 | `kt` | kind (key, delete, pick, swipe-apply, emoji), engine, bar, bold, ms (the whole handling) | the keyboard handled an edit |
 | `frame` | kind, fromLift, fromEdit (to the frame showing the edit), commit, tick, vsync (each from the start of the handling), period (the display link's frame length) | the first frame after an edit |
-| `drawn` | kind, sooner, fromLift (to the screen, as UIKit estimates it), spare (ms left before the update's deadline, below 0 when late), immediate (UIKit expects to show it one frame sooner), updates and missed (all updates, and the late ones, since the last `drawn`) | UIKit drew an edit. While the log is on, every other opening of the keyboard also asks for sooner frames (`FrameTrial`); `kb_log_report.py` compares the two. iOS has no public way to tell that **Limit Frame Rate** is on: `period` in `frame` shows the rate the keyboard got |
 | `dictation-state` | state (idle, needsApp, listening, transcribing, cleaningUp, …) | the keyboard's dictation state changed |
 | `edge-gates` | recognisers (on the keyboard's window; -1 with no window), released (those told not to hold touches back) | the keyboard appeared |
 | `exercise` | end (uptime ms at Next), wall (ISO time the sentence appeared), id (`en-07`), target, typed (the field at Next); `t` is when the sentence appeared | written by the app, in `exercises.jsonl`, one a sentence |

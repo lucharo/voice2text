@@ -18,14 +18,6 @@ The default Core ML backend needs Python 3.11 to 3.13. Reinstall with:
 uv tool install --reinstall --python 3.13 --compile-bytecode voice2text
 ```
 
-## An update left the old engine
-
-The menu keeps offering the same update, or the microphone cannot be chosen and **Start with a phrase** does not switch on. `v2t update` then names an engine older than the menu app. The engine was installed at one version, as the Homebrew line in the release notes up to 0.8.2 did, and 0.8.2 cannot update such an engine. Run this once, then choose **More › Restart v2t**:
-
-```bash
-uv tool install --upgrade --python 3.13 --compile-bytecode voice2text
-```
-
 ## It records, but does not paste
 
 Click a text field before releasing Fn and check Accessibility permission. Recover the result from **Last dictation** in the menu (a click copies it, or ⌘C with the menu open) or:
