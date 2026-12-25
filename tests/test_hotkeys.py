@@ -170,25 +170,13 @@ class ShortcutTapTests(unittest.TestCase):
         self.assertTrue(self.event(self.UP, u, self.CMD))
         self.assertEqual(len(self.events), 4)
 
-    def test_counts_the_releases_it_was_not_given(self):
-        start = self.listener.unheard()
+    def test_counts_the_releases_macos_had_and_those_it_was_given(self):
+        self.assertEqual(self.listener.releases(), (12, 0))
+        self.counted = {self.UP: 8, self.FLAGS: 7}
         for kind, keycode in ((self.FLAGS, 63), (self.DOWN, 0), (self.UP, 0)):
-            if kind != self.DOWN:
-                self.counted[kind] += 1
             self.event(kind, keycode)
-        self.assertEqual(self.listener.unheard(), start, "given every one")
-        self.event(self.UP, 0)  # another app posted it past the keyboard's count
-        self.assertEqual(self.listener.unheard(), start)
-        self.counted[self.FLAGS] += 1
-        self.assertEqual(self.listener.unheard(), start + 1)
-        self.counted[self.UP] += 1
-        self.event(self.UP, 0)
-        self.assertEqual(self.listener.unheard(), start + 1, "a key typed after it does not hide it")
-
-    def test_a_listener_that_was_off_may_have_missed_a_release(self):
-        start = self.listener.unheard()
         self.listener._handle_message(None, 0xFFFFFFFE, None, None, False)
-        self.assertEqual(self.listener.unheard(), start + 1)
+        self.assertEqual(self.listener.releases(), (15, 2))
 
     def test_a_hotkey_is_up_only_when_its_flag_and_its_key_are(self):
         key = types.SimpleNamespace

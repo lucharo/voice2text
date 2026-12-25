@@ -700,8 +700,8 @@ class V2TSmokeTests(unittest.TestCase):
             def is_alive(self):
                 return True
 
-            def unheard(self):
-                return 7
+            def releases(self):
+                return 9, 7
 
         def queue_then_stop():
             voice.processing = True
@@ -723,7 +723,7 @@ class V2TSmokeTests(unittest.TestCase):
             voice.run()
 
         process.assert_called_once()
-        self.assertEqual(voice.unheard(), 7, "the hotkey's look at a held key asks this listener")
+        self.assertEqual(voice.releases(), (9, 7), "the hotkey's look at a held key asks this listener")
 
     def test_run_logs_how_long_after_v2t_began_loading_it_was_ready(self):
         voice = app.VoiceToText(config.Config(cleanup_enabled=False))
@@ -8753,7 +8753,6 @@ class V2TSmokeTests(unittest.TestCase):
         return types.SimpleNamespace(
             kCGEventFlagMaskSecondaryFn=1 << 23, kCGKeyboardEventKeycode=9,
             kCGEventKeyUp=11, kCGEventFlagsChanged=12, kCGEventFlagMaskCommand=self.CMD,
-            kCGEventSourceStateHIDSystemState=1, CGEventSourceCounterForEventType=lambda *_: 0,
             kCGEventFlagMaskShift=self.SHIFT, kCGEventFlagMaskControl=1 << 18,
             kCGEventFlagMaskAlternate=1 << 19,
             CGEventGetIntegerValueField=lambda event, _field: event[0] if isinstance(event, tuple) else event,
@@ -9472,7 +9471,6 @@ class V2TSmokeTests(unittest.TestCase):
         enabled = [True]
         quartz = types.SimpleNamespace(
             kCGEventFlagMaskSecondaryFn=1 << 23,
-            CGEventSourceCounterForEventType=lambda *_: 0, kCGEventSourceStateHIDSystemState=1,
             kCGEventFlagsChanged=12, kCGEventKeyUp=11,
             CGEventTapEnable=lambda tap, on: calls.append(("enable", tap, on)),
             CGEventTapIsEnabled=lambda _tap: enabled[0],
@@ -9496,11 +9494,10 @@ class V2TSmokeTests(unittest.TestCase):
         ended, clock = threading.Event(), itertools.count(100)
         stop = voice.stop_recording
         app.time.perf_counter.side_effect = lambda: next(clock)
-        voice.unheard = lambda: 0
         with (mock.patch.object(app, "HELD_CHECK_S", 0.001), mock.patch.object(app, "_hotkey_is_up", return_value=True),
               mock.patch.object(voice, "stop_recording", lambda: (stop(), ended.set()))):
             voice.key_down("HOTKEY")
-            voice.unheard = lambda: 1
+            voice.releases = lambda: (1, 0)
             voice._start_hotkey_thread()
             self.assertTrue(ended.wait(10), "nobody holds the key")
         self.assertFalse(voice.recording)
@@ -9522,25 +9519,39 @@ class V2TSmokeTests(unittest.TestCase):
 
     def test_a_held_hotkey_is_let_go_only_when_up_and_a_release_was_missed(self):
         voice, _tap = self._tapper()
-        for looks, queued in (  # each look: releases the listener was not given so far, and whether macOS has the key up
-            ([(1, True), (1, True), (1, True), (1, True)], ["up"]),
-            ([(1, True)], []),
-            ([(0, True)] * 4, []),  # a key posted beside it made macOS forget the hotkey
-            ([(1, False)] * 4, []),
-            ([(0, False), (1, True), (1, False), (1, True)], []),
+        missed = (6, 3, True)
+        for looks, let_go in (  # each look: releases macOS counted, those the listener was given just after, and
+            ([missed, missed], True),                                               # whether macOS has the key up
+            ([missed], False),
+            ([missed] * 4, True),  # once
+            ([(5, 3, True)] * 4, False),  # a key posted beside it made macOS forget the hotkey
+            ([(7, 5, True), (9, 8, True), (11, 9, True)], False),  # keys posted fast, on their way as macOS counts them
+            ([(7, 4, True), (9, 6, True)], True),  # typing goes on after it
+            ([(6, 3, False)] * 4, False),
+            ([missed, (6, 3, False), missed], False),
         ):
             with self.subTest(looks):
-                voice.unheard = lambda: 0
-                voice.found_up = 1  # left by the press before
+                voice.key_events.queue.clear()
+                voice.hotkey_held_queued = False
+                voice.found_missed = 1  # left by the press before
+                voice.releases = lambda: (5, 3)
                 voice.key_down("HOTKEY")
-                voice.key_events.get_nowait()
-                for unheard, up in looks:
-                    voice.unheard = lambda unheard=unheard: unheard
+                for counted, heard, up in looks:
+                    voice.releases = iter([(counted, 0), (99, heard)]).__next__
                     with mock.patch.object(app, "_hotkey_is_up", return_value=up):
                         voice._release_if_missed()
-                self.assertEqual([kind for kind, *_ in list(voice.key_events.queue)], queued)
-                while not voice.key_events.empty():
-                    voice.key_events.get_nowait()
+                    voice.releases = lambda: (5, 3)
+                self.assertEqual([kind for kind, *_ in voice.key_events.queue], ["down", "up"] if let_go else ["down"])
+
+    def test_a_release_read_as_a_second_press_ends_the_hold(self):
+        voice, _tap = self._tapper()
+        voice.releases = lambda: (5, 3)
+        voice.key_down("HOTKEY")
+        voice.key_down("HOTKEY")
+        with mock.patch.object(app, "_hotkey_is_up", return_value=True):
+            voice._release_if_missed()
+            voice._release_if_missed()
+        self.assertEqual([kind for kind, *_ in voice.key_events.queue], ["down", "down", "up"])
 
     def test_a_hotkey_that_stays_off_is_told_once_until_it_is_back(self):
         lock = config.acquire_instance_lock()
@@ -9593,7 +9604,6 @@ class V2TSmokeTests(unittest.TestCase):
         )
         quartz = types.SimpleNamespace(
             kCGEventFlagMaskSecondaryFn=1 << 23,
-            CGEventSourceCounterForEventType=lambda *_: 0, kCGEventSourceStateHIDSystemState=1,
             kCGEventFlagsChanged=12, kCGEventKeyUp=11,
         )
 
