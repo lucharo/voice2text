@@ -3443,9 +3443,9 @@ class VoiceToText:
                 self.hotkey_pending += 1  # until the hotkey thread has handled it
                 self.presses_pending += kind == "down"
                 if kind == "down":
-                    counted, heard = self.releases()
+                    had, heard = self.releases()
                     # a press with no release before it: that one was lost, or this is it, read as a press
-                    self.unheard_at_press = counted - heard - self.hotkey_held_queued
+                    self.unheard_at_press = had - heard - self.hotkey_held_queued
                     self.found_missed = 0
                 self.hotkey_held_queued = kind == "down"
                 if kind == "down":
