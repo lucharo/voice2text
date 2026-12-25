@@ -4,7 +4,7 @@ permissions: {contents: read, actions: read}
 jobs:
   mac:
     name: mac (${{ matrix.part }})
-    strategy: {fail-fast: false, matrix: {part: [cask, direct, fresh]}}
+    strategy: {fail-fast: false, matrix: {part: [cask, direct, pinned, fresh]}}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

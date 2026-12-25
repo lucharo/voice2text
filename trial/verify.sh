@@ -1,5 +1,5 @@
 # 0.9.0 as people get it, from what is published: updates of a real 0.8.2 from its own menu (Homebrew, then the direct
-# download), and the site's one-line install; each then writes two dictations. verify.sh <cask|direct|fresh>
+# download), and the site's one-line install; each then writes two dictations. verify.sh <cask|direct|pinned|fresh>
 lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }  # lim <s> <command>
 new=0.9.0 was=0.8.2; out=$RUNNER_TEMP/out; mkdir -p $out; id=com.lucharo.voice2text; app=/Applications/Voice2Text.app; plist=$app/Contents/Info.plist
 rel=https://github.com/lucharo/voice2text/releases/download
@@ -60,6 +60,9 @@ A
   echo "SAY $1: running $(pgrep -x Voice2Text | wc -l | tr -d ' ') app(s) after $((i*2)) s"; grep -iE "updat|relaunch|failed" $V2T_HOME/run/v2t.log | cut -c1-260 | tail -8 | sed "s/^/SAY $1 log: /"
 }
 quit() { lim 30 osascript -e "tell application id \"$id\" to quit" > /dev/null 2>&1; for i in $(seq 30); do pgrep -x Voice2Text > /dev/null || break; sleep 1; done; sleep 3; cp $V2T_HOME/run/v2t.log $out/$1-v2t.log; }
+older() {  # the 0.8.2 engine; most people's has no version in uv's receipt, but the release notes' Homebrew line pins it
+  uv tool install -q --python 3.13 voice2text==$was; r=$(uv tool dir)/voice2text/uv-receipt.toml
+  [ "$1" = pinned ] || sed -i '' "s/, specifier = \"==$was\"//" $r; echo "SAY $1 engine as: $(grep requirements $r)"; }
 if [ $1 = cask ]; then
 # 1. Homebrew's 0.8.2, updated from its menu
 begin cask; brew tap lucharo/voice2text https://github.com/lucharo/voice2text.git > /dev/null 2>&1; tap=$(brew --repo lucharo/voice2text)
@@ -68,12 +71,12 @@ echo "SAY cask on main: $(grep -E '^  (version|sha256)' $tap/Casks/voice2text.rb
 curl -fsSL -o new.zip $rel/v$new/Voice2Text-$new.zip; echo "SAY zip: $(shasum -a 256 new.zip | cut -d' ' -f1)"
 git -C $tap fetch -q --unshallow 2>/dev/null; c=$(git -C $tap log -1 --format=%H -S"version \"$new\"" -- Casks/voice2text.rb); git -C $tap checkout -q $c~1
 HOMEBREW_NO_AUTO_UPDATE=1 brew install -q --cask voice2text 2>&1 | tail -2; git -C $tap checkout -q main 2>/dev/null || git -C $tap checkout -q -
-uv tool install -q --python 3.13 voice2text==$was; checks cask-before; (open $app &) ; sleep 3; letin cask-before; ready cask-before; update cask; ready cask; checks cask; dictate cask; menu; sleep 2; screencapture -x $out/cask-after.png; quit cask
+older cask; checks cask-before; (open $app &) ; sleep 3; letin cask-before; ready cask-before; update cask; ready cask; checks cask; dictate cask; menu; sleep 2; screencapture -x $out/cask-after.png; quit cask
 HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall -q --cask voice2text 2>&1 | tail -1; uv tool uninstall -q voice2text; rm -rf $app
-elif [ $1 = direct ]; then
-# 2. the direct download's 0.8.2, updated from its menu
-begin direct; curl -fsSL -o old.zip $rel/v$was/Voice2Text-$was.zip; ditto -x -k old.zip /Applications; uv tool install -q --python 3.13 voice2text==$was
-checks direct-before; (open $app &) ; sleep 3; letin direct-before; ready direct-before; update direct; ready direct; checks direct; dictate direct; quit direct; rm -rf $app; uv tool uninstall -q voice2text
+elif [ $1 = direct ] || [ $1 = pinned ]; then
+# 2. the direct download's 0.8.2, updated from its menu; pinned is the same with the engine held at 0.8.2
+begin $1; curl -fsSL -o old.zip $rel/v$was/Voice2Text-$was.zip; ditto -x -k old.zip /Applications; older $1
+checks $1-before; (open $app &) ; sleep 3; letin $1-before; ready $1-before; update $1; ready $1; checks $1; dictate $1; quit $1; rm -rf $app; uv tool uninstall -q voice2text
 else
 # 3. the site's one line, on a Mac without v2t
 begin fresh; curl -fsSL https://v2t.luischav.es/install.sh | sh 2>&1 | tail -3 | sed 's/^/SAY fresh: /'; ready fresh; checks fresh; dictate fresh
