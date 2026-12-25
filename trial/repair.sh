@@ -3,7 +3,8 @@ lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 [ -n "$GITHUB_ACTIONS" ] || exit 1; out=$RUNNER_TEMP/out; mkdir -p $out; app=/Applications/Voice2Text.app; H=$HOME/.v2t; mkdir -p $H; printf '[hotkey]\nkey = "cmd_r"\n' > $H/config.toml
 defaults write com.lucharo.voice2text onboardingDone -bool true; xcrun swiftc trial/click.swift -o $RUNNER_TEMP/click
 uv tool install -q --python 3.13 voice2text==0.8.2 & uv run --frozen --python 3.13 v2t menubar build $app --identity - > $out/build.log 2>&1; echo "SAY built: $?"; wait
-R=$(uv tool dir)/voice2text/uv-receipt.toml; cp $R $RUNNER_TEMP/held.toml; echo "SAY held: $(grep requirements $R)"; ls ~/.local/bin/uv /opt/homebrew/bin/uv /usr/local/bin/uv ~/.cargo/bin/uv 2>/dev/null | sed 's/^/SAY uv also at /'
+cd $RUNNER_TEMP  # out of the checkout, whose v2t folder Python would load instead
+R=$(uv tool dir)/voice2text/uv-receipt.toml; cp $R $RUNNER_TEMP/held.toml; echo "SAY held: $(grep requirements $R)"; echo "SAY engine at first: $($(uv tool dir)/voice2text/bin/python -c "import v2t;print(v2t.__version__, v2t.__file__)")"; ls ~/.local/bin/uv /opt/homebrew/bin/uv /usr/local/bin/uv ~/.cargo/bin/uv 2>/dev/null | sed 's/^/SAY uv also at /'
 engine() { $(uv tool dir)/voice2text/bin/python -c 'import v2t;print(v2t.__version__)'; }
 state() { python3 -c "import json;print(json.load(open('$H/run/status.json')).get('state'))" 2>/dev/null; }
 c() { $RUNNER_TEMP/click $1 $2; sleep 2; }
