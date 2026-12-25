@@ -13,6 +13,7 @@ jobs:
       - run: X=$(ls -d /Applications/Xcode_2*.app | grep -vi beta | sort -V | tail -1); echo "DEVELOPER_DIR=$X/Contents/Developer" >> $GITHUB_ENV
       - run: bash trial/build.sh
       - run: bash trial/pairs.sh
+      - run: bash trial/lost.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: fresh, path: "${{ runner.temp }}/out", retention-days: 7}
