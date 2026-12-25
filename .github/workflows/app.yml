@@ -3,16 +3,13 @@ on: push
 permissions: {contents: read, actions: read}
 jobs:
   mac:
-    name: mac (fresh)
+    name: mac (verify)
     runs-on: macos-latest
-    timeout-minutes: 75
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-        with: {python-version: "3.12"}
-      - run: X=$(ls -d /Applications/Xcode_2*.app | grep -vi beta | sort -V | tail -1); echo "DEVELOPER_DIR=$X/Contents/Developer" >> $GITHUB_ENV
-      - run: bash trial/build.sh
-      - run: bash trial/pairs.sh
+      - run: bash trial/verify.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: fresh, path: "${{ runner.temp }}/out", retention-days: 7}
+        with: {name: verify, path: "${{ runner.temp }}/out", retention-days: 7}
