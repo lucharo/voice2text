@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Updating from the menu also works when the engine was installed at one version.** The Homebrew line in the release notes asked for `voice2text==0.8.2`, and uv then keeps to 0.8.2 without calling it a failure, so an update brought the new app and left the old engine. v2t now installs such an engine again without the fixed version, and the release notes no longer name one. If `v2t update` still says engine 0.8.2 after an update, run `uv tool install --upgrade --python 3.13 --compile-bytecode voice2text` once.
+- **Updating from the menu also works when the engine was installed at one version.** The Homebrew line in the release notes asked for `voice2text==0.8.2`, and uv then keeps to 0.8.2 without calling it a failure, so an update brought the new app and left the old engine. v2t now installs such an engine again without the fixed version, and the release notes no longer name one. The app also asks the engine for its version before it calls an update done. If `v2t update` still says engine 0.8.2 after an update, run `uv tool install --upgrade --python 3.13 --compile-bytecode voice2text` once.
 - **The one-line installer says so when the old app is still running.** macOS can lose the request to quit, and the installer then said the new version was installed while the old one stayed open.
 
 ## 0.9.0

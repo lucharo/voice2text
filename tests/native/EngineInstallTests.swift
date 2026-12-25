@@ -56,6 +56,21 @@ struct EngineInstallTests {
         check(bootstrapSteps[0].extraEnv["UV_INSTALL_DIR"] == "/Users/test/.local/bin", "uv should install to ~/.local/bin")
         check(bootstrapSteps[1].executable == "/Users/test/.local/bin/uv", "step 2 should run freshly installed uv")
 
+        // An update is done only once the engine itself says so: uv exits 0 when it moved nothing.
+        check(EngineUpdate.problem(version: "0.8.2", wanted: "0.9.0") ==
+              "the engine is still 0.8.2, not 0.9.0. In Terminal, run: uv tool install --upgrade --python 3.13 --compile-bytecode voice2text",
+              "an engine that stayed old is a failed update")
+        check(EngineUpdate.problem(version: nil, wanted: "0.9.0") != nil, "an engine that does not answer is a failed update")
+        check(["0.9.0", "0.10.0"].allSatisfy { EngineUpdate.problem(version: $0, wanted: "0.9.0") == nil },
+              "the version asked for, or one after it, is a finished update")
+        let steps = [
+            ["/usr/bin/env", "UV_TOOL_DIR=/t", "/bin/uv", "tool", "upgrade", "--compile-bytecode", "voice2text"],
+            ["/usr/bin/env", "UV_TOOL_DIR=/t", "/bin/uv", "tool", "install", "--upgrade", "voice2text[qwen]"],
+            ["/opt/homebrew/bin/brew", "upgrade", "--cask", "voice2text"],
+            ["/t/voice2text/bin/python", "-m", "v2t", "update", "--stage-app", "0.9.0"],
+        ]
+        check(steps.map(EngineUpdate.isEngine) == [true, true, false, false], "only uv's step changes the engine")
+
         // 3. LoginItem.isEnabled honours either SMAppService.enabled or a legacy LaunchAgent plist.
         check(!LoginItem.isEnabled(smStatus: .notRegistered, legacyAgentExists: false), "off when neither enabled")
         check(LoginItem.isEnabled(smStatus: .enabled, legacyAgentExists: false), "on when SMAppService enabled")
