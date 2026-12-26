@@ -1,0 +1,30 @@
+name: soak
+on: push
+permissions: {contents: read, actions: read}
+jobs:
+  build:
+    name: mac (app)
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with: {python-version: "3.12"}
+      - run: X=$(ls -d /Applications/Xcode_2*.app | grep -vi beta | sort -V | tail -1); echo "DEVELOPER_DIR=$X/Contents/Developer" >> $GITHUB_ENV
+      - run: bash trial/build.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: app, path: "${{ runner.temp }}/out", retention-days: 7}
+  soak:
+    needs: build
+    strategy: {fail-fast: false, matrix: {include: [{part: one, order: "before,swift,python"}, {part: two, order: "python,swift,before"}]}}
+    name: soak (${{ matrix.part }})
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - run: bash trial/soak3.sh ${{ matrix.order }} 25
+        env: {GH_TOKEN: "${{ github.token }}", GH_REPO: lucharo/voice2text}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ matrix.part }}", path: "${{ runner.temp }}/out", retention-days: 7}
