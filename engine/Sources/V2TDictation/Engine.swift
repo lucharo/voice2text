@@ -29,7 +29,7 @@ public final class Engine: Sendable {
     microphone.use(settings.microphone)
     recorder = Recorder(
       Self.equipment(settings, models), in: folder, version: version, microphone: microphone, ownMicrophone: ownMicrophone,
-      desktop: desktop
+      desktop: desktop, reloadable: fixed == nil
     ) { link.keys }
     keys = hearing(settings.hotkey, { folder.hotkeyIsPaused }) { [recorder] in recorder.perform($0) }
     link.keys = keys
@@ -53,7 +53,7 @@ public final class Engine: Sendable {
     var end = End.stop
     requests: for await request in asked {
       switch request {
-      case .reload: reload()
+      case .reload: if recorder.reloadable { reload() }
       case .undo: keys.undo()
       case .restart: recorder.whenDone { [ask] in ask.yield(.end(.restart)) }  // not in the middle of a dictation
       case .end(let how):
