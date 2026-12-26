@@ -138,6 +138,7 @@ def run(args) -> None:
     engine, model, mode = cfg.cleanup_engine, cfg.cleanup_model, args.mode or cfg.mode
     if args.cleanup:
         engine, _, model = args.cleanup.partition(":")
+    bench.refuse_apple(engine)
     machine = bench.machine_info()
     initial_model = model or backends.CLEANUP[engine].default_model
     before = {**_machine(), **_memory(engine, cfg.ollama_url, model_id=initial_model)}

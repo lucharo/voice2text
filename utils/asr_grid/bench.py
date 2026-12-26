@@ -265,6 +265,12 @@ def _pid_rss_gb(pid: int) -> float | None:
     return (int(out) * 1024 / 1e9) if out.isdigit() else None
 
 
+def refuse_apple(engine: str) -> None:
+    # 0.9.1 ran Apple's model through a helper in the Mac app, which the app no longer has: it would open instead
+    if engine == "apple":
+        raise SystemExit("Apple's model is timed by utils/mac_afm, or utils/swift_engine/cleanup with --cleanup apple")
+
+
 def _ollama_ps_models(url: str) -> list[dict] | None:
     """List resident models reported by Ollama's `GET /api/ps`, or None if unreachable."""
     try:
@@ -1087,6 +1093,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--_worker-cleanup", help=argparse.SUPPRESS)
     p.add_argument("--_worker-out", type=Path, help=argparse.SUPPRESS)
     a = p.parse_args(argv)
+    for spec in a.cleanup_models:
+        refuse_apple(spec.partition(":")[0])
 
     if a._worker_stt:
         samples = ensure_samples(a.audio)

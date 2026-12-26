@@ -618,6 +618,15 @@ class TestGrid(unittest.TestCase):
         ):
             bench.main(["--repeat", "0"])
 
+    def test_apples_model_is_not_run_through_the_app(self):
+        with (
+            mock.patch.object(bench, "bench_cleanup") as ran,
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(SystemExit, "utils/mac_afm"),
+        ):
+            bench.main(["--cleanup", "--cleanup-models", "apple:apple-intelligence"])
+        ran.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
