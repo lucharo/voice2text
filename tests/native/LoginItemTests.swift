@@ -92,7 +92,18 @@ struct LoginItemTests {
         check(link(its) == its.path, "a link to an app that has gone is replaced")
         try! files.removeItem(atPath: command)
         files.createFile(atPath: command, contents: Data("uv's".utf8))
-        check(link(its) == nil && files.contents(atPath: command) == Data("uv's".utf8), "uv's stays")
+        check(link(its) == nil && files.contents(atPath: command) == Data("uv's".utf8), "someone's own stays")
+        let tool = home.appendingPathComponent("tools/voice2text"), package = tool.appendingPathComponent("lib/python3.13/site-packages/v2t")
+        let uvs = tool.appendingPathComponent("bin/v2t").path
+        try! files.createDirectory(atPath: tool.path + "/bin", withIntermediateDirectories: true)
+        try! files.createDirectory(at: package, withIntermediateDirectories: true)
+        files.createFile(atPath: uvs, contents: nil, attributes: [.posixPermissions: 0o755])
+        try! files.removeItem(atPath: command)
+        try! files.createSymbolicLink(atPath: command, withDestinationPath: uvs)
+        check(link(its) == uvs, "uv's with the compiled engine stays")
+        files.createFile(atPath: package.path + "/app.py", contents: nil)
+        check(link(its, others: [brew]) == uvs, "Homebrew's is enough beside uv's old one")
+        check(link(its) == its.path, "uv's with the engine in Python is replaced")
 
         print("LoginItemTests: all passed")
     }
