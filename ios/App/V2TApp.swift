@@ -401,7 +401,8 @@ struct StorageRows: View {
   /// The speech models' space: all of it, what each part takes, and Delete for all of it. A model dictation does not
   /// run on has a Delete of its own.
   @ViewBuilder private var speechModels: some View {
-    let parts = dictation.modelUsage.parts.filter(Self.isShown)
+    let shown = dictation.modelUsage.parts.filter(Self.isShown), inUse = ModelUsage.Kind.model(dictation.speech)
+    let parts = shown.filter { $0.kind == inUse } + shown.filter { $0.kind != inUse }
     let several = parts.filter { if case .model = $0.kind { true } else { false } }.count > 1
     LabeledContent(several ? "Speech models" : "Speech model", value: !dictation.modelOnDevice && !dictation.modelUsage.canFree ? "Not downloaded"
       : dictation.modelOnDevice ? Self.size(dictation.modelBytes) : "\(Self.size(dictation.modelBytes)), incomplete")
@@ -470,7 +471,7 @@ struct StoragePartRow: View {
             Button("Delete", role: .destructive, action: delete)
           } message: {
             if case .model(let model) = part.kind {
-              Text("Dictation doesn't use it. To use it again, you or another app that shares it downloads \(model.downloadMB) MB.")
+              Text("Dictation doesn't use it. v2t, or another app that shares it, can download it again (\(model.downloadMB) MB).")
             } else {
               Text("Dictation doesn't use them.")
             }

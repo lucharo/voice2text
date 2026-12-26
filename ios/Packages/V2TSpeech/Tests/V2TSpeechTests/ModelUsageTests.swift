@@ -67,8 +67,7 @@ struct ModelUsageTests {
 
     try store.delete(.nemotron)
 
-    let usage = store.usage()
-    #expect(usage[.model(.nemotron)]?.bytes == 6 * 4096)
+    #expect(blocks(store.usage())[.model(.nemotron)] == 6)
     #expect(SpeechEngine.Model.allCases.filter { store.isUsedByAnotherApp($0) } == [.nemotron])
   }
 
