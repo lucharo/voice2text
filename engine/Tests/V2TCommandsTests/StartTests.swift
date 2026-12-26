@@ -84,6 +84,13 @@ func aWrongStartChoiceListsTheChoices(_ choice: [String]) async throws {
 
 private let app = "My Applications/Voice2Text.app"
 
+extension Desk {
+  fileprivate func putApp(version: String) throws {
+    let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version], format: .xml, options: 0)
+    try write(info, to: "\(app)/Contents/Info.plist")
+  }
+}
+
 @Test(arguments: [["menubar"], ["menubar", "install"], ["menubar", "open"]])
 func opensTheInstalledApp(_ args: [String]) throws {
   let desk = try Desk()
@@ -107,7 +114,7 @@ func opensTheInstalledApp(_ args: [String]) throws {
 
 @Test(arguments: ["install", "start", "stop", "status", "uninstall"]) func theAppHandlesServiceRequests(_ action: String) throws {
   let desk = try Desk()
-  try desk.putTool("\(app)/Contents/MacOS/v2t", "exit 1")
+  try desk.putApp(version: "1.2.3")
   try desk.putTool("\(app)/Contents/MacOS/Voice2Text", "printf '%s\\n' \"$@\"")
   let said = try desk.run(["service", action])
   #expect(said.status == 0 && said.out == "--service\n\(action)\n")
@@ -115,6 +122,8 @@ func opensTheInstalledApp(_ args: [String]) throws {
 
 @Test func anOlderAppDoesNotUnderstandServiceRequests() throws {
   let desk = try Desk()
+  try desk.putApp(version: "1.2.2")
+  try desk.putTool("\(app)/Contents/MacOS/v2t", "exit 0")  // as 0.9.1 has
   try desk.putTool("\(app)/Contents/MacOS/Voice2Text", "exit 0")
   let said = try desk.run(["service", "start"])
   #expect(said.status == 1 && said.err.contains("Update Voice2Text"))
@@ -122,7 +131,7 @@ func opensTheInstalledApp(_ args: [String]) throws {
 
 @Test func serviceReportsAnApprovalRequestAsAFailure() throws {
   let desk = try Desk()
-  try desk.putTool("\(app)/Contents/MacOS/v2t", "exit 1")
+  try desk.putApp(version: "1.2.3")
   try desk.putTool("\(app)/Contents/MacOS/Voice2Text", "echo 'Approve in System Settings' >&2; exit 1")
   let said = try desk.run(["service", "install"])
   #expect(said.status == 1 && said.err.contains("Approve in System Settings"))

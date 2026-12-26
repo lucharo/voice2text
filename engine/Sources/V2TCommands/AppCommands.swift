@@ -24,8 +24,12 @@ struct ServiceCommand: ParsableCommand {
   func run() throws {
     let console = Console.current, app = try console.installedApp()
     // An older app would ignore --service, open the menu and never return.
-    guard FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/v2t").path) else {
-      throw console.end("Update Voice2Text first: \(Console.install)")
+    let plist = try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+    let info = plist.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+    if let mine = Updates.Version(console.version) {
+      guard let its = Updates.Version(info?["CFBundleShortVersionString"] as? String ?? ""), its >= mine else {
+        throw console.end("Update Voice2Text first: \(Console.install)")
+      }
     }
     try console.call(app.appendingPathComponent("Contents/MacOS/Voice2Text"), ["--service", action.rawValue])
   }

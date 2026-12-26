@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-- **`v2t bench` now compares models already on this Mac.** Name a model to download it. Each model loads in a fresh process, but macOS may have its files cached.
 - **The Mac app now needs macOS 14 or later on Apple silicon.** On macOS 13, [stay on 0.9.1](https://v2t.luischav.es/faq/#macos-13).
 - **Fewer model choices.** Whisper, Parakeet Unified, Parakeet on MLX and custom speech model IDs and folders are gone. Old settings fall back to Parakeet v3 with a notice. Qwen3-ASR 1.7B and Bark 3.0 Pro remain, and Cohere Nano is new on the Mac. Unlisted MLX cleanup models fall back to v2t cleanup 0.8B. The separate Nemotron preview is gone. Old `transcription.preview`, `transcription.preview_language` and `audio.sample_rate` settings have no effect.
 - **In Terminal**, `v2t run`, `setup`, `menubar` and `service` now use Swift. `menubar install` opens the app or prints the install command. `service install` turns on Start at Login. `--backend` and `--model` now name the same option. `v2t update` checks GitHub and tells you how to update.
+- **`v2t bench` now compares models already on this Mac.** Name a model to download it. Each model loads in a fresh process, but macOS may have its files cached.
 - **The Swift engine is in the app.** No Python, uv or separate engine installation. Open Voice2Text, grant Microphone and Accessibility and download the speech model. The app also provides `v2t` in Terminal. `uv tool install voice2text` installs the same compiled engine without the app. From Python 3.11 or later, use `from v2t import transcribe, Engine` for files. The old backend modules are gone.
 - **Updating from 0.9.1:** click the update in its menu, rerun the installer, replace the app from the `.dmg` or run `brew upgrade --cask voice2text`. Your settings, history, dictionary and model cache stay. `v2t` in Terminal becomes the app's own engine when you open the app. If you use v2t in Terminal without the app, run `uv tool install --upgrade voice2text`.
 - **Going back:** if you use Cohere Nano, first choose Parakeet v3 with `v2t config set transcription.backend parakeet-coreml transcription.model ""`. Otherwise 0.9.1 refuses to start. Quit Voice2Text, install the [0.9.1 app](https://github.com/lucharo/voice2text/releases/tag/v0.9.1), then run `uv tool install --force --python 3.13 voice2text==0.9.1` and reopen the app.
