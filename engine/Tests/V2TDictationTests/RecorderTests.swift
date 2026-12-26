@@ -211,6 +211,22 @@ import V2TCore
     }
   }
 
+  @Test func showsNoMoreWordsSoFarOnceTheKeyIsLetGo() async throws {
+    try await withDesk { desk in
+      await desk.speechGate.close()
+      try await desk.hold()
+      desk.microphone.send(speech(1...5))
+      try await eventually("the words so far are written") { await desk.listener.asked == 1 }
+      desk.microphone.send(speech(6...10))  // enough for them to be due again
+      desk.hand.release()
+      try await desk.reaches("transcribing")
+      await desk.speechGate.open()
+      try await desk.reaches("idle")
+      try desk.expect(["raw": .text(text(1...10)), "streamed": false])
+      #expect(await desk.listener.asked == 2, "once for the words so far, once for the text")
+    }
+  }
+
   @Test func saysTheRecordingIsOverWhileAPieceOfItIsStillWritten() async throws {
     try await withDesk { desk in
       await desk.speechGate.close()
