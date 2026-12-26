@@ -102,7 +102,7 @@ struct Dictation {
         (settled, shown) = (decoded, decoded)
         recorder.say(.recording, of: take, partial: texts.joined(separator: " "))
         if cleans, let segment = early.stream.next(pieces: texts) { await early.clean(segment, with: self) }
-      } else if equipment.previews, !take.isCancelled, given - shown >= step {
+      } else if equipment.previews, !take.isFinished, given - shown >= step {  // after that the text itself waits for it
         shown = given
         if let rest = try? await model.transcribe(take.audio(from: settled)) {
           recorder.say(.recording, of: take, partial: texts.isEmpty ? said(rest) : (texts + [rest]).joined(separator: " "))
