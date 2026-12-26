@@ -69,6 +69,31 @@ struct LoginItemTests {
         Relaunch.afterRecording({ false }) { relaunches.append(0) }
         check(relaunches == [4, 0], "at once when nothing is recorded")
 
+        // 5. `v2t` in Terminal is the app's, unless there is one already.
+        let files = FileManager.default, home = folder.appendingPathComponent("home"), command = home.appendingPathComponent(".local/bin/v2t").path
+        func engine(in place: String) -> URL {
+            let engine = home.appendingPathComponent("\(place)/Voice2Text.app/Contents/MacOS/v2t")
+            try! files.createDirectory(at: engine.deletingLastPathComponent(), withIntermediateDirectories: true)
+            files.createFile(atPath: engine.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+            return engine
+        }
+        func link(_ engine: URL, others: [String] = []) -> String? {
+            try! TerminalCommand.link(to: engine, home: home, others: others)
+            return try? files.destinationOfSymbolicLink(atPath: command)
+        }
+        let its = engine(in: "Applications"), brew = home.appendingPathComponent("brew").path
+        check(link(engine(in: "Downloads")) == nil, "not for an app that is not in Applications")
+        try! files.createDirectory(atPath: brew, withIntermediateDirectories: true)
+        files.createFile(atPath: brew + "/v2t", contents: nil)
+        check(link(its, others: [brew]) == nil, "not beside Homebrew's")
+        check(link(its) == its.path, "linked where there is none")
+        try! files.removeItem(atPath: command)
+        try! files.createSymbolicLink(atPath: command, withDestinationPath: "/gone/v2t")
+        check(link(its) == its.path, "a link to an app that has gone is replaced")
+        try! files.removeItem(atPath: command)
+        files.createFile(atPath: command, contents: Data("uv's".utf8))
+        check(link(its) == nil && files.contents(atPath: command) == Data("uv's".utf8), "uv's stays")
+
         print("LoginItemTests: all passed")
     }
 }

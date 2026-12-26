@@ -181,6 +181,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             self?.checkForUpdate()
             self?.refreshAppliedUpdate()
         }
+        do { try TerminalCommand.link(to: engineProgram) } catch { appendLog("no v2t command for Terminal: \(error)") }
         // Opening the app starts dictation once both grants exist, so nobody
         // has to press Start after a login, an upgrade or a relaunch. Without
         // them, Start stays a deliberate click that leads to the prompts.

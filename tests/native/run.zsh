@@ -11,7 +11,7 @@
 #   PillTimerTests.swift         the Mac pill's recording elapsed-time counter
 #   RecentDictationsTests.swift  the Mac Recent dictations menu (#225)
 #   AppleCleanupTests.swift      the Apple Intelligence cleanup's picker rows (#129)
-#   LoginItemTests.swift         the Mac app's Start at login state, and reopening after an update
+#   LoginItemTests.swift         the Mac app's Start at login state, reopening after an update, and v2t in Terminal
 #   OnboardingTests.swift        the 3-step Mac onboarding flow and dynamic per-app cleanup picker
 #   WindowPagesTests.swift       the window's History cards, model menu, settings actions and dictionary page
 set -euo pipefail
@@ -60,7 +60,7 @@ xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/AppleCleanup.swift" "$repo/v2t/native/ModelMenu.swift" "$repo/tests/native/AppleCleanupTests.swift" \
   -framework AppKit -o "$out/apple-cleanup-tests"
 xcrun swiftc -parse-as-library -target "$target" \
-  "$repo/v2t/native/LoginItem.swift" "$repo/v2t/native/Relaunch.swift" "$repo/tests/native/LoginItemTests.swift" \
+  "$repo/v2t/native/LoginItem.swift" "$repo/v2t/native/Relaunch.swift" "$repo/v2t/native/TerminalCommand.swift" "$repo/tests/native/LoginItemTests.swift" \
   -framework ServiceManagement -o "$out/login-item-tests"
 xcrun swiftc -parse-as-library -target "$target" \
   "$repo/v2t/native/AppWindow.swift" "$repo/v2t/native/SettingsPages.swift" "$repo/v2t/native/InputAudio.swift" "${dictionary[@]}" \

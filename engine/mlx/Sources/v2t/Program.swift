@@ -12,6 +12,7 @@ import V2TStore
   static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
 
   static func main() {
+    startInItsApp()
     if CommandLine.arguments.count == 1 {
       for number in [SIGHUP, SIGUSR1, SIGUSR2] { signal(number, SIG_IGN) }  // until the engine hears them
     }
@@ -22,6 +23,15 @@ import V2TStore
       exit(0)
     }
     CFRunLoopRun()  // macOS tells only a main thread that does this which app is in front
+  }
+
+  /// Started through a link (Homebrew's, or the app's in ~/.local/bin) a program does not find the app it is in, whose
+  /// resources and version it needs: so it starts again by its own path.
+  private static func startInItsApp() {
+    guard let link = Bundle.main.executableURL, (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil else { return }
+    let own = link.resolvingSymlinksInPath().path
+    var arguments = [strdup(own)] + CommandLine.arguments.dropFirst().map { strdup($0) } + [nil]
+    execv(own, &arguments)
   }
 
   private struct Root: AsyncParsableCommand {
