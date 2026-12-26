@@ -23,6 +23,40 @@ enum LocalCleanupHook {
   static let chunkWords = 60
 }
 
+/// One request to Apple's model: a session with its instructions. Tests stand in for it.
+protocol AppleSession: Sendable {
+  /// Loads the model ahead of the request.
+  func prewarm()
+  func respond(to prompt: String, maximumTokens: Int) async throws -> String
+}
+
+/// Makes a session with these instructions, or nil when Apple Intelligence cannot run now.
+typealias AppleSessionMaker = @Sendable (_ instructions: String) -> (any AppleSession)?
+
+#if canImport(FoundationModels)
+private struct DeviceSession: AppleSession {
+  let session: LanguageModelSession
+  // no prompt prefix: timed on a Mac, giving one made the first word no sooner (#459)
+  func prewarm() { session.prewarm() }
+  func respond(to prompt: String, maximumTokens: Int) async throws -> String {
+    try await session.respond(to: prompt, options: GenerationOptions(sampling: .greedy, maximumResponseTokens: maximumTokens)).content
+  }
+}
+#endif
+
+/// The session made ready for a dictation's first request. It is used once, and only by a request with the same
+/// instructions: the dictionary may have changed since.
+private final class ReadySession: Sendable {
+  private let held = OSAllocatedUnfairLock<(instructions: String, session: any AppleSession)?>(initialState: nil)
+  func hold(_ session: any AppleSession, instructions: String) { held.withLock { $0 = (instructions, session) } }
+  func take(_ instructions: String) -> (any AppleSession)? {
+    held.withLock { h in
+      defer { h = nil }
+      return h?.instructions == instructions ? h?.session : nil
+    }
+  }
+}
+
 /// Tidies a transcript on the device with Apple Intelligence, set up as measured on an iPhone 16 Pro (#67):
 /// the Mac app's casual prompt with the dictionary as instructions, each chunk labelled as dictation in a
 /// quoted block (CleanupPrompt.appleFrame, #126) under the permissive content guardrails (0 refusals in
@@ -35,6 +69,42 @@ enum LocalCleanupHook {
 /// Apple's model). Any failure keeps the words as heard, and so does a chunk the model was still writing at its cap.
 struct Cleaner: Sendable {
   let kind: Recommendation.Cleanup
+  private let makeSession: AppleSessionMaker
+  private let ready = ReadySession()
+
+  init(kind: Recommendation.Cleanup, session: @escaping AppleSessionMaker = Self.deviceSession) {
+    self.kind = kind
+    makeSession = session
+  }
+
+  private static let deviceSession: AppleSessionMaker = { instructions in
+    #if canImport(FoundationModels)
+    let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+    guard case .available = model.availability else { return nil }
+    return DeviceSession(session: LanguageModelSession(model: model, instructions: instructions))
+    #else
+    return nil
+    #endif
+  }
+
+  private static func instructions(_ mode: CleanupMode, _ terms: [String]) -> String {
+    CleanupPrompt.messages(for: "", mode: mode, vocabulary: terms)[0].content
+  }
+
+  /// A dictation has begun: loads Apple's model while the user talks, so the first request does not wait for it, and
+  /// makes that request's session ready. Returns at once; if it fails or is late, the request makes its own session as
+  /// before. Apple asks for a second or more before the request, and may not load at once for an app in the
+  /// background, where v2t is when the keyboard drives it. Nothing for the downloaded model, which
+  /// `LocalCleanupService.prewarm` loads.
+  @discardableResult func prewarm(terms: [String]) -> Task<Void, Never>? {
+    guard kind == .appleIntelligence else { return nil }
+    return Task.detached(priority: .utility) { [makeSession, ready] in
+      let instructions = Self.instructions(.casual, terms)
+      guard let session = makeSession(instructions) else { return }
+      session.prewarm()
+      ready.hold(session, instructions: instructions)
+    }
+  }
 
   /// The cleaner for the keyboard's own dictation: Apple's model when the device has it and cleanup is on, except
   /// once the user's picked downloaded model is on the device, which the keyboard cannot run (#343): then none, so
@@ -66,27 +136,25 @@ struct Cleaner: Sendable {
         return r.capped ? nil : r.text
       }
     case .appleIntelligence:
-      #if canImport(FoundationModels)
-      let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
-      guard case .available = model.availability else { log.info("cleanup skipped: Apple Intelligence unavailable"); return (text, false) }
+      let instructions = Self.instructions(mode, terms)
+      guard let first = ready.take(instructions) ?? makeSession(instructions) else {
+        log.info("cleanup skipped: Apple Intelligence unavailable")
+        return (text, false)
+      }
+      var next: (any AppleSession)? = first
       return await cleanChunks(text, terms: terms, mode: mode, maxWords: V2TCleanup.chunkWords, model: "apple") { chunk in
-        let instructions = CleanupPrompt.messages(for: chunk, mode: mode, vocabulary: terms)[0].content
+        // a session remembers what it was asked, so each chunk gets its own
+        guard let session = next ?? makeSession(instructions) else { throw CancellationError() }
+        next = nil
         let words = chunk.split(separator: " ").count
-        let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: max(64, words * 3))
         return try await withThrowingTaskGroup(of: String.self) { g in
-          g.addTask {
-            let session = LanguageModelSession(model: model, instructions: instructions)
-            return try await session.respond(to: CleanupPrompt.appleFrame(chunk), options: options).content
-          }
+          g.addTask { try await session.respond(to: CleanupPrompt.appleFrame(chunk), maximumTokens: max(64, words * 3)) }
           g.addTask { try await Task.sleep(for: .seconds(30)); throw CancellationError() }
           let first = try await g.next()!
           g.cancelAll()
           return first
         }
       }
-      #else
-      return (text, false)
-      #endif
     }
   }
 

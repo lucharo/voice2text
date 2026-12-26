@@ -102,7 +102,8 @@ final class TestClock: @unchecked Sendable {
 
   /// A service with its model "on the device" (a temporary folder), no cleanup, and `speech` as the model.
   func service(_ speech: StubSpeech, loadedBefore: Bool = false, recorder: AudioSource = StoppedAudio(),
-               recommendation: Recommendation = .choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false))) throws -> DictationService {
+               recommendation: Recommendation = .choose(for: .init(appleIntelligence: false, appleIntelligenceCompatible: false)),
+               makeCleaner: @escaping (Recommendation.Cleanup) -> Cleaner = { Cleaner(kind: $0) }) throws -> DictationService {
     let model = dir.appending(path: "Models/model")
     try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
     try Data(repeating: 1, count: 1_000).write(to: model.appending(path: "vocab.json"))
@@ -111,7 +112,7 @@ final class TestClock: @unchecked Sendable {
     let dictation = DictationService(
       recommendation: recommendation, history: History(file: dir.appending(path: "h.json"), audio: dir.appending(path: "audio")),
       dictionary: PersonalDictionary(file: dir.appending(path: "d.txt")), recorder: recorder, store: store,
-      engine: speech, defaults: defaults, now: { [clock] in clock.now })
+      engine: speech, defaults: defaults, now: { [clock] in clock.now }, makeCleaner: makeCleaner)
     dictation.refreshModelStorage()
     return dictation
   }
