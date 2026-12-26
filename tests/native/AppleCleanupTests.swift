@@ -2,8 +2,7 @@ import AppKit
 import Foundation
 
 /// Tests the Apple Intelligence cleanup's Mac side (#129, v2t/native/AppleCleanup.swift): which Cleanup picker rows
-/// show with and without Apple Intelligence, the picker's menu item for Apple's row, and the `--apple-cleanup`
-/// helper's line protocol with a stand-in model. With `--render <rows.json> <out-prefix>` it also draws the picker's
+/// show with and without Apple Intelligence, and the picker's menu item for Apple's row. With `--render <rows.json> <out-prefix>` it also draws the picker's
 /// rows (as `ModelMenu.item` builds them, from `models.cleanup` rows) in light and dark at 2x, as
 /// `<out-prefix>-light.png` and `<out-prefix>-dark.png`.
 @main
@@ -28,7 +27,7 @@ struct AppleCleanupTests {
 
     static func ids(_ rows: [[String: Any]]) -> [String] { rows.map { $0["id"] as? String ?? "?" } }
 
-    static func main() async {
+    static func main() {
         if let index = CommandLine.arguments.firstIndex(of: "--render") {
             render(rowsPath: CommandLine.arguments[index + 1], prefix: CommandLine.arguments[index + 2])
             return
@@ -79,43 +78,7 @@ struct AppleCleanupTests {
         let unavailable = ModelMenu.item(kept[2], action: nil, target: nil)
         check(!unavailable.isEnabled && unavailable.state == .on, "menu item in use, unavailable: expected ticked and greyed")
 
-        // 6) The helper answers each request line with the model's text, in order
-        let calls = Calls()
-        let server = AppleCleanupServer { instructions, prompt, maxTokens in
-            await calls.add("\(instructions)|\(prompt)|\(maxTokens)")
-            if prompt == "boom" { throw NSError(domain: "fake", code: 7) }
-            if prompt == "slow" { try await Task.sleep(for: .seconds(10)) }
-            return prompt.uppercased()
-        }
-        var input = [
-            #"{"instructions": "rules", "prompt": "so um yes", "max_tokens": 64}"#, "  ",
-            #"{"instructions": "rules", "prompt": "boom", "max_tokens": 64}"#,
-            #"{"prompt": "no instructions"}"#,
-        ][...]
-        var output: [[String: Any]] = []
-        await server.serve(lines: { input.popFirst() }, write: { line in
-            output.append((try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]) ?? [:])
-        })
-        check(output.count == 3, "serve: expected 3 answers (the blank line skipped), got \(output.count)")
-        check(output[0]["text"] as? String == "SO UM YES" && output[0]["seconds"] is Double,
-              "serve: expected the model's text and its seconds, got \(output[0])")
-        check((output[1]["error"] as? String)?.contains("fake") == true, "serve: expected the model's error, got \(output[1])")
-        check((output[2]["error"] as? String)?.hasPrefix("bad request") == true, "serve: expected bad request, got \(output[2])")
-        let seen = await calls.all
-        check(seen == ["rules|so um yes|64", "rules|boom|64"], "serve: the model saw \(seen)")
-
-        // 7) ... and gives up on a chunk at its timeout
-        var timed = server
-        timed.timeout = .seconds(1)
-        let timeout = await timed.answer(#"{"instructions": "rules", "prompt": "slow", "max_tokens": 64}"#)
-        check(timeout == #"{"error":"timeout1s"}"#, "timeout: got \(timeout)")
-
         print("AppleCleanupTests: all checks passed")
-    }
-
-    actor Calls {
-        var all: [String] = []
-        func add(_ call: String) { all.append(call) }
     }
 
     /// Draws the picker rows as a menu would, offscreen: a tick, the title with its note, on a menu-coloured panel.

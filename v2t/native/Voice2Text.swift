@@ -15,8 +15,7 @@ struct Voice2TextApp {
             print(entitled ? "CloudKit: entitled" : "CloudKit: not entitled")
             exit(entitled ? 0 : 1)
         }
-        // The engine's helper for the Apple Intelligence cleanup (#129, AppleCleanup.swift), and its availability.
-        if CommandLine.arguments.dropFirst().first == "--apple-cleanup" { AppleCleanupServer.runMain() }
+        // Whether Apple Intelligence can clean up here (#129).
         if CommandLine.arguments.dropFirst().first == "--apple-intelligence" {
             let availability = AppleIntelligence.availability
             print("Apple Intelligence: \(availability)")
@@ -124,18 +123,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     /// Restart v2t on an engine too old to restart itself: Start once it has stopped.
     private var restartWhenStopped = false
     /// `v2t update --json`, asked in the background at most hourly (the engine asks
-    /// PyPI at most daily); nil until then, or when the engine predates it.
+    /// GitHub at most daily); nil until then.
     private var updateInfo: [String: Any]?
     private var updateCheckedAt: Date?
     private var checkingForUpdate = false
     private var updating = false
     private var updateFailed = false
-    /// The last update left the engine old; nil again once it is not.
-    private var engineProblem: EngineUpdate.Problem?
-    private var engineCommandCopied = false
-    private var installingEngine = false
-    private var engineInstallStatus = ""
-    private var engineInstallError: String?
     /// The app's version on disk when brew replaced the bundle under the running app, read as the menu opens.
     private var appliedUpdate: String?
     private var appliedCheckedAt: Date?
@@ -147,36 +140,15 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         return URL(fileURLWithPath: running).resolvingSymlinksInPath().path == configFile.resolvingSymlinksInPath().path
     }
 
-    // Info.plist bakes the installing user's paths. A bundle built and signed on
-    // another Mac (the only way to get a non-ad-hoc signature onto a managed
-    // machine with no signing identity) carries that other user's paths, so
-    // each one falls back to this user's standard locations when it is absent.
     private var home: URL {
         if let value = ProcessInfo.processInfo.environment["V2T_HOME"], !value.isEmpty {
             return URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
         }
-        if let value = Bundle.main.object(forInfoDictionaryKey: "V2THome") as? String,
-           FileManager.default.fileExists(atPath: (value as NSString).deletingLastPathComponent) {
-            return URL(fileURLWithPath: value)
-        }
         return URL(fileURLWithPath: NSHomeDirectory() + "/.v2t")
     }
 
-    /// The Python that runs the engine: the baked interpreter, else this user's
-    /// `uv tool` install of voice2text, else nil (rendered as "not installed").
-    private var pythonExecutable: String? {
-        let environment = ProcessInfo.processInfo.environment
-        let candidates = [
-            Bundle.main.object(forInfoDictionaryKey: "V2TPythonExecutable") as? String,
-            environment["UV_TOOL_DIR"].map { $0 + "/voice2text/bin/python" },
-            environment["XDG_DATA_HOME"].map { $0 + "/uv/tools/voice2text/bin/python" },
-            NSHomeDirectory() + "/.local/share/uv/tools/voice2text/bin/python",
-        ]
-        return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
-
-    /// The engine to run, nil when there is none.
-    private var engineProgram: EngineProgram? { .chosen(python: pythonExecutable) }
+    /// The engine (engine/README.md), which is in the app.
+    private let engineProgram = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/v2t")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard acquireAppLock() else {
@@ -266,7 +238,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     ]
 
     /// Holds `.userInitiatedAllowingIdleSystemSleep` while our engine runs so macOS never
-    /// App-Naps this accessory app or cascades Utility QoS throttling to its Python child,
+    /// App-Naps this accessory app or cascades Utility QoS throttling to its engine,
     /// and adds `.latencyCritical` during active dictation for zero timer coalescing.
     private func updateActivity() {
         let shouldHoldEngine = engine != nil
@@ -514,19 +486,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     }
 
     /// The engine's environment, shared by `v2t config` calls so both see one config.
-    private func engineEnvironment(_ program: EngineProgram) -> [String: String] {
+    private var engineEnvironment: [String: String] {
         var environment = ProcessInfo.processInfo.environment
         environment["V2T_HOME"] = home.path
         environment["V2T_LAUNCH_CONTEXT"] = "menubar"
-        // the Apple Intelligence cleanup runs this executable as its helper (#129)
-        if let executable = Bundle.main.executablePath { environment["V2T_APP_EXECUTABLE"] = executable }
-        let toolBin = URL(fileURLWithPath: program.path).deletingLastPathComponent().path
         let inheritedPath = environment["PATH"] ?? "/usr/bin:/bin"
-        environment["PATH"] = "\(toolBin):/opt/homebrew/bin:/usr/local/bin:\(inheritedPath)"
-        if let path = Bundle.main.object(forInfoDictionaryKey: "V2TConfig") as? String,
-           FileManager.default.fileExists(atPath: path) {
-            environment["V2T_CONFIG"] = path
-        }
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(inheritedPath)"
         return environment
     }
 
@@ -534,12 +499,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     /// Returns nil on success, or the engine's rejection to show in the editor.
     @discardableResult
     private func runConfig(_ arguments: [String]) -> String? {
-        guard let program = engineProgram else { settings = [:]; return "The dictation engine isn’t installed." }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: program.path)
+        process.executableURL = engineProgram
         // The editor's literal text must be a setting value, never another config option.
-        process.arguments = program.prefix + ["config", "--json"] + (arguments.isEmpty ? [] : ["--"] + arguments)
-        process.environment = engineEnvironment(program)
+        process.arguments = ["config", "--json"] + (arguments.isEmpty ? [] : ["--"] + arguments)
+        process.environment = engineEnvironment
         let output = Pipe(), errors = Pipe()
         process.standardOutput = output
         process.standardError = errors
@@ -620,15 +584,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
 
     private func launchEngine() {
         guard engine == nil else { return }
-        guard let program = engineProgram else {
-            phase = "no-engine"
-            render()
-            return
-        }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: program.path)
-        process.arguments = program.prefix
-        process.environment = engineEnvironment(program)
+        process.executableURL = engineProgram
+        process.environment = engineEnvironment
         let log = home.appendingPathComponent("run/v2t.log")
         if let size = try? log.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 1_048_576 {
             let previous = log.deletingPathExtension().appendingPathExtension("log.1")
@@ -672,7 +630,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             engineStopAskedAt = nil
             try process.run()
             engineStartedAt = Date()
-            appendLog("started the engine (pid \(process.processIdentifier), \(program.path))")
+            appendLog("started the engine (pid \(process.processIdentifier))")
         } catch {
             engine = nil
             reloadWhenReady = false
@@ -764,21 +722,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         render()
     }
 
-    /// Only in an app built with the Swift engine: from one engine to the other and back, on the same settings and history.
-    @objc private func switchEngine(_ sender: NSMenuItem) {
-        EngineProgram.useSwift(sender.state == .off)
-        appendLog("switched to \(engineProgram?.path ?? "no engine")")
-        runConfig([])  // the models it offers are its own, and so is how it updates
-        (updateInfo, updateCheckedAt) = (nil, nil)
-        if phase == "no-engine", engineProgram != nil { phase = "off" }  // the one picked is here
-        if let engine { stopThenStart(engine) } else { render() }
-    }
-
     /// Runs `v2t <arguments>` off the main thread and parses the JSON it prints.
-    private static func engineJSON(_ program: EngineProgram, _ arguments: [String], _ environment: [String: String]) -> [String: Any]? {
+    private static func engineJSON(_ program: URL, _ arguments: [String], _ environment: [String: String]) -> [String: Any]? {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: program.path)
-        process.arguments = program.prefix + arguments
+        process.executableURL = program
+        process.arguments = arguments
         process.environment = environment
         let output = Pipe()
         process.standardOutput = output
@@ -787,14 +735,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         do { try process.run() } catch { return nil }
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }  // an engine with no `update` verb
+        guard process.terminationStatus == 0 else { return nil }
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
     /// Asks the engine, in the background and at most hourly, whether a newer v2t is
-    /// out and how this install upgrades; the engine itself asks PyPI at most daily.
+    /// out and how this install upgrades; the engine itself asks GitHub at most daily.
     private func checkForUpdate() {
-        guard !checkingForUpdate, !updating, let program = engineProgram else { return }
+        guard !checkingForUpdate, !updating else { return }
         if let last = updateCheckedAt, Date().timeIntervalSince(last) < 3600 { return }
         updateCheckedAt = Date()
         checkingForUpdate = true
@@ -802,17 +750,13 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         if let version = Self.runningVersion {
             arguments += ["--app-version", version]
         }
-        let environment = engineEnvironment(program)
+        let (program, environment) = (engineProgram, engineEnvironment)
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let result = Self.engineJSON(program, arguments, environment)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.checkingForUpdate = false
                 self.updateInfo = result
-                if let version = result?["engine_version"] as? String, let latest = result?["latest"] as? String,
-                   self.engineProblem != nil, EngineUpdate.problem(version: version, wanted: latest, step: []) == nil {
-                    (self.engineProblem, self.updateFailed) = (nil, false)  // updated from Terminal
-                }
                 self.rendered = ""
                 self.render()
             }
@@ -843,28 +787,22 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         return info["latest"] as? String
     }
 
-    /// Runs the upgrade commands the engine named (uv, brew), their output going to
-    /// the log, then restarts the engine, or quits and reopens the app when the app
-    /// itself was replaced.
+    /// Runs the upgrade commands the engine named, their output going to the log, then
+    /// quits and opens the new app.
     @objc private func runUpdate() {
         guard !updating, let info = updateInfo, info["update"] as? Bool == true,
-              let commands = info["commands"] as? [[String]], !commands.isEmpty,
-              let program = engineProgram else { return }
+              let commands = info["commands"] as? [[String]], !commands.isEmpty else { return }
         updating = true
         updateFailed = false
-        (engineProblem, engineCommandCopied) = (nil, false)
         rendered = ""
         render()
-        let tool = URL(fileURLWithPath: program.path).deletingLastPathComponent().deletingLastPathComponent()
-        let receipt = try? String(contentsOf: tool.appendingPathComponent("uv-receipt.toml"), encoding: .utf8)
-        let steps = commands.map { EngineUpdate.unpinned($0, receipt: receipt) }
         appendLog("updating to \(info["latest"] as? String ?? "?"): "
-            + steps.map { $0.joined(separator: " ") }.joined(separator: "; "))
-        let environment = engineEnvironment(program)
+            + commands.map { $0.joined(separator: " ") }.joined(separator: "; "))
+        let environment = engineEnvironment
         let log = home.appendingPathComponent("run/v2t.log").path
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var failed: String?, stuck: EngineUpdate.Problem?
-            for command in steps where failed == nil {
+            var failed: String?
+            for command in commands where failed == nil {
                 guard let executable = command.first else { continue }
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: executable)
@@ -884,55 +822,25 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
                 } catch {
                     failed = "\(executable): \(error.localizedDescription)"
                 }
-                if EngineUpdate.isEngine(command), let latest = info["latest"] as? String {
-                    let now = Self.engineJSON(program, ["update", "--json"], environment)
-                    stuck = EngineUpdate.problem(version: now?["engine_version"] as? String, wanted: latest, step: command, receipt: receipt)
-                    if let stuck { failed = [failed, stuck.text].compactMap { $0 }.joined(separator: "; ") }
-                }
             }
-            DispatchQueue.main.async { self?.finishUpdate(failed: failed, stuck: stuck, info: info, program: program) }
+            DispatchQueue.main.async { self?.finishUpdate(failed: failed, relaunch: info["relaunch"] as? [String] ?? []) }
         }
     }
 
-    private func finishUpdate(failed: String?, stuck: EngineUpdate.Problem?, info: [String: Any], program: EngineProgram) {
+    private func finishUpdate(failed: String?, relaunch: [String]) {
         if let failed {
-            (updating, updateFailed, engineProblem) = (false, true, stuck)
+            (updating, updateFailed) = (false, true)
             appendLog("update failed: \(failed)")
             rendered = ""
             render()
             return
         }
         appendLog("update done")
-        if info["restart"] as? String == "app", let relaunch = info["relaunch"] as? [String], !relaunch.isEmpty {
-            // still "Updating…" while it waits, so that the menu does not offer the same update again
-            Relaunch.afterRecording({ [weak self] in self?.phase == "recording" }) { [weak self] in
-                self?.forgetUpdate()
-                self?.relaunchApp(relaunch, program: program)
-            }
-        } else {
-            forgetUpdate()
-            restartEngine()
-            rendered = ""
-            render()
+        // still "Updating…" while it waits, so that the menu does not offer the same update again
+        Relaunch.afterRecording({ [weak self] in self?.phase == "recording" }) { [weak self] in
+            self?.forgetUpdate()
+            self?.relaunchApp(relaunch)
         }
-    }
-
-    /// The engine is older than it should be and a click cannot change that, or did not.
-    private var engineNotice: EngineUpdate.Problem? {
-        engineProblem ?? EngineUpdate.withoutUV(updateInfo, app: Self.runningVersion)
-    }
-
-    @objc private func helpOldEngine() {
-        guard let notice = engineNotice else { return }
-        guard let command = notice.command else {
-            NSWorkspace.shared.open(EngineUpdate.help)
-            return
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(command, forType: .string)
-        engineCommandCopied = true
-        rendered = ""
-        render()
     }
 
     private func forgetUpdate() {
@@ -940,13 +848,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         updateCheckedAt = nil  // the next check reads the new versions
     }
 
-    /// Quits, and runs `command` (reopen, or rebuild and reopen) once this process
-    /// has gone. The waiter is a shell in a session of its own, so a login agent's
-    /// teardown of this app's process group does not take it along, and it needs no
-    /// engine: a relaunch into an app brew replaced works before v2t is installed.
-    private func relaunchApp(_ command: [String], program: EngineProgram?) {
+    /// Quits, and runs `command`, which opens the app again, once this process has gone.
+    /// The waiter is a shell in a session of its own, so a login agent's teardown of this
+    /// app's process group does not take it along.
+    private func relaunchApp(_ command: [String]) {
         let arguments = Relaunch.arguments(waitingFor: getpid(), app: Bundle.main.bundlePath, command: command)
-        let environment = (program.map(engineEnvironment) ?? ProcessInfo.processInfo.environment).map { "\($0)=\($1)" }
+        let environment = engineEnvironment.map { "\($0)=\($1)" }
         let log = home.appendingPathComponent("run/v2t.log").path
         guard Self.spawnInOwnSession(arguments, environment: environment, log: log) else {
             appendLog("could not relaunch; quit and reopen Voice2Text")
@@ -1037,7 +944,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             render()
             return
         }
-        if !live && engine == nil && externalEngine == .none && !["permissions", "permission-error", "awaiting-accessibility", "error", "no-engine"].contains(phase) {
+        if !live && engine == nil && externalEngine == .none && !["permissions", "permission-error", "awaiting-accessibility", "error"].contains(phase) {
             phase = "off"
             status = [:]
             try? FileManager.default.removeItem(at: url)
@@ -1135,7 +1042,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         } else if phase == "off" && before == "stopping" {
             // A restart's stop is followed by its start; a quit takes the pill with it.
             if !restarting && !restartWhenStopped && !terminationPending && takeover == nil { flash = ("Stopped", .stopped) }
-        } else if ["error", "permission-error", "no-engine", "off", "stale-engine"].contains(phase) {
+        } else if ["error", "permission-error", "off", "stale-engine"].contains(phase) {
             restarting = false
         }
         guard let (text, icon) = flash else { return }
@@ -1173,7 +1080,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         let isRunningWithProblem = status["state"] as? String == "error"
         let problem = isRunningWithProblem ? status["error"] as? String ?? "" : startProblem
         let other = otherCopy
-        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(engineNotice?.text ?? "")|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)|\(problem)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)|\(problem)"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
@@ -1190,7 +1097,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         case "permission-error": ("exclamationmark.triangle", "Permissions required", .systemOrange)
         case "awaiting-accessibility": ("hand.raised", "Turn on Voice2Text under Accessibility", .systemOrange)
         case "error": ("exclamationmark.triangle", isRunningWithProblem ? "Something went wrong" : "Could not start", .systemOrange)
-        case "no-engine": ("exclamationmark.triangle", installingEngine ? "Installing engine…" : "Engine not installed", .systemOrange)
         case "stale-engine": ("exclamationmark.triangle", "Stale engine holding lock", .systemOrange)
         default: ("waveform.slash", "Off", nil)
         }
@@ -1245,9 +1151,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         add("Config Folder").submenu = configMenu()
         add("Open Log", action: #selector(openLog))
         menu.addItem(.separator())
-        if EngineProgram.held() != nil {
-            add("Swift Engine (Trial)", action: #selector(switchEngine)).state = engineProgram?.prefix.isEmpty == true ? .on : .off
-        }
         if !busy && (engine != nil || (externalEngine.isLiveTerminal && engineRestartsOnSignal)) {
             add("Restart v2t", action: #selector(restartEngine), key: "r")
         }
@@ -1327,15 +1230,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         if let warning = InputAudio.formatWarning(audioWarning, inputDevice: currentInputDevice) {
             note(warning.message, warning.detail, symbol: "mic.slash", #selector(openSoundInputSettings))
         }
-        if engineProgram == nil || phase == "no-engine" {
-            if installingEngine {
-                note(engineInstallStatus.isEmpty ? "Installing voice2text engine…" : engineInstallStatus, "One-time setup", symbol: "arrow.down.circle")
-            } else {
-                note("Install voice2text engine",
-                     engineInstallError == nil ? "One-time setup (installs uv + Python 3.13)" : "Last install failed. Click to retry",
-                     symbol: "arrow.down.circle", #selector(installEngineFromMenu))
-            }
-        }
         if let other {
             let folder = (other.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
             let canResolve = engine == nil && canResolveOtherCopy
@@ -1359,18 +1253,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             note("Reset permissions", "If macOS shows them on and v2t does not", symbol: "arrow.counterclockwise", #selector(resetPermissions))
         }
         if appState.onboarding != nil { note("Finish setting up", symbol: "checklist", #selector(openWindow)) }
-        if !updating, let notice = engineNotice {
-            note(notice.text,
-                 notice.command == nil ? "Click to see how to update it"
-                     : engineCommandCopied ? "Copied. Run it in Terminal, restart v2t" : "Click to copy the command that updates it",
-                 help: notice.command ?? "", #selector(helpOldEngine))
-        }
         if updating {
             note("Updating to v\(availableUpdate ?? "")…", "v2t restarts when it is done", symbol: "arrow.up.circle")
         } else if let applied = appliedUpdate {
             note("Version \(applied) is installed", "Click to reopen Voice2Text with it", symbol: "arrow.up.circle", #selector(relaunchApplied))
         } else if let latest = availableUpdate {
-            note("Version \(latest) available", engineProblem != nil ? "Click to try again" : updateFailed ? "Last update failed, see the log" : "Click to update and restart",
+            note("Version \(latest) available", updateFailed ? "Last update failed, see the log" : "Click to update and restart",
                  symbol: "arrow.up.circle", #selector(runUpdate))
         }
         return notices
@@ -1393,7 +1281,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     }
 
     @objc private func relaunchApplied() {
-        relaunchApp(["/usr/bin/open", Bundle.main.bundlePath], program: engineProgram)
+        relaunchApp(["/usr/bin/open", Bundle.main.bundlePath])
     }
 
     @objc private func openReleaseNotes(_ sender: NSMenuItem) {
@@ -1824,12 +1712,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     }
 
     /// The file `v2t config` reported, else the engine's own rule: an inherited
-    /// V2T_CONFIG, else the baked one if it exists, else home/config.toml.
+    /// V2T_CONFIG, else home/config.toml.
     private var editableConfigFile: URL {
         if let configFile { return configFile }
-        let baked = (Bundle.main.object(forInfoDictionaryKey: "V2TConfig") as? String)
-            .flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
-        let custom = ProcessInfo.processInfo.environment["V2T_CONFIG"] ?? baked
+        let custom = ProcessInfo.processInfo.environment["V2T_CONFIG"]
         return custom.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             ?? home.appendingPathComponent("config.toml")
     }
@@ -1838,11 +1724,11 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     /// template first when there is no file yet.
     @objc private func editConfig() {
         let file = editableConfigFile
-        if !FileManager.default.fileExists(atPath: file.path), let program = engineProgram {
+        if !FileManager.default.fileExists(atPath: file.path) {
             let initialise = Process()
-            initialise.executableURL = URL(fileURLWithPath: program.path)
-            initialise.arguments = program.prefix + ["config", "--init"]
-            initialise.environment = engineEnvironment(program)
+            initialise.executableURL = engineProgram
+            initialise.arguments = ["config", "--init"]
+            initialise.environment = engineEnvironment
             initialise.standardOutput = FileHandle.nullDevice
             try? initialise.run()
             initialise.waitUntilExit()
@@ -1873,7 +1759,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             if self.externalEngine.isStale { self.takeOverExternalEngine() }
             else { self.start() }
         }
-        appState.installEngine = { [weak self] in self?.runEngineInstall() }
         appState.setStartAtLogin = { [weak self] enabled in
             guard let self else { return }
             _ = LoginItem.setEnabled(enabled) { self.appendLog($0) }
@@ -1910,10 +1795,10 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         appState.importLegacyHistory = { [weak self] done in
             // whenever the JSONL is there: the import is incremental (meta.legacy_offset), so it also
             // takes lines an older engine appended since, and retries one that was cut short
-            guard let self, let program = self.engineProgram,
+            guard let self,
                   FileManager.default.fileExists(atPath: self.home.appendingPathComponent("history/transcriptions.jsonl").path)
             else { done(); return }
-            let environment = self.engineEnvironment(program)
+            let (program, environment) = (self.engineProgram, self.engineEnvironment)
             DispatchQueue.global(qos: .userInitiated).async {
                 // reading the history creates the database and imports the JSONL, which stays
                 _ = Self.engineJSON(program, ["history", "--last", "1", "--json"], environment)
@@ -1921,8 +1806,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             }
         }
         appState.agentsCommand = { [weak self] arguments, done in
-            guard let self, let program = self.engineProgram else { done(nil); return }
-            let environment = self.engineEnvironment(program)
+            guard let self else { done(nil); return }
+            let (program, environment) = (self.engineProgram, self.engineEnvironment)
             DispatchQueue.global(qos: .userInitiated).async {
                 let result = Self.engineJSON(program, ["agents"] + arguments + ["--json"], environment)
                 DispatchQueue.main.async { done(result) }
@@ -1931,7 +1816,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     }
 
     /// A first launch (no config.toml and no history yet), or one that quit mid-setup,
-    /// opens the onboarding. New installs use Python's default per-app cleanup (skipping
+    /// opens the onboarding. New installs use the engine's default per-app cleanup (skipping
     /// terminals, code editors and coding agents for speed); onboarding lets users switch.
     private func beginOnboardingIfNew() {
         let defaults = UserDefaults.standard
@@ -1986,10 +1871,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         // behind a live hotkey (#244) as loading, as before the hotkey went live first
         let windowPhase = phase == "idle" && status["stt_loading"] as? Bool == true ? "loading-stt" : phase
         assign(\.phase, windowPhase)
-        assign(\.engineInstalled, engineProgram != nil)
-        assign(\.installingEngine, installingEngine)
-        assign(\.engineInstallStatus, engineInstallStatus)
-        assign(\.engineInstallError, engineInstallError)
         assign(\.startAtLogin, LoginItem.isEnabled())
         assign(\.microphone, microphoneGranted)
         assign(\.accessibility, AXIsProcessTrusted())
@@ -2083,58 +1964,6 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         render()
     }
 
-    @objc private func installEngineFromMenu() { runEngineInstall() }
-
-    private func runEngineInstall() {
-        guard !installingEngine else { return }
-        if engineProgram != nil {
-            engineInstallError = nil
-            rendered = ""
-            render()
-            return
-        }
-        installingEngine = true
-        engineInstallError = nil
-        engineInstallStatus = "Preparing engine install…"
-        rendered = ""
-        render()
-        appendLog("installing voice2text engine from menu app")
-        let logPath = home.appendingPathComponent("run/v2t.log").path
-        EngineInstaller.run(
-            logPath: logPath,
-            onProgress: { [weak self] status in
-                guard let self else { return }
-                self.engineInstallStatus = status
-                self.rendered = ""
-                self.render()
-            },
-            onComplete: { [weak self] error in
-                guard let self else { return }
-                self.installingEngine = false
-                if let error {
-                    self.engineInstallError = error
-                    self.appendLog("engine install failed: \(error)")
-                } else if self.engineProgram == nil {
-                    let message = "Install finished, but v2t was not found in ~/.local/share/uv/tools/voice2text."
-                    self.engineInstallError = message
-                    self.appendLog(message)
-                } else {
-                    self.engineInstallError = nil
-                    self.engineInstallStatus = ""
-                    self.appendLog("voice2text engine installed")
-                    if self.phase == "no-engine" { self.phase = "off" }
-                    self.configDate = nil
-                    self.runConfig([])
-                    let granted = self.microphoneGranted && AXIsProcessTrusted()
-                    if granted && self.externalEngine == .none && self.engine == nil {
-                        self.start()
-                    }
-                }
-                self.rendered = ""
-                self.render()
-            }
-        )
-    }
     @objc private func openFeedback() {
         if let url = URL(string: "https://github.com/lucharo/voice2text/issues/new") { NSWorkspace.shared.open(url) }
     }

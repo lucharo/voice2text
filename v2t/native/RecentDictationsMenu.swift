@@ -223,8 +223,8 @@ final class LivePasteboardClient: RecentPasteboardClient {
 }
 
 /// Pastes a chosen dictation at the cursor while preserving the user's clipboard
-/// (matching `v2t/app.py`'s `CLIPBOARD_RESTORE_S = 2.0`), or copies it directly (#225).
-/// Coordinates bidirectionally with the Python engine via an exclusive `flock(2)` lease
+/// (after as long as the engine waits), or copies it directly (#225).
+/// Coordinates bidirectionally with the engine via an exclusive `flock(2)` lease
 /// on `V2T_HOME/run/clipboard.lock` held from snapshot through clipboard restore.
 final class RecentDictationsPaster {
     static let clipboardRestoreDelay: TimeInterval = 2.0
@@ -334,7 +334,7 @@ final class RecentDictationsPaster {
 
     /// Attempts a non-blocking exclusive `flock(2)` on `clipboardLockURL`.
     /// Returns: `fd >= 0` when acquired, `-1` when no lock file is configured or open fails,
-    /// or `nil` when another process (e.g. the Python engine) currently holds the lease.
+    /// or `nil` when another process (e.g. the engine) currently holds the lease.
     private func tryAcquireClipboardLock() -> Int32? {
         guard let url = clipboardLockURL() else { return -1 }
         try? FileManager.default.createDirectory(

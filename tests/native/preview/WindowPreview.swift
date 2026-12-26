@@ -81,7 +81,6 @@ final class Shots {
         let models = json["models"] as? [String: Any] ?? [:]
         // as Voice2TextMenu.syncAppState maps `v2t config --json`
         state.phase = phase
-        state.engineInstalled = true
         state.microphone = true
         state.accessibility = true
         state.startAtLogin = true

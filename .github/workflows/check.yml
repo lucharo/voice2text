@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: zsh tests/release-tag-check.zsh
-      - run: xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/*.swift v2t/native/dictionary/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework Carbon -framework CloudKit -framework CoreAudio -framework Security -framework ServiceManagement -framework SwiftUI
+      - run: xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos14.0" v2t/native/*.swift v2t/native/dictionary/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework Carbon -framework CloudKit -framework CoreAudio -framework Security -framework ServiceManagement -framework SwiftUI
       - name: The Mac app's iCloud dictionary sync, against an in-memory iCloud
         run: zsh tests/native/run.zsh
       - name: What needs a Mac (engine/, V2TMac), without the speech model's files
