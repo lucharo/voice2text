@@ -76,9 +76,7 @@ def _ollama_runner_mb() -> float | None:
 
 
 def _machine() -> dict:
-    if str(grid.REPO) not in sys.path:
-        sys.path.insert(0, str(grid.REPO))
-    from v2t import bench
+    import bench
 
     info = bench.machine_info()
     state = bench.machine_state(info)
@@ -98,9 +96,7 @@ def _machine() -> dict:
 
 
 def _memory(engine: str, url: str | None = None, model_id: str | None = None) -> dict:
-    if str(grid.REPO) not in sys.path:
-        sys.path.insert(0, str(grid.REPO))
-    from v2t import bench
+    import bench
 
     pid = os.getpid()
     peak = bench.peak_memory_gb(
@@ -134,7 +130,8 @@ def _record_model_text(cleaner) -> list[str]:
 def run(args) -> None:
     sys.path.insert(0, str(grid.REPO))
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    from v2t import backends, bench, config
+    import bench
+    from v2t import backends, config
 
     cfg = config.load()
     vocabulary, replacements = config.read_dictionary()
@@ -334,9 +331,7 @@ def _load_cell(runs: list[dict]) -> str:
 def _machine_cell(runs: list[dict]) -> str:
     if not runs:
         return "–"
-    if str(grid.REPO) not in sys.path:
-        sys.path.insert(0, str(grid.REPO))
-    from v2t import bench
+    import bench
 
     seen: list[str] = []
     for r in runs:

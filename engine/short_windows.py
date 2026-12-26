@@ -1,6 +1,6 @@
 """Pack Parakeet's encoder with the 5 s and 8 s windows, all but its weights, for `ShortWindows.swift`.
 
-    python engine/short_windows.py ENCODER
+    uv run python engine/short_windows.py ENCODER
 
 ENCODER is the folder `v2t.coreml_windows.ensure_short_encoder()` returns. Make it on macOS 15, the oldest that runs these
 windows; macOS 27 writes the same program under a newer version number. Its weights are the downloaded

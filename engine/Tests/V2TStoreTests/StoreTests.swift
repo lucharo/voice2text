@@ -3,7 +3,7 @@ import Testing
 
 @testable import V2TStore
 
-/// golden.json holds what v2t's Python does with the same made-up files (golden_store.py).
+/// golden.json holds what 0.9.1, the last version in Python, did with the same made-up files.
 struct Golden: Decodable {
   struct Dictionary: Decodable {
     struct Text: Decodable { let spoken: String, written: String, fired: [String] }

@@ -33,7 +33,7 @@ import wave
 from datetime import date
 from pathlib import Path
 
-from . import backends, config
+from v2t import backends, config
 
 STT_MODELS = [
     "parakeet-coreml:FluidInference/parakeet-tdt-0.6b-v3-coreml",
@@ -334,15 +334,14 @@ def ollama_runner_gb() -> float | None:
     return round(sum(sizes), 3) if any(sizes) else None
 
 
-_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+_FOLDER = str(Path(__file__).resolve().parent)
 
 
 def _probe_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Subprocess environment ensuring this checkout's `v2t` (including `v2t.bench`,
-    excluded from installed wheels) is importable regardless of cwd."""
+    """Subprocess environment in which `bench` is importable regardless of cwd."""
     env = dict(os.environ)
     existing = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{_REPO_ROOT}{os.pathsep}{existing}" if existing else _REPO_ROOT
+    env["PYTHONPATH"] = f"{_FOLDER}{os.pathsep}{existing}" if existing else _FOLDER
     if extra:
         env.update(extra)
     return env
@@ -507,7 +506,7 @@ def cold_coreml_load_s(model: str = "") -> float | None:
     """
     if platform.system() != "Darwin":
         return None
-    from . import coreml
+    from v2t import coreml
 
     repo = model or coreml.COREML_REPO
     if repo not in (coreml.COREML_REPO, coreml.BARK_PRO_REPO):
@@ -650,7 +649,7 @@ def _run_isolated(worker_args: list[str]) -> dict | None:
     with tempfile.TemporaryDirectory(prefix="v2t-bench-worker-") as tmp:
         out_path = Path(tmp) / "result.json"
         proc = subprocess.run(
-            [sys.executable, "-m", "v2t.bench", *worker_args, "--_worker-out", str(out_path)],
+            [sys.executable, __file__, *worker_args, "--_worker-out", str(out_path)],
             env=_probe_env(),
             check=False,
         )
@@ -672,7 +671,7 @@ def _measure_fresh_warm_load_stt(spec: str) -> float | None:
         out_path = Path(tmp) / "warm.json"
         probe = (
             "import json, sys, time; from pathlib import Path; "
-            "from v2t import backends, bench; "
+            "import bench; from v2t import backends; "
             "t0 = time.perf_counter(); m = backends.make_stt(sys.argv[1], sys.argv[2], short_windows=True); "
             "bench._init_stt_model(m); s = time.perf_counter() - t0; "
             "getattr(m, 'close', lambda: None)(); "
@@ -697,7 +696,7 @@ def measure_warm_load_cleanup(spec: str, url: str = "http://localhost:11434") ->
         out_path = Path(tmp) / "warm.json"
         probe = (
             "import json, sys, time; from pathlib import Path; "
-            "from v2t import backends, bench; "
+            "import bench; from v2t import backends; "
             "t0 = time.perf_counter(); c = backends.make_cleanup(sys.argv[1], sys.argv[2], sys.argv[3]); "
             "bench._init_cleanup_model(c, sys.argv[3]); s = time.perf_counter() - t0; "
             "Path(sys.argv[4]).write_text(json.dumps({'load_warm': s}))"

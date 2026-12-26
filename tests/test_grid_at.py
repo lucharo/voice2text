@@ -1,6 +1,7 @@
 """`grid.py race` with `<system>@<git ref>`: a system through v2t's code at an older commit."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,13 +14,27 @@ sys.path.insert(0, str(ROOT / "utils/asr_grid"))
 import grid  # noqa: E402
 
 
-def head_sha() -> str:
-    return subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
-    ).stdout.strip()
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
 class AtRefTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        """A repository whose one commit holds the installed v2t, as this one's did up to 0.9.1."""
+        import v2t
+
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.repo = Path(folder.name)
+        shutil.copytree(Path(v2t.__file__).parent, cls.repo / "v2t", ignore=shutil.ignore_patterns("__pycache__", "native"))
+        git(cls.repo, "init", "-q")
+        git(cls.repo, "add", "v2t")
+        git(cls.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "v2t")
+        repo = mock.patch.object(grid, "REPO", cls.repo)
+        repo.start()
+        cls.addClassCleanup(repo.stop)
+
     def test_a_ref_needs_a_throwaway_v2t_home(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("V2T_HOME", None)
@@ -33,7 +48,7 @@ class AtRefTest(unittest.TestCase):
             again = grid.v2t_at("HEAD")
 
             coreml = __import__(f"{name}.coreml", fromlist=["CoreMLParakeet"])
-            self.assertEqual(name, f"v2t_{head_sha()[:12]}")
+            self.assertEqual(name, f"v2t_{git(self.repo, 'rev-parse', 'HEAD')[:12]}")
             self.assertEqual(again, name)
             self.assertEqual(Path(coreml.__file__).parent, Path(home) / "v2t-at" / name)
             self.assertTrue(hasattr(coreml, "CoreMLParakeet"))
@@ -42,7 +57,6 @@ class AtRefTest(unittest.TestCase):
     def test_both_versions_read_array_memory_once_both_are_loaded(self):
         import numpy as np
 
-        sys.path.insert(0, str(ROOT))
         from v2t import backends
 
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"V2T_HOME": home}):

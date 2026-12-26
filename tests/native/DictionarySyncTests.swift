@@ -174,7 +174,7 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
 
 @MainActor func replacementsApplyInTheMacsOrder() throws {
   // "á" written as "a" and a combining accent: two scalars, as Python's len counts it, so "á b" is the longer heard
-  // side; tests/test_smoke.py checks the Mac gives the same text for these lines
+  // side; 0.9.1 gave the same text for these lines
   let (_, file, _) = try fixture("b cd => Y\na\u{301} b => X\n", cloud: nil)
   let dictionary = PersonalDictionary(file: file, writer: "app")
 
