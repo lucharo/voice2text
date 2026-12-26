@@ -11,7 +11,7 @@ A `v2t/….py` named in a comment is from 0.9.1, the last version in Python (`gi
 | `V2TCore` | what every engine needs: the two model protocols, downloading a model, decoding, the dictionary's words, cleaning a dictation | Foundation |
 | `V2TStore` | the settings, dictionary and history, the last recordings, and what the running engine says it does | Foundation, SQLite |
 | `V2TDictation` | from a key press to the pasted text: `Engine`, which the program runs | Foundation |
-| `V2TCommands` | the `v2t` commands: `history`, `dictionary`, `config`, `status`, `stop`, `agents`, `transcribe`, `serve` and `update` | Foundation, [ArgumentParser](https://github.com/apple/swift-argument-parser) |
+| `V2TCommands` | the `v2t` commands: `run`, `setup`, `menubar`, `service`, `history`, `dictionary`, `config`, `status`, `stop`, `agents`, `transcribe`, `serve` and `update` | Foundation, [ArgumentParser](https://github.com/apple/swift-argument-parser) |
 | `V2TMac` | Parakeet v3, Bark 3.0 Pro and Cohere Nano on Core ML, Apple Intelligence, hearing the hotkey and the microphone, pasting, pausing music | Apple's frameworks |
 | [`V2TMLXCleanup` and `V2TMLXSpeech`](mlx), a package of their own | Qwen3.5 cleanup and Qwen3-ASR on the GPU | MLX |
 | [`v2t`](mlx/Sources/v2t), in that package too | the program the Mac app starts: it picks the models and runs a command or, given none, `V2TDictation.Engine`. `v2t agents` reads the skills from the app's Resources or from beside a standalone program | all of them |

@@ -9,7 +9,10 @@ The [Mac app includes `v2t`](../getting-started.md#install-and-dictate). Use `v2
 
 | Command | Purpose |
 | --- | --- |
-| [`v2t`](#v2t) | Run push-to-talk dictation |
+| [`v2t` or `v2t run`](#v2t) | Run push-to-talk dictation |
+| [`setup`](#setup) | Choose speech and cleanup models |
+| [`menubar`](#menubar) | Open Voice2Text |
+| [`service`](#service) | Start or stop the app and set Start at Login |
 | [`transcribe`](#transcribe) | Transcribe audio or video files |
 | [`serve`](#serve) | Serve the transcription model over OpenAI's API on `127.0.0.1` |
 | [`history`](#history) | Read or search past transcriptions |
@@ -24,7 +27,30 @@ The [Mac app includes `v2t`](../getting-started.md#install-and-dictate). Use `v2
 
 Run `v2t` alone to dictate without the menu app. Hold **Fn**, speak and let go. **Ctrl+C** stops the engine. Only one dictation engine can run at a time.
 
-Set the hotkey, speech model and cleanup in [config.toml](config.md) or with `v2t config set`. To start with another file, run `V2T_CONFIG=work.toml v2t`. To start at login, use **Start at Login** in the app.
+`v2t run` does the same. Both read [config.toml](config.md). `--config work.toml` selects another file. The other options override settings for this run only: the engine won't write the file or pick up edits to it until it restarts.
+
+| Option | Effect |
+| --- | --- |
+| `--model` or `--backend` | Choose a [speech model](#transcribe) |
+| `--cleanup-engine` | Use `mlx`, `ollama` or `apple` |
+| `--cleanup-model` | Choose a model from `v2t run --help` |
+| `--no-cleanup` | Skip cleanup |
+| `--casual` or `--strict` | Choose light or restructuring cleanup |
+| `--pause-music` | Pause music while recording |
+
+## setup { #setup }
+
+`v2t setup` asks which speech model to use and whether to clean up dictations. If Ollama is installed you can choose it instead of MLX. It asks before changing an existing file. For defaults without questions use `v2t config --init`.
+
+## menubar { #menubar }
+
+`v2t menubar`, `v2t menubar install` and `v2t menubar open` open the installed app or print the installation command. `v2t menubar build` points to the build script in the repository.
+
+## service { #service }
+
+`v2t service install` turns on **Start at Login**. macOS may ask you to approve Voice2Text in **System Settings → General → Login Items**. `v2t service uninstall` turns it off.
+
+`v2t service start` opens the app with dictation on. `v2t service stop` quits it and its engine, leaving a separate Terminal engine alone. `v2t service status` reports what's running and whether the app starts at login.
 
 ## transcribe { #transcribe }
 
@@ -45,6 +71,21 @@ v2t transcribe --clean meeting.mp4 > notes.txt
 Both `transcribe` and `serve` read 16-bit PCM WAV at 16 kHz directly. For other audio and video, install `ffmpeg` (`brew install ffmpeg`). `--model` and `--backend` are aliases. Use one, not both. Either also accepts a [listed full model ID or backend](config.md#transcription-backends). `parakeet-coreml` selects Parakeet v3. An unknown model on the command line is an error.
 
 In a terminal, `transcribe` prints the result and copies it to the clipboard. Redirected output is plain text without a clipboard copy. With several files each result starts with `# filename`. Dictionary replacements apply with cleanup on or off. Choose at most one of `--casual` and `--strict`.
+
+## From Python { #python }
+
+Install with `uv add voice2text` or `pip install voice2text` on Python 3.11 or later.
+
+```python
+from v2t import Engine, transcribe
+
+text = transcribe("memo.m4a")
+with Engine() as engine:
+    first = engine.transcribe("one.wav")
+    second = engine.transcribe("two.m4a", clean=True)
+```
+
+`transcribe` starts a local [server](#serve) for one file. `Engine` reuses the loaded model until the block ends. Both accept `model=` with the same choices as `--model` above. You get a string or a `v2t.EngineError`. Neither writes history or changes the clipboard.
 
 ## serve { #serve }
 
