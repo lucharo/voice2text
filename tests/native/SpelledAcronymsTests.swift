@@ -1,8 +1,8 @@
 import Foundation
 
 // The iPhone's port of the Mac engine's spelled-acronym joining (v2t/native/dictionary/SpelledAcronyms.swift),
-// checked against the Python tests' own cases (tests/test_smoke.py: test_join_spelled_acronyms and
-// test_a_spelled_replacement_matches_spaced_lowercase_and_dotted_text), so the two cannot drift apart.
+// checked against the cases of 0.9.1's own tests (test_join_spelled_acronyms and
+// test_a_spelled_replacement_matches_spaced_lowercase_and_dotted_text), so that it stays as it was.
 // Built and run by tests/native/run.zsh.
 
 @main struct SpelledAcronymsTests {

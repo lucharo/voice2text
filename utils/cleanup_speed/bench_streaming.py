@@ -37,9 +37,10 @@ from pathlib import Path
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "utils/asr_grid"))
 
-from v2t import backends, bench, config, coreml  # noqa: E402
+import bench  # noqa: E402
+from v2t import backends, config, coreml  # noqa: E402
 
 HISTORY = Path.home() / ".v2t/history/history.sqlite"
 OUT = Path.home() / ".v2t/eval/cleanup-stream"

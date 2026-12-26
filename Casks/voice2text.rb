@@ -4,7 +4,6 @@
 #   brew trust --tap lucharo/voice2text && brew trust --cask lucharo/voice2text/voice2text
 #   brew tap lucharo/voice2text https://github.com/lucharo/voice2text.git
 #   brew install --cask voice2text
-# The app is only the native shell; the engine is `uv tool install voice2text`.
 # `scripts/release-macos.sh --publish` rewrites version and sha256 on every
 # release.
 cask "voice2text" do
@@ -16,14 +15,13 @@ cask "voice2text" do
   desc "Menu-bar app for v2t, local push-to-talk voice-to-text"
   homepage "https://github.com/lucharo/voice2text"
 
-  depends_on macos: :ventura
+  depends_on macos: :sonoma
   depends_on arch: :arm64
 
   app "Voice2Text.app"
+  binary "#{appdir}/Voice2Text.app/Contents/MacOS/v2t"
 
   caveats <<~EOS
-    Voice2Text.app is only the menu-bar shell. Install the engine once:
-      uv tool install --python 3.13 --compile-bytecode voice2text
-    then start it from the menu bar and grant Microphone and Accessibility.
+    Open Voice2Text and grant Microphone and Accessibility.
   EOS
 end

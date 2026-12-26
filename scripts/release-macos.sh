@@ -5,9 +5,9 @@
 #
 # Produces build/release/Voice2Text-<version>.zip: the Developer ID-signed,
 # notarised, stapled Voice2Text.app for other Macs, with the provisioning profile
-# that lets it sync the dictionary through iCloud (assets/macos, #190). The engine is not inside;
-# the shell runs the `uv tool install voice2text` interpreter of whoever
-# launches it, so a managed Mac with no signing identity can still run it.
+# that lets it sync the dictionary through iCloud (assets/macos, #190), with the engine
+# inside. Beside it, the engine as a PyPI package (dist/), for those who
+# `uv tool install voice2text` and for updating from 0.9.1 and older.
 #
 # The identity is auto-detected from the login keychain and can be pinned:
 #   V2T_SIGNING_IDENTITY   "Developer ID Application: ..."
@@ -105,23 +105,21 @@ notarize() {
   xcrun stapler staple "$staple_target"
 }
 
-# 1. Portable bundle: no baked user paths, Developer ID, hardened runtime,
-#    audio-input and iCloud entitlements, embedded provisioning profile, secure
-#    timestamp (`v2t menubar build`).
+# 1. The app with its engine: Developer ID, hardened runtime, audio-input and
+#    iCloud entitlements, embedded provisioning profile, secure timestamp.
 mkdir -p "$release_dir"
 /bin/rm -f -- "$release_dir/$app_name-$version".zip "$release_dir/$app_name-$version".dmg "$release_dir"/*.notary.json
-uv run v2t menubar build "$app_dir" --identity "$app_identity" --provisioning-profile "$profile"
+python3 scripts/build_app.py app "$app_dir" --identity "$app_identity" --provisioning-profile "$profile"
 built_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_dir/Contents/Info.plist")"
 if [[ "$built_version" != "$version" ]]; then
-  echo "pyproject.toml says $version but the bundle says $built_version; run 'uv sync' so the installed package matches." >&2
+  echo "pyproject.toml says $version but the bundle says $built_version." >&2
   exit 1
 fi
-for key in V2THome V2TPythonExecutable V2TConfig; do
-  if /usr/libexec/PlistBuddy -c "Print :$key" "$app_dir/Contents/Info.plist" >/dev/null 2>&1; then
-    echo "Info.plist bakes $key; a release bundle must carry no user paths." >&2
-    exit 1
-  fi
-done
+engine_version="$("$app_dir/Contents/MacOS/v2t" --version)"
+if [[ "$engine_version" != "v2t $version" ]]; then
+  echo "The engine in the bundle says '$engine_version', not 'v2t $version'." >&2
+  exit 1
+fi
 
 # 2. Notarise the app (submitted as a zip), staple the ticket into the bundle,
 #    then zip the stapled bundle: that zip is the release asset.
@@ -141,6 +139,10 @@ hdiutil create -volname "$app_name" -srcfolder "$dmg_stage" -ov -format UDZO "$f
 /bin/rm -rf -- "$dmg_stage"
 codesign --force --sign "$app_identity" --timestamp "$final_dmg"
 notarize "$final_dmg" "$final_dmg"
+
+# 2c. The PyPI package, from the notarised app, so that both hold the same program.
+/bin/rm -rf -- "$repo_root/dist"
+python3 scripts/build_app.py wheel "$app_dir" "$repo_root/dist"
 
 # 3. Verification: every check prints its verdict; a failure stops the release.
 echo "--- verification"
@@ -223,7 +225,7 @@ if [[ "$publish" == true ]]; then
     if [[ ! -s "$notes" ]]; then
       echo "Release $version of voice2text." > "$notes"
     fi
-    printf '\n---\n\nNotarised Developer ID build of %s.\n\n- **One-line Mac install:** `curl -fsSL https://v2t.luischav.es/install.sh | sh`\n- **Direct download:** open `Voice2Text-%s.dmg`, drag **Voice2Text** to Applications, and open it (setup installs the local engine automatically).\n- **Homebrew:** `brew install --cask %s` + `uv tool install --upgrade --python 3.13 --compile-bytecode voice2text`\n' "$head_sha" "$version" "$cask_token" >> "$notes"
+    printf '\n---\n\nNotarised Developer ID build of %s.\n\n- **One-line Mac install:** `curl -fsSL https://v2t.luischav.es/install.sh | sh`\n- **Direct download:** open `Voice2Text-%s.dmg`, drag **Voice2Text** to Applications, and open it.\n- **Homebrew:** `brew install --cask %s`\n\nIt needs an Apple silicon Mac on macOS 14 or later.\n' "$head_sha" "$version" "$cask_token" >> "$notes"
     gh release create "$tag" --repo "$gh_repo" --verify-tag --title "voice2text $version" --notes-file "$notes"
   fi
   # The tag is proven to be HEAD, so replacing the asset only ever rebuilds the same source.

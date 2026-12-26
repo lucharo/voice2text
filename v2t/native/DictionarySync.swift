@@ -20,7 +20,7 @@ import Security
 ///   what the merge read; otherwise the pass starts again on the new text.
 /// - The Mac has no learned words: the `LearnedWords` record is never read or written here.
 /// - Only a build carrying the CloudKit entitlement (the Developer ID release, with its provisioning profile) can
-///   use iCloud; any other build (`v2t menubar install`, ad hoc) says so and never touches CloudKit, which would
+///   use iCloud; any other build (`just app`) says so and never touches CloudKit, which would
 ///   end the process for a missing entitlement.
 @MainActor final class DictionarySync {
   enum Status: Equatable {

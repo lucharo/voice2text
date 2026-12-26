@@ -7,8 +7,9 @@ The steps are on the public maintainer page (`docs/public/maintainers/index.md`)
 ## Does publication happen in CI?
 
 **Short answer:** The `release.yml` workflow now handles publication after a `v<version>` tag
-push, with no manual approval step (the `release` environment accepts only `v*` tags, since 2026-10-06). It publishes the engine to PyPI, then signs,
-notarises and publishes the Mac app and updates the Homebrew cask.
+push, with no manual approval step (the `release` environment accepts only `v*` tags, since 2026-10-06). It signs and notarises the Mac app, publishes the ZIP and disk image on GitHub and updates the Homebrew cask.
+The PyPI wheel contains the same Swift engine and goes last: versions up to 0.9.1 ask PyPI whether to download the app.
+The trusted publisher is still `release.yml` in the `release` environment.
 
 **Correction (2026-09-28):** the earlier answer said CI only validates and builds. Version 0.4.1
 adds a publication workflow, but that release was published from the personal Mac. Before the
@@ -56,9 +57,9 @@ test the actual endpoint again before treating a later error as the same outage.
 ## Can we release from the Mac when CI setup is blocked?
 
 **Short answer:** Yes, with publication authorised and the release source fixed to a clean commit.
-Publish and verify the engine first, then use the signed Mac app release path in the
-[release script](../scripts/release-macos.sh). The script without `--publish` only builds,
-signs, notarises and verifies; GitHub publication and the cask update remain outstanding.
+Use the [release script](../scripts/release-macos.sh). Without `--publish` it builds, signs, notarises and verifies,
+and makes the wheel in `dist/`. With `--publish` it also publishes the GitHub release and rewrites the cask.
+Commit and verify the cask before publishing the wheel. The script does not upload to PyPI.
 
 For 0.4.1, signing failed with `errSecInternalComponent` in the agent's background session but
 succeeded when the user ran the same build in a normal terminal. After that handoff, we published
@@ -75,6 +76,8 @@ _Created: 2026-09-28 · Updated: 2026-09-28 · Verified: 2026-09-28 · Scope: v0
 the terminal workaround is an observed result, not a diagnosis of every signing error._
 
 ## Menu app signing, as the README described it before the docs site
+
+Historical instructions for the separate Python engine, not the release procedure for 0.10.0 or later.
 
 Both routes produce the same bundle, signed with hardened runtime plus the audio-input
 entitlement. The cask ships a build signed with a `Developer ID Application` certificate and

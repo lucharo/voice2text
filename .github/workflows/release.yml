@@ -1,8 +1,9 @@
 name: release
 
-# Pushing a v<version> tag publishes that version: the engine to PyPI (trusted
-# publishing, no token) and the notarised menu app to the GitHub Release, then
-# commits the rewritten cask to main. Both jobs run in the `release`
+# Pushing a v<version> tag publishes that version: the notarised Mac app to the
+# GitHub Release, the rewritten cask to main, then the engine in that app to PyPI
+# (trusted publishing, no token). PyPI comes last: up to 0.9.1 v2t asks it whether
+# there is a newer one, and then downloads the app. Both jobs run in the `release`
 # environment, which only `v*` tags may deploy to; there is no manual approval
 # step, so pushing the tag is the release decision. One-time setup: scripts/ci-signing-secrets.sh and a PyPI trusted
 # publisher (see scripts/release-macos.sh).
@@ -19,47 +20,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  pypi:
-    runs-on: ubuntu-latest
-    environment: release
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-        with:
-          python-version: "3.12"
-      - name: Tag matches pyproject version
-        run: |
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -n 1)"
-          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but pyproject says $version"; exit 1; }
-      - run: uv lock --check
-      - run: uv build
-      - run: uvx twine check dist/*
-      - name: Preserve the distributions being published
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: pypi-distributions
-          path: dist/*
-          if-no-files-found: error
-      - name: Publish with trusted-publisher attestations
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
-
   macos:
-    needs: pypi
-    runs-on: macos-latest
+    runs-on: macos-26
     environment: release
     permissions:
       contents: write
-    env:
-      UV_FROZEN: "1"  # the script's `uv run` must not rewrite uv.lock and dirty the checkout
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
-        with:
-          python-version: "3.12"
+      - name: Tag matches pyproject version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -n 1)"
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but pyproject says $version"; exit 1; }
       - name: Import the Developer ID identity into a throwaway keychain
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
@@ -79,7 +52,6 @@ jobs:
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
-      - run: uv sync --frozen
       - name: Sign, notarise, publish
         env:
           ASC_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
@@ -87,6 +59,12 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           GH_TOKEN: ${{ github.token }}
         run: scripts/release-macos.sh --publish
+      - name: Keep the package for PyPI
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pypi-distributions
+          path: dist/*
+          if-no-files-found: error
       - name: Commit the cask to main
         run: |
           # Carry only the version and sha256 lines onto main's own cask.
@@ -106,3 +84,17 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+  pypi:
+    needs: macos
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pypi-distributions
+          path: dist
+      - name: Publish with trusted-publisher attestations
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1

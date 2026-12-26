@@ -69,7 +69,7 @@ when contributing to the grid.
 - **Cold and warm load:** for Core ML (`parakeet-coreml`), cold load runs a fresh subprocess with an isolated empty `HOME`/`TMPDIR` cache directory so Core ML prepares the Neural Engine from scratch without touching the model folder or the user's shared cache, and warm load is a fresh-process load from the warm cache. For MLX/Whisper/Ollama, cold load is fresh-process load plus the first-call compile/prefix-cache prefill, and warm load is a fresh-process load with caches warm (including Whisper's `ModelHolder` weight load and Ollama's server load call).
 - **Peak memory:** max of MLX's peak Metal allocation (`mx.get_peak_memory()`) and the kernel's peak physical footprint (`ledger_phys_footprint_peak`), or Ollama's runner process memory for `ollama:`.
 - STT inputs: short / medium / long clips synthesized with `say` and converted to 16 kHz mono with `afconvert` — no audio files to ship, fully reproducible.
-- Cleanup inputs: three filler-laden raw transcriptions (see `v2t/bench.py`).
+- Cleanup inputs: three filler-laden raw transcriptions in [`utils/asr_grid/bench.py`](../utils/asr_grid/bench.py), formerly [`v2t/bench.py`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/bench.py).
 - TTFT comes from streaming generation (mlx-lm or the Ollama HTTP API) and timing the first token.
 
 - These clips measure speed, load time and memory. Accuracy comes from the ASR grid ([`utils/asr_grid`](../utils/asr_grid/README.md)), which also records machine hardware, load time and peak memory per run; how to time fairly on a loaded Mac, and how to benchmark on an iPhone, are in [`internal/README.md`](../internal/README.md#benchmarks).
