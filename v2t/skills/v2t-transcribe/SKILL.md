@@ -2,7 +2,7 @@
 name: v2t-transcribe
 description: >
   Turn an audio or video file into text on-device with `v2t transcribe`
-  (voice2text — Parakeet on MLX, Apple Silicon). Use for any "transcribe this
+  (voice2text, Parakeet v3 on Core ML, Apple silicon). Use for any "transcribe this
   file/audio/recording/voice note" request, for one file or many, and whenever a
   task needs the text of a recording rather than the microphone. Covers the
   command forms, verbatim vs LLM cleanup, stdout/clipboard behaviour, history,
@@ -27,22 +27,18 @@ v2t transcribe "<file>" > notes.txt      # redirected: clean text, no clipboard 
 v2t transcribe a.m4a b.opus              # several files, each under a `# filename` heading
 v2t transcribe --clean "<file>"          # add the LLM cleanup pass (off by default)
 v2t transcribe --casual "<file>"         # cleanup, punctuation + fillers only (implies --clean)
-v2t transcribe --backend whisper "<f>"   # rare languages or heavy accents
-v2t transcribe --model <hf-repo> "<f>"   # a specific model for the chosen backend
+v2t transcribe --strict "<file>"         # cleanup with restructuring
+v2t transcribe --model cohere-nano "<file>"  # try another speech model
 ```
 
-Anything ffmpeg reads works: `.wav`, `.m4a`, `.mp3`, `.opus`, and video files.
+16-bit PCM WAV at 16 kHz needs no converter. Anything else ffmpeg reads works, including `.m4a`, `.mp3`, `.opus` and video. `--model` and `--backend` are aliases: choose one of `parakeet-v3-coreml`, `qwen3-asr`, `cohere-nano` or `bark-3.0-pro` (English only, macOS 15 or later). `--config PATH` selects another settings file.
 
 ## What to expect
 
-- **Verbatim by default.** Cleanup rewrites sentences, which is rarely wanted for someone else's
-  voice note — pass `--clean` only when the user wants tidied prose.
-- **Progress on stderr, transcript on stdout.** Each step prints live elapsed time, then a summary
-  line (`✓ 713 words in 11.4s · 19× realtime`). Capture stdout alone to get clean text.
-- **Speed.** Roughly 10–20× realtime with the default Parakeet backend on Apple Silicon — a
-  3½-minute voice note in about 11s, including a few seconds of model load. Whisper is slower.
+- **No cleanup by default.** Pass `--clean` only when the user wants tidied prose. By default, cleanup runs locally. If `cleanup.engine` is `ollama`, check `ollama.url` before sending text or dictionary terms to another machine.
+- **Progress on stderr, transcript on stdout.** Each file has a summary with its word count, processing time and speed relative to real time. Capture stdout alone to get plain text.
 - **One process, many files.** The model loads once per invocation, so pass every file to a single
-  command instead of looping or running parallel processes (it is GPU-bound either way).
+  command instead of looping or running parallel processes.
 - **History.** Every result is a row in `~/.v2t/history/history.sqlite` (table `transcriptions`)
   with its source path, unless the user set `save_history = false` in `~/.v2t/config.toml`.
 - **Recovering a cut dictation.** The app keeps the last 10 hotkey recordings under
@@ -53,9 +49,7 @@ Anything ffmpeg reads works: `.wav`, `.m4a`, `.mp3`, `.opus`, and video files.
 - **Reading it back.** `v2t history` lists recent entries with timings, `v2t history <term>` searches
   raw and clean text, `--json` re-emits rows. For anything else, `sqlite3` on the database:
   dictation rows also carry `device`, `loud_frac` and `outcome`, which is where a silent microphone shows.
-- **Dictionary.** Names and jargon in `~/.v2t/dictionary.txt` guide the cleanup pass (`--clean`) towards
-  the right spelling; only `heard => written` lines are deterministic, and those apply even without
-  cleanup. `v2t dictionary add <term>`. To turn a transcript's mishearings into entries and prove
+- **Dictionary.** Names and jargon in `~/.v2t/dictionary.txt` guide Parakeet v3 and the optional cleanup pass (`--clean`). Only `heard => written` lines are deterministic and they apply even without cleanup. `v2t dictionary add <term>`. To turn a transcript's mishearings into entries and prove
   they fire, follow the `v2t-dictionary` skill next to this one.
 
 Long recordings can take a while — run them in the background rather than blocking, and read the
@@ -65,11 +59,9 @@ summary line when they finish.
 
 | Symptom | Fix |
 |---|---|
-| `command not found: v2t` | `uv tool install --python 3.13 --compile-bytecode voice2text` (Apple Silicon only). `transcribe` needs ≥ 0.3.0; while PyPI lags, install from this checkout: `uv tool install --force .` |
-| Ran the repo's source but saw an older CLI | the global `v2t` is a separate install — `uv tool install --force .` after changing the source, or `uv run v2t …` from the repo root |
-| `FFmpeg is not installed` | `brew install ffmpeg` — both backends decode through it |
-| `whisper backend needs …` | `uv tool install --python 3.13 --compile-bytecode 'voice2text[whisper]'` (quote the brackets in zsh) |
-| `uv run v2t` outside this repo ran something else | with no project in cwd/parents, `uv run` execs the PATH copy — `cd` here first |
+| `command not found: v2t` | On Apple silicon with macOS 14 or later, open Voice2Text from Applications and check that `~/.local/bin` is on `PATH`. Without the app, `uv tool install voice2text` installs the same compiled engine. |
+| `v2t update` reports an old uv install | `uv tool install --upgrade voice2text`. To try a local `just app` build, use `build/Voice2Text.app/Contents/MacOS/v2t` directly. |
+| Missing ffmpeg | `brew install ffmpeg` for files other than 16-bit PCM WAV at 16 kHz |
 
 ## Beyond one file
 

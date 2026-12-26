@@ -46,12 +46,7 @@ Press **⌃⌥V** in any app — browsers and Electron apps included — or choo
 | **Strict** | Also restructure sentences more heavily |
 | **Off** | Skip the cleanup model (dictionary replacements and acronym joining still run) |
 
-Choose **By app**, **Off** or **Every app**, and the cleanup model, under **Models › Cleanup** in the Voice2Text window. New installs start with **By app** (see [Per-app cleanup](#per-app-cleanup)). Choose **Casual** or **Strict** under **More › Quick Settings**, or override for one terminal run:
-
-```bash
-v2t --strict
-v2t --no-cleanup
-```
+Choose **By app**, **Off** or **Every app**, and the cleanup model, under **Models › Cleanup** in the Voice2Text window. New installs start with **By app** (see [Per-app cleanup](#per-app-cleanup)). Choose **Casual** or **Strict** under **More › Quick Settings**, or set the mode in Terminal with `v2t config set cleanup.mode strict`. To turn cleanup off, use `v2t config set cleanup.enabled false`. [Reload the settings](reference/config.md#live-reload) after changing them in Terminal.
 
 ### Per-app cleanup { #per-app-cleanup }
 
@@ -73,7 +68,7 @@ Cleanup can still make mistakes. Casual mode uses a word guard that preserves sp
 
 ## Transcribe a file { #transcribe-a-file }
 
-File transcription requires [ffmpeg](https://ffmpeg.org/download.html) (`brew install ffmpeg`).
+v2t reads 16-bit PCM WAV files at 16 kHz directly. For other formats, install [ffmpeg](https://ffmpeg.org/download.html) (`brew install ffmpeg`).
 
 ```bash
 v2t transcribe memo.opus
@@ -81,7 +76,7 @@ v2t transcribe memo.opus > notes.txt
 v2t transcribe --clean memo.opus
 ```
 
-In a terminal, the first command prints the transcript and copies it to the clipboard. Redirecting output writes plain text without touching the clipboard. Any audio or video format supported by `ffmpeg` works. Long recordings are cut at quiet moments according to the backend: the default `parakeet-coreml` backend uses ~12 s cuts (15 s maximum window), `parakeet` (MLX) cuts files of 60 s or more into ~30 s pieces, `qwen3-asr` decodes in ~30 s pieces, and `whisper` decodes files whole.
+In a terminal, the first command prints the transcript and copies it to the clipboard. Redirecting output writes plain text without touching the clipboard. Any audio or video format supported by `ffmpeg` works. v2t cuts long recordings at quiet moments. To try another [speech model](engines.md#speech-engines) for just one file, run `v2t transcribe --model cohere-nano memo.opus`.
 
 Files skip LLM cleanup by default; `--clean` (or `--casual` / `--strict`) enables it. Dictionary replacements apply either way.
 
@@ -112,7 +107,7 @@ By default, v2t keeps the last 10 recordings under `~/.v2t/run/recordings/` (nam
 v2t transcribe ~/.v2t/run/last-recording.wav
 ```
 
-While you speak, v2t also saves the dictation to `~/.v2t/run/unfinished/` every 3 seconds, readable only by you and left out of Time Machine, and deletes it once it is text. If v2t or the Mac stops in the middle, what you had said is in your history after the next start. The file stays until the history has its text or until two tries gave no text.
+With history or audio retention on, v2t also saves the dictation to `~/.v2t/run/unfinished/` every 3 seconds, readable only by you and left out of Time Machine, and deletes it once it is text. If v2t or the Mac stops in the middle, v2t recovers it on the next start and adds it to history if enabled. The file stays until the history has its text or until two tries gave no text.
 
 Adjust `behavior.keep_audio_count`, or disable `behavior.save_history` or `behavior.keep_last_audio` in [config.toml](reference/config.md).
 
@@ -136,7 +131,7 @@ v2t config set transcription.favour_dictionary false
 
 ### iCloud sync across Mac, iPhone and iPad
 
-The signed menu app (Homebrew, the installer or the `.dmg`) syncs `dictionary.txt` with the iPhone and iPad app through your private, encrypted iCloud database (**More › Dictionary → Sync with iCloud**, on by default). Edits — by hand, by an agent, or via `v2t dictionary add` — upload within seconds while the menu app runs, and changes from other devices arrive within minutes. Each entry uses last-writer-wins, deletions sync too, and `#` comment lines stay local to the Mac. A self-compiled `v2t menubar install` build cannot use iCloud and notes this under **Dictionary**.
+The signed menu app (Homebrew, the installer or the `.dmg`) syncs `dictionary.txt` with the iPhone and iPad app through your private, encrypted iCloud database (**More › Dictionary → Sync with iCloud**, on by default). Edits — by hand, by an agent, or via `v2t dictionary add` — upload within seconds while the menu app runs, and changes from other devices arrive within minutes. Each entry uses last-writer-wins, deletions sync too, and `#` comment lines stay local to the Mac. The command alone does not sync with iCloud.
 
 ## Coding agents { #coding-agents }
 

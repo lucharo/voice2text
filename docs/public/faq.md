@@ -10,23 +10,19 @@ Check Microphone and Accessibility access for your terminal or **Voice2Text**, w
 
 If Fn opens the emoji picker, the menu's **Globe key** card opens that setting. To keep Fn for emoji, choose Right Command under **General › Dictation › Key** instead.
 
-## The install used Python 3.14
+## macOS 13 { #macos-13 }
 
-The default Core ML backend needs Python 3.11 to 3.13. Reinstall with:
-
-```bash
-uv tool install --reinstall --python 3.13 --compile-bytecode voice2text
-```
-
-## An update left the old engine
-
-The menu keeps offering the same update, or the microphone cannot be chosen and **Start with a phrase** does not switch on. `v2t update` then names an engine older than the menu app. The engine was installed at one version, as the Homebrew line in the release notes up to 0.8.2 did, and the app up to 0.9.0 cannot update such an engine. A newer app does when you click the update in its menu. With 0.9.0, or if the menu says the engine is still old, run this once, then choose **More › Restart v2t**:
+Stay on **0.9.1**. The new app needs macOS 14 or later. On an Apple silicon Mac with macOS 13, download `Voice2Text.dmg` from the [0.9.1 release](https://github.com/lucharo/voice2text/releases/tag/v0.9.1), drag the app to Applications and install its engine with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv tool install --upgrade --python 3.13 --compile-bytecode voice2text
+uv tool install --python 3.13 voice2text==0.9.1
 ```
 
-If you added packages of your own to it, name them in that command again with `--with`, or `--with-editable` for a folder.
+Open Voice2Text. You can ignore the notices that 0.10.0 is available and that the engine is still 0.9.1. They are expected on macOS 13.
+
+## Terminal still uses the old engine
+
+From 0.10.0 the app runs its own engine. Opening the app also points `v2t` in Terminal at that engine, unless Homebrew has linked it. If both are there, your `PATH` may find uv's older one first: run `uv tool uninstall voice2text`. If you use v2t without the app, run `uv tool install --upgrade voice2text`. If Terminal cannot find `v2t`, [check your path](getting-started.md#install-and-dictate). See [Update](getting-started.md#update) for how to go back to 0.9.1.
 
 ## It records, but does not paste
 
@@ -62,7 +58,7 @@ That is the default. With cleanup on, **By app** (`cleanup.per_app = true`) give
 
 ## Cleanup changed what I said
 
-Compare the raw and cleaned text with `v2t history --last 1 --raw`. Try casual mode or `v2t --no-cleanup`. Use a [dictionary replacement](guide.md#dictionary) for a recurring spelling error. Cleanup cannot guarantee word-for-word fidelity.
+Compare the raw and cleaned text with `v2t history --last 1 --raw`. Try casual mode or choose **Off** under **Models › Cleanup**. Use a [dictionary replacement](guide.md#dictionary) for a recurring spelling error. Cleanup cannot guarantee word-for-word fidelity.
 
 ## Permissions keep being requested
 
@@ -82,9 +78,9 @@ Up to 0.6.2, `v2t` left the Electron flag on until the app restarted, which coul
 
 ## Which model should I choose?
 
-Start with the defaults: Parakeet v3 for speech and Qwen3.5 0.8B for cleanup. They are the quickest, and they fit a 16 GB Mac comfortably. Pick Qwen3-ASR 1.7B when fewer mistakes matter more than the wait: on 90 of the maintainer's dictations, 2.5% of its words differed from Wispr Flow's transcript, against 5.2% for Parakeet v3, and it took about four times as long. Wispr Flow is a speech model too and makes its own mistakes, so read those as a comparison, not as exact error rates. Pick Bark 3.0 Pro if you only dictate in English. [Speech engines and hardware](engines.md) explains the choice, and which models the coming Swift engine will keep. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, with [every speech model on one Mac](benchmarks.md#frontier) on one chart, and [Configuration](reference/config.md) lists the available backends.
+Start with the defaults: Parakeet v3 for speech and v2t cleanup 0.8B. Try Cohere Nano in noise. Pick Qwen3-ASR 1.7B when fewer mistakes matter more than the wait: on 90 of the maintainer's dictations, 2.5% of its words differed from Wispr Flow's transcript, against 5.2% for Parakeet v3, and it took about four times as long. Wispr Flow is a speech model too and makes its own mistakes, so read those as a comparison, not as exact error rates. Pick Bark 3.0 Pro if you only dictate in English and have macOS 15 or later. [Speech engines and hardware](engines.md) explains the choice. [Where each model stands](benchmarks.md#landscape) shows the measured trade-offs, with [every speech model on one Mac](benchmarks.md#frontier) on one chart, and [Configuration](reference/config.md) lists the available backends.
 
-On a Mac with Apple Intelligence on, the **Cleanup** menu also offers **Apple Intelligence (on this Mac)**: on an M1 Pro it formatted best of the cleanup models (25.65% formatted WER against 28.24% for the default) and kept 99.21% of words, but took 1.19 s per clip against 0.17 s, and downloads nothing ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
+On a Mac with Apple Intelligence on, the **Cleanup** menu also offers **Apple Intelligence (on this Mac)**: on an M1 Pro it formatted best of the cleanup models (25.65% formatted WER against 28.24% for the previous default) and kept 99.21% of words, but took 1.19 s per clip against 0.17 s, and downloads nothing ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130)).
 
 <!-- FAQ dates: Created 2026-12-13; Updated 2026-12-14; Verified 2026-12-14 against utils/asr_grid/README.md (PR #289) and #129's M1 Pro results (issuecomment-7680067130). -->
 
@@ -116,7 +112,7 @@ No. On an iPhone 16 Pro the keyboard shows its next frame about 34 ms after you 
 
 ## Does my dictionary sync between the Mac and the iPhone?
 
-Yes, through your private iCloud database, with the Mac menu app from Homebrew, the installer or the `.dmg` (0.7.0 and later) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and in the **…** menu of the iPhone app's Dictionary screen, whose top line says whether it is on and when it last synced. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). A menu app built with `v2t menubar install` cannot use iCloud.
+Yes, through your private iCloud database, with the Mac menu app from Homebrew, the installer or the `.dmg` (0.7.0 and later) and **Sync with iCloud** on: under **Dictionary** in the Mac menu, and in the **…** menu of the iPhone app's Dictionary screen, whose top line says whether it is on and when it last synced. An edit to the Mac's `dictionary.txt`, including one an agent makes, goes up within a few seconds while the menu app runs; the iPhone picks it up in the background, usually within minutes, or the next time you open v2t there if it was force-quit. See [Dictionary](guide.md#dictionary). Running `v2t` without the menu app does not sync the dictionary.
 
 ## How do TestFlight builds reach the App Store?
 
@@ -130,13 +126,13 @@ The [release guide](maintainers/index.md#how-do-i-promote-a-testflight-build-to-
 
 ## Which step made a dictation slow?
 
-The log times transcription, cleanup and pasting separately. Transcription runs while you speak, so after you stop only the last piece is left. Cleanup also runs while you speak once 80 or more words have settled up to a sentence end, so on a long dictation only the rest is cleaned after you stop, and the log line then says how many words were cleaned while recording; a short dictation is still cleaned whole after you stop ([#183](https://github.com/lucharo/voice2text/pull/183)). A cleanup past its **stall mark** writes every thread's stack to the log; include that warning and the stacks when reporting it, after removing personal text.
+The log times transcription, cleanup and pasting separately. Transcription runs while you speak, so after you stop only the last piece is left. On a long dictation, cleanup can start while you speak. Look for `cleaned_while_recording` in `v2t history --last 1 --json` to see how many words were cleaned early. A short dictation is cleaned whole after you stop.
 
 The first cleanup after hours of idle used to be the slow one: macOS had moved the idle cleanup model's weights out of memory, and that cleanup read them back first ([#168](https://github.com/lucharo/voice2text/issues/168)). v2t now reads them back while you speak, from the moment a recording shows ([#245](https://github.com/lucharo/voice2text/pull/245)).
 
 ## Why does a restart sometimes take 20 seconds?
 
-macOS empties Core ML's cache by itself, and when it has, loading the speech model prepares it for the Neural Engine again: 12 to 28 s, in about half of one Mac's restarts, and up to a minute on a busy Mac. The hotkey works within a second anyway: a helper process does that preparation, and a dictation made meanwhile is pasted once the model is ready, with the menu reading **Ready · speech model loading…** ([#244](https://github.com/lucharo/voice2text/issues/244)). It prepares only what every dictation needs. Two extras that shorten the wait after dictations of up to 8 s follow in the background, one at a time, with the same words either way; v2t leaves them out, and says so in the log, when macOS has under 1.5 GB of disk to spare. The log says `Core ML prepared Encoder_v2 for the Neural Engine` when it happens; with Core ML's cache intact the hotkey works about 0.5 s after the engine starts and everything is loaded by about 4 s.
+macOS sometimes clears Core ML's cache. When that happens it has to prepare Parakeet for the Neural Engine again. A dictation made while the model loads waits for it before pasting. On macOS 15 or later, two shorter windows for dictations of up to 5 and 8 seconds load afterwards in the background. With less than 1.5 GB to spare, v2t skips them and says so in the log. The words are the same either way.
 
 ---
 <!-- doc-audit:last-reviewed -->

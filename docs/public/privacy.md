@@ -40,9 +40,10 @@ cover that.
 
 ## On the Mac
 
-Speech is transcribed on your Mac. The Mac app uses the network to download models from Hugging
-Face when it first needs them, to ask PyPI whether a newer version exists, and to install or update itself from
-PyPI and GitHub (and [uv](https://docs.astral.sh/uv/), which runs it, from astral.sh the first time).
+Speech is transcribed on your Mac. The app downloads models from Hugging Face on first use and checks GitHub
+for updates. The installer and app get releases from GitHub. Homebrew handles updates for its own installs.
+Only the optional [uv](https://docs.astral.sh/uv/) installation of the Terminal command and updates to an
+older uv installation use PyPI.
 **Start with a phrase**, off until you turn it on, keeps the microphone open to listen for the phrase; that
 listening happens on your Mac too, and nothing it hears before the phrase is kept. Cleanup with Ollama
 uses the Ollama server on your own Mac by default; if you set `ollama.url` to another machine, v2t

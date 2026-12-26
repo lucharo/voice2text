@@ -73,6 +73,8 @@ notebook falls back to the committed `utils/model_intake/snapshot.json`.
 
 ## Where each model stands (December 2026) { #landscape }
 
+These Mac measurements predate 0.10.0. The separate Nemotron preview and Parakeet Unified are no longer available, Cohere Nano is now a Mac option, and the default cleanup model has changed. See [current model choices](reference/config.md#transcription-backends).
+
 Changes landed on 13 and 14 December made the default faster on short dictations, and two other models
 cheaper to run. Each panel compares one model before and after, on one machine and one measure, so read
 across a panel, not between panels.
@@ -94,10 +96,10 @@ across a panel, not between panels.
 - **The most accurate models are still the slowest.** Qwen3-ASR 1.7B catches 88% of dictionary terms
   against 66% for the default with cleanup (measured before the default used your
   dictionary while listening, on other dictations than the figures in [Speech engines](engines.md#what-makes-it-quick)), and Cohere Transcribe 2 Nano does best in Tube noise, but both
-  take 2 to 6 times as long, and Cohere Transcribe 2 Nano is not a v2t option on the Mac
+  take 2 to 6 times as long, and Cohere Transcribe 2 Nano was not yet a v2t option on the Mac
   ([#70](https://github.com/lucharo/voice2text/issues/70#issuecomment-7674453605),
   [#289](https://github.com/lucharo/voice2text/pull/289)).
-- **Cleanup: Qwen3.5 0.8B stays the default.** The 2B and 4B models take 2 to 4 times as long and leave a
+- **Cleanup: Qwen3.5 0.8B was the default in this test.** The 2B and 4B models take 2 to 4 times as long and leave a
   few more drafts ready to send; Apple's model takes about 1.2 s on a Mac and has not been measured on that
   test ([#129](https://github.com/lucharo/voice2text/issues/129#issuecomment-7680067130),
   [cleanup chart](#cleanup-frontier)).

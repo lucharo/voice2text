@@ -13,23 +13,21 @@ v2t aims to be a cross-platform speech-to-text engine that runs really small mod
 
 | Device | Speech model | Framework | Chip |
 | --- | --- | --- | --- |
-| **Mac, today** | Parakeet v3 | Core ML | Neural Engine |
-| **Mac, coming** | Parakeet v3 stays the default | Core ML | Neural Engine |
-| **iPhone and iPad, today** | Cohere Transcribe 2 Nano, or Parakeet v3 on older iPhones | Core ML, through FluidAudio | Neural Engine |
+| **Mac** | Parakeet v3 (default), Bark 3.0 Pro or Cohere Nano | Core ML | Neural Engine |
+| **Mac** | Qwen3-ASR 1.7B | MLX | GPU |
+| **iPhone and iPad** | Cohere Transcribe 2 Nano, or Parakeet v3 on older iPhones | Core ML, through FluidAudio | Neural Engine |
 | **Linux and Windows, not started** | Not chosen | transcribe.cpp is the candidate | GPU or CPU |
 
 </div>
 
 The **Neural Engine** is the part of Apple's chips built to run models. The **GPU** is the graphics chip.
 
-"Coming" is a new Mac engine written in Swift. None of it ships yet: today's app runs the Python engine, and will until the Swift one has proved itself in everyday dictation.
+The Mac app includes its Swift engine. It needs Apple silicon and macOS 14 or later. [On macOS 13, stay on 0.9.1](faq.md#macos-13).
 
-??? note "What changes with the Swift engine"
+??? note "What changed from 0.9.1"
 
-    - **Speech models:** Parakeet v3, Qwen3-ASR 1.7B, Bark 3.0 Pro and Cohere Transcribe 2 Nano, which is new on the Mac.
-    - **Left behind:** Whisper turbo, Parakeet Unified and the MLX build of Parakeet v3. If your settings name one of them, v2t will use the default and tell you.
-    - **macOS:** it will need macOS 14. Today's app runs on macOS 13.
-    - **Install:** no Python. That is the main gain. In a test on an M1 Max, Swift wrote the same words as Python on all 540 clips (one had different punctuation), started 0.3 s sooner and transcribed no faster in any way you would notice ([#370](https://github.com/lucharo/voice2text/issues/370)).
+    - **Speech models:** Cohere Nano is new on the Mac. Settings that name Whisper, Parakeet Unified, Parakeet on MLX or a custom speech model now give you Parakeet v3 and a notice.
+    - **Installation:** the app no longer needs Python. In a test on an M1 Max, Swift wrote the same words as Python on all 540 clips (one had different punctuation) and started 0.3 s sooner. Transcription time barely changed ([#370](https://github.com/lucharo/voice2text/issues/370)).
 
 ## Which speech model to pick { #speech-engines }
 
@@ -37,8 +35,8 @@ The **Neural Engine** is the part of Apple's chips built to run models. The **GP
 | --- | --- | --- |
 | **Parakeet v3** | Mac default, older iPhones | You want the shortest wait, in any of 25 European languages |
 | **Qwen3-ASR 1.7B** | Mac | Fewer mistakes matter more to you than a wait about four times as long |
-| **Bark 3.0 Pro** | Mac | You dictate only in English, often in noise |
-| **Cohere Transcribe 2 Nano** | iPhone default, coming to the Mac | Your iPhone can run Apple Intelligence |
+| **Bark 3.0 Pro** | Mac with macOS 15 or later | You dictate only in English, often in noise |
+| **Cohere Transcribe 2 Nano** | Mac, iPhone default on Apple Intelligence devices | You often dictate in noise |
 | **Nemotron Unified** | iPhone | You want the text up to 0.2 s sooner than Cohere Nano, for a few more mistakes |
 
 [Benchmarks](benchmarks.md#landscape) has the measurements, and [Configuration](reference/config.md#transcription-backends) lists every Mac model and how to switch.
@@ -49,7 +47,7 @@ A framework is the software that runs a model on a chip.
 
 - **[Core ML](https://developer.apple.com/documentation/coreml)** is Apple's, for its own devices. It can use the CPU, the GPU and the Neural Engine. v2t uses it for speech.
 - **[MLX](https://github.com/ml-explore/mlx)** is Apple's open-source library for machine learning. It uses the GPU and the CPU, not the Neural Engine. On the Mac, v2t uses it for cleanup and for optional speech models such as Qwen3-ASR.
-- **[FluidAudio](https://github.com/FluidInference/FluidAudio)** is an open-source Swift library that runs speech models through Core ML. The iPhone app uses it. The Mac app uses its makers' Core ML copy of Parakeet v3.
+- **[FluidAudio](https://github.com/FluidInference/FluidAudio)** is an open-source Swift library that runs speech models through Core ML. Both apps use it for Cohere Nano. The Mac app also uses its makers' Core ML copy of Parakeet v3.
 - **[ggml](https://github.com/ggml-org/ggml)** is the library under llama.cpp, and runs on most computers. [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) runs speech models on it. v2t uses neither today.
 
 ## Neural Engine or GPU? { #neural-engine-or-gpu }
@@ -62,7 +60,7 @@ Both, because the two jobs go opposite ways. Speech is quicker on the Neural Eng
   <figcaption>Median time on an M4 Pro; shorter is better. The two charts are separate tests, each with its own scale.</figcaption>
 </figure>
 
-So on a Mac, speech runs on the Neural Engine, which leaves the GPU free for cleanup and your other apps. On an iPhone, iOS gives an app in the background no GPU, so **Faster cleanup** runs [on the Neural Engine](faq.md#cleanup-on-the-neural-engine).
+So on a Mac, the default speech model runs on the Neural Engine, which leaves the GPU free for cleanup and your other apps. On an iPhone, iOS gives an app in the background no GPU, so **Faster cleanup** runs [on the Neural Engine](faq.md#cleanup-on-the-neural-engine).
 
 ??? note "How this was measured"
 
