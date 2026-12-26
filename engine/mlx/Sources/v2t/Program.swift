@@ -21,10 +21,24 @@ import V2TStore
       var console = Console()
       (console.version, console.models) = (version, { Shelf(in: $0) })
       console.start = runEngine
-      await Console.$current.withValue(console) { await Commands.main() }
-      exit(0)
+      let status = await Console.$current.withValue(console) { await runCommand() }
+      // not `exit`, which takes down what Core ML may still be preparing a model with, and so crashes
+      fflush(nil)
+      _exit(status)
     }
     CFRunLoopRun()  // macOS tells only a main thread that does this which app is in front
+  }
+
+  private static func runCommand() async -> Int32 {
+    do {
+      var command = try Commands.parseAsRoot()
+      if var slow = command as? any AsyncParsableCommand { try await slow.run() } else { try command.run() }
+      return 0
+    } catch {
+      let status = Commands.exitCode(for: error).rawValue, message = Commands.fullMessage(for: error)
+      if !message.isEmpty { fputs(message + "\n", status == 0 ? stdout : stderr) }
+      return status
+    }
   }
 
   /// Started through a link (Homebrew's, or the app's in ~/.local/bin) a program does not find the app it is in, whose
