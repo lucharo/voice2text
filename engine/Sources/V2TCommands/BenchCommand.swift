@@ -111,7 +111,7 @@ struct BenchCommand: AsyncParsableCommand {
     }
   }
 
-  /// Only numbers cross the process boundary. Model messages can name files in the user's home folder.
+  /// What a model's own process hands back. It says itself, on standard error, why it could not.
   private struct Result: Codable {
     var load = 0.0, peak: Double?, seconds: [[Double]] = [], audio: [Double]?
   }
@@ -124,17 +124,10 @@ struct BenchCommand: AsyncParsableCommand {
     // Keep a download out of both the load time and the peak memory of the measured process.
     if fetch {
       console.warn("Downloading \(trial.title)…")
-      guard try run(console.program, args + ["--download"]) == 0 else { throw Problem(reason: "could not download and load the model") }
+      try work(console.program, args + ["--download"])
     }
     console.warn("Measuring \(trial.title)…")
-    switch try run(console.program, args) {
-    case 0: break
-    case 2: throw Problem(reason: "could not make the speech samples")
-    case 3: throw Problem(reason: "could not load the model")
-    case 4: throw Problem(reason: "the model failed on a sample")
-    case 5: throw Problem(reason: "the model files are missing")
-    case let code: throw Problem(reason: "the worker stopped (\(code))")
-    }
+    try work(console.program, args)
     let row = try JSONDecoder().decode(Result.self, from: Data(contentsOf: file))
     guard row.seconds.count == 3, row.seconds.allSatisfy({ !$0.isEmpty }), !trial.speech || row.audio?.count == 3 else {
       throw Problem(reason: "the worker returned an incomplete result")
@@ -142,13 +135,18 @@ struct BenchCommand: AsyncParsableCommand {
     return row
   }
 
-  private func run(_ tool: URL, _ arguments: [String]) throws -> Int32 {
+  private func work(_ program: URL, _ arguments: [String]) throws {
+    let status = try run(program, arguments, errors: .standardError)
+    guard status == 0 else { throw Problem(reason: "not measured (its process ended with \(status))") }
+  }
+
+  private func run(_ tool: URL, _ arguments: [String], errors: FileHandle = .nullDevice) throws -> Int32 {
     let process = Process()
     process.executableURL = tool
     process.arguments = arguments
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
+    process.standardError = errors
     try process.run()
     process.waitUntilExit()
     return process.terminationStatus
@@ -163,20 +161,17 @@ struct BenchCommand: AsyncParsableCommand {
     var local = console
     if !trial.speech { local.folder = empty }
     let models = try local.offeredModels(), availability = trial.availability(models, console)
-    guard availability.needs == nil, download || availability.installed else { throw ExitCode(5) }
+    guard availability.needs == nil, download || availability.installed else { throw console.end("the model's files are missing") }
     let writer = Transcriber(trial.settings, models, in: empty) { _ in }
-    var row = Result(), stage: Int32 = 3
+    var row = Result()
     do {
       if trial.speech {
-        stage = 2
         let clips = try download ? [] : samples(in: scratch, tools: console.macTools)
-        stage = 3
         let start = now
         try await writer.load()
         if download { return }
         row.load = now - start
         row.audio = clips.map { Double($0.count) / 16_000 }
-        stage = 4
         for clip in clips {
           _ = try await writer.write(clip, cleans: false)  // warm each input length before timing it
           var times: [Double] = []
@@ -188,11 +183,10 @@ struct BenchCommand: AsyncParsableCommand {
         if download { return }
         func clean(_ text: String) async throws {
           let (_, report) = await cleaner.clean(text, mode: .casual)
-          if report.failed > 0 { throw ExitCode(4) }
+          if report.failed > 0 { throw Problem(reason: report.failure ?? "the model failed on a sample") }
         }
         try await clean("hi")  // Ollama loads its model on the first request
         row.load = now - start
-        stage = 4
         for text in Self.cleanupTexts {
           var times: [Double] = []
           for _ in 0..<runs {
@@ -203,7 +197,7 @@ struct BenchCommand: AsyncParsableCommand {
           row.seconds.append(times)
         }
       }
-    } catch { throw ExitCode(stage) }
+    } catch { throw console.end("\((error as? Problem)?.reason ?? "\(error)")") }
     if trial.speech || trial.settings.cleanupEngine != "ollama" { row.peak = peakGB }
     try JSONEncoder().encode(row).write(to: file, options: .atomic)
   }
@@ -233,7 +227,7 @@ struct BenchCommand: AsyncParsableCommand {
       guard try run(tools.appendingPathComponent("say"), ["-v", "Samantha", "-o", aiff.path, text]) == 0,
         try run(tools.appendingPathComponent("afconvert"), ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff.path, wav.path]) == 0,
         let clip = AudioFile.wav(try Data(contentsOf: wav)), clip.count >= 16_000, clip.contains(where: { $0 != 0 })
-      else { throw ExitCode(2) }
+      else { throw Problem(reason: "macOS's say could not make the speech samples") }
       return clip
     }
   }

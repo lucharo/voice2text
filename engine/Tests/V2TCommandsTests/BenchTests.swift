@@ -140,13 +140,13 @@ func benchRejectsInvalidRequestsBeforeStartingAnyWorker(_ options: [String]) asy
   #expect(row.contains("seconds") && !row.contains("standup"))
 }
 
-@Test func benchWorkerDoesNotExposeModelErrors() async throws {
+@Test func benchWorkerSaysWhyAModelFailed() async throws {
   let desk = try Desk()
-  await desk.shelf.broom.fail(["/private/path"])
+  await desk.shelf.broom.fail(["no such tokenizer"])
 
   let said = try await desk.finish(["bench", "--worker", "{home}/row", "--cleanup-models", "apple"])
 
-  #expect(said.status != 0 && !said.err.contains("private") && said.out.isEmpty)
+  #expect(said.status == 1 && said.err == "no such tokenizer\n" && said.out.isEmpty)
   #expect(desk.text("row") == nil)
 }
 
