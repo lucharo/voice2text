@@ -79,9 +79,18 @@ public struct Console: Sendable {
   }
 }
 
-/// The commands. The program starts the engine when given none.
-public enum Commands {
+/// `run` is also the default, so `v2t --strict` and `v2t run --strict` start the same engine.
+public struct Commands: AsyncParsableCommand {
+  public init() {}
+  public static var configuration: CommandConfiguration {
+    CommandConfiguration(
+      commandName: "v2t", abstract: "Dictation on this Mac: hold the hotkey, speak, let go.",
+      discussion: "Without a command it listens for the hotkey until it is stopped, as the Voice2Text app has it do.",
+      version: "v2t \(Console.current.version)", subcommands: all, defaultSubcommand: RunCommand.self)
+  }
+
   public static let all: [any ParsableCommand.Type] = [
+    RunCommand.self, SetupCommand.self,
     HistoryCommand.self, DictionaryCommand.self, ConfigCommand.self, StatusCommand.self, StopCommand.self, AgentsCommand.self,
     TranscribeCommand.self, ServeCommand.self, UpdateCommand.self,
   ]

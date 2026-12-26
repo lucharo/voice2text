@@ -17,14 +17,15 @@ public final class Engine: Sendable {
   enum Request: Sendable { case reload, undo, restart, end(End) }
 
   /// `ownMicrophone` is the Mac's own, to listen for the wake phrase with. Throws where the settings do not load.
+  /// With start flags, `fixed` holds the settings for this run and SIGHUP must not replace them.
   public init(
     in folder: StoreFolder, version: String, models: any Models, microphone: any AudioInput, ownMicrophone: any AudioInput,
-    desktop: any Desktop, hearing: Hearing
+    desktop: any Desktop, fixed: Settings? = nil, hearing: Hearing
   ) throws {
     (self.folder, self.models, self.microphone) = (folder, models, microphone)
     (asked, ask) = AsyncStream.makeStream()
     signals = Signals { [ask] in ask.yield($0) }  // before the settings are read: the Mac app sends one when it has changed them
-    let settings = try Settings.read(in: folder), link = Link()
+    let settings = try fixed ?? Settings.read(in: folder), link = Link()
     microphone.use(settings.microphone)
     recorder = Recorder(
       Self.equipment(settings, models), in: folder, version: version, microphone: microphone, ownMicrophone: ownMicrophone,

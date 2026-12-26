@@ -8,10 +8,6 @@ import V2TPieces
 @testable import V2TCommands
 @testable import V2TStore
 
-private struct Root: ParsableCommand {
-  static let configuration = CommandConfiguration(subcommands: Commands.all)
-}
-
 /// A user's folder of the test's own, and the command line in it.
 final class Desk: @unchecked Sendable {
   typealias Said = (out: String, err: String, status: Int32)
@@ -51,7 +47,7 @@ final class Desk: @unchecked Sendable {
   func run(_ args: [String], given: String = "") throws -> Said {
     var status: Int32 = 0
     try Console.$current.withValue(console(given)) {
-      var command = try Root.parseAsRoot(named(args))
+      var command = try Commands.parseAsRoot(named(args))
       do { try command.run() } catch let end as ExitCode { status = end.rawValue }
     }
     return said(status)
@@ -60,7 +56,7 @@ final class Desk: @unchecked Sendable {
   /// The same for a command that takes its time.
   func finish(_ args: [String]) async throws -> Said {
     var status: Int32 = 0
-    let parsed = try Root.parseAsRoot(named(args))
+    let parsed = try Commands.parseAsRoot(named(args))
     guard var command = parsed as? any AsyncParsableCommand else { throw Broken(description: "\(args) does not take its time") }
     do { try await Console.$current.withValue(console()) { try await command.run() } } catch let end as ExitCode { status = end.rawValue }
     return said(status)
