@@ -102,8 +102,7 @@ struct LoginItemTests {
         try! files.createSymbolicLink(atPath: command, withDestinationPath: uvs)
         check(link(its) == uvs, "uv's with the compiled engine stays")
         files.createFile(atPath: package.path + "/app.py", contents: nil)
-        check(link(its, others: [brew]) == uvs, "Homebrew's is enough beside uv's old one")
-        check(link(its) == its.path, "uv's with the engine in Python is replaced")
+        check(link(its, others: [brew]) == its.path, "uv's with the engine in Python is replaced, beside Homebrew's too")
 
         print("LoginItemTests: all passed")
     }

@@ -22,7 +22,7 @@ Open Voice2Text. You can ignore the notices that 0.10.0 is available and that th
 
 ## Terminal still uses the old engine
 
-From 0.10.0 the app runs its own engine. Opening the app also points `v2t` in Terminal at that engine, unless Homebrew has linked it. If both are there, your `PATH` may find uv's older one first: run `uv tool uninstall voice2text`. If you use v2t without the app, run `uv tool install --upgrade voice2text`. If Terminal cannot find `v2t`, [check your path](getting-started.md#install-and-dictate). See [Update](getting-started.md#update) for how to go back to 0.9.1.
+From 0.10.0 the app runs its own engine. Opening the app also points `v2t` in Terminal at that engine. If you use v2t without the app, run `uv tool install --upgrade voice2text`. If Terminal cannot find `v2t`, [check your path](getting-started.md#install-and-dictate). See [Update](getting-started.md#update) for how to go back to 0.9.1.
 
 ## It records, but does not paste
 
