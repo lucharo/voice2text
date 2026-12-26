@@ -329,7 +329,7 @@ import V2TSpeech
 
   /// What keeps the speech models from being deleted now.
   enum DeleteBlock: String {
-    case deleting, downloading, loading, switching, listening, transcribing, note, otherApp
+    case deleting, downloading, loading, switching, listening, transcribing, note, otherApp, onlyOtherApps
 
     /// The words under Delete.
     var reason: String {
@@ -342,6 +342,7 @@ import V2TSpeech
       case .transcribing: "v2t is still transcribing. Try again in a moment."
       case .note: "You are recording a note."
       case .otherApp: "Another app uses this speech model."
+      case .onlyOtherApps: "What is left belongs to other apps."
       }
     }
   }
@@ -356,7 +357,8 @@ import V2TSpeech
     if switchState?.isPreparing == true { return .switching }
     if case .downloading = engineState { return .downloading }
     if engineState.isPreparing { return .loading }
-    return modelUsage[.model(speech)]?.usedByAnotherApp == true ? .otherApp : nil
+    if modelUsage[.model(speech)]?.usedByAnotherApp == true { return .otherApp }
+    return modelBytes > 0 && !modelUsage.canFree ? .onlyOtherApps : nil
   }
 
   var canDeleteModel: Bool { modelBytes > 0 && deleteBlock == nil }
@@ -388,7 +390,7 @@ import V2TSpeech
   /// Settings shows Storage: its sizes are read again, and the debug log, when it is on, gets them.
   func storageShown() {
     refreshModelStorage()
-    logStorage("shown", [.init("delete_block", deleteBlock.map { .s($0.rawValue) } ?? .null)])
+    logStorage("shown", [.init("delete_block", deleteBlock.map { LogValue.s($0.rawValue) } ?? .null)])
   }
 
   /// Writes one `storage` line, off the main actor as it walks the models' folders.

@@ -15,10 +15,8 @@ enum StorageLog {
       var fields: [LogField] = [.init("what", .s(name(part.kind))), mb(part.bytes)]
       if part.usedByAnotherApp { fields.append(.init("other_app", .b(true))) }
       if case .model(let model) = part.kind {
-        fields.append(.init("in", .list((store.models[model] ?? []).filter { ModelStore.bytes(in: $0) > 0 }.map { folder in
-          .obj([.init("folder", .s(store.shared.map { folder.path.hasPrefix($0.path) } == true ? "shared" : "own"))] + dates(of: folder)
-            + [.init("files", .list(items(in: folder)))])
-        })))
+        let folders = (store.models[model] ?? []).filter { ModelStore.bytes(in: $0) > 0 }
+        fields.append(.init("in", .list(folders.map { place($0, shared: store.shared) })))
       }
       return .obj(fields)
     }
@@ -64,6 +62,15 @@ enum StorageLog {
     }
   }
 
+  /// One folder of a model: v2t's own or the shared one, its dates and its biggest files.
+  private static func place(_ folder: URL, shared: URL?) -> LogValue {
+    let isShared = shared.map { folder.path.hasPrefix($0.path) } ?? false
+    var fields: [LogField] = [.init("folder", .s(isShared ? "shared" : "own"))]
+    fields += dates(of: folder)
+    fields.append(.init("files", .list(items(in: folder))))
+    return .obj(fields)
+  }
+
   private static func items(in folder: URL) -> [LogValue] {
     let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
     return found.map { ($0.lastPathComponent, size(of: $0)) }.filter { $0.1 >= smallest }.sorted { $0.1 > $1.1 }.prefix(20)
@@ -78,9 +85,10 @@ enum StorageLog {
 
   private static func dates(of folder: URL) -> [LogField] {
     let v = try? folder.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
-    return [("made", v?.creationDate), ("changed", v?.contentModificationDate)].compactMap { name, date in
-      date.map { .init(name, .s($0.ISO8601Format())) }
-    }
+    var fields: [LogField] = []
+    if let made = v?.creationDate { fields.append(.init("made", .s(made.ISO8601Format()))) }
+    if let changed = v?.contentModificationDate { fields.append(.init("changed", .s(changed.ISO8601Format()))) }
+    return fields
   }
 
   private static func mb(_ bytes: Int64) -> LogField { .init("mb", .d(megabytes(bytes))) }

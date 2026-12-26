@@ -28,6 +28,8 @@ public struct ModelUsage: Equatable, Sendable {
 
   public var parts: [Part] = []
   public var bytes: Int64 { parts.reduce(0) { $0 + $1.bytes } }
+  /// Whether deleting the speech models frees anything: what other apps use, or may use, stays.
+  public var canFree: Bool { parts.contains { $0.kind != .shared && !$0.usedByAnotherApp } }
 
   public init(parts: [Part] = []) { self.parts = parts }
 
@@ -97,7 +99,7 @@ extension ModelStore {
   /// Deletes one model's downloaded files, wherever they are, unless another app uses them.
   public func delete(_ model: SpeechEngine.Model) throws {
     guard !isUsedByAnotherApp(model) else { return }
-    for folder in models[model] ?? [] { try remove(folder) }
+    for folder in models[model] ?? [] { try Self.remove(folder) }
   }
 
   /// Deletes the files in this app's own folder that belong to no model it knows.

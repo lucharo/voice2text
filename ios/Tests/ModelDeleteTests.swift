@@ -146,6 +146,22 @@ actor HeldLoad: SpeechModel {
     #expect(dictation.deleteBlock == .otherApp)
   }
 
+  /// Once v2t's models are gone, another app's files in the shared folder leave nothing for Delete to free.
+  @Test func deleteIsOffWhenOnlyOtherAppsFilesAreLeft() async throws {
+    let dictation = try twoModels(engine: ModelThatLoads())
+    let other = dir.appending(path: "Models/diarizer")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    try Data(repeating: 1, count: 1_000).write(to: other.appending(path: "weights.bin"))
+    dictation.refreshModelStorage()
+    #expect(dictation.canDeleteModel)
+
+    await dictation.deleteModel()
+
+    #expect(dictation.modelUsage.parts.map(\.kind) == [.shared])
+    #expect(dictation.deleteBlock == .onlyOtherApps)
+    #expect(dictation.canDeleteModel == false)
+  }
+
   /// #480: straight after an update the model is loading, and Delete was grey without saying so.
   @Test func deleteSaysTheModelIsLoading() async throws {
     let held = HeldLoad()

@@ -403,7 +403,7 @@ struct StorageRows: View {
   @ViewBuilder private var speechModels: some View {
     let parts = dictation.modelUsage.parts.filter(Self.isShown)
     let several = parts.filter { if case .model = $0.kind { true } else { false } }.count > 1
-    LabeledContent(several ? "Speech models" : "Speech model", value: dictation.modelBytes == 0 ? "Not downloaded"
+    LabeledContent(several ? "Speech models" : "Speech model", value: !dictation.modelOnDevice && !dictation.modelUsage.canFree ? "Not downloaded"
       : dictation.modelOnDevice ? Self.size(dictation.modelBytes) : "\(Self.size(dictation.modelBytes)), incomplete")
       .accessibilityIdentifier("v2t.storage.model")
       .onAppear { dictation.storageShown() }
