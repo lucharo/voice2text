@@ -98,6 +98,7 @@ private func pairs(_ set: [[String]]) -> [(setting: String, value: String)] { se
 
 @Test(.enabled(if: Python.path != nil)) func pythonAndSwiftChangeSettingsAtTheSameTimeAndLoseNeither() throws {
   try withStore { folder in
+    try Settings.writeTemplate(in: folder)  // 0.9.1 would start from its own
     let python = try Python.start(
       "for n in range(60): config.set_values([('behavior.keep_audio_count', str(n)), ('cleanup.apps.python', 'none')])",
       home: folder.home)
