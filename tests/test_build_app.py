@@ -109,6 +109,7 @@ class BuildAppTests(unittest.TestCase):
             "CFBundleVersion": "1",
             "LSMinimumSystemVersion": "14.0",
             "LSUIElement": True,
+            "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
             "NSMicrophoneUsageDescription": "Voice2Text uses the microphone for fully local transcription.",
             "NSPrincipalClass": "NSApplication",
         })
@@ -170,7 +171,8 @@ class BuildAppTests(unittest.TestCase):
             })
             self.assertIn(f"{contents}/Resources/skills/v2t-transcribe/SKILL.md", names)
             self.assertEqual(archive.getinfo(f"{contents}/MacOS/v2t").external_attr >> 16, 0o100755)
-            self.assertEqual(plistlib.loads(archive.read(f"{contents}/Info.plist"))["CFBundleShortVersionString"], VERSION)
+            its = plistlib.loads(archive.read(f"{contents}/Info.plist"))
+            self.assertEqual((its["CFBundleShortVersionString"], its["NSAppTransportSecurity"]), (VERSION, {"NSAllowsArbitraryLoads": True}))
             record = [line.split(",")[0] for line in archive.read(f"{meta}/RECORD").decode().splitlines()]
             self.assertEqual(sorted(record), sorted(names))
 

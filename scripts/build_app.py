@@ -125,6 +125,8 @@ def info(name: str, identifier: str) -> dict:
         "CFBundleVersion": "1",
         "LSMinimumSystemVersion": MINIMUM_MACOS,
         "LSUIElement": True,
+        # the user's Ollama may be on another computer, which has no certificate; v2t's own downloads all name https
+        "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
         "NSMicrophoneUsageDescription": MICROPHONE,
     }
 
