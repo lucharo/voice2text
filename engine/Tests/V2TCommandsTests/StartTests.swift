@@ -113,6 +113,13 @@ func opensTheInstalledApp(_ args: [String]) throws {
   #expect(said.status == 0 && said.out == "--service\n\(action)\n")
 }
 
+@Test func anOlderAppDoesNotUnderstandServiceRequests() throws {
+  let desk = try Desk()
+  try desk.putTool("\(app)/Contents/MacOS/Voice2Text", "exit 0")
+  let said = try desk.run(["service", "start"])
+  #expect(said.status == 1 && said.err.contains("Update Voice2Text"))
+}
+
 @Test func serviceReportsAnApprovalRequestAsAFailure() throws {
   let desk = try Desk()
   try desk.putTool("\(app)/Contents/MacOS/v2t", "exit 1")

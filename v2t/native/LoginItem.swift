@@ -4,6 +4,7 @@ import ServiceManagement
 /// Manages "Start at login" through macOS Login Items (`SMAppService.mainApp`),
 /// migrating or clearing any legacy LaunchAgent written by `v2t service install`.
 enum LoginItem {
+    static let approval = "Approve Voice2Text in System Settings > General > Login Items."
     static func legacyAgentURL(
         bundleID: String = Bundle.main.bundleIdentifier ?? "com.lucharo.voice2text",
         home: String = NSHomeDirectory()

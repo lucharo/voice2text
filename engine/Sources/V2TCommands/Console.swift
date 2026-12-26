@@ -90,7 +90,7 @@ public struct Commands: AsyncParsableCommand {
   }
 
   public static let all: [any ParsableCommand.Type] = [
-    RunCommand.self, SetupCommand.self,
+    RunCommand.self, SetupCommand.self, MenubarCommand.self, ServiceCommand.self,
     HistoryCommand.self, DictionaryCommand.self, ConfigCommand.self, StatusCommand.self, StopCommand.self, AgentsCommand.self,
     TranscribeCommand.self, ServeCommand.self, UpdateCommand.self,
   ]
