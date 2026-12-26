@@ -18,6 +18,8 @@ public struct Console: Sendable {
   /// The models, for the commands that need one, and the version of v2t the history names. The program says both.
   public var models: (@Sendable (StoreFolder) -> any Models)?
   public var version = "dev"
+  /// Starts dictation. Without overrides the engine reads its settings when it starts listening for changes.
+  public var start: (@Sendable (StoreFolder, Settings?) async -> Int32)?
   /// Ollama's own folder for models.
   public var ollama =
     ProcessInfo.processInfo.environment["OLLAMA_MODELS"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
@@ -36,6 +38,7 @@ public struct Console: Sendable {
   public var download: @Sendable (_ from: URL, _ to: URL) async throws -> Void = Self.fetch
   /// Puts text on the clipboard. Nil where the output goes to a program, which has the text already.
   public var copy: (@Sendable (String) -> Bool)? = isatty(STDOUT_FILENO) == 1 ? Self.pbcopy : nil
+  public var answer: @Sendable () -> String? = { readLine() }
   public var input: @Sendable () -> Data = { FileHandle.standardInput.readDataToEndOfFile() }
   public var output: @Sendable (String) -> Void = { FileHandle.standardOutput.write(Data($0.utf8)) }
   public var errors: @Sendable (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }

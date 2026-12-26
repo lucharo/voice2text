@@ -22,7 +22,8 @@ final class Desk: @unchecked Sendable {
   /// What the commands fetch from the internet: nothing, unless the test says.
   var download: @Sendable (URL, URL) async throws -> Void = { from, _ in throw Broken(description: "asked for \(from)") }
   private let lock = NSLock()
-  private var out = "", err = ""
+  private var out = "", err = "", answers: [String] = []
+  private(set) var launch: (folder: StoreFolder, fixed: Settings?)?
   var store: StoreFolder { StoreFolder(environment: ["HOME": home.path]) }
   /// What the command that runs has written to standard error so far.
   var errors: String { lock.withLock { err } }
@@ -80,6 +81,13 @@ final class Desk: @unchecked Sendable {
     console.macTools = self["mac"]
     console.download = download
     console.copy = copy
+    console.start = { folder, fixed in
+      self.lock.withLock { self.launch = (folder, fixed) }
+      return 0
+    }
+    answers = given.components(separatedBy: "\n")
+    if given.hasSuffix("\n") || given.isEmpty { answers.removeLast() }
+    console.answer = { self.lock.withLock { self.answers.isEmpty ? nil : self.answers.removeFirst() } }
     console.input = { Data(given.utf8) }
     console.output = { text in self.lock.withLock { self.out += text } }
     console.errors = { text in self.lock.withLock { self.err += text } }
