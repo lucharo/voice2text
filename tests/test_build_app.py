@@ -169,6 +169,7 @@ class BuildAppTests(unittest.TestCase):
                 f"{contents}/Resources/mlx.bundle/Contents/default.metallib",
                 *(f"{meta}/{name}" for name in ["METADATA", "WHEEL", "RECORD", "entry_points.txt", "licenses/LICENSE"]),
             })
+            self.assertIn(b"Requires-Python: >=3.11\n", archive.read(f"{meta}/METADATA"))
             self.assertIn(f"{contents}/Resources/skills/v2t-transcribe/SKILL.md", names)
             self.assertEqual(archive.getinfo(f"{contents}/MacOS/v2t").external_attr >> 16, 0o100755)
             its = plistlib.loads(archive.read(f"{contents}/Info.plist"))
@@ -208,6 +209,112 @@ class PackageTests(unittest.TestCase):
         for version, wanted in [("0.9.1", "Engine.app 0.10.0"), ("0.10.0", "Voice2Text.app 0.10.0"), ("0.11.0", "Voice2Text.app 0.11.0"), ("dev", "Engine.app 0.10.0")]:
             self.hold(app, version)
             self.assertEqual(self.runs(), f"{wanted} transcribe a b.wav")
+
+
+# Speak the same multipart protocol as ServeCommand.swift, with no model or audio device.
+SERVER = r'''
+import json, signal, sys
+from email.parser import BytesParser
+from email.policy import default
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+with open("starts", "a") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+if "unknown" in sys.argv:
+    sys.exit("Error: v2t has no speech model unknown. It has cohere-nano.\nUsage: v2t serve [<options>]\n  See 'v2t serve --help'.")
+
+def stop(*_):
+    Path("stopped").touch()
+    sys.exit()
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.path == "/v1/audio/transcriptions"
+        assert self.headers["Host"] == "127.0.0.1:" + str(self.server.server_port)
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        message = BytesParser(policy=default).parsebytes(("Content-Type: " + self.headers["Content-Type"] + "\r\n\r\n").encode() + body)
+        parts = {part.get_param("name", header="content-disposition"): part for part in message.iter_parts()}
+        data = parts["file"].get_payload(decode=True)
+        clean = parts["cleanup"].get_payload()
+        if data == b"bad":
+            self.send_response(400)
+            reply = {"error": {"message": "could not decode the audio"}}
+        else:
+            self.send_response(200)
+            reply = {"text": f'{parts["file"].get_filename()} {data.hex()} {clean}'}
+        self.end_headers()
+        self.wfile.write(json.dumps(reply).encode())
+
+signal.signal(signal.SIGTERM, stop)
+with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    print("v2t serve · loading speech · http://127.0.0.1:1/v1", file=sys.stderr)
+    if "stall" in sys.argv:
+        signal.pause()
+    print(f"v2t serve · speech ready · http://127.0.0.1:{server.server_port}/v1", file=sys.stderr)
+    server.serve_forever()
+'''
+
+
+class PythonClientTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        for name in ["__init__.py", "__main__.py"]:
+            write(self.root / "v2t" / name, (REPO / "pypi" / name).read_text())
+        self.program = write(self.root / "v2t/Engine.app/Contents/MacOS/v2t", f"#!{sys.executable}\n" + SERVER, 0o755)
+        (self.root / "one.wav").write_bytes(b"\x00\xff")
+        write(self.root / "two.m4a", "two")
+
+    def run_client(self, code: str) -> str:
+        # Only the stand-in may run, even on a Mac with Voice2Text installed.
+        imports = "import v2t, v2t.__main__; v2t.__main__.APPS = []\nfrom v2t import Engine, EngineError, transcribe\n"
+        result = subprocess.run([sys.executable, "-c", imports + code], cwd=self.root, timeout=15,
+                                env={"HOME": str(self.root), "PATH": str(self.root), "PYTHONUTF8": "1"}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_one_file_stops_the_server(self):
+        result = self.run_client('print(transcribe("one.wav", model="cohere-nano"))')
+        self.assertEqual(result, "one.wav 00ff false\n")
+        self.assertEqual((self.root / "starts").read_text(), '["serve", "--port", "0", "--model", "cohere-nano"]\n')
+        self.assertTrue((self.root / "stopped").exists())
+
+    def test_reuses_one_engine_and_cleans_only_when_asked(self):
+        result = self.run_client('from pathlib import Path\nwith Engine() as engine:\n'
+                                 '    print(engine.transcribe(Path("one.wav")))\n    print(engine.transcribe("two.m4a", clean=True))')
+        self.assertEqual(result, "one.wav 00ff false\ntwo.m4a 74776f true\n")
+        self.assertEqual((self.root / "starts").read_text(), '["serve", "--port", "0"]\n')
+        self.assertTrue((self.root / "stopped").exists())
+
+    def test_an_open_engine_stops_at_interpreter_exit(self):
+        self.run_client('engine = Engine()')
+        self.assertTrue((self.root / "stopped").exists())
+
+    def test_startup_error_uses_the_engines_words(self):
+        result = self.run_client('try: Engine(model="unknown")\nexcept EngineError as error: print(error)')
+        self.assertIn("v2t has no speech model unknown. It has cohere-nano.", result)
+
+    def test_a_server_that_never_gets_ready_is_stopped(self):
+        result = self.run_client('v2t._START_TIMEOUT = 2\ntry: Engine(model="stall")\nexcept EngineError as error: print(error)')
+        self.assertIn("timed out", result)
+        self.assertTrue((self.root / "stopped").exists())
+
+    def test_request_error_uses_the_engines_words_and_stops_the_server(self):
+        write(self.root / "broken.mp3", "bad")
+        result = self.run_client('try: transcribe("broken.mp3")\nexcept EngineError as error: print(error)')
+        self.assertEqual(result, "could not decode the audio\n")
+        self.assertTrue((self.root / "stopped").exists())
+
+    def test_file_errors_use_the_same_exception(self):
+        result = self.run_client('try: transcribe("absent.wav")\nexcept EngineError as error: print(error)')
+        self.assertIn("absent.wav", result)
+
+    def test_a_missing_engine_does_not_leak_a_lookup_error(self):
+        self.program.chmod(0o644)
+        result = self.run_client('try: Engine()\nexcept EngineError as error: print(error)')
+        self.assertIn("not installed", result)
 
 
 if __name__ == "__main__":

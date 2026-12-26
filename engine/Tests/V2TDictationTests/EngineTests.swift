@@ -45,10 +45,10 @@ private final class Shelf: Models, @unchecked Sendable {
   }
 }
 
-private func makeEngine(_ desk: Desk, _ shelf: Shelf) throws -> Engine {
+private func makeEngine(_ desk: Desk, _ shelf: Shelf, fixed: Settings? = nil) throws -> Engine {
   try Engine(
     in: desk.folder, version: "1.2.3", models: shelf, microphone: desk.microphone, ownMicrophone: desk.ownMicrophone,
-    desktop: desk.mac
+    desktop: desk.mac, fixed: fixed
   ) { [hand = desk.hand] hotkey, _, send in
     hand.use(hotkey)
     hand.send = send
@@ -69,6 +69,23 @@ private func withEngine(_ body: (Desk, Shelf, Engine, Task<Engine.End, any Error
 
 /// One at a time: they get the process's signals.
 @Suite(.serialized) struct EngineTests {
+  @Test func launchFlagsStayInEffectAfterAChangeOnDisk() async throws {
+    try await withDesk(isBare: true) { desk in
+      var fixed = Settings()
+      fixed.backend = "cohere-nano"
+      fixed.cleanupEnabled = false
+      let engine = try makeEngine(desk, Shelf(desk), fixed: fixed)
+      let running = Task { try await engine.run() }
+      try await desk.reaches("idle")
+      #expect(desk.status["stt"] == "COHERE-NANO" && desk.status["cleanup"] == "off" && desk.status["reload"] == false)
+      try Settings.set([("audio.device", "Desk Mic")], in: desk.folder)
+      engine.request(.reload)
+      engine.request(.end(.stop))
+      _ = try await running.value
+      #expect(desk.microphone.used == [""])
+    }
+  }
+
   @Test func usesTheMicrophoneTheSettingsName() async throws {
     try await withEngine { desk, _, engine, _ in
       try Settings.set([("audio.device", "Desk Mic")], in: desk.folder)

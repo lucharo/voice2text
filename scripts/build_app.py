@@ -211,7 +211,7 @@ def wheel(app: Path, folder: Path) -> Path:
     files |= {
         f"{meta}/METADATA": "\n".join([
             "Metadata-Version: 2.4", "Name: voice2text", f"Version: {number}", "Summary: Local push-to-talk dictation for the Mac",
-            "License-Expression: GPL-2.0-only", "License-File: LICENSE", "Requires-Python: >=3.9",
+            "License-Expression: GPL-2.0-only", "License-File: LICENSE", "Requires-Python: >=3.11",
             "Project-URL: Homepage, https://v2t.luischav.es", "Project-URL: Source, https://github.com/lucharo/voice2text",
             "Description-Content-Type: text/markdown", "", (REPO / "pypi" / "README.md").read_text(),
         ]).encode(),

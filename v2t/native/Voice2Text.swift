@@ -7,6 +7,10 @@ import os
 @main
 struct Voice2TextApp {
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--service" {
+            guard CommandLine.arguments.count == 3 else { exit(1) }
+            exit(AppService.run(CommandLine.arguments[2], home: Voice2TextMenu.store))
+        }
         // For the release script: whether this build's signature grants CloudKit. macOS ends a process whose
         // entitlements its embedded provisioning profile does not allow before it gets here, so an answer at all
         // proves the profile and the signature agree.
@@ -140,7 +144,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         return URL(fileURLWithPath: running).resolvingSymlinksInPath().path == configFile.resolvingSymlinksInPath().path
     }
 
-    private var home: URL {
+    private var home: URL { Self.store }
+
+    static var store: URL {
         if let value = ProcessInfo.processInfo.environment["V2T_HOME"], !value.isEmpty {
             return URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
         }
@@ -155,6 +161,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(startFromTerminal(_:)), name: AppService.startRequest, object: String(getpid())
+        )
         pill.configure(home: home)
         pill.onUndo = { [weak self] in self?.undoDictation() }
         pill.onLog = { [weak self] in self?.appendLog($0) }
@@ -340,6 +349,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         lockFD = open(run.appendingPathComponent("menubar.lock").path, O_CREAT | O_RDWR, 0o600)
         if lockFD >= 0 { fchmod(lockFD, 0o600) }
         return lockFD >= 0 && flock(lockFD, LOCK_EX | LOCK_NB) == 0
+    }
+
+    @objc private func startFromTerminal(_ notification: Notification) {
+        guard !terminationPending else { return }
+        refresh()
+        start()
     }
 
     @objc private func start() {

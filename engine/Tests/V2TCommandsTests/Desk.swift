@@ -8,10 +8,6 @@ import V2TPieces
 @testable import V2TCommands
 @testable import V2TStore
 
-private struct Root: ParsableCommand {
-  static let configuration = CommandConfiguration(subcommands: Commands.all)
-}
-
 /// A user's folder of the test's own, and the command line in it.
 final class Desk: @unchecked Sendable {
   typealias Said = (out: String, err: String, status: Int32)
@@ -22,7 +18,8 @@ final class Desk: @unchecked Sendable {
   /// What the commands fetch from the internet: nothing, unless the test says.
   var download: @Sendable (URL, URL) async throws -> Void = { from, _ in throw Broken(description: "asked for \(from)") }
   private let lock = NSLock()
-  private var out = "", err = ""
+  private var out = "", err = "", answers: [String] = []
+  private(set) var launch: (folder: StoreFolder, fixed: Settings?)?
   var store: StoreFolder { StoreFolder(environment: ["HOME": home.path]) }
   /// What the command that runs has written to standard error so far.
   var errors: String { lock.withLock { err } }
@@ -50,7 +47,7 @@ final class Desk: @unchecked Sendable {
   func run(_ args: [String], given: String = "") throws -> Said {
     var status: Int32 = 0
     try Console.$current.withValue(console(given)) {
-      var command = try Root.parseAsRoot(named(args))
+      var command = try Commands.parseAsRoot(named(args))
       do { try command.run() } catch let end as ExitCode { status = end.rawValue }
     }
     return said(status)
@@ -59,7 +56,7 @@ final class Desk: @unchecked Sendable {
   /// The same for a command that takes its time.
   func finish(_ args: [String]) async throws -> Said {
     var status: Int32 = 0
-    let parsed = try Root.parseAsRoot(named(args))
+    let parsed = try Commands.parseAsRoot(named(args))
     guard var command = parsed as? any AsyncParsableCommand else { throw Broken(description: "\(args) does not take its time") }
     do { try await Console.$current.withValue(console()) { try await command.run() } } catch let end as ExitCode { status = end.rawValue }
     return said(status)
@@ -80,6 +77,13 @@ final class Desk: @unchecked Sendable {
     console.macTools = self["mac"]
     console.download = download
     console.copy = copy
+    console.start = { folder, fixed in
+      self.lock.withLock { self.launch = (folder, fixed) }
+      return 0
+    }
+    answers = given.components(separatedBy: "\n")
+    if given.hasSuffix("\n") || given.isEmpty { answers.removeLast() }
+    console.answer = { self.lock.withLock { self.answers.isEmpty ? nil : self.answers.removeFirst() } }
     console.input = { Data(given.utf8) }
     console.output = { text in self.lock.withLock { self.out += text } }
     console.errors = { text in self.lock.withLock { self.err += text } }

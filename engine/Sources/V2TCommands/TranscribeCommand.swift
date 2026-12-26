@@ -11,13 +11,18 @@ struct ModelOptions: ParsableArguments {
     help: "Another speech model: \(OfferedSpeech.allCases.map(\.label).joined(separator: ", ")).")
   var model: String?
 
-  /// The settings with these over them, and the folder they are from.
-  func settings(_ console: Console) throws -> (StoreFolder, Settings) {
+  func folder(_ console: Console) throws -> StoreFolder {
     var folder = console.folder
     if let config {
       folder.config = URL(typed: config)
       guard FileManager.default.fileExists(atPath: folder.config.path) else { throw ValidationError("There is no \(config).") }
     }
+    return folder
+  }
+
+  /// The settings with these over them, and the folder they are from.
+  func settings(_ console: Console) throws -> (StoreFolder, Settings) {
+    let folder = try folder(console)
     var settings = try Settings.read(in: folder)
     if let model {
       guard let offered = OfferedSpeech.allCases.first(where: { [$0.label, $0.name, $0.backend].contains(model) }) else {

@@ -13,13 +13,15 @@ import V2TStore
 
   static func main() {
     startInItsApp()
-    if CommandLine.arguments.count == 1 {
+    let first = CommandLine.arguments.dropFirst().first
+    if first == nil || first == "run" || first?.hasPrefix("-") == true {
       for number in [SIGHUP, SIGUSR1, SIGUSR2] { signal(number, SIG_IGN) }  // until the engine hears them
     }
     Task.detached(priority: .userInitiated) {
       var console = Console()
       (console.version, console.models) = (version, { Shelf(in: $0) })
-      await Console.$current.withValue(console) { await Root.main() }
+      console.start = runEngine
+      await Console.$current.withValue(console) { await Commands.main() }
       exit(0)
     }
     CFRunLoopRun()  // macOS tells only a main thread that does this which app is in front
@@ -34,17 +36,8 @@ import V2TStore
     execv(own, &arguments)
   }
 
-  private struct Root: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-      commandName: "v2t", abstract: "Dictation on this Mac: hold the hotkey, speak, let go.",
-      discussion: "Without a command it listens for the hotkey until it is stopped, as the Voice2Text app has it do.",
-      version: "v2t \(version)", subcommands: Commands.all)
-
-    func run() async throws { throw ExitCode(await runEngine(in: StoreFolder())) }
-  }
-
   /// The engine speaks the protocol of Python's: `run/status.json`, the lock, `run/last-error` and the signals.
-  private static func runEngine(in folder: StoreFolder) async -> Int32 {
+  private static func runEngine(in folder: StoreFolder, fixed: Settings?) async -> Int32 {
     do {
       guard let lock = try RunLock(in: folder) else {
         log("v2t already running. Stop it first: v2t stop")
@@ -60,7 +53,7 @@ import V2TStore
 
       let engine = try Engine(
         in: folder, version: version, models: Shelf(in: folder), microphone: Microphone(), ownMicrophone: Microphone(own: true),
-        desktop: MacDesktop(in: folder)
+        desktop: MacDesktop(in: folder), fixed: fixed
       ) { KeyListener(hotkey: $0, isPaused: $1, send: $2) }
       let end = try await engine.run()
       return withExtendedLifetime(lock) { end == .restart ? restart() : 0 }
