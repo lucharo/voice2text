@@ -1,0 +1,29 @@
+name: routes
+on: push
+permissions: {contents: read, actions: read}
+jobs:
+  build:
+    name: mac (app)
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - run: bash trial/build.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: app, path: "${{ runner.temp }}/out", retention-days: 7}
+  routes:
+    needs: build
+    strategy: {fail-fast: false, max-parallel: 2, matrix: {part: [direct, fresh, cask, uv]}}
+    name: mac (${{ matrix.part }})
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - run: bash trial/routes.sh ${{ matrix.part }}
+        env: {GH_TOKEN: "${{ github.token }}", GH_REPO: lucharo/voice2text}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ matrix.part }}", path: "${{ runner.temp }}/out", retention-days: 7}
