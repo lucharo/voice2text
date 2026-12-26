@@ -9,27 +9,44 @@ public struct ModelStore: Sendable {
   public let modelFolder: URL
   /// Every folder that belongs to speech models (all downloads and the compiled copy), measured and deleted together.
   public let folders: [URL]
+  /// Where each model's files may be inside `folders`, so the space can be shown and freed model by model.
+  public let models: [SpeechEngine.Model: [URL]]
+  /// The one of `folders` other apps use too: only `models` are ever deleted in it.
+  public let shared: URL?
+  /// The one of `folders` holding Core ML's compiled copies.
+  public let compiled: URL?
   /// Whether `modelFolder` holds every file the model needs. A partial download is not on the device: only
   /// the user's Download finishes it, never a launch or a dictation.
   public let isComplete: @Sendable (URL) -> Bool
 
-  public init(modelFolder: URL, folders: [URL], isComplete: @escaping @Sendable (URL) -> Bool) {
+  public init(modelFolder: URL, folders: [URL], models: [SpeechEngine.Model: [URL]] = [:], shared: URL? = nil, compiled: URL? = nil,
+              isComplete: @escaping @Sendable (URL) -> Bool) {
     self.modelFolder = modelFolder
     self.folders = folders
+    self.models = models
+    self.shared = shared
+    self.compiled = compiled
     self.isComplete = isComplete
   }
 
   /// The files of `model` in `modelsDirectory`, the folder given to `SpeechEngine(speech:modelsDirectory:)`; nil
-  /// for FluidAudio's default in this app. Measured and deleted with them: everything else in that folder, this
-  /// app's own FluidAudio folder when that is another one (a download made before the model moved), and this
-  /// app's compiled copy.
+  /// for FluidAudio's default in this app. Measured with them: everything else in that folder, this app's own
+  /// FluidAudio folder when that is another one (a download made before the model moved), and this app's compiled
+  /// copy. All of it is deleted with them, except files in a named folder that belong to no model here.
   public static func forDevice(_ model: SpeechEngine.Model, modelsDirectory: URL? = nil) -> ModelStore {
-    let bundle = Bundle.main.bundleIdentifier ?? "es.luischav.v2t"
-    let own = SpeechEngine.defaultModelsDirectory, models = modelsDirectory ?? own
-    let downloads = models.standardizedFileURL.path == own.standardizedFileURL.path ? [own] : [models, own]
-    return ModelStore(modelFolder: SpeechEngine.modelFolder(for: model, in: modelsDirectory), folders: downloads + [
-      URL.cachesDirectory.appending(path: "\(bundle)/com.apple.e5rt.e5bundlecache"),
-    ], isComplete: SpeechEngine.isComplete(model))
+    let own = SpeechEngine.defaultModelsDirectory, directory = modelsDirectory ?? own
+    let isOwn = directory.standardizedFileURL.path == own.standardizedFileURL.path
+    let downloads = isOwn ? [own] : [directory, own]
+    let models = SpeechEngine.Model.allCases.map { m in (m, downloads.map { SpeechEngine.modelFolder(for: m, in: $0) }) }
+    return ModelStore(modelFolder: SpeechEngine.modelFolder(for: model, in: modelsDirectory), folders: downloads + [compiledCopies],
+                      models: Dictionary(uniqueKeysWithValues: models), shared: isOwn ? nil : directory, compiled: compiledCopies,
+                      isComplete: SpeechEngine.isComplete(model))
+  }
+
+  /// Where Core ML keeps what it compiled for the Neural Engine in this process: an app and its keyboard each have
+  /// their own.
+  public static var compiledCopies: URL {
+    URL.cachesDirectory.appending(path: "\(Bundle.main.bundleIdentifier ?? "es.luischav.v2t")/com.apple.e5rt.e5bundlecache")
   }
 
   public var isOnDevice: Bool { isComplete(modelFolder) }
@@ -120,18 +137,26 @@ public struct ModelStore: Sendable {
     for item in items where item.lastPathComponent.hasPrefix(discardedPrefix) { try? FileManager.default.removeItem(at: item) }
   }
 
+  /// Deletes every model and the compiled copies. In the shared folder only the models known here go, and never one
+  /// another app has loaded.
   public func delete() throws {
-    for f in folders where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
+    for f in folders where f.standardizedFileURL.path != shared?.standardizedFileURL.path { try Self.remove(f) }
+    if shared != nil { for model in models.keys { try delete(model) } }
   }
 
-  /// The size on disk of every file under `url`, 0 when it does not exist.
-  public static func bytes(in url: URL) -> Int64 {
-    let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+  static func remove(_ url: URL) throws {
+    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+  }
+
+  /// The size on disk of every file under `url`, 0 when it does not exist. `read` gets the time each was last read.
+  public static func bytes(in url: URL, read: (Date) -> Void = { _ in }) -> Int64 {
+    let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey, .contentAccessDateKey]
     guard let walk = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys) else { return 0 }
     var total: Int64 = 0
     for case let file as URL in walk {
       guard let v = try? file.resourceValues(forKeys: Set(keys)), v.isRegularFile == true else { continue }
       total += Int64(v.totalFileAllocatedSize ?? v.fileSize ?? 0)
+      if let date = v.contentAccessDate { read(date) }
     }
     return total
   }

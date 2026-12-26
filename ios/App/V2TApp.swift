@@ -3,6 +3,7 @@ import CloudKit
 import SwiftUI
 import UniformTypeIdentifiers
 import V2TKeyboardCore
+import V2TSpeech
 
 /// Registers for remote notifications and hands iCloud's silent pushes to the dictionary sync (`ICloudSync`). The
 /// pushes ask for nothing the user sees, so no permission is asked: "If you do not request and receive
@@ -367,19 +368,7 @@ struct StorageRows: View {
   static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      LabeledContent("Speech model", value: dictation.modelBytes == 0 ? "Not downloaded"
-        : dictation.modelOnDevice ? Self.size(dictation.modelBytes) : "\(Self.size(dictation.modelBytes)), incomplete")
-        .accessibilityIdentifier("v2t.storage.model")
-      Button("Delete speech model", role: .destructive) { confirmModel = true }
-        .disabled(!dictation.canDeleteModel)
-        .accessibilityIdentifier("v2t.storage.deleteModel")
-        .confirmationDialog("Delete the speech model?", isPresented: $confirmModel, titleVisibility: .visible) {
-          Button("Delete", role: .destructive) { Task { await dictation.deleteModel() } }
-        } message: {
-          Text("Dictation stops working until you download it again (\(dictation.recommendation.downloadMB) MB).")
-        }
-    }
+    speechModels
     if cleanup.bytes > 0, !cleanup.phase.isBusy {
       VStack(alignment: .leading, spacing: 4) {
         LabeledContent(Recommendation.localCleanupName, value: cleanup.isReady ? Self.size(cleanup.bytes) : "\(Self.size(cleanup.bytes)), incomplete")
@@ -409,11 +398,118 @@ struct StorageRows: View {
     if let e = dictation.storageError { Text(e).font(.footnote).foregroundStyle(.red) }
   }
 
+  /// The speech models' space: all of it, what each part takes, and Delete for all of it. A model dictation does not
+  /// run on has a Delete of its own.
+  @ViewBuilder private var speechModels: some View {
+    let shown = dictation.modelUsage.parts.filter(Self.isShown), inUse = ModelUsage.Kind.model(dictation.speech)
+    let parts = shown.filter { $0.kind == inUse } + shown.filter { $0.kind != inUse }
+    let several = parts.filter { if case .model = $0.kind { true } else { false } }.count > 1
+    LabeledContent(several ? "Speech models" : "Speech model", value: !dictation.modelOnDevice && !dictation.modelUsage.canFree ? "Not downloaded"
+      : dictation.modelOnDevice ? Self.size(dictation.modelBytes) : "\(Self.size(dictation.modelBytes)), incomplete")
+      .accessibilityIdentifier("v2t.storage.model")
+      .onAppear { dictation.storageShown() }
+    ForEach(parts, id: \.kind) { part in
+      StoragePartRow(part: part) {
+        switch part.kind {
+        case .model(let model): dictation.delete(model)
+        case .leftover: dictation.deleteLeftovers()
+        case .compiled, .shared: break
+        }
+      }
+    }
+    VStack(alignment: .leading, spacing: 4) {
+      Button(several ? "Delete all speech models" : "Delete speech model", role: .destructive) { confirmModel = true }
+        .disabled(!dictation.canDeleteModel)
+        .accessibilityIdentifier("v2t.storage.deleteModel")
+        .confirmationDialog(several ? "Delete all speech models?" : "Delete the speech model?", isPresented: $confirmModel, titleVisibility: .visible) {
+          Button("Delete", role: .destructive) { Task { await dictation.deleteModel() } }
+        } message: {
+          Text("Dictation stops working until you download it again (\(dictation.recommendation.downloadMB) MB).")
+        }
+      if dictation.modelBytes > 0, let block = dictation.deleteBlock {
+        Text(block.reason).font(.footnote).foregroundStyle(.secondary)
+          .accessibilityIdentifier("v2t.storage.deleteBlocked")
+      }
+    }
+  }
+
+  /// A few kilobytes that belong to no model get no row.
+  static func isShown(_ part: ModelUsage.Part) -> Bool {
+    switch part.kind {
+    case .model: true
+    case .compiled, .leftover, .shared: part.bytes >= 1_000_000
+    }
+  }
+
   /// What deleting Faster cleanup changes: nothing but the space while something else, or nothing, tidies.
   private var afterCleanup: String {
     if cleanup.tidy(for: dictation.recommendation) != .faster { return "You can download it again (\(cleanup.model.downloadMB) MB)." }
     return dictation.recommendation.cleanup == .appleIntelligence ? "Apple Intelligence tidies your dictations instead."
       : "Your dictations get no cleanup until you download it again (\(cleanup.model.downloadMB) MB)."
+  }
+}
+
+/// One part of the speech models' space, with Delete where it can go without stopping dictation.
+struct StoragePartRow: View {
+  @EnvironmentObject var dictation: DictationService
+  let part: ModelUsage.Part
+  let delete: () -> Void
+  @State private var confirm = false
+
+  var body: some View {
+    HStack {
+      ModelLabel(title: title, detail: detail)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("v2t.storage.part.\(id)")
+      Spacer()
+      if canDelete {
+        Button("Delete", role: .destructive) { confirm = true }
+          .buttonStyle(.borderless).foregroundStyle(.red)
+          .accessibilityLabel("Delete \(title)")
+          .accessibilityIdentifier("v2t.storage.part.\(id).delete")
+          .confirmationDialog("Delete \(title)?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Delete", role: .destructive, action: delete)
+          } message: {
+            if case .model(let model) = part.kind {
+              Text("Dictation doesn't use it. v2t, or another app that shares it, can download it again (\(model.downloadMB) MB).")
+            } else {
+              Text("Dictation doesn't use them.")
+            }
+          }
+      }
+    }
+  }
+
+  private var canDelete: Bool {
+    switch part.kind {
+    case .model(let model): dictation.canDelete(model)
+    case .leftover: true
+    case .compiled, .shared: false
+    }
+  }
+
+  private var title: String {
+    switch part.kind {
+    case .model(let model): model.displayName
+    case .compiled: "Neural Engine copies"
+    case .leftover: "Old model files"
+    case .shared: "Other apps' models"
+    }
+  }
+
+  private var detail: String {
+    let size = StorageRows.size(part.bytes)
+    guard case .model(let model) = part.kind else { return size }
+    return model == dictation.speech ? "\(size) · In use" : part.usedByAnotherApp ? "\(size) · Used by another app" : size
+  }
+
+  private var id: String {
+    switch part.kind {
+    case .model(let model): model.rawValue
+    case .compiled: "compiled"
+    case .leftover: "leftover"
+    case .shared: "shared"
+    }
   }
 }
 

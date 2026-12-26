@@ -121,13 +121,16 @@ The iPhone's recording strip shows ✕ and ✓ as icons and the microphone's nam
 ### What stays on the iPhone
 
 - The speech model downloads only when you tap Download in the app (size in the table below). Storage in the app
-  shows the space it takes, with its Neural Engine copy, and deletes it. Without the model, the keyboard's mic
-  opens v2t on its download screen instead of recording.
+  shows the space each model takes, and Core ML's Neural Engine copies, and deletes them; a model dictation does
+  not run on can go by itself, and Delete says why while it is off (`DictationService.DeleteBlock`). Without the
+  model, the keyboard's mic opens v2t on its download screen instead of recording.
 - The model's files live in the App Group's container (`group.es.luischav.v2t`, under `FluidAudio/Models`), so
   another app of the group can load the same download, and they are kept out of device backups: after a restore
   the model downloads again on request. A download made in v2t's own Application Support by an earlier version
-  moves there at launch, by renames only; while that move fails, the old copy is used where it is. Deleting the
-  model in v2t deletes it for every app of the group.
+  moves there at launch, by renames only; while that move fails, the old copy is used where it is. Deleting a
+  model in v2t deletes it for every app of the group, unless another one has marked it as loaded
+  (`ModelStore.markLoaded`). Files there that belong to no model v2t knows may be another app's: it shows them and
+  never deletes them.
 - History keeps each dictation as text only, in one file; Storage shows its size and clears it. Audio is kept only
   until its dictation is transcribed. The app holds its own recordings in memory. A dictation the keyboard records
   by itself is written to the App Group (`unfinished-audio/`, one WAV each) with an unfinished History entry
@@ -332,6 +335,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `kt` | kind (key, delete, pick, swipe-apply, emoji), engine, bar, bold, ms (the whole handling) | the keyboard handled an edit |
 | `frame` | kind, fromLift, fromEdit (to the frame showing the edit), commit, tick, vsync (each from the start of the handling), period (the display link's frame length) | the first frame after an edit |
 | `drawn` | kind, sooner, fromLift (to the screen, as UIKit estimates it), spare (ms left before the update's deadline, below 0 when late), immediate (UIKit expects to show it one frame sooner), updates and missed (all updates, and the late ones, since the last `drawn`) | UIKit drew an edit. While the log is on, every other opening of the keyboard also asks for sooner frames (`FrameTrial`); `kb_log_report.py` compares the two. iOS has no public way to tell that **Limit Frame Rate** is on: `period` in `frame` shows the rate the keyboard got |
+| `storage` | why (loaded, shown, keyboard), model, load_s and loaded_before (on a load), delete_block (why Delete is off), parts (each model's folder and files, MB and dates), copies (Core ML's compiled ones: iOS build, MB, unfinished MB, made, last read) | The app loaded the speech model or showed **Storage**; the keyboard writes its own copies once after dictating by itself. Sizes, dates and model file names only (`StorageLog`, #480) |
 | `dictation-state` | state (idle, needsApp, listening, transcribing, cleaningUp, …) | the keyboard's dictation state changed |
 | `edge-gates` | recognisers (on the keyboard's window; -1 with no window), released (those told not to hold touches back) | the keyboard appeared |
 | `exercise` | end (uptime ms at Next), wall (ISO time the sentence appeared), id (`en-07`), target, typed (the field at Next); `t` is when the sentence appeared | written by the app, in `exercises.jsonl`, one a sentence |
@@ -392,6 +396,7 @@ let models = SpeechEngine.modelsDirectory(appGroup: "group.es.luischav.v2t")  //
 let store = ModelStore.forDevice(model, modelsDirectory: models)  // store.isOnDevice: all of the model's files are there
 let engine = SpeechEngine(speech: model, modelsDirectory: models)
 try await engine.prepare(language: "en", allowDownload: true) { state in print(state) }  // .downloading(0.4), .loading, …
+store.markLoaded()                                        // v2t then never deletes the model this app uses
 let text = try await engine.transcribe(samples, language: "en")  // samples: [Float], 16 kHz mono
 ```
 

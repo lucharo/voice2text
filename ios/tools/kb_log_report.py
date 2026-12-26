@@ -998,6 +998,42 @@ def trial_lines(events: list[dict]) -> list[str]:
     return out
 
 
+def storage_json(events: list[dict]) -> list[dict]:
+    """The `storage` lines (#480): the speech models' space each time the app loaded the model or showed Storage, and the
+    keyboard's own compiled copies."""
+    out = []
+    for ev in events:
+        if ev.get("e") != "storage":
+            continue
+        copies = ev.get("copies", [])
+        by_os: dict[str, dict] = {}
+        for c in copies:
+            o = by_os.setdefault(c.get("os", "?"), {"copies": 0, "mb": 0.0, "unfinished_mb": 0.0})
+            o["copies"] += 1
+            o["mb"] = round(o["mb"] + c.get("mb", 0), 1)
+            o["unfinished_mb"] = round(o["unfinished_mb"] + c.get("unfinished_mb", 0), 1)
+        out.append({k: v for k, v in ev.items() if k not in ("t", "e", "copies")} | {"copies_by_os": by_os, "copies": copies})
+    return out
+
+
+def storage_lines(events: list[dict]) -> list[str]:
+    lines = storage_json(events)
+    if not lines:
+        return []
+    out = ["", "Speech model storage (MB)"]
+    for s in lines:
+        load = f", loaded in {s['load_s']:.1f} s" + ("" if s.get("loaded_before") else " for the first time") if s.get("load_s") is not None else ""
+        block = f", Delete off: {s['delete_block']}" if s.get("delete_block") else ""
+        out.append(f"  {s.get('wall', '?')} build {s.get('version', '?')} ({s['why']}{load}{block}): {s.get('mb', '')}")
+        out += [f"    {p['what']} {p['mb']}" + "".join(f"; {i['folder']} since {i.get('made', '?')[:10]}" for i in p.get("in", [])) for p in s.get("parts", [])]
+        out += [f"    compiled on iOS {os}: {o['copies']} copies, {o['mb']}" + (f", unfinished {o['unfinished_mb']}" if o["unfinished_mb"] else "")
+                for os, o in s["copies_by_os"].items()]
+    newest = lines[-1]
+    out.append("  the last line's copies, biggest first: id, MB, made, last read")
+    out += [f"    {c.get('id')} {c.get('mb')} {c.get('made', '?')} {c.get('read', '?')}" for c in newest["copies"][:20]]
+    return out
+
+
 def window(events: list[dict], after: str | None = None, before: str | None = None) -> list[dict]:
     """The keyboard sessions opened at or after `after` and before `before` (ISO 8601, as an appear line's wall), and
     the exercise lines written in that time: a timing run's own, in a log that holds the phone's earlier typing too.
@@ -1219,9 +1255,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     r = analyse(events)
     if a.json:
-        print(json.dumps(json_report(r) | {"frame_trial": trial_json(events) or None}, indent=2))
+        print(json.dumps(json_report(r) | {"frame_trial": trial_json(events) or None, "storage": storage_json(events)}, indent=2))
     else:
-        print("\n".join([text_report(r), *trial_lines(events)]))
+        print("\n".join([text_report(r), *trial_lines(events), *storage_lines(events)]))
     return 0
 
 

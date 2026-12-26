@@ -126,6 +126,24 @@ struct ModelStoreTests {
     #expect(store.hasLoaded)
   }
 
+  /// Deleting everything still never takes another app's model from the folder it shares, nor one it has loaded.
+  @Test func deleteLeavesOtherAppsModelsInTheSharedFolder() throws {
+    let own = root.appending(path: "Own/Models"), nano = downloads.appending(path: "nano/q8"), nemotron = downloads.appending(path: "nemotron")
+    let store = ModelStore(modelFolder: nano, folders: [downloads, own, compiled], models: [.cohereNano: [nano], .nemotron: [nemotron]],
+                           shared: downloads, compiled: compiled) { _ in true }
+    try write(100, to: nano.appending(path: "vocab.json"))
+    try write(100, to: nemotron.appending(path: "vocab.json"))
+    try write(0, to: nemotron.appending(path: ".v2t-loaded-es.luischav.other"))
+    try write(100, to: downloads.appending(path: "diarizer/weights.bin"))
+    try write(100, to: own.appending(path: "parakeet/weights.bin"))
+    try write(100, to: compiled.appending(path: "26A1/AB/CD.bundle/model.bin"))
+
+    try store.delete()
+
+    let left = [nano, nemotron, downloads.appending(path: "diarizer"), own, compiled].map { FileManager.default.fileExists(atPath: $0.path) }
+    #expect(left == [false, true, true, false, false])
+  }
+
   @Test func deletingWhenNothingIsThereSucceeds() throws {
     try store.delete()
 

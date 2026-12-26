@@ -1260,6 +1260,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     fields.append(.init("ai_available", .b(AppleIntelligenceStatus.current.available)))
     if let speech = Self.speech { fields.append(.init("model", .s(speech.speech.rawValue))) }
     dlog("local-dictation", fields)
+    logCompiledCopies()
+  }
+
+  /// The debug log's `storage` line of this process: the keyboard has compiled copies of its own, in a folder the app
+  /// cannot read (#480). Once a process, after a dictation, so opening the keyboard and typing never wait for it.
+  private static var loggedCopies = false
+  private func logCompiledCopies() {
+    guard !Self.loggedCopies, let log = debugLog, log.isOn else { return }
+    Self.loggedCopies = true
+    Task.detached(priority: .utility) {
+      log.log("storage", [.init("why", .s("keyboard"))] + StorageLog.build() + StorageLog.copies(in: ModelStore.compiledCopies))
+    }
   }
 
   /// This process's memory footprint now and at its peak, in MB.
