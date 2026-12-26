@@ -682,6 +682,31 @@ class ExerciseTests(unittest.TestCase):
         self.assertIn("Touches at the keyboard's window\n  3, cancelled 1\n    reached the keys 1: contact radius median 20.0 p95 20.0 pt, "
                       "smallest 20.0\n    never reached the keys 1: contact radius median 6.0 p95 6.0 pt, smallest 6.0", rep.text_report(r))
 
+    def test_storage_lines_say_what_takes_the_space(self):
+        ev = [{"t": 1, "e": "key", "text": "a"},
+              {"t": 2, "e": "storage", "why": "loaded", "model": "cohereNano", "wall": "2026-12-26T17:00:00Z", "version": "185",
+               "load_s": 21.34, "loaded_before": True, "mb": 3640.0,
+               "parts": [{"what": "cohereNano", "mb": 454.0, "in": [{"folder": "shared", "made": "2026-12-18T09:00:00Z", "files": []}]},
+                         {"what": "compiled", "mb": 2559.0}],
+               "copies": [{"os": "24B1", "id": "AAAA", "mb": 2000.0, "unfinished_mb": 100.5, "made": "2026-12-20T09:00:00Z", "read": "2026-12-21T09:00:00Z"},
+                          {"os": "24B1", "id": "BBBB", "mb": 500.0}, {"os": "24A9", "id": "CCCC", "mb": 59.0}],
+               "copies_n": 3, "copies_rest_mb": 0.0}]
+        report = rep.storage_json(ev)
+        self.assertEqual([r["copies_by_os"] for r in report],
+                         [{"24B1": {"copies": 2, "mb": 2500.0, "unfinished_mb": 100.5}, "24A9": {"copies": 1, "mb": 59.0, "unfinished_mb": 0.0}}])
+        self.assertEqual(rep.storage_lines(ev), [
+            "", "Speech model storage (MB)",
+            "  2026-12-26T17:00:00Z build 185 (loaded, loaded in 21.3 s): 3640.0",
+            "    cohereNano 454.0; shared since 2026-12-18", "    compiled 2559.0",
+            "    compiled on iOS 24B1: 2 copies, 2500.0, unfinished 100.5", "    compiled on iOS 24A9: 1 copies, 59.0",
+            "  the last line's copies, biggest first: id, MB, made, last read",
+            "    AAAA 2000.0 2026-12-20T09:00:00Z 2026-12-21T09:00:00Z", "    BBBB 500.0 ? ?", "    CCCC 59.0 ? ?"])
+        self.assertEqual(rep.storage_lines(ev[:1]), [])
+
+    def test_storage_says_why_delete_was_off(self):
+        lines = rep.storage_lines([{"t": 1, "e": "storage", "why": "shown", "delete_block": "loading", "mb": 1.0}])
+        self.assertEqual(lines[2], "  ? build ? (shown, Delete off: loading): 1.0")
+
     def test_the_frame_trial_compares_its_two_kinds_of_opening(self):
         def drawn(t, lift, spare, updates, missed, immediate=False):
             return {"t": t, "e": "drawn", "kind": "key", "fromLift": lift, "spare": spare, "updates": updates, "missed": missed, "immediate": immediate}

@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import V2TPieces
+import V2TKeyboardCore
 import V2TSpeech
 
 /// The app's side of dictation: a warm microphone session the keyboard drives over the App Group, on-device
@@ -25,8 +26,9 @@ import V2TSpeech
 
   /// The speech model's files are on the device (downloaded only when the user asks, #124).
   @Published private(set) var modelOnDevice = false
-  /// Bytes the model takes on the device, its compiled copy included.
-  @Published private(set) var modelBytes: Int64 = 0
+  /// What the speech models take on the device, compiled copies included, by what it is.
+  @Published private(set) var modelUsage = ModelUsage()
+  var modelBytes: Int64 { modelUsage.bytes }
   /// The model has loaded on this device since it was downloaded, so loading it again reuses the copy Core ML
   /// compiled for this device the first time instead of compiling it.
   @Published private(set) var modelLoadedBefore = false
@@ -53,6 +55,8 @@ import V2TSpeech
   /// Apple Intelligence), or none.
   var cleanup: Recommendation.Cleanup { localCleanup.cleanup(for: recommendation) }
   private let makeCleaner: (Recommendation.Cleanup) -> Cleaner
+  /// The debug log its `storage` lines go to, nil while that log is off.
+  private let storageLog: () -> KeyboardDebugLog?
   /// The speech model dictation runs on: the recommended one, or one already on the device while the recommended
   /// one is not (an update brought a better model). The old one keeps working until the user switches (#283).
   @Published private(set) var speech: SpeechEngine.Model
@@ -133,8 +137,10 @@ import V2TSpeech
        engine: (any SpeechModel)? = nil, speech: SpeechEngine.Model? = nil,
        makeModel: ((SpeechEngine.Model) -> (any SpeechModel, ModelStore))? = nil,
        defaults: UserDefaults = Settings.shared.defaults, now: @escaping () -> Date = Date.init,
-       localCleanup: LocalCleanupService? = nil, makeCleaner: @escaping (Recommendation.Cleanup) -> Cleaner = { Cleaner(kind: $0) }) {
+       localCleanup: LocalCleanupService? = nil, makeCleaner: @escaping (Recommendation.Cleanup) -> Cleaner = { Cleaner(kind: $0) },
+       storageLog: @escaping () -> KeyboardDebugLog? = StorageLog.current) {
     self.makeCleaner = makeCleaner
+    self.storageLog = storageLog
     self.recorder = recorder ?? Self.defaultRecorder()
     self.recommendation = recommendation
     self.localCleanup = localCleanup ?? .shared
@@ -229,9 +235,9 @@ import V2TSpeech
   /// Moves to the better model for good, deleting the old one's files. One tap from the home screen's notice (#283).
   func switchToBetterModel() async {
     guard let better = betterModel else { return }
-    let old = store
+    let old = store, oldModel = speech
     guard await switchModel(to: better) else { return }
-    try? FileManager.default.removeItem(at: old.modelFolder)
+    if !old.isUsedByAnotherApp(oldModel) { try? FileManager.default.removeItem(at: old.modelFolder) }
     refreshModelStorage()
   }
 
@@ -284,7 +290,7 @@ import V2TSpeech
   /// mic key opens v2t, which offers the download, instead of recording something it cannot transcribe.
   func refreshModelStorage() {
     modelOnDevice = store.isOnDevice
-    modelBytes = store.bytes
+    modelUsage = store.usage()
     modelLoadedBefore = store.hasLoaded
     publishCanDictate()
   }
@@ -321,10 +327,79 @@ import V2TSpeech
     await prepareModel(allowDownload: false)
   }
 
-  /// Any speech-model files left (a partial download, or what a failed delete left behind) can be deleted.
-  var canDeleteModel: Bool {
-    modelBytes > 0 && !deletingModel && !noteUsesModel && pendingTranscriptions == 0 && resuming == nil && !engineState.isPreparing
-      && switchState?.isPreparing != true && state != .listening && state != .transcribing
+  /// What keeps the speech models from being deleted now.
+  enum DeleteBlock: String {
+    case deleting, downloading, loading, switching, listening, transcribing, note, otherApp
+
+    /// The words under Delete.
+    var reason: String {
+      switch self {
+      case .deleting: "Deleting…"
+      case .downloading: "The speech model is downloading."
+      case .loading: "The speech model is loading. Try again in a moment."
+      case .switching: "v2t is changing speech models. Try again in a moment."
+      case .listening: "You are dictating."
+      case .transcribing: "v2t is still transcribing. Try again in a moment."
+      case .note: "You are recording a note."
+      case .otherApp: "Another app uses this speech model."
+      }
+    }
+  }
+
+  /// Why Delete is off, or nil when any speech-model files left (a partial download, or what a failed delete left
+  /// behind) can be deleted.
+  var deleteBlock: DeleteBlock? {
+    if deletingModel { return .deleting }
+    if noteUsesModel { return .note }
+    if state == .listening { return .listening }
+    if state == .transcribing || pendingTranscriptions > 0 || resuming != nil { return .transcribing }
+    if switchState?.isPreparing == true { return .switching }
+    if case .downloading = engineState { return .downloading }
+    if engineState.isPreparing { return .loading }
+    return modelUsage[.model(speech)]?.usedByAnotherApp == true ? .otherApp : nil
+  }
+
+  var canDeleteModel: Bool { modelBytes > 0 && deleteBlock == nil }
+
+  /// A model that dictation does not run on can go while the one in use loads or transcribes; not while it is being
+  /// fetched, nor when another app uses it.
+  func canDelete(_ model: SpeechEngine.Model) -> Bool {
+    model != speech && !deletingModel && !(switchingTo == model && switchState?.isPreparing == true)
+      && modelUsage[.model(model)]?.usedByAnotherApp == false
+  }
+
+  /// Deletes the files of a model dictation does not run on; picking it again downloads it.
+  func delete(_ model: SpeechEngine.Model) {
+    guard canDelete(model) else { return }
+    deleteUnused { try store.delete(model) }
+  }
+
+  /// Deletes files left in v2t's own folder by a model it no longer knows.
+  func deleteLeftovers() { deleteUnused { try store.deleteLeftovers() } }
+
+  private func deleteUnused(_ delete: () throws -> Void) {
+    // a keyboard still on the model used before may be reading its files
+    guard !DictationChannel.keyboardIsLoading(defaults, now: now()) else { storageError = Self.keyboardLoadingMessage; return }
+    storageError = nil
+    do { try delete() } catch { storageError = "Couldn't delete the model: \(error.localizedDescription)" }
+    refreshModelStorage()
+  }
+
+  /// Settings shows Storage: its sizes are read again, and the debug log, when it is on, gets them.
+  func storageShown() {
+    refreshModelStorage()
+    logStorage("shown", [.init("delete_block", deleteBlock.map { .s($0.rawValue) } ?? .null)])
+  }
+
+  /// Writes one `storage` line, off the main actor as it walks the models' folders.
+  private func logStorage(_ why: String, _ fields: [LogField]) {
+    guard let log = storageLog() else { return }
+    let head: [LogField] = [.init("why", .s(why)), .init("model", .s(speech.rawValue))] + StorageLog.build() + fields
+    let store = store
+    Task.detached(priority: .utility) {
+      log.log("storage", head + StorageLog.fields(of: store))
+      log.flush(wait: true)
+    }
   }
 
   /// Shown when Delete is tapped while the keyboard reads the model's files for a dictation of its own (#243).
@@ -373,6 +448,7 @@ import V2TSpeech
     prepareAttempt += 1
     let attempt = prepareAttempt
     engineState = .loading  // a cached model only loads; the first download's progress replaces this
+    let started = ContinuousClock.now, loadedBefore = store.hasLoaded
     do {
       try await engine.prepare(language: Settings.shared.speechLanguage, allowDownload: allowDownload) { s in
         Task { @MainActor in
@@ -384,6 +460,8 @@ import V2TSpeech
       store.markLoaded()
       modelLoadedBefore = true
       engineState = .ready
+      // a load that compiles again takes far longer than one that reuses its copy
+      logStorage("loaded", [.init("load_s", .d((ContinuousClock.now - started).seconds)), .init("loaded_before", .b(loadedBefore))])
     } catch {
       engineState = .failed(error.localizedDescription)
     }
