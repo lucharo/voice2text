@@ -44,8 +44,11 @@ jobs:
         run: swift test --package-path ios/Packages/V2TKeyboardCore
       # the last version in Python and the Swift engine take turns on the same files in V2TStoreTests, so that updating
       # from it and going back to it keep them
-      - run: sudo apt-get update && sudo apt-get install -y python3-venv libsqlite3-dev
-      - run: python3 -m venv /tmp/v2t && /tmp/v2t/bin/pip install numpy && /tmp/v2t/bin/pip install --no-deps voice2text==0.9.1
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - run: >-
+          uv venv --python 3.12 /tmp/v2t && . /tmp/v2t/bin/activate
+          && uv pip install numpy && uv pip install --no-deps voice2text==0.9.1
       - name: The shared engine package
         run: swift test --package-path engine
         env:
