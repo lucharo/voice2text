@@ -73,6 +73,9 @@ the phrase. The dictation that starts then ends by itself after a silence.
 not lose the others, and a cleanup model that fails leaves the words as they were heard. `v2t serve` answers on this Mac
 only, one recording at a time, and refuses web pages it was not told about.
 
+[`v2t bench`](https://v2t.luischav.es/reference/cli/#bench) starts the program again for each model. It uses the same six samples as
+0.9.1, with `say` for speech and an empty dictionary. Only timings, audio lengths and memory use come back to the parent.
+
 ## Building the app
 
 From the repository root with Xcode 26, run `just app` or `python3 scripts/build_app.py app build/Voice2Text.app`.

@@ -12,6 +12,7 @@ The [Mac app includes `v2t`](../getting-started.md#install-and-dictate). Use `v2
 | [`v2t`](#v2t) | Run push-to-talk dictation |
 | [`transcribe`](#transcribe) | Transcribe audio or video files |
 | [`serve`](#serve) | Serve the transcription model over OpenAI's API on `127.0.0.1` |
+| [`bench`](#bench) | Compare speech and cleanup speed on this Mac |
 | [`history`](#history) | Read or search past transcriptions |
 | [`dictionary`](#dictionary) | Manage terms and replacements |
 | [`agents`](#agents) | Give coding agents the v2t skills and note |
@@ -70,6 +71,27 @@ Loads the transcription model once and keeps it warm in memory, then answers Ope
 | `GET /` or `/health` | `200` once the model is loaded, `503` while loading |
 
 The request body limit is 100 MiB, including the multipart fields. The `GET` routes also accept `HEAD`. `v2t serve` binds to `127.0.0.1` only, checks `Host` on every request and allows browser `Origin` headers only from HTTP or HTTPS on `localhost`, `127.0.0.1` or `[::1]`, or from origins passed with `--allow-origin`. Requests are transcribed in order, one at a time. It runs beside the dictation engine with its own copy of the model, and requests are not added to history.
+
+## bench { #bench }
+
+```bash
+v2t bench
+v2t bench --stt --stt-models parakeet-v3-coreml cohere-nano
+v2t bench --cleanup --cleanup-models v2t-cleanup-0.8B Qwen3.5-2B --repeat 5 --out cleanup.md
+```
+
+By default, `bench` tries both kinds of model already on your Mac. It uses three clips made with macOS `say` and three fixed texts, never your microphone, dictionary or history. It measures speed, not accuracy.
+
+| Option | Effect |
+| --- | --- |
+| `--stt` or `--cleanup` | Run only speech or only cleanup |
+| `--stt-models` or `--cleanup-models` | Choose one or more models for that table, separated by spaces. See `v2t bench --help` for names. Only named models can download. For Ollama, pull the model first. |
+| `--repeat N` | Time each sample `N` times and report the median (default `3`) |
+| `--out PATH` | Save the Markdown printed to standard output here instead of in `~/.v2t/benchmarks/results/` |
+
+Each model loads in a fresh process, including a warm-up. macOS may have the files cached. Peak memory is that process's physical footprint, not memory used by other services. Ollama runs separately, so its cell shows `-`. For speech, `10×` means ten seconds of audio took one second to transcribe.
+
+Skipped models and failures go to standard error. If no model finishes, `bench` exits with status `1`.
 
 ## history { #history }
 

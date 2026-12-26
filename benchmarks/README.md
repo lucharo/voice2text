@@ -1,5 +1,9 @@
 # Benchmarks
 
+For the Swift engine, run [`v2t bench`](https://v2t.luischav.es/reference/cli/#bench) on a Mac. It compares installed models on generated speech and fixed cleanup samples. It reports one load time per fresh process, peak physical footprint and median time per sample. macOS may have the files cached.
+
+## Python research script (`just bench`)
+
 Two tables, models-as-columns, **median of N runs per cell**, stamped with the machine's chip, core count, memory, start/end load, cold and warm load times, and peak memory:
 
 - **Speech-to-text** — cold and warm load time, peak memory, transcription time and real-time factor (RTF = audio length ÷ processing time; higher is faster). Inputs are generated on the fly with macOS `say`, so the benchmark is self-contained.
@@ -7,7 +11,7 @@ Two tables, models-as-columns, **median of N runs per cell**, stamped with the m
 
 Absolute numbers reflect the machine they ran on. **Compare models within a file, not across machines** — that's the point of one file per host (`<date>-<chip>-<memory>GB.md`).
 
-## Run it
+### Run it
 
 ```bash
 just bench                 # both tables, default models
@@ -40,7 +44,7 @@ subprocess so peak memory is uncontaminated (`--no-isolate` disables isolation;
 `~/.v2t/benchmarks/results/<date>-<chip>-<memory>GB.md`; copy results into this directory
 when contributing to the grid.
 
-## Default models
+### Default models
 
 | | model | notes |
 |---|---|---|
@@ -62,7 +66,7 @@ when contributing to the grid.
 > The cleanup samples are deliberately different from the few-shot examples the prompt
 > ships with, so the table never times a demonstration the model has already seen.
 
-## Method
+### Method
 
 - Each model runs in its own fresh subprocess, warmed once, then each sample transcribed/cleaned `--repeat` times; the median is reported.
 - **Hardware & state:** every result file records chip, core count, installed memory, OS/arch, and start/end 5-minute load, free memory and free disk.

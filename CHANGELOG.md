@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`v2t bench` now compares models already on this Mac.** Name a model to download it. Each model loads in a fresh process, but macOS may have its files cached.
 - **The Mac app now needs macOS 14 or later on Apple silicon.** On macOS 13, [stay on 0.9.1](https://v2t.luischav.es/faq/#macos-13).
 - **Fewer model choices.** Whisper, Parakeet Unified, Parakeet on MLX and custom speech model IDs and folders are gone. Old settings fall back to Parakeet v3 with a notice. Qwen3-ASR 1.7B and Bark 3.0 Pro remain, and Cohere Nano is new on the Mac. Unlisted MLX cleanup models fall back to v2t cleanup 0.8B. The separate Nemotron preview is gone. Old `transcription.preview`, `transcription.preview_language` and `audio.sample_rate` settings have no effect.
 - **Start dictation with `v2t` alone.** `v2t run`, `setup`, `menubar` and `service` are gone. Use **Models** and **Start at Login** in the app. Replace the start flags `--config`, `--backend`, `--model`, `--cleanup-engine`, `--cleanup-model`, `--no-cleanup`, `--casual`, `--strict` and `--pause-music` with `V2T_CONFIG` or settings in `config.toml`. For `transcribe` and `serve`, `--backend` and `--model` now name the same option. `v2t update` checks GitHub and tells you how to update rather than printing commands.

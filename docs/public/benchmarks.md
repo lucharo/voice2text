@@ -1,7 +1,7 @@
 # Benchmarks
 
 Compare the recorded Mac and iPhone measurements. Transcription, cleanup and word preservation
-are separate tests.
+are separate tests. To measure speed on your own Mac, run [`v2t bench`](reference/cli.md#bench).
 
 <div class="v2t-bench" data-v2t-bench data-source="../assets/benchmarks.json" markdown="0"><p class="bench-loading" role="status">Loading recorded measurements…</p></div>
 
