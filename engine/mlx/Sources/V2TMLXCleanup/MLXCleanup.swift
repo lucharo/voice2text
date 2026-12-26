@@ -1,4 +1,5 @@
 import Foundation
+import Hub
 import MLX
 import MLXHuggingFace
 import MLXLLM
@@ -15,7 +16,7 @@ public actor MLXCleanup: CleanupModel {
   private var shared: Shared?
 
   public init(model folder: URL) async throws {
-    model = try await loadModel(from: folder, using: #huggingFaceTokenizerLoader())
+    model = try await loadModel(from: folder, using: QwenTokenizer())
     eos = model.configuration.eosTokenIds.union([model.tokenizer.eosTokenId].compactMap { $0 })
   }
 
@@ -68,6 +69,18 @@ public actor MLXCleanup: CleanupModel {
     if !tokens.isEmpty { run(model.model, tokens, cache) }
     shared = (mode, vocabulary, tokens, cache)
     return shared!
+  }
+}
+
+/// `#huggingFaceTokenizerLoader` for every model we offer. They share Qwen3.5's tokenizer, but v2t's own calls it by a name from
+/// Python that swift-transformers refuses, so each gets the name the others have.
+private struct QwenTokenizer: TokenizerLoader {
+  func load(from folder: URL) async throws -> any MLXLMCommon.Tokenizer {
+    let files = LanguageModelConfigurationFromHub(modelFolder: folder)
+    var config: [BinaryDistinctString: Config] = try await files.tokenizerConfig?.get() ?? [:]
+    config["tokenizer_class"] = "TokenizersBackend"
+    let tokenizer = try await AutoTokenizer.from(tokenizerConfig: Config(config), tokenizerData: files.tokenizerData)
+    return #adaptHuggingFaceTokenizer(tokenizer)
   }
 }
 
