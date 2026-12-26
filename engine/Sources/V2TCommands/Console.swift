@@ -80,6 +80,6 @@ public struct Console: Sendable {
 public enum Commands {
   public static let all: [any ParsableCommand.Type] = [
     HistoryCommand.self, DictionaryCommand.self, ConfigCommand.self, StatusCommand.self, StopCommand.self, AgentsCommand.self,
-    TranscribeCommand.self, ServeCommand.self, UpdateCommand.self,
+    TranscribeCommand.self, ServeCommand.self, BenchCommand.self, UpdateCommand.self,
   ]
 }

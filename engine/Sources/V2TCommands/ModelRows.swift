@@ -83,7 +83,7 @@ struct ModelRows {
     return row
   }
 
-  private func hasPulled(_ tag: String) -> Bool {
+  func hasPulled(_ tag: String) -> Bool {
     let parts = tag.split(separator: ":", maxSplits: 1), name = parts[0].contains("/") ? parts[0] : "library/\(parts[0])"
     let version = parts.count > 1 ? parts[1] : "latest"
     return FileManager.default.fileExists(atPath: ollama.appendingPathComponent("manifests/registry.ollama.ai/\(name)/\(version)").path)

@@ -28,6 +28,9 @@ public struct StoreFolder: Sendable {
   /// Held around every read, change and write of the dictionary, by v2t's Python and the app's iCloud sync too.
   var dictionaryLock: URL { home.appendingPathComponent("dictionary.lock") }
 
+  /// Markdown reports from `v2t bench`.
+  package var benchmarks: URL { home.appendingPathComponent("benchmarks/results", isDirectory: true) }
+
   /// One row per dictation or transcribed file.
   public var history: URL { home.appendingPathComponent("history/history.sqlite") }
   /// The history written before the database, imported into it.
