@@ -209,6 +209,8 @@ actor HeldLoad: SpeechModel {
     #expect(line["model"] as? String == "cohereNano")
     #expect(line["loaded_before"] as? Bool == false)
     #expect(line["load_s"] is Double)
+    #expect(line["freed_bytes"] as? Int == 0)
+    #expect(line["finished_removed"] as? Int == 0)
     #expect((line["parts"] as? [[String: Any]])?.map { $0["what"] as? String } == ["nemotron", "cohereNano"])
   }
 

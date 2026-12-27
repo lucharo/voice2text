@@ -491,7 +491,7 @@ struct StoragePartRow: View {
   private var title: String {
     switch part.kind {
     case .model(let model): model.displayName
-    case .compiled: "Neural Engine copies"
+    case .compiled: "Ready-to-run copies"
     case .leftover: "Old model files"
     case .shared: "Other apps' models"
     }

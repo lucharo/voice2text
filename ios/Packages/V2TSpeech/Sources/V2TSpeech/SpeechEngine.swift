@@ -62,11 +62,13 @@ public actor SpeechEngine {
   }
 
   private func load(language: String, allowDownload: Bool, progress: @escaping @Sendable (State) -> Void) async throws -> any SpeechBackend {
-    // FluidAudio-wide, so loads must never overlap: the v2t app's DictationService runs one at a time
-    ModelHub.offlineMode = !allowDownload
-    return try await backend.load(
-      from: Self.modelFolder(for: speech, in: modelsDirectory), modelsDirectory: modelsDirectory, language: language,
-      allowDownload: allowDownload, progress: progress)
+    try await ModelLoads.shared.loading { [backend, speech, modelsDirectory] in
+      // FluidAudio-wide, so loads must never overlap: the v2t app's DictationService runs one at a time
+      ModelHub.offlineMode = !allowDownload
+      return try await backend.load(
+        from: Self.modelFolder(for: speech, in: modelsDirectory), modelsDirectory: modelsDirectory, language: language,
+        allowDownload: allowDownload, progress: progress)
+    }
   }
 
   /// Drops the loaded model, before its files are deleted.

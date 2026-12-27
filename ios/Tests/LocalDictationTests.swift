@@ -278,6 +278,21 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     #expect(loader.serves(.nemotron))
   }
 
+  @Test func onlyASuccessfulKeyboardLoadStartsTidyingAndOnlyOnce() async throws {
+    var starts = 0
+    let failure = SpeechLoader(model: WordsSpeech("", loadFails: true), language: { "en" }, defaults: defaults)
+    failure.preload { starts += 1 }
+    await #expect(throws: SpeechEngine.EngineError.self) { try await failure.ready() }
+    #expect(starts == 0)
+
+    let success = SpeechLoader(model: WordsSpeech(""), language: { "en" }, defaults: defaults)
+    success.preload { starts += 1 }
+    try await success.ready()
+    success.preload { starts += 1 }
+    try await success.ready()
+    #expect(starts == 1)
+  }
+
   /// While the keyboard loads the model it marks it, so the app's Delete waits; the mark goes when the load ends.
   @Test func theLoadIsMarkedWhileItRuns() async throws {
     let speech = WordsSpeech("hello", holdLoad: true)

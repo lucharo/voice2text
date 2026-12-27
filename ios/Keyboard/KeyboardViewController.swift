@@ -1223,7 +1223,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     guard let speech = Self.speech else { return off("model not usable here") }
     guard !speech.failed else { return off("load failed") }
-    speech.preload()
+    speech.preload { [model = speech.speech] in
+      guard Self.tidy == nil else { return }
+      Self.tidy = Task.detached(priority: .utility) { await ModelLoads.shared.tidyOnce(.forDevice(model)) }
+    }
     let source: AudioSource
     if let fixture {
       source = fixture  // a UI test's clip; the app records it too, should the mic key open the app
@@ -1265,12 +1268,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// The debug log's `storage` line of this process: the keyboard has compiled copies of its own, in a folder the app
   /// cannot read (#480). Once a process, after a dictation, so opening the keyboard and typing never wait for it.
+  private static var tidy: Task<ModelLoads.Tidy, Never>?
   private static var loggedCopies = false
   private func logCompiledCopies() {
-    guard !Self.loggedCopies, let log = debugLog, log.isOn else { return }
+    guard !Self.loggedCopies, let tidy = Self.tidy, let log = debugLog, log.isOn else { return }
     Self.loggedCopies = true
     Task.detached(priority: .utility) {
-      log.log("storage", [.init("why", .s("keyboard"))] + StorageLog.build() + StorageLog.copies(in: ModelStore.compiledCopies))
+      let freed = await tidy.value
+      let fields = [LogField("why", .s("keyboard"))] + StorageLog.freed(freed) + StorageLog.build()
+      log.log("storage", fields + StorageLog.copies(in: ModelStore.compiledCopies))
     }
   }
 
