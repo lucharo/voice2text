@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import V2TCleanup
 import V2TLocalCleanup
+import V2TSpeech
 import os
 
 private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup")
@@ -143,11 +144,15 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
   func prewarm(for recommendation: Recommendation) {
     guard isReady, settings.cleanupEnabled, cleanup(for: recommendation) == .localModel, let engine else { return }
     Task {
-      do { try await engine.load() } catch is CancellationError {} catch {
+      do { _ = try await Self.load(engine) } catch is CancellationError {} catch {
         log.error("prewarm failed: \(String(describing: error), privacy: .public)")
         failLoad()
       }
     }
+  }
+
+  private static func load(_ engine: LocalCleanupEngine) async throws -> Bool {
+    try await ModelLoads.shared.loading { try await engine.load() }
   }
 
   /// Loads the model on the device, showing it as getting ready; a model that cannot load shows why and gives the
@@ -159,7 +164,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
       phase = .preparing
       do {
         let t0 = ContinuousClock.now
-        if try await installEngine().load() { log.info("loaded in \((ContinuousClock.now - t0).seconds, privacy: .public) s") }
+        if try await Self.load(installEngine()) { log.info("loaded in \((ContinuousClock.now - t0).seconds, privacy: .public) s") }
         loadFailed = false
         phase = .idle
       } catch is CancellationError {
@@ -202,7 +207,7 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
         phase = .preparing
         let t0 = ContinuousClock.now
         do {
-          try await installEngine().load()
+          _ = try await Self.load(installEngine())
         } catch is CancellationError {
           throw CancellationError()
         } catch {
@@ -239,6 +244,13 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     task?.cancel()
   }
 
+  /// ModelLoads holds off new loads. Both operations run on the same serial queue, so the read waits for unload.
+  func unloadBeforeCacheDeletion() async {
+    guard let engine else { return }
+    engine.unload()
+    _ = await engine.isLoaded()
+  }
+
   /// Deletes the model and any partial download; Apple's model (or none) is used from the next dictation.
   func delete() {
     task?.cancel()
@@ -270,7 +282,8 @@ private let log = Logger(subsystem: "es.luischav.v2t", category: "local-cleanup"
     engine = e
     LocalCleanupHook.run = { [weak self] chunk, mode in
       do {
-        let r = try await e.clean(chunk, mode: mode)
+        // clean() itself can load the model, including after a memory warning.
+        let r = try await ModelLoads.shared.loading { try await e.clean(chunk, mode: mode) }
         return (r.text, r.capped)
       } catch LocalCleanupEngine.Failure.loadFailed {
         // a load from a dictation (a recovered one, before any prewarm) failed: the same as any failed load

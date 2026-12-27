@@ -64,9 +64,14 @@ public struct CompiledCopy: Equatable, Sendable {
     .sorted { ($0.bytes, $1.name) > ($1.bytes, $0.name) }
   }
 
-  private static func folders(in url: URL) -> [URL] {
-    let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-    return items.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+  fileprivate static func folders(in url: URL) -> [URL] {
+    let items = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])) ?? []
+    return items.filter(plainFolder)
+  }
+
+  fileprivate static func plainFolder(_ url: URL) -> Bool {
+    let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+    return values?.isDirectory == true && values?.isSymbolicLink == false
   }
 }
 
@@ -86,6 +91,39 @@ extension ModelStore {
       parts.append(.init(kind: same(folder, shared) ? .shared : .leftover, bytes: total - inside))
     }
     return ModelUsage(parts: parts.filter { $0.bytes > 0 })
+  }
+
+  /// Only the private Core ML cache, never a download. Require an exact match on disk for kern.osversion:
+  /// if Core ML ever changes how it names build folders, leave the whole cache alone.
+  func tidyCompiledCopies(before cutoff: Date, runningBuild: String?) -> Int64 {
+    let buildName = #/[0-9]+[A-Z][0-9]+[a-z]?/#
+    guard let compiled, let runningBuild, runningBuild.wholeMatch(of: buildName) != nil,
+          CompiledCopy.plainFolder(compiled), CompiledCopy.plainFolder(compiled.deletingLastPathComponent()),
+          !same(compiled, shared), shared.map({ !compiled.isInside($0) }) ?? true else { return 0 }
+    let systems = CompiledCopy.folders(in: compiled)
+    guard let current = systems.first(where: { $0.lastPathComponent == runningBuild }) else { return 0 }
+
+    var freed: Int64 = 0
+    func remove(_ folder: URL) {
+      let size = Self.bytes(in: folder)
+      do { try FileManager.default.removeItem(at: folder); freed += size } catch { return }
+    }
+    for system in systems where system.lastPathComponent != runningBuild && system.lastPathComponent.wholeMatch(of: buildName) != nil {
+      remove(system)
+    }
+    for copy in CompiledCopy.folders(in: current) {
+      for bundle in CompiledCopy.folders(in: copy) where Self.canDiscard(bundle, before: cutoff) { remove(bundle) }
+    }
+    return freed
+  }
+
+  /// The only rule for this build. Never infer staleness from age, model path or an unfinished sibling:
+  /// removing a finished bundle can break a later prediction, even after the model has loaded.
+  private static func canDiscard(_ bundle: URL, before cutoff: Date) -> Bool {
+    guard bundle.lastPathComponent.wholeMatch(of: #/[^.]+\.tmp\.[^.]+\.bundle/#) != nil,
+          let dates = try? bundle.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]),
+          let made = dates.creationDate, let changed = dates.contentModificationDate else { return false }
+    return made < cutoff && changed < cutoff
   }
 
   /// Whether another app that shares the folder has loaded `model` from it: its mark of a first load is there.

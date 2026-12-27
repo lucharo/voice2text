@@ -32,7 +32,7 @@ import V2TSpeech
 
   /// Starts loading, once; a load that failed is not tried again in this process (damaged files fail offline, and
   /// only the app's Try again may repair them).
-  func preload() {
+  func preload(onLoaded: @escaping @MainActor () -> Void = {}) {
     guard loading == nil else { return }
     let model = model, language = language(), defaults = defaults
     let started = ContinuousClock.now
@@ -50,6 +50,7 @@ import V2TSpeech
         try await model.prepare(language: language, allowDownload: false) { _ in }
         self?.isReady = true
         self?.loadSeconds = (ContinuousClock.now - started).seconds
+        onLoaded()
       } catch {
         self?.failed = true
         throw error

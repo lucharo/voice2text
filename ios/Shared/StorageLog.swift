@@ -10,7 +10,7 @@ enum StorageLog {
 
   /// Each model's folder with its biggest files, and Core ML's compiled copies. It walks the disk: call it off the
   /// main actor.
-  static func fields(of store: ModelStore) -> [LogField] {
+  static func fields(of store: ModelStore, freed: Int64? = nil) -> [LogField] {
     let parts = store.usage().parts.map { part -> LogValue in
       var fields: [LogField] = [.init("what", .s(name(part.kind))), mb(part.bytes)]
       if part.usedByAnotherApp { fields.append(.init("other_app", .b(true))) }
@@ -20,8 +20,12 @@ enum StorageLog {
       }
       return .obj(fields)
     }
-    return [mb(store.bytes), .init("parts", .list(parts))] + (store.compiled.map { copies(in: $0) } ?? [])
+    var fields: [LogField] = [mb(store.bytes), .init("parts", .list(parts))]
+    if let freed { fields.append(freedBytes(freed)) }
+    return fields + (store.compiled.map { copies(in: $0) } ?? [])
   }
+
+  static func freedBytes(_ bytes: Int64) -> LogField { .init("freed_bytes", .i(Int(bytes))) }
 
   /// Core ML's compiled copies in `cache`, biggest first, and what the small ones left out add up to.
   static func copies(in cache: URL) -> [LogField] {
