@@ -252,9 +252,10 @@ import V2TSpeech
   /// Downloads and loads `model` while the one in use keeps dictating, then swaps to it. False when that failed
   /// (`switchState` says why) or another switch is under way.
   private func switchModel(to model: SpeechEngine.Model) async -> Bool {
-    guard switchState == nil || switchState?.isFailed == true else { return false }
+    guard !deletingModel, switchState == nil || switchState?.isFailed == true else { return false }
     let (newEngine, newStore) = makeModel(model)
     (switchState, switchingTo) = (.loading, model)
+    let started = ContinuousClock.now, loadedBefore = newStore.hasLoaded
     do {
       try await newEngine.prepare(language: Settings.shared.speechLanguage, allowDownload: true) { s in
         Task { @MainActor in if self.switchState?.isPreparing == true { self.switchState = s } }
@@ -263,6 +264,7 @@ import V2TSpeech
       switchState = .failed(error.localizedDescription)
       return false
     }
+    let elapsed = (ContinuousClock.now - started).seconds
     // a dictation that started during the download finishes on the old model first
     while !modelIdle { try? await Task.sleep(for: .milliseconds(200)) }
     let old = engine
@@ -273,6 +275,7 @@ import V2TSpeech
     modelLoadedBefore = true
     engineState = .ready
     (switchState, switchingTo) = (nil, nil)
+    afterLoad(seconds: elapsed, loadedBefore: loadedBefore)
     await old.unload()
     return true
   }
@@ -393,13 +396,23 @@ import V2TSpeech
     logStorage("shown", [.init("delete_block", deleteBlock.map { LogValue.s($0.rawValue) } ?? .null)])
   }
 
+  private func afterLoad(seconds: Double, loadedBefore: Bool) {
+    let store = store
+    let tidy = Task.detached(priority: .utility) { await ModelLoads.shared.tidyOnce(store) }
+    Task { [weak self] in
+      if await tidy.value.bytes > 0 { self?.refreshModelStorage() }
+    }
+    logStorage("loaded", [.init("load_s", .d(seconds)), .init("loaded_before", .b(loadedBefore))], tidy: tidy)
+  }
+
   /// Writes one `storage` line, off the main actor as it walks the models' folders.
-  private func logStorage(_ why: String, _ fields: [LogField]) {
+  private func logStorage(_ why: String, _ fields: [LogField], tidy: Task<ModelLoads.Tidy, Never>? = nil) {
     guard let log = storageLog() else { return }
     let head: [LogField] = [.init("why", .s(why)), .init("model", .s(speech.rawValue))] + StorageLog.build() + fields
     let store = store
     Task.detached(priority: .utility) {
-      log.log("storage", head + StorageLog.fields(of: store))
+      let freed = await tidy?.value
+      log.log("storage", head + StorageLog.fields(of: store, freed: freed))
       log.flush(wait: true)
     }
   }
@@ -420,7 +433,9 @@ import V2TSpeech
     defaults.set(true, forKey: DictationChannel.modelMissingKey)
     await engine.unload()
     engineState = .notDownloaded
-    do { try store.delete() } catch { storageError = "Couldn't delete the model: \(error.localizedDescription)" }
+    do {
+      try await ModelLoads.shared.delete(store) { [localCleanup] in await localCleanup.unloadBeforeCacheDeletion() }
+    } catch { storageError = "Couldn't delete the model: \(error.localizedDescription)" }
     // every model's files are gone: the next download is the device's own model
     if speech != recommendation.speech {
       speech = recommendation.speech
@@ -463,7 +478,7 @@ import V2TSpeech
       modelLoadedBefore = true
       engineState = .ready
       // a load that compiles again takes far longer than one that reuses its copy
-      logStorage("loaded", [.init("load_s", .d((ContinuousClock.now - started).seconds)), .init("loaded_before", .b(loadedBefore))])
+      afterLoad(seconds: (ContinuousClock.now - started).seconds, loadedBefore: loadedBefore)
     } catch {
       engineState = .failed(error.localizedDescription)
     }
