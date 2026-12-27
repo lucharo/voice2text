@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - **The Mac app now needs macOS 14 or later on Apple silicon.** On macOS 13, [stay on 0.9.1](https://v2t.luischav.es/faq/#macos-13).
 - **Fewer model choices.** Whisper, Parakeet Unified, Parakeet on MLX and custom speech model IDs and folders are gone. Old settings fall back to Parakeet v3 with a notice. Qwen3-ASR 1.7B and Bark 3.0 Pro remain, and Cohere Nano is new on the Mac. Unlisted MLX cleanup models fall back to v2t cleanup 0.8B. The separate Nemotron preview is gone. Old `transcription.preview`, `transcription.preview_language` and `audio.sample_rate` settings have no effect.

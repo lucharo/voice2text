@@ -2,7 +2,7 @@
 # scripts/build_app.py makes the app, and from it the PyPI package.
 [project]
 name = "voice2text-scripts"
-version = "0.9.1"
+version = "0.10.0"
 license = "GPL-2.0-only"
 requires-python = ">=3.11,<3.14"
 # `from v2t import ...` in the scripts is the last version of v2t's engine in Python
