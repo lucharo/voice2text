@@ -18,7 +18,8 @@ import cleanup_bench as cb  # noqa: E402
 import grid  # noqa: E402
 
 sys.path.insert(0, str(grid.REPO))
-from v2t import backends, bench, config  # noqa: E402
+import bench  # noqa: E402
+from v2t import backends, config  # noqa: E402
 
 OUT = grid.EVAL / "pareto-2026-12-14/cleanup-race.jsonl"
 mode = config.load().mode

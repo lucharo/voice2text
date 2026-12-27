@@ -5,7 +5,7 @@ import Testing
 @testable import V2TCommands
 @testable import V2TStore
 
-/// golden.json holds what Python's command prints and writes for the same made-up files (golden_commands.py). Its reasons for
+/// golden.json holds what the command of 0.9.1, the last version in Python, printed and wrote for the same made-up files. Its reasons for
 /// refusing arguments are its own.
 struct Golden: Decodable {
   struct Command: Decodable {

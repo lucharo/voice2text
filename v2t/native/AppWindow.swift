@@ -163,10 +163,6 @@ final class AppState: ObservableObject {
     @Published var globeKeyConflict = false
     @Published var microphone = false
     @Published var accessibility = false
-    @Published var engineInstalled = true
-    @Published var installingEngine = false
-    @Published var engineInstallStatus = ""
-    @Published var engineInstallError: String?
     @Published var startAtLogin = false
     /// The pill's placement (`Pill.style`'s raw value), the input the engine records from, and live words.
     @Published var pillStyle = "caret"
@@ -204,7 +200,6 @@ final class AppState: ObservableObject {
     /// While Settings records a shortcut, the engine's hotkey starts nothing, so the keys reach the recorder.
     var pauseHotkey: (Bool) -> Void = { _ in }
     var start: () -> Void = {}
-    var installEngine: () -> Void = {}
     var setStartAtLogin: (Bool) -> Void = { _ in }
     var openLog: () -> Void = {}
     var requestMicrophone: () -> Void = {}
@@ -574,8 +569,6 @@ struct ModelsSection: View {
             if let current = state.speech.first(where: \.current) ?? state.recommendedSpeech {
                 ModelLine(state: state, row: current, others: state.speech.filter { $0.id != current.id })
                 RecommendationNote(recommended: current.recommended ? nil : state.recommendedSpeech?.name)
-            } else if !state.engineInstalled {
-                EngineInstallSection(state: state)
             } else {
                 Text("Reading models…")
                     .foregroundStyle(.secondary)
@@ -667,9 +660,9 @@ struct HistorySection: View {
             }
         }
         .onAppear { state.importLegacyHistory { reload() } }
-        .onChange(of: search) { _ in reload() }
+        .onChange(of: search) { reload() }
         // after a dictation, and after a stop (the engine finishes and saves the one in hand first)
-        .onChange(of: state.phase) { phase in
+        .onChange(of: state.phase) { _, phase in
             if phase == "idle" || phase == "off" { state.importLegacyHistory { reload() } }
         }
     }
@@ -967,7 +960,7 @@ struct StatusFooter: View {
         case "cleaning": ("ellipsis.circle", "Cleaning up…", "Tidying the text")
         case "delivering": ("ellipsis.circle", "Pasting…", "Pasting where you were typing")
         case "starting", "permissions", "loading-stt", "loading-cleanup": ("hourglass", "Starting…", "Loading the models")
-        case "error", "permission-error", "no-engine", "awaiting-accessibility":
+        case "error", "permission-error", "awaiting-accessibility":
             ("exclamationmark.triangle", "Needs attention", "Open the menu bar icon to see what is wrong")
         default: ("waveform.slash", "Off", "Turn Voice2Text on from its menu bar icon")
         }
@@ -1034,9 +1027,7 @@ struct OnboardingFlow {
         switch step {
         case .permissions:
             return state.microphone && state.accessibility
-        case .speechAndCleanup:
-            return state.engineInstalled || !state.installingEngine
-        case .tryIt:
+        case .speechAndCleanup, .tryIt:
             return true
         }
     }
@@ -1049,8 +1040,6 @@ struct OnboardingFlow {
             if !state.accessibility { return "Open Accessibility Settings" }
             return "Continue"
         case .speechAndCleanup:
-            if !state.engineInstalled && state.engineInstallError != nil { return "Try Again" }
-            if !state.engineInstalled && !state.installingEngine { return "Install Engine" }
             return "Continue"
         case .tryIt:
             return "Done"
@@ -1067,62 +1056,8 @@ struct OnboardingFlow {
             } else {
                 next(after: step)
             }
-        case .speechAndCleanup:
-            if !state.engineInstalled && !state.installingEngine {
-                state.installEngine()
-            } else {
-                next(after: step)
-            }
-        case .tryIt:
+        case .speechAndCleanup, .tryIt:
             next(after: step)
-        }
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func capsuleButtonShape() -> some View {
-        if #available(macOS 14.0, *) {
-            buttonBorderShape(.capsule)
-        } else {
-            self
-        }
-    }
-}
-
-/// Installs the `v2t` engine (and `uv` if needed) right inside the app, with progress and retry.
-struct EngineInstallSection: View {
-    @ObservedObject var state: AppState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: OnboardingSpace.md) {
-            if state.installingEngine {
-                ProgressView {
-                    Text(state.engineInstallStatus.isEmpty ? "Installing Voice2Text…" : state.engineInstallStatus)
-                        .font(.subheadline)
-                }
-                Text("One-time local setup so speech runs offline on this Mac.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else if let error = state.engineInstallError {
-                StatusLabel(text: error, symbol: "exclamationmark.triangle", tint: .primary)
-                HStack(spacing: OnboardingSpace.sm) {
-                    Button("Try Again") { state.installEngine() }
-                        .buttonStyle(.borderedProminent)
-                        .capsuleButtonShape()
-                    Button("Open Log") { state.openLog() }
-                        .buttonStyle(.bordered)
-                        .capsuleButtonShape()
-                }
-            } else {
-                Text("Voice2Text installs its local speech engine once so dictation stays on this Mac.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Install Engine") { state.installEngine() }
-                    .buttonStyle(.borderedProminent)
-                    .capsuleButtonShape()
-            }
         }
     }
 }
@@ -1226,29 +1161,7 @@ private struct OnboardingSpeechCard: View {
 
     var body: some View {
         OnboardingCard {
-            if !state.engineInstalled {
-                HStack(spacing: OnboardingSpace.sm) {
-                    Label("Setting up Voice2Text", systemImage: "cpu")
-                        .font(.headline)
-                    Spacer()
-                }
-                if state.installingEngine {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                    Text(state.engineInstallStatus.isEmpty ? "Installing local speech engine…" : state.engineInstallStatus)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else if let error = state.engineInstallError {
-                    StatusLabel(text: error, symbol: "exclamationmark.triangle", tint: .primary)
-                    Button("Open Log") { state.openLog() }
-                        .buttonStyle(.link)
-                        .font(.footnote)
-                } else {
-                    Text("Installs once so dictation runs offline on this Mac.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            } else if let model = state.recommendedSpeech {
+            if let model = state.recommendedSpeech {
                 HStack(spacing: OnboardingSpace.sm) {
                     Label(model.name, systemImage: "waveform")
                         .font(.headline)
@@ -1268,17 +1181,12 @@ private struct OnboardingSpeechCard: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .onAppear {
-            if !state.engineInstalled && !state.installingEngine && state.engineInstallError == nil {
-                state.installEngine()
-            }
-        }
     }
 
     @ViewBuilder
     private func speechStatus(model: ModelRow) -> some View {
         switch state.phase {
-        case "error", "no-engine", "permission-error":
+        case "error", "permission-error":
             StatusLabel(
                 text: state.phase == "permission-error"
                     ? "Allow Microphone and Accessibility, then start Voice2Text in the menu."
@@ -1335,7 +1243,6 @@ private struct OnboardingCleanupCard: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .disabled(!state.engineInstalled)
             }
 
             Text(cleanupSummary(for: state))
@@ -1409,23 +1316,19 @@ struct OnboardingView: View {
                     .frame(height: 28)
             }
             .buttonStyle(.borderedProminent)
-            .capsuleButtonShape()
+            .buttonBorderShape(.capsule)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .disabled(step == .speechAndCleanup && !state.engineInstalled && state.installingEngine)
             .padding(.horizontal, OnboardingSpace.xxl)
             .padding(.bottom, OnboardingSpace.xxl)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea(edges: .top)
-        .onChange(of: state.microphone && state.accessibility) { granted in
+        .onChange(of: state.microphone && state.accessibility) { _, granted in
             if granted && step == .permissions { flow.next(after: step) }
         }
         .onAppear {
             if step == .permissions && state.microphone && state.accessibility { flow.next(after: step) }
-        }
-        .onChange(of: state.engineInstalled) { installed in
-            if installed && step == .speechAndCleanup && state.microphone && state.accessibility { state.start() }
         }
     }
 
@@ -1467,7 +1370,7 @@ struct OnboardingView: View {
     @ViewBuilder
     private var speechAndCleanupBody: some View {
         VStack(spacing: OnboardingSpace.xs) {
-            Text(!state.engineInstalled ? "Installing Voice2Text" : "Speech & cleanup")
+            Text("Speech & cleanup")
                 .font(.title2.bold())
             Text("Downloaded once to this Mac so dictation works offline.")
                 .font(.subheadline)

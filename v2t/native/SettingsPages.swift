@@ -145,8 +145,8 @@ private struct CustomShortcutEditor: View {
         .padding(20)
         .frame(width: 365)
         .onAppear { fieldFocused = true }
-        .onChange(of: text) { _ in error = nil }
-        .onChange(of: fieldFocused) { if !$0 { stopRecording() } }
+        .onChange(of: text) { error = nil }
+        .onChange(of: fieldFocused) { if !$1 { stopRecording() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stopRecording() }
         .onDisappear(perform: stopRecording)
     }
@@ -242,7 +242,7 @@ struct WakePhraseRows: View {
                     }
             }
             .onAppear { phrase = state.wakePhrase }
-            .onChange(of: state.wakePhrase) { phrase = $0 }
+            .onChange(of: state.wakePhrase) { phrase = $1 }
         }
     }
 }

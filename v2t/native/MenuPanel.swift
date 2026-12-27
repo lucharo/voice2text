@@ -132,7 +132,7 @@ struct MenuPanelView: View {
         .padding(10)
         .frame(width: Self.width)
         .coordinateSpace(name: MenuAnchor<EmptyView>.space)
-        .onChange(of: content) { _ in model.didTakeContent() }
+        .onChange(of: content) { model.didTakeContent() }
     }
 
     private func header(_ content: MenuPanelContent) -> some View {
@@ -197,7 +197,7 @@ private struct MenuAnchor<Content: View>: View {
     var body: some View {
         content { frame }.background(GeometryReader { proxy in
             let now = proxy.frame(in: .named(Self.space))
-            Color.clear.onAppear { frame = now }.onChange(of: now) { frame = $0 }
+            Color.clear.onAppear { frame = now }.onChange(of: now) { frame = $1 }
         })
     }
 }

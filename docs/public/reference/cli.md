@@ -5,41 +5,53 @@ description: "Every v2t command, file transcription, the local OpenAI-compatible
 
 # CLI and Local API
 
-Use `v2t --help` or `v2t <command> --help` for usage. `v2t` and `v2t run` both start push-to-talk dictation.
+The [Mac app includes `v2t`](../getting-started.md#install-and-dictate). Use `v2t --help` or `v2t <command> --help` for usage and `v2t --version` for the version.
 
 | Command | Purpose |
 | --- | --- |
-| [`v2t`](#v2t) | Run push-to-talk dictation |
+| [`v2t` or `v2t run`](#v2t) | Run push-to-talk dictation |
+| [`setup`](#setup) | Choose speech and cleanup models |
+| [`menubar`](#menubar) | Open Voice2Text |
+| [`service`](#service) | Start or stop the app and set Start at Login |
 | [`transcribe`](#transcribe) | Transcribe audio or video files |
 | [`serve`](#serve) | Serve the transcription model over OpenAI's API on `127.0.0.1` |
+| [`bench`](#bench) | Compare speech and cleanup speed on this Mac |
 | [`history`](#history) | Read or search past transcriptions |
 | [`dictionary`](#dictionary) | Manage terms and replacements |
 | [`agents`](#agents) | Give coding agents the v2t skills and note |
 | [`config`](#config) | Read or change configuration (including per-app cleanup) |
-| [`setup`](#setup) | Choose models interactively |
 | [`status`](#status) | Show engine state |
 | [`stop`](#stop) | Stop the engine |
-| [`menubar`](#menubar) | Install, open or build the menu app |
-| [`service`](#service) | Manage the login item |
-| [`update`](#update) | Check for updates and print upgrade commands |
+| [`update`](#update) | Check for a newer release |
 
 ## v2t { #v2t }
 
-```bash
-v2t --strict
-```
+Run `v2t` alone to dictate without the menu app. Hold **Fn**, speak and let go. **Ctrl+C** stops the engine. Only one dictation engine can run at a time.
 
-| Option | Value | Effect |
-| --- | --- | --- |
-| `--config` | path | Use this configuration file |
-| `--backend` | `parakeet-coreml`, `parakeet`, `whisper`, `qwen3-asr` | Transcription backend |
-| `--model` | model ID or Core ML folder | Override the transcription model |
-| `--cleanup-engine` | `mlx`, `ollama`, `apple` | Cleanup engine |
-| `--cleanup-model` | model ID or Ollama tag | Override the cleanup model |
-| `--no-cleanup` | | Skip LLM cleanup |
-| `--casual` | | Light cleanup, the default |
-| `--strict` | | Also restructure sentences |
-| `--pause-music` | | Pause media while recording; requires `nowplaying-cli` |
+`v2t run` does the same. Both read [config.toml](config.md). `--config work.toml` selects another file. The other options override settings for this run only: the engine won't write the file or pick up edits to it until it restarts.
+
+| Option | Effect |
+| --- | --- |
+| `--model` or `--backend` | Choose a [speech model](#transcribe) |
+| `--cleanup-engine` | Use `mlx`, `ollama` or `apple` |
+| `--cleanup-model` | Choose a model from `v2t run --help` |
+| `--no-cleanup` | Skip cleanup |
+| `--casual` or `--strict` | Choose light or restructuring cleanup |
+| `--pause-music` | Pause music while recording |
+
+## setup { #setup }
+
+`v2t setup` asks which speech model to use and whether to clean up dictations. If Ollama is installed you can choose it instead of MLX. It asks before changing an existing file. For defaults without questions use `v2t config --init`.
+
+## menubar { #menubar }
+
+`v2t menubar`, `v2t menubar install` and `v2t menubar open` open the installed app or print the installation command. `v2t menubar build` points to the build script in the repository.
+
+## service { #service }
+
+`v2t service install` turns on **Start at Login**. macOS may ask you to approve Voice2Text in **System Settings → General → Login Items**. `v2t service uninstall` turns it off.
+
+`v2t service start` opens the app with dictation on. `v2t service stop` quits it and its engine, leaving a separate Terminal engine alone. `v2t service status` reports what's running and whether the app starts at login.
 
 ## transcribe { #transcribe }
 
@@ -50,15 +62,31 @@ v2t transcribe --clean meeting.mp4 > notes.txt
 
 | Argument or option | Value | Effect |
 | --- | --- | --- |
-| `AUDIO …` | file paths | Files to transcribe; any format supported by `ffmpeg` |
+| `FILES …` | one or more paths | Audio or video files |
 | `--config` | path | Use this configuration file |
-| `--backend` | `parakeet-coreml`, `parakeet`, `whisper`, `qwen3-asr` | Transcription backend |
-| `--model` | model ID or Core ML folder | Override the transcription model |
+| `--model` or `--backend` | `parakeet-v3-coreml`, `qwen3-asr`, `cohere-nano`, `bark-3.0-pro` | Pick a speech model for this command |
 | `--clean` | | Enable LLM cleanup (off by default for files) |
 | `--casual` | | Light cleanup; implies `--clean` |
 | `--strict` | | Restructuring cleanup; implies `--clean` |
 
-Requires `ffmpeg`. In a terminal, it prints the result and copies it to the clipboard. Redirected output is plain text without a clipboard copy. Dictionary replacements apply with cleanup on or off. Long recordings are split at quiet moments by `parakeet-coreml` (~12 s cuts, 15 s maximum window), `parakeet` on MLX (files of 60 s or more into ~30 s pieces) and `qwen3-asr` (~30 s pieces); `whisper` decodes files whole.
+Both `transcribe` and `serve` read 16-bit PCM WAV at 16 kHz directly. For other audio and video, install `ffmpeg` (`brew install ffmpeg`). `--model` and `--backend` are aliases. Use one, not both. Either also accepts a [listed full model ID or backend](config.md#transcription-backends). `parakeet-coreml` selects Parakeet v3. An unknown model on the command line is an error.
+
+In a terminal, `transcribe` prints the result and copies it to the clipboard. Redirected output is plain text without a clipboard copy. With several files each result starts with `# filename`. Dictionary replacements apply with cleanup on or off. Choose at most one of `--casual` and `--strict`.
+
+## From Python { #python }
+
+Install with `uv add voice2text` or `pip install voice2text` on Python 3.11 or later.
+
+```python
+from v2t import Engine, transcribe
+
+text = transcribe("memo.m4a")
+with Engine() as engine:
+    first = engine.transcribe("one.wav")
+    second = engine.transcribe("two.m4a", clean=True)
+```
+
+`transcribe` starts a local [server](#serve) for one file. `Engine` reuses the loaded model until the block ends. Both accept `model=` with the same choices as `--model` above. You get a string or a `v2t.EngineError`. Neither writes history or changes the clipboard.
 
 ## serve { #serve }
 
@@ -71,19 +99,40 @@ Loads the transcription model once and keeps it warm in memory, then answers Ope
 
 | Option | Value | Effect |
 | --- | --- | --- |
-| `--port` | number | Port on `127.0.0.1`, `8178` by default; `0` picks a free one |
+| `--port` | integer from 0 to 65535 | Port on `127.0.0.1`, `8178` by default; `0` picks a free one |
 | `--config` | path | Use this configuration file |
-| `--backend` | `parakeet-coreml`, `parakeet`, `whisper`, `qwen3-asr` | Transcription backend |
-| `--model` | model ID or Core ML folder | Override the transcription model |
-| `--allow-origin` | origin, repeatable | Allow a web page at this origin, besides pages on `localhost` |
+| `--model` or `--backend` | Same choices as [transcribe](#transcribe) | Pick one speech model for the server |
+| `--allow-origin` | origin, repeatable | Allow a web page at this origin as well as local pages |
 
 | Route | Answer |
 | --- | --- |
-| `POST /v1/audio/transcriptions` | Multipart `file` (anything `ffmpeg` reads; a 16 kHz WAV skips `ffmpeg`), `response_format` `json` (`{"text": …}`, default) or `text`, and `cleanup=true` to run LLM cleanup. Fields such as `model` and `language` are ignored. Dictionary replacements always apply. |
-| `GET /v1/models` | The loaded backend |
+| `POST /v1/audio/transcriptions` | Multipart `file` (same formats as `transcribe`), `response_format` `json` (`{"text": …}`, default) or `text`, and `cleanup=true` (also `1` or `yes`) to run LLM cleanup. Fields such as `model` and `language` are ignored. Dictionary replacements always apply. |
+| `GET /v1/models` | List containing the loaded backend |
+| `GET /v1/models/<backend>` | That backend's details |
 | `GET /` or `/health` | `200` once the model is loaded, `503` while loading |
 
-`v2t serve` binds to `127.0.0.1` only, checks `Host` on every request (preventing DNS rebinding), and allows browser `Origin` headers only from `localhost` or origins passed with `--allow-origin`. Requests are transcribed in order, one at a time. It runs beside the dictation engine with its own copy of the model, and requests are not added to history.
+The request body limit is 100 MiB, including the multipart fields. The `GET` routes also accept `HEAD`. `v2t serve` binds to `127.0.0.1` only, checks `Host` on every request and allows browser `Origin` headers only from HTTP or HTTPS on `localhost`, `127.0.0.1` or `[::1]`, or from origins passed with `--allow-origin`. Requests are transcribed in order, one at a time. It runs beside the dictation engine with its own copy of the model, and requests are not added to history.
+
+## bench { #bench }
+
+```bash
+v2t bench
+v2t bench --stt --stt-models parakeet-v3-coreml cohere-nano
+v2t bench --cleanup --cleanup-models v2t-cleanup-0.8B Qwen3.5-2B --repeat 5 --out cleanup.md
+```
+
+By default, `bench` tries both kinds of model already on your Mac. It uses three clips made with macOS `say` and three fixed texts, never your microphone, dictionary or history. It measures speed, not accuracy.
+
+| Option | Effect |
+| --- | --- |
+| `--stt` or `--cleanup` | Run only speech or only cleanup |
+| `--stt-models` or `--cleanup-models` | Choose one or more models for that table, separated by spaces. See `v2t bench --help` for names. Only named models can download. For Ollama, pull the model first. |
+| `--repeat N` | Time each sample `N` times and report the median (default `3`) |
+| `--out PATH` | Save the Markdown printed to standard output here instead of in `~/.v2t/benchmarks/results/` |
+
+Each model loads in a fresh process, including a warm-up. macOS may have the files cached. Peak memory is that process's physical footprint, not memory used by other services. Ollama runs separately, so its cell shows `-`. For speech, `10×` means ten seconds of audio took one second to transcribe.
+
+Skipped models and failures go to standard error. If no model finishes, `bench` exits with status `1`.
 
 ## history { #history }
 
@@ -93,7 +142,7 @@ v2t history standup --raw
 
 | Argument or option | Value | Effect |
 | --- | --- | --- |
-| `term` | text | Match raw or cleaned text |
+| `term` | text | Match raw or cleaned text, ignoring case |
 | `--last`, `-n` | integer | Recent entries to show; default `10`, `0` for all |
 | `--raw` | | Also show raw transcription |
 | `--json` | | Print JSON lines |
@@ -121,9 +170,11 @@ v2t dictionary add "my sequel => MySQL"
 | `remove skills HARNESS`, `remove line HARNESS` | Undo either; other skills and lines are left alone |
 | `--json` | Print the status as JSON (read by the menu app) |
 
-`HARNESS` is `claude` (`~/.claude/skills`, `~/.claude/CLAUDE.md`), `codex` (`~/.agents/skills`, `~/.codex/AGENTS.md`) or `pi` (`~/.pi/agent/skills`, `~/.pi/agent/AGENTS.md`). The note line ends with `<!-- voice2text -->`.
+`HARNESS` is `claude` (`~/.claude/skills`, `~/.claude/CLAUDE.md`), `codex` (`~/.agents/skills`, `~/.codex/AGENTS.md`) or `pi` (`~/.pi/agent/skills`, `~/.pi/agent/AGENTS.md`). The note line ends with `<!-- voice2text -->` or `<!-- voice2text +blank -->` if v2t added a blank line before it.
 
 ## config { #config }
+
+`v2t config` prints the paths and [settings](config.md), including defaults for keys you have not set.
 
 | Argument or option | Effect |
 | --- | --- |
@@ -137,13 +188,9 @@ v2t config set cleanup.mode strict
 v2t config set cleanup.apps.Ghostty cleanup cleanup.apps.Slack none
 ```
 
-## setup { #setup }
-
-`v2t setup` prompts for models and writes `config.toml`. Run it in a terminal, or use `v2t config --init` for defaults without prompts.
-
 ## status { #status }
 
-`v2t status` prints a tab-separated line with state, models, cleanup mode, launch error and the last dictation's warning.
+`v2t status` prints a tab-separated line with state, speech model, cleanup model, cleanup mode, error and the last dictation's warning.
 
 | State | Meaning |
 | --- | --- |
@@ -152,41 +199,22 @@ v2t config set cleanup.apps.Ghostty cleanup cleanup.apps.Slack none
 | `idle` | Ready |
 | `recording`, `transcribing`, `cleaning`, `delivering` | Dictation in progress |
 | `cancelled`, `stopping` | Cancelled or shutting down |
-| `launch-error` | Startup failed; read the error field |
+| `error`, `launch-error` | Dictation or startup failed; read the error field |
 
 ## stop { #stop }
 
 `v2t stop` requests shutdown. `--force` kills the engine immediately.
 
-## menubar { #menubar }
-
-| Argument or option | Effect |
-| --- | --- |
-| `install` | Compile into `~/Applications` and open; the default action |
-| `open` | Open the installed app |
-| `build PATH` | Build a portable bundle at a directory or `.app` path |
-| `--identity` | Code-signing identity for `build` |
-
-For a prebuilt, signed app with iCloud dictionary sync, use [Homebrew](../getting-started.md#the-menu-app-optional). `install` refuses when the Homebrew copy is present, to avoid conflicting permissions.
-
-## service { #service }
-
-| Subcommand | Effect |
-| --- | --- |
-| `install` | Install the login item and start the menu app |
-| `start`, `stop` | Start or stop it now |
-| `status` | Show whether it is loaded |
-| `uninstall` | Remove the login item |
-
 ## update { #update }
 
-`v2t update` checks for a newer release and prints the upgrade commands. Contributors handle source-checkout installs. Results are cached for one day.
+`v2t update` checks GitHub for a newer release and tells you [how to update](../getting-started.md#update). A successful check is cached for a day, a failed one for an hour.
 
 | Option | Effect |
 | --- | --- |
 | `--json` | Print the result as JSON |
-| `--app` | App bundle path, for identifying a Homebrew install |
-| `--app-version` | That bundle's version |
+| `--app PATH`, `--app-version VERSION` | The app supplies its path and running version for the check |
+| `--stage-app VERSION` | The app downloads and verifies this release |
+| `--swap-app VERSION --bundle PATH` | The app replaces the named bundle with the staged release and reopens it |
 
 ---
 <!-- doc-audit:last-reviewed -->

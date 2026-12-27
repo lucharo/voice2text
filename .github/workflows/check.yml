@@ -14,29 +14,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  smoke:
+  scripts:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y libportaudio2 pulseaudio
-      # PortAudio fails to initialise when the runner has PulseAudio's library but
-      # no server (since late October 2026), and importing sounddevice initialises it
-      - run: pulseaudio --start --exit-idle-time=-1
       - run: uv lock --check
-      - run: uv run ruff check v2t tests
-      - name: Mechanics smoke tests
+      - run: uv run --only-group lint ruff check tests scripts pypi
+      - name: The build, the installer and the benchmark scripts
+        # v2t's engine in Python without what it needs only to run a model
         run: >-
-          uv run --no-project --python 3.12
-          --with 'coremltools>=9' --with 'numpy<2.4' --with scipy --with sounddevice --with loguru
-          --with 'kaldialign>=0.12' --with num2words --with regex --with soundfile
-          python -m unittest -v tests.test_smoke tests.test_agents tests.test_apple_cleanup tests.test_ci_lists tests.test_cleanup_eval tests.test_coreml_cleanup_job tests.test_cleanup_hillclimb tests.test_cleanup_judge tests.test_fetch_transit tests.test_grid_at tests.test_hotkeys tests.test_input_device tests.test_install_script tests.test_kb_local_dictation tests.test_kb_log_report tests.test_leaderboard tests.test_model_intake tests.test_notes_receiver tests.test_own_voice tests.test_phone_bench tests.test_phone_bench_models tests.test_prompt_search tests.test_qwen_coreml tests.test_serve tests.test_short_windows tests.test_swift_engine tests.test_term_bias tests.test_unfinished tests.test_voicearena
+          uv venv --python 3.12 /tmp/v2t && . /tmp/v2t/bin/activate
+          && uv pip install 'coremltools>=9' 'numpy<2.4' scipy loguru 'kaldialign>=0.12' num2words regex soundfile
+          && uv pip install --no-deps voice2text==0.9.1
+          && python -m unittest -v tests.test_build_app tests.test_ci_lists tests.test_cleanup_eval tests.test_coreml_cleanup_job tests.test_cleanup_hillclimb tests.test_cleanup_judge tests.test_fetch_transit tests.test_grid tests.test_grid_at tests.test_install_script tests.test_kb_local_dictation tests.test_kb_log_report tests.test_leaderboard tests.test_model_intake tests.test_notes_receiver tests.test_own_voice tests.test_phone_bench tests.test_phone_bench_models tests.test_prompt_search tests.test_qwen_coreml tests.test_voicearena
       - name: App Store submission script (ios/tools/asc.py), against a fake App Store Connect
         run: uv run --no-project --python 3.12 --with 'pyjwt[crypto]==2.10.1' python -m unittest -v tests.test_asc
-      - run: uv build
-      - run: uvx twine check dist/*
 
   # The Mac engine's shared parts (engine/) import nothing of Apple's, so they are tested here and not on a Mac runner,
   # of which there are few
@@ -47,19 +42,24 @@ jobs:
       - run: swift --version
       - name: The cleanup rules and the cutting of recordings, shared with the iPhone app
         run: swift test --package-path ios/Packages/V2TKeyboardCore
-      # v2t's Python and the Swift engine take turns on the same files in V2TStoreTests
-      - run: sudo apt-get update && sudo apt-get install -y python3-numpy libsqlite3-dev
-      - name: The shared engine package, against what Python does
+      # the last version in Python and the Swift engine take turns on the same files in V2TStoreTests, so that updating
+      # from it and going back to it keep them
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - run: >-
+          uv venv --python 3.12 /tmp/v2t && . /tmp/v2t/bin/activate
+          && uv pip install numpy && uv pip install --no-deps voice2text==0.9.1
+      - name: The shared engine package
         run: swift test --package-path engine
         env:
-          V2T_PYTHON: /usr/bin/python3
+          V2T_PYTHON: /tmp/v2t/bin/python
 
   native:
     runs-on: macos-26  # GitHub cancels it after 15 minutes when no Mac is free: run it again
     steps:
       - uses: actions/checkout@v5
       - run: zsh tests/release-tag-check.zsh
-      - run: xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos13.0" v2t/native/*.swift v2t/native/dictionary/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework Carbon -framework CloudKit -framework CoreAudio -framework Security -framework ServiceManagement -framework SwiftUI
+      - run: xcrun swiftc -typecheck -parse-as-library -target "$(uname -m)-apple-macos14.0" v2t/native/*.swift v2t/native/dictionary/*.swift -framework AppKit -framework AVFoundation -framework ApplicationServices -framework Carbon -framework CloudKit -framework CoreAudio -framework Security -framework ServiceManagement -framework SwiftUI
       - name: The Mac app's iCloud dictionary sync, against an in-memory iCloud
         run: zsh tests/native/run.zsh
       - name: What needs a Mac (engine/, V2TMac), without the speech model's files

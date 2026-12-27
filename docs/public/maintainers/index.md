@@ -1,20 +1,22 @@
 # Maintainers
 
-Use an Apple Silicon Mac with uv and the Xcode command-line tools.
+Use an Apple silicon Mac with Xcode 26. The app build uses only the Python standard library. Contributor checks and research scripts also use uv.
 
 | Task | Command |
 |---|---|
 | Set up | `uv sync --frozen` |
 | Lint | `just lint` |
-| Check Python and type-check Swift | `just check` |
+| Check the scripts and native app | `just check` |
 | Test the Swift engine | `swift test --package-path engine` |
-| Check and build the wheel and sdist | `just build` |
+| Build the Mac app | `just app` or `python3 scripts/build_app.py app build/Voice2Text.app` |
 | Build the docs | `uv run --frozen --only-group docs zensical build --clean --strict` |
-| Benchmark this Mac | `just bench` |
+| Run the speech benchmark in `utils/asr_grid/bench.py` | `just bench` |
 
 ## The Swift engine
 
-[`engine/`](https://github.com/lucharo/voice2text/blob/main/engine/README.md) is the Mac engine in Swift, which takes over from Python part by part ([#370](https://github.com/lucharo/voice2text/issues/370)). Nothing in it ships yet. CI tests its shared parts on Linux and its Core ML part on a Mac. After changing the Python code it copies, rewrite its expected results as its README says, or `just check` fails. [Speech engines and hardware](../engines.md) says what it will offer.
+[`engine/`](https://github.com/lucharo/voice2text/blob/main/engine/README.md) builds `Voice2Text.app/Contents/MacOS/v2t`, the program the app and Terminal both run. CI tests its shared parts on Linux and Core ML on a Mac. See [Speech engines and hardware](../engines.md) for the models.
+
+The root `pyproject.toml` holds the app version and the dependencies for tests and research, not a package to publish. Scripts in `utils/` that import the old Python engine use `voice2text==0.9.1` from PyPI.
 
 ## Release
 
@@ -22,10 +24,10 @@ Use an Apple Silicon Mac with uv and the Xcode command-line tools.
 
 Yes. Mac version tags publish the Mac release. Eligible iOS changes on `main` upload to TestFlight. An `ios-v*` tag submits a selected build for App Store review.
 
-1. Update the version in `pyproject.toml`, `v2t/__init__.py` and the `voice2text` entry in `uv.lock`; update `CHANGELOG.md`.
+1. Update the app version in `pyproject.toml` and the `voice2text-scripts` entry in `uv.lock`. Keep the research dependency on `voice2text==0.9.1`. Update `CHANGELOG.md`.
 2. Run the checks and review the release commit.
-3. Push a matching `v<version>` tag from the merged commit. The [release workflow](https://github.com/lucharo/voice2text/blob/main/.github/workflows/release.yml) publishes to PyPI, signs and notarises the Mac app, and updates the cask.
-4. Verify the published distributions, downloaded app and cask. A green build alone does not verify publication.
+3. Push a matching `v<version>` tag from the merged commit. The [release workflow](https://github.com/lucharo/voice2text/blob/main/.github/workflows/release.yml) runs `scripts/release-macos.sh` to sign and notarise the app, publish its ZIP and disk image on GitHub and update the cask. CI commits the cask before publishing the engine wheel to PyPI. PyPI must come last: up to 0.9.1, v2t checks PyPI before fetching the app.
+4. Verify the downloaded app, disk image, cask and PyPI wheel. A green build alone does not verify publication.
 
 ### iPhone app
 

@@ -68,22 +68,8 @@ struct OnboardingTests {
         check(state.onboarding == .speechAndCleanup, "advances from permissions to speechAndCleanup")
         check(started == 1, "starts engine automatically on entering speechAndCleanup with permissions granted")
 
-        // 3. Step 2 blocks Continue while DMG engine install is running, and offers Try Again on error.
-        state.engineInstalled = false
-        state.installingEngine = true
-        check(!flow.canContinue(.speechAndCleanup), "blocks Continue while engine is installing")
-
-        state.installingEngine = false
-        state.engineInstallError = "uv failed"
-        check(flow.primaryActionTitle(.speechAndCleanup) == "Try Again", "shows Try Again on engine install error")
-        var installCalls = 0
-        state.installEngine = { installCalls += 1 }
-        flow.performPrimaryAction(.speechAndCleanup)
-        check(installCalls == 1, "Try Again triggers installEngine")
-
-        state.engineInstallError = nil
-        state.engineInstalled = true
-        check(flow.canContinue(.speechAndCleanup), "allows Continue once engine installed")
+        // 3. Nothing holds step 2: the engine is in the app.
+        check(flow.canContinue(.speechAndCleanup), "step 2 can always go on")
         check(flow.primaryActionTitle(.speechAndCleanup) == "Continue", "CTA reads Continue when ready")
         flow.next(after: .speechAndCleanup)
         check(state.onboarding == .tryIt, "advances from speechAndCleanup to tryIt")

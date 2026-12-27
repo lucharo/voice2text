@@ -12,29 +12,46 @@ import V2TStore
   static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
 
   static func main() {
-    if CommandLine.arguments.count == 1 {
+    startInItsApp()
+    let first = CommandLine.arguments.dropFirst().first
+    if first == nil || first == "run" || first?.hasPrefix("-") == true {
       for number in [SIGHUP, SIGUSR1, SIGUSR2] { signal(number, SIG_IGN) }  // until the engine hears them
     }
     Task.detached(priority: .userInitiated) {
       var console = Console()
       (console.version, console.models) = (version, { Shelf(in: $0) })
-      await Console.$current.withValue(console) { await Root.main() }
-      exit(0)
+      console.start = runEngine
+      let status = await Console.$current.withValue(console) { await runCommand() }
+      // not `exit`, which takes down what Core ML may still be preparing a model with, and so crashes
+      fflush(nil)
+      _exit(status)
     }
     CFRunLoopRun()  // macOS tells only a main thread that does this which app is in front
   }
 
-  private struct Root: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-      commandName: "v2t", abstract: "Dictation on this Mac: hold the hotkey, speak, let go.",
-      discussion: "Without a command it listens for the hotkey until it is stopped, as the Voice2Text app has it do.",
-      version: "v2t \(version)", subcommands: Commands.all)
+  private static func runCommand() async -> Int32 {
+    do {
+      var command = try Commands.parseAsRoot()
+      if var slow = command as? any AsyncParsableCommand { try await slow.run() } else { try command.run() }
+      return 0
+    } catch {
+      let status = Commands.exitCode(for: error).rawValue, message = Commands.fullMessage(for: error)
+      if !message.isEmpty { fputs(message + "\n", status == 0 ? stdout : stderr) }
+      return status
+    }
+  }
 
-    func run() async throws { throw ExitCode(await runEngine(in: StoreFolder())) }
+  /// Started through a link (Homebrew's, or the app's in ~/.local/bin) a program does not find the app it is in, whose
+  /// resources and version it needs: so it starts again by its own path.
+  private static func startInItsApp() {
+    guard let link = Bundle.main.executableURL, (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil else { return }
+    let own = link.resolvingSymlinksInPath().path
+    var arguments = [strdup(own)] + CommandLine.arguments.dropFirst().map { strdup($0) } + [nil]
+    execv(own, &arguments)
   }
 
   /// The engine speaks the protocol of Python's: `run/status.json`, the lock, `run/last-error` and the signals.
-  private static func runEngine(in folder: StoreFolder) async -> Int32 {
+  private static func runEngine(in folder: StoreFolder, fixed: Settings?) async -> Int32 {
     do {
       guard let lock = try RunLock(in: folder) else {
         log("v2t already running. Stop it first: v2t stop")
@@ -50,7 +67,7 @@ import V2TStore
 
       let engine = try Engine(
         in: folder, version: version, models: Shelf(in: folder), microphone: Microphone(), ownMicrophone: Microphone(own: true),
-        desktop: MacDesktop(in: folder)
+        desktop: MacDesktop(in: folder), fixed: fixed
       ) { KeyListener(hotkey: $0, isPaused: $1, send: $2) }
       let end = try await engine.run()
       return withExtendedLifetime(lock) { end == .restart ? restart() : 0 }

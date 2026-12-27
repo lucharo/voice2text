@@ -36,10 +36,10 @@ from pathlib import Path
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "utils/asr_grid"))
 
-
-from v2t import backends, bench, config  # noqa: E402
+import bench  # noqa: E402
+from v2t import backends, config  # noqa: E402
 
 SOURCE = Path.home() / ".v2t/eval/wisprflow/results-2b-casual.jsonl"
 OUT = Path.home() / ".v2t/eval/cleanup-speed"

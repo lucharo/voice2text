@@ -18,6 +18,8 @@ public struct Console: Sendable {
   /// The models, for the commands that need one, and the version of v2t the history names. The program says both.
   public var models: (@Sendable (StoreFolder) -> any Models)?
   public var version = "dev"
+  /// Starts dictation. Without overrides the engine reads its settings when it starts listening for changes.
+  public var start: (@Sendable (StoreFolder, Settings?) async -> Int32)?
   /// Ollama's own folder for models.
   public var ollama =
     ProcessInfo.processInfo.environment["OLLAMA_MODELS"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
@@ -36,6 +38,7 @@ public struct Console: Sendable {
   public var download: @Sendable (_ from: URL, _ to: URL) async throws -> Void = Self.fetch
   /// Puts text on the clipboard. Nil where the output goes to a program, which has the text already.
   public var copy: (@Sendable (String) -> Bool)? = isatty(STDOUT_FILENO) == 1 ? Self.pbcopy : nil
+  public var answer: @Sendable () -> String? = { readLine() }
   public var input: @Sendable () -> Data = { FileHandle.standardInput.readDataToEndOfFile() }
   public var output: @Sendable (String) -> Void = { FileHandle.standardOutput.write(Data($0.utf8)) }
   public var errors: @Sendable (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }
@@ -76,10 +79,19 @@ public struct Console: Sendable {
   }
 }
 
-/// The commands. The program starts the engine when given none.
-public enum Commands {
+/// `run` is also the default, so `v2t --strict` and `v2t run --strict` start the same engine.
+public struct Commands: AsyncParsableCommand {
+  public init() {}
+  public static var configuration: CommandConfiguration {
+    CommandConfiguration(
+      commandName: "v2t", abstract: "Dictation on this Mac: hold the hotkey, speak, let go.",
+      discussion: "Without a command it listens for the hotkey until it is stopped, as the Voice2Text app has it do.",
+      version: "v2t \(Console.current.version)", subcommands: all, defaultSubcommand: RunCommand.self)
+  }
+
   public static let all: [any ParsableCommand.Type] = [
+    RunCommand.self, SetupCommand.self, MenubarCommand.self, ServiceCommand.self,
     HistoryCommand.self, DictionaryCommand.self, ConfigCommand.self, StatusCommand.self, StopCommand.self, AgentsCommand.self,
-    TranscribeCommand.self, ServeCommand.self, UpdateCommand.self,
+    TranscribeCommand.self, ServeCommand.self, BenchCommand.self, UpdateCommand.self,
   ]
 }

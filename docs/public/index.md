@@ -26,7 +26,7 @@ template: home.html
 <a class="phone" aria-label="Open iPhone and iPad setup guide" href="iphone/">
 <img alt="v2t iPhone keyboard showing QWERTY layout, suggestions bar and red waveform dictation key" src="images/phone/keyboard-dark.png" width="1287" height="2796">
 </a>
-<figcaption>GPL-2.0 open source · Apple Silicon Mac · Free iOS app</figcaption>
+<figcaption>GPL-2.0 open source · Apple silicon Mac with macOS 14 or later · Free iOS app</figcaption>
 </figure>
 </section>
 <section class="pillars" aria-labelledby="pillars-title">
@@ -72,7 +72,7 @@ template: home.html
 <div class="shell-head"><span>sh</span><button class="copy" aria-label="Copy shell command" title="Copy shell command">Copy</button></div>
 <pre tabindex="0"><code><span class="cmd">curl</span> -fsSL https://v2t.luischav.es/install.sh | sh</code></pre>
 </div>
-<p>Or <a href="https://github.com/lucharo/voice2text/releases/latest">download Voice2Text.dmg</a>, drag to Applications and open — setup installs the engine automatically.</p>
+<p>Or <a href="https://github.com/lucharo/voice2text/releases/latest">download Voice2Text.dmg</a>, drag it to Applications and open it. Grant Microphone and Accessibility, then download the speech model. The app includes the engine and the <code>v2t</code> command.</p>
 </div>
 <div class="preview" id="preview-phone" role="tabpanel" aria-labelledby="tab-phone" tabindex="0" hidden>
 <div class="phone-demo">
@@ -84,7 +84,7 @@ template: home.html
 <div class="preview" id="preview-cli" role="tabpanel" aria-labelledby="tab-cli" tabindex="0" hidden>
 <div class="shell">
 <div class="shell-head"><span>sh</span></div>
-<pre tabindex="0"><code><span class="c1"># Transcribe any audio or video file (requires ffmpeg)</span>
+<pre tabindex="0"><code><span class="c1"># Transcribe an M4A file (requires ffmpeg)</span>
 <span class="cmd">v2t</span> transcribe interview.m4a --clean
 <span class="c1"># Start local OpenAI-compatible server on 127.0.0.1:8178</span>
 <span class="cmd">v2t</span> serve

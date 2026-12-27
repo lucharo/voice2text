@@ -151,7 +151,7 @@ cleaned text on the labelled sets, plus formatted WER on Earnings22.
 ### Dictionary words while decoding
 
 `dictionary_bias.py` measures how often the speech model writes a dictionary term, with and without
-`transcription.favour_dictionary` ([`v2t/term_bias.py`](../../v2t/term_bias.py)), and what the terms cost on clips
+`transcription.favour_dictionary` ([`v2t/term_bias.py`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/term_bias.py)), and what the terms cost on clips
 where nobody says them. `probe` is the cheap test: whether a missed term was among the 64 candidates the joint model
 returns. `run` compares nothing (`0`), FluidAudio's bonus on each token (`flat:4.5`) and v2t's rule (`whole:4.5`).
 On Max, 22 Dec 2026, 326 terms loaded (50 for `flat`):

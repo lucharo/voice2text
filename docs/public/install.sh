@@ -1,11 +1,10 @@
 #!/bin/sh
-# One-line Mac installer for voice2text (engine + signed Voice2Text menu app).
+# One-line Mac installer for voice2text, the signed Voice2Text app.
 #
 #   curl -fsSL https://v2t.luischav.es/install.sh | sh
 #
-# Installs uv if missing, installs the v2t engine on Python 3.13, downloads and
-# verifies the notarised Voice2Text.app release (Team ID 7V3HZUL435), installs
-# it into /Applications (or ~/Applications if /Applications is not writable),
+# Downloads and verifies the notarised Voice2Text.app release (Team ID 7V3HZUL435),
+# installs it into /Applications (or ~/Applications if /Applications is not writable),
 # and opens Voice2Text to walk through permissions and the speech model.
 set -eu
 
@@ -15,7 +14,6 @@ BUNDLE_ID="com.lucharo.voice2text"
 APP_NAME="Voice2Text.app"
 RELEASE_BASE="${V2T_RELEASE_BASE:-https://github.com/${REPO}/releases/download}"
 LATEST_URL_TARGET="${V2T_LATEST_URL:-https://github.com/${REPO}/releases/latest}"
-UV_INSTALLER_URL="${V2T_UV_INSTALLER_URL:-https://astral.sh/uv/install.sh}"
 
 say() {
   printf '==> %s\n' "$1"
@@ -35,39 +33,19 @@ check_platform() {
   if [ "$arch_name" != "arm64" ]; then
     die "voice2text needs an Apple Silicon Mac (detected: $arch_name)"
   fi
+  macos="$(sw_vers -productVersion)"
+  if [ "${macos%%.*}" -lt 14 ]; then
+    die "voice2text needs macOS 14 or later (detected: $macos). For macOS 13: https://v2t.luischav.es/faq/#macos-13"
+  fi
 }
 
-find_uv() {
-  if command -v uv >/dev/null 2>&1; then
-    command -v uv
-    return 0
-  fi
-  search_dirs="${V2T_UV_SEARCH_DIRS:-$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin}"
-  old_ifs="$IFS"
-  IFS=":"
-  for dir in $search_dirs; do
-    if [ -n "$dir" ] && [ -x "$dir/uv" ]; then
-      IFS="$old_ifs"
-      printf '%s\n' "$dir/uv"
-      return 0
-    fi
-  done
-  IFS="$old_ifs"
-  return 1
-}
-
-ensure_uv() {
-  if uv_bin="$(find_uv)"; then
-    printf '%s\n' "$uv_bin"
-    return 0
-  fi
-  say "Installing uv (Python package manager)..." >&2
-  curl -LsSf "$UV_INSTALLER_URL" | sh >&2
-  if uv_bin="$(find_uv)"; then
-    printf '%s\n' "$uv_bin"
-    return 0
-  fi
-  die "uv installed, but the binary could not be found in PATH or ~/.local/bin"
+# Up to 0.9.1 the engine was a Python tool of uv's, and `v2t` in Terminal is still that one: bring it to this version too.
+update_uv_tool() {
+  uv_bin="$(PATH="$PATH:${V2T_UV_SEARCH_DIRS:-$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin}"; command -v uv)" || return 0
+  "$uv_bin" tool list 2>/dev/null | grep -q '^voice2text v0\.[0-9]\.' || return 0
+  say "Updating v2t for Terminal..."
+  UV_SYSTEM_CERTS=true UV_NATIVE_TLS=true "$uv_bin" tool install --upgrade voice2text \
+    || say "Could not update it. Run: uv tool install --upgrade voice2text"
 }
 
 resolve_version() {
@@ -172,11 +150,6 @@ install_bundle_atomically() {
 
 main() {
   check_platform
-  uv_bin="$(ensure_uv)"
-
-  say "Installing the voice2text engine (Python 3.13)..."
-  UV_SYSTEM_CERTS=true UV_NATIVE_TLS=true "$uv_bin" tool install --upgrade --python 3.13 --compile-bytecode voice2text
-
   version="$(resolve_version)"
   zip_url="${RELEASE_BASE}/v${version}/Voice2Text-${version}.zip"
   work_dir="$(mktemp -d)"
@@ -195,6 +168,7 @@ main() {
   quit_running_app
   say "Installing Voice2Text into $app_dir..."
   install_bundle_atomically "$work_dir/unpacked/$APP_NAME" "$app_dir"
+  update_uv_tool
 
   setup=0
   if needs_setup; then setup=1; fi

@@ -20,8 +20,8 @@ failure. During active use, `recording`, `transcribing`, and `cleaning` are heal
 
 - [Menu state rendering](../v2t/native/Voice2Text.swift) — maps startup, ready, active and error
   states and shows why “Stop v2t” can appear before readiness.
-- [Status command](../v2t/cli.py) — reports live state, selected models, mode and launch error.
-- [Smoke tests](../tests/test_smoke.py) — verifies the `idle` status output and error-state
+- [Status command](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/cli.py) — reports live state, selected models, mode and launch error.
+- [Smoke tests](https://github.com/lucharo/voice2text/blob/v0.9.1/tests/test_smoke.py) — verifies the `idle` status output and error-state
   behaviour.
 - [Getting started](../docs/getting-started.md) and [FAQ](../docs/faq.md) — document the live menu states, `v2t status`, permissions and
   the hotkey interaction.
@@ -62,9 +62,9 @@ first Neural Engine load after the model files change recompiles and took 28.8 s
 
 ### Sources
 
-- [`load_cache_first`](../v2t/backends.py) — flips `huggingface_hub.constants.HF_HUB_OFFLINE`
+- [`load_cache_first`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/backends.py) — flips `huggingface_hub.constants.HF_HUB_OFFLINE`
   around the load when `cached_locally` finds a snapshot, and retries online on failure.
-- [Smoke tests](../tests/test_smoke.py) — `test_cached_models_load_without_hub_revision_checks`
+- [Smoke tests](https://github.com/lucharo/voice2text/blob/v0.9.1/tests/test_smoke.py) — `test_cached_models_load_without_hub_revision_checks`
   and `test_partial_cache_falls_back_to_an_online_load`.
 - [How it works, Startup](../docs/how-it-works.md#startup) and the [FAQ](../docs/faq.md) — the
   user-facing statements.
@@ -90,7 +90,7 @@ ID-signed and notarised bundle would restore the menu route there.
 
 - [Menu app source](../v2t/native/Voice2Text.swift) — requests microphone and accessibility, then
   launches the engine with `V2T_LAUNCH_CONTEXT=menubar`.
-- [LaunchAgent](../v2t/service.py) — `ProgramArguments` runs the app bundle, not Python.
+- [LaunchAgent](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/service.py) — `ProgramArguments` runs the app bundle, not Python.
 - [Getting started, the menu app](../docs/getting-started.md#the-menu-app-optional) — permissions paragraph.
 
 _Created: 2026-09-04 · Updated: 2026-09-04 · Verified: 2026-09-04 · Scope: v0.3.x on macOS 26; the
@@ -121,9 +121,9 @@ counter. Placement persists across launches. See the
   anchors, rendering.
 - [Ghostty 1.3.1 surface view](https://github.com/ghostty-org/ghostty/blob/v1.3.1/macos/Sources/Ghostty/Surface%20View/SurfaceView_AppKit.swift)
   — accessibility overrides, none for caret bounds.
-- [Preview constants](../v2t/backends.py) — `PREVIEW_STEP_S`, `PARTIAL_STEP_S` and the
+- [Preview constants](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/backends.py) — `PREVIEW_STEP_S`, `PARTIAL_STEP_S` and the
   2026-10-06 preview measurements.
-- [Engine status](../v2t/app.py) and [smoke tests](../tests/test_smoke.py) — streaming capability.
+- [Engine status](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/app.py) and [smoke tests](https://github.com/lucharo/voice2text/blob/v0.9.1/tests/test_smoke.py) — streaming capability.
 
 _Created: 2026-10-05 · Updated: 2026-10-05 · Verified: 2026-10-05 · Scope: v0.5.0 source,
 native build and automated checks; live selector interaction was not exercised in this audit._
@@ -144,10 +144,10 @@ for `v2t transcribe`.
 
 ### Sources
 
-- [Level measurement](../v2t/app.py) — `audio_levels` and `level_warning` define `loud_frac`
+- [Level measurement](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/app.py) — `audio_levels` and `level_warning` define `loud_frac`
   (100 ms frames above RMS 0.01, in runs of three or more, so a click does not count) and the 2%
   threshold; `_default_input_name` records the device.
-- [History schema](../v2t/config.py) — `HISTORY_COLUMNS` lists every column, including
+- [History schema](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/config.py) — `HISTORY_COLUMNS` lists every column, including
   `device`, `rms`, `peak`, `zero_frac`, `loud_frac`, `level_warning` and `outcome`.
 - [Guide, History](../docs/guide.md#history) — the same query and the warning's three surfaces.
 
@@ -198,7 +198,7 @@ for the Accessibility switch instead of failing, so you no longer press Start tw
 
 - [Swift shell](../v2t/native/Voice2Text.swift) — `otherCopy`, `resolveOtherCopy`,
   `resetPermissions` and the `awaiting-accessibility` phase.
-- [Menu app install](../v2t/menubar.py) — the refusal when the cask copy exists.
+- [Menu app install](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/menubar.py) — the refusal when the cask copy exists.
 - The unified log shows the cause: `log show --predicate 'subsystem == "com.apple.TCC"'` prints
   `Failed to match existing code requirement` with each copy's `binary_path`.
 
@@ -216,7 +216,7 @@ panes. The menu-bar glyph is a separate SF Symbol that changes with state.
 ### Sources
 
 - [Logo README](../assets/logo/README.md) — how the logo and the icon are regenerated.
-- [Menu app build](../v2t/menubar.py) — where the icon enters the bundle.
+- [Menu app build](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/menubar.py) — where the icon enters the bundle.
 
 _Verified: 2026-09-28 · Scope: v0.4.1._
 
@@ -229,7 +229,7 @@ temporary WAV that handed short recordings to parakeet-mlx through ffmpeg.
 
 ### Sources
 
-- [`keep_last_audio`](../v2t/config.py) and the method that writes the file in [`v2t/app.py`](../v2t/app.py).
+- [`keep_last_audio`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/config.py) and the method that writes the file in [`v2t/app.py`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/app.py).
 - [Config reference](../docs/reference/config.md) and [CLI reference, transcribe](../docs/reference/cli.md#transcribe).
 - [PR #51](https://github.com/lucharo/voice2text/pull/51) (96547fd): `_transcribe_whole` calls
   `stt.decode` on the array for Parakeet.
@@ -260,7 +260,7 @@ Long dictations in 30 s pieces stay at 2.3% (`ls-long`, 2.28%).
 - [PR #51](https://github.com/lucharo/voice2text/pull/51), merged as 96547fd; its agent notes hold
   the table and the rerun.
 - [`CHANGELOG.md`](../CHANGELOG.md), 0.5.15.
-- `PARAKEET_BITS` and `_quantized()` in [`v2t/backends.py`](../v2t/backends.py).
+- `PARAKEET_BITS` and `_quantized()` in [`v2t/backends.py`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/backends.py).
 
 _Created: 2026-10-19 · Verified: 2026-10-19 · Scope: v0.5.15._
 
@@ -528,7 +528,7 @@ nothing was tried there.
 
 ### Sources
 
-- [`v2t/term_bias.py`](../v2t/term_bias.py) and `tdt_greedy` in [`v2t/coreml.py`](../v2t/coreml.py), from
+- [`v2t/term_bias.py`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/term_bias.py) and `tdt_greedy` in [`v2t/coreml.py`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/coreml.py), from
   [#399](https://github.com/lucharo/voice2text/pull/399).
 - [`utils/asr_grid/dictionary_bias.py`](../utils/asr_grid/dictionary_bias.py) `probe` and `run`, on Max, 22 Dec 2026.
 - FluidAudio [#1246](https://github.com/FluidInference/FluidAudio/pull/1246) and

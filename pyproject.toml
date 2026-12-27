@@ -1,55 +1,20 @@
+# The app's version, which every build reads, and what the scripts in utils/ and tests/ need. Nothing here is published:
+# scripts/build_app.py makes the app, and from it the PyPI package.
 [project]
-name = "voice2text"
+name = "voice2text-scripts"
 version = "0.9.1"
-description = "Local, MLX-first voice-to-text with LLM cleanup"
-readme = "README.md"
 license = "GPL-2.0-only"
 requires-python = ">=3.11,<3.14"
-dependencies = [
-    "sounddevice",
-    "numpy<2.4",
-    "scipy",
-    "pynput",
-    "pyobjc-framework-AVFoundation; sys_platform == 'darwin'",
-    "loguru",
-    "parakeet-mlx>=0.5.2",  # transcribe_stream + the config attributes streaming reads
-    "coremltools>=9",  # the default parakeet-coreml backend (Neural Engine)
-    "mlx-lm",
-]
+# `from v2t import ...` in the scripts is the last version of v2t's engine in Python
+dependencies = ["voice2text==0.9.1", "numpy<2.4", "scipy", "sounddevice"]
 
-# Mac-first: Parakeet (STT) + mlx-lm (cleanup) ship in core, so a bare
-# `uv tool install voice2text` just works on Apple Silicon. Whisper is an
-# optional alternative STT backend.
 [project.optional-dependencies]
-whisper = ["mlx-whisper"]
-# Qwen3-ASR (backend = "qwen3-asr"): mlx-audio is small, but from 0.6 it pins mlx to one
-# exact version, so it stays out of the default install
-qwen = ["mlx-audio>=0.5.7"]
-coreml = []  # coremltools is a core dependency since parakeet-coreml became the default
-
-[project.scripts]
-v2t = "v2t.cli:main"
+qwen = ["voice2text[qwen]"]
 
 [dependency-groups]
-dev = ["hatch", "kaldialign>=0.12", "mlx-whisper", "num2words", "regex", "ruff"]  # the three: the ASR grid's leaderboard scorer, which the smoke tests run
+dev = ["kaldialign>=0.12", "mlx-whisper", "num2words", "regex", {include-group = "lint"}]  # kaldialign, num2words and regex: the ASR grid's leaderboard scorer
+lint = ["ruff"]
 docs = ["zensical>=0.0.62"]
 
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["v2t"]
-exclude = ["v2t/bench.py"]
-
-[tool.hatch.build.targets.sdist]
-include = [
-    "/CHANGELOG.md",
-    "/LICENSE",
-    "/README.md",
-    "/benchmarks",
-    "/justfile",
-    "/pyproject.toml",
-    "/tests",
-    "/v2t",
-]
+[tool.uv]
+package = false

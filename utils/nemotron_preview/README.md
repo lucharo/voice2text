@@ -1,6 +1,6 @@
 # Nemotron preview checks
 
-Two scripts behind `transcription.preview = "nemotron"` (#19, `v2t/nemotron.py`).
+Two scripts behind the former `transcription.preview = "nemotron"` option (#19, [`v2t/nemotron.py` in 0.9.1](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/nemotron.py)).
 
 - `parity.py` runs the Python port and FluidAudio's Swift (`fa-helper` from
   `utils/asr_grid`, PR #86) on the same clips and compares the final text and the sampled

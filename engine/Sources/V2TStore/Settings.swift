@@ -113,7 +113,8 @@ public struct Settings: Equatable, Sendable {
   }
 
   static let fields: KeyValuePairs<String, Field> = [
-    // `parakeet` (on MLX) and `whisper` only Python has: `offeredSpeech` says what runs instead
+    // `parakeet` (on MLX), `whisper`, the two `preview` settings and `sample_rate` did something up to 0.9.1, whose files
+    // must still open; `offeredSpeech` says what runs instead of the two
     "transcription.backend": .text(\.backend, choices: ["cohere-nano", "parakeet", "parakeet-coreml", "qwen3-asr", "whisper"]),
     "transcription.model": .text(\.speechModel),
     "transcription.favour_dictionary": .flag(\.favourDictionary),
@@ -138,7 +139,7 @@ public struct Settings: Equatable, Sendable {
     "wake.silence_s": .count(\.wakeSilenceSeconds, 1...60, "a whole number of seconds from 1 to 60"),
   ]
   static let appModeChoices = ["none", "cleanup"]
-  /// What Nemotron can be told to expect (v2t/nemotron.py LANGUAGES).
+  /// `preview_language`'s, up to 0.9.1.
   static let languages = [
     "auto", "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl", "pt",
     "ro", "ru", "sk", "sl", "sv", "uk",

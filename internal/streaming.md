@@ -26,9 +26,9 @@ percentile).
 
 ### Sources
 
-- [`STREAM_CHUNK_S`, `STREAM_TAKEOVER_S`, `PIECE_S`](../v2t/backends.py) — the constants and the
+- [`STREAM_CHUNK_S`, `STREAM_TAKEOVER_S`, `PIECE_S`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/backends.py) — the constants and the
   measurements that picked them.
-- [`process_live`](../v2t/app.py) — the feed loop and the 60 s takeover to pieces.
+- [`process_live`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/app.py) — the feed loop and the 60 s takeover to pieces.
 - [Streaming benchmark](../utils/wisprflow_benchmarking_profiling/README.md) — `--streaming`
   reports the latency left after release and the disagreement per duration bucket.
 
@@ -53,7 +53,7 @@ re-encoding the last 30 s every second.
 
 ### Sources
 
-- [`ParakeetStream`](../v2t/backends.py) — the wrapper around `transcribe_stream(context_size=(256, 256), depth=1)`.
+- [`ParakeetStream`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/backends.py) — the wrapper around `transcribe_stream(context_size=(256, 256), depth=1)`.
 - [Issue #19](https://github.com/lucharo/voice2text/issues/19) — the clean-mode candidates and the
   MLX gap.
 - [Issue #12](https://github.com/lucharo/voice2text/issues/12) and
@@ -143,7 +143,7 @@ is one round and not a claim: the preview runs only while the key is held.
 
 ### Sources
 
-- [`v2t/nemotron.py`](../v2t/nemotron.py), [`app.process_live`](../v2t/app.py).
+- [`v2t/nemotron.py`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/nemotron.py), [`app.process_live`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/app.py).
 - [Issue #85](https://github.com/lucharo/voice2text/issues/85) — the model's grid results; PR #86
   for `fa-helper`.
 - `~/.v2t/eval/nemotron-preview/` — `parity-sets.log`, `replay-1.jsonl`.

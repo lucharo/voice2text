@@ -1,7 +1,7 @@
 # Wake phrase benchmark
 
 How often a wake phrase starts dictation by mistake, and how often it is missed, measured on this Mac with nothing
-uploaded (`measure.py`; its docstring has the method). The engine's own detector (`v2t/wake.py`) is the
+uploaded (`measure.py`; its docstring has the method). The 0.9.1 detector ([`v2t/wake.py`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/wake.py)) is the
 `--detector vad-asr --vad energy` arm.
 
 ## Data

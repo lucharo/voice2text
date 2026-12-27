@@ -5,7 +5,7 @@ import V2TPieces
 
 @testable import V2TCore
 
-/// golden.json holds what v2t's Python does with the same made-up inputs (golden.py).
+/// golden.json holds what 0.9.1, the last version in Python, did with the same made-up inputs.
 struct Golden: Decodable {
   struct Pieces: Decodable { let stretches: [[Int]], ends: [Int] }
   struct TDT: Decodable { let answers: [[[Int]]], tokens: [Int], fed: [Int], text: String }
@@ -27,7 +27,7 @@ struct Golden: Decodable {
     Golden.self, from: Data(contentsOf: Bundle.module.url(forResource: "golden", withExtension: "json")!))
 }
 
-/// golden.py's `noise`.
+/// The noise golden.json was made with.
 private func noise(_ stretches: [[Int]]) -> [Float] {
   var x = 1
   return stretches.flatMap { stretch in
@@ -38,7 +38,7 @@ private func noise(_ stretches: [[Int]]) -> [Float] {
   }
 }
 
-/// golden.py's `Scripted`: a model that writes `script` then ends the text, answering -1 once it was fed anything else.
+/// The model golden.json was made with: it writes `script` then ends the text, answering -1 once it was fed anything else.
 private final class Scripted: LookupDecoder {
   let script: [Int]
   var seen: [Int] = [], saved: [Int] = [], calls: [[Int]] = []

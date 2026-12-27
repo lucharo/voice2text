@@ -16,7 +16,9 @@
 curl -fsSL https://v2t.luischav.es/install.sh | sh
 ```
 
-Or download `Voice2Text.dmg` from the [latest release](https://github.com/lucharo/voice2text/releases/latest), drag **Voice2Text** to Applications, and open it — setup installs the local engine automatically. For terminal-only use, run `uv tool install --python 3.13 --compile-bytecode voice2text && v2t` and hold **Fn**.
+Or download `Voice2Text.dmg` from the [latest release](https://github.com/lucharo/voice2text/releases/latest) and drag **Voice2Text** to Applications. Open it, grant **Microphone** and **Accessibility**, and download the speech model. Hold **Fn** to dictate.
+
+The app includes the Swift engine and the `v2t` command. It needs an Apple silicon Mac with macOS 14 or later, not Python or uv. [On macOS 13, stay on 0.9.1](https://v2t.luischav.es/faq/#macos-13). For Terminal without the app, run `uv tool install voice2text` and then `v2t`.
 
 [Documentation](https://v2t.luischav.es/) · [Getting started](https://v2t.luischav.es/getting-started/) · [Mac app](https://v2t.luischav.es/guide/) · [iPhone & iPad](https://v2t.luischav.es/iphone/) · [CLI & API](https://v2t.luischav.es/reference/cli/) · [Benchmarks](https://v2t.luischav.es/benchmarks/) · [Speech engines and hardware](https://v2t.luischav.es/engines/) · [Help](https://v2t.luischav.es/faq/)
 
@@ -26,7 +28,7 @@ A voice note inbox lets you find a recording by searching for a word you said. Y
 
 ## Contributing
 
-Contributors: `uv sync`, then `just check`. See the [maintainer docs](https://v2t.luischav.es/maintainers/).
+Build the app with Xcode 26 and `just app`. For contributor checks, run `uv sync --frozen`, then `just check`. See the [maintainer docs](https://v2t.luischav.es/maintainers/).
 
 ---
 <!-- doc-audit:last-reviewed -->

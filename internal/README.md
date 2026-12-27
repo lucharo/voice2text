@@ -72,7 +72,7 @@ of real data (`V2T_PREVIEW_DATA`, git-excluded `.preview/`) or made-up data (`--
 app's Microphone and Accessibility grants. The docs site's Mac screenshots come from it.
 
 ## Open verification gaps
-- The wake phrase listener (`v2t/wake.py`, #392) has never run on a live microphone: every test and the benchmark
+- The 0.9.1 wake phrase listener ([`v2t/wake.py`](https://github.com/lucharo/voice2text/blob/v0.9.1/v2t/wake.py), #392) has never run on a live microphone: every test and the benchmark
   feed it recorded audio. Try it once with the switch on (General › Start with a phrase) before calling it verified.
 
 - Live interaction with the pill selector was not exercised in the 5 October audit.

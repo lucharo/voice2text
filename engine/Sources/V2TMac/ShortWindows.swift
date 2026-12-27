@@ -10,7 +10,7 @@ struct ShortWindow {
 }
 
 /// Where Parakeet v3's encoder with the shorter windows comes from: it runs on the 15 s encoder's own weights.
-/// v2t/coreml_windows.py writes them from the 15 s encoder; `short_windows.py` packs what that gives into
+/// 0.9.1's v2t/coreml_windows.py wrote them from the 15 s encoder; `short_windows.py` packed what that gave into
 /// `short-windows.lzma`, all but the 594 MB of weights, which here are a link to the downloaded ones.
 enum ShortWindows {
   /// `coreml_windows.source_fingerprint` of the downloaded encoder: the name of the folder, which Python's engine shares.

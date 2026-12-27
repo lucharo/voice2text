@@ -15,6 +15,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   private let queue = DispatchQueue(label: "v2t.recorder", qos: .userInteractive)
   private let microphone: any AudioInput, live: LiveStatus
   let desktop: any Desktop
+  let reloadable: Bool
   private let keys: @Sendable () -> (any HotkeySource)?
   let folder: StoreFolder, history: History, recordings: Recordings
 
@@ -42,8 +43,9 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   /// `ownMicrophone` is the Mac's own, to listen for the wake phrase with. `keys` are asked for while v2t runs.
   public init(
     _ equipment: Equipment, in folder: StoreFolder, version: String, microphone: any AudioInput, ownMicrophone: any AudioInput,
-    desktop: any Desktop, keys: @escaping @Sendable () -> (any HotkeySource)?
+    desktop: any Desktop, reloadable: Bool = true, keys: @escaping @Sendable () -> (any HotkeySource)?
   ) {
+    self.reloadable = reloadable
     (self.equipment, self.folder, self.microphone, self.desktop, self.keys) = (equipment, folder, microphone, desktop, keys)
     history = History(in: folder, version: version)
     recordings = Recordings(in: folder)
@@ -380,7 +382,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
       "state": .text(loadingState ?? state.rawValue),
       "stt": .text(equipment.speechLabel), "cleanup": .text(equipment.cleaner == nil ? "off" : equipment.cleanerLabel),
       "mode": .text(settings.mode), "streaming": true, "live_transcript": .bool(settings.liveTranscript),
-      "reload": true, "restart_signal": "USR2",  // the signals this engine takes, for the app
+      "reload": .bool(reloadable), "restart_signal": "USR2",  // the signals this engine takes, for the app
       "stt_loading": .bool(isLoading.speech), "cleanup_loading": .bool(isLoading.cleaner),
       "config": .text(folder.config.path), "error": .text(error), "warning": .text(warning),
     ]

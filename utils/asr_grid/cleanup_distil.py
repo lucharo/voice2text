@@ -7,6 +7,7 @@
 #   "safetensors",
 #   "huggingface_hub",
 #   "numpy<2.4",
+#   "voice2text==0.9.1",  # the Python engine
 # ]
 # ///
 """Distil the casual cleanup into a small model with LoRA, for the cleanup search (#253, stage 4).

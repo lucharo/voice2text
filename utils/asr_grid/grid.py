@@ -643,9 +643,7 @@ def release_cache() -> None:
 
 
 def _bench_mod():
-    if str(REPO) not in sys.path:
-        sys.path.insert(0, str(REPO))
-    from v2t import bench
+    import bench
 
     return bench
 
