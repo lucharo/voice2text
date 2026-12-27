@@ -1268,14 +1268,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// The debug log's `storage` line of this process: the keyboard has compiled copies of its own, in a folder the app
   /// cannot read (#480). Once a process, after a dictation, so opening the keyboard and typing never wait for it.
-  private static var tidy: Task<Int64, Never>?
+  private static var tidy: Task<ModelLoads.Tidy, Never>?
   private static var loggedCopies = false
   private func logCompiledCopies() {
     guard !Self.loggedCopies, let tidy = Self.tidy, let log = debugLog, log.isOn else { return }
     Self.loggedCopies = true
     Task.detached(priority: .utility) {
       let freed = await tidy.value
-      log.log("storage", [.init("why", .s("keyboard")), StorageLog.freedBytes(freed)] + StorageLog.build() + StorageLog.copies(in: ModelStore.compiledCopies))
+      let fields = [LogField("why", .s("keyboard"))] + StorageLog.freed(freed) + StorageLog.build()
+      log.log("storage", fields + StorageLog.copies(in: ModelStore.compiledCopies))
     }
   }
 

@@ -95,6 +95,11 @@ struct ModelUsageTests {
     #expect(copies.allSatisfy { $0.made != nil && $0.read != nil })
   }
 
+  func tidy(before cutoff: Date, runningBuild: String?) -> Int64 {
+    ModelStore.tidyCompiledCopies(in: compiled, shared: shared, runningBuild: runningBuild,
+                                  pass: .afterLoad(cutoff: cutoff, since: since)).bytes
+  }
+
   @Test func finishedCopiesSurviveEvenBesideAnUnfinishedOne() throws {
     defer { try? FileManager.default.removeItem(at: root) }
     try fill()
@@ -105,7 +110,7 @@ struct ModelUsageTests {
     try write(2, to: unfinished.appending(path: "weights.bin"))
     let before = store.bytes
 
-    let freed = store.tidyCompiledCopies(before: .distantFuture, runningBuild: "26A1")
+    let freed = tidy(before: .distantFuture, runningBuild: "26A1")
 
     #expect(freed == 2 * 4096)
     #expect([intact, sibling, unfinished].map { ModelStore.bytes(in: $0) / 4096 } == [64, 4, 0])
@@ -124,12 +129,12 @@ struct ModelUsageTests {
     try write(1, to: compiled.appending(path: "unknown/AB/01.bundle/weights.bin"))
     let cutoff = try #require(recent.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
 
-    let freed = store.tidyCompiledCopies(before: cutoff, runningBuild: "26B2a")
+    let freed = tidy(before: cutoff, runningBuild: "26B2a")
 
     #expect(freed == 8 * 4096)
     #expect(!FileManager.default.fileExists(atPath: old.path))
     #expect(store.bytes == 7 * 4096)
-    #expect(store.tidyCompiledCopies(before: .distantPast, runningBuild: "26B2a") == 0)
+    #expect(tidy(before: .distantPast, runningBuild: "26B2a") == 0)
   }
 
   @Test func noRecognisedRunningBuildLeavesEvenUnfinishedCopiesAlone() throws {
@@ -138,19 +143,20 @@ struct ModelUsageTests {
     try write(2, to: compiled.appending(path: "unknown/AB/01.tmp.123_456.bundle/weights.bin"))
 
     for build: String? in [nil, "", "unknown", "26B2"] {
-      #expect(store.tidyCompiledCopies(before: .distantFuture, runningBuild: build) == 0)
+      #expect(tidy(before: .distantFuture, runningBuild: build) == 0)
       #expect(store.bytes == 3 * 4096)
     }
   }
 
   @Test func tidyWaitsForALoadAndDoesNotRunAgainInThatProcess() async throws {
-    defer { try? FileManager.default.removeItem(at: root) }
+    clearInstall()
+    defer { clearInstall() }
     let build = try #require(ModelLoads.runningBuild())
     let current = compiled.appending(path: "\(build)/AB/CD.bundle/weights.bin")
     let old = compiled.appending(path: build == "26A1" ? "26B2" : "26A1").appending(path: "EF/01.bundle/weights.bin")
     try write(1, to: current)
     try write(2, to: old)
-    let loads = ModelLoads(), store = store
+    let loads = launch(), store = store
 
     let tidy = await loads.loading {
       let task = Task { await loads.tidyOnce(store) }
@@ -160,17 +166,18 @@ struct ModelUsageTests {
       #expect(FileManager.default.fileExists(atPath: old.path))
       return task
     }
-    #expect(await tidy.value == 2 * 4096)
+    #expect(await tidy.value.bytes == 2 * 4096)
     #expect(!FileManager.default.fileExists(atPath: old.path))
     try write(2, to: old)
-    #expect(await loads.tidyOnce(store) == 0)
+    #expect(await loads.tidyOnce(store).bytes == 0)
     #expect(store.bytes == 3 * 4096)
   }
 
   @Test func manualDeleteWaitsForLoadsAndUnloadsCleanupBeforeRemovingCopies() async throws {
-    defer { try? FileManager.default.removeItem(at: root) }
+    clearInstall()
+    defer { clearInstall() }
     try fill()
-    let loads = ModelLoads(), store = store, cache = compiled
+    let loads = launch(), store = store, cache = compiled
     let finished = root.appending(path: "load-finished"), unloaded = root.appending(path: "cleanup-unloaded")
 
     let (deletion, nextLoad) = try await loads.loading {
@@ -206,9 +213,106 @@ struct ModelUsageTests {
     try fm.createSymbolicLink(at: current.appending(path: "AB"), withDestinationURL: shared)
     try fm.createSymbolicLink(at: compiled.appending(path: "26A1"), withDestinationURL: shared)
 
-    #expect(store.tidyCompiledCopies(before: .distantFuture, runningBuild: "26B2") == 0)
-    #expect(ModelStore.bytes(in: shared) == 4096)
+    try write(1, to: shared.appending(path: "02.bundle/weights.bin"))
+    #expect(tidy(before: .distantFuture, runningBuild: "26B2") == 0)
+    let start = ModelStore.tidyCompiledCopies(in: compiled, shared: shared, runningBuild: "26B2", pass: .beforeFirstLoad(.distantFuture))
+    #expect(start.bytes == 0)
+    #expect(ModelStore.bytes(in: shared) == 2 * 4096)
     #expect(try fm.destinationOfSymbolicLink(atPath: compiled.appending(path: "26A1").path) == shared.path)
+  }
+
+  // A fresh actor with the same suite stands in for each relaunch. Keep the boundary on a whole second so
+  // the dates read back from defaults and the file system agree, without sleeps between writes.
+  // The suite has one fixed name a test: macOS keeps a file for every name it has seen.
+  private var suite: String { "v2t.tests.installs." + (Test.current?.name ?? "") }
+  private let since = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down) - 10)
+  private func launch(_ path: String = "A", later: Bool = false) -> ModelLoads {
+    ModelLoads(cache: compiled, path: path, suite: suite, now: later ? since.addingTimeInterval(5) : since)
+  }
+
+  private func clearInstall() {
+    UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  private func bundle(_ name: String, old: Bool, file: String = "data/weights", blocks: Int = 1) throws -> URL {
+    let build = try #require(ModelLoads.runningBuild())
+    let url = compiled.appending(path: "\(build)/\(name)/\(name).bundle")
+    try write(blocks, to: url.appending(path: file))
+    if old {
+      let date = since.addingTimeInterval(-10)
+      try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: url.path)
+      let dates = try url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+      try #require((dates.creationDate ?? .distantFuture) < since)
+      try #require((dates.contentModificationDate ?? .distantFuture) < since)
+    }
+    return url
+  }
+
+  @Test func twinsOnlyMarkThisInstallUntilTheNextFirstLoad() async throws {
+    clearInstall()
+    defer { clearInstall() }
+    let twin = try bundle("AA", old: true), other = try bundle("BB", old: true, blocks: 2)
+    let changed = try bundle("CC", old: true, blocks: 4)
+    try FileManager.default.setAttributes([.modificationDate: since], ofItemAtPath: changed.path)
+    let first = launch()
+    await first.loading {}
+    let new = try bundle("DD", old: false)
+    try FileManager.default.setAttributes([.creationDate: since], ofItemAtPath: new.path)
+    let made = try new.resourceValues(forKeys: [.creationDateKey]).creationDate
+    try #require(made == since)
+    let marked = await first.tidyOnce(store)
+    #expect(marked.bytes == 0)
+    await first.loading {
+      #expect([twin, other, changed, new].allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    let unfinished = try bundle("EE.tmp.12", old: true, blocks: 8)
+    let next = launch(later: true)
+    await next.loading {
+      #expect(FileManager.default.fileExists(atPath: unfinished.path))
+      #expect([twin, other, changed, new].map { FileManager.default.fileExists(atPath: $0.path) } == [false, false, true, true])
+    }
+    #expect(await next.since == since)
+    let freed = await next.tidyOnce(store)
+    #expect(freed.finished == 2)
+    #expect(freed.bytes == 11 * 4096)
+    #expect(!FileManager.default.fileExists(atPath: unfinished.path))
+    let leftover = try bundle("FF", old: true, blocks: 16)
+    await launch(later: true).loading { #expect(FileManager.default.fileExists(atPath: leftover.path)) }
+  }
+
+  @Test func changedBundlePathResetsBothDateAndMark() async throws {
+    clearInstall()
+    defer { clearInstall() }
+    let old = try bundle("AA", old: true)
+    let first = launch()
+    await first.loading {}
+    _ = try bundle("BB", old: false)
+    _ = await first.tidyOnce(store)
+    let updated = launch("B", later: true)
+    await updated.loading { #expect(FileManager.default.fileExists(atPath: old.path)) }
+    #expect(await updated.since == since.addingTimeInterval(5))
+    await launch("B", later: true).loading { #expect(FileManager.default.fileExists(atPath: old.path)) }
+  }
+
+  @Test(.serialized, arguments: ["only old", "different name", "different path", "different size", "empty"])
+  func noTwinNeverAuthorisesRemoval(_ reason: String) async throws {
+    clearInstall()
+    defer { clearInstall() }
+    let old = try bundle("AA", old: true, blocks: reason == "empty" ? 0 : 1)
+    if reason == "only old" { _ = try bundle("CC", old: true) }
+    let first = launch()
+    await first.loading { #expect(FileManager.default.fileExists(atPath: old.path)) }
+    switch reason {
+    case "different name": _ = try bundle("BB", old: false, file: "data/other")
+    case "different path": _ = try bundle("BB", old: false, file: "other/weights")
+    case "different size": _ = try bundle("BB", old: false, blocks: 2)
+    case "empty": _ = try bundle("BB", old: false, blocks: 0)
+    default: break
+    }
+    _ = await first.tidyOnce(store)
+    await launch(later: true).loading { #expect(FileManager.default.fileExists(atPath: old.path)) }
   }
 
   @Test func theDevicesStoreKnowsEveryModelInBothFolders() {

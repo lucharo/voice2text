@@ -400,13 +400,13 @@ import V2TSpeech
     let store = store
     let tidy = Task.detached(priority: .utility) { await ModelLoads.shared.tidyOnce(store) }
     Task { [weak self] in
-      if await tidy.value > 0 { self?.refreshModelStorage() }
+      if await tidy.value.bytes > 0 { self?.refreshModelStorage() }
     }
     logStorage("loaded", [.init("load_s", .d(seconds)), .init("loaded_before", .b(loadedBefore))], tidy: tidy)
   }
 
   /// Writes one `storage` line, off the main actor as it walks the models' folders.
-  private func logStorage(_ why: String, _ fields: [LogField], tidy: Task<Int64, Never>? = nil) {
+  private func logStorage(_ why: String, _ fields: [LogField], tidy: Task<ModelLoads.Tidy, Never>? = nil) {
     guard let log = storageLog() else { return }
     let head: [LogField] = [.init("why", .s(why)), .init("model", .s(speech.rawValue))] + StorageLog.build() + fields
     let store = store

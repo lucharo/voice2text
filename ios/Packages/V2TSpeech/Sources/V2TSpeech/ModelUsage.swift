@@ -93,37 +93,79 @@ extension ModelStore {
     return ModelUsage(parts: parts.filter { $0.bytes > 0 })
   }
 
-  /// Only the private Core ML cache, never a download. Require an exact match on disk for kern.osversion:
-  /// if Core ML ever changes how it names build folders, leave the whole cache alone.
-  func tidyCompiledCopies(before cutoff: Date, runningBuild: String?) -> Int64 {
-    let buildName = #/[0-9]+[A-Z][0-9]+[a-z]?/#
-    guard let compiled, let runningBuild, runningBuild.wholeMatch(of: buildName) != nil,
-          CompiledCopy.plainFolder(compiled), CompiledCopy.plainFolder(compiled.deletingLastPathComponent()),
-          !same(compiled, shared), shared.map({ !compiled.isInside($0) }) ?? true else { return 0 }
-    let systems = CompiledCopy.folders(in: compiled)
-    guard let current = systems.first(where: { $0.lastPathComponent == runningBuild }) else { return 0 }
-
-    var freed: Int64 = 0
-    func remove(_ folder: URL) {
-      let size = Self.bytes(in: folder)
-      do { try FileManager.default.removeItem(at: folder); freed += size } catch { return }
-    }
-    for system in systems where system.lastPathComponent != runningBuild && system.lastPathComponent.wholeMatch(of: buildName) != nil {
-      remove(system)
-    }
-    for copy in CompiledCopy.folders(in: current) {
-      for bundle in CompiledCopy.folders(in: copy) where Self.canDiscard(bundle, before: cutoff) { remove(bundle) }
-    }
-    return freed
+  enum CachePass {
+    case beforeFirstLoad(Date)
+    case afterLoad(cutoff: Date, since: Date)
   }
 
-  /// The only rule for this build. Never infer staleness from age, model path or an unfinished sibling:
-  /// removing a finished bundle can break a later prediction, even after the model has loaded.
-  private static func canDiscard(_ bundle: URL, before cutoff: Date) -> Bool {
-    guard bundle.lastPathComponent.wholeMatch(of: #/[^.]+\.tmp\.[^.]+\.bundle/#) != nil,
-          let dates = try? bundle.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]),
-          let made = dates.creationDate, let changed = dates.contentModificationDate else { return false }
-    return made < cutoff && changed < cutoff
+  /// Require an exact match on disk for kern.osversion: if Core ML changes how it names build folders,
+  /// leave the whole cache alone. The startup pass receives only this process's private cache.
+  static func tidyCompiledCopies(in compiled: URL, shared: URL? = nil, runningBuild: String?, pass: CachePass) -> ModelLoads.Tidy {
+    var result = ModelLoads.Tidy()
+    let buildName = #/[0-9]+[A-Z][0-9]+[a-z]?/#
+    guard let runningBuild, runningBuild.wholeMatch(of: buildName) != nil,
+          CompiledCopy.plainFolder(compiled), CompiledCopy.plainFolder(compiled.deletingLastPathComponent()),
+          compiled.standardizedFileURL.path != shared?.standardizedFileURL.path,
+          shared.map({ !compiled.isInside($0) }) ?? true else { return result }
+    let systems = CompiledCopy.folders(in: compiled)
+    guard let current = systems.first(where: { $0.lastPathComponent == runningBuild }) else { return result }
+
+    func remove(_ folder: URL, finished: Bool = false) {
+      let size = bytes(in: folder)
+      do { try FileManager.default.removeItem(at: folder) } catch { return }
+      result.bytes += size
+      if finished { result.finished += 1 }
+    }
+    if case .afterLoad = pass {
+      for system in systems where system.lastPathComponent != runningBuild && system.lastPathComponent.wholeMatch(of: buildName) != nil {
+        remove(system)
+      }
+    }
+    var old = Set<[String: Int]>(), new = Set<[String: Int]>()
+    for copy in CompiledCopy.folders(in: current) {
+      for bundle in CompiledCopy.folders(in: copy) {
+        let finished = bundle.lastPathComponent.wholeMatch(of: #/[^.]+\.bundle/#) != nil
+        guard let dates = try? bundle.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]),
+              let made = dates.creationDate, let changed = dates.contentModificationDate else { continue }
+        switch pass {
+        case .beforeFirstLoad(let since):
+          if finished && canDiscard(made, changed, before: since) { remove(bundle, finished: true) }
+        case .afterLoad(let cutoff, let since):
+          if bundle.lastPathComponent.wholeMatch(of: #/[^.]+\.tmp\.[^.]+\.bundle/#) != nil {
+            if canDiscard(made, changed, before: cutoff) { remove(bundle) }
+          } else if finished, !result.replaced, let files = signature(of: bundle) {
+            if made >= since { new.insert(files) }
+            if canDiscard(made, changed, before: since) { old.insert(files) }
+            result.replaced = old.contains(files) && new.contains(files)
+          }
+        }
+      }
+    }
+    return result
+  }
+
+  /// Both dates must predate the boundary. For unfinished copies it is this process's first load. For finished
+  /// ones it is this install, and even a twin only authorises removal at the next start, never once loaded.
+  private static func canDiscard(_ made: Date, _ changed: Date, before cutoff: Date) -> Bool {
+    made < cutoff && changed < cutoff
+  }
+
+  /// Compare file names and logical sizes, not disk allocation. A partial walk must never count as a match.
+  private static func signature(of bundle: URL) -> [String: Int]? {
+    let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+    let depth = bundle.pathComponents.count
+    var folders = [bundle], files: [String: Int] = [:]
+    while let folder = folders.popLast() {
+      guard let items = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys)) else { return nil }
+      for item in items {
+        guard let v = try? item.resourceValues(forKeys: keys), v.isSymbolicLink == false else { return nil }
+        if v.isDirectory == true { folders.append(item); continue }
+        guard v.isRegularFile == true, let size = v.fileSize else { return nil }
+        let relative = item.pathComponents.dropFirst(depth).joined(separator: "/")
+        files[relative] = size
+      }
+    }
+    return files.values.contains(where: { $0 > 0 }) ? files : nil
   }
 
   /// Whether another app that shares the folder has loaded `model` from it: its mark of a first load is there.

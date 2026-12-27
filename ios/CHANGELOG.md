@@ -6,7 +6,7 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 ## Unreleased
 
 - **A dictation is no longer lost when something goes wrong.** v2t saves the recording every three seconds while you talk. If iOS closes the app or the keyboard, or the speech model fails, the dictation waits in **History** and is transcribed when you next open v2t, and the keyboard says so. Turning off **Keep the mic ready** mid-dictation now types what you said. A dictation finished while the iPhone is locked is always saved.
-- v2t and its keyboard now free up space automatically by clearing unfinished model copies and copies from earlier versions of iOS. Deleting all speech models removes both the downloads and the app's ready-to-run copies.
+- If iOS makes new model copies after an update, v2t frees up the space taken by the previous version's copies the next time it starts. Deleting all speech models removes both the downloads and the app's ready-to-run copies.
 - **Settings › Advanced › Storage** shows what takes the space: each speech model and the ready-to-run copies iOS makes. A model you no longer dictate with has its own **Delete**. When **Delete** is off, the line under it says why, such as "The speech model is loading. Try again in a moment."
 - With **Tidy punctuation** on **Apple Intelligence**, the first dictation after a while can wait less after **Done**: Apple's model starts loading as you start talking.
 - **Clear History** and **Clear log** also delete the last file you exported. A word kept in a password, one-time-code or card field no longer goes into your dictionary. Another app or a web page can no longer make v2t start recording: only the v2t keyboard can.
