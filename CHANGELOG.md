@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1
+
+- **Safer Mac updates.** When you update from the menu in 0.10.1 or later, Voice2Text checks that the new dictation engine starts before replacing your working copy. Older menus don't have this check. To get it when installing 0.10.1, use the one-line installer or an up-to-date Homebrew tap.
+- **If the engine can't start**, Voice2Text now tells you what to ask IT to allow. See [help for company-managed Macs](https://v2t.luischav.es/faq/#managed-mac) for how to return to 0.9.1.
+
 ## 0.10.0
 
 - **The Mac app now needs macOS 14 or later on Apple silicon.** On macOS 13, [stay on 0.9.1](https://v2t.luischav.es/faq/#macos-13).
