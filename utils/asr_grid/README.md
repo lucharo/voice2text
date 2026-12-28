@@ -21,6 +21,9 @@ dictation on this Mac?**
 | `cohere-transcribe-2-nano-coreml` (and `-f16`, `-clean`) | fluidaudio | the same model through FluidInference's Core ML port and FluidAudio's `CoherePipeline` (fa_helper), encoder and decoder on the Neural Engine: the INT8 encoder (`q8/`, 0.53 GB with the fp16 decoder) a phone would ship, and the fp16 one (`f16/`, 0.89 GB); told each clip's language, verbatim (`-clean`: its clean mode, on Voice Arena's clips only), no word timestamps (#275). On the short sets (Max, 10 Dec 2026) q8 scores 1.45 / 3.27 / 3.62% and f16 1.45 / 3.31 / 3.48% against transformers' 1.42 / 3.27 / 3.52%, and its text is identical to transformers' on 141 to 143 of each set's 150 clips: the port converts cleanly. On the 20 transit and Underground sets it stays within 0.32 points of transformers at every noise level and beats Parakeet v3 Core ML on each (tube −10 dB: 34.7 against 43.6%). Median wait 0.25 to 0.29 s on English clips (0.43 s on FLEURS), flat with clip length because the encoder always runs a 35 s window; the helper's peak footprint 0.08 GB, which leaves out the Neural Engine's own copy of the weights |
 | `parakeet-redux` | mlx-audio | Moondream's ternary (1.58-bit) Parakeet v3, 178 MB, offline. Phone candidate |
 | `phonon-2` (and `-packed`) | fermion-research | Fermion's Parakeet v3 retrained at ~2.1 bits, 164 MB, English only, through its own MLX engine (on mlx-audio's Parakeet graph) in an env of its own. `phonon-2` is the engine's default, which dequantises the encoder to fp16; `-packed` keeps it packed (`FERMION_P2_FAST=tdt16`), the memory a phone would need. Phone candidate |
+| `cohere-transcribe-2` and `cohere-transcribe-2-coreml` (also `-clean`) | transformers, fluidaudio | [December's full-size 2B model](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), not March's `cohere-transcribe` or Nano. Same language prompt and transcript modes as Nano. [FluidInference's port](https://huggingface.co/FluidInference/cohere-transcribe-2.0-coreml) uses fp16, not Nano's int8 encoder. |
+| `ribbon-1` and `ribbon-1-coreml` (Core ML also `-clean`) | NeMo, fluidaudio | [OpenWhispr's Parakeet v3 fine-tune](https://huggingface.co/OpenWhispr/ribbon-1). Two downloads: verbatim and clean. AGPL-3.0, benchmark only. |
+| `transcribepsy2` (also `-clean`) and `transcribepsy2-coreml` | NeMo, fluidaudio | [Tether's TranscribePsy2 0.6B](https://huggingface.co/qvac/TranscribePsy2-0.6B), a Parakeet v3 fine-tune. [Landgrafchik's port](https://huggingface.co/Landgrafchik/transcribepsy2-0.6b-coreml) remaps the blank token for FluidAudio and omits the optional clean adapter. |
 | `parakeet-v3-8bit` | parakeet-mlx | Parakeet v3 as v2t's `parakeet` backend loads it since 0.5.15 (8-bit), whole-file |
 | `bark-3.0` (and `-4bit`, `-coreml`) | bark | Conway Research's Underdog Bark 3.0 (October 2026): Parakeet v3 retrained through Parakeet Ultra, a 163 MB `model.bark`, English only. MLX through its own `bark_mlx.py` (mlx-audio's Parakeet graph, unpacked to fp16 or 4-bit); Core ML through its `bark_coreml.py` (encoder on the Neural Engine, numpy decoder, audio over 15 s cut at pauses). Each load of its `.mlpackage` recompiles for 5 to 6 minutes. Phone candidate |
 | `bark-3.0-plus` (and `-plus-coreml`), `bark-3.0-clean` | bark | Bark 3.0 Plus (180 MB) and Clean, Plus trained to drop fillers and false starts (verbatim references count each drop) |
@@ -215,6 +218,29 @@ hf download FluidInference/cohere-transcribe-2.0-nano-coreml --local-dir ~/.v2t/
   --include 'f16/cohere_encoder_v3.mlmodelc/*' --include 'f16/cohere_decoder_cache_external_v4.mlmodelc/*'
 .venv/bin/python utils/asr_grid/grid.py run --system cohere-transcribe-2-nano-coreml --set ls-clean
 ```
+
+For the two Parakeet fine-tunes, use `nemo_toolkit[asr]==2.7.2` in a separate environment
+for the CPU reference (greedy, not the cards' beam search). Keep the grid's scoring environment
+separate: NeMo pins an older `kaldialign`. Stage `ribbon-1/ribbon-1.nemo` and
+`TranscribePsy2-0.6B/TranscribePsy2-0.6B.nemo` under `grid.EVAL / "grid-models"`.
+Only after reviewing [Tether's loader](https://huggingface.co/qvac/TranscribePsy2-0.6B/blob/262713ce81f8284619a16847a53c98554b07ee4c/transcribepsy2.py)
+make that file importable as `transcribepsy2` in the reference environment. A plain NeMo restore
+misses the clean adapter. No model repo is added to the grid's import path.
+
+For the full-size Cohere model, put `f16/` under `grid.EVAL / "grid-models/cohere-transcribe-2-coreml"`.
+Only `vocab.json`, `cohere_encoder_v3.mlmodelc`, `cohere_cross_kv.mlmodelc` and
+`cohere_decoder_cache_external_v5.mlmodelc` are needed. For TranscribePsy2 and Ribbon, put the four
+`.mlmodelc` folders and `parakeet_vocab.json` directly under `grid-models/<system>` for each system.
+Ribbon's `-clean` folder must come from the **clean** zip, not a copy of the verbatim one.
+
+**Ribbon only:** build a separate copy of `fa_helper`. The pinned FluidAudio overrides the requested
+blank token with `AsrModelVersion.blankId` in `AsrManager.swift`. In the separate copy, run
+`swift package resolve` and `swift package edit FluidAudio`. In the editable dependency's
+`AsrModels.swift`, split `.ultra` out of the `8192` case of `blankId` as `case .ultra: return 8198`
+(the [six extra tokens](https://huggingface.co/OpenWhispr/ribbon-1/blob/main/config.json) are words or
+symbols, not silence). Run `swift build -c release` there and set `V2T_FA_HELPER` to that copy's
+`.build/release/fa-helper` for Ribbon only. The helper rejects a mismatched blank before decoding.
+TranscribePsy2 uses the same single-encoder layout with the **unmodified** helper.
 
 ```bash
 SCORE="kaldialign>=0.12 num2words regex"  # the leaderboard scorer in oasr/

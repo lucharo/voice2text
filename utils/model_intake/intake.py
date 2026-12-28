@@ -217,6 +217,7 @@ def _(Path, base64, gzip, json, mo, os, sys, tomllib):
         "fluidaudio": "FluidAudio (Core ML)",
         "fermion": "Fermion",
         "transformers": "transformers (PyTorch)",
+        "nemo": "NeMo (CPU)",
         "cloud": "Cloud",
     }
     SHAPES = ["circle", "square", "diamond", "triangle-up", "cross", "triangle-down"]

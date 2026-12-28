@@ -13,9 +13,11 @@
 //    "path": "clip.wav"}
 //   {"arm": "nemotron", "mode": "stream", "context": "70,7,7", "precision": ..., "lang": ..., "path": ...}
 //   {"arm": "parakeet-v3", "path": ...}   FluidAudio's Parakeet v3 (Encoder_v2, int8), whole-file
-//   {"arm": "cohere-nano", "precision": "q8"|"f16", "transcript": "verbatim"|"clean",
+//   {"arm": "transcribepsy2"|"ribbon-1", "path": ...}   single-encoder Parakeet exports
+//       One folder per process. Ribbon's clean archive is a separate folder, not a prompt.
+//   {"arm": "cohere-nano"|"cohere-2", "precision": "q8"|"f16", "transcript": "verbatim"|"clean",
 //    "lang": "en"|"es"|...|"auto", "path": ...}
-//       Cohere Transcribe 2 Nano's Core ML port from --cohere-dir/<precision> (q8: INT8
+//       Cohere Transcribe 2 (f16 only) or Nano from --cohere-dir/<precision> (q8: INT8
 //       encoder, f16: fp16 encoder) with the newest decoder the folder holds, encoder and
 //       decoder on the Neural Engine (FluidAudio's default), told the clip's language or,
 //       with "lang": "auto", detecting it, verbatim unless "transcript" is "clean" (fillers
@@ -97,7 +99,7 @@ struct Helper {
         let converter = AudioConverter()
         var offline: [String: UnifiedAsrManager] = [:]
         var streaming: [String: StreamingUnifiedAsrManager] = [:]
-        var parakeet: AsrManager?
+        var parakeet: [String: AsrManager] = [:]
         var cohere: [String: CoherePipeline.LoadedModels] = [:]
         let coherePipeline = CoherePipeline()
 
@@ -176,28 +178,39 @@ struct Helper {
                     // every 4th partial and the last, enough to see the preview settle
                     out["partial_texts"] = partials.enumerated()
                         .filter { $0.offset % 4 == 3 || $0.offset == partials.count - 1 }.map(\.element)
-                case ("parakeet-v3", _):
-                    if parakeet == nil {
+                case ("parakeet-v3", _), ("transcribepsy2", _), ("ribbon-1", _):
+                    if parakeet[request.arm] == nil {
                         let t0 = now()
+                        // AsrManager overrides TdtConfig.blankId from the version. The Psy2
+                        // export remaps blank to 8192; Ribbon needs its own helper (README).
+                        let stock = request.arm == "parakeet-v3"
+                        let version: AsrModelVersion = stock ? .v3 : .ultra
+                        let blank = request.arm == "ribbon-1" ? 8198 : 8192
+                        guard version.blankId == blank else {
+                            throw NSError(domain: "fa-helper", code: 3, userInfo: [NSLocalizedDescriptionKey:
+                                "Wrong FluidAudio build for \(request.arm): need blank \(blank), got \(version.blankId)"])
+                        }
                         let models = try AsrModels.loadLocal(
-                            from: parakeetDir!, version: .v3, encoderPrecision: .int8V2)
+                            from: parakeetDir!, version: version, encoderPrecision: stock ? .int8V2 : .int8)
                         let manager = AsrManager(config: .default, models: models)
                         try await manager.loadModels(models)
-                        parakeet = manager
+                        parakeet[request.arm] = manager
                         out["load_s"] = now() - t0
                     }
                     var state = try TdtDecoderState(decoderLayers: 2)
                     let t0 = now()
-                    out["text"] = try await parakeet!.transcribe(samples, decoderState: &state).text
+                    out["text"] = try await parakeet[request.arm]!.transcribe(samples, decoderState: &state).text
                     out["decode_s"] = now() - t0
-                case ("cohere-nano", _):
-                    let precision = request.precision ?? "q8"
-                    if cohere[precision] == nil {
+                case ("cohere-nano", _), ("cohere-2", _):
+                    let full = request.arm == "cohere-2"
+                    let precision = request.precision ?? (full ? "f16" : "q8")
+                    let key = "\(request.arm)/\(precision)"
+                    if cohere[key] == nil {
                         let t0 = now()
                         let dir = cohereDir!.appendingPathComponent(precision)
-                        cohere[precision] = try await CoherePipeline.loadModels(
+                        cohere[key] = try await CoherePipeline.loadModels(
                             encoderDir: dir, decoderDir: dir, vocabDir: dir,
-                            model: .transcribe2Nano, wordTimestamps: false)
+                            model: full ? .transcribe2 : .transcribe2Nano, wordTimestamps: false)
                         out["load_s"] = now() - t0
                     }
                     let lang = CohereAsrConfig.Language(rawValue: request.lang ?? "en")  // nil: the model detects it
@@ -207,7 +220,7 @@ struct Helper {
                     }
                     let t0 = now()
                     out["text"] = try await coherePipeline.transcribeLong(
-                        audio: samples, models: cohere[precision]!, language: lang,
+                        audio: samples, models: cohere[key]!, language: lang,
                         transcriptMode: request.transcript == "clean" ? .clean : .verbatim
                     ).text
                     out["decode_s"] = now() - t0

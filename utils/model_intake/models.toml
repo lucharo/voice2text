@@ -50,6 +50,12 @@ url = "https://artificialanalysis.ai/speech-to-text"
 read = "2026-10-23"
 note = "AA-WER v2, non-streaming. Measured through a hosted API, which can differ from the open weights."
 
+[sources.ribbon_card]
+name = "Ribbon 1 model card"
+url = "https://huggingface.co/OpenWhispr/ribbon-1"
+read = "2026-12-28"
+note = "OpenWhispr's own evaluation, not the local Core ML port."
+
 [sources.bark_card]
 name = "Underdog Bark 3.0 model card"
 url = "https://huggingface.co/ConwayResearch/Underdog-Bark-3.0"
@@ -324,6 +330,30 @@ reported = [
   { source = "card", metric = "earnings22-aa", value = 4.27, note = "same table" },
 ]
 
+[models.ribbon-1]
+label = "Ribbon 1"
+short = "Ribbon 1"
+creator = "OpenWhispr"
+params_b = 0.627
+licence = "AGPL-3.0"
+languages = 25
+card = "https://huggingface.co/OpenWhispr/ribbon-1"
+note = "Parakeet v3 fine-tune. The card's 5.32% is a seven-set English mean with beam 4 and clean mode on SPGISpeech, not the same mix as oasr-avg."
+reported = [
+  { source = "ribbon_card", metric = "earnings22-aa", value = 5.49, note = "OpenWhispr, beam 4, verbatim, cleaned AA chunks" },
+]
+
+[models.transcribepsy2]
+label = "TranscribePsy2 0.6B"
+short = "TranscribePsy2"
+creator = "Tether"
+params_b = 0.627
+licence = "Apache-2.0"
+languages = 25
+card = "https://huggingface.co/qvac/TranscribePsy2-0.6B"
+note = "Parakeet v3 fine-tune. Tether reports 5.46% English and 4.39% multilingual (NeMo, beam 4, all verbatim), not the same mix as oasr-avg. Its optional clean adapter is absent from the Core ML port."
+reported = []
+
 [models.wispr-flow]
 label = "Wispr Flow"
 short = "Wispr Flow"
@@ -531,6 +561,60 @@ engine = "transformers"
 precision = "bf16"
 disk_gb = 4.295
 note = "As cohere-transcribe-2 in its clean mode. Run on Voice Arena's clips only (leaderboard.py)."
+
+[systems.cohere-transcribe-2-coreml]
+model = "cohere-transcribe-2"
+engine = "fluidaudio"
+precision = "fp16"
+disk_gb = 4.255
+note = "FluidInference/cohere-transcribe-2.0-coreml: v3 encoder, cross KV, v5 decoder and vocabulary. Language given, no word times."
+
+[systems.cohere-transcribe-2-coreml-clean]
+model = "cohere-transcribe-2"
+engine = "fluidaudio"
+precision = "fp16, clean"
+disk_gb = 4.255
+note = "The same full-size Core ML model with the clean transcript prompt."
+
+[systems.ribbon-1]
+model = "ribbon-1"
+engine = "nemo"
+precision = "fp32"
+disk_gb = 2.509
+
+[systems.transcribepsy2]
+model = "transcribepsy2"
+engine = "nemo"
+precision = "fp32"
+disk_gb = 2.620
+
+[systems.transcribepsy2-clean]
+model = "transcribepsy2"
+engine = "nemo"
+precision = "fp32, clean"
+disk_gb = 2.620
+note = "The reference checkpoint includes the optional adapter."
+
+[systems.ribbon-1-coreml]
+model = "ribbon-1"
+engine = "fluidaudio"
+precision = "int8 encoder, fp16 decoder"
+disk_gb = 0.556
+note = "OpenWhispr's verbatim Core ML download (zip size). Separate helper with blank ID 8198."
+
+[systems.ribbon-1-coreml-clean]
+model = "ribbon-1"
+engine = "fluidaudio"
+precision = "int8 encoder, fp16 decoder, clean"
+disk_gb = 0.556
+note = "OpenWhispr's clean Core ML download (zip size), with the adapter folded into the weights."
+
+[systems.transcribepsy2-coreml]
+model = "transcribepsy2"
+engine = "fluidaudio"
+precision = "int8 encoder, fp16 decoder"
+disk_gb = 0.634
+note = "Landgrafchik/transcribepsy2-0.6b-coreml, verbatim. The export remaps blank to 8192."
 
 [systems.cohere-transcribe-2-nano-coreml]
 model = "cohere-transcribe-2-nano"

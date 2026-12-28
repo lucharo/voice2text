@@ -31,6 +31,63 @@ class TestGrid(unittest.TestCase):
         home.start()
         self.addCleanup(home.stop)
 
+    def test_fluid_audio_sends_the_right_model_folder_and_prompt(self):
+        # A real helper takes its weights directory at launch, then the arm and
+        # prompt on stdin. In particular, both sizes of Cohere can use fp16.
+        cases = [
+            ("cohere-transcribe-2-nano-coreml-f16", "cohere-nano", "cohere-transcribe-2-nano-coreml", None),
+            ("cohere-transcribe-2-coreml", "cohere-2", "cohere-transcribe-2-coreml", None),
+            ("cohere-transcribe-2-coreml-clean", "cohere-2", "cohere-transcribe-2-coreml", "clean"),
+            ("ribbon-1-coreml", "ribbon-1", "ribbon-1-coreml", None),
+            ("ribbon-1-coreml-clean", "ribbon-1", "ribbon-1-coreml-clean", "clean"),
+            ("transcribepsy2-coreml", "transcribepsy2", "transcribepsy2-coreml", None),
+            ("nemotron-unified-int8", "nemotron", "nemotron-unified-coreml/coreml", None),
+        ]
+        for system, arm, folder, transcript in cases:
+            with self.subTest(system=system), mock.patch.object(grid.FluidAudio, "helper", Path(sys.executable)), \
+                    mock.patch.object(subprocess, "Popen") as launch:
+                proc = launch.return_value
+                proc.stdin = io.StringIO()
+                proc.stdout = io.StringIO('@@ {"text":"hola","decode_s":0.1,"peak_mem_gb":0.2}\n')
+                runtime, repo, mode = grid.SYSTEMS[system]
+                engine = grid.RUNTIMES[runtime](repo, mode)
+                result = engine.run({"path": "sample.wav", "lang": "es"})
+                flag = "cohere" if arm.startswith("cohere") else "nemotron" if arm == "nemotron" else "parakeet"
+                self.assertEqual(launch.call_args.args[0][1:], [
+                    f"--{flag}-dir", str(grid.EVAL / "grid-models" / folder),
+                ])
+                request = json.loads(proc.stdin.getvalue())
+                self.assertEqual((request["arm"], request["lang"], request.get("transcript")), (arm, "es", transcript))
+                if arm.startswith("cohere"):
+                    self.assertEqual(request["precision"], "f16")
+                self.assertEqual(result, {"offline": "hola", "offline_s": 0.1, "peak_mem_gb": 0.2})
+
+    def test_nemo_references_use_local_checkpoints_and_only_fold_clean_on_request(self):
+        root = Path(self.tempdir.name)
+        nemo = mock.Mock()
+        psy = mock.Mock()
+        modules = {"nemo.collections.asr.models": nemo, "transcribepsy2": psy}
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(grid, "EVAL", root):
+            for system, name in [("ribbon-1", "ribbon-1"), ("transcribepsy2", "TranscribePsy2-0.6B"),
+                                 ("transcribepsy2-clean", "TranscribePsy2-0.6B")]:
+                runtime, repo, mode = grid.SYSTEMS[system]
+                path = root / "grid-models" / name / f"{name}.nemo"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+                engine = grid.RUNTIMES[runtime](repo, mode)
+                if system == "ribbon-1":
+                    nemo.ASRModel.restore_from.assert_called_once_with(str(path), map_location="cpu")
+                else:
+                    psy.load.assert_called_with(str(path), map_location="cpu", clean_mode=system.endswith("-clean"))
+                self.assertEqual(engine.model.cfg.decoding.strategy, "greedy_batch")
+                engine.model.transcribe.return_value = [types.SimpleNamespace(text=" hola ")]
+                self.assertEqual(engine.decode(np.zeros(16000, dtype=np.float32)), "hola")
+            path.unlink()
+            psy.reset_mock()
+            with self.assertRaises(FileNotFoundError):
+                grid.RUNTIMES[runtime](repo, mode)
+            psy.load.assert_not_called()
+
     def test_grid_compute_uses_the_shipped_short_and_long_clip_paths(self):
         row = {"duration_s": 20, "offline_s": 7, "stream_busy_s": 5,
                "stream_wait_s": 2, "stream_feed_s": 3}

@@ -115,12 +115,13 @@ Each point is one model: word errors against the wait after you let go, on 300 E
 35 s, on one M4 Pro. Hollow points are before 13 December, filled points after. The line joins the best
 trade-offs: nothing to its lower left exists.
 
-![Word errors against the wait after you let go for 17 speech models on an M4 Pro. Parakeet v3 on Core ML, the default, moves from 47 to 31 ms with the same 2.78% word errors; Bark 3.0 Pro moves from 72 to an estimated 36 ms at 2.68%. Cohere Transcribe 2B (1.77%, 175 ms) and Parakeet Unified (2.12%, 184 ms) are the most accurate. Every point is labelled with its name, word errors and wait.](images/speech-frontier-wait-2026-12.png)
+![Word errors against the wait after you let go for 17 speech models on an M4 Pro. Parakeet v3 on Core ML, the default, moves from 47 to 31 ms with the same 2.78% word errors; Bark 3.0 Pro moves from 72 to an estimated 36 ms at 2.68%. Cohere Transcribe 03-2026 (2B, 1.77%, 175 ms) and Parakeet Unified (2.12%, 184 ms) are the most accurate. Every point is labelled with its name, word errors and wait.](images/speech-frontier-wait-2026-12.png)
 
 - **The default's wait fell from 47 to 31 ms**, with identical text on all 450 clips, Spanish included.
   The two v2t versions ran clip by clip in one process. On the Spanish clips, 136 of 150 of which run
   past the new 8 s window, the wait barely moved (0.98 of before).
-- **More accuracy still costs about six times the wait.** Cohere Transcribe 2B (not a v2t option) and
+- **More accuracy still costs about six times the wait.** The chart's “Cohere Transcribe 2B” is the March model
+  (`cohere-transcribe-03-2026`), not December's Cohere Transcribe 2. The March model and
   Parakeet Unified make a quarter to a third fewer errors, at 175 to 184 ms and 4 to 6.5 times the disk. Most other
   gaps are smaller than each model's own 95% range, too close to call from this chart.
 - **Bark 3.0 Pro's after point is an estimate**: its October wait on this Mac times the ratio #341
