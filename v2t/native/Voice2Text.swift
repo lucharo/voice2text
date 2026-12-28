@@ -156,11 +156,18 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     /// The engine (engine/README.md), which is in the app.
     private let engineProgram = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/v2t")
 
+    // A service start or a second open can arrive while the first-launch check is in flight.
+    private var startRequested = CommandLine.arguments.contains("--start")
+    private var reopenRequested = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard acquireAppLock() else {
             NSApp.terminate(nil)
             return
         }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(startFromTerminal(_:)), name: AppService.startRequest, object: String(getpid())
+        )
         // Finder and older updaters can replace the app without testing the engine. On the first launch of
         // this version, check before replacing a Terminal link or asking a held engine for settings.
         let defaults = UserDefaults.standard
@@ -187,9 +194,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     }
 
     private func finishLaunching() {
-        DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(startFromTerminal(_:)), name: AppService.startRequest, object: String(getpid())
-        )
+        guard !terminationPending else { return }
         pill.configure(home: home)
         pill.onUndo = { [weak self] in self?.undoDictation() }
         pill.onLog = { [weak self] in self?.appendLog($0) }
@@ -229,15 +234,17 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             showWindow(name.flatMap(WindowSection.init(rawValue:)), activate: false)
         }
         let granted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && AXIsProcessTrusted()
-        if (CommandLine.arguments.contains("--start") || granted) && externalEngine == .none {
+        if (startRequested || granted) && externalEngine == .none {
             start()
         }
+        if reopenRequested { showWindow(nil, activate: true) }
     }
 
     /// Opening the app again (Finder, Spotlight, `open -a Voice2Text`) while it runs opens its window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // Before finishLaunching sets the refresh timer, even reading settings for this window could hang.
-        if timer != nil { showWindow(nil, activate: true) }
+        guard timer != nil else { reopenRequested = true; return false }
+        showWindow(nil, activate: true)
         return false
     }
 
@@ -380,6 +387,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
 
     @objc private func startFromTerminal(_ notification: Notification) {
         guard !terminationPending else { return }
+        guard timer != nil else { startRequested = true; return }
         refresh()
         start()
     }
