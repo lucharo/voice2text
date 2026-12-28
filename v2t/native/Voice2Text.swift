@@ -193,7 +193,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func finishLaunching() {
+    @MainActor private func finishLaunching() {
         guard !terminationPending else { return }
         pill.configure(home: home)
         pill.onUndo = { [weak self] in self?.undoDictation() }
