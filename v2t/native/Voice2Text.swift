@@ -161,6 +161,32 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        // Finder and older updaters can replace the app without testing the engine. On the first launch of
+        // this version, check before replacing a Terminal link or asking a held engine for settings.
+        let defaults = UserDefaults.standard
+        guard let version = Self.runningVersion, defaults.string(forKey: "checkedEngineVersion") != version else {
+            finishLaunching()
+            return
+        }
+        let app = Bundle.main.bundleURL
+        DispatchQueue.global(qos: .userInitiated).async {
+            let answered = EngineProbe.answers(in: app, version: version)
+            DispatchQueue.main.async {
+                if answered {
+                    UserDefaults.standard.set(version, forKey: "checkedEngineVersion")
+                    self.finishLaunching()
+                } else {
+                    let alert = NSAlert()
+                    alert.messageText = "Voice2Text could not start dictation"
+                    alert.informativeText = EngineProbe.advice
+                    alert.runModal()
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+    }
+
+    private func finishLaunching() {
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(startFromTerminal(_:)), name: AppService.startRequest, object: String(getpid())
         )
@@ -210,7 +236,8 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
 
     /// Opening the app again (Finder, Spotlight, `open -a Voice2Text`) while it runs opens its window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showWindow(nil, activate: true)
+        // Before finishLaunching sets the refresh timer, even reading settings for this window could hang.
+        if timer != nil { showWindow(nil, activate: true) }
         return false
     }
 

@@ -120,6 +120,26 @@ verify_bundle() {
     || die "unexpected signing team on $APP_NAME (expected $TEAM_ID)"
 }
 
+# Releases through 0.9.1 have no bundled engine. For later releases use Homebrew's
+# app launch allowance (cask/ci/zap_check.rb, LAUNCH_TIMEOUT). Fork before exec:
+# the Mac may hold the child before it can run even its first instruction.
+check_engine() {
+  case "$version" in 0.[0-9].*) return 0 ;; esac
+  /usr/bin/perl -e '
+    use POSIX qw(WNOHANG);
+    use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
+    my ($engine, $version) = @ARGV;
+    my $pid = open(my $out, "-|") // die $!;
+    if (!$pid) { exec $engine, "--version"; die $! }
+    my $end = clock_gettime(CLOCK_MONOTONIC) + 15;
+    while (waitpid($pid, WNOHANG) == 0) {
+      if (clock_gettime(CLOCK_MONOTONIC) >= $end) { kill "KILL", $pid; waitpid($pid, 0); exit 1 }
+      sleep 0.1;
+    }
+    exit($? == 0 && <$out> eq "v2t $version\n" ? 0 : 1);
+  ' "$1/Contents/MacOS/v2t" "$version" || die "The new v2t did not confirm its version in 15 seconds. Nothing was replaced. Try again or ask IT to allow Voice2Text and v2t (Team ID $TEAM_ID). https://v2t.luischav.es/faq/#managed-mac"
+}
+
 install_bundle_atomically() {
   src_bundle="$1"
   app_dir="$2"
@@ -162,6 +182,7 @@ main() {
   mkdir -p "$work_dir/unpacked"
   ditto -x -k "$work_dir/Voice2Text.zip" "$work_dir/unpacked"
   verify_bundle "$work_dir/unpacked/$APP_NAME"
+  check_engine "$work_dir/unpacked/$APP_NAME"
 
   app_dir="$(choose_app_dir)"
   dest="$app_dir/$APP_NAME"

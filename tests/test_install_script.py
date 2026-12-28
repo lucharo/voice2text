@@ -8,6 +8,7 @@ touching /Applications, ~/.local or the network.
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -114,7 +115,8 @@ cp {zip_src!r} "$out"
             self.bin_dir / "ditto",
             f"""#!/bin/sh
 if [ "$1" = "-x" ] && [ "$2" = "-k" ]; then
-  {py!r} -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$3" "$4"
+  {py!r} -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$3" "$4" || exit 1
+  chmod +x "$4/Voice2Text.app/Contents/MacOS/"*
 else
   {py!r} -c "import shutil, sys; shutil.copytree(sys.argv[1], sys.argv[2], symlinks=True)" "$1" "$2"
 fi
@@ -153,7 +155,83 @@ echo "open $*" >> {log!r}
             capture_output=True,
             text=True,
             check=False,
+            timeout=30,
         )
+
+    def test_checks_the_new_engine_before_quitting_or_upgrading_python(self) -> None:
+        self._install_fakes(uv_tool="voice2text v0.9.1")
+        old = self.app_dir / "Voice2Text.app/Contents/MacOS/Voice2Text"
+        old.parent.mkdir(parents=True)
+        _write_exe(self.bin_dir / "pgrep", f"#!/bin/sh\necho checked >> {str(self.log)!r}; exit 1\n")
+        for behaviour in ("exec sleep 60", "exit 0", "echo v2t 0.9.1", "echo v2t 0.10.0; exit 1", "echo v2t 0.10.0"):
+            with self.subTest(behaviour):
+                old.write_text("old-build")
+                self.log.write_text("")
+                _make_app_zip(self.zip_file)
+                with zipfile.ZipFile(self.zip_file, "a") as archive:
+                    archive.writestr("Voice2Text.app/Contents/MacOS/v2t", f'''#!/bin/sh
+[ "$*" = --version ] || exit 1
+echo $$ > "$HOME/probe"
+{behaviour}
+''')
+                res = self._run({"V2T_INSTALL_VERSION": "0.10.0", "V2T_INSTALL_NO_QUIT": "0", "V2T_INSTALL_NO_OPEN": "1"})
+                if behaviour == "echo v2t 0.10.0":
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(old.read_text(), "new-build")
+                    self.assertIn("uv tool install", self.log.read_text())
+                else:
+                    self.assertNotEqual(res.returncode, 0, res.stdout)
+                    self.assertIn("IT", res.stderr)
+                    self.assertEqual(old.read_text(), "old-build")
+                    self.assertNotIn("checked", self.log.read_text())
+                    self.assertNotIn("uv tool", self.log.read_text())
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int((self.home / "probe").read_text()), 0)
+                (self.home / "probe").unlink()
+
+    def test_cask_checks_the_staged_engine_before_installing(self) -> None:
+        # Run the cask's actual preflight, with Homebrew's staging folder and no installed app.
+        cask = ROOT / "Casks/voice2text.rb"
+        interpreter = shutil.which("ruby")
+        self.assertIsNotNone(interpreter)
+        ruby = '''
+class Staging
+  def version(value = nil); ENV["RELEASE"] = value if value; ENV["RELEASE"]; end
+  def method_missing(*); end
+  def preflight_steps(&block); instance_eval(&block); exit 0; end
+  def unless_path_exists(path, &block); instance_eval(&block) unless File.exist?(path); end
+  def run(command, args:, chdir:); exit 1 unless system(command, *args, chdir: chdir); end
+  def touch(path); File.write(path, ""); end
+end
+def cask(name, &block); Staging.new.instance_eval(&block); end
+load ARGV.first
+abort "no preflight"
+'''
+        engine = self.root / "Voice2Text.app/Contents/MacOS/v2t"
+        engine.parent.mkdir(parents=True)
+
+        def preflight():
+            return subprocess.run(
+                [interpreter, "--disable-gems", "-e", ruby, str(cask)], cwd=self.root, capture_output=True, text=True,
+                env={"HOME": str(self.home), "PATH": str(self.bin_dir)}, timeout=30, check=False,
+            )
+
+        for behaviour in ("exec /bin/sleep 60", "echo v2t 0.0.0", 'echo "v2t $RELEASE"'):
+            with self.subTest(behaviour):
+                _write_exe(engine, f'#!/bin/sh\n[ "$*" = --version ] || exit 1\necho $$ > "$HOME/probe"\n{behaviour}\n')
+                res = preflight()
+                if "$RELEASE" in behaviour:
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                else:
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertIn("IT", res.stderr)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int((self.home / "probe").read_text()), 0)
+                (self.home / "probe").unlink()
+
+        # Homebrew reruns preflight on the restored staging folder during rollback.
+        _write_exe(engine, "#!/bin/sh\nexit 1\n")
+        self.assertEqual(preflight().returncode, 0)
 
     def test_script_has_valid_posix_sh_syntax(self) -> None:
         result = subprocess.run(["/bin/sh", "-n", str(SCRIPT)], capture_output=True, text=True, check=False)
