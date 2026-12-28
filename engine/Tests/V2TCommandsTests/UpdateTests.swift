@@ -26,7 +26,12 @@ extension Desk {
     desk.download = { try await github.fetch($0, $1) }
     if let app { try desk.putApp("\(app)/\(appName)", by: by) }
     try desk.putTool("mac/codesign", #"for app; do :; done; echo "$5" >> "$0.log"; grep -q ours "$app/signed" || { echo not ours >&2; exit 1; }"#)
-    try desk.putTool("mac/ditto", #"[ "$1" = -x ] || exec cp -R "$1" "$2"; mkdir -p "$4/Voice2Text.app" && cp "$3" "$4/Voice2Text.app/signed""#)
+    try desk.putTool("mac/v2t", #"[ "$*" = --version ] && echo v2t 1.3.0"#)
+    try desk.putTool("mac/ditto", #"""
+      [ "$1" = -x ] || exec cp -R "$1" "$2"
+      app="$4/Voice2Text.app"
+      mkdir -p "$app/Contents/MacOS" && cp "$3" "$app/signed" && cp "${0%/*}/v2t" "$app/Contents/MacOS/v2t"
+      """#)
     try desk.putTool("mac/open", #"echo "$1" >> "$0.log""#)
     return desk
   }
@@ -145,6 +150,27 @@ extension Desk {
   #expect(swapped.status == 0 && swapped.out == "{home}/\(app)\n")
   #expect(desk.text("\(app)/signed") == "ours 1.3.0" && desk.files(in: "Applications") == [appName])
   #expect(desk.files(in: ".v2t/run/staged-app") == [] && desk.text("mac/open.log") == desk[app].path + "\n")
+}
+
+@Test func anEngineThatNeverAnswersDoesNotReplaceTheApp() async throws {
+  let desk = try Desk.mac(GitHub()), app = "Applications/\(appName)"
+  try desk.putTool("mac/v2t", "echo $$ > '\(desk["pid"].path)'; exec /bin/sleep 60")
+  let result = try await desk.finish(["update", "--stage-app", "1.3.0"])
+  #expect(result.status == 1 && result.err.contains("ask IT"))
+  #expect(desk.files(in: ".v2t/run/staged-app") == [])
+  #expect(desk.text("\(app)/signed") == "ours 1.2.3")
+  let pid = try #require(desk.text("pid").flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
+  #expect(kill(pid, 0) == -1 && errno == ESRCH)
+}
+
+@Test func aStagedEngineMustStillAnswerBeforeTheSwap() async throws {
+  let desk = try Desk.mac(GitHub()), app = "Applications/\(appName)"
+  _ = try await desk.finish(["update", "--stage-app", "1.3.0"])
+  try desk.putTool(".v2t/run/staged-app/Voice2Text-1.3.0.app/Contents/MacOS/v2t", "exit 0")
+  let result = try await desk.finish(["update", "--swap-app", "1.3.0", "--bundle", "{home}/\(app)"])
+  #expect(result.status == 1 && result.err.contains("ask IT"))
+  #expect(desk.text("\(app)/signed") == "ours 1.2.3" && desk.files(in: "Applications") == [appName])
+  #expect(desk.text("mac/open.log") == nil)
 }
 
 @Test func anAppThatIsNotOursNeverComesInItsPlace() async throws {

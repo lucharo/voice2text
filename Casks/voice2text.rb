@@ -18,6 +18,31 @@ cask "voice2text" do
   depends_on macos: :sonoma
   depends_on arch: :arm64
 
+  # Homebrew has backed up the previous app and restores it if preflight fails.
+  # As in install.sh, allow Homebrew's LAUNCH_TIMEOUT (cask/ci/zap_check.rb).
+  release = version.to_s
+  probe = <<~'PERL'
+      use POSIX qw(WNOHANG);
+      use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
+      my $pid = open(my $out, "-|") // die $!;
+      if (!$pid) { exec "./v2t", "--version"; die $! }
+      my $end = clock_gettime(CLOCK_MONOTONIC) + 15;
+      while (waitpid($pid, WNOHANG) == 0) {
+        if (clock_gettime(CLOCK_MONOTONIC) >= $end) { kill "KILL", $pid; waitpid($pid, 0); last }
+        sleep 0.1;
+      }
+      exit 0 if $? == 0 && <$out> eq "v2t $ARGV[0]\n";
+      die "The new v2t did not confirm its version in 15 seconds. Try again or ask IT to allow Voice2Text and v2t (Team ID 7V3HZUL435). https://v2t.luischav.es/faq/#managed-mac\n";
+  PERL
+  preflight_steps do
+    # Rollback replays the OLD cask's preflight too. Homebrew restores its entire
+    # versioned staging folder; never make restoring that app depend on a second probe.
+    unless_path_exists ".v2t-checked" do
+      run "/usr/bin/perl", chdir: "Voice2Text.app/Contents/MacOS", args: ["-e", probe, release]
+      touch ".v2t-checked"
+    end
+  end
+
   app "Voice2Text.app"
   binary "#{appdir}/Voice2Text.app/Contents/MacOS/v2t"
 

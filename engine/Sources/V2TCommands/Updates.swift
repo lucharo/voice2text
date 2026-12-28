@@ -164,6 +164,7 @@ struct Updates {
     try run("ditto", "-x", "-k", zip.path, unpacked.path)
     let app = unpacked.appendingPathComponent(Self.app)
     try verify(app)
+    guard EngineProbe.answers(in: app, version: version.description) else { throw Problem(description: EngineProbe.advice) }
     try? files.removeItem(at: target)
     try files.moveItem(at: app, to: target)
     return target
@@ -178,6 +179,9 @@ struct Updates {
     let new = folder.appendingPathComponent(".\(Self.app).new.\(mark)"), old = folder.appendingPathComponent(".\(Self.app).old.\(mark)")
     defer { try? files.removeItem(at: new) }
     try run("ditto", staged.path, new.path)
+    // The staged app may have changed since download, and policy may differ in the destination folder.
+    try verify(new)
+    guard EngineProbe.answers(in: new, version: version.description) else { throw Problem(description: EngineProbe.advice) }
     let isThere = files.fileExists(atPath: target.path)
     if isThere { try files.moveItem(at: target, to: old) }
     do { try files.moveItem(at: new, to: target) } catch {
