@@ -71,14 +71,14 @@ ASR = {
     "ribbon-1": ("Ribbon 1, NeMo CPU", 2.509, "asr"),
     "transcribepsy2": ("TranscribePsy2 0.6B, NeMo CPU", 2.620, "asr"),
     "transcribepsy2-clean": ("TranscribePsy2 0.6B, NeMo CPU, clean mode", 2.620, "clean"),
-    "ribbon-1-coreml": ("Ribbon 1, Core ML", 0.556, "asr"),
+    "ribbon-1-coreml": ("Ribbon 1, Core ML", 0.635, "asr"),
     "transcribepsy2-coreml": ("TranscribePsy2 0.6B, Core ML", 0.634, "asr"),
     "whisper-turbo": ("Whisper large-v3 turbo", 1.614, "asr"),
     "cohere-transcribe-2-nano-clean": ("Cohere Transcribe 2 Nano, clean mode", 0.914, "clean"),
     "cohere-transcribe-2-nano-coreml-clean": ("Cohere Transcribe 2 Nano, Core ML, clean mode", 0.530, "clean"),
     "cohere-transcribe-2-clean": ("Cohere Transcribe 2, clean mode", 4.295, "clean"),
     "cohere-transcribe-2-coreml-clean": ("Cohere Transcribe 2, Core ML, clean mode", 4.255, "clean"),
-    "ribbon-1-coreml-clean": ("Ribbon 1, Core ML, clean mode", 0.556, "clean"),
+    "ribbon-1-coreml-clean": ("Ribbon 1, Core ML, clean mode", 0.635, "clean"),
     "bark-3.0-clean": ("Underdog Bark 3.0 Clean", 0.179, "clean"),
 }
 # cleanup run (cleanup_hillclimb.py <variant>@<model>) -> (label, GB of weights)

@@ -599,15 +599,15 @@ note = "The reference checkpoint includes the optional adapter."
 model = "ribbon-1"
 engine = "fluidaudio"
 precision = "int8 encoder, fp16 decoder"
-disk_gb = 0.556
-note = "OpenWhispr's verbatim Core ML download (zip size). Separate helper with blank ID 8198."
+disk_gb = 0.635
+note = "OpenWhispr's verbatim Core ML files, 635,486,876 bytes unpacked. Separate helper with blank ID 8198."
 
 [systems.ribbon-1-coreml-clean]
 model = "ribbon-1"
 engine = "fluidaudio"
 precision = "int8 encoder, fp16 decoder, clean"
-disk_gb = 0.556
-note = "OpenWhispr's clean Core ML download (zip size), with the adapter folded into the weights."
+disk_gb = 0.635
+note = "OpenWhispr's clean Core ML files, 635,486,948 bytes unpacked, with the adapter folded into the weights."
 
 [systems.transcribepsy2-coreml]
 model = "transcribepsy2"

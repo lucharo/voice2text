@@ -46,7 +46,7 @@ SYSTEMS = {
     "cohere-transcribe-2-nano-coreml": ("Cohere Transcribe 2 Nano (Core ML)", 0.530),
     "ribbon-1": ("Ribbon 1 (NeMo CPU)", 2.509),
     "transcribepsy2": ("TranscribePsy2 (NeMo CPU)", 2.620),
-    "ribbon-1-coreml": ("Ribbon 1 (Core ML)", 0.556),
+    "ribbon-1-coreml": ("Ribbon 1 (Core ML)", 0.635),
     "transcribepsy2-coreml": ("TranscribePsy2 (Core ML)", 0.634),
     "cohere-transcribe-2-nano": ("Cohere Transcribe 2 Nano", 0.914),
     "parakeet-redux": ("Parakeet Redux", 0.178),
