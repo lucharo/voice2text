@@ -7,9 +7,10 @@ enum Trial {
     ("apple", 0), ("v2t", 0), ("apple", 0),
   ]
   #if targetEnvironment(simulator)
-  static let interval = 1.0  // a Simulator only shows that the test works, and may take longer than 250 ms a letter
+  // A Simulator only shows that the test works. A slow one needs far longer for a letter, and for a keyboard to appear.
+  static let interval = 1.0, keyboardWait = 90.0
   #else
-  static let interval = 0.250
+  static let interval = 0.250, keyboardWait = 10.0
   #endif
   static let hold = 0.060
 

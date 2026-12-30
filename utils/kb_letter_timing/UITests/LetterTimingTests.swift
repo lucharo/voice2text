@@ -19,7 +19,7 @@ import XCTest
     var visited = Set<String>()
     while true {
       let visible = keyboard == "other" ? app.keyboards.firstMatch : key(" ", keyboard)
-      if visible.waitForExistence(timeout: 3), exact.map({ mode == $0 }) ?? true { return }
+      if visible.waitForExistence(timeout: Trial.keyboardWait / 3), exact.map({ mode == $0 }) ?? true { return }
       let current = mode
       guard current != "unknown", visited.insert(current).inserted else { break }
       let globe = app.descendants(matching: .any)["key.globe"].firstMatch
@@ -36,7 +36,7 @@ import XCTest
     // Let Swift unwind and restore the original input mode even after an XCTest failure.
     continueAfterFailure = true
     app.launch()
-    guard app.keyboards.firstMatch.waitForExistence(timeout: 10) || key(" ", "v2t").exists else {
+    guard app.keyboards.firstMatch.waitForExistence(timeout: Trial.keyboardWait) || key(" ", "v2t").exists else {
       throw Failure.keyboardUnavailable
     }
     let initial = mode
