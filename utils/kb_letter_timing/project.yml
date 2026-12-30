@@ -1,0 +1,45 @@
+name: LetterTiming
+options:
+  bundleIdPrefix: es.luischav.v2t
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  SWIFT_VERSION: "6.0"
+  TARGETED_DEVICE_FAMILY: "1"
+  GENERATE_INFOPLIST_FILE: YES
+  CURRENT_PROJECT_VERSION: 1
+  MARKETING_VERSION: "1.0"
+targets:
+  LetterTiming:
+    type: application
+    platform: iOS
+    sources: [Host, Trial.swift]
+    info:
+      path: Info.plist
+      properties:
+        CADisableMinimumFrameDurationOnPhone: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: es.luischav.v2t.lettertiming
+  LetterTimingTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests, Trial.swift]
+    dependencies:
+      - target: LetterTiming
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: es.luischav.v2t.lettertiming.tests
+      TEST_TARGET_NAME: LetterTiming
+schemes:
+  LetterTiming:
+    build:
+      targets: {LetterTiming: all, LetterTimingTests: [test]}
+    test:
+      config: Release
+      targets: [LetterTimingTests]
