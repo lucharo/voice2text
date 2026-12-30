@@ -52,7 +52,8 @@ import UIKit
   /// The update that drew an edit. `spare` is the time left, in ms, when its changes went to the screen's own process:
   /// below zero they were late for their frame. `updates` and `missed` count all updates since the last report.
   struct Drawn: Equatable {
-    var fromLift: Double?, fromEdit: Double, spare: Double, updates: Int, missed: Int
+    var fromLift: Double?
+    var fromEdit: Double, spare: Double, updates: Int, missed: Int
   }
 
   init(view: UIView) {
