@@ -44,7 +44,7 @@ private final class ModeButton: UIButton {
 }
 
 private final class Screen: UIViewController {
-  private let pad = Pad(), next = ModeButton(frame: .zero)
+  private let pad = Pad(), nextButton = ModeButton(frame: .zero)
   private let modes = UITextInputMode.activeInputModes
   private var field = Field(), original: UITextInputMode?, number = 0
   private var output = Data()
@@ -56,8 +56,8 @@ private final class Screen: UIViewController {
     pad.accessibilityIdentifier = "pad"
     pad.accessibilityLabel = "Touch pad"
     pad.backgroundColor = .secondarySystemBackground
-    next.configuration = .plain()
-    next.readMode = { [weak self] in self?.modeName(self?.field.textInputMode) ?? "unknown" }
+    nextButton.configuration = .plain()
+    nextButton.readMode = { [weak self] in self?.modeName(self?.field.textInputMode) ?? "unknown" }
     let controls = UIStackView()
     controls.distribution = .fillEqually
     func button(_ button: UIButton, _ title: String, _ action: Selector) {
@@ -66,7 +66,7 @@ private final class Screen: UIViewController {
       button.addTarget(self, action: action, for: .touchUpInside)
       controls.addArrangedSubview(button)
     }
-    button(next, "Next", #selector(begin))
+    button(nextButton, "Next", #selector(begin))
     button(UIButton(type: .system), "Save", #selector(save))
     button(UIButton(type: .system), "Restore", #selector(restore))
     let stack = UIStackView(arrangedSubviews: [controls, field, pad])
