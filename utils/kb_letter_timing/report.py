@@ -100,7 +100,7 @@ def report(rows):
     if anchors and all(f and math.isfinite(f) and f > 0 for f in frames):
         drift = median(total(6, i) for i in anchors) - median(total(2, i) for i in anchors)
         frame = round(min(frames), 6)
-        lines.append(f"Apple last minus first: {drift:+.2f} ms (one observed frame {frame:.2f} ms)")
+        lines.append(f"Apple last minus first: {drift:+.2f} ms (one frame {frame:.2f} ms)")
         valid &= abs(round(drift, 6)) <= frame
     else:
         lines.append("Apple first/last: missing pairs or frame interval")

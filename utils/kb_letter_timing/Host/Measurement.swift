@@ -31,12 +31,13 @@ import UIKit
 
 @MainActor final class Measurement: NSObject, UITextViewDelegate {
   private struct Change {
-    let time: Double, letter: Character
+    let time: Double, ending: String
     var shown: Double?
   }
 
   let block: Int
   private let link: UIUpdateLink
+  private weak var field: UITextView?
   private var changes = [Change](), frames = [Double]()
   private var previousLength = 0, replaying = false
   var active: Int?
@@ -46,6 +47,7 @@ import UIKit
     self.block = block
     link = UIUpdateLink(view: field)
     super.init()
+    self.field = field
     field.delegate = self
     link.addAction(to: .afterCATransactionCommit) { [weak self] _, info in
       guard let self, !self.down.isEmpty else { return }
@@ -78,8 +80,8 @@ import UIKit
     let time = CACurrentMediaTime()
     let length = textView.textStorage.length
     defer { previousLength = length }
-    guard length > previousLength, let letter = textView.text.lowercased().last else { return }
-    changes.append(Change(time: time, letter: letter))
+    guard length > previousLength else { return }
+    changes.append(Change(time: time, ending: String(textView.text.lowercased().suffix(2))))
   }
 
   func finish(initial: String) throws -> String {
@@ -91,16 +93,19 @@ import UIKit
       let data = try JSONSerialization.data(withJSONObject: base.merging(values) { _, v in v }, options: .sortedKeys)
       lines.append(String(decoding: data, as: UTF8.self))
     }
-    // A passive link skips idle frames. Estimate one active frame from the closest observed updates.
-    let gaps = zip(frames, frames.dropFirst()).map { $1 - $0 }.filter { $0 > 0 }
+    // The link skips idle frames, so the gaps between them say nothing. Low Power Mode holds the screen to 60 Hz.
+    let fastest = field?.window?.windowScene?.screen.maximumFramesPerSecond
+    let hertz = fastest.map { process.isLowPowerModeEnabled ? min($0, 60) : $0 }
     func number(_ value: Double?) -> Any { value as Any? ?? NSNull() }
     try row(["type": "block", "count": Trial.letters.count, "interval": Trial.interval, "changes": changes.count, "initial": initial,
              "lowPower": process.isLowPowerModeEnabled, "thermal": process.thermalState.rawValue,
-             "frameMs": number(gaps.min().map { $0 * 1000 })])
+             "frameMs": number(hertz.map { 1000 / Double($0) })])
     for (i, letter) in Trial.letters.enumerated() {
       let start = down[i]
       let end = start.map { min($0 + Trial.interval, down[i + 1] ?? .infinity) }
-      let change = changes.first { $0.time >= (start ?? .infinity) && $0.time < (end ?? 0) && $0.letter == letter }
+      // Two characters tell a late first "t" of "little" from its second. A letter after a lost one is left out.
+      let ending = i == 0 ? String(letter) : String([Trial.letters[i - 1], letter])
+      let change = changes.first { $0.time >= (start ?? .infinity) && $0.time < (end ?? 0) && $0.ending == ending }
       let updates = frames.filter { $0 >= (start ?? .infinity) && $0 < (end ?? 0) }.count
       let duration = (end ?? 0) - (start ?? 0)
       try row(["type": "letter", "index": i, "down": number(start), "up": number(up[i]),

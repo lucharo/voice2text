@@ -17,9 +17,14 @@ import XCTest
   private func select(_ keyboard: String, exact: String? = nil) throws {
     // Try the host's requested mode first. A globe tap also works on devices that ignore it.
     var visited = Set<String>()
+    let strip = app.buttons["v2t.history.keys"].firstMatch  // v2t reopens on its dictation strip when it was left there
     while true {
       let visible = keyboard == "other" ? app.keyboards.firstMatch : key(" ", keyboard)
       if visible.waitForExistence(timeout: Trial.keyboardWait / 3), exact.map({ mode == $0 }) ?? true { return }
+      if keyboard == "v2t", strip.exists {
+        strip.tap()
+        if visible.waitForExistence(timeout: Trial.keyboardWait / 3), exact.map({ mode == $0 }) ?? true { return }
+      }
       let current = mode
       guard current != "unknown", visited.insert(current).inserted else { break }
       let globe = app.descendants(matching: .any)["key.globe"].firstMatch
@@ -36,7 +41,9 @@ import XCTest
     // Let Swift unwind and restore the original input mode even after an XCTest failure.
     continueAfterFailure = true
     app.launch()
-    guard app.keyboards.firstMatch.waitForExistence(timeout: Trial.keyboardWait) || key(" ", "v2t").exists else {
+    let anyKeyboard = NSPredicate(format: "elementType == %lu OR identifier IN %@", XCUIElement.ElementType.keyboard.rawValue,
+                                  ["key.space", "v2t.history.keys"])
+    guard app.descendants(matching: .any).matching(anyKeyboard).firstMatch.waitForExistence(timeout: Trial.keyboardWait) else {
       throw Failure.keyboardUnavailable
     }
     let initial = mode
@@ -102,24 +109,27 @@ import XCTest
       let cls = try XCTUnwrap(NSClassFromString(name) as? NSObject.Type)
       return try XCTUnwrap(cls.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() as? NSObject)
     }
-    let raw = try allocate("XCSynthesizedEventRecord")
     let initializer = NSSelectorFromString("initWithName:")
-    guard raw.responds(to: initializer) else { throw Failure.synthesis }
-    let record = try XCTUnwrap(raw.perform(initializer, with: "two fingers")?.takeRetainedValue() as? NSObject)
     let begin = NSSelectorFromString("initForTouchAtPoint:offset:"), end = NSSelectorFromString("liftUpAtOffset:")
     let add = NSSelectorFromString("addPointerEventPath:"), send = NSSelectorFromString("synthesizeWithError:")
-    guard record.responds(to: add), record.responds(to: send) else { throw Failure.synthesis }
+    var due = ProcessInfo.processInfo.systemUptime
     for (i, point) in points.enumerated() {
-      let offset = Double(i) * Trial.interval
+      // One event a letter: XCTest plays a longer one back without the pauses between its touches.
+      Thread.sleep(forTimeInterval: max(0, due - ProcessInfo.processInfo.systemUptime))
+      due = ProcessInfo.processInfo.systemUptime + Trial.interval
+      let raw = try allocate("XCSynthesizedEventRecord")
+      guard raw.responds(to: initializer) else { throw Failure.synthesis }
+      let record = try XCTUnwrap(raw.perform(initializer, with: "two fingers")?.takeRetainedValue() as? NSObject)
+      guard record.responds(to: add), record.responds(to: send) else { throw Failure.synthesis }
       for position in [point, Trial.marker(i, in: pad)] {
         let finger = try allocate("XCPointerEventPath")
         guard finger.responds(to: begin), finger.responds(to: end) else { throw Failure.synthesis }
-        let path = unsafeBitCast(finger.method(for: begin), to: Touch.self)(finger, begin, position, offset).takeRetainedValue()
-        unsafeBitCast(path.method(for: end), to: Lift.self)(path, end, offset + Trial.hold)
+        let path = unsafeBitCast(finger.method(for: begin), to: Touch.self)(finger, begin, position, 0).takeRetainedValue()
+        unsafeBitCast(path.method(for: end), to: Lift.self)(path, end, Trial.hold)
         record.perform(add, with: path)
       }
+      var error: NSError?
+      guard unsafeBitCast(record.method(for: send), to: Send.self)(record, send, &error) else { throw Failure.synthesis }
     }
-    var error: NSError?
-    guard unsafeBitCast(record.method(for: send), to: Send.self)(record, send, &error) else { throw Failure.synthesis }
   }
 }
