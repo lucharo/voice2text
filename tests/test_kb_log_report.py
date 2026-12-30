@@ -574,40 +574,53 @@ class ExerciseTests(unittest.TestCase):
             "hits": [{"meant": "h", "hit": "g", "n": 1}]})
         self.assertIsNone(rep.json_report(rep.analyse([APPEAR]))["exercises"])
 
-    def test_edit_frame_and_dictation_start_times(self):
+    def test_edit_times_by_kind_and_part(self):
         ev = [{"t": 0, "e": "appear"},
               {"t": 10, "e": "kt", "kind": "key", "engine": 1.0, "bar": 2.0, "bold": 0.5, "ms": 4.0},
               {"t": 20, "e": "kt", "kind": "key", "engine": 3.0, "bar": 4.0, "bold": 1.5, "ms": 9.0},
-              {"t": 30, "e": "kt", "kind": "delete", "engine": 0.2, "bar": 0.3, "bold": 0.1, "ms": 0.8},
-              {"t": 25, "e": "frame", "kind": "key", "fromLift": 24.0, "fromEdit": 12.0, "period": 8.3},
-              {"t": 35, "e": "frame", "kind": "delete", "fromLift": None, "fromEdit": 6.0, "period": 8.3},
-              {"t": 1000, "e": "act", "a": "mic"}, {"t": 1000, "e": "dictation-state", "state": "idle"},
-              {"t": 1180, "e": "dictation-state", "state": "listening"},
-              {"t": 4000, "e": "dictation-state", "state": "transcribing"},
-              {"t": 5000, "e": "dictation-state", "state": "listening"}]  # no mic key before it: not a start
-        j = json.loads(json.dumps(rep.json_report(rep.analyse(ev))))
-        self.assertEqual((j["edit_ms"], j["frame_ms"], j["mic_to_panel_ms"]), (
+              {"t": 30, "e": "kt", "kind": "delete", "engine": 0.2, "bar": 0.3, "bold": 0.1, "ms": 0.8}]
+        r = rep.analyse(ev)
+        self.assertEqual(rep.json_report(r)["edit_ms"],
             {"key": {"ms": {"median": 6.5, "p95": 9.0, "n": 2}, "engine": {"median": 2.0, "p95": 3.0, "n": 2},
                      "bar": {"median": 3.0, "p95": 4.0, "n": 2}, "bold": {"median": 1.0, "p95": 1.5, "n": 2}},
              "delete": {"ms": {"median": 0.8, "p95": 0.8, "n": 1}, "engine": {"median": 0.2, "p95": 0.2, "n": 1},
-                        "bar": {"median": 0.3, "p95": 0.3, "n": 1}, "bold": {"median": 0.1, "p95": 0.1, "n": 1}}},
-            {"key": {"median": 24.0, "p95": 24.0, "n": 1}},
-            {"median": 180.0, "p95": 180.0, "n": 1}))
-        text = rep.text_report(rep.analyse(ev))
-        self.assertIn("  key (2): ms median 6.5 p95 9.0, engine median 2.0 p95 3.0", text)
-        self.assertIn("Dictation start (mic key to recording panel, ms; 1): median 180.0 p95 180.0", text)
-        self.assertEqual((j["frame_edit_ms"], j["frame_period_ms"]),
-                         ({"key": {"median": 12.0, "p95": 12.0, "n": 1}, "delete": {"median": 6.0, "p95": 6.0, "n": 1}},
-                          {"median": 8.3, "p95": 8.3, "n": 2}))
-        self.assertIn("  key (1): median 12.0 p95 12.0", text)
-        self.assertIn("  frame period: median 8.3 ms (120 Hz; 2 frames)", text)
+                        "bar": {"median": 0.3, "p95": 0.3, "n": 1}, "bold": {"median": 0.1, "p95": 0.1, "n": 1}}})
+        self.assertIn("  key (2): ms median 6.5 p95 9.0, engine median 2.0 p95 3.0", rep.text_report(r))
 
-    def test_a_frame_a_second_or_more_after_its_lift_is_counted_apart(self):
-        ev = [{"t": 0, "e": "appear"}, {"t": 10, "e": "frame", "kind": "swipe-apply", "fromLift": 40.0},
-              {"t": 20, "e": "frame", "kind": "swipe-apply", "fromLift": 1500.0}]
-        j = rep.json_report(rep.analyse(ev))
-        self.assertEqual((j["frame_ms"], j["frame_late"]), ({"swipe-apply": {"median": 40.0, "p95": 40.0, "n": 1}}, {"swipe-apply": 1}))
-        self.assertIn("  1 s or more after the lift: swipe-apply 1", rep.text_report(rep.analyse(ev)))
+    def test_dictation_start_needs_a_mic_key(self):
+        ev = [{"t": 1000, "e": "act", "a": "mic"}, {"t": 1000, "e": "dictation-state", "state": "idle"},
+              {"t": 1180, "e": "dictation-state", "state": "listening"},
+              {"t": 4000, "e": "dictation-state", "state": "transcribing"},
+              {"t": 5000, "e": "dictation-state", "state": "listening"}]
+        r = rep.analyse(ev)
+        self.assertEqual(rep.json_report(r)["mic_to_panel_ms"], {"median": 180, "p95": 180, "n": 1})
+        self.assertIn("Dictation start (mic key to recording panel, ms; 1): median 180.0 p95 180.0", rep.text_report(r))
+
+    def test_older_drawn_lines_still_give_lift_times_by_kind(self):
+        ev = [{"t": 10, "e": "drawn", "kind": "key", "fromLift": 40, "immediate": False},
+              {"t": 20, "e": "drawn", "kind": "key", "fromLift": 44},
+              {"t": 30, "e": "drawn", "kind": "delete", "fromLift": None},
+              {"t": 40, "e": "drawn", "kind": "swipe-apply", "fromLift": 60}]
+        r = rep.analyse(ev)
+        j = rep.json_report(r)
+        self.assertEqual((j["lift_to_screen_ms"], j["edit_to_screen_ms"]), (
+            {"key": {"median": 42, "p95": 44, "n": 2}, "swipe-apply": {"median": 60, "p95": 60, "n": 1}}, {}))
+        self.assertEqual(rep.text_report(r).splitlines()[-3:], ["Lift to screen (iOS's own estimate, ms)",
+            "  key (2): median 42.0 p95 44.0", "  swipe-apply (1): median 60.0 p95 60.0"])
+
+    def test_edit_to_screen_by_kind_needs_no_lift(self):
+        r = rep.analyse([{"t": 10, "e": "drawn", "kind": "key", "fromLift": 44, "fromEdit": 25},
+                         {"t": 20, "e": "drawn", "kind": "delete", "fromLift": None, "fromEdit": 21}])
+        self.assertEqual(rep.json_report(r)["edit_to_screen_ms"], {"key": {"median": 25, "p95": 25, "n": 1},
+                                                                  "delete": {"median": 21, "p95": 21, "n": 1}})
+        self.assertEqual(rep.text_report(r).splitlines()[-3:], ["Edit to screen (iOS's own estimate, ms)",
+            "  delete (1): median 21.0 p95 21.0", "  key (1): median 25.0 p95 25.0"])
+
+    def test_a_second_or_more_after_lift_is_counted_apart(self):
+        r = rep.analyse([{"t": i, "e": "drawn", "kind": "swipe-apply", "fromLift": ms} for i, ms in enumerate([-1, 999, 1000, 1500])])
+        j = rep.json_report(r)
+        self.assertEqual((j["lift_to_screen_ms"], j["lift_to_screen_stalls"]), ({"swipe-apply": {"median": 999, "p95": 999, "n": 1}}, {"swipe-apply": 2}))
+        self.assertIn("  1 s or more after the lift: swipe-apply 2", rep.text_report(r))
 
     def test_swipe_decode_times(self):
         ev = [{"t": 0, "e": "appear"},
@@ -707,24 +720,15 @@ class ExerciseTests(unittest.TestCase):
         lines = rep.storage_lines([{"t": 1, "e": "storage", "why": "shown", "delete_block": "loading", "mb": 1.0}])
         self.assertEqual(lines[2], "  ? build ? (shown, Delete off: loading): 1.0")
 
-    def test_the_frame_trial_compares_its_two_kinds_of_opening(self):
-        def drawn(t, lift, spare, updates, missed, immediate=False):
-            return {"t": t, "e": "drawn", "kind": "key", "fromLift": lift, "spare": spare, "updates": updates, "missed": missed, "immediate": immediate}
-        ev = [{"t": 0, "e": "appear"}, drawn(1, 99, 9, 9, 9),  # a build before the trial: on neither side
-              {"t": 10, "e": "appear", "sooner": False}, drawn(11, 48.0, 4.0, 3, 0), {"t": 12, "e": "frame", "kind": "key", "period": 16.7},
-              {"t": 13, "e": "disappear"},
-              {"t": 20, "e": "appear", "sooner": True}, drawn(21, 24.0, -2.0, 12, 2, True), drawn(22, 26.0, 1.0, 8, 0),
-              {"t": 23, "e": "frame", "kind": "key", "period": 8.3}, {"t": 24, "e": "lost", "p": [1, 1], "by": ""}]
-        nothing = {"letters": 0, "touches": 0, "dropped_letters": 0}
-        self.assertEqual(rep.trial_json(ev), {
-            "today": nothing | {"openings": 1, "never_reached_keys": 0, "lift_to_screen_ms": {"median": 48.0, "p95": 48.0, "n": 1}, "frames": 1,
-                                "frames_at_120": 0, "drawn": 1, "shown_at_once": 0, "letters_late": 0, "updates": 3, "updates_missed": 0},
-            "sooner": nothing | {"openings": 1, "never_reached_keys": 1, "lift_to_screen_ms": {"median": 25.0, "p95": 26.0, "n": 2}, "frames": 1,
-                                 "frames_at_120": 1, "drawn": 2, "shown_at_once": 1, "letters_late": 1, "updates": 20, "updates_missed": 2}})
-        lines = rep.trial_lines(ev)
-        self.assertTrue(lines[2].startswith("  today: 1 openings, 0 letters; lift to screen median 48.0"), lines)
-        self.assertIn("edits drawn late 1 of 2 (50%), updates late 2 of 20 (10%)", lines[5])
-        self.assertEqual(rep.trial_lines(ev[:2]), [])
+    def test_edits_drawn_late_are_distinct_from_all_late_updates(self):
+        ev = [{"t": 10, "e": "drawn", "spare": 4, "updates": 8, "missed": 1},
+              {"t": 20, "e": "drawn", "spare": -2, "updates": 9, "missed": 2},
+              {"t": 30, "e": "drawn", "spare": 0, "updates": 3, "missed": 0}]
+        r = rep.analyse(ev)
+        self.assertEqual(rep.json_report(r)["drawn"], {"spare_ms": {"median": 0, "p95": 4, "n": 3}, "edits_late": 1,
+                                                       "updates": 20, "updates_missed": 3})
+        self.assertEqual(rep.text_report(r).splitlines()[-3:], ["Keyboard updates",
+            "  spare (ms): median 0.0 p95 4.0; edits drawn late 1 of 3 (33%)", "  updates late 3 of 20 (15%)"])
 
     def test_touches_lost_before_the_keys_are_counted_by_recogniser(self):
         gate = "_UISystemGestureGateGestureRecognizer:5:delays"
@@ -830,21 +834,38 @@ class ExerciseTests(unittest.TestCase):
         self.assertEqual(rep.json_report(r)["touch_to_letter"]["app_checks"], 0)
         self.assertIn("the app's text was not logged", rep.text_report(r))
 
-    def test_frame_periods_by_the_phone_state(self):
-        ev = [{"t": 0, "e": "appear", "lowPower": False, "thermal": "nominal"},
-              {"t": 10, "e": "frame", "kind": "key", "fromLift": 40, "fromEdit": 20, "period": 8.33},
-              {"t": 20, "e": "power", "lowPower": False, "thermal": "serious"},
-              {"t": 30, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67},
-              {"t": 40, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67},
-              {"t": 50, "e": "appear", "lowPower": True, "thermal": "nominal"},
-              {"t": 60, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67},
-              {"t": 70, "e": "appear"},  # an older build's line: its frames keep no state
-              {"t": 80, "e": "frame", "kind": "key", "fromLift": 50, "fromEdit": 30, "period": 16.67}]
+    def test_update_rate_uses_the_later_count_and_the_gap_between_draws(self):
+        ev = [{"t": 0, "e": "appear"}, {"t": 10, "e": "drawn", "updates": 50}, {"t": 90, "e": "key"},
+              {"t": 110.1, "e": "drawn", "updates": 12}, {"t": 310.1, "e": "drawn", "updates": 16},
+              {"t": 410.1, "e": "drawn", "updates": 6}]
         r = rep.analyse(ev)
-        self.assertEqual(dict(r.frame_period_by_state), {"normal": [8.33], "thermal serious": [16.67, 16.67], "Low Power Mode": [16.67]})
-        text = rep.text_report(r)
-        self.assertIn("    thermal serious: median 16.7 ms (60 Hz; 2 frames)\n    normal: median 8.3 ms (120 Hz; 1 frames)", text)
-        self.assertEqual(rep.json_report(r)["frame_period_by_state"]["normal"], {"median": 8.33, "p95": 8.33, "n": 1})
+        self.assertEqual(rep.json_report(r)["updates_per_second"], {"median": 80, "p95": 119.88, "n": 3})
+        self.assertEqual(rep.text_report(r).splitlines()[-1], "  updates per second: median 80.0 (n=3)")
+
+    def test_update_rate_excludes_gaps_of_40_and_450_ms(self):
+        ev = [{"t": t, "e": "drawn", "updates": 5} for t in (0, 40, 81, 530, 980)]
+        self.assertEqual(rep.analyse(ev).updates_per_second, [5000 / 41, 5000 / 449])
+
+    def test_update_rate_does_not_span_openings(self):
+        ev = [{"t": 0, "e": "drawn", "updates": 2}, {"t": 50, "e": "appear"}, {"t": 100, "e": "drawn", "updates": 4},
+              {"t": 200, "e": "drawn", "updates": 12}, {"t": 220, "e": "disappear"}, {"t": 300, "e": "drawn", "updates": 2}]
+        self.assertEqual(rep.analyse(ev).updates_per_second, [120])
+
+    def test_update_rate_follows_the_phone_state(self):
+        ev = [{"t": 0, "e": "appear", "lowPower": False, "thermal": "nominal"},
+              {"t": 10, "e": "drawn", "updates": 2}, {"t": 110, "e": "drawn", "updates": 12},
+              {"t": 120, "e": "power", "lowPower": False, "thermal": "serious"}, {"t": 210, "e": "drawn", "updates": 11},
+              {"t": 310, "e": "drawn", "updates": 8},
+              {"t": 320, "e": "power", "lowPower": True, "thermal": "serious"}, {"t": 410, "e": "drawn", "updates": 7},
+              {"t": 510, "e": "drawn", "updates": 6},
+              {"t": 520, "e": "appear"}, {"t": 610, "e": "drawn", "updates": 1}, {"t": 710, "e": "drawn", "updates": 9}]
+        r = rep.analyse(ev)
+        self.assertEqual(r.updates_per_second, [120, 110, 80, 70, 60, 90])  # those across a change count here only
+        self.assertEqual(rep.json_report(r)["updates_per_second_by_state"], {
+            "normal": {"median": 120, "p95": 120, "n": 1}, "thermal serious": {"median": 80, "p95": 80, "n": 1},
+            "Low Power Mode": {"median": 60, "p95": 60, "n": 1}})
+        self.assertEqual(rep.text_report(r).splitlines()[-3:], ["    normal: median 120.0 (n=1)",
+            "    thermal serious: median 80.0 (n=1)", "    Low Power Mode: median 60.0 (n=1)"])
 
 
 if __name__ == "__main__":

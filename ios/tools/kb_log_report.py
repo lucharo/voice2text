@@ -20,13 +20,10 @@ Reports:
   (where iOS holds touches back for its own edge gestures) against the rest;
 - bar time: from a character key to the suggestion bar it leads to, which is the keyboard's own work per key
   (the engine and the suggestions), against the 8 ms of one frame at 120 Hz;
-- the frame trial (`drawn` lines, FrameTrial): the two kinds of opening side by side, for lag, late updates and lost taps;
 - edit time (`kt` lines): the keyboard's own handling of each key, split into the engine and the document, the
   bar's words and the bold slot, by kind (key, delete, pick, swipe-apply, emoji);
-- frame time (`frame` lines): from a finger's lift to the first frame showing what it typed, an estimate read
-  from a display link (the host app draws the typed text itself, maybe a frame later); from the start of the
-  keyboard's handling to that frame; and the display link's frame period, which says whether the keyboard's
-  frames ran at 120 Hz or 60 Hz (#237);
+- screen time (`drawn` lines): iOS's own estimate of when the keyboard's change appears, from the lift and from
+  the start of handling the edit; time left before the deadline, late edits and updates, and updates per second;
 - from touch to letter: fingers that landed on the keys, letters they should have typed, letters typed, letters
   sent to the app, and letters the app's text did not keep (each `key` line has the length of the text before the
   cursor), so a missing letter shows at the step that lost it. Counts only;
@@ -221,21 +218,19 @@ class Report:
     bar_ms: list = field(default_factory=list)  # from a character key to the bar it leads to
     # kt lines by kind: {"key": {"ms": [...], "engine": [...], "bar": [...], "bold": [...]}}
     edit_ms: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(list)))
-    frame_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromLift by kind
-    frame_late: Counter = field(default_factory=Counter)  # frame lines 1 s or more after their lift, by kind
-    frame_edit_ms: dict = field(default_factory=lambda: defaultdict(list))  # frame lines' fromEdit by kind
     contacts: int = 0  # touch lines: fingers the keyboard's window saw lift
     contacts_cancelled: int = 0
     contact_radius: dict = field(default_factory=lambda: defaultdict(list))  # on the keys: "reached" them, or "not"
-    # drawn lines: UIKit's updates while the frame trial (FrameTrial) watched them
-    drawn_ms: list = field(default_factory=list)
+    # drawn lines: UIKit's estimate of when the keyboard's own change appears
+    lift_to_screen_ms: dict = field(default_factory=lambda: defaultdict(list))
+    lift_to_screen_stalls: Counter = field(default_factory=Counter)  # 1 s or more, by kind
+    edit_to_screen_ms: dict = field(default_factory=lambda: defaultdict(list))
     drawn_spare: list = field(default_factory=list)
-    drawn_immediate: int = 0
+    edits_late: int = 0
     updates: int = 0
     updates_missed: int = 0
-    frame_period_ms: list = field(default_factory=list)  # frame lines' period: the display link's frame length
-    # the same periods by the phone's state then (appear and power lines): "Low Power Mode", "thermal fair", "normal"
-    frame_period_by_state: dict = field(default_factory=lambda: defaultdict(list))
+    updates_per_second: list = field(default_factory=list)
+    updates_per_second_by_state: dict = field(default_factory=lambda: defaultdict(list))
     mic_to_panel_ms: list = field(default_factory=list)
     decode_ms: list = field(default_factory=list)  # swipe lines' decodeMs: the decoder's own time per swipe
     # autocorrections that put back one letter: (typed, corrected, letter, the gap where it is missing over the
@@ -635,6 +630,7 @@ def analyse(events: list[dict]) -> Report:
     rolled = False  # a finger typed early by rollover: the keys that follow its lift are not one touch's
     mic_at: float | None = None  # the mic key, until the panel shows or the state moves on
     phone_state: str | None = None  # from appear and power lines that carry lowPower and thermal
+    last_drawn: tuple[float, str | None] | None = None  # the last drawn line: when, and the phone's state then
     word_downs: list[tuple[float, str]] = []  # the letter keys touched since the last other key: (t, letter)
     last_word: list[tuple[float, str]] = []  # the word before, which autocorrect may be about
     down_now: set[int] = set()  # fingers whose lift is not logged yet
@@ -663,6 +659,7 @@ def analyse(events: list[dict]) -> Report:
             r.span_s += (last_t - segment_start) / 1000
             segment_start = t
             key_times.append(float("nan"))  # ends the typing burst
+            last_drawn = None
             last_tap_up = None
             swipe_lifts.clear()
             swipe_lifts_by_n.clear()
@@ -688,6 +685,8 @@ def analyse(events: list[dict]) -> Report:
                 unsent = True
                 if "before" in ev:
                     app.key(ev["before"])
+        if e in ("appear", "disappear"):
+            last_drawn = None
         if e == "appear" or (e == "power" and "lowPower" in ev):
             phone_state = phone_state_name(ev) if "lowPower" in ev else None
         if e == "appear":
@@ -736,19 +735,27 @@ def analyse(events: list[dict]) -> Report:
             for part in ("ms", "sent", "engine", "bar", "bold"):
                 if isinstance(ev.get(part), (int, float)):
                     r.edit_ms[ev.get("kind", "key")][part].append(ev[part])
-        elif e == "frame":
+        elif e == "drawn":
+            kind = ev.get("kind", "key")
             if isinstance(ev.get("fromLift"), (int, float)) and ev["fromLift"] >= 0:
-                # a second or more is a stall, not a frame: counted apart so it shows rather than skewing the spread
                 if ev["fromLift"] < 1000:
-                    r.frame_ms[ev.get("kind", "key")].append(ev["fromLift"])
+                    r.lift_to_screen_ms[kind].append(ev["fromLift"])
                 else:
-                    r.frame_late[ev.get("kind", "key")] += 1
+                    r.lift_to_screen_stalls[kind] += 1
             if isinstance(ev.get("fromEdit"), (int, float)) and 0 <= ev["fromEdit"] < 1000:
-                r.frame_edit_ms[ev.get("kind", "key")].append(ev["fromEdit"])
-            if isinstance(ev.get("period"), (int, float)) and ev["period"] > 0:
-                r.frame_period_ms.append(ev["period"])
-                if phone_state:
-                    r.frame_period_by_state[phone_state].append(ev["period"])
+                r.edit_to_screen_ms[kind].append(ev["fromEdit"])
+            if isinstance(ev.get("spare"), (int, float)):
+                r.drawn_spare.append(ev["spare"])
+                r.edits_late += ev["spare"] < 0
+            r.updates += ev.get("updates", 0)
+            r.updates_missed += ev.get("missed", 0)
+            # Each count covers the interval since the previous draw. The boost lasts 500 ms after a touch.
+            if last_drawn is not None and 40 < t - last_drawn[0] < 450 and "updates" in ev:
+                rate = 1000 * ev["updates"] / (t - last_drawn[0])
+                r.updates_per_second.append(rate)
+                if phone_state and phone_state == last_drawn[1]:  # a change in between: the interval is neither state's
+                    r.updates_per_second_by_state[phone_state].append(rate)
+            last_drawn = (t, phone_state)
         elif e == "act" and ev.get("a") == "mic":
             mic_at = t
         elif e == "dictation-state":
@@ -775,13 +782,6 @@ def analyse(events: list[dict]) -> Report:
             r.contacts_cancelled += bool(ev.get("cancelled"))
             if ev.get("reached") is not None:  # it landed on the keys
                 r.contact_radius["reached" if ev["reached"] else "not"].append(ev.get("radius", 0))
-        elif e == "drawn":
-            r.updates += ev.get("updates", 0)
-            r.updates_missed += ev.get("missed", 0)
-            r.drawn_immediate += bool(ev.get("immediate"))
-            r.drawn_spare.append(ev.get("spare", 0))
-            if isinstance(ev.get("fromLift"), (int, float)) and 0 <= ev["fromLift"] < 1000:
-                r.drawn_ms.append(ev["fromLift"])
         elif e == "lost":
             r.lost[ev.get("by") or "none"] += 1
             r.lost_cancelled += bool(ev.get("cancelled"))
@@ -959,45 +959,6 @@ def dropped_letter(typed: str, corrected: str, downs: list[tuple[float, str]]) -
     return (typed, corrected, b[at], gaps[at - 1] / statistics.median(others))
 
 
-def trial_sides(events: list[dict]) -> dict[str, list[dict]]:
-    """The events of each side of the frame trial: `sooner` openings, which also ask UIKit for sooner frames, and `today`'s."""
-    sides: dict[str, list[dict]] = {}
-    side = None
-    for ev in events:
-        if ev.get("e") == "appear":
-            side = {True: "sooner", False: "today"}.get(ev.get("sooner"))
-        if side:
-            sides.setdefault(side, []).append(ev)
-    return sides
-
-
-def trial_json(events: list[dict]) -> dict:
-    out = {}
-    for side, evs in trial_sides(events).items():
-        r = analyse(evs)
-        fast = sum(p < 10 for p in r.frame_period_ms)
-        out[side] = {"openings": r.sessions, "letters": r.letters_typed, "touches": r.contacts, "never_reached_keys": sum(r.lost.values()),
-                     "dropped_letters": len(r.dropped), "lift_to_screen_ms": spread_json(r.drawn_ms), "frames": len(r.frame_period_ms),
-                     "frames_at_120": fast, "drawn": len(r.drawn_spare), "shown_at_once": r.drawn_immediate, "letters_late": sum(s < 0 for s in r.drawn_spare),
-                     "updates": r.updates, "updates_missed": r.updates_missed}
-    return out
-
-
-def trial_lines(events: list[dict]) -> list[str]:
-    t = trial_json(events)
-    if not t:
-        return []
-    out = ["", "Frame trial (every other opening also asks UIKit for sooner frames)"]
-    for side, s in sorted(t.items(), reverse=True):  # today's first
-        ms = s["lift_to_screen_ms"]
-        out += [f"  {side}: {s['openings']} openings, {s['letters']} letters; lift to screen "
-                + (f"median {ms['median']:.1f} p95 {ms['p95']:.1f} ms" if ms else "not measured")
-                + f"; at 120 Hz {pct(s['frames_at_120'], s['frames'])}, shown at once {pct(s['shown_at_once'], s['drawn'])}",
-                f"    edits drawn late {pct(s['letters_late'], s['drawn'])}, updates late {pct(s['updates_missed'], s['updates'])}; "
-                f"touches {s['touches']}, never reached the keys {s['never_reached_keys']}, letters autocorrect put back {s['dropped_letters']}"]
-    return out
-
-
 def storage_json(events: list[dict]) -> list[dict]:
     """The `storage` lines (#480): the speech models' space each time the app loaded the model or showed Storage, and the
     keyboard's own compiled copies."""
@@ -1131,18 +1092,24 @@ def text_report(r: Report) -> str:
         out += ["", "Edit time (the keyboard's own handling, ms: whole, before the letter is sent, engine, bar words, bold slot)"]
         for kind, parts in sorted(r.edit_ms.items(), key=lambda kv: -len(kv[1]["ms"])):
             out.append(f"  {kind} ({len(parts['ms'])}): " + ", ".join(f"{part} {spread(parts[part])}" for part in ("ms", "sent", "engine", "bar", "bold") if parts[part]))
-    if r.frame_ms:
-        out += ["", "Lift to frame (estimate, ms)"] + [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.frame_ms.items())]
-    if r.frame_late:
-        out += ["  1 s or more after the lift: " + ", ".join(f"{k} {n}" for k, n in sorted(r.frame_late.items()))]
-    if r.frame_edit_ms:
-        out += ["", "Edit to frame (start of the keyboard's handling to the frame showing it, ms)"]
-        out += [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.frame_edit_ms.items())]
-    if r.frame_period_ms:
-        period = statistics.median(r.frame_period_ms)
-        out += [f"  frame period: median {period:.1f} ms ({1000 / period:.0f} Hz; {len(r.frame_period_ms)} frames)"]
-        for state, v in sorted(r.frame_period_by_state.items(), key=lambda kv: -len(kv[1])):
-            out.append(f"    {state}: median {statistics.median(v):.1f} ms ({1000 / statistics.median(v):.0f} Hz; {len(v)} frames)")
+    if r.lift_to_screen_ms or r.lift_to_screen_stalls:
+        out += ["", "Lift to screen (iOS's own estimate, ms)"]
+        out += [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.lift_to_screen_ms.items())]
+    if r.lift_to_screen_stalls:
+        out += ["  1 s or more after the lift: " + ", ".join(f"{k} {n}" for k, n in sorted(r.lift_to_screen_stalls.items()))]
+    if r.edit_to_screen_ms:
+        out += ["", "Edit to screen (iOS's own estimate, ms)"]
+        out += [f"  {kind} ({len(v)}): {spread(v)}" for kind, v in sorted(r.edit_to_screen_ms.items())]
+    if r.drawn_spare or r.updates:
+        out += ["", "Keyboard updates"]
+    if r.drawn_spare:
+        out.append(f"  spare (ms): {spread(r.drawn_spare)}; edits drawn late {pct(r.edits_late, len(r.drawn_spare))}")
+    if r.updates:
+        out.append(f"  updates late {pct(r.updates_missed, r.updates)}")
+    if r.updates_per_second:
+        out.append(f"  updates per second: median {statistics.median(r.updates_per_second):.1f} (n={len(r.updates_per_second)})")
+        for state, v in sorted(r.updates_per_second_by_state.items(), key=lambda kv: -len(kv[1])):
+            out.append(f"    {state}: median {statistics.median(v):.1f} (n={len(v)})")
     if r.decode_ms:
         out += ["", f"Swipe decode (the decoder's own time, ms; {len(r.decode_ms)}): {spread(r.decode_ms)}"]
     if r.mic_to_panel_ms:
@@ -1211,11 +1178,12 @@ def json_report(r: Report) -> dict:
         "bar_ms": {"median": round(statistics.median(r.bar_ms), 1), "p95": round(sorted(r.bar_ms)[int(0.95 * (len(r.bar_ms) - 1))], 1),
                    "over_frame": sum(m > FRAME_MS for m in r.bar_ms), "n": len(r.bar_ms)} if r.bar_ms else None,
         "edit_ms": {kind: {part: spread_json(v) for part, v in parts.items()} for kind, parts in r.edit_ms.items()},
-        "frame_ms": {kind: spread_json(v) for kind, v in r.frame_ms.items()},
-        "frame_late": dict(r.frame_late),
-        "frame_edit_ms": {kind: spread_json(v) for kind, v in r.frame_edit_ms.items()},
-        "frame_period_ms": spread_json(r.frame_period_ms),
-        "frame_period_by_state": {state: spread_json(v) for state, v in r.frame_period_by_state.items()},
+        "lift_to_screen_ms": {kind: spread_json(v) for kind, v in r.lift_to_screen_ms.items()},
+        "lift_to_screen_stalls": dict(r.lift_to_screen_stalls),
+        "edit_to_screen_ms": {kind: spread_json(v) for kind, v in r.edit_to_screen_ms.items()},
+        "drawn": {"spare_ms": spread_json(r.drawn_spare), "edits_late": r.edits_late, "updates": r.updates, "updates_missed": r.updates_missed},
+        "updates_per_second": spread_json(r.updates_per_second),
+        "updates_per_second_by_state": {state: spread_json(v) for state, v in r.updates_per_second_by_state.items()},
         "mic_to_panel_ms": spread_json(r.mic_to_panel_ms),
         "decode_ms": spread_json(r.decode_ms),
         "dropped_letters": [{"typed": a, "corrected": b, "letter": c, "gap_ratio": round(x, 2)} for a, b, c, x in r.dropped],
@@ -1255,9 +1223,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     r = analyse(events)
     if a.json:
-        print(json.dumps(json_report(r) | {"frame_trial": trial_json(events) or None, "storage": storage_json(events)}, indent=2))
+        print(json.dumps(json_report(r) | {"storage": storage_json(events)}, indent=2))
     else:
-        print("\n".join([text_report(r), *trial_lines(events), *storage_lines(events)]))
+        print("\n".join([text_report(r), *storage_lines(events)]))
     return 0
 
 

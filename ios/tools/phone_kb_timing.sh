@@ -1,7 +1,7 @@
 #!/bin/bash
 # Times the v2t keyboard on a connected iPhone: installs a Release build of this checkout, types the typing
 # exercise through PhoneTimingUITests (which resets nothing on the phone), fetches the keyboard debug log and
-# prints its timing (edit time per key, lift to frame, mic key to recording panel).
+# prints its timing (edit time per key, iOS's lift and edit to screen estimates, mic key to recording panel).
 #   ios/tools/phone_kb_timing.sh <udid> <label>        # label names the result folder: before, after, ...
 # Builds into ios/build/dd-device, keeping only the products; results in ~/.v2t/eval/kb-timing/<label>-<time>/ (report.json, report.txt, the log).
 # The phone must be unlocked. A development build replaces a TestFlight install of v2t (its data stays); open

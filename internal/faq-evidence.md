@@ -756,19 +756,21 @@ debug log's timings; a screen recording of both keyboards typing the same words 
 - **The balloon went with the finger.** A quick tap is down for about 60 ms (median 62 ms over 2,028 letter taps, 12 Nov
   logs). Apple keeps the balloon about 60 ms after the lift and shades the key under it; so does v2t now.
 
-The debug log estimates lift to the keyboard's next frame at about 34 ms median since #251: about 17 ms from the touch's timestamp to the
-key's handling, then 17.1 ms from handling to the frame. Before #251 the second part was a steady 33.5 ms: the keyboard
-extension drew at 60 Hz, its change was committed to Core Animation within a few ms and then rendered on the next vsync
-and shown on the one after, two 16.7 ms frames. A keyboard extension, like an app, stays at 60 Hz on a ProMotion iPhone
-without `CADisableMinimumFrameDurationOnPhone`, and even with it Core Animation keeps a still UI at 60 Hz, since a typed
-letter is not an animation; a paused display link asking for 120 Hz from each touch until 0.5 s after the last one
-holds the faster rate. The probe estimates from display-link callbacks; the host app draws the typed text in its own
-process, maybe a frame later.
+On an iPhone 16 Pro in normal power, the keyboard draws at 120 Hz while you type. Its own change appears about
+42 ms after you lift your finger. In Low Power Mode, which holds the screen to 60 Hz, it takes about 71 ms. Both
+are iOS's own estimates from one person's typing log of 26 and 28 December 2026. We haven't measured when the
+letter appears in the app you type into. `FrameRateBoost` asks for 120 Hz from each touch until 0.5 s after the last.
 
 ### Sources
 
-- `ios/tools/kb_log_report.py` ("Edit to frame" and the frame period) and the debug log's `frame` lines (commit,
-  tick, vsync, period), from #251.
+- `ios/tools/kb_log_report.py` reads the `drawn` lines: UIKit's estimated presentation time and update counts.
+- 28 Dec 2026, iPhone 16 Pro, build 186, normal power, 163 letters: lift to handling 16.3 ms, handling to v2t
+  handing over its change 0.3 ms, rest of that frame 8.3 ms, two more 120 Hz frames 16.7 ms. Lift to screen
+  41.6 ms median, 45.7 ms p95; 119.9 updates a second. “Sooner” (20 letters against 143) was never granted:
+  41.6 ms median both ways. The old probe's 60 Hz reading came from its own timer, not UIKit. Why that timer
+  read 120 Hz on 2 Dec 2026 is unexplained.
+- 26 Dec 2026, same phone, build 184, Low Power Mode, 188 letters: lift to screen 70.7 ms median, 79.1 ms p95;
+  60.0 updates a second.
 - Simulator, 359 keys: commit 2.8 ms, next vsync 15.9 ms, frame 32.5 ms, period 16.67 ms on every key; the keyboard's
   `appear` line read maxFPS 60 and over60 false.
 - Phone runs of 2 Dec 2026, iPhone 16 Pro, iOS 27.2.1, Release, about 370 keys each, in the order after, before,
@@ -782,8 +784,8 @@ process, maybe a frame later.
   and 423 ms after the lift; in the next run-loop turn, 5, 8 and 10 ms.
 - `ios/Tests/KeyboardFeelTests.swift` holds each of these but the letter's order, which only a recording shows.
 
-_Created: 2026-12-01 · Updated: 2026-12-22 · Verified: 2026-12-02 on iPhone L for the frame times, 2026-12-22 on the
-Simulator for the rest; not yet felt on a phone · Scope/version: main after #251._
+_Created: 2026-12-01 · Updated: 2026-12-30 · Verified: 2026-12-26 and 2026-12-28 on iPhone 16 Pro for the screen
+estimates, 2026-12-22 on the Simulator for the rest · Scope/version: builds 184 and 186._
 
 ## Does a scripted typing run on the iPhone tell us anything?
 

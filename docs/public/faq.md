@@ -114,7 +114,7 @@ In the app, open **Settings › Developer › Keyboard debug log** (TestFlight b
 
 ## Is the iPhone keyboard slow to type on?
 
-No. On an iPhone 16 Pro the keyboard shows its next frame about 34 ms after you lift your finger, by its debug log's estimate, and it draws at 120 Hz while you type. The app you type into draws the letter itself, maybe a frame later. The letter is sent first and the suggestions are worked out after it.
+No. On an iPhone 16 Pro in normal power, the keyboard draws at 120 Hz while you type. Its own change appears about 42 ms after you lift your finger. In Low Power Mode, which holds the screen to 60 Hz, it takes about 71 ms. Both are iOS's own estimates from one person's typing log of 26 and 28 December 2026. We haven't measured when the letter appears in the app you type into. The letter is sent first and the suggestions are worked out after it.
 
 ## Does my dictionary sync between the Mac and the iPhone?
 

@@ -299,7 +299,8 @@ the keyboard's, and Clear log deletes them too.
   `uv run ios/tools/kb_log_report.py <that folder>` reports autocorrections kept and taken back, words deleted and
   retyped, swipes kept, bar taps by slot, taps read as swipes (#140), keys per second, how long after a touch the
   keyboard acted on it (near a screen edge against elsewhere) and how long the bar took after a key, and from
-  builds with the timing lines (#226) each edit's time by part, lift to frame and mic key to recording panel;
+  builds with the timing lines (#226) each edit's time by part, iOS's own estimates of lift and edit to screen,
+  late updates, updates per second by phone state and mic key to recording panel;
   `--json` for the numbers, `--after`/`--before <ISO time>` for the keyboard sessions opened in a window. It takes the app's Export
   file too.
 - **Timing on a phone.** `ios/tools/phone_kb_timing.sh <udid> <label>` builds this checkout in Release, runs
@@ -318,7 +319,8 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 
 | `e` | Fields | When |
 | --- | --- | --- |
-| `appear`, `disappear` | full access, store, layout, languages, width, form, wall (the clock time), maxFPS (the screen's top rate), over60 (the keyboard may draw above 60 Hz), sooner (this opening's side of the frame trial), os, model (hardware id), reduceMotion, lowPower, thermal, battery (0 to 1, -1 unknown) and charging (Low Power Mode and heat can each hold the screen at 60 Hz; iOS gives a keyboard no public way to name the app it types in), build | the keyboard opens or closes |
+| `appear` | fullAccess, store, layout, languages, width, form, wall (the clock time), maxFPS (the screen's top rate), over60 (the keyboard may draw above 60 Hz), os, model (hardware id), reduceMotion, lowPower, thermal, battery (0 to 1, -1 unknown) and charging (Low Power Mode and heat can each hold the screen at 60 Hz; iOS gives a keyboard no public way to name the app it types in), version (build number) | the keyboard opens |
+| `disappear` | | the keyboard closes |
 | `field` | keyboardType, contentType, autocorrect, capitalization, return | a new text field |
 | `skip`, `resume`, `auto-off` | reason | a field the log never records; the 24 hours are up |
 | `down` | n (finger), key, p, fingers down | a finger lands |
@@ -338,8 +340,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `page`, `emoji`, `dictation` | page, form, width; emoji, from; chars, words | |
 | `history` | chars | a recent dictation typed again from the keyboard |
 | `kt` | kind (key, delete, pick, swipe-apply, emoji), engine, bar, bold, ms (the whole handling) | the keyboard handled an edit |
-| `frame` | kind, fromLift, fromEdit (to the frame showing the edit), commit, tick, vsync (each from the start of the handling), period (the display link's frame length) | the first frame after an edit |
-| `drawn` | kind, sooner, fromLift (to the screen, as UIKit estimates it), spare (ms left before the update's deadline, below 0 when late), immediate (UIKit expects to show it one frame sooner), updates and missed (all updates, and the late ones, since the last `drawn`) | UIKit drew an edit. While the log is on, every other opening of the keyboard also asks for sooner frames (`FrameTrial`); `kb_log_report.py` compares the two. iOS has no public way to tell that **Limit Frame Rate** is on: `period` in `frame` shows the rate the keyboard got |
+| `drawn` | kind, fromLift and fromEdit (ms from the finger lift, if known, and the start of handling to when iOS estimates the keyboard's change appears), spare (ms left before the update's deadline, below 0 when late), updates and missed (all updates and the late ones since the last `drawn`) | UIKit drew one or more edits, timed from the first. For consecutive `drawn` lines in one opening more than 40 and less than 450 ms apart, `kb_log_report.py` divides the second line's update count by the gap in seconds. This measures UIKit updates, not when the app shows the letter |
 | `storage` | why (loaded, shown, keyboard), model, load_s and loaded_before (on a load), freed_bytes (total space cleared before and after loading), finished_removed (previous install's copies cleared at startup), delete_block (why Delete is off), parts (each model's folder and files, MB and dates), copies (Core ML's compiled ones: iOS build, MB, unfinished MB, made, last read) | The app loaded the speech model or showed **Storage**; the keyboard writes its own copies once after dictating by itself. Sizes, dates and model file names only (`StorageLog`, #480) |
 | `dictation-state` | state (idle, needsApp, listening, transcribing, cleaningUp, …) | the keyboard's dictation state changed |
 | `edge-gates` | recognisers (on the keyboard's window; -1 with no window), released (those told not to hold touches back) | the keyboard appeared |

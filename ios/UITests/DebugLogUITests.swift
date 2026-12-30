@@ -171,9 +171,10 @@ import XCTest
     XCTAssertEqual(all("down").count, 4)
     let letters = all("drawn").filter { $0["kind"] as? String == "key" }
     XCTAssertEqual(letters.count, 4)
+    XCTAssertEqual(letters.map { $0["fromEdit"] is Double }, [true, true, true, true])
     let gates = all("edge-gates").first.map { "\($0)" } ?? "none"
-    let numbers = letters.map { "fromLift \($0["fromLift"] ?? "-") spare \($0["spare"] ?? "-") immediate \($0["immediate"] ?? "-") updates \($0["updates"] ?? "-") missed \($0["missed"] ?? "-")" }
-    print("v2t-frame-trial sooner=\(all("appear").map { $0["sooner"] as? Bool }) \(gates)\n" + numbers.joined(separator: "\n"))
+    let numbers = letters.map { "fromLift \($0["fromLift"] ?? "-") fromEdit \($0["fromEdit"] ?? "-") spare \($0["spare"] ?? "-") updates \($0["updates"] ?? "-") missed \($0["missed"] ?? "-")" }
+    print("v2t-drawn \(gates)\n" + numbers.joined(separator: "\n"))
   }
 
   /// Keep it on (#281): the log runs with no 24-hour limit, and the choice is remembered when the log is next

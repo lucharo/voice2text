@@ -1,9 +1,9 @@
 import XCTest
 
 /// The keyboard's timing run on a phone (`ios/tools/phone_kb_timing.sh`): types the typing exercise's ten
-/// sentences with the v2t keyboard so the debug log records each key's `kt` and `frame` lines, after starting and
+/// sentences with the v2t keyboard so the debug log records each key's `kt` and `drawn` lines, after starting and
 /// cancelling three dictations for the `dictation-state` lines (their History goes to a file of the run's own), and
-/// after that swipes 30 words in the Try it field for the `swipe` lines' decode time and the swipes' lift to frame. Unlike `TypingExerciseUITests` it resets nothing (not the
+/// after that swipes 30 words in the Try it field for the `swipe` lines' decode time and iOS's estimate of lift to screen. Unlike `TypingExerciseUITests` it resets nothing (not the
 /// dictionary, the learned words, the layout or the log), since it runs on the owner's own phone. Skipped unless
 /// the runner sets `TEST_RUNNER_V2T_TIMING_RUN=1`.
 @MainActor final class PhoneTimingUITests: XCTestCase {

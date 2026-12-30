@@ -321,7 +321,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     dictation.detach()
     panel.stopTimer()
     webCapture?.tearDown()
-    frameProbe.stop()
+    drawnTimer = nil
     keyboardView.frameBoost.stop()
     view.addGestureRecognizer(stray)  // off the window, which outlives this keyboard
     dlog("disappear")
@@ -511,7 +511,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // one with the log on, before v2t is opened (a path compare, no StoreKit call while the keyboard appears)
     let install = DebuggingVisibility.install(of: Bundle.main.bundleURL)
     guard let until = DebuggingVisibility.keyboardLogUntil(settings: .shared, thisInstall: install) else {
-      keyboardView.frameBoost.trial = nil
+      drawnTimer = nil
       debugLog?.stop()
       setDebugLog(nil)
       return
@@ -523,9 +523,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
                                    generation: writable ? KeyboardLogStore.generation : nil))
     }
     debugLog?.start(until: until)
-    let sooner = FrameTrial.next()
-    keyboardView.frameBoost.trial = FrameTrial(view: keyboardView, sooner: sooner)
-    dlog("appear", [.init("sooner", .b(sooner)), .init("fullAccess", .b(hasFullAccess)), .init("store", .s(debugLog?.directory == KeyboardLogStore.localDirectory ? "keyboard" : "group")),
+    drawnTimer = DrawnTimer(view: keyboardView)
+    dlog("appear", [.init("fullAccess", .b(hasFullAccess)), .init("store", .s(debugLog?.directory == KeyboardLogStore.localDirectory ? "keyboard" : "group")),
                     .init("layout", .s(language.rawValue)), .init("languages", .list(engine.suggester.lexicons.map { .s($0.language) })),
                     .init("width", .d(Double(view.bounds.width))), .init("form", .s("\(keyboardView.layout.form)")),
                     .init("wall", .s(Date().ISO8601Format())),  // anchors the uptime clock, which restarts with the phone
@@ -703,16 +702,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     refreshKeys(page: returnToLetters && keyboardView.layout.page != .letters ? .letters : nil)
     let keysMs = (CACurrentMediaTime() - t0) * 1000
     if let log = debugLog, log.isOn {
-      // when the next frame shows the edit (#226)
       let lift = lift ?? (name == "key" ? keyboardView.lastLift : nil)
-      frameProbe.arm(kind: name, lift: lift, edited: t0) { [weak self] f in
-        self?.dlog("frame", [.init("kind", .s(f.kind)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(f.fromEdit)),
-                             .init("commit", f.commit.map { .d($0) } ?? .null), .init("tick", .d(f.tick)), .init("vsync", .d(f.vsync)),
-                             .init("period", .d(f.period))])
-      }
-      keyboardView.frameBoost.trial?.arm(lift: lift) { [weak self] f in
-        self?.dlog("drawn", [.init("kind", .s(name)), .init("sooner", .b(f.sooner)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null),
-                             .init("spare", .d(f.spare)), .init("immediate", .b(f.immediate)), .init("updates", .i(f.updates)), .init("missed", .i(f.missed))])
+      drawnTimer?.arm(lift: lift, edited: t0) { [weak self] f in
+        self?.dlog("drawn", [.init("kind", .s(name)), .init("fromLift", f.fromLift.map { .d($0) } ?? .null), .init("fromEdit", .d(f.fromEdit)),
+                             .init("spare", .d(f.spare)), .init("updates", .i(f.updates)), .init("missed", .i(f.missed))])
       }
     }
     afterSending { [weak self] in
@@ -746,8 +739,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// How long the last refresh took to find the bar's words and the bold slot, in ms, for the debug log.
   private var refreshTimes = (bar: 0.0, bold: 0.0)
-  /// Times when the frame after an edit is shown, while the debug log records.
-  private let frameProbe = FrameProbe()
+  private var drawnTimer: DrawnTimer? { didSet { oldValue?.stop() } }
   private let stray = StrayTouchLog(target: nil, action: nil)
 
   /// Whether the field held text at the last refresh, and whether its keyboard type is a numeric one: what
@@ -1375,70 +1367,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     updateHeight()
     panel.accessibilityViewIsModal = visible
     if visible != wasModal { UIAccessibility.post(notification: .screenChanged, argument: visible ? panel.focusTarget : nil) }
-  }
-}
-
-/// Times the first frame after an edit, for the debug log: a display link woken by the edit reads when the frame
-/// that follows the edit's commit to Core Animation is shown (`targetTimestamp`), on the same clock as a touch's
-/// timestamp, so the keyboard can say how long after the finger lifted its change reached the screen. An estimate:
-/// the host app draws the typed text in its own process, maybe a frame later. Paused between edits, so it costs
-/// nothing while the log is off.
-@MainActor final class FrameProbe {
-  private var link: CADisplayLink?
-  private var pending: (kind: String, lift: TimeInterval?, edited: TimeInterval, commit: TimeInterval?, report: (FrameTiming) -> Void)?
-
-  /// When each part of an edit's way to the screen came, in ms from the start of its handling: the run loop's
-  /// commit of the change to Core Animation, the display link's callback, the vsync it belongs to, and the frame it
-  /// targets; plus the link's frame period, which says the rate the keyboard's frames run at (#237).
-  struct FrameTiming {
-    var kind: String, fromLift: Double?, fromEdit: Double, commit: Double?, tick: Double, vsync: Double, period: Double
-  }
-
-  func arm(kind: String, lift: TimeInterval?, edited: TimeInterval, report: @escaping (FrameTiming) -> Void) {
-    // a newer edit before the frame: the frame shows both, and is timed from the older lift
-    if pending == nil {
-      pending = (kind, lift, edited, nil, report)
-      // after UIKit's own before-waiting observer (order 2,000,000), which commits the change to Core Animation
-      let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_001) { [weak self] _, _ in
-        MainActor.assumeIsolated { if self?.pending?.commit == nil { self?.pending?.commit = CACurrentMediaTime() } }
-      }
-      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-    }
-    if link == nil {
-      let l = CADisplayLink(target: Target(self), selector: #selector(Target.tick(_:)))
-      l.add(to: .main, forMode: .common)
-      link = l
-    }
-    link?.isPaused = false
-  }
-
-  fileprivate func tick(_ l: CADisplayLink) {
-    let now = CACurrentMediaTime()
-    guard let p = pending else { l.isPaused = true; return }
-    // a frame that began before the edit reached Core Animation cannot show it: while another display link runs
-    // (FrameRateBoost), the run loop that handles the touch also delivers the tick of the frame already under way,
-    // before the edit is committed, and that frame's target is in the past
-    guard let committed = p.commit, l.timestamp >= committed else { return }
-    l.isPaused = true
-    pending = nil
-    let shown = l.targetTimestamp, ms = { ($0 - p.edited) * 1000 }
-    p.report(FrameTiming(kind: p.kind, fromLift: p.lift.map { (shown - $0) * 1000 }, fromEdit: ms(shown), commit: p.commit.map(ms),
-                         tick: ms(now), vsync: ms(l.timestamp), period: (shown - l.timestamp) * 1000))
-  }
-
-  /// Takes the display link out of the run loop (the keyboard closed).
-  func stop() {
-    link?.invalidate()
-    link = nil
-    pending = nil
-  }
-
-  /// The display link holds its target strongly: this holds the probe weakly.
-  /// On the main actor like the probe: the link runs in the main run loop.
-  @MainActor private final class Target: NSObject {
-    weak var probe: FrameProbe?
-    init(_ p: FrameProbe) { probe = p }
-    @objc func tick(_ l: CADisplayLink) { probe?.tick(l) }
   }
 }
 
