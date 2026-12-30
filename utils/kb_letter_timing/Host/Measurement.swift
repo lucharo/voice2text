@@ -7,10 +7,10 @@ import UIKit
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     guard let touch = touches.first, let measurement else { return }
-    let p = touch.location(in: self)
+    let p = touch.location(in: self), area = bounds
     let index = Trial.letters.indices.min { a, b in
       func distance(_ i: Int) -> CGFloat {
-        let q = Trial.marker(i, in: bounds)
+        let q = Trial.marker(i, in: area)
         return hypot(q.x - p.x, q.y - p.y)
       }
       return distance(a) < distance(b)
@@ -94,7 +94,7 @@ import UIKit
     // A passive link skips idle frames. Estimate one active frame from the closest observed updates.
     let gaps = zip(frames, frames.dropFirst()).map { $1 - $0 }.filter { $0 > 0 }
     func number(_ value: Double?) -> Any { value as Any? ?? NSNull() }
-    try row(["type": "block", "count": Trial.letters.count, "initial": initial,
+    try row(["type": "block", "count": Trial.letters.count, "interval": Trial.interval, "changes": changes.count, "initial": initial,
              "lowPower": process.isLowPowerModeEnabled, "thermal": process.thermalState.rawValue,
              "frameMs": number(gaps.min().map { $0 * 1000 })])
     for (i, letter) in Trial.letters.enumerated() {

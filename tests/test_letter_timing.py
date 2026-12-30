@@ -10,7 +10,7 @@ def run_rows(apple_delay=30, v2t_delay=30, drift=0):
     rows = []
     for b, keyboard in enumerate(("apple", "v2t", "apple", "v2t", "apple", "v2t", "apple")):
         base = dict(block=b, keyboard=keyboard, delay=30 if b < 2 else 0)
-        rows.append(dict(base, type="block", count=5, frameMs=10, lowPower=False, thermal=1))
+        rows.append(dict(base, type="block", count=5, interval=0.25, frameMs=10, lowPower=False, thermal=1))
         for i in range(5):
             down = 100 + 10 * b + i * .250
             up = down + .060

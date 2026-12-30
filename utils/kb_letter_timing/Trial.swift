@@ -6,7 +6,12 @@ enum Trial {
     ("apple", 30), ("v2t", 30), ("apple", 0), ("v2t", 0),
     ("apple", 0), ("v2t", 0), ("apple", 0),
   ]
-  static let interval = 0.250, hold = 0.060
+  #if targetEnvironment(simulator)
+  static let interval = 1.0  // a Simulator only shows that the test works, and may take longer than 250 ms a letter
+  #else
+  static let interval = 0.250
+  #endif
+  static let hold = 0.060
 
   // One pad location per index: losing a touch cannot renumber later letters.
   static func marker(_ index: Int, in rect: CGRect) -> CGPoint {

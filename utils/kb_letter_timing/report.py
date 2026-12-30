@@ -35,7 +35,7 @@ def read_blocks(rows):
     return states, taps, count
 
 
-def measure(block):
+def measure(block, interval):
     samples = {}
     for i, row in block.items():
         down, up, changed, shown = (row.get(k) for k in ("down", "up", "changed", "shown"))
@@ -43,7 +43,7 @@ def measure(block):
             continue
         # A missing touch must not extend the window by a whole extra key.
         following = block.get(i + 1, {}).get("down")
-        end = min(down + 0.250, following if following is not None else math.inf)
+        end = min(down + interval, following if following is not None else math.inf)
         if down < up < end and down <= changed < end and shown >= changed:
             samples[i] = tuple(round(ms * 1000, 6) for ms in (shown - up, changed - up, shown - changed))
     return samples
@@ -71,7 +71,7 @@ def interval(deltas):
 
 def report(rows):
     states, taps, count = read_blocks(rows)
-    samples = [measure(block) for block in taps]
+    samples = [measure(block, states[b]["interval"]) for b, block in enumerate(taps)]
     lines = ["block keyboard delay_ms n missing up-shown_ms p95_ms up-changed_ms changed-shown_ms updates/s"]
     for b, (keyboard, delay) in enumerate(SCHEDULE):
         state = states[b]
