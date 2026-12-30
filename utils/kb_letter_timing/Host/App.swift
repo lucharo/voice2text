@@ -114,7 +114,6 @@ private final class Screen: UIViewController {
     let kind = Trial.blocks[number].keyboard
     fresh(modes.first { $0.kind == kind })
     pad.measurement = Measurement(block: number, field: field)
-    number += 1
   }
 
   @objc private func save() {
@@ -125,6 +124,7 @@ private final class Screen: UIViewController {
       output.append(contentsOf: lines.utf8)
       try output.write(to: URL.documentsDirectory.appending(path: "timing.jsonl"), options: .atomic)
       pad.accessibilityValue = lines
+      number += 1  // Until a block is saved, Next starts it again.
     } catch {
       pad.accessibilityValue = "save failed"
     }

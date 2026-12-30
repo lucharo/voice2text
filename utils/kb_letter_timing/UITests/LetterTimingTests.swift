@@ -56,22 +56,13 @@ import XCTest
       catch { XCTFail("Could not restore the starting keyboard") }
     }
     for i in 0..<blocks {
-      app.buttons["Next"].firstMatch.tap()
-      let keyboard = Trial.blocks[i].keyboard
-      try select(keyboard)
-      let rect = pad.frame, screen = app.frame
-      guard !rect.isEmpty, screen.contains(rect) else { throw Failure.offScreen }
-      let letters = Trial.letters.prefix(count)
-      var centres = [Character: CGPoint]()
-      for c in Set(letters).sorted() {
-        let k = key(c, keyboard)
-        guard k.exists else { throw Failure.keyboardUnavailable }
-        let f = k.frame
-        guard !f.isEmpty, screen.contains(f), !rect.intersects(f) else { throw Failure.offScreen }
-        centres[c] = CGPoint(x: f.midX, y: f.midY)
+      // iOS can go back to the other keyboard as typing begins. Those letters are dropped and typed again.
+      var tries = 0
+      while try !typeBlock(i, count) {
+        tries += 1
+        print("The keyboard changed during block \(i)")
+        guard tries < 3 else { throw Failure.keyboardUnavailable }
       }
-      try type(letters.map { centres[$0]! }, pad: rect)
-      guard key(" ", keyboard).exists else { throw Failure.keyboardUnavailable }
       app.buttons["Save"].firstMatch.tap()
       guard let lines = pad.value as? String else { throw Failure.invalidOutput }
       let attachment = XCTAttachment(string: lines)
@@ -88,6 +79,26 @@ import XCTest
       }
       if !paired { throw Failure.noPairedTouches }
     }
+  }
+
+  // Whether the block's keyboard was still there after the last letter.
+  private func typeBlock(_ i: Int, _ count: Int) throws -> Bool {
+    app.buttons["Next"].firstMatch.tap()
+    let keyboard = Trial.blocks[i].keyboard
+    try select(keyboard)
+    let rect = pad.frame, screen = app.frame
+    guard !rect.isEmpty, screen.contains(rect) else { throw Failure.offScreen }
+    let letters = Trial.letters.prefix(count)
+    var centres = [Character: CGPoint]()
+    for c in Set(letters).sorted() {
+      let k = key(c, keyboard)
+      guard k.exists else { throw Failure.keyboardUnavailable }
+      let f = k.frame
+      guard !f.isEmpty, screen.contains(f), !rect.intersects(f) else { throw Failure.offScreen }
+      centres[c] = CGPoint(x: f.midX, y: f.midY)
+    }
+    try type(letters.map { centres[$0]! }, pad: rect)
+    return key(" ", keyboard).exists
   }
 
   func testLetterTiming() throws {
