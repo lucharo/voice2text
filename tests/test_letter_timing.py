@@ -24,7 +24,7 @@ def run_rows(apple_delay=30, v2t_delay=30, drift=0):
 
 class LetterTiming(unittest.TestCase):
     def test_paired_summary_and_bootstrap(self):
-        text, ok = report(reversed(run_rows(apple_delay=25, v2t_delay=42)))
+        text, ok = report(reversed(run_rows(apple_delay=21, v2t_delay=39)))
         self.assertTrue(ok, text)
         self.assertIn("2 apple 0 5 0 22.00 24.00 14.00 8.00 60.0 lowPower=False thermal=1", text)
         self.assertIn("all v2t 0 10 0 28.00 34.00 20.00 8.00 60.0", text)
@@ -42,7 +42,7 @@ class LetterTiming(unittest.TestCase):
         self.assertIn("v2t minus Apple: +7.00 ms (bootstrap 95% interval +6.00 to +8.00; 2 pairs)", text)
 
     def test_each_delay_is_required(self):
-        for keyboard, delay in [("apple", 24), ("v2t", 43)]:
+        for keyboard, delay in [("apple", 20), ("v2t", 40)]:
             with self.subTest(keyboard=keyboard):
                 text, ok = report(run_rows(**{keyboard + "_delay": delay}))
                 self.assertFalse(ok)

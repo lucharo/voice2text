@@ -84,26 +84,29 @@ def report(rows):
     def total(b, i):
         return samples[b][i][0]
 
+    frames = [s["frameMs"] for s in states.values()]
+    if not all(f and math.isfinite(f) and f > 0 for f in frames):
+        return "\n".join(lines + ["no frame interval", "not comparable"]), False
+    frame = round(min(frames), 6)
     valid = True
     for check, blocks in [(0, (2, 4, 6)), (1, (3, 5))]:
-        keyboard = SCHEDULE[check][0]
+        keyboard, delay = SCHEDULE[check]
         lines.append(summary(f"all {keyboard} 0", blocks, samples, taps, count))
         indices = common(check, *blocks)
         shift = median(total(check, i) - median(total(b, i) for b in blocks) for i in indices) if indices else None
-        passed = shift is not None and 25 <= shift <= 42
+        # A letter shows on a whole frame, so a real delay can read up to one frame short or long.
+        passed = shift is not None and abs(round(shift, 6) - delay) < frame
         valid &= passed
         value = f"{shift:+.2f} ms" if indices else "no pairs"
         lines.append(f"{keyboard} delay: {'pass' if passed else 'fail'} ({value})")
 
     anchors = common(2, 6)
-    frames = [states[b]["frameMs"] for b in (2, 6)]
-    if anchors and all(f and math.isfinite(f) and f > 0 for f in frames):
+    if anchors:
         drift = median(total(6, i) for i in anchors) - median(total(2, i) for i in anchors)
-        frame = round(min(frames), 6)
         lines.append(f"Apple last minus first: {drift:+.2f} ms (one frame {frame:.2f} ms)")
         valid &= abs(round(drift, 6)) <= frame
     else:
-        lines.append("Apple first/last: missing pairs or frame interval")
+        lines.append("Apple first/last: missing pairs")
         valid = False
     if len({s['lowPower'] for s in states.values()}) != 1:
         lines.append("Low Power Mode changed")

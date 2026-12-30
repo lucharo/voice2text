@@ -71,8 +71,6 @@ import XCTest
         centres[c] = CGPoint(x: f.midX, y: f.midY)
       }
       try type(letters.map { centres[$0]! }, pad: rect)
-      // Keep the final letter's observation window as long as its neighbours'.
-      Thread.sleep(forTimeInterval: Trial.interval)
       guard key(" ", keyboard).exists else { throw Failure.keyboardUnavailable }
       app.buttons["Save"].firstMatch.tap()
       guard let lines = pad.value as? String else { throw Failure.invalidOutput }
@@ -112,11 +110,8 @@ import XCTest
     let initializer = NSSelectorFromString("initWithName:")
     let begin = NSSelectorFromString("initForTouchAtPoint:offset:"), end = NSSelectorFromString("liftUpAtOffset:")
     let add = NSSelectorFromString("addPointerEventPath:"), send = NSSelectorFromString("synthesizeWithError:")
-    var due = ProcessInfo.processInfo.systemUptime
     for (i, point) in points.enumerated() {
       // One event a letter: XCTest plays a longer one back without the pauses between its touches.
-      Thread.sleep(forTimeInterval: max(0, due - ProcessInfo.processInfo.systemUptime))
-      due = ProcessInfo.processInfo.systemUptime + Trial.interval
       let raw = try allocate("XCSynthesizedEventRecord")
       guard raw.responds(to: initializer) else { throw Failure.synthesis }
       let record = try XCTUnwrap(raw.perform(initializer, with: "two fingers")?.takeRetainedValue() as? NSObject)
@@ -130,6 +125,7 @@ import XCTest
       }
       var error: NSError?
       guard unsafeBitCast(record.method(for: send), to: Send.self)(record, send, &error) else { throw Failure.synthesis }
+      Thread.sleep(forTimeInterval: Trial.interval)  // the last letter's window is as long as its neighbours'
     }
   }
 }
