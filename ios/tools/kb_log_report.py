@@ -630,7 +630,7 @@ def analyse(events: list[dict]) -> Report:
     rolled = False  # a finger typed early by rollover: the keys that follow its lift are not one touch's
     mic_at: float | None = None  # the mic key, until the panel shows or the state moves on
     phone_state: str | None = None  # from appear and power lines that carry lowPower and thermal
-    last_drawn: float | None = None
+    last_drawn: tuple[float, str | None] | None = None  # the last drawn line: when, and the phone's state then
     word_downs: list[tuple[float, str]] = []  # the letter keys touched since the last other key: (t, letter)
     last_word: list[tuple[float, str]] = []  # the word before, which autocorrect may be about
     down_now: set[int] = set()  # fingers whose lift is not logged yet
@@ -750,12 +750,12 @@ def analyse(events: list[dict]) -> Report:
             r.updates += ev.get("updates", 0)
             r.updates_missed += ev.get("missed", 0)
             # Each count covers the interval since the previous draw. The boost lasts 500 ms after a touch.
-            if last_drawn is not None and 40 < t - last_drawn < 450 and "updates" in ev:
-                rate = 1000 * ev["updates"] / (t - last_drawn)
+            if last_drawn is not None and 40 < t - last_drawn[0] < 450 and "updates" in ev:
+                rate = 1000 * ev["updates"] / (t - last_drawn[0])
                 r.updates_per_second.append(rate)
-                if phone_state:
+                if phone_state and phone_state == last_drawn[1]:  # a change in between: the interval is neither state's
                     r.updates_per_second_by_state[phone_state].append(rate)
-            last_drawn = t
+            last_drawn = (t, phone_state)
         elif e == "act" and ev.get("a") == "mic":
             mic_at = t
         elif e == "dictation-state":

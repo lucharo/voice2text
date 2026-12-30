@@ -854,10 +854,13 @@ class ExerciseTests(unittest.TestCase):
     def test_update_rate_follows_the_phone_state(self):
         ev = [{"t": 0, "e": "appear", "lowPower": False, "thermal": "nominal"},
               {"t": 10, "e": "drawn", "updates": 2}, {"t": 110, "e": "drawn", "updates": 12},
-              {"t": 120, "e": "power", "lowPower": False, "thermal": "serious"}, {"t": 210, "e": "drawn", "updates": 8},
-              {"t": 220, "e": "power", "lowPower": True, "thermal": "serious"}, {"t": 310, "e": "drawn", "updates": 6},
-              {"t": 320, "e": "appear"}, {"t": 410, "e": "drawn", "updates": 1}, {"t": 510, "e": "drawn", "updates": 9}]
+              {"t": 120, "e": "power", "lowPower": False, "thermal": "serious"}, {"t": 210, "e": "drawn", "updates": 11},
+              {"t": 310, "e": "drawn", "updates": 8},
+              {"t": 320, "e": "power", "lowPower": True, "thermal": "serious"}, {"t": 410, "e": "drawn", "updates": 7},
+              {"t": 510, "e": "drawn", "updates": 6},
+              {"t": 520, "e": "appear"}, {"t": 610, "e": "drawn", "updates": 1}, {"t": 710, "e": "drawn", "updates": 9}]
         r = rep.analyse(ev)
+        self.assertEqual(r.updates_per_second, [120, 110, 80, 70, 60, 90])  # those across a change count here only
         self.assertEqual(rep.json_report(r)["updates_per_second_by_state"], {
             "normal": {"median": 120, "p95": 120, "n": 1}, "thermal serious": {"median": 80, "p95": 80, "n": 1},
             "Low Power Mode": {"median": 60, "p95": 60, "n": 1}})
