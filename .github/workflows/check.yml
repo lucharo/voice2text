@@ -29,7 +29,7 @@ jobs:
           uv venv --python 3.12 /tmp/v2t && . /tmp/v2t/bin/activate
           && uv pip install 'coremltools>=9' 'numpy<2.4' scipy loguru 'kaldialign>=0.12' num2words regex soundfile
           && uv pip install --no-deps voice2text==0.9.1
-          && python -m unittest -v tests.test_build_app tests.test_ci_lists tests.test_cleanup_eval tests.test_coreml_cleanup_job tests.test_cleanup_hillclimb tests.test_cleanup_judge tests.test_fetch_transit tests.test_grid tests.test_grid_at tests.test_install_script tests.test_kb_local_dictation tests.test_kb_log_report tests.test_leaderboard tests.test_model_intake tests.test_notes_receiver tests.test_own_voice tests.test_phone_bench tests.test_phone_bench_models tests.test_prompt_search tests.test_qwen_coreml tests.test_voicearena
+          && python -m unittest -v tests.test_build_app tests.test_ci_lists tests.test_cleanup_eval tests.test_coreml_cleanup_job tests.test_cleanup_hillclimb tests.test_cleanup_judge tests.test_fetch_transit tests.test_grid tests.test_grid_at tests.test_install_script tests.test_kb_local_dictation tests.test_kb_log_report tests.test_leaderboard tests.test_letter_timing tests.test_model_intake tests.test_notes_receiver tests.test_own_voice tests.test_phone_bench tests.test_phone_bench_models tests.test_prompt_search tests.test_qwen_coreml tests.test_voicearena
       - name: App Store submission script (ios/tools/asc.py), against a fake App Store Connect
         run: uv run --no-project --python 3.12 --with 'pyjwt[crypto]==2.10.1' python -m unittest -v tests.test_asc
 
