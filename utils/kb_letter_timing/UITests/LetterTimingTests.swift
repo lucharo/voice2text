@@ -81,7 +81,7 @@ import XCTest
     }
   }
 
-  // Whether the block's keyboard was still there after the last letter.
+  // Whether the block's keyboard stayed until after the last letter.
   private func typeBlock(_ i: Int, _ count: Int) throws -> Bool {
     app.buttons["Next"].firstMatch.tap()
     let keyboard = Trial.blocks[i].keyboard
@@ -92,7 +92,7 @@ import XCTest
     var centres = [Character: CGPoint]()
     for c in Set(letters).sorted() {
       let k = key(c, keyboard)
-      guard k.exists else { throw Failure.keyboardUnavailable }
+      guard k.exists else { return false }
       let f = k.frame
       guard !f.isEmpty, screen.contains(f), !rect.intersects(f) else { throw Failure.offScreen }
       centres[c] = CGPoint(x: f.midX, y: f.midY)
