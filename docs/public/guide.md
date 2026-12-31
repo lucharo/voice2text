@@ -44,7 +44,7 @@ Press **⌃⌥V** in any app — browsers and Electron apps included — or choo
 | --- | --- |
 | **Casual** (default) | Punctuation, capitals, repeated words, fillers ("um", "uh", "like", "you know", "I mean", "kind of"), restarted false starts, spoken emails/URLs/file names/code names, joined acronyms ("C L I" → "CLI") and formatted amounts |
 | **Strict** | Also restructure sentences more heavily |
-| **Off** | Skip the cleanup model (dictionary replacements and acronym joining still run) |
+| **Off** | Skip the cleanup model (dictionary replacements, acronym joining and [spoken quotation marks](#quotation-marks) still run) |
 
 Choose **By app**, **Off** or **Every app**, and the cleanup model, under **Models › Cleanup** in the Voice2Text window. New installs start with **By app** (see [Per-app cleanup](#per-app-cleanup)). Choose **Casual** or **Strict** under **More › Quick Settings**, or set the mode in Terminal with `v2t config set cleanup.mode strict`. To turn cleanup off, use `v2t config set cleanup.enabled false`. [Reload the settings](reference/config.md#live-reload) after changing them in Terminal.
 
@@ -65,6 +65,18 @@ v2t config set cleanup.apps.Slack default   # reset to built-in default
 ```
 
 Cleanup can still make mistakes. Casual mode uses a word guard that preserves spoken numbers (including signs, decimals, currencies and units) and reverts unexpected edits back to what you said; chunks that fail length or token-limit checks fall back to the raw transcript. Review important text. [Benchmarks](benchmarks.md) separates cleanup fidelity from speech recognition.
+
+## Quotation marks { #quotation-marks }
+
+Say "quote unquote" before the words, or "quote" before and "unquote" after them. It works with cleanup on or off, on the Mac and the iPhone:
+
+| You say | v2t writes |
+| --- | --- |
+| I tried the quote unquote quick fix | I tried the "quick fix" |
+| the quote unquote experts say no | the "experts" say no |
+| she said quote we ship it on Monday unquote and left | she said "we ship it on Monday" and left |
+
+"Quote unquote" doesn't say where the quotation ends, so v2t marks at most two words, plus a "the" or "my" before them, and stops earlier where the sentence goes on. "Quote" on its own is never changed ("get a quote"), and "quote unquote" stays when nothing that can be quoted follows ("the sign says quote unquote"). It works in English only.
 
 ## Transcribe a file { #transcribe-a-file }
 

@@ -756,7 +756,7 @@ import V2TSpeech
 
   func applyNoteDictionary(_ text: String) -> String {
     dictionary.reload()
-    return dictionary.applyReplacements(SpelledAcronyms.join(text))
+    return dictionary.apply(to: text)
   }
 
   /// Appends the level for the keyboard's waveform, and saves the recording so far every few seconds.
@@ -957,8 +957,7 @@ import V2TSpeech
         }
         cleanup = ContinuousClock.now - t0
       }
-      // spelled-out acronyms joined ("C L I" -> "CLI"), then the replacements, as on the Mac (#160)
-      text = dictionary.applyReplacements(SpelledAcronyms.join(text))
+      text = dictionary.apply(to: text)
       guard !Task.isCancelled else { return }  // cancelled during cleanup: neither typed nor kept
       lastText = text
       // the text goes to the keyboard first; History is written after, so its time is not in the wait
@@ -1038,7 +1037,7 @@ import V2TSpeech
           text = await makeCleaner(self.cleanup).clean(text, terms: dictionary.terms)
           cleanup = ContinuousClock.now - t0
         }
-        text = dictionary.applyReplacements(SpelledAcronyms.join(text))
+        text = dictionary.apply(to: text)
         let timings = DictationTimings(audio: Double(samples.count) / 16_000, speech: speech.seconds, cleanup: cleanup?.seconds,
                                        total: (ContinuousClock.now - started).seconds)
         try history.finish(Dictation(id: d.id, text: text, heard: text == heard ? nil : heard, date: d.date, language: language, timings: timings))

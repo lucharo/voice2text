@@ -60,7 +60,7 @@ actor Transcriber {
       let cleaner: any CleanupModel
       if let loaded = self.cleaner { cleaner = loaded } else { cleaner = try await cleanup.load() }
       self.cleaner = cleaner
-      let (text, report) = await cleaner.clean(raw, mode: settings.cleanupMode, vocabulary: vocabulary)
+      let (text, report) = await cleaner.clean(raw, as: settings, vocabulary: vocabulary)
       if let failure = report.failure { warn("cleanup failed (\(failure)): \(report.failed) of \(report.chunks) parts stay as heard") }
       return text
     } catch {

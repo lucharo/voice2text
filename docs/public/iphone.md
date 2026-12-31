@@ -236,6 +236,7 @@ flowchart LR
   written, and the keyboard never autocorrects them. **Replace** turns what v2t heard into what you
   want written (whole words, any capitalisation); it runs after cleanup, whether cleanup is on or
   off. Letters spelled out one by one are joined first ("C L I" becomes "CLI"), as on the Mac. The longest heard side applies first, and a second line for the same heard side is ignored.
+  [Quotation marks you say aloud](guide.md#quotation-marks) are written last.
   One field at the top adds either: type a word, or `heard => written`. Tap an entry to change it where
   it stands, swipe left to delete it, or swipe right to move it to the other list. Tap a list's title
   to fold it away; the **…** menu sorts both lists newest first, oldest first or A to Z.

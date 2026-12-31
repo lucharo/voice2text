@@ -16,7 +16,7 @@ The Mac app includes its Swift engine. By default it runs **Parakeet v3 on the A
 - **Stays fast under load**: the menu app and engine hold a user-initiated macOS activity (without blocking idle sleep), keep speech model weights in memory where possible and pre-warm swapped cleanup weights as soon as a recording starts.
 - **Per-app cleanup & word guard**: when cleanup is on, terminals, code editors and coding agents default to raw text while messaging, email and browsers get tidied. Casual cleanup checks every edited word and number (keeping signs, decimals, currencies and units) against what you spoke, reverting unintended changes.
 - **Your dictionary while it listens**: where a dictionary word fits the sound nearly as well as the speech model's own guess, the model writes the word ([how to turn it off](guide.md#dictionary)).
-- **Safe delivery**: v2t joins spelled-out acronyms ("C L I" → "CLI"), applies your dictionary replacements longest-match first, pastes into the focused app and restores your previous clipboard 2 seconds later.
+- **Safe delivery**: v2t joins spelled-out acronyms ("C L I" → "CLI"), applies your dictionary replacements longest-match first, writes [quotation marks you say aloud](guide.md#quotation-marks), pastes into the focused app and restores your previous clipboard 2 seconds later.
 
 Experimental live words in the dictation bubble come from your speech model. They never replace the final transcription. Qwen3-ASR shows only completed pieces.
 

@@ -171,7 +171,7 @@ struct Dictation {
     }
     let began = Self.now
     if !rest.isEmpty {
-      let last = await model.clean(rest, mode: settings.cleanupMode, vocabulary: dictionary?.terms ?? [])
+      let last = await model.clean(rest, as: settings, vocabulary: dictionary?.terms ?? [])
       parts.append(last.text)
       report += last.report
     }
@@ -221,7 +221,7 @@ private struct EarlyCleanup {
   mutating func clean(_ segment: String, with dictation: Dictation) async {
     guard let model = try? await dictation.equipment.cleaner?.value else { return parts.append(segment) }
     let began = Dictation.now
-    let cleaned = await model.clean(segment, mode: dictation.equipment.settings.cleanupMode, vocabulary: dictation.dictionary?.terms ?? [])
+    let cleaned = await model.clean(segment, as: dictation.equipment.settings, vocabulary: dictation.dictionary?.terms ?? [])
     seconds += Dictation.now - began
     parts.append(cleaned.text)
     report += cleaned.report

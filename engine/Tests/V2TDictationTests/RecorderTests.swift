@@ -32,6 +32,26 @@ import V2TCore
     }
   }
 
+  @Test(arguments: [
+    // cleanup, what the model is given, what is pasted
+    (nil, nil, "so this is the \"quick fix\"."),
+    ("casual", "so this is the quote unquote quick fix.", "So this is the \"quick fix\"."),
+    ("strict", "so this is the \"quick fix\".", "So this is the \"quick fix\"."),
+  ] as [(String?, String?, String)]) func writesQuotationMarksSaidAloud(mode: String?, given: String?, pasted: String) async throws {
+    try await withDesk { desk in
+      var settings = Settings()
+      settings.cleanupEnabled = mode != nil
+      if let mode { settings.mode = mode }
+      desk.use(desk.equipment(settings))
+      try await desk.reaches("idle")
+      try await desk.dictate(speech(quoting...quoting))
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted == [pasted])
+      #expect(await desk.cleaner.asked == [given].compactMap { $0 })
+      try desk.expect(["raw": .text(sentence(quoting)), "clean": .text(pasted)])
+    }
+  }
+
   @Test func writesAndCleansALongOneWhileItIsSaid() async throws {
     try await withDesk { desk in
       try await desk.hold()

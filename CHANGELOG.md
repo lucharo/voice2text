@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **"Quote unquote" writes quotation marks.** Say "the quote unquote quick fix" and v2t pastes: the "quick fix". It works with cleanup on or off. v2t takes the one or two words that belong together; to quote more, say where it ends: "quote we ship it on Monday unquote". "Quote" on its own stays a word, and so does "quote unquote" when you talk about the words themselves.
+
 ## 0.10.1
 
 - **Safer Mac updates.** When you update from the menu in 0.10.1 or later, Voice2Text checks that the new dictation engine starts before replacing your working copy. Older menus don't have this check. To get it when installing 0.10.1, use the one-line installer or an up-to-date Homebrew tap.

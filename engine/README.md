@@ -42,9 +42,9 @@ and `V2TPieces` (where a recording is cut, and decoding it while it is recorded)
 - **`QwenSpeech`**: Qwen3-ASR 1.7B, through [mlx-audio-swift](https://github.com/Blaizzy/mlx-audio-swift).
 - **`MLXCleanup.bringBack()`**: called as a recording starts, it reads back what macOS swapped out of the cleanup model.
 
-`UserDictionary` reads and writes the same `dictionary.txt` as 0.9.1, under the same lock. What its lines mean and how
-the replacements run is in `v2t/native/dictionary`, which the Mac and iPhone apps compile too; `Sources/V2TStore/Shared`
-links to those files.
+`UserDictionary` reads and writes the same `dictionary.txt` as 0.9.1, under the same lock. What its lines mean, how
+the replacements run and what else is done to every text at the end is in `v2t/native/dictionary`, which the Mac and
+iPhone apps compile too; `Sources/V2TStore/Shared` links to those files.
 
 `History` adds and reads rows of the same `history.sqlite`, and imports what the older `transcriptions.jsonl` has gained,
 as 0.9.1 did. A row and an import are each written whole or not at all.

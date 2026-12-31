@@ -44,6 +44,14 @@ enum DictionaryText {
     return out
   }
 
+  /// What v2t does last to every dictation, cleaned or not, on the Mac and the iPhone alike: spelled-out acronyms are
+  /// joined ("C L I" -> "CLI", #160), the replacements made, and quotation marks said aloud written (#493). Those come
+  /// last, so that a replacement for "quote unquote" itself wins and any other finds its words with no mark between.
+  static func finish(_ text: String, _ replacements: [(heard: String, written: String)]) -> (text: String, fired: [String]) {
+    let (replaced, fired) = apply(replacements, to: SpelledAcronyms.join(text))
+    return (SpokenQuotes.write(replaced), fired)
+  }
+
   /// The replacements applied to `input`, and those that changed it as `heard => written`, in the order they ran.
   ///
   /// Of two with one heard side, ignoring case, the first is used. Each applies to the text the previous ones left, so
@@ -54,7 +62,7 @@ enum DictionaryText {
   /// accent is two). A heard side written as spelled-out letters also matches them joined
   /// (`SpelledAcronyms.heardPattern`), since the dictation's own spelled-out acronyms are joined before this runs, as in
   /// Python (`apply_replacements`).
-  static func apply(_ replacements: [(heard: String, written: String)], to input: String) -> (text: String, fired: [String]) {
+  private static func apply(_ replacements: [(heard: String, written: String)], to input: String) -> (text: String, fired: [String]) {
     var seen = Set<[UnicodeScalar]>()
     let ordered = replacements.filter { seen.insert(folded($0.heard)).inserted }.sorted { a, b in
       let (x, y) = (a.heard.unicodeScalars, b.heard.unicodeScalars)

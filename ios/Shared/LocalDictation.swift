@@ -143,7 +143,7 @@ import V2TSpeech
 /// One dictation recorded and transcribed inside the keyboard, with no warm session in the app (#243): what
 /// `DictationService` does for the warm path, on the keyboard's own microphone (`WebAudioCapture`) and its own copy of
 /// the speech model. The same pieces while recording, Apple Intelligence cleanup when it is on and available, then
-/// spelled-out acronyms and the dictionary's replacements; the text goes to the field, and to History through the
+/// what v2t does to every text (`DictionaryText.finish`); the text goes to the field, and to History through the
 /// App Group (`KeyboardDictationInbox`). Each recording is saved in the App Group while it is made (`SavedRecording`),
 /// with an unfinished History entry before it is transcribed, so a keyboard iOS ends meanwhile loses almost nothing: the
 /// app transcribes it (#273).
@@ -446,7 +446,7 @@ import V2TSpeech
         cleanedWhileRecording = result.cleanedWhileRecording
         cleanup = (ContinuousClock.now - t0).seconds
       }
-      text = dictionary.applyReplacements(SpelledAcronyms.join(text))
+      text = dictionary.apply(to: text)
       guard id == generation, !Task.isCancelled else { return }
       let total = (ContinuousClock.now - stoppedAt).seconds
       report = Report(peak: peak, audio: audio, total: total, loadWait: loadWait, cleanup: cleanup)
