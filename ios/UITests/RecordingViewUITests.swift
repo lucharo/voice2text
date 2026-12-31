@@ -42,7 +42,7 @@ import XCTest
     shot("rec-listening")
     app.terminate()
     showKeyboard(preview: "loading")
-    XCTAssertEqual(app.staticTexts["v2t.recording.status"].label, "Loading model…\nFirst time since the update")
+    XCTAssertEqual(app.staticTexts["v2t.recording.status"].label, "Loading the model after\nthe update… Just a moment!")
     XCTAssertTrue(app.buttons["v2t.recording.cancel"].isHittable)
     shot("rec-loading")
     app.terminate()
