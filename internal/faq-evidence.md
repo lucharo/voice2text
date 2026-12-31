@@ -636,6 +636,31 @@ The iPhone app moved to FluidAudio 0.18.8 on 2026-12-23, with a newer Nano decod
 
 _Created: 2026-12-22 · Verified: 2026-12-23 against `~/.v2t/eval/grid/results/own-voice` and `own-voice-pieces` (with its `fluidaudio-0.18.8` folder) on Max._
 
+## Can a speech model use a dictionary and clean up as it transcribes?
+
+**Short answer:** Cohere Transcribe 2 and Nano can drop fillers and repetitions in the same pass,
+but neither accepts a dictionary or a free-text prompt. Word hints favour a spelling that fits the
+sound. They do not instruct a model to rewrite a sentence. A text input alone does not prove that
+an ASR model follows editing instructions, either.
+
+| Model | Input beyond audio | Built-in cleanup | What v2t uses |
+|---|---|---|---|
+| [Telegram TinyASR](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/src/context.rs) | One language; its decoder can extract and favour phrases from text | Punctuation, not a clean mode | Not in the app |
+| [Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | Audio only; a decoder can favour words | No | [Mac decoder](../engine/Sources/V2TMac/Parakeet.swift) favours dictionary terms by default; [iPhone](../ios/Packages/V2TSpeech/Sources/V2TSpeech/ParakeetBackend.swift) passes audio |
+| [Bark 3.0 Pro](../engine/Sources/V2TMac/Parakeet.swift) | Audio only in this port | No; Bark Clean is a different model | Mac receives only the winning token, not alternatives to favour |
+| [Nemotron Unified](../ios/Packages/V2TSpeech/Sources/V2TSpeech/NemotronBackend.swift) | Language in this port | No clean switch here | iPhone sets the language |
+| [Cohere Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | Language and transcript mode only | Yes | [Mac](../engine/Sources/V2TMac/CohereNano.swift) and [iPhone](../ios/Packages/V2TSpeech/Sources/V2TSpeech/CohereNanoBackend.swift) use verbatim |
+| [TranscribePsy2](https://huggingface.co/qvac/TranscribePsy2-0.6B) | Audio in the tested port | Optional NeMo adapter | Not in the app; the [Core ML export](https://huggingface.co/Landgrafchik/transcribepsy2-0.6b-coreml) omits the adapter |
+| [Ribbon 1](https://huggingface.co/OpenWhispr/ribbon-1) | Audio in the tested port | Separate clean weights | Not in the app; the grid loads one version at a time |
+| [Qwen3-ASR 1.7B](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/inference/qwen3_asr.py#L448-L461) | Free text in the reference implementation's system message | No dedicated clean switch; editing unverified | [Mac MLX](../engine/mlx/Sources/V2TMLXSpeech/QwenSpeech.swift) passes audio only |
+| [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Language and transcript mode only | Yes | Not in the app; the [Core ML benchmark](../utils/asr_grid/fa_helper/Sources/main.swift) can select either mode |
+
+Dictionary replacements in [the Mac transcriber](../engine/Sources/V2TCommands/Transcriber.swift)
+are a separate text step. The [Voice Arena comparison below](#how-does-cohere-transcribe-2-nano-do-on-voice-arenas-dictation-edits-and-which-dictation-setup-scores-best)
+used the earlier Qwen3.5 0.8B cleanup model, not the [current fine-tune](../docs/public/reference/config.md#cleanup-models).
+
+_Created: 2026-12-31 · Updated: 2026-12-31 · Verified: 2026-12-31 against the linked model cards, runtimes and app paths._
+
 ## How does Cohere Transcribe 2 Nano do on Voice Arena's dictation edits, and which dictation setup scores best?
 
 **Short answer:** On Voice Arena's 151 public Dictation Bench clips, judged by their AMEND judge
