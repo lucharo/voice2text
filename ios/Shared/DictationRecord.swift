@@ -24,7 +24,7 @@ struct Dictation: Codable, Equatable, Identifiable, Sendable {
 struct DictationTimings: Codable, Equatable, Sendable {
   /// Length of the recording.
   var audio: Double
-  /// From Done to the transcript (only the last piece, when the rest was transcribed while talking).
+  /// From the start of the final decode to the transcript, excluding the model load. Older records include it.
   var speech: Double
   /// Apple Intelligence's cleanup; nil when cleanup did not run.
   var cleanup: Double?

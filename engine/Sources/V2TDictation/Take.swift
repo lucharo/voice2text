@@ -8,6 +8,9 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
     var microphone: String?, switchedTo: String?, isUnheard = false, isShown = false, isHandsFree = false, isPasted = false
     /// Of one a crash cut off. `isWritten`: whether the history has its text, nil where nothing was said.
     var isKept = false, isWritten: Bool?
+    /// The model has loaded and finished waking from idle for this dictation.
+    var speechReadyAt: Double?
+    var waitingForCleanup = false
   }
 
   let id: Int, app: FrontApp?, input: any AudioInput
@@ -103,6 +106,10 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
   var isFinished: Bool { lock.withLock { finished > 0 } }
   var isCancelled: Bool { lock.withLock { cancelled } }
 
-  /// Seconds since then: what the user has waited.
-  var sinceFinish: Double { ProcessInfo.processInfo.systemUptime - lock.withLock { finished } }
+  var finishedAt: Double { lock.withLock { finished } }
+
+  /// Time spent transcribing after release, excluding any wait for the model.
+  var transcriptionSeconds: Double {
+    ProcessInfo.processInfo.systemUptime - lock.withLock { max(finished, now.speechReadyAt ?? 0) }
+  }
 }

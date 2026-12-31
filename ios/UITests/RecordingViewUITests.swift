@@ -41,6 +41,11 @@ import XCTest
     XCTAssertTrue(app.buttons["v2t.recording.done"].isHittable && app.buttons["v2t.recording.cancel"].isHittable)
     shot("rec-listening")
     app.terminate()
+    showKeyboard(preview: "loading")
+    XCTAssertEqual(app.staticTexts["v2t.recording.status"].label, "Loading model…\nFirst time since the update")
+    XCTAssertTrue(app.buttons["v2t.recording.cancel"].isHittable)
+    shot("rec-loading")
+    app.terminate()
     showKeyboard(preview: "transcribing")
     XCTAssertFalse(app.buttons["v2t.recording.done"].isHittable)
     // a slow transcription can always be ended from the keyboard

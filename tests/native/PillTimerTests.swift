@@ -50,6 +50,21 @@ func runTests() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
 
+    do {
+        var wait = SpeechWait()
+        check(wait.update(phase: "loading-stt", since: nil, afterUpdate: true) == nil && wait.label == nil, "startup isn't a dictation")
+        check(wait.update(phase: "loading-stt", since: 10, afterUpdate: true, now: 10.9) == nil && wait.label == "", "no flash")
+        check(wait.update(phase: "transcribing", since: nil, afterUpdate: false) == nil && wait.label == nil, "quick decode keeps waveform")
+        check(wait.update(phase: "loading-stt", since: 20, afterUpdate: true, now: 21) == "Loading model… First time since the update", "update")
+        check(wait.update(phase: "loading-stt", since: 20, afterUpdate: true, now: 23) == nil, "no repeated announcement")
+        check(wait.update(phase: "transcribing", since: nil, afterUpdate: false) == "Transcribing…", "decode follows load")
+        check(wait.update(phase: "transcribing", since: nil, afterUpdate: false) == nil, "decode announced once")
+        wait.update(phase: "idle", since: nil, afterUpdate: false)
+        check(wait.update(phase: "loading-stt", since: 40, afterUpdate: false, now: 42) == "Loading model…", "idle warm-up")
+        wait.update(phase: "cancelled", since: nil, afterUpdate: false)
+        check(wait.label == nil, "cancel clears the wait")
+    }
+
     // 1. formatElapsed covers zero, seconds, minutes, two-digit minutes, hours, and negative clamp.
     do {
         check(PillView.formatElapsed(-5) == "0:00", "negative clamps to 0:00")

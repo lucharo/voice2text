@@ -185,6 +185,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     // the app may end without another notification (quit or crashed): the panel checks the heartbeat itself
     panel.liveState = { [weak self] in self?.dictation.state }
+    panel.liveProgress = { [weak self] in
+      if self?.panel.preview == true {
+        return Settings.shared.previewRecording == "loading" ? .loading(since: .distantPast, afterUpdate: true) : nil
+      }
+      return self?.dictation.progress
+    }
     panel.levelsSource = { [weak self] in self?.dictation.levels() }
     panel.listeningSinceSource = { [weak self] in self?.dictation.listeningSince() }
     panel.microphoneSource = { [weak self] in self?.dictation.microphone() }
@@ -276,7 +282,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         bar.showNotice(DictationState.doneLabel(elapsed: 1.4), for: 600)  // UI tests: the bar once the text is in
       } else if p != Settings.previewWhenAsked {
         panel.preview = true
-        showDictation(DictationState(rawValue: p).flatMap { $0 == .listening ? nil : $0 } ?? .listening)
+        showDictation(p == "loading" ? .transcribing : DictationState(rawValue: p) ?? .listening)
       }
     }
     // tells the app's setup list the keyboard is on with Full Access; without it the keyboard cannot write here
@@ -1238,6 +1244,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       // the downloaded cleanup model runs only in the app (#343)
       Cleaner.forKeyboard(Recommendation.current, settings: Settings.shared)
     })
+    dictation.local?.makeTrace = { [weak self] in SpeechTrace(self?.debugLog, keyboard: true) }
     dictation.local?.onNothingTyped = { [weak self] in self?.logLocalDictation() }
   }
 
@@ -1325,7 +1332,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       let row = layout.keys.filter { $0.row == layout.metrics.rows - 1 }.map(\.frame).reduce(CGRect.null) { $0.union($1) }
       bottomRow = keyboardView.convert(row, to: panel)
     }
-    panel.show(state, bottomRow: bottomRow, stoppedAt: waitStop)
+    panel.show(state, bottomRow: bottomRow, stoppedAt: waitStop, request: dictation.requestId)
     // show() can find the app gone and hide the panel at once (onStateChange): then the keys must come back
     setPanel(visible: !panel.isHidden)
     showDoneIn()

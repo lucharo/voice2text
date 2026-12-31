@@ -64,6 +64,7 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     /// "Ready" or "Stopped", shown on the pill for a moment after a start or a stop ends.
     private var lifecycleFlash: (text: String, icon: PillView.StatusIcon, until: Date)?
     private var status: [String: Any] = [:]
+    private var speechWait = SpeechWait()
     private var externalEngine: ExternalEngineKind = .none
     private var externalEngineProbe = ExternalEngineProbe.live
     private var takeover: ExternalEngineTakeover?
@@ -1077,8 +1078,9 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
     }
 
     private func updatePill() {
-        pill.update(phase: phase, partial: status["partial"] as? String ?? "",
-                    notice: status["notice"] as? String ?? "",
+        // A dictation waiting on speech keeps its place at the cursor. Startup still uses the lifecycle pill.
+        pill.update(phase: speechWait.label == nil ? phase : "transcribing", partial: status["partial"] as? String ?? "",
+                    notice: speechWait.label ?? status["notice"] as? String ?? "",
                     liveTranscript: status["live_transcript"] as? Bool ?? false, lifecycle: lifecycleStatus)
     }
 
@@ -1111,6 +1113,12 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
 
     // The panel's content and the More menu are made anew on every state change and every open.
     private func render() {
+        if let announcement = speechWait.update(phase: phase, since: status["stt_wait_since"] as? Double,
+                                                afterUpdate: status["stt_after_update"] as? Bool == true) {
+            NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+                .announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ])
+        }
         updatePill()
         syncAppState()
         let microphone = microphoneGranted
@@ -1131,12 +1139,14 @@ final class Voice2TextMenu: NSObject, NSApplicationDelegate {
         let isRunningWithProblem = status["state"] as? String == "error"
         let problem = isRunningWithProblem ? status["error"] as? String ?? "" : startProblem
         let other = otherCopy
-        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)|\(problem)"
+        let signature = "\(pill.style.rawValue)|\(other?.path ?? "")|\(phase)|\(stt)|\(cleanup)|\(engine != nil)|\(externalEngine)|\(microphone)|\(accessibility)|\(lastTranscription ?? "")|\(heardWords)|\(heardTail)|\(needsRestart)|\(availableUpdate ?? "")|\(updating)|\(updateFailed)|\(appliedUpdate ?? "")|\(engineRestartsOnSignal)|\(cleanupLoading)|\(sttLoading)|\(audioWarning)|\(inputDevice)|\(problem)|\(speechWait.label ?? "")"
         guard rendered != signature else { return }
         rendered = signature
         let presentation: (String, String, NSColor?) = switch phase {
         case "permissions": ("hourglass", "Checking permissions…", nil)
-        case "starting", "loading-stt": ("hourglass", "Loading transcription model…", nil)
+        case "loading-stt" where speechWait.label == "": ("hourglass", "Working…", nil)
+        case "loading-stt": ("hourglass", speechWait.label ?? "Loading model…", nil)
+        case "starting": ("hourglass", "Loading transcription model…", nil)
         case "loading-cleanup": ("hourglass", "Loading cleanup model…", nil)
         case "idle": ("waveform", sttLoading ? "Ready · speech model loading…" : cleanupLoading ? "Ready · cleanup model loading…" : "Ready", nil)
         case "cancelled": ("arrow.uturn.backward", "Dictation cancelled · Undo available", nil)
@@ -2036,6 +2046,26 @@ enum PillStyle: String, CaseIterable {
         case .compactBottom: "Bottom"
         case .off: "Off"
         }
+    }
+}
+
+/// Only an engine waiting on this dictation supplies a release time. Leave the waveform alone for
+/// one refresh interval so a quick warm-up doesn't flash a label. Announce once, not on every poll.
+struct SpeechWait {
+    private(set) var label: String?
+
+    @discardableResult
+    mutating func update(phase: String, since: Double?, afterUpdate: Bool,
+                         now: Double = ProcessInfo.processInfo.systemUptime) -> String? {
+        let previous = label
+        if phase == "loading-stt", let since {
+            label = now - since < 1 ? "" : afterUpdate ? "Loading model… First time since the update" : "Loading model…"
+        } else if phase == "transcribing", let previous, !previous.isEmpty {
+            label = "Transcribing…"
+        } else {
+            label = nil
+        }
+        return label != previous && label != "" ? label : nil
     }
 }
 
@@ -3223,7 +3253,7 @@ final class Pill: NSObject {
         if phase != "delivering" { view.phase = phase }
         view.partial = liveTranscript && phase == "recording" ? partial : ""
         // the input changed under the recording ("Switched to …", #241): said over the words
-        view.notice = phase == "recording" ? notice : ""
+        view.notice = phase == "recording" || phase == "transcribing" ? notice : ""
         undoButton.isHidden = phase != "cancelled"
         panel.ignoresMouseEvents = phase != "cancelled"
         let active = ["recording", "transcribing", "cleaning", "cancelled"].contains(phase)
@@ -3907,12 +3937,14 @@ final class PillView: NSView {
         return max(44, digits + 16)
     }
 
+    private var showsNotice: Bool { (phase == "recording" || phase == "transcribing") && !notice.isEmpty }
+
     var pillBodyWidth: CGFloat {
         // Reuse the waveform-only pill width when there are no words to show.
         let textWidth = min(252, ceil((partial as NSString).size(withAttributes: [.font: Self.font]).width))
         let statusWidth = ceil((statusText as NSString).size(withAttributes: [.font: Self.font]).width)
         let noticeWidth = min(320, ceil((notice as NSString).size(withAttributes: [.font: Self.font]).width))
-        return phase == "recording" && !notice.isEmpty ? 16 + 44 + 12 + noticeWidth + 16
+        return showsNotice ? 16 + 44 + 12 + noticeWidth + 16
             : phase == "recording" && !partial.isEmpty ? 16 + 44 + 12 + textWidth + 16
             : phase == "status" ? 14 + (statusIcon == .spinner ? 28 : 16) + 8 + statusWidth + 16
             : phase == "cleaning" ? 132 : 116
@@ -4034,7 +4066,7 @@ final class PillView: NSView {
                      color: NSColor(white: 1, alpha: 0.9))
             return
         }
-        if phase == "recording" && !notice.isEmpty {
+        if showsNotice {
             drawBars(in: NSRect(x: 16, y: body.minY + 10, width: 44, height: body.height - 20))
             drawText(notice, in: NSRect(x: 72, y: body.minY, width: body.width - 88, height: body.height),
                      color: NSColor(white: 1, alpha: 0.92))

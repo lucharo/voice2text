@@ -103,7 +103,10 @@ over), the app records:
    moment near its 12 s mark (the Mac app's rule), so when you tap the mic again only the last piece is left. A
    dictation under 14.9 s is transcribed whole, as before (#112). Each dictation logs its timing under category
    `dictation`: how long speech took after Stop, and how many pieces were transcribed while you talked.
-6. A dictation can always be ended. The recording view keeps Cancel while the app transcribes or cleans up; Cancel
+6. After Done, a wait of a second or more for the speech model shows “Loading model…”. The app and keyboard
+   each remember the last successful load by model, app build and OS version. Only a change since then adds
+   “First time since the update”. “Transcribing” and History's speech time exclude loading, while “Done in”
+   includes the whole wait. The recording view keeps Cancel while the model loads, transcribes or cleans up; Cancel
    then, turning Keep the mic ready off, or the session's own expiry (counted from Done) stops the work after the piece
    already in the model, and nothing of that dictation is typed or kept in History.
 7. The speech model's first load after its download compiles it for the device, and nobody has timed that on an
@@ -341,6 +344,7 @@ Each line has `t` (milliseconds of system uptime, the clock of touch timestamps)
 | `history` | chars | a recent dictation typed again from the keyboard |
 | `kt` | kind (key, delete, pick, swipe-apply, emoji), engine, bar, bold, ms (the whole handling) | the keyboard handled an edit |
 | `drawn` | kind, fromLift and fromEdit (ms from the finger lift, if known, and the start of handling to when iOS estimates the keyboard's change appears), spare (ms left before the update's deadline, below 0 when late), updates and missed (all updates and the late ones since the last `drawn`) | UIKit drew one or more edits, timed from the first. For consecutive `drawn` lines in one opening more than 40 and less than 450 ms apart, `kb_log_report.py` divides the second line's update count by the gap in seconds. This measures UIKit updates, not when the app shows the letter |
+| `speech-timing` | run_s (start uptime), keyboard (1 for the keyboard, 0 for the app); load_wait_ms after Done; for each decode, first (1 after a load), idle_s since load or last decode, decode_ms | Match each wait to the predictions for that dictation, including pieces decoded while recording. Numbers only, no text or audio. |
 | `storage` | why (loaded, shown, keyboard), model, load_s and loaded_before (on a load), freed_bytes (total space cleared before and after loading), finished_removed (previous install's copies cleared at startup), delete_block (why Delete is off), parts (each model's folder and files, MB and dates), copies (Core ML's compiled ones: iOS build, MB, unfinished MB, made, last read) | The app loaded the speech model or showed **Storage**; the keyboard writes its own copies once after dictating by itself. Sizes, dates and model file names only (`StorageLog`, #480) |
 | `dictation-state` | state (idle, needsApp, listening, transcribing, cleaningUp, …) | the keyboard's dictation state changed |
 | `edge-gates` | recognisers (on the keyboard's window; -1 with no window), released (those told not to hold touches back) | the keyboard appeared |

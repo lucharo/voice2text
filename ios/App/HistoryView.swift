@@ -26,6 +26,30 @@ struct HistoryView: View {
   }
 }
 
+/// The same stage as the keyboard, without a ticking counter. The task goes away with the wait.
+struct DictationStatus: View {
+  let progress: DictationProgress
+  @State private var now = Date()
+
+  var body: some View {
+    let label = progress.label(at: now)
+    HStack(spacing: 6) {
+      ProgressView()
+      if !label.isEmpty { Text(label) }
+    }
+    .task(id: progress) {
+      if case .loading(let since, _) = progress {
+        let remaining = DictationProgress.delay - Date().timeIntervalSince(since)
+        if remaining > 0 { try? await Task.sleep(for: .seconds(remaining)) }
+        if !Task.isCancelled { now = Date() }
+      }
+    }
+    .onChange(of: label, initial: true) { _, stage in
+      if !stage.isEmpty { AccessibilityNotification.Announcement(stage).post() }
+    }
+  }
+}
+
 /// A dictation kept as a recording because it was not transcribed (#273): the keyboard closed mid-dictation and iOS
 /// ended it before the text was ready. The app transcribes it as it opens; Transcribe tries again after a failure.
 struct UnfinishedCard: View {
@@ -64,8 +88,8 @@ struct UnfinishedCard: View {
   }
 
   @ViewBuilder private var transcribe: some View {
-    if dictation.resuming == item.id {
-      HStack(spacing: 6) { ProgressView(); Text("Transcribing") }.font(.footnote)
+    if dictation.resuming == item.id, let progress = dictation.resumeProgress {
+      DictationStatus(progress: progress).font(.footnote)
         .accessibilityIdentifier("v2t.history.transcribing")
     } else {
       Button { dictation.transcribeUnfinished(first: item.id) } label: {

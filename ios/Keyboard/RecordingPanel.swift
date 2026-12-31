@@ -100,6 +100,10 @@ final class RecordingPanel: UIView {
   var onCancel: (() -> Void)?
   /// Reads the dictation state now; checked once a second while the panel is up.
   var liveState: (() -> DictationState?)?
+  var liveProgress: (() -> DictationProgress?)?
+  private var progress: DictationProgress?
+  private var announced: String?
+  private var announcementRequest: String?
   /// The waveform's levels and the microphone's name: the keyboard's own while it records by itself (#243), else
   /// what the app writes to the App Group.
   var levelsSource: (() -> [Float]?)?
@@ -206,7 +210,7 @@ final class RecordingPanel: UIView {
 
   /// On iPad, lay the buttons over the keyboard's `bottomRow`; on iPhone, put them in the strip.
   /// `stoppedAt` carries an earlier stop time when reopening in a waiting state for the same request (#170).
-  func show(_ state: DictationState, bottomRow: CGRect, stoppedAt: Date? = nil) {
+  func show(_ state: DictationState, bottomRow: CGRect, stoppedAt: Date? = nil, request: String = "") {
     if isHidden || state != self.state { started = state == .listening ? listeningSinceSource?() ?? Date() : started }
     // a new recording forgets the last wait; Done's own tap re-shows .listening and must keep its time
     if state == .listening {
@@ -215,6 +219,9 @@ final class RecordingPanel: UIView {
       self.stoppedAt = stoppedAt ?? self.stoppedAt ?? Date()
     }
     self.state = state
+    progress = state == .transcribing ? liveProgress?() : nil
+    if state == .listening || request != announcementRequest { announced = nil }
+    announcementRequest = request
     self.bottomRow = bottomRow
     isHidden = false
     let listening = state == .listening
@@ -241,6 +248,7 @@ final class RecordingPanel: UIView {
     stopTimer()
     levels = []
     state = .idle
+    if announcementRequest?.isEmpty != false { announced = nil }
   }
 
   func togglePicker() {
@@ -277,9 +285,11 @@ final class RecordingPanel: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    // A multiline label's sizeToFit wraps at its previous width (often just the recording timer).
+    // Measure the explicit update line break at full width before reserving room for Cancel.
+    status.bounds.size = status.intrinsicContentSize
     if isCompact { layoutStrip(); return }
     let side: CGFloat = 12
-    status.sizeToFit()
     dot.frame = CGRect(x: side + 4, y: 18, width: 8, height: 8)
     status.frame.origin = CGPoint(x: dot.isHidden ? side + 4 : dot.frame.maxX + 6, y: 22 - status.frame.height / 2)
     mic.sizeToFit()
@@ -304,7 +314,6 @@ final class RecordingPanel: UIView {
     let y = stripMidY - size / 2
     done.frame = CGRect(x: bounds.maxX - side - size, y: y, width: size, height: size)
     cancel.frame = CGRect(x: (done.isHidden ? bounds.maxX - side : done.frame.minX - gap) - size, y: y, width: size, height: size)
-    status.sizeToFit()
     mic.sizeToFit()
     // the timer, and under it the tappable microphone while listening; the waveform takes the rest of the strip
     let twoLines = !mic.isHidden && mic.attributedTitle(for: .normal) != nil
@@ -331,19 +340,35 @@ final class RecordingPanel: UIView {
       onStateChange?(live)
       return
     }
-    if ticks % 30 == 0 { refreshMicrophone() }  // the input can change mid-dictation (a headset plugged in)
+    if ticks % 30 == 0 {
+      refreshMicrophone()  // the input can change mid-dictation (a headset plugged in)
+      if state == .transcribing { progress = liveProgress?() }  // recover a missed Darwin notification
+    }
     if state == .listening {
       if preview { levels = Self.fakeLevels(Date().timeIntervalSince(started)) } else if let read = levelsSource?() ?? DictationChannel.readLevels() { levels = read }
       let s = Int(Date().timeIntervalSince(started))
+      status.numberOfLines = 1
       status.text = String(format: "%d:%02d", s / 60, s % 60)
       status.accessibilityLabel = nil
       status.accessibilityValue = nil
     } else {
-      let elapsed = Date().timeIntervalSince(stoppedAt ?? Date())
-      status.text = state.waitingLabel(elapsed: elapsed)
-      // VoiceOver gets the stage as the label and the time as the value, read when it lands there
-      status.accessibilityLabel = state.waitingLabel
-      status.accessibilityValue = DictationState.seconds(elapsed, locale: .current)
+      let now = Date()
+      let label = progress?.label(at: now) ?? state.waitingLabel
+      let since: Date?
+      switch progress {
+      case .transcribing(let start): since = start
+      case .loading, .finishing: since = nil
+      case nil: since = stoppedAt  // cleanup or an older app
+      }
+      let elapsed = since.map { now.timeIntervalSince($0) }
+      status.numberOfLines = label.contains("\n") ? 2 : 1
+      status.text = elapsed.map { state.waitingLabel(elapsed: $0) } ?? label
+      status.accessibilityLabel = label
+      status.accessibilityValue = elapsed.map { DictationState.seconds($0, locale: .current) }
+      if !label.isEmpty, label != announced {
+        announced = label
+        UIAccessibility.post(notification: .announcement, argument: label)
+      }
     }
     setNeedsLayout()
   }

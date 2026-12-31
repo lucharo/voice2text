@@ -30,6 +30,9 @@ public actor SpeechEngine {
   public private(set) var state: State = .notDownloaded
   /// Bumped by unload(): work that awaited across it finds the number changed and drops its result.
   private var generation = 0
+  private var languageLoad: (language: String, work: Task<any SpeechBackend, Error>)?
+  private var lastUse = ContinuousClock.now
+  private var firstDecode = true
 
   /// `modelsDirectory`: where the model's files live (see `modelsDirectory(appGroup:)` to share them between the
   /// apps of one App Group); nil keeps FluidAudio's default. `ModelStore.forDevice` takes the same folder. A
@@ -54,6 +57,8 @@ public actor SpeechEngine {
     state = .loading
     do {
       loaded = try await load(language: language, allowDownload: allowDownload, progress: progress)
+      lastUse = .now
+      firstDecode = true
       state = .ready
     } catch {
       state = .failed(error.localizedDescription)
@@ -75,6 +80,7 @@ public actor SpeechEngine {
   public func unload() {
     generation += 1  // a language reload already under way must not attach its model afterwards
     loaded = nil
+    languageLoad = nil
     state = .notDownloaded
   }
 
@@ -131,14 +137,59 @@ public actor SpeechEngine {
     }
   }
 
+  /// Most models take any language. A language-specific model may still be loading for a live piece at Done.
+  public func isLoaded(for language: String) async -> Bool { loaded?.isLoaded(for: language) == true }
+
+  /// Join a language load already started by a live piece instead of compiling the same model twice.
+  public func prepareLanguage(_ language: String) async throws {
+    _ = try await model(for: language)
+  }
+
+  private func model(for language: String) async throws -> any SpeechBackend {
+    guard state == .ready, let loaded else { throw EngineError.notReady }
+    if loaded.isLoaded(for: language) { return loaded }
+    let started = generation
+    let work: Task<any SpeechBackend, Error>
+    if let languageLoad, languageLoad.language == language {
+      work = languageLoad.work
+    } else {
+      work = Task {
+        guard started == generation else { throw EngineError.notReady }
+        return try await load(language: language, allowDownload: false) { _ in }
+      }
+      languageLoad = (language, work)
+    }
+    defer { if languageLoad?.work == work { languageLoad = nil } }
+    let model = try await work.value
+    guard started == generation else { throw EngineError.notReady }
+    if languageLoad?.work == work {
+      self.loaded = model
+      firstDecode = true
+      lastUse = .now
+    }
+    return model
+  }
+
+  /// Timing of one prediction, excluding model loading. No audio or text.
+  public struct DecodeTiming: Sendable {
+    public let first: Bool
+    public let idle: Duration
+    public let elapsed: Duration
+  }
+
   /// 16 kHz mono samples to text.
   public func transcribe(_ samples: [Float], language: String) async throws -> String {
-    guard state == .ready, var model = loaded else { throw EngineError.notReady }  // unloaded (deleted): never reload from files
-    if !model.isLoaded(for: language) {
-      let started = generation
-      model = try await load(language: language, allowDownload: false) { _ in }
-      guard started == generation else { throw EngineError.notReady }  // unloaded meanwhile
-      loaded = model
+    try await transcribe(samples, language: language, report: { _ in })
+  }
+
+  public func transcribe(_ samples: [Float], language: String, report: @Sendable (DecodeTiming) -> Void) async throws -> String {
+    let model = try await model(for: language)
+    let start = ContinuousClock.now, first = firstDecode, idle = start - lastUse
+    firstDecode = false
+    defer {
+      let end = ContinuousClock.now
+      lastUse = end
+      report(DecodeTiming(first: first, idle: idle, elapsed: end - start))
     }
     return try await model.transcribe(samples, language: language)
   }

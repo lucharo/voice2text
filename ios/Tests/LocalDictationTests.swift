@@ -150,8 +150,14 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     while !(await speech.loadIsHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
     try await Task.sleep(for: .milliseconds(300))  // past the tail: transcribing, waiting on the load
     let waiting = (d.state, box.texts)
+    #expect(d.progress?.label(at: Date().addingTimeInterval(2)) == "Loading model…")
+    await speech.holdTheNextDecode()
     await speech.releaseLoad()
+    while !(await speech.decodeIsHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(d.progress?.label(at: Date()) == "Transcribing…")
+    await speech.releaseDecode()
     try await waitUntilIdle(d)
+    #expect(d.progress == nil)
 
     #expect(waiting.0 == .transcribing)
     #expect(waiting.1 == [])
@@ -168,6 +174,7 @@ final class KeyboardMic: AudioSource, @unchecked Sendable {
     try await Task.sleep(for: .milliseconds(300))
     d.cancel()
     let afterCancel = d.state
+    #expect(d.progress == nil)
     await speech.releaseLoad()
     try await Task.sleep(for: .milliseconds(300))
 

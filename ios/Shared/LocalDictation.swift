@@ -12,6 +12,7 @@ import V2TSpeech
   private let language: () -> String
   private var loading: Task<Void, Error>?
   private(set) var isReady = false
+  var afterUpdate: Bool { SpeechLoadVersion(model: speech.rawValue).afterUpdate(in: defaults) }
   private(set) var failed = false
   /// How long the load took, for the debug log; nil until it ends.
   private(set) var loadSeconds: Double?
@@ -48,6 +49,7 @@ import V2TSpeech
       defer { self?.endReading() }
       do {
         try await model.prepare(language: language, allowDownload: false) { _ in }
+        if let self { SpeechLoadVersion(model: self.speech.rawValue).loaded(in: defaults) }
         self?.isReady = true
         self?.loadSeconds = (ContinuousClock.now - started).seconds
         onLoaded()
@@ -161,8 +163,15 @@ import V2TSpeech
   /// The choice this recording is capturing from, so reselecting the same choice never restarts capture (#248).
   private var activeChoice: MicrophoneChoice?
 
-  private(set) var state: DictationState = .idle { didSet { if state != oldValue { onState?(state) } } }
+  private(set) var progress: DictationProgress?
+  private(set) var state: DictationState = .idle {
+    didSet {
+      if state != .transcribing { progress = nil }
+      if state != oldValue { onState?(state) }
+    }
+  }
   var onState: ((DictationState) -> Void)?
+  var makeTrace: (() -> SpeechTrace?)?
   /// The finished text, once, for the field the user was in when they stopped.
   var onText: ((String) -> Void)?
   /// The dictation ended with nothing to type (silence, or a stray tap): its report is ready for the debug log.
@@ -253,7 +262,10 @@ import V2TSpeech
     source.begin()
     sourceOpen = true
     let language = currentLanguage, model = speech.model, speech = speech
-    live = LiveTranscription(source: source, isReady: { speech.isReady }) { try await model.transcribe($0, language: language) }
+    let trace = makeTrace?()
+    live = LiveTranscription(source: source, isReady: { speech.isReady }, trace: trace) { samples in
+      try await model.transcribe(samples, language: language) { trace?.decoded($0) }
+    }
     liveCleanup = nil
     if let cleaner = cleaner() {
       dictionary.reload()
@@ -297,6 +309,7 @@ import V2TSpeech
     guard state == .listening else { return }
     stopMeter()
     let stoppedAt = ContinuousClock.now
+    progress = speech.isReady ? .finishing : .loading(since: Date(), afterUpdate: speech.afterUpdate)
     state = .transcribing
     let id = generation, live = live, liveCleanup = liveCleanup, language = currentLanguage, held = stoppedAt - startedAt
     self.live = nil
@@ -412,14 +425,25 @@ import V2TSpeech
     let waitStarted = ContinuousClock.now
     do {
       try await speech.ready()
+      if !(await speech.model.isLoaded(for: language)) {
+        guard id == generation, !Task.isCancelled else { live?.abandon(); return }
+        progress = .loading(since: Date(), afterUpdate: false)
+        onState?(state)
+        try await speech.model.prepareLanguage(language)
+      }
     } catch {
       live?.abandon()
       // the recording stays in History, unfinished, for the app to transcribe
       if id == generation { onError?(kept == nil ? "Couldn't load the speech model: open v2t to check it." : Self.keptMessage) }
       return
     }
-    let loadWait = (ContinuousClock.now - waitStarted).seconds
+    let wait = ContinuousClock.now - waitStarted
+    live?.trace?.waited(wait)
+    let loadWait = wait.seconds
     guard id == generation, !Task.isCancelled else { live?.abandon(); return }
+    let decodeStarted = ContinuousClock.now
+    progress = .transcribing(since: Date())
+    onState?(state)
     do {
       let raw: String
       var pieces = 0
@@ -430,7 +454,7 @@ import V2TSpeech
       } else {
         raw = try await speech.model.transcribe(samples, language: language)
       }
-      let speechTime = ContinuousClock.now - stoppedAt
+      let speechTime = ContinuousClock.now - decodeStarted
       var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
       guard id == generation, !Task.isCancelled else { return }
       guard !text.isEmpty else { discard(kept); nothingTyped(loadWait); return }

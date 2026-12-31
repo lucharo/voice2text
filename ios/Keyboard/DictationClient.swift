@@ -33,6 +33,11 @@ import UIKit
     return DictationState(rawValue: defaults.string(forKey: DictationChannel.stateKey) ?? "") ?? .needsApp
   }
 
+  var progress: DictationProgress? {
+    if let local, local.isActive { return local.progress }
+    return DictationProgress.read(request: requestId, from: defaults)
+  }
+
   func attach() {
     observer = DictationChannel.observe(DictationChannel.changed) { [weak self] in self?.changed() }
     changed()  // a result that finished while the keyboard was away (the user was in the v2t app)

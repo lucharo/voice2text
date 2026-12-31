@@ -29,6 +29,9 @@ struct Dictation {
     var early = EarlyCleanup(), transcriber: PieceTranscriber?
     let speech = await equipment.speech.result
     if case .success(let model) = speech {
+      await equipment.wakeSpeech(model)
+      take.note { $0.speechReadyAt = ProcessInfo.processInfo.systemUptime }
+      if take.isFinished { recorder.say(.transcribing, of: take) }
       await model.favour(settings.favourDictionary ? dictionary?.favoured ?? [] : [])
       transcriber = await follow(with: model, &early)
     } else {
@@ -121,11 +124,11 @@ struct Dictation {
   private func text(of samples: [Float], from transcriber: PieceTranscriber, _ row: inout History.Record) async throws -> String {
     let (text, report) = try await transcriber.finish(samples)
     try Task.checkCancellation()
-    let took = take.sinceFinish
+    let took = take.transcriptionSeconds
     row["streamed"] = .bool(report.piecesWhileRecording > 0 && !report.fellBack)
     row["stt_s"] = Self.rounded(took, 1000)
     log(
-      "Transcribed \(text.count) characters (\(Self.seconds(took)) after release, \(report.piecesWhileRecording) pieces before it"
+      "Transcribed \(text.count) characters (\(Self.seconds(took)) transcribing after release, \(report.piecesWhileRecording) pieces before it"
         + (report.fellBack ? "; a piece failed, so all of it again)" : ")"))
     return text
   }
@@ -156,6 +159,9 @@ struct Dictation {
 
   private func clean(_ raw: String, _ early: EarlyCleanup, _ row: inout History.Record) async throws -> String {
     let model: any CleanupModel
+    // The cleanup model can be loading throughout the speech decode. Only now are we waiting for it.
+    take.note { $0.waitingForCleanup = true }
+    recorder.say(.transcribing, of: take)
     // never pasted as it was heard: the user counts on it being cleaned (#212)
     do { model = try await equipment.cleaner!.value } catch {
       throw Problem(description: "The cleanup model did not load: \(error)")

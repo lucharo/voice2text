@@ -95,8 +95,8 @@ public final class Engine: Sendable {
     (equipment.cleanerName, equipment.cleanerLabel) = (cleanup?.name ?? "", cleanup?.label ?? "")
     (equipment.speechID, equipment.cleanerID) = (speech.id, cleanup?.id ?? "")
     equipment.notice = [speech.notice, cleanup?.notice].compactMap { $0 }.joined(separator: " ")
+    equipment.wakeSpeech = speech.wake
     equipment.wake = { cleans in
-      async let _: Void = { if let model = try? await listener.value { await speech.wake(model) } }()
       if cleans, let cleanup, let model = try? await cleaner?.value { await cleanup.wake(model) }
     }
     return equipment

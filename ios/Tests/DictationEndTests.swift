@@ -9,12 +9,15 @@ import V2TSpeech
 actor StubSpeech: SpeechModel {
   private(set) var decodes: [Int] = []
   private var holdLoad = false
+  private var failLoad = false
+  func failTheLoad() { failLoad = true }
   private var holdDecode = false
   private var gate: CheckedContinuation<Void, Never>?
   private var started: CheckedContinuation<Void, Never>?
 
   func prepare(language: String, allowDownload: Bool, progress: @escaping @Sendable (SpeechEngine.State) -> Void) async throws {
     if holdLoad { holdLoad = false; await hold() }
+    if failLoad { throw StubFailure() }
   }
 
   func unload() {}
@@ -33,6 +36,7 @@ actor StubSpeech: SpeechModel {
   func holdTheNextLoad() { holdLoad = true }
   func holdTheNextDecode() { holdDecode = true }
   /// Returns once the held load or decode has started.
+  var isHeld: Bool { gate != nil }
   func waitUntilHeld() async {
     if gate != nil { return }
     await withCheckedContinuation { started = $0 }
@@ -232,6 +236,76 @@ final class TestClock: @unchecked Sendable {
     expectKeptUnfinished(dictation)
   }
 
+  @Test func aReloadKeepsTheOldWireStateAndStartsTheClockOnlyAtDecode() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech, loadedBefore: true)
+    let version = SpeechLoadVersion(model: dictation.speech.rawValue)
+    #expect(!version.afterUpdate(in: defaults))  // unknown is not an update
+    defaults.set("earlier build", forKey: version.key)
+    defaults.set("one", forKey: DictationChannel.requestIdKey)
+    await speech.holdTheNextLoad()
+    await speech.holdTheNextDecode()
+    let preparation = Task { await dictation.prepareModel() }
+    await speech.waitUntilHeld()
+    dictation.warmUp()
+    dictation.start()
+    dictation.stop()
+    let loading = DictationProgress.loading(since: clock.now, afterUpdate: true)
+    #expect(dictation.progress == loading)
+    #expect(defaults.string(forKey: DictationChannel.stateKey) == "transcribing")
+    #expect(DictationProgress.read(request: "one", from: defaults) == loading)
+    #expect(DictationProgress.read(request: "two", from: defaults) == nil)
+    clock.now.addTimeInterval(8)
+    await speech.release()
+    await preparation.value
+    let deadline = Date().addingTimeInterval(5)
+    while !(await speech.isHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(await speech.decodes.count == 1)
+    #expect(DictationProgress.read(request: "one", from: defaults) == .transcribing(since: clock.now))
+    #expect(!version.afterUpdate(in: defaults))
+    try await releaseAndWaitForTheWork(dictation, speech)
+    #expect(DictationProgress.read(request: "one", from: defaults) == nil)
+    dictation.coolDown()
+  }
+
+  @Test func failedLoadKeepsTheRecordingAndDoesNotMarkTheBuildLoaded() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech, loadedBefore: true)
+    let version = SpeechLoadVersion(model: dictation.speech.rawValue)
+    defaults.set("earlier build", forKey: version.key)
+    await speech.failTheLoad()
+    dictation.warmUp()
+    dictation.start()
+    dictation.stop()
+    try await releaseAndWaitForTheWork(dictation, speech)
+    #expect(version.afterUpdate(in: defaults))
+    #expect(dictation.progress == nil)
+    #expect(await speech.decodes.isEmpty)
+    expectKeptUnfinished(dictation)
+    dictation.coolDown()
+  }
+
+  @Test func expiredLoadCannotOverwriteTheNextRecording() async throws {
+    let speech = StubSpeech()
+    let dictation = try service(speech, loadedBefore: true)
+    await speech.holdTheNextLoad()
+    dictation.warmUp()
+    dictation.start()
+    dictation.stop()
+    await speech.waitUntilHeld()
+    clock.now = try #require(dictation.warmUntil).addingTimeInterval(1)
+    dictation.beat()
+    #expect(dictation.progress == nil)
+    #expect(dictation.state == .needsApp)
+    dictation.warmUp()
+    dictation.start()
+    try await releaseAndWaitForTheWork(dictation, speech)
+    #expect(dictation.state == .listening)
+    #expect(dictation.progress == nil)
+    #expect(await speech.decodes.isEmpty)
+    dictation.coolDown()
+  }
+
   /// Cancel while the dictation waits for the model to load: once it loads, nothing is decoded.
   @Test func cancelWhileTheModelLoadsDecodesNothing() async throws {
     let speech = StubSpeech()
@@ -242,7 +316,9 @@ final class TestClock: @unchecked Sendable {
     dictation.stop()
     await speech.waitUntilHeld()
 
+    #expect(dictation.progress == .loading(since: clock.now, afterUpdate: false))
     dictation.cancelTranscription()
+    #expect(dictation.progress == nil)
     try await releaseAndWaitForTheWork(dictation, speech)
 
     #expect(dictation.state == .idle)

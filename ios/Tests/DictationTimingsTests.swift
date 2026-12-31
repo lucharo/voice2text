@@ -189,6 +189,41 @@ import UIKit
     #expect(timer.stateChanged(to: .transcribing, requestId: "", cancelled: false, at: tReopen) == tReopen)
   }
 
+  @Test func quickLoadsShowOnlyTheSpinnerAndOnlyUpdatesExplainTheWait() {
+    let reload = DictationProgress.loading(since: t0, afterUpdate: false)
+    let update = DictationProgress.loading(since: t0, afterUpdate: true)
+    #expect(reload.label(at: t0.addingTimeInterval(0.9)).isEmpty)
+    #expect(update.label(at: t0).isEmpty)
+    #expect(reload.label(at: t0.addingTimeInterval(1)) == "Loading model…")
+    #expect(update.label(at: t0.addingTimeInterval(1)) == "Loading model…\nFirst time since the update")
+  }
+
+  @Test func compactPanelFitsTheUpdateAndTimesOnlyTheDecode() throws {
+    let panel = RecordingPanel(isCompact: true)
+    panel.frame = CGRect(x: 0, y: 0, width: 320, height: RecordingPanel.stripHeight)
+    defer { panel.stopTimer() }
+    panel.show(.listening, bottomRow: .zero)
+    panel.layoutIfNeeded()  // a narrow recording timer precedes the two-line message
+    let stop = Date().addingTimeInterval(-8)
+    panel.liveProgress = { .loading(since: stop, afterUpdate: true) }
+    panel.show(.transcribing, bottomRow: .zero, stoppedAt: stop)
+    panel.layoutIfNeeded()
+    let status = try #require(panel.subviews.compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "v2t.recording.status" })
+    #expect(status.text == "Loading model…\nFirst time since the update")
+    #expect(status.accessibilityValue == nil)
+    #expect(status.intrinsicContentSize.width <= status.bounds.width)
+    #expect(panel.bounds.contains(status.frame))
+    let decode = Date()
+    panel.liveProgress = { .transcribing(since: decode) }
+    panel.show(.transcribing, bottomRow: .zero, stoppedAt: stop)
+    panel.layoutIfNeeded()
+    #expect(status.accessibilityLabel == "Transcribing…")
+    #expect(status.text?.hasPrefix("Transcribing 0") == true)
+    #expect(status.numberOfLines == 1)
+    #expect(status.intrinsicContentSize.width <= status.bounds.width)
+    #expect(panel.stoppedAt == stop)
+  }
+
   @Test func recordingPanelKeepsEarlierStopTimeWhenReopenedAfterHide() {
     let panel = RecordingPanel(isCompact: true)
     let earlier = Date().addingTimeInterval(-4.2)
