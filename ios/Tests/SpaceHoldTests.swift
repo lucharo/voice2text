@@ -8,6 +8,8 @@ import UIKit
 
   var actions: [KeyAction] = [], cursor = 0, held = 0, typed = ""
   var choices: [DictationPlace] = []
+  var history = 0
+  func keyboardViewHeldMic(_ v: KeyboardView) { history += 1 }
   func keyboardView(_ v: KeyboardView, dictateIn place: DictationPlace) { choices.append(place) }
   func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?, landed: TimeInterval?) { typed += text }
   func keyboardView(_ v: KeyboardView, action: KeyAction) { actions.append(action) }
@@ -20,6 +22,7 @@ import UIKit
   lazy var view: KeyboardView = {
     let layout = KeyboardLayout(width: 402, nextKeyboardKey: false, micKey: .off)
     let v = KeyboardView(layout: layout, spaceDictates: true)
+    v.micHoldOpensHistory = false
     v.frame = CGRect(x: 0, y: SuggestionBar.height, width: layout.width, height: layout.height)
     v.delegate = self
     return v
@@ -194,6 +197,25 @@ import UIKit
     view.touchesEnded([next], with: nil)
     #expect(choices == [.keyboard])
     #expect(view.spaceHint.isHidden && actions.isEmpty && cursor == 0)
+  }
+
+  @Test func micWithOnlyBackgroundDictatesOnReleaseInsteadOfOpeningHistory() async throws {
+    view.setLayout(KeyboardLayout(width: 402, micKey: .right))
+    let f = try press("mic")
+    try await until { held == 1 || history == 1 }
+    #expect(history == 0 && actions.isEmpty && choices.isEmpty)
+    #expect(!view.spaceHint.isHidden && view.spaceHint.frame.maxX <= view.bounds.maxX)
+    view.touchesEnded([f], with: nil)
+    #expect(actions == [.mic] && choices.isEmpty && view.spaceHint.isHidden)
+  }
+
+  @Test func floatingPadMicStillOpensHistoryAndDoesNotDictate() async throws {
+    view.setLayout(KeyboardLayout(width: 402, micKey: .right))
+    view.micHoldOpensHistory = true
+    let f = try press("mic")
+    try await until { held == 1 || history == 1 }
+    view.touchesEnded([f], with: nil)
+    #expect(history == 1 && held == 0 && actions.isEmpty && choices.isEmpty)
   }
 
   @Test func eligibilityLostBeforeAHoldLeavesTheOldSpaceGesture() async throws {

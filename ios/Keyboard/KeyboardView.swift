@@ -13,7 +13,7 @@ import V2TKeyboardCore
   func keyboardView(_ v: KeyboardView, moveCursor by: Int)
   func keyboardViewKeyDown(_ v: KeyboardView)
   func keyboardView(_ v: KeyboardView, dictateIn place: DictationPlace)
-  /// The mic key was held without a choice of recorders (#278).
+  /// The iPad's mic key was held (#278).
   func keyboardViewHeldMic(_ v: KeyboardView)
   /// A held space bar now dictates when the finger lifts (`.mic`), unless it slides first.
   func keyboardViewSpaceWillDictate(_ v: KeyboardView)
@@ -67,6 +67,8 @@ final class KeyboardView: UIView {
     didSet { if oldValue != dictationDefault { updateDictationActions() } }
   }
   var canChooseRecorder: () -> Bool = { true }
+  // A floating iPad keyboard also has the phone layout. Use the device, not the layout.
+  var micHoldOpensHistory = UIDevice.current.userInterfaceIdiom == .pad
   /// How long space is held before letting go dictates: shorter than the cursor's own 0.45 s, which would make every
   /// dictation wait, and over three times the longest of 318 presses of space in real typing logs (104 ms).
   static let dictationHold: TimeInterval = 0.35
@@ -509,12 +511,12 @@ final class KeyboardView: UIView {
         track.timer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
           MainActor.assumeIsolated {
             guard let self, self.arbiter.hold(id, types: false) else { return }
-            guard let place = self.offeredPlace else {
+            if self.micHoldOpensHistory {
               self.delegate?.keyboardViewHeldMic(self)
               return
             }
             guard let track = self.tracks[id], self.tracks.count == 1 else { return }
-            track.releasePlace = place
+            track.releasePlace = self.offeredPlace
             track.dictatesFrom = self.arbiter.points(of: id).last ?? p
             self.delegate?.keyboardViewSpaceWillDictate(self)
             self.showChoices(track)
@@ -642,7 +644,7 @@ final class KeyboardView: UIView {
     lastLift = touch.timestamp
     if logging { logLift(track, touch, mode: mode, path: path, events: events, id: id) }
     apply(events, lifted: (id, track))
-    if track.trackpad || track.releasePlace != nil {
+    if track.trackpad || track.dictatesFrom != nil {
       if track.trackpad { setTrackpad(false) }
       if let action = holdAction(track, touch) {
         if action == .mic, let place = track.releasePlace {
@@ -887,10 +889,7 @@ final class KeyboardView: UIView {
         mark.opacity = dictates ? 1 : 0
       }
       spaceHint.isHidden = !dictates
-      if dictates {
-        if track.releasePlace != nil { showChoices(track) }
-        else { spaceHint.show(words: "Let go to dictate", over: track.key.frame, traits: traitCollection) }
-      }
+      if dictates { showChoices(track) }
     }
   }
 
@@ -914,9 +913,12 @@ final class KeyboardView: UIView {
   }
 
   private func showChoices(_ track: Track) {
-    guard let place = track.releasePlace else { return }
     atOnce {
-      spaceHint.showRecorders(first: place, movedUp: track.movedUp, over: track.key.frame, in: reach, traits: traitCollection)
+      if let place = track.releasePlace {
+        spaceHint.showRecorders(first: place, movedUp: track.movedUp, over: track.key.frame, in: reach, traits: traitCollection)
+      } else {
+        spaceHint.show(words: "Let go to dictate", over: track.key.frame, in: reach, traits: traitCollection)
+      }
     }
   }
 
@@ -1002,15 +1004,16 @@ final class PreviewLayer: CALayer {
     isHidden = false
   }
 
-  /// Words over a held space bar, clear of the finger that covers it.
-  func show(words: String, over key: CGRect, traits: UITraitCollection) {
+  /// The single-recorder hint stays on screen even over a mic key near the edge.
+  func show(words: String, over key: CGRect, in reach: CGRect, traits: UITraitCollection) {
     cells.forEach { $0.removeFromSuperlayer() }
     cells = []
     mark.isHidden = true
     text.isHidden = false
     let font = UIFont.systemFont(ofSize: 17, weight: .semibold)
     let w = ceil((words as NSString).size(withAttributes: [.font: font]).width) + 32, h: CGFloat = 44
-    frame = CGRect(x: key.midX - w / 2, y: key.minY - h - 10, width: w, height: h)
+    let x = max(6, min(reach.maxX - w - 6, key.midX - w / 2))
+    frame = CGRect(x: x, y: key.minY - h - 10, width: w, height: h)
     shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadius).cgPath
     backgroundColor = Palette.key.resolvedColor(with: traits).cgColor
     text.contentsScale = UIScreen.main.scale
