@@ -17,9 +17,9 @@ enum SpokenQuotes {
   private static let tellers = sayers.union(set("i ask asks asked asking reply replies replied like"))
   /// After "a quote" or "the quote", these make it an ordinary word: "a quote for the roof".
   private static let nounFollowers = set("for from of on about by in at to is was and or that")
-  /// What talk about the words says before "unquote", where no quotation ends: "say quote and then unquote", "it closes
-  /// when I say unquote".
-  private static let talk = #"\b(?:(?:and|or|then)(?: the)?|instead of|(?:when|if|once|until|then|and) \w+ sa(?:y|ys|id)|(?:and|then|by|to) say(?:ing)?)$"#
+  /// What talk about the words says before "unquote", where hardly a quotation ends: "say quote and then unquote", "it
+  /// closes when I say unquote".
+  private static let talk = #"\b(?:(?:and|or)(?: the)?|(?<!\bnow )and then|^then|instead of|(?:when|if|once|until|then|and) \w+ sa(?:y|ys|id)|(?:and|then|by|to) say(?:ing)?)$"#
 
   private static func quoteBetween(_ text: String) -> String {
     let ns = text as NSString
@@ -35,7 +35,7 @@ enum SpokenQuotes {
         let between = ns.substring(with: NSRange(location: start, length: match.range.location - start))
         guard between.range(of: #"^[.,:]?[ \t]+\S.*[ \t]$"#, options: .regularExpression) != nil,
           words(between).joined(separator: " ").range(of: talk, options: .regularExpression) == nil else { continue }
-        var said = between.replacingOccurrences(of: #"^[.,:]?[ \t]+|,?[ \t]+$"#, with: "", options: .regularExpression)
+        var said = between.replacingOccurrences(of: #"^[.,:]?[ \t]+|(?<=\S),?[ \t]+$"#, with: "", options: .regularExpression)
         let before = ns.substring(to: opener.location), after = ns.substring(from: end), hasStop = after.first == "."
         // by the speech model, around it all or around what is quoted
         let isMarked = isMark(before.last) && isMark((hasStop ? after.dropFirst() : after[...]).first) || isMark(said.first) && isMark(said.last)
@@ -48,19 +48,19 @@ enum SpokenQuotes {
         }
         out += ns.substring(with: NSRange(location: done, length: opener.location - done)) + quote + (isMarked ? said : "\"\(said)\"")
         // one full stop where the quotation has its own
-        done = end + (hasStop && ".?!".contains(said.last!) ? 1 : 0)
+        done = end + (hasStop && said.last.map(".?!".contains) == true ? 1 : 0)
       default: continue  // "quote unquote" is for `quoteNext`
       }
     }
     return out + ns.substring(from: done)
   }
 
-  /// The "quote" that opens what "unquote" closes: the last one, for a short quotation is the safer guess, unless it is
-  /// an ordinary word in a quotation that surely started earlier ("she said quote I need a quote today unquote").
+  /// The "quote" that opens what "unquote" closes: the one after a word such as "said", whatever "quote" comes later
+  /// ("she said quote I need a quote today unquote"), else the last, unless that is an ordinary word.
   private static func opener(among quotes: [NSRange], in text: NSString) -> NSRange? {
     func before(_ quote: NSRange) -> String { words(text.substring(to: quote.location)).last ?? "" }
-    guard let last = quotes.last, kind(before(last)) == .article || before(last) == "this" else { return quotes.last }
     if let told = quotes.last(where: { tellers.contains(before($0)) }) { return told }
+    guard let last = quotes.last, kind(before(last)) == .article || before(last) == "this" else { return quotes.last }
     let next = words(text.substring(from: last.location + last.length)).first ?? ""
     return nounFollowers.contains(next) ? nil : last
   }

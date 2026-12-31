@@ -61,11 +61,11 @@ public struct UserDictionary: Sendable {
     DictionaryText.finish(text, replacements)
   }
 
-  /// `text` with the quotation marks said aloud written already, unless `apply` would then write something else, as when
-  /// a replacement is for "quote unquote" itself or for words that a mark comes between.
+  /// `text` with the quotation marks said aloud written already. Where a mark would come between words to replace, or
+  /// they are "quote unquote" itself, they are replaced too. `apply` must still write what it would without this.
   public func quoted(_ text: String) -> String {
-    let marked = SpokenQuotes.write(SpelledAcronyms.join(text))
-    return apply(to: marked).text == apply(to: text).text ? marked : text
+    let finished = apply(to: text).text
+    return [SpokenQuotes.write(SpelledAcronyms.join(text)), finished].first { apply(to: $0).text == finished } ?? text
   }
 
   /// Unreadable text is an error, never an empty dictionary: `change` would write that over the user's words.

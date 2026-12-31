@@ -74,6 +74,9 @@ import Testing
     ("she said quote I need a quote for the roof unquote", "she said \"I need a quote for the roof\""),
     ("she said that quote in my view it works unquote", "she said that \"in my view it works\""),
     ("she said quote I need a quote urgently unquote", "she said \"I need a quote urgently\""),
+    ("she said quote I will quote you unquote", "she said \"I will quote you\""),
+    ("she said quote now and then unquote", "she said \"now and then\""),
+    ("quote , unquote. Then", "\",\". Then"),
     ("get a price quote, and the quote cheap unquote tiles", "get a price quote, and the \"cheap\" tiles"),
     ("she said quote\nthe quote cheap unquote tiles", "she said quote\nthe \"cheap\" tiles"),
     ("replace quote a unquote with quote the unquote", "replace \"a\" with \"the\""),
@@ -95,7 +98,7 @@ import Testing
     "the quote unquote thing", "the words quote unquote stay", "when I say quote unquote, marks appear",
     "he wrote \"quote unquote\"", "he wrote \"quote unquote\" in the box", "he wrote \"quote unquote\" twice",
     "\"quote unquote is wrong\"", "it puts quote unquote back",
-    "I say quote and then unquote", "say quote and unquote", "say quote, the words and the unquote", "it writes quote instead of unquote", "it is called unquote", "between \"quote\" and then \"unquote\"", "write \"quote\" hello \"unquote\"",
+    "I say quote and then unquote", "say quote and unquote", "say quote then unquote", "say quote, the words and the unquote", "it writes quote instead of unquote", "it is called unquote", "between \"quote\" and then \"unquote\"", "write \"quote\" hello \"unquote\"",
     "a quote for the roof, unquote", "this quote is fine, unquote", "say quote one\ntwo unquote",
     "I said quote, and it waits until I say unquote", "start with quote and end by saying unquote", "quote\nwe ship it unquote",
     // nothing after it that can be quoted
@@ -105,13 +108,15 @@ import Testing
     #expect(SpokenQuotes.write(said) == said)
   }
 
-  @Test func quotesBeforeStrictCleanupUnlessAReplacementNeedsTheWords() {
+  @Test func quotesBeforeStrictCleanup() {
     let dictionary = UserDictionary("quick fix now => hotfix\nkettle => Kettle\n")
-    let twice = "quick fix now and the quote unquote quick fix now"  // only one of them is kept from being replaced
-    #expect(dictionary.quoted(twice) == twice)
+    let twice = "quick fix now and the quote unquote quick fix now"  // marks alone would keep the second from being replaced
+    #expect(dictionary.quoted(twice) == "hotfix and the \"hotfix\"")
     #expect(dictionary.quoted("the quote unquote C L I and quote unquote kettle") == "the \"CLI\" and \"kettle\"")
-    #expect(dictionary.quoted("the quote unquote quick fix now") == "the quote unquote quick fix now")
-    #expect(UserDictionary("quote unquote => so-called").quoted("a quote unquote kettle") == "a quote unquote kettle")
+    #expect(UserDictionary("quote unquote => so-called").quoted("a quote unquote kettle") == "a so-called kettle")
+    // replaced here, it would be replaced again after cleanup
+    let growing = UserDictionary("quick fix now => hotfix, a quick fix now")
+    #expect(growing.quoted("the quote unquote quick fix now") == "the quote unquote quick fix now")
   }
 
   @Test func quotesWhatTheDictionaryWrites() {
