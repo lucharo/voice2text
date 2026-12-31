@@ -52,6 +52,25 @@ import V2TCore
     }
   }
 
+  @Test func strictCleanupGetsALongQuotationWhole() async throws {
+    try await withDesk { desk in
+      var settings = Settings()
+      settings.mode = "strict"
+      desk.use(desk.equipment(settings))
+      try await desk.reaches("idle")
+      try await desk.hold()
+      desk.microphone.send(speech(opening...opening) + speech(1...21))
+      try await eventually("the words so far") { desk.status["words"] != nil }
+      desk.microphone.send(speech(closing...closing))
+      desk.hand.release()
+      try await desk.reaches("idle")
+      let given = "so she said \"it goes on. \(text(1...21)) it ends here\"."
+      #expect(await desk.cleaner.asked.joined(separator: " ") == given)
+      #expect(desk.mac.pasted == [given.replacingOccurrences(of: "so this", with: "So this")])
+      try desk.expect(["streamed": true])
+    }
+  }
+
   @Test func writesAndCleansALongOneWhileItIsSaid() async throws {
     try await withDesk { desk in
       try await desk.hold()

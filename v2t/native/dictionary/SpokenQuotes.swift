@@ -9,39 +9,60 @@ enum SpokenQuotes {
 
   // MARK: "quote X unquote"
 
-  /// "a quote for the roof", which opens no quotation and may be in one.
-  private static let noun = #"(?<=\b(?:an?|the|this|my|your|his|her|our|their)[ \t])quote(?=[ \t]+(?:for|from|of|on|about|by|in|at|to|is|was|and|or|that)\b)"#
-  private static let between = try! NSRegularExpression(pattern:
-    #"(?<![\w'’-])(?!\#(noun))(quote)[.,:]?[ \t]+((?:\#(noun)|(?!\b(?:un)?quote\b).)+?),?[ \t]+unquote(?![\w'’-])(\.?)"#,
-    options: .caseInsensitive)
+  private static let marker = try! NSRegularExpression(
+    pattern: #"\n|(?<![\w'’-])(?:quote,?[ -]unquote|quote|unquote)(?![\w'’-])"#, options: .caseInsensitive)
   /// Before "quote", these make it the sentence's own verb: "and I quote we ship it unquote" keeps it.
   private static let quoters = set("i we to me")
+  /// Before "quote", these say that a quotation starts, whatever "quote" comes in it.
+  private static let tellers = sayers.union(set("i ask asks asked asking reply replies replied like"))
+  /// After "a quote" or "the quote", these make it an ordinary word: "a quote for the roof".
+  private static let nounFollowers = set("for from of on about by in at to is was and or that")
   /// What talk about the words says before "unquote", where no quotation ends: "say quote and then unquote", "it closes
   /// when I say unquote".
-  private static let talk = #"\b(?:(?:and|or|then)(?: the| an?)?|instead of|(?:when|if|once|until|then|and) \w+ sa(?:y|ys|id)|(?:and|then|by|to) say(?:ing)?)$"#
+  private static let talk = #"\b(?:(?:and|or|then)(?: the)?|instead of|(?:when|if|once|until|then|and) \w+ sa(?:y|ys|id)|(?:and|then|by|to) say(?:ing)?)$"#
 
   private static func quoteBetween(_ text: String) -> String {
     let ns = text as NSString
-    var out = "", done = 0
-    for match in between.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-      var quote = ns.substring(with: match.range(at: 1)), said = ns.substring(with: match.range(at: 2))
-      if words(said).joined(separator: " ").range(of: talk, options: .regularExpression) != nil { continue }
-      let before = ns.substring(to: match.range.location), after = ns.substring(from: match.range.location + match.range.length)
-      // by the speech model, around it all or around what is quoted
-      let isMarked = isMark(before.last) && isMark(after.first) || isMark(said.first) && isMark(said.last)
-      if quoters.contains(words(before).last ?? "") {
-        quote += ", "
-      } else {
-        if quote.first == "Q" { said = capitalised(said) }
-        quote = ""
+    var out = "", done = 0, quotes: [NSRange] = []
+    for match in marker.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+      switch ns.substring(with: match.range).lowercased() {
+      case "quote": quotes.append(match.range)
+      case "\n": quotes = []
+      case "unquote":
+        defer { quotes = [] }
+        guard let opener = opener(among: quotes, in: ns) else { continue }
+        let start = opener.location + opener.length, end = match.range.location + match.range.length
+        let between = ns.substring(with: NSRange(location: start, length: match.range.location - start))
+        guard between.range(of: #"^[.,:]?[ \t]+\S.*[ \t]$"#, options: .regularExpression) != nil,
+          words(between).joined(separator: " ").range(of: talk, options: .regularExpression) == nil else { continue }
+        var said = between.replacingOccurrences(of: #"^[.,:]?[ \t]+|,?[ \t]+$"#, with: "", options: .regularExpression)
+        let before = ns.substring(to: opener.location), after = ns.substring(from: end), hasStop = after.first == "."
+        // by the speech model, around it all or around what is quoted
+        let isMarked = isMark(before.last) && isMark((hasStop ? after.dropFirst() : after[...]).first) || isMark(said.first) && isMark(said.last)
+        var quote = ns.substring(with: opener)
+        if quoters.contains(words(before).last ?? "") {
+          quote += ", "
+        } else {
+          if quote.first == "Q" { said = capitalised(said) }
+          quote = ""
+        }
+        out += ns.substring(with: NSRange(location: done, length: opener.location - done)) + quote + (isMarked ? said : "\"\(said)\"")
+        // one full stop where the quotation has its own
+        done = end + (hasStop && ".?!".contains(said.last!) ? 1 : 0)
+      default: continue  // "quote unquote" is for `quoteNext`
       }
-      // one full stop where the quotation has its own
-      let stop = ".?!".contains(said.last!) ? "" : ns.substring(with: match.range(at: 3))
-      out += ns.substring(with: NSRange(location: done, length: match.range.location - done))
-      out += quote + (isMarked ? said : "\"\(said)\"") + stop
-      done = match.range.location + match.range.length
     }
     return out + ns.substring(from: done)
+  }
+
+  /// The "quote" that opens what "unquote" closes: the last one, for a short quotation is the safer guess, unless it is
+  /// an ordinary word in a quotation that surely started earlier ("she said quote I need a quote today unquote").
+  private static func opener(among quotes: [NSRange], in text: NSString) -> NSRange? {
+    func before(_ quote: NSRange) -> String { words(text.substring(to: quote.location)).last ?? "" }
+    guard let last = quotes.last, kind(before(last)) == .article || before(last) == "this" else { return quotes.last }
+    if let told = quotes.last(where: { tellers.contains(before($0)) }) { return told }
+    let next = words(text.substring(from: last.location + last.length)).first ?? ""
+    return nounFollowers.contains(next) ? nil : last
   }
 
   // MARK: "quote unquote X"
@@ -70,7 +91,7 @@ enum SpokenQuotes {
   }
   private static let kinds: [(Kind, Set<String>)] = [
     (.filler, set("um uh er erm ah hmm mm")),
-    (.article, set("the a an my your his our their its")),
+    (.article, set("the a an my your his her our their its")),
     (.adverb, set("""
       just not no very really too so more most less even only also still already yet now then again here there today \
       tomorrow yesterday right well maybe perhaps anyway instead either never always ahead together last next ago

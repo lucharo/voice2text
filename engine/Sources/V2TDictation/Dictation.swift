@@ -101,7 +101,9 @@ struct Dictation {
       if decoded > settled {
         (settled, shown) = (decoded, decoded)
         recorder.say(.recording, of: take, partial: texts.joined(separator: " "))
-        if cleans, let segment = early.stream.next(pieces: texts) { await early.clean(segment, with: self) }
+        // strict cleanup must be given a quotation said aloud whole (`clean(_:as:_:)`), so then the rest is cleaned at the end
+        let mayQuote = settings.cleanupMode == .strict && texts.contains { $0.lowercased().contains("quote") }
+        if cleans, !mayQuote, let segment = early.stream.next(pieces: texts) { await early.clean(segment, with: self) }
       } else if equipment.previews, !take.isFinished, given - shown >= step {  // after that the text itself waits for it
         shown = given
         if let rest = try? await model.transcribe(take.audio(from: settled)) {

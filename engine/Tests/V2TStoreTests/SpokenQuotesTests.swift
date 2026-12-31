@@ -73,7 +73,12 @@ import Testing
     ("she said quote \"hello\" unquote", "she said \"hello\""),
     ("she said quote I need a quote for the roof unquote", "she said \"I need a quote for the roof\""),
     ("she said that quote in my view it works unquote", "she said that \"in my view it works\""),
+    ("she said quote I need a quote urgently unquote", "she said \"I need a quote urgently\""),
+    ("get a price quote, and the quote cheap unquote tiles", "get a price quote, and the \"cheap\" tiles"),
+    ("she said quote\nthe quote cheap unquote tiles", "she said quote\nthe \"cheap\" tiles"),
     ("replace quote a unquote with quote the unquote", "replace \"a\" with \"the\""),
+    ("she said \"quote hello unquote.\"", "she said \"hello.\""),
+    ("she said quote hello unquote and later unquote", "she said \"hello\" and later unquote"),
     ("quote yes unquote and quote no unquote", "\"yes\" and \"no\""),
     ("the quote unquote quick fix is quote done unquote", "the \"quick fix\" is \"done\""),
   ]) func quotesWhatIsBetween(said: String, written: String) {
@@ -90,7 +95,8 @@ import Testing
     "the quote unquote thing", "the words quote unquote stay", "when I say quote unquote, marks appear",
     "he wrote \"quote unquote\"", "he wrote \"quote unquote\" in the box", "he wrote \"quote unquote\" twice",
     "\"quote unquote is wrong\"", "it puts quote unquote back",
-    "I say quote and then unquote", "say quote and unquote", "say quote, the words and the unquote", "it writes quote instead of unquote", "it is called unquote", "a quote for the roof, unquote",
+    "I say quote and then unquote", "say quote and unquote", "say quote, the words and the unquote", "it writes quote instead of unquote", "it is called unquote", "between \"quote\" and then \"unquote\"", "write \"quote\" hello \"unquote\"",
+    "a quote for the roof, unquote", "this quote is fine, unquote", "say quote one\ntwo unquote",
     "I said quote, and it waits until I say unquote", "start with quote and end by saying unquote", "quote\nwe ship it unquote",
     // nothing after it that can be quoted
     "it is quote unquote", "it is quote unquote um", "it is quote unquote the", "it is quote unquote of the best kind",

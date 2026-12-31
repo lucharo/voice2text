@@ -38,12 +38,14 @@ func speech(_ sentences: ClosedRange<Int>) -> [Float] {
 func level(_ n: Int) -> Float { 0.1 + Float(n) / 100 }
 /// The one that says the wake phrase.
 let wakePhrase = -3
-/// The one with quotation marks said aloud.
-let quoting = -2
+/// The one with quotation marks said aloud, and those that open and close a long quotation.
+let quoting = -2, opening = -1, closing = -4
 func sentence(_ n: Int) -> String {
   switch n {
   case wakePhrase: "dictate,"
   case quoting: "so this is the quote unquote quick fix."
+  case opening: "so she said quote it goes on."
+  case closing: "it ends here unquote."
   default: "so this is sentence \(n) of all the ones said."
   }
 }
