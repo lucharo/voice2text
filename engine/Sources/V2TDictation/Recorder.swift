@@ -20,6 +20,8 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   let folder: StoreFolder, history: History, recordings: Recordings
 
   private var equipment: Equipment, isLoading = (speech: false, cleaner: false)
+  private var loads: SpeechLoads
+  private var firstSinceUpdate = false
   private(set) var wake: WakeListener!
   private var waking = WakeListener.State.off
   private var take: Take? {
@@ -48,6 +50,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     self.reloadable = reloadable
     (self.equipment, self.folder, self.microphone, self.desktop, self.keys) = (equipment, folder, microphone, desktop, keys)
     history = History(in: folder, version: version)
+    loads = SpeechLoads(folder: folder, version: version)
     recordings = Recordings(in: folder)
     cutOff = Unfinished.left(in: folder)
     live = LiveStatus(in: folder)
@@ -101,7 +104,10 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
           guard equipment.speech == speech else { return }
           (isLoading.speech, equipment.speechFailed) = (false, problem != nil)
           loaded(problem.map { "The speech model did not load: \($0)" })
-          if problem == nil { recover() }
+          if problem == nil {
+            loads.loaded(equipment.speechID)
+            recover()
+          }
         }
       }
       Task {
@@ -124,7 +130,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   /// The state while `take` waits for one of its own models to load.
   private var loadingState: String? {
     guard state == .transcribing, let take, let inUse else { return nil }
-    if isLoading.speech, inUse.speech == equipment.speech { return "loading-stt" }
+    if take.facts.speechReadyAt == nil { return "loading-stt" }
     if isLoading.cleaner, inUse.cleaner == equipment.cleaner, inUse.cleans(take.app) { return "loading-cleanup" }
     return nil
   }
@@ -297,6 +303,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     let facts = take.facts
     if facts.isUnheard || facts.switchedTo != nil { moved(take, to: facts.isUnheard ? nil : facts.switchedTo) }
     inUse = equipment
+    firstSinceUpdate = isLoading.speech && loads.afterUpdate(equipment.speechID)
     writing = Task(priority: .userInitiated) { [self, equipment] in await write(take, with: equipment) }
     if equipment.settings.recordingsKept > 0 || equipment.settings.saveHistory {
       take.save(to: Unfinished(in: folder))
@@ -377,15 +384,20 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
     (state, problem) = (isStopping ? .stopping : new, error)
     defer { checkDone() }
     let settings = equipment.settings
+    let loading = loadingState
     var status: [String: JSONValue] = [
       "pid": .int(Int64(ProcessInfo.processInfo.processIdentifier)),
-      "state": .text(loadingState ?? state.rawValue),
+      "state": .text(loading ?? state.rawValue),
       "stt": .text(equipment.speechLabel), "cleanup": .text(equipment.cleaner == nil ? "off" : equipment.cleanerLabel),
       "mode": .text(settings.mode), "streaming": true, "live_transcript": .bool(settings.liveTranscript),
       "reload": .bool(reloadable), "restart_signal": "USR2",  // the signals this engine takes, for the app
       "stt_loading": .bool(isLoading.speech), "cleanup_loading": .bool(isLoading.cleaner),
       "config": .text(folder.config.path), "error": .text(error), "warning": .text(warning),
     ]
+    if loading == "loading-stt", let take {
+      status["stt_wait_since"] = .real(take.finishedAt)
+      status["stt_after_update"] = .bool(firstSinceUpdate)
+    }
     if waking != .off { status["wake"] = .text(waking.rawValue) }
     if state == .recording {
       status["hands_free"] = .bool(take?.facts.isHandsFree == true)

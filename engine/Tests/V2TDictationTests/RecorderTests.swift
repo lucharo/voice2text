@@ -307,6 +307,42 @@ import V2TCore
     }
   }
 
+  @Test func theIdleWakeEndsBeforeTheTranscriptionClockStarts() async throws {
+    try await withDesk { desk in
+      let waking = Gate()
+      var equipment = desk.equipment()
+      equipment.wakeSpeech = { _ in await waking.pass() }
+      desk.use(equipment)
+      await desk.speechGate.close()
+      try await desk.dictate(speech(1...1))
+      try await desk.reaches("loading-stt")
+      #expect(desk.status["stt_wait_since"] != nil)
+      #expect(desk.status["stt_after_update"] == false)
+      #expect(await desk.listener.asked == 0)
+      await waking.open()
+      try await desk.reaches("transcribing")
+      #expect(desk.status["stt_wait_since"] == nil)
+      await desk.speechGate.open()
+      try await desk.reaches("idle")
+      #expect(desk.mac.pasted.count == 1)
+    }
+  }
+
+  @Test func onlyTheFirstLoadOfThisModelSinceAnUpdateGetsAnExplanation() async throws {
+    try await withDesk(isBare: true) { desk in
+      var earlier = SpeechLoads(folder: desk.folder, version: "1.0")
+      #expect(!earlier.afterUpdate("one"))
+      earlier.loaded("one")
+      var next = SpeechLoads(folder: desk.folder, version: "1.1")
+      #expect(next.afterUpdate("one"))
+      #expect(!next.afterUpdate("two"))
+      // A failed attempt does not consume the explanation.
+      #expect(SpeechLoads(folder: desk.folder, version: "1.1").afterUpdate("one"))
+      next.loaded("one")
+      #expect(!SpeechLoads(folder: desk.folder, version: "1.1").afterUpdate("one"))
+    }
+  }
+
   @Test func saysItLoadsOnlyWhatTheDictationWaitsFor() async throws {
     try await withDesk { desk in
       let cleanup = Gate()

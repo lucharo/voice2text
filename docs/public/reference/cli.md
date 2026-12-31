@@ -195,7 +195,7 @@ v2t config set cleanup.apps.Ghostty cleanup cleanup.apps.Slack none
 | State | Meaning |
 | --- | --- |
 | `off` | No engine running |
-| `loading-stt`, `loading-cleanup` | Loading models |
+| `loading-stt`, `loading-cleanup` | Waiting for the speech model to load or wake from idle, or for the cleanup model to load |
 | `idle` | Ready |
 | `recording`, `transcribing`, `cleaning`, `delivering` | Dictation in progress |
 | `cancelled`, `stopping` | Cancelled or shutting down |

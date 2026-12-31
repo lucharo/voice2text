@@ -2,7 +2,7 @@
 
 ## Is it ready?
 
-The menu says **Ready**, or `v2t status` starts with `idle`. `loading-stt` and `loading-cleanup` mean the models are still loading. First use downloads them. `launch-error` includes the reason startup failed.
+The menu says **Ready**, or `v2t status` starts with `idle`. `loading-stt` means the speech model is loading or waking up after a while. `loading-cleanup` means the cleanup model is loading. First use downloads them. `launch-error` includes the reason startup failed.
 
 ## Nothing happens when I hold Fn
 
@@ -138,7 +138,7 @@ The first cleanup after hours of idle used to be the slow one: macOS had moved t
 
 ## Why does a restart sometimes take 20 seconds?
 
-macOS sometimes clears Core ML's cache. When that happens it has to prepare Parakeet for the Neural Engine again. A dictation made while the model loads waits for it before pasting. On macOS 15 or later, two shorter windows for dictations of up to 5 and 8 seconds load afterwards in the background. With less than 1.5 GB to spare, v2t skips them and says so in the log. The words are the same either way.
+macOS sometimes clears Core ML's cache. When that happens it has to prepare Parakeet for the Neural Engine again. If a dictation has to wait for the model, the bubble says **Loading model…** after a moment, then **Transcribing…**. Only the first load since an update gets the extra explanation. The speech time excludes the wait. On macOS 15 or later, two shorter windows for dictations of up to 5 and 8 seconds load afterwards in the background. With less than 1.5 GB to spare, v2t skips them and says so in the log. The words are the same either way.
 
 ---
 <!-- doc-audit:last-reviewed -->

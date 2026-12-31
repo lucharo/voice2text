@@ -64,7 +64,8 @@ final class Shots {
         for step in OnboardingStep.allCases {
             list.append(Shot(name: "onboarding-\(step.number)") { self.window(onboarding: step, file: $0) })
         }
-        for (name, phase) in [("recording", "recording"), ("words", "recording"), ("transcribing", "transcribing"),
+        for (name, phase) in [("recording", "recording"), ("words", "recording"), ("loading", "transcribing"),
+                              ("transcribing", "transcribing"),
                               ("cleaning", "cleaning"), ("cancelled", "cancelled"), ("ready", "status")] {
             list.append(Shot(name: "pill-\(name)") { self.pill(name: name, phase: phase, file: $0) })
         }
@@ -192,6 +193,12 @@ final class Shots {
             view.tick()
         }
         if name == "words" { view.partial = "so the plan is to ship the Mac polish first and then" }
+        if phase == "transcribing" {
+            var wait = SpeechWait()
+            wait.update(phase: "loading-stt", since: 998, afterUpdate: true, now: 1000)
+            if name == "transcribing" { wait.update(phase: phase, since: nil, afterUpdate: false) }
+            view.notice = wait.label ?? ""
+        }
         if phase == "cleaning" { view.now = { 1000.4 }; view.tick() }
         if phase == "status" { view.statusText = "Ready"; view.statusIcon = .check }
         view.tailX = 30
