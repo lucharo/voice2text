@@ -12,6 +12,13 @@ import V2TSpeech
   /// Less than a quarter second is a stray tap.
   static let minimumSamples = 16_000 / 4
   @Published private(set) var state: DictationState = .needsApp
+  @Published private(set) var progress: DictationProgress?
+  @Published private(set) var resumeProgress: DictationProgress?
+
+  private var progressAtStop: DictationProgress {
+    engineState == .ready ? .transcribing(since: now())
+      : .loading(since: now(), afterUpdate: SpeechLoadVersion(model: speech.rawValue).afterUpdate(in: defaults))
+  }
   @Published private(set) var engineState: SpeechEngine.State = .notDownloaded {
     didSet { publishCanDictate() }  // a first load starting or ending changes what the keyboard's mic does
   }
@@ -397,6 +404,7 @@ import V2TSpeech
   }
 
   private func afterLoad(seconds: Double, loadedBefore: Bool) {
+    SpeechLoadVersion(model: speech.rawValue).loaded(in: defaults)
     let store = store
     let tidy = Task.detached(priority: .utility) { await ModelLoads.shared.tidyOnce(store) }
     Task { [weak self] in
@@ -796,7 +804,8 @@ import V2TSpeech
     // the keyboard's Cancel while recording moves the request on before Stop: that dictation is only kept in History,
     // so the keyboard is free for the next one at once, not after its transcription and cleanup (#378)
     let cancelled = (defaults.string(forKey: DictationChannel.requestIdKey) ?? "") != requestId
-    publish(!cancelled ? .transcribing : recorder.running ? .idle : .needsApp)
+    if cancelled { publish(recorder.running ? .idle : .needsApp) }
+    else { publish(.transcribing, progress: progressAtStop) }
     extendWarmth()
     let id = recording, request = requestId, live = live, language = language, liveCleanup = liveCleanup
     self.live = nil
@@ -925,6 +934,11 @@ import V2TSpeech
       await prepareModel(allowDownload: false)
     }
     guard !Task.isCancelled else { return }  // cancelled while the model loaded: nothing to decode
+    guard engineState == .ready else { failed("Couldn't load the speech model."); return }
+    if id == recording, state == .transcribing, case .loading = progress {
+      publish(.transcribing, progress: .transcribing(since: now()))
+    }
+    let decodeStarted = ContinuousClock.now
     do {
       let raw: String
       var pieces = 0
@@ -935,7 +949,7 @@ import V2TSpeech
       } else {
         raw = try await engine.transcribe(samples, language: language)
       }
-      let speech = ContinuousClock.now - stoppedAt
+      let speech = ContinuousClock.now - decodeStarted
       var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !Task.isCancelled else { return }
       guard !text.isEmpty else { discard(saved); return }
@@ -1017,11 +1031,13 @@ import V2TSpeech
       guard state == .idle || state == .needsApp, !deletingModel, !noteUsesModel else { return .stopped }
       guard let samples = UnfinishedAudio.read(name, in: history.audio) else { dropUnfinished(id); continue }
       guard modelOnDevice, recommendation.tier != .notSupported else { resumeErrors[d.id] = "Download the speech model to transcribe it."; return .stopped }
+      resumeProgress = progressAtStop
       resuming = d.id
-      defer { resuming = nil }
+      defer { resuming = nil; resumeProgress = nil }
       if engineState != .ready { await prepareModel(allowDownload: false) }
       guard engineState == .ready else { resumeErrors[d.id] = "Couldn't load the speech model."; return .stopped }
       resumeErrors[d.id] = nil
+      resumeProgress = .transcribing(since: now())
       let started = ContinuousClock.now
       do {
         let language = d.language
@@ -1054,7 +1070,9 @@ import V2TSpeech
     if history.items.first(where: { $0.id == id })?.isUnfinished == true { try? history.delete(id) }
   }
 
-  private func publish(_ s: DictationState) {
+  private func publish(_ s: DictationState, progress: DictationProgress? = nil) {
+    self.progress = progress
+    DictationProgress.write(progress, request: requestId, to: defaults)
     state = s
     defaults.set(s.rawValue, forKey: DictationChannel.stateKey)
     DictationChannel.post(DictationChannel.changed)

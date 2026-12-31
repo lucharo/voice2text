@@ -12,6 +12,7 @@ import V2TSpeech
   private let language: () -> String
   private var loading: Task<Void, Error>?
   private(set) var isReady = false
+  var afterUpdate: Bool { SpeechLoadVersion(model: speech.rawValue).afterUpdate(in: defaults) }
   private(set) var failed = false
   /// How long the load took, for the debug log; nil until it ends.
   private(set) var loadSeconds: Double?
@@ -48,6 +49,7 @@ import V2TSpeech
       defer { self?.endReading() }
       do {
         try await model.prepare(language: language, allowDownload: false) { _ in }
+        if let self { SpeechLoadVersion(model: self.speech.rawValue).loaded(in: defaults) }
         self?.isReady = true
         self?.loadSeconds = (ContinuousClock.now - started).seconds
         onLoaded()
@@ -161,7 +163,13 @@ import V2TSpeech
   /// The choice this recording is capturing from, so reselecting the same choice never restarts capture (#248).
   private var activeChoice: MicrophoneChoice?
 
-  private(set) var state: DictationState = .idle { didSet { if state != oldValue { onState?(state) } } }
+  private(set) var progress: DictationProgress?
+  private(set) var state: DictationState = .idle {
+    didSet {
+      if state != .transcribing { progress = nil }
+      if state != oldValue { onState?(state) }
+    }
+  }
   var onState: ((DictationState) -> Void)?
   /// The finished text, once, for the field the user was in when they stopped.
   var onText: ((String) -> Void)?
@@ -297,6 +305,7 @@ import V2TSpeech
     guard state == .listening else { return }
     stopMeter()
     let stoppedAt = ContinuousClock.now
+    progress = speech.isReady ? .takingTail : .loading(since: Date(), afterUpdate: speech.afterUpdate)
     state = .transcribing
     let id = generation, live = live, liveCleanup = liveCleanup, language = currentLanguage, held = stoppedAt - startedAt
     self.live = nil
@@ -420,6 +429,9 @@ import V2TSpeech
     }
     let loadWait = (ContinuousClock.now - waitStarted).seconds
     guard id == generation, !Task.isCancelled else { live?.abandon(); return }
+    let decodeStarted = ContinuousClock.now
+    progress = .transcribing(since: Date())
+    onState?(state)
     do {
       let raw: String
       var pieces = 0
@@ -430,7 +442,7 @@ import V2TSpeech
       } else {
         raw = try await speech.model.transcribe(samples, language: language)
       }
-      let speechTime = ContinuousClock.now - stoppedAt
+      let speechTime = ContinuousClock.now - decodeStarted
       var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
       guard id == generation, !Task.isCancelled else { return }
       guard !text.isEmpty else { discard(kept); nothingTyped(loadWait); return }

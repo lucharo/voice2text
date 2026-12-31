@@ -100,6 +100,9 @@ final class RecordingPanel: UIView {
   var onCancel: (() -> Void)?
   /// Reads the dictation state now; checked once a second while the panel is up.
   var liveState: (() -> DictationState?)?
+  var liveProgress: (() -> DictationProgress?)?
+  private var progress: DictationProgress?
+  private var announced: String?
   /// The waveform's levels and the microphone's name: the keyboard's own while it records by itself (#243), else
   /// what the app writes to the App Group.
   var levelsSource: (() -> [Float]?)?
@@ -161,6 +164,7 @@ final class RecordingPanel: UIView {
     layer.addSublayer(wave)
     status.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
     status.textColor = .secondaryLabel
+    status.numberOfLines = 2
     status.accessibilityIdentifier = "v2t.recording.status"
     mic.contentHorizontalAlignment = isCompact ? .leading : .trailing
     mic.titleLabel?.lineBreakMode = .byTruncatingTail
@@ -215,6 +219,8 @@ final class RecordingPanel: UIView {
       self.stoppedAt = stoppedAt ?? self.stoppedAt ?? Date()
     }
     self.state = state
+    progress = state == .transcribing ? liveProgress?() : nil
+    if state == .listening { announced = nil }
     self.bottomRow = bottomRow
     isHidden = false
     let listening = state == .listening
@@ -241,6 +247,7 @@ final class RecordingPanel: UIView {
     stopTimer()
     levels = []
     state = .idle
+    announced = nil
   }
 
   func togglePicker() {
@@ -331,7 +338,10 @@ final class RecordingPanel: UIView {
       onStateChange?(live)
       return
     }
-    if ticks % 30 == 0 { refreshMicrophone() }  // the input can change mid-dictation (a headset plugged in)
+    if ticks % 30 == 0 {
+      refreshMicrophone()  // the input can change mid-dictation (a headset plugged in)
+      if state == .transcribing { progress = liveProgress?() }  // recover a missed Darwin notification
+    }
     if state == .listening {
       if preview { levels = Self.fakeLevels(Date().timeIntervalSince(started)) } else if let read = levelsSource?() ?? DictationChannel.readLevels() { levels = read }
       let s = Int(Date().timeIntervalSince(started))
@@ -339,11 +349,22 @@ final class RecordingPanel: UIView {
       status.accessibilityLabel = nil
       status.accessibilityValue = nil
     } else {
-      let elapsed = Date().timeIntervalSince(stoppedAt ?? Date())
-      status.text = state.waitingLabel(elapsed: elapsed)
-      // VoiceOver gets the stage as the label and the time as the value, read when it lands there
-      status.accessibilityLabel = state.waitingLabel
-      status.accessibilityValue = DictationState.seconds(elapsed, locale: .current)
+      let now = Date()
+      let label = progress?.label(at: now) ?? state.waitingLabel
+      let since: Date?
+      switch progress {
+      case .transcribing(let start): since = start
+      case .loading, .takingTail: since = nil
+      case nil: since = stoppedAt  // cleanup or an older app
+      }
+      let elapsed = since.map { now.timeIntervalSince($0) }
+      status.text = elapsed.map { state.waitingLabel(elapsed: $0) } ?? label
+      status.accessibilityLabel = label
+      status.accessibilityValue = elapsed.map { DictationState.seconds($0, locale: .current) }
+      if !label.isEmpty, label != announced {
+        announced = label
+        UIAccessibility.post(notification: .announcement, argument: label)
+      }
     }
     setNeedsLayout()
   }

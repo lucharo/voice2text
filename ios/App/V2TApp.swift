@@ -605,7 +605,12 @@ struct KeyboardHandoffView: View {
       Spacer()
       Image(systemName: dictation.state == .listening ? "waveform" : "mic.fill")
         .font(.system(size: 64)).foregroundStyle(.red).symbolEffect(.variableColor, isActive: dictation.state == .listening)
-      Text(dictation.state == .listening ? "Listening" : "Mic is ready").font(.largeTitle.bold())
+      if let progress = dictation.progress {
+        DictationStatus(progress: progress).font(.title2.bold()).multilineTextAlignment(.center)
+      } else {
+        Text(dictation.state == .listening ? "Listening" : dictation.state == .cleaningUp ? "Cleaning up…" : "Mic is ready")
+          .font(.largeTitle.bold())
+      }
       if let mic = dictation.microphone { MicrophoneLabel(mic: mic) }
       // three short lines rather than one paragraph, and ◀ held to its words, so no line starts or ends on it
       VStack(spacing: 10) {

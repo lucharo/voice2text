@@ -185,6 +185,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
     // the app may end without another notification (quit or crashed): the panel checks the heartbeat itself
     panel.liveState = { [weak self] in self?.dictation.state }
+    panel.liveProgress = { [weak self] in
+      if self?.panel.preview == true {
+        return Settings.shared.previewRecording == "loading" ? .loading(since: .distantPast, afterUpdate: true) : nil
+      }
+      return self?.dictation.progress
+    }
     panel.levelsSource = { [weak self] in self?.dictation.levels() }
     panel.listeningSinceSource = { [weak self] in self?.dictation.listeningSince() }
     panel.microphoneSource = { [weak self] in self?.dictation.microphone() }
@@ -276,7 +282,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
         bar.showNotice(DictationState.doneLabel(elapsed: 1.4), for: 600)  // UI tests: the bar once the text is in
       } else if p != Settings.previewWhenAsked {
         panel.preview = true
-        showDictation(DictationState(rawValue: p).flatMap { $0 == .listening ? nil : $0 } ?? .listening)
+        showDictation(p == "loading" ? .transcribing : DictationState(rawValue: p) ?? .listening)
       }
     }
     // tells the app's setup list the keyboard is on with Full Access; without it the keyboard cannot write here

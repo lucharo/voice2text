@@ -15,7 +15,7 @@ public enum DictationState: String, Sendable {
   /// What the keyboard's recording panel says while the app works after Done (#123).
   public var waitingLabel: String { self == .cleaningUp ? "Cleaning up…" : "Transcribing…" }
 
-  /// The same, with the time since Done ticking in tenths, to show how quick it is: "Cleaning up 0.8 s".
+  /// The same, with the elapsed time ticking in tenths: "Cleaning up 0.8 s".
   public func waitingLabel(elapsed: Double, locale: Locale = .current) -> String {
     "\(self == .cleaningUp ? "Cleaning up" : "Transcribing") \(Self.seconds(elapsed, locale: locale))"
   }
@@ -28,6 +28,66 @@ public enum DictationState: String, Sendable {
   static func seconds(_ s: Double, locale: Locale) -> String {
     let tenths = (max(0, s) * 10).rounded(.down) / 10
     return "\(tenths.formatted(.number.precision(.fractionLength(1)).locale(locale))) s"
+  }
+}
+
+/// The app and keyboard have separate Core ML caches. Remember successful loads separately too:
+/// no record means we don't know whether this is an update, not that it is one.
+struct SpeechLoadVersion {
+  let key: String
+  let version: String
+
+  init(model: String, bundle: Bundle = .main) {
+    key = "speech.loaded.\(bundle.bundleIdentifier ?? "").\(model)"
+    let os = ProcessInfo.processInfo.operatingSystemVersion
+    let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    version = "\(build):\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+  }
+
+  func afterUpdate(in defaults: UserDefaults) -> Bool {
+    guard let previous = defaults.string(forKey: key) else { return false }
+    return previous != version
+  }
+
+  func loaded(in defaults: UserDefaults) { defaults.set(version, forKey: key) }
+}
+
+/// Detail within `.transcribing`, not a new wire state: an older keyboard treats unknown states as `.needsApp`.
+/// Done still measures the whole wait. Only the transcription clock starts at decode.
+enum DictationProgress: Codable, Equatable, Sendable {
+  case takingTail  // the keyboard is collecting the last audio samples
+  case loading(since: Date, afterUpdate: Bool)
+  case transcribing(since: Date)
+
+  // Reloads using the compiled copy took under a second on the phone (internal/faq-evidence.md, Nano).
+  // Keep just the spinner for that first second, without flashing either stage's name.
+  static let delay: TimeInterval = 1
+
+  func label(at now: Date) -> String {
+    switch self {
+    case .takingTail: return ""
+    case .loading(let since, let update):
+      guard now.timeIntervalSince(since) >= Self.delay else { return "" }
+      return update ? "Loading model…\nFirst time since the update" : "Loading model…"
+    case .transcribing: return DictationState.transcribing.waitingLabel
+    }
+  }
+
+  private struct Message: Codable {
+    let request: String
+    let progress: DictationProgress
+  }
+  private static let key = "dictation.progress"
+
+  static func write(_ progress: Self?, request: String, to defaults: UserDefaults) {
+    guard let progress else { defaults.removeObject(forKey: key); return }
+    defaults.set(try? JSONEncoder().encode(Message(request: request, progress: progress)), forKey: key)
+  }
+
+  static func read(request: String, from defaults: UserDefaults) -> Self? {
+    guard let data = defaults.data(forKey: key), let message = try? JSONDecoder().decode(Message.self, from: data),
+          message.request == request else { return nil }
+    return message.progress
   }
 }
 

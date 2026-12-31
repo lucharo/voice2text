@@ -5,6 +5,8 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- After **Done**, the keyboard says **Loading model…** if the speech model takes a moment to load. It tells you when it’s the first time since an update. The transcription timer and History’s speech time no longer count that wait.
+
 - **"Quote unquote" writes quotation marks**, as on the Mac: "the quote unquote quick fix" is written: the "quick fix". Say "quote", the words and then "unquote" to quote more than two.
 - The keyboard debug log now uses iOS's own estimate of when the keyboard's changes appear. Its report counts iOS updates while you type instead of reading a separate timer that could show 60 Hz at 120 updates a second.
 - **A dictation is no longer lost when something goes wrong.** v2t saves the recording every three seconds while you talk. If iOS closes the app or the keyboard, or the speech model fails, the dictation waits in **History** and is transcribed when you next open v2t, and the keyboard says so. Turning off **Keep the mic ready** mid-dictation now types what you said. A dictation finished while the iPhone is locked is always saved.
