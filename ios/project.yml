@@ -154,6 +154,7 @@ targets:
       - Tests
       # the keyboard's key area, compiled in so its iPad layouts can be rendered off-screen (no iPad Simulator)
       - Keyboard/KeyboardView.swift
+      - Keyboard/DictationPlace.swift
       - Keyboard/ReturnKey.swift
       - Keyboard/StrayTouchLog.swift
       - Keyboard/FrameRateBoost.swift  # KeyboardView holds one

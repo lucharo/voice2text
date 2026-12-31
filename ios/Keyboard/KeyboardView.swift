@@ -12,13 +12,15 @@ import V2TKeyboardCore
   func keyboardView(_ v: KeyboardView, swiped trace: [CGPoint], gesture: Int)
   func keyboardView(_ v: KeyboardView, moveCursor by: Int)
   func keyboardViewKeyDown(_ v: KeyboardView)
-  /// The mic key was held rather than tapped (#278): no dictation starts.
+  func keyboardView(_ v: KeyboardView, dictateIn place: DictationPlace)
+  /// The mic key was held without a choice of recorders (#278).
   func keyboardViewHeldMic(_ v: KeyboardView)
   /// A held space bar now dictates when the finger lifts (`.mic`), unless it slides first.
   func keyboardViewSpaceWillDictate(_ v: KeyboardView)
 }
 
 extension KeyboardViewDelegate {
+  func keyboardView(_ v: KeyboardView, dictateIn place: DictationPlace) {}
   func keyboardViewHeldMic(_ v: KeyboardView) {}
   func keyboardViewSpaceWillDictate(_ v: KeyboardView) {}
 }
@@ -60,6 +62,11 @@ final class KeyboardView: UIView {
   }
   /// Holding space and letting go dictates; holding and sliding still moves the cursor. The space bar carries the waveform.
   var spaceDictates = false { didSet { if spaceDictates != oldValue { rebuild() } } }
+  /// Nil when only the app can record, or on iPad. Also sets VoiceOver action order.
+  var dictationDefault: DictationPlace? {
+    didSet { if oldValue != dictationDefault { updateDictationActions() } }
+  }
+  var canChooseRecorder: () -> Bool = { true }
   /// How long space is held before letting go dictates: shorter than the cursor's own 0.45 s, which would make every
   /// dictation wait, and over three times the longest of 318 presses of space in real typing logs (104 ms).
   static let dictationHold: TimeInterval = 0.35
@@ -97,6 +104,8 @@ final class KeyboardView: UIView {
     var lastTrackX: CGFloat = 0
     /// Where a held space bar's finger was when it began to dictate on lifting; nil once it slides.
     var dictatesFrom: CGPoint?
+    var releasePlace: DictationPlace?
+    var movedUp = false
     var timer: Timer?
     var repeats = 0
     /// Its own key as drawn now: a page key's place shows another page's key once the finger has landed.
@@ -222,16 +231,33 @@ final class KeyboardView: UIView {
       e.accessibilityFrameInContainerSpace = k.frame
       e.accessibilityTraits = .keyboardKey
       e.activate = { [weak self] in self?.activate(k) }
-      if k.action == .space, spaceDictates {
+      return e
+    }
+    updateDictationActions()
+    relabel()
+  }
+
+  private func updateDictationActions() {
+    for e in keyElements where e.key?.action == .mic || (spaceDictates && e.key?.action == .space) {
+      if let first = dictationDefault {
+        e.accessibilityCustomActions = [first, first.other].map { place in
+          let name = place == .keyboard ? "Dictate in the keyboard" : "Dictate in the background"
+          return UIAccessibilityCustomAction(name: name) { [weak self] _ in
+            guard let self else { return false }
+            delegate?.keyboardView(self, dictateIn: place)
+            return true
+          }
+        }
+      } else if e.key?.action == .space {
         e.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Dictate") { [weak self] _ in
           guard let self else { return false }
           delegate?.keyboardView(self, action: .mic)
           return true
         }]
+      } else {
+        e.accessibilityCustomActions = nil
       }
-      return e
     }
-    relabel()
   }
 
   /// Small and secondary, like the language name Apple's space bar shows; not an accessibility element (the
@@ -472,6 +498,7 @@ final class KeyboardView: UIView {
             // a finger already sliding, or one of several, only moves the cursor
             if self.spaceDictates, self.tracks.count == 1, path.allSatisfy({ Self.still($0, p) }) {
               track.dictatesFrom = now
+              track.releasePlace = self.offeredPlace
               self.delegate?.keyboardViewSpaceWillDictate(self)
             }
             self.showSpaceHold(track)
@@ -482,7 +509,15 @@ final class KeyboardView: UIView {
         track.timer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
           MainActor.assumeIsolated {
             guard let self, self.arbiter.hold(id, types: false) else { return }
-            self.delegate?.keyboardViewHeldMic(self)
+            guard let place = self.offeredPlace else {
+              self.delegate?.keyboardViewHeldMic(self)
+              return
+            }
+            guard let track = self.tracks[id], self.tracks.count == 1 else { return }
+            track.releasePlace = place
+            track.dictatesFrom = self.arbiter.points(of: id).last ?? p
+            self.delegate?.keyboardViewSpaceWillDictate(self)
+            self.showChoices(track)
           }
         }
       case .page:
@@ -548,11 +583,11 @@ final class KeyboardView: UIView {
       let p = touch.location(in: self)
       let samples = (event?.coalescedTouches(for: touch) ?? [touch]).map { ($0.location(in: self), $0.timestamp) }
       apply(arbiter.moved(id, samples))
+      if track.dictatesFrom != nil {
+        for (point, _) in samples { updateHold(track, at: point) }
+        if track.dictatesFrom != nil { continue }
+      }
       if track.trackpad {
-        if let from = track.dictatesFrom {
-          if samples.allSatisfy({ Self.still($0.0, from) }) { continue }
-          slide(track)
-        }
         let step: CGFloat = 9
         let dx = p.x - track.lastTrackX
         if abs(dx) >= step {
@@ -586,7 +621,10 @@ final class KeyboardView: UIView {
     frameBoost.touch()  // the lift's own edit (a slow tap, a long-press alternative) draws at the fast rate too
     let id = ObjectIdentifier(touch)
     guard let track = tracks.removeValue(forKey: id) else { return }
-    if let from = track.dictatesFrom, !Self.still(touch.location(in: self), from) { slide(track) }
+    if track.dictatesFrom != nil {
+      if !cancelled { updateHold(track, at: touch.location(in: self)) }
+      atOnce { spaceHint.isHidden = true }
+    }
     release(track, id)
     let logging = debugLog?.isOn == true && track.number > 0
     let mode = logging ? arbiter.mode(of: id) : nil, path = logging ? arbiter.points(of: id) : []
@@ -604,9 +642,15 @@ final class KeyboardView: UIView {
     lastLift = touch.timestamp
     if logging { logLift(track, touch, mode: mode, path: path, events: events, id: id) }
     apply(events, lifted: (id, track))
-    if track.trackpad {
-      setTrackpad(false)
-      if let action = spaceAction(track, touch) { delegate?.keyboardView(self, action: action) }
+    if track.trackpad || track.releasePlace != nil {
+      if track.trackpad { setTrackpad(false) }
+      if let action = holdAction(track, touch) {
+        if action == .mic, let place = track.releasePlace {
+          delegate?.keyboardView(self, dictateIn: track.movedUp ? place.other : place)
+        } else {
+          delegate?.keyboardView(self, action: action)
+        }
+      }
       return
     }
     if !track.alternatives.isEmpty {
@@ -619,11 +663,11 @@ final class KeyboardView: UIView {
     }
   }
 
-  /// What letting go of a held space bar does: a tap on the mic key, or nothing once it slid. A tap whose lift the main
-  /// thread was too busy to see before the hold's timer is still a space.
-  private func spaceAction(_ track: Track, _ touch: UITouch) -> KeyAction? {
+  /// A cancelled choice or a cursor slide does nothing. A space tap whose lift reached the main
+  /// thread after the hold timer fired is still a space.
+  private func holdAction(_ track: Track, _ touch: UITouch) -> KeyAction? {
     guard track.dictatesFrom != nil else { return nil }
-    return touch.timestamp - track.began < Self.dictationHold ? .space : .mic
+    return track.trackpad && touch.timestamp - track.began < Self.dictationHold ? .space : .mic
   }
 
   /// The debug log's line for a finger lifting: where it landed and lifted, its path and how long it was down,
@@ -643,7 +687,7 @@ final class KeyboardView: UIView {
         }
       case .swiping?: "swipe"
       case .held?:
-        switch spaceAction(track, touch) {
+        switch holdAction(track, touch) {
         case .mic?: "dictate"
         case .some: "tap"
         case nil: track.trackpad ? "trackpad" : "accent"
@@ -843,15 +887,44 @@ final class KeyboardView: UIView {
         mark.opacity = dictates ? 1 : 0
       }
       spaceHint.isHidden = !dictates
-      if dictates { spaceHint.show(words: "Let go to dictate", over: track.key.frame, traits: traitCollection) }
+      if dictates {
+        if track.releasePlace != nil { showChoices(track) }
+        else { spaceHint.show(words: "Let go to dictate", over: track.key.frame, traits: traitCollection) }
+      }
     }
   }
 
-  /// A held space bar's finger slid, or another landed: from now on it only moves the cursor.
+  private var offeredPlace: DictationPlace? {
+    guard let dictationDefault, canChooseRecorder() else { return nil }
+    return dictationDefault
+  }
+
+  /// Use the same drift allowance as the cursor. A sideways slide wins ties and is irreversible;
+  /// coming back down from the upper choice restores the lower one.
+  private func updateHold(_ track: Track, at point: CGPoint) {
+    guard let from = track.dictatesFrom else { return }
+    let up = from.y - point.y
+    let outside = !Self.still(point, from)
+    if outside, track.releasePlace == nil || up <= abs(point.x - from.x) {
+      return slide(track)
+    }
+    guard outside != track.movedUp else { return }
+    track.movedUp = outside
+    showChoices(track)
+  }
+
+  private func showChoices(_ track: Track) {
+    guard let place = track.releasePlace else { return }
+    atOnce {
+      spaceHint.showRecorders(first: place, movedUp: track.movedUp, over: track.key.frame, in: reach, traits: traitCollection)
+    }
+  }
+
+  /// Another finger or a sideways slide cancels the choice. Only space moves the cursor.
   private func slide(_ track: Track) {
     guard track.dictatesFrom != nil else { return }
     track.dictatesFrom = nil
-    showSpaceHold(track)
+    if track.trackpad { showSpaceHold(track) } else { atOnce { spaceHint.isHidden = true } }
   }
 }
 
@@ -931,6 +1004,10 @@ final class PreviewLayer: CALayer {
 
   /// Words over a held space bar, clear of the finger that covers it.
   func show(words: String, over key: CGRect, traits: UITraitCollection) {
+    cells.forEach { $0.removeFromSuperlayer() }
+    cells = []
+    mark.isHidden = true
+    text.isHidden = false
     let font = UIFont.systemFont(ofSize: 17, weight: .semibold)
     let w = ceil((words as NSString).size(withAttributes: [.font: font]).width) + 32, h: CGFloat = 44
     frame = CGRect(x: key.midX - w / 2, y: key.minY - h - 10, width: w, height: h)
@@ -942,6 +1019,39 @@ final class PreviewLayer: CALayer {
     text.fontSize = 17
     text.foregroundColor = UIColor.label.resolvedColor(with: traits).cgColor
     text.frame = CGRect(x: 0, y: (h - 21) / 2, width: w, height: 21)
+    isHidden = false
+  }
+
+  /// The two 40 pt choices use the same mark as a held accent, one key clear of the thumb.
+  func showRecorders(first: DictationPlace, movedUp: Bool, over key: CGRect, in reach: CGRect, traits: UITraitCollection) {
+    let width: CGFloat = 226, height: CGFloat = 88
+    let x = max(6, min(reach.maxX - width - 6, key.midX - width / 2))
+    frame = CGRect(x: x, y: max(reach.minY, key.minY - key.height - height), width: width, height: height)
+    shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadius).cgPath
+    backgroundColor = Palette.key.resolvedColor(with: traits).cgColor
+    text.isHidden = true
+    mark.backgroundColor = UIColor.systemFill.resolvedColor(with: traits).cgColor
+    mark.frame = CGRect(x: 4, y: movedUp ? 4 : 44, width: width - 8, height: 40)
+    mark.isHidden = false
+    cells.forEach { $0.removeFromSuperlayer() }
+    cells = []
+    func label(_ value: String, x: CGFloat, y: CGFloat, w: CGFloat, alignment: CATextLayerAlignmentMode = .left) {
+      let c = KeyTextLayer()
+      c.contentsScale = UIScreen.main.scale
+      c.alignmentMode = alignment
+      c.string = value
+      c.fontSize = alignment == .right ? 14 : 16
+      c.font = UIFont.systemFont(ofSize: c.fontSize)
+      c.foregroundColor = UIColor.label.resolvedColor(with: traits).cgColor
+      c.frame = CGRect(x: x, y: y - ceil(c.fontSize * 0.6), width: w, height: 22)
+      addSublayer(c)
+      cells.append(c)
+    }
+    label("✓", x: 10, y: mark.frame.midY, w: 22, alignment: .center)
+    label(first.other.rawValue, x: 36, y: 24, w: 102)
+    label(first.rawValue, x: 36, y: 64, w: 102)
+    label(movedUp ? "Let go" : "↑ Slide up", x: 136, y: 24, w: 74, alignment: .right)
+    if !movedUp { label("Let go", x: 136, y: 64, w: 74, alignment: .right) }
     isHidden = false
   }
 

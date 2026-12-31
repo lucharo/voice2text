@@ -248,7 +248,31 @@ import XCTest
     space.press(forDuration: 1)
     XCTAssertTrue(app.buttons["v2t.recording.done"].waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertEqual(text, "A")
+    XCTAssertEqual(app.buttons["v2t.recording.done"].value as? String, "Background")
     shot("09-space-held-dictates")
+  }
+
+  func testSlidingUpOnSpaceRecordsInTheKeyboard() {
+    checkUpwardHold("space", preferKeyboard: false, expected: "Keyboard")
+  }
+
+  func testSlidingUpOnMicReversesTheAdvancedDefault() {
+    checkUpwardHold("mic", preferKeyboard: true, expected: "Background")
+  }
+
+  private func checkUpwardHold(_ id: String, preferKeyboard: Bool, expected: String) {
+    app.launchEnvironment["V2T_DICTATE_WITH"] = "both"
+    app.launchEnvironment["V2T_KEYBOARD_RECORDS_ITSELF"] = preferKeyboard ? "1" : "0"
+    app.launchEnvironment["V2T_PREVIEW_RECORDING"] = "asked"
+    launch()
+    showKeyboard()
+    let centre = key(id).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    centre.press(forDuration: 0.8, thenDragTo: centre.withOffset(CGVector(dx: 0, dy: -32)),
+                 withVelocity: 100, thenHoldForDuration: 0.3)
+    let done = app.buttons["v2t.recording.done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    XCTAssertEqual(done.value as? String, expected)
+    XCTAssertFalse(app.descendants(matching: .any)["v2t.history.0"].exists)
   }
 
   func testSpanishLayoutRestoresAccentsAndEnye() {

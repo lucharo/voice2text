@@ -2,8 +2,8 @@ import Darwin
 import Foundation
 import V2TSpeech
 
-/// The speech model as the keyboard holds it (#243): loaded once per keyboard process, in the background when the
-/// keyboard appears, and kept, so a later mic tap finds it ready. A dictation that ends before the load does waits
+/// The speech model as the keyboard holds it (#243): loaded in the background at the first Keyboard choice
+/// (on iPad, when the keyboard appears) and kept. A dictation that ends before the load does waits
 /// for it. Loading only ever reads the files the app downloaded; it never downloads.
 @MainActor final class SpeechLoader {
   let model: any SpeechModel
@@ -109,11 +109,15 @@ import V2TSpeech
     SpeechEngine.Model(rawValue: defaults.string(forKey: DictationChannel.speechModelKey) ?? "").flatMap { runs($0) ? $0 : nil }
   }
 
-  /// The keyboard's loader for the model the app downloaded, or nil when the keyboard should leave dictation to the
-  /// app: no App Group, the model's files incomplete, or a model too big for a keyboard.
-  static func forThisDevice(defaults: UserDefaults = Settings.shared.defaults) -> SpeechLoader? {
-    guard let speech = picked(defaults: defaults), let models = SpeechEngine.modelsDirectory(appGroup: Settings.group),
+  /// Check the download without creating a speech engine just to offer the choice.
+  static func installed(_ speech: SpeechEngine.Model) -> URL? {
+    guard let models = SpeechEngine.modelsDirectory(appGroup: Settings.group),
           SpeechEngine.isComplete(speech)(SpeechEngine.modelFolder(for: speech, in: models)) else { return nil }
+    return models
+  }
+
+  static func forThisDevice(defaults: UserDefaults = Settings.shared.defaults) -> SpeechLoader? {
+    guard let speech = picked(defaults: defaults), let models = installed(speech) else { return nil }
     return SpeechLoader(model: SpeechEngine(speech: speech, modelsDirectory: models), speech: speech)
   }
 
@@ -142,7 +146,7 @@ import V2TSpeech
   }
 }
 
-/// One dictation recorded and transcribed inside the keyboard, with no warm session in the app (#243): what
+/// One dictation recorded and transcribed inside the keyboard, independent of the app's session (#243): what
 /// `DictationService` does for the warm path, on the keyboard's own microphone (`WebAudioCapture`) and its own copy of
 /// the speech model. The same pieces while recording, Apple Intelligence cleanup when it is on and available, then
 /// what v2t does to every text (`DictionaryText.finish`); the text goes to the field, and to History through the

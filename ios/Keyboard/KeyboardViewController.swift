@@ -155,6 +155,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     // iOS disables its own dictation key (the mic below the keyboard on Face ID iPhones): v2t's mic key dictates
     hasDictationKey = true
     keyboardView = KeyboardView(layout: layout, spaceDictates: dictationKeys.holdsSpace)
+    keyboardView.canChooseRecorder = { [weak self] in
+      guard let self, emojiSearch == nil else { return false }
+      guard canRecordHere else {
+        keyboardView.dictationDefault = nil
+        return false
+      }
+      return true
+    }
     keyboardView.delegate = self
     keyboardView.clipsToBounds = false
     bar.onPick = { [weak self] word, slot in
@@ -301,7 +309,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       haptics.prepare()  // the first key's tap comes with the key too
       if dictationKeys.holdsSpace { holdHaptic.prepare() }
     }
-    setUpLocalDictation()
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      keyboardView.dictationDefault = canRecordHere ? (Settings.shared.keyboardRecordsItself ? .keyboard : .background) : nil
+    } else {
+      setUpLocalDictation()
+    }
   }
 
   /// iOS holds back touches within about 30 pt of the screen's left and right edges while its own edge gestures
@@ -898,6 +910,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     }
   }
 
+  func keyboardView(_ v: KeyboardView, dictateIn place: DictationPlace) {
+    guard emojiSearch == nil else { return }
+    startDictation(in: place)
+  }
+
   func keyboardViewHeldMic(_ v: KeyboardView) {
     guard emojiSearch == nil, historyPanel == nil else { return }
     haptics.impactOccurred()
@@ -1191,9 +1208,24 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   // MARK: dictation
 
-  /// Lets the mic key dictate inside the keyboard when there is no warm session (#243): with Full Access, the model on
-  /// the device and memory to spare, it loads the model in the background (once per keyboard process) and readies the
-  /// hidden web view that records. Otherwise the mic key opens the app, as before.
+  /// Only check eligibility when opening or holding. Don't start WebKit or load a second speech model for typing.
+  private var canRecordHere: Bool {
+    guard hasFullAccess else { return false }
+    #if targetEnvironment(simulator)
+    if Settings.shared.previewRecording == Settings.previewWhenAsked { return true }
+    #endif
+    let defaults = Settings.shared.defaults
+    guard !defaults.bool(forKey: DictationChannel.modelMissingKey), let picked = SpeechLoader.picked(defaults: defaults) else { return false }
+    if let held = Self.speech {
+      if held.serves(picked) { return held.speech == picked && !held.failed }
+      // Drop the previous model before measuring space for its replacement.
+      dictation.local = nil
+      Self.speech = nil
+    }
+    return SpeechLoader.hasRoom(for: picked) && SpeechLoader.installed(picked) != nil
+  }
+
+  /// iPad still prepares on open when enabled. On iPhone, load alongside capture once Keyboard is chosen.
   private func setUpLocalDictation() {
     func off(_ reason: String) {
       dictation.local = nil
@@ -1204,8 +1236,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       FixtureAudio(path: path) ?? { preconditionFailure("V2T_KEYBOARD_FIXTURE_AUDIO is set but unreadable: \(path)") }()
     }
     guard hasFullAccess else { return off("no full access") }
-    // The app's session is the default: it records through a lock and app switches (#280).
-    guard Settings.shared.keyboardRecordsItself else { return off("records through v2t") }
+    guard UIDevice.current.userInterfaceIdiom == .phone || Settings.shared.keyboardRecordsItself else { return off("records through v2t") }
     let defaults = Settings.shared.defaults
     guard !defaults.bool(forKey: DictationChannel.modelMissingKey) else { return off("no model") }
     guard let picked = SpeechLoader.picked(defaults: defaults) else { return off("model not usable here") }
@@ -1290,17 +1321,28 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
     return (Int(info.phys_footprint / 1_048_576), Int(info.ledger_phys_footprint_peak / 1_048_576))
   }
 
-  private func startDictation() {
+  private func startDictation(in chosen: DictationPlace? = nil) {
     if historyPanel != nil { showHistory(false) }
+    let place = chosen ?? keyboardView.dictationDefault
     if Settings.shared.previewRecording == Settings.previewWhenAsked {
       panel.preview = true
-      return showDictation(.listening)
+      showDictation(.listening)
+      panel.focusTarget.accessibilityValue = place?.rawValue
+      return
     }
     // without it iOS keeps the keyboard from the microphone and from the v2t app
     guard hasFullAccess else { return bar.showNotice("Allow Full Access in Settings to dictate", for: 4) }
     // a new request, whether or not its listening state is ever seen here (the app hand-off): no old timing
     waitTimer.reset()
-    dictation.toggle()
+    if place == .keyboard {
+      guard canRecordHere else {
+        keyboardView.dictationDefault = nil
+        return bar.showNotice("Can’t record here. Try Background.")
+      }
+      setUpLocalDictation()
+    }
+    // An iPhone must not reuse the last local recorder after a background choice.
+    dictation.toggle(in: place ?? (UIDevice.current.userInterfaceIdiom == .phone ? .background : nil))
   }
 
   /// Replaces the keys while dictating; the keys come back once the text is in.
