@@ -643,6 +643,31 @@ but neither accepts a dictionary or a free-text prompt. Word hints favour a spel
 sound. They do not instruct a model to rewrite a sentence. A text input alone does not prove that
 an ASR model follows editing instructions, either.
 
+### Is clean mode particular to Cohere? How does it work?
+
+No. The difference is **where the choice enters**. An encoder turns the recording into a sequence
+of sound features. A decoder uses those features to decide what text to write.
+
+- **Choose a mode before the first word.** Cohere Transcribe 2 and Nano use a FastConformer
+  encoder and a Transformer decoder. The [full](https://huggingface.co/CohereLabs/cohere-transcribe-2.0/blob/main/chat_template.jinja)
+  and [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano/blob/main/chat_template.jinja)
+  templates put `<|clean|>` or `<|verbatim|>` in the decoder's starting sequence. Same weights,
+  different next-word predictions. The decoder can skip a hesitation without ever writing it.
+- **Change the recogniser's weights.** Parakeet v3's transducer predicts both a piece of text and
+  how far to advance through the audio. Its relatives can learn to skip false starts too.
+  [Psy2's loader](https://huggingface.co/qvac/TranscribePsy2-0.6B/blob/262713ce81f8284619a16847a53c98554b07ee4c/transcribepsy2.py#L46-L68)
+  folds small learned changes into the encoder and prediction layers. [Ribbon](https://huggingface.co/OpenWhispr/ribbon-1)
+  also ships a version with those changes already applied. Neither needs a second text editor.
+- **Supply context.** [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B/blob/main/config.json)
+  pairs an audio encoder with a Qwen language model. The reference code accepts text alongside
+  audio. That differs from **phrase hints** and from a clean switch. [TinyASR's English/Spanish pack](https://huggingface.co/TelegramMessenger/TinyASR/blob/main/checkpoints/float32/en-es-it-pt/config.json)
+  uses a Zipformer and a transducer. Its optional second look uses more audio context, not a text editor.
+- **Edit a completed draft.** When enabled, [v2t's default Mac cleanup](https://huggingface.co/lucharo/v2t-cleanup-0.8B-4bit)
+  reads text, not audio. It is a Qwen3.5 model fine-tuned for dictation, not Qwen3-ASR.
+  Keeping the draft lets the app compare what the editor changed. With only clean output,
+  a dropped word is harder to spot. Removing a stutter and preserving an emphatic repetition
+  are distinct tests.
+
 | Model | Input beyond audio | Built-in cleanup | What v2t uses |
 |---|---|---|---|
 | [Telegram TinyASR](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/src/context.rs) | One language; its decoder can extract and favour phrases from text | Punctuation, not a clean mode | Not in the app |
