@@ -13,16 +13,20 @@ enum SpokenQuotes {
     #"(?<![\w'’-])(quote)[.,:]?[ \t]+((?:(?!\b(?:un)?quote\b).)+?),?[ \t]+unquote(?![\w'’-])(\.?)"#, options: .caseInsensitive)
   /// Before "quote", these make it the sentence's own verb: "and I quote we ship it unquote" keeps it.
   private static let quoters = set("i we to me")
-  /// A quotation does not end in these, but talk about the words does: "say quote and then unquote".
-  private static let unfinished = set("and or then of the a an is not say says said saying")
+  /// What talk about the words says before "unquote", where no quotation ends: "say quote and then unquote", "it closes
+  /// when I say unquote".
+  private static let talk = #"\b(?:and|or|then|the|an?|instead of|(?:when|if|once|until|then|and) \w+ sa(?:y|ys|id)|(?:and|then|by|to) say(?:ing)?)$"#
 
   private static func quoteBetween(_ text: String) -> String {
     let ns = text as NSString
     var out = "", done = 0
     for match in between.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
       var quote = ns.substring(with: match.range(at: 1)), said = ns.substring(with: match.range(at: 2))
-      guard let last = words(said).last, !unfinished.contains(last) else { continue }
-      if quoters.contains(words(ns.substring(to: match.range.location)).last ?? "") {
+      if words(said).joined(separator: " ").range(of: talk, options: .regularExpression) != nil { continue }
+      let before = ns.substring(to: match.range.location), after = ns.substring(from: match.range.location + match.range.length)
+      // by the speech model, around it all or around what is quoted
+      let isMarked = isMark(before.last) && isMark(after.first) || isMark(said.first) && isMark(said.last)
+      if quoters.contains(words(before).last ?? "") {
         quote += ", "
       } else {
         if quote.first == "Q" { said = capitalised(said) }
@@ -30,7 +34,8 @@ enum SpokenQuotes {
       }
       // one full stop where the quotation has its own
       let stop = ".?!".contains(said.last!) ? "" : ns.substring(with: match.range(at: 3))
-      out += ns.substring(with: NSRange(location: done, length: match.range.location - done)) + quote + "\"\(said)\"" + stop
+      out += ns.substring(with: NSRange(location: done, length: match.range.location - done))
+      out += quote + (isMarked ? said : "\"\(said)\"") + stop
       done = match.range.location + match.range.length
     }
     return out + ns.substring(from: done)
@@ -38,14 +43,15 @@ enum SpokenQuotes {
 
   // MARK: "quote unquote X"
 
-  // The speech model may write its own marks around the two words, or a comma after them
+  // The speech model may write its own marks around the two words, or a comma after them. What follows ends where the
+  // next "quote unquote" starts.
   private static let next = try! NSRegularExpression(pattern:
-    #"(?<![\w'’-])(?:(["“])quote,?[ -]unquote["”]|(quote),?[ -]unquote)(,?)[ \t]+(\S[^\n]*)"#, options: .caseInsensitive)
+    #"(?<![\w'’-])(?:(["“])quote,?[ -]unquote["”]|(quote),?[ -]unquote)(,?)[ \t]+((?:(?!\bquote,?[ -]unquote\b)[^\n])+)"#, options: .caseInsensitive)
   private static let token = try! NSRegularExpression(pattern: #"[^\s—]+|—"#)
 
   /// The most words quoted, past "the" or "my".
   private static let most = 2
-  private static let sayers = set("say says said saying write writes type hear hears")
+  private static let sayers = set("say says said saying write writes wrote written writing type types typed typing hear hears heard")
   /// What someone calls the two words, before them ("the words quote unquote") and after "the", where "work" is asked of
   /// them as well ("does the quote unquote work").
   private static let names = set("word words phrase expression")
@@ -101,21 +107,20 @@ enum SpokenQuotes {
       let rest = group(4), begins = match.range(at: 4).location
       // "when I say quote unquote, it" and "the words quote unquote" mean the words
       let isMeant = names.contains(last) || sayers.contains(last) && !(group(1) + group(3)).isEmpty
-      let isMarked = marks.contains(rest.first!)  // by the cleanup model
+      let isMarked = isMark(rest.first)  // by the cleanup model
       guard !isMeant, let found = isMarked ? 0..<0 : quotation(in: rest, afterArticle: kind(last) == .article) else {
         from = begins
         continue
       }
       var said = ns.substring(with: NSRange(location: begins + found.lowerBound, length: found.count))
       if group(2).first == "Q" { said = capitalised(said) }
-      if !isMarked, before.last.map(marks.contains) != true { said = "\"\(said)\"" }
+      if !isMarked, !isMark(before.last) { said = "\"\(said)\"" }
       let written = before + (rest as NSString).substring(to: found.lowerBound) + said
       out = written + ns.substring(from: begins + found.upperBound)
       from = (written as NSString).length
     }
     return out
   }
-  private static let marks: Set<Character> = ["\"", "“"]
 
   /// The part of what follows "quote unquote" to quote, nil when there is none.
   private static func quotation(in rest: String, afterArticle: Bool) -> Range<Int>? {
@@ -148,6 +153,8 @@ enum SpokenQuotes {
   }
 
   // MARK: words
+
+  private static func isMark(_ character: Character?) -> Bool { character.map { "\"“”".contains($0) } == true }
 
   private static func set(_ words: String) -> Set<String> { Set(words.split(separator: " ").map(String.init)) }
 

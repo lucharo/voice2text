@@ -48,6 +48,8 @@ import Testing
     ("on quote unquote the uh good days", "on \"the uh good days\""),
     // several
     ("a quote unquote quick fix for a quote unquote small bug", "a \"quick fix\" for a \"small bug\""),
+    ("quote unquote apples quote unquote oranges", "\"apples\" \"oranges\""),
+    ("they quote unquote love it quote-unquote always, right", "they \"love it\" quote-unquote always, right"),
     ("the sign says quote unquote. The quote unquote quick fix", "the sign says quote unquote. The \"quick fix\""),
     ("a quote unquote \"quick fix\" for a quote unquote bug", "a \"quick fix\" for a \"bug\""),
   ]) func quotesWhatFollows(said: String, written: String) {
@@ -64,6 +66,11 @@ import Testing
     ("she asked quote do we ship it? unquote", "she asked \"do we ship it?\""),
     ("and I quote we ship it unquote", "and I quote, \"we ship it\""),
     ("a quote for the roof, and the quote cheap unquote tiles", "a quote for the roof, and the \"cheap\" tiles"),
+    ("she said quote it is what it is unquote", "she said \"it is what it is\""),
+    ("it was quote as they say unquote", "it was \"as they say\""),
+    ("she said \"quote hello unquote\", then left", "she said \"hello\", then left"),
+    ("she wrote \"quote hello unquote and left\"", "she wrote \"\"hello\" and left\""),
+    ("she said quote \"hello\" unquote", "she said \"hello\""),
     ("quote yes unquote and quote no unquote", "\"yes\" and \"no\""),
     ("the quote unquote quick fix is quote done unquote", "the \"quick fix\" is \"done\""),
   ]) func quotesWhatIsBetween(said: String, written: String) {
@@ -78,13 +85,22 @@ import Testing
     "does it handle the quote unquote correctly?", "does it handle the quote unquote correctly", "does the quote unquote work?",
     "the quote unquote is still there", "the quote unquote works now",
     "the quote unquote thing", "the words quote unquote stay", "when I say quote unquote, marks appear",
-    "he wrote \"quote unquote\"", "he wrote \"quote unquote\" in the box", "\"quote unquote is wrong\"", "it puts quote unquote back",
-    "I say quote and then unquote", "say quote and unquote", "it writes quote instead of unquote", "it is called unquote", "quote\nwe ship it unquote",
+    "he wrote \"quote unquote\"", "he wrote \"quote unquote\" in the box", "he wrote \"quote unquote\" twice",
+    "\"quote unquote is wrong\"", "it puts quote unquote back",
+    "I say quote and then unquote", "say quote and unquote", "it writes quote instead of unquote", "it is called unquote",
+    "I said quote, and it waits until I say unquote", "start with quote and end by saying unquote", "quote\nwe ship it unquote",
     // nothing after it that can be quoted
     "it is quote unquote", "it is quote unquote um", "it is quote unquote the", "it is quote unquote of the best kind",
     "it is quote unquote it", "", "quote unquote",
   ]) func leavesTheWordsAlone(said: String) {
     #expect(SpokenQuotes.write(said) == said)
+  }
+
+  @Test func quotesBeforeStrictCleanupUnlessAReplacementNeedsTheWords() {
+    let dictionary = UserDictionary("quick fix now => hotfix\nkettle => Kettle\n")
+    #expect(dictionary.quoted("the quote unquote C L I and quote unquote kettle") == "the \"CLI\" and \"kettle\"")
+    #expect(dictionary.quoted("the quote unquote quick fix now") == "the quote unquote quick fix now")
+    #expect(UserDictionary("quote unquote => so-called").quoted("a quote unquote kettle") == "a quote unquote kettle")
   }
 
   @Test func quotesWhatTheDictionaryWrites() {

@@ -45,7 +45,7 @@ actor Transcriber {
       written.text = written.raw
       if cleans, !written.raw.isEmpty {
         began = Self.now
-        written.text = await own.clean(written.raw, dictionary.terms)
+        written.text = await own.clean(written.raw, dictionary)
         written.cleanupSeconds = Self.now - began
       }
       let (text, fired) = dictionary.apply(to: written.text)
@@ -55,12 +55,12 @@ actor Transcriber {
   }
 
   /// What was heard is better than nothing, so a model that fails leaves that. One that did not load is tried again next time.
-  private func clean(_ raw: String, _ vocabulary: [String]) async -> String {
+  private func clean(_ raw: String, _ dictionary: UserDictionary) async -> String {
     do {
       let cleaner: any CleanupModel
       if let loaded = self.cleaner { cleaner = loaded } else { cleaner = try await cleanup.load() }
       self.cleaner = cleaner
-      let (text, report) = await cleaner.clean(raw, as: settings, vocabulary: vocabulary)
+      let (text, report) = await cleaner.clean(raw, as: settings, dictionary)
       if let failure = report.failure { warn("cleanup failed (\(failure)): \(report.failed) of \(report.chunks) parts stay as heard") }
       return text
     } catch {
