@@ -34,6 +34,26 @@ struct SpeechEngineTests {
     await #expect(throws: SpeechEngine.EngineError.self) { try await engine.transcribe([0], language: "es") }
   }
 
+  @Test func timingDistinguishesTheFirstPredictionAfterEachLanguageLoad() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "speech-timing-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let engine = SpeechEngine(speech: .parakeet, backend: PerLanguage.self, modelsDirectory: folder)
+    try await engine.prepare(language: "en", allowDownload: false) { _ in }
+    for expected in [true, false] {
+      let (events, sink) = AsyncStream<SpeechEngine.DecodeTiming>.makeStream()
+      _ = try await engine.transcribe([0], language: "en") { sink.yield($0) }
+      sink.finish()
+      let rows = await events.reduce(into: [SpeechEngine.DecodeTiming]()) { $0.append($1) }
+      #expect(rows.map(\.first) == [expected])
+      #expect(rows.allSatisfy { $0.idle >= .zero && $0.elapsed >= .zero })
+    }
+    #expect(await engine.isLoaded(for: "es") == false)
+    try await engine.prepareLanguage("es")
+    #expect(await engine.isLoaded(for: "es"))
+    let result = try await engine.transcribe([0], language: "es") { #expect($0.first) }
+    #expect(result == "1 in es")
+  }
+
   @Test func aCachedModelNeverShowsAsDownloading() {
     // FluidAudio's cached fast path reports a download of zero files at the download weight
     let cached = DownloadProgress(fractionCompleted: 0.5, phase: .downloading(completedFiles: 0, totalFiles: 0))

@@ -12,6 +12,7 @@ let dictationLog = Logger(subsystem: "es.luischav.v2t", category: "dictation")
 @MainActor final class LiveTranscription {
   private let source: AudioSource
   private let pieces: PieceTranscriber
+  let trace: SpeechTrace?
   private let isReady: () -> Bool
   private var fed = 0
   private var timer: Timer?
@@ -24,8 +25,9 @@ let dictationLog = Logger(subsystem: "es.luischav.v2t", category: "dictation")
 
   /// `decode` is the speech model's call; `isReady` says whether it is loaded, since a piece is held back
   /// rather than sent to a model still loading.
-  init(source: AudioSource, isReady: @escaping () -> Bool, decode: @escaping PieceTranscriber.Decode) {
+  init(source: AudioSource, isReady: @escaping () -> Bool, trace: SpeechTrace? = nil, decode: @escaping PieceTranscriber.Decode) {
     self.source = source
+    self.trace = trace
     self.isReady = isReady
     pieces = PieceTranscriber(decode: decode)
   }

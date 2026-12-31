@@ -16,7 +16,7 @@ import V2TSpeech
   @Published private(set) var resumeProgress: DictationProgress?
 
   private var progressAtStop: DictationProgress {
-    engineState == .ready ? .transcribing(since: now())
+    engineState == .ready ? .finishing
       : .loading(since: now(), afterUpdate: SpeechLoadVersion(model: speech.rawValue).afterUpdate(in: defaults))
   }
   @Published private(set) var engineState: SpeechEngine.State = .notDownloaded {
@@ -689,8 +689,9 @@ import V2TSpeech
     let saved = SavedRecording(language: language, in: history.audio)
     history.underWay.insert(saved.id)
     self.saved = saved
-    live = LiveTranscription(source: recorder, isReady: { [weak self] in self?.engineState == .ready }) { [engine] in
-      try await engine.transcribe($0, language: language)
+    let trace = SpeechTrace(storageLog(), keyboard: false)
+    live = LiveTranscription(source: recorder, isReady: { [weak self] in self?.engineState == .ready }, trace: trace) { [engine] samples in
+      try await engine.transcribe(samples, language: language) { trace?.decoded($0) }
     }
     liveCleanup = nil
     if Settings.shared.cleanupEnabled, cleanup != .dictionaryOnly {
@@ -924,6 +925,7 @@ import V2TSpeech
       DictationChannel.post(DictationChannel.changed)
     }
     guard samples.count > Self.minimumSamples else { discard(saved); return }
+    let waitStarted = ContinuousClock.now
     if let preparing {
       // a download or repair the user started (Download, Try again) is under way: wait for it, so the recording is
       // typed once it finishes
@@ -935,9 +937,19 @@ import V2TSpeech
     }
     guard !Task.isCancelled else { return }  // cancelled while the model loaded: nothing to decode
     guard engineState == .ready else { failed("Couldn't load the speech model."); return }
-    if id == recording, state == .transcribing, case .loading = progress {
-      publish(.transcribing, progress: .transcribing(since: now()))
+    if !(await engine.isLoaded(for: language)) {
+      guard !Task.isCancelled else { return }
+      if id == recording, state == .transcribing {
+        publish(.transcribing, progress: .loading(since: now(), afterUpdate: false))
+      }
+      do { try await engine.prepareLanguage(language) } catch {
+        if !Task.isCancelled { failed("Couldn't load the speech model.") }
+        return
+      }
     }
+    guard !Task.isCancelled else { return }
+    live?.trace?.waited(ContinuousClock.now - waitStarted)
+    if id == recording, state == .transcribing { publish(.transcribing, progress: .transcribing(since: now())) }
     let decodeStarted = ContinuousClock.now
     do {
       let raw: String
@@ -1031,17 +1043,29 @@ import V2TSpeech
       guard state == .idle || state == .needsApp, !deletingModel, !noteUsesModel else { return .stopped }
       guard let samples = UnfinishedAudio.read(name, in: history.audio) else { dropUnfinished(id); continue }
       guard modelOnDevice, recommendation.tier != .notSupported else { resumeErrors[d.id] = "Download the speech model to transcribe it."; return .stopped }
+      let trace = SpeechTrace(storageLog(), keyboard: false)
+      let waitStarted = ContinuousClock.now
       resumeProgress = progressAtStop
       resuming = d.id
       defer { resuming = nil; resumeProgress = nil }
       if engineState != .ready { await prepareModel(allowDownload: false) }
       guard engineState == .ready else { resumeErrors[d.id] = "Couldn't load the speech model."; return .stopped }
+      if !(await engine.isLoaded(for: d.language)) {
+        resumeProgress = .loading(since: now(), afterUpdate: false)
+        do { try await engine.prepareLanguage(d.language) } catch {
+          resumeErrors[d.id] = "Couldn't load the speech model."
+          return .stopped
+        }
+      }
+      trace?.waited(ContinuousClock.now - waitStarted)
       resumeErrors[d.id] = nil
       resumeProgress = .transcribing(since: now())
       let started = ContinuousClock.now
       do {
         let language = d.language
-        let raw = try await PieceTranscriber { [engine] in try await engine.transcribe($0, language: language) }.finish(samples).text
+        let raw = try await PieceTranscriber { [engine] samples in
+          try await engine.transcribe(samples, language: language) { trace?.decoded($0) }
+        }.finish(samples).text
         let speech = ContinuousClock.now - started
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { dropUnfinished(id); continue }

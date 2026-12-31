@@ -221,6 +221,11 @@ struct HomeView: View {
       dictation.transcribeUnfinished()  // a dictation the keyboard kept but could not finish (#273)
       Task { await notes.webhook?.sendWaiting() }
     }
+    .safeAreaInset(edge: .top) {
+      if !dictation.cameFromKeyboard, let progress = dictation.progress {
+        DictationStatus(progress: progress).font(.footnote)
+      }
+    }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
     .onAppear {
       guard lostFullAccess == nil else { return }

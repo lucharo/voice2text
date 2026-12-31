@@ -1244,6 +1244,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       // the downloaded cleanup model runs only in the app (#343)
       Cleaner.forKeyboard(Recommendation.current, settings: Settings.shared)
     })
+    dictation.local?.makeTrace = { [weak self] in SpeechTrace(self?.debugLog, keyboard: true) }
     dictation.local?.onNothingTyped = { [weak self] in self?.logLocalDictation() }
   }
 
@@ -1331,7 +1332,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
       let row = layout.keys.filter { $0.row == layout.metrics.rows - 1 }.map(\.frame).reduce(CGRect.null) { $0.union($1) }
       bottomRow = keyboardView.convert(row, to: panel)
     }
-    panel.show(state, bottomRow: bottomRow, stoppedAt: waitStop)
+    panel.show(state, bottomRow: bottomRow, stoppedAt: waitStop, request: dictation.requestId)
     // show() can find the app gone and hide the panel at once (onStateChange): then the keys must come back
     setPanel(visible: !panel.isHidden)
     showDoneIn()

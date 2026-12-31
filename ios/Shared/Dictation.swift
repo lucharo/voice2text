@@ -55,7 +55,7 @@ struct SpeechLoadVersion {
 /// Detail within `.transcribing`, not a new wire state: an older keyboard treats unknown states as `.needsApp`.
 /// Done still measures the whole wait. Only the transcription clock starts at decode.
 enum DictationProgress: Codable, Equatable, Sendable {
-  case takingTail  // the keyboard is collecting the last audio samples
+  case finishing  // collecting the last samples or checking that the selected language is ready
   case loading(since: Date, afterUpdate: Bool)
   case transcribing(since: Date)
 
@@ -65,7 +65,7 @@ enum DictationProgress: Codable, Equatable, Sendable {
 
   func label(at now: Date) -> String {
     switch self {
-    case .takingTail: return ""
+    case .finishing: return ""
     case .loading(let since, let update):
       guard now.timeIntervalSince(since) >= Self.delay else { return "" }
       return update ? "Loading model…\nFirst time since the update" : "Loading model…"

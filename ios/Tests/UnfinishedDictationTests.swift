@@ -222,7 +222,14 @@ import V2TSpeech
     try dictation.history.add(other)
     try dictation.history.add(Dictation(id: id, text: "", date: at, language: "en", audio: name))
 
-    await dictation.resumeUnfinished()
+    await speech.holdTheNextLoad()
+    let task = Task { await dictation.resumeUnfinished() }
+    let deadline = Date().addingTimeInterval(5)
+    while !(await speech.isHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(dictation.resumeProgress?.label(at: Date().addingTimeInterval(2)) == "Loading model…")
+    await speech.release()
+    _ = await task.value
+    #expect(dictation.resumeProgress == nil)
 
     let items = History(file: dir.appending(path: "h.json")).items
     #expect(items.map(\.text) == ["<208800> <192000> <231200>", "earlier"])

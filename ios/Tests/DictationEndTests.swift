@@ -36,6 +36,7 @@ actor StubSpeech: SpeechModel {
   func holdTheNextLoad() { holdLoad = true }
   func holdTheNextDecode() { holdDecode = true }
   /// Returns once the held load or decode has started.
+  var isHeld: Bool { gate != nil }
   func waitUntilHeld() async {
     if gate != nil { return }
     await withCheckedContinuation { started = $0 }
@@ -257,7 +258,9 @@ final class TestClock: @unchecked Sendable {
     clock.now.addTimeInterval(8)
     await speech.release()
     await preparation.value
-    await speech.waitUntilHeld()
+    let deadline = Date().addingTimeInterval(5)
+    while !(await speech.isHeld), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(await speech.decodes.count == 1)
     #expect(DictationProgress.read(request: "one", from: defaults) == .transcribing(since: clock.now))
     #expect(!version.afterUpdate(in: defaults))
     try await releaseAndWaitForTheWork(dictation, speech)

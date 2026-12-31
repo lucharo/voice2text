@@ -103,6 +103,7 @@ final class RecordingPanel: UIView {
   var liveProgress: (() -> DictationProgress?)?
   private var progress: DictationProgress?
   private var announced: String?
+  private var announcementRequest: String?
   /// The waveform's levels and the microphone's name: the keyboard's own while it records by itself (#243), else
   /// what the app writes to the App Group.
   var levelsSource: (() -> [Float]?)?
@@ -210,7 +211,7 @@ final class RecordingPanel: UIView {
 
   /// On iPad, lay the buttons over the keyboard's `bottomRow`; on iPhone, put them in the strip.
   /// `stoppedAt` carries an earlier stop time when reopening in a waiting state for the same request (#170).
-  func show(_ state: DictationState, bottomRow: CGRect, stoppedAt: Date? = nil) {
+  func show(_ state: DictationState, bottomRow: CGRect, stoppedAt: Date? = nil, request: String = "") {
     if isHidden || state != self.state { started = state == .listening ? listeningSinceSource?() ?? Date() : started }
     // a new recording forgets the last wait; Done's own tap re-shows .listening and must keep its time
     if state == .listening {
@@ -220,7 +221,8 @@ final class RecordingPanel: UIView {
     }
     self.state = state
     progress = state == .transcribing ? liveProgress?() : nil
-    if state == .listening { announced = nil }
+    if state == .listening || request != announcementRequest { announced = nil }
+    announcementRequest = request
     self.bottomRow = bottomRow
     isHidden = false
     let listening = state == .listening
@@ -247,7 +249,7 @@ final class RecordingPanel: UIView {
     stopTimer()
     levels = []
     state = .idle
-    announced = nil
+    if announcementRequest?.isEmpty != false { announced = nil }
   }
 
   func togglePicker() {
@@ -354,7 +356,7 @@ final class RecordingPanel: UIView {
       let since: Date?
       switch progress {
       case .transcribing(let start): since = start
-      case .loading, .takingTail: since = nil
+      case .loading, .finishing: since = nil
       case nil: since = stoppedAt  // cleanup or an older app
       }
       let elapsed = since.map { now.timeIntervalSince($0) }
