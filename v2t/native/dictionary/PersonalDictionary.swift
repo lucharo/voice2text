@@ -274,6 +274,6 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
     Set(keyboardWords.flatMap { $0.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "'" || $0 == "’") }.map(String.init) })
   }
 
-  /// The replacements applied to a dictation (`DictionaryText.apply`).
-  func applyReplacements(_ input: String) -> String { DictionaryText.apply(entries.replacements, to: input).text }
+  /// A dictation as it is typed (`DictionaryText.finish`).
+  func apply(to text: String) -> String { DictionaryText.finish(text, entries.replacements).text }
 }

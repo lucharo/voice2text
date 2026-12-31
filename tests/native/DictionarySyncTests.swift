@@ -178,7 +178,7 @@ func setModified(_ file: URL, _ date: Date) { try! FileManager.default.setAttrib
   let (_, file, _) = try fixture("b cd => Y\na\u{301} b => X\n", cloud: nil)
   let dictionary = PersonalDictionary(file: file, writer: "app")
 
-  check(dictionary.applyReplacements("a\u{301} b cd") == "X cd", "as on the Mac: \(dictionary.applyReplacements("a\u{301} b cd"))")
+  check(dictionary.apply(to: "a\u{301} b cd") == "X cd", "as on the Mac: \(dictionary.apply(to: "a\u{301} b cd"))")
 }
 
 @MainActor func aWordDeletedJustAfterItsDownloadIsDeletedEverywhere() async throws {

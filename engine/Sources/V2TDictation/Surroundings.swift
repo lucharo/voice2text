@@ -128,3 +128,16 @@ public struct Equipment: Sendable {
 extension Settings {
   public var cleanupMode: CleanupMode { CleanupMode(rawValue: mode) ?? .casual }
 }
+
+extension CleanupModel {
+  /// `clean` as the settings and the dictionary say. The words "quote unquote" survive casual cleanup, which puts back what the
+  /// model drops, and become marks after it (`UserDictionary.apply`). Strict cleanup has no such guard: v2t's own model
+  /// dropped them in 27 of 60 uses, and the marks in 3 of 57, so there they are written first (#493).
+  public func clean(
+    _ text: String, as settings: Settings, _ dictionary: UserDictionary?
+  ) async -> (text: String, report: CleanupReport) {
+    let mode = settings.cleanupMode
+    let given = mode == .strict ? dictionary?.quoted(text) : nil
+    return await clean(given ?? text, mode: mode, vocabulary: dictionary?.terms ?? [])
+  }
+}

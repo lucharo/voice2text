@@ -64,7 +64,7 @@ import Foundation
     ]
     for (text, want) in joins { expect(SpelledAcronyms.join(text), want, text) }
 
-    // the replacements, through the iPhone's own dictionary, after the join, as DictationService runs them
+    // the whole of it, through the iPhone's own dictionary, as DictationService runs it
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("v2t-acronym-tests-\(UUID().uuidString)")
     try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -78,8 +78,9 @@ import Foundation
       ("in the U.S. office", "in the United States office"),
       ("see the F A Q page", "see the help page"),
       ("so I B M said no", "so IBM Corp said no"),
+      ("the quote unquote F A Q", "the \"FAQ\""),  // quotation marks said aloud (SpokenQuotesTests.swift in engine/)
     ]
-    for (text, want) in replaced { expect(dictionary.applyReplacements(SpelledAcronyms.join(text)), want, text) }
+    for (text, want) in replaced { expect(dictionary.apply(to: text), want, text) }
 
     let total = joins.count + replaced.count
     print(failures == 0 ? "all \(total) acronym cases passed" : "\(failures) of \(total) acronym cases failed")

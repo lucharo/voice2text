@@ -38,7 +38,17 @@ func speech(_ sentences: ClosedRange<Int>) -> [Float] {
 func level(_ n: Int) -> Float { 0.1 + Float(n) / 100 }
 /// The one that says the wake phrase.
 let wakePhrase = -3
-func sentence(_ n: Int) -> String { n == wakePhrase ? "dictate," : "so this is sentence \(n) of all the ones said." }
+/// The one with quotation marks said aloud, and those that open and close a long quotation.
+let quoting = -2, opening = -1, closing = -4
+func sentence(_ n: Int) -> String {
+  switch n {
+  case wakePhrase: "dictate,"
+  case quoting: "so this is the quote unquote quick fix."
+  case opening: "so she said quote it goes on."
+  case closing: "it ends here unquote."
+  default: "so this is sentence \(n) of all the ones said."
+  }
+}
 func text(_ sentences: ClosedRange<Int>) -> String { sentences.map(sentence).joined(separator: " ") }
 
 /// Writes down what `speech` says.
@@ -61,13 +71,13 @@ actor Listener: SpeechModel {
   }
 }
 
-/// Starts each sentence with a capital.
+/// Starts each sentence with a capital, and drops "unquote" as v2t's own model does.
 actor Cleaner: CleanupModel {
   private(set) var asked: [String] = [], vocabulary: [String] = []
   func reply(to chunk: String, mode: CleanupMode, vocabulary: [String]) -> CleanupReply {
     asked.append(chunk)
     self.vocabulary = vocabulary
-    return CleanupReply(chunk.replacingOccurrences(of: "so this", with: "So this"))
+    return CleanupReply(chunk.replacingOccurrences(of: "so this", with: "So this").replacingOccurrences(of: " unquote", with: ""))
   }
 }
 

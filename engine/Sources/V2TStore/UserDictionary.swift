@@ -55,10 +55,17 @@ public struct UserDictionary: Sendable {
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  /// A cleaned dictation with its spelled-out acronyms joined and the replacements made, and those that changed it, as
+  /// A cleaned dictation as it is pasted (`DictionaryText.finish`), and the replacements that changed it, as
   /// `heard => written`.
   public func apply(to text: String) -> (text: String, fired: [String]) {
-    DictionaryText.apply(replacements, to: SpelledAcronyms.join(text))
+    DictionaryText.finish(text, replacements)
+  }
+
+  /// `text` with the quotation marks said aloud written already. Where a mark would come between words to replace, or
+  /// they are "quote unquote" itself, they are replaced too. `apply` must still write what it would without this.
+  public func quoted(_ text: String) -> String {
+    let finished = apply(to: text).text
+    return [SpokenQuotes.write(SpelledAcronyms.join(text)), finished].first { apply(to: $0).text == finished } ?? text
   }
 
   /// Unreadable text is an error, never an empty dictionary: `change` would write that over the user's words.

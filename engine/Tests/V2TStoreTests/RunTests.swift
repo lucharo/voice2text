@@ -169,7 +169,13 @@ private final class Listener {
   }
 }
 
-@Test func runsOnlyWhereItCanSaySo() throws {
+private let nullTakesAnything = {  // on the Mac it can be cut short like a file; on Linux it can not
+  let null = open("/dev/null", O_RDWR)
+  defer { close(null) }
+  return ftruncate(null, 0) == 0
+}()
+
+@Test(.disabled(if: nullTakesAnything)) func runsOnlyWhereItCanSaySo() throws {
   try withStore { folder in
     try FileManager.default.createDirectory(at: folder.run, withIntermediateDirectories: true)
     let lock = folder.run.appendingPathComponent("v2t.lock").path

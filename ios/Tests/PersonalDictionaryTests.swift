@@ -18,7 +18,8 @@ struct PersonalDictionaryTests {
 
   @Test func replacementsAreWholeWordAndCaseInsensitive() throws {
     let d = try dictionary("v two t => v2t\nai => AI\n")
-    #expect(d.applyReplacements("V two T beats said ai, not maid") == "v2t beats said AI, not maid")
+    #expect(d.apply(to: "V two T beats said ai, not maid") == "v2t beats said AI, not maid")
+    #expect(d.apply(to: "a quote unquote ai fix for the C L I") == "a \"AI fix\" for the CLI")
   }
 
   /// iCloud sync keeps one line per heard side (and per term, ignoring case), so dictation uses only that one too:
@@ -26,7 +27,7 @@ struct PersonalDictionaryTests {
   @Test func aSecondLineForTheSameHeardSideOrTermIsIgnored() throws {
     let d = try dictionary("ai => AI\nAI => A.I.\nClaude\nclaude\n")
 
-    #expect(d.applyReplacements("said ai") == "said AI")
+    #expect(d.apply(to: "said ai") == "said AI")
     #expect(d.entries.terms == ["Claude"])
     #expect(d.entries.replacements.map { "\($0.heard)|\($0.written)" } == ["ai|AI"])
   }
@@ -35,7 +36,7 @@ struct PersonalDictionaryTests {
   @Test func aLongerHeardSideAppliesFirstWhateverTheFileOrder() throws {
     let rules = ["york => Yorkshire", "new york => NYC"]
 
-    let texts = try [rules, Array(rules.reversed())].map { try dictionary($0.joined(separator: "\n")).applyReplacements("from new york to york") }
+    let texts = try [rules, Array(rules.reversed())].map { try dictionary($0.joined(separator: "\n")).apply(to: "from new york to york") }
 
     #expect(texts == ["from NYC to Yorkshire", "from NYC to Yorkshire"])
   }
@@ -44,7 +45,7 @@ struct PersonalDictionaryTests {
   @Test func equalLengthRulesApplyAlphabeticallyWhateverTheFileOrder() throws {
     let rules = ["foo => bar", "bar => baz"]
 
-    let texts = try [rules, Array(rules.reversed())].map { try dictionary($0.joined(separator: "\n")).applyReplacements("foo") }
+    let texts = try [rules, Array(rules.reversed())].map { try dictionary($0.joined(separator: "\n")).apply(to: "foo") }
 
     #expect(texts == ["bar", "bar"])
   }
