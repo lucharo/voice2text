@@ -202,6 +202,8 @@ import UIKit
     let panel = RecordingPanel(isCompact: true)
     panel.frame = CGRect(x: 0, y: 0, width: 320, height: RecordingPanel.stripHeight)
     defer { panel.stopTimer() }
+    panel.show(.listening, bottomRow: .zero)
+    panel.layoutIfNeeded()  // a narrow recording timer precedes the two-line message
     let stop = Date().addingTimeInterval(-8)
     panel.liveProgress = { .loading(since: stop, afterUpdate: true) }
     panel.show(.transcribing, bottomRow: .zero, stoppedAt: stop)
@@ -214,8 +216,11 @@ import UIKit
     let decode = Date()
     panel.liveProgress = { .transcribing(since: decode) }
     panel.show(.transcribing, bottomRow: .zero, stoppedAt: stop)
+    panel.layoutIfNeeded()
     #expect(status.accessibilityLabel == "Transcribing…")
     #expect(status.text?.hasPrefix("Transcribing 0") == true)
+    #expect(status.numberOfLines == 1)
+    #expect(status.intrinsicContentSize.width <= status.bounds.width)
     #expect(panel.stoppedAt == stop)
   }
 

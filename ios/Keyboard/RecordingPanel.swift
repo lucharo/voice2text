@@ -165,7 +165,6 @@ final class RecordingPanel: UIView {
     layer.addSublayer(wave)
     status.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
     status.textColor = .secondaryLabel
-    status.numberOfLines = 2
     status.accessibilityIdentifier = "v2t.recording.status"
     mic.contentHorizontalAlignment = isCompact ? .leading : .trailing
     mic.titleLabel?.lineBreakMode = .byTruncatingTail
@@ -286,9 +285,11 @@ final class RecordingPanel: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    // A multiline label's sizeToFit wraps at its previous width (often just the recording timer).
+    // Measure the explicit update line break at full width before reserving room for Cancel.
+    status.bounds.size = status.intrinsicContentSize
     if isCompact { layoutStrip(); return }
     let side: CGFloat = 12
-    status.sizeToFit()
     dot.frame = CGRect(x: side + 4, y: 18, width: 8, height: 8)
     status.frame.origin = CGPoint(x: dot.isHidden ? side + 4 : dot.frame.maxX + 6, y: 22 - status.frame.height / 2)
     mic.sizeToFit()
@@ -313,7 +314,6 @@ final class RecordingPanel: UIView {
     let y = stripMidY - size / 2
     done.frame = CGRect(x: bounds.maxX - side - size, y: y, width: size, height: size)
     cancel.frame = CGRect(x: (done.isHidden ? bounds.maxX - side : done.frame.minX - gap) - size, y: y, width: size, height: size)
-    status.sizeToFit()
     mic.sizeToFit()
     // the timer, and under it the tappable microphone while listening; the waveform takes the rest of the strip
     let twoLines = !mic.isHidden && mic.attributedTitle(for: .normal) != nil
@@ -347,6 +347,7 @@ final class RecordingPanel: UIView {
     if state == .listening {
       if preview { levels = Self.fakeLevels(Date().timeIntervalSince(started)) } else if let read = levelsSource?() ?? DictationChannel.readLevels() { levels = read }
       let s = Int(Date().timeIntervalSince(started))
+      status.numberOfLines = 1
       status.text = String(format: "%d:%02d", s / 60, s % 60)
       status.accessibilityLabel = nil
       status.accessibilityValue = nil
@@ -360,6 +361,7 @@ final class RecordingPanel: UIView {
       case nil: since = stoppedAt  // cleanup or an older app
       }
       let elapsed = since.map { now.timeIntervalSince($0) }
+      status.numberOfLines = label.contains("\n") ? 2 : 1
       status.text = elapsed.map { state.waitingLabel(elapsed: $0) } ?? label
       status.accessibilityLabel = label
       status.accessibilityValue = elapsed.map { DictationState.seconds($0, locale: .current) }
