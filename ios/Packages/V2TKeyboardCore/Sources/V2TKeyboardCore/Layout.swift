@@ -299,7 +299,7 @@ public struct KeyboardLayout: Sendable {
 
     // bottom row as Apple's iOS 27 keyboard: page switch, emoji (after the globe when iOS asks for one), space,
     // mic, return; or the mic before space, or none. An address field's own keys follow space, or stand in for it
-    let small = 1.2 * u, ret = 1.6 * u
+    let small = 1.2 * u
     let pageKey: (KeyAction, String) = page == .letters ? (.page(.numbers), "123") : (.page(.letters), "ABC")
     /// A nil width shares what the row has left with the others.
     typealias Slot = (id: String, action: KeyAction, label: String, width: CGFloat?, domains: Domains?)
@@ -315,6 +315,9 @@ public struct KeyboardLayout: Sendable {
     }
     // with no space bar to hold, the mic key is the way to dictate
     let mic = mic == .off && !middle.contains { $0.action == .space } ? .left : mic
+    // Apple's standard row without a mic key: Return spans 279 of 1206 pixels on an iPhone 17 Pro
+    // (iOS 27.2). Keep the narrower key where address marks or a mic share the row.
+    let ret = mic == .off && middle.count == 1 ? width * 93 / 402 : 1.6 * u
     let micKey: [Slot] = [("mic", .mic, "mic", small, nil)]
     let bottom: [Slot] = [("page", pageKey.0, pageKey.1, small, nil)] + Self.switchKeys(globe: globe, small).map { ($0.0, $0.1, $0.2, $0.3, nil) }
       + (mic == .left ? micKey : []) + middle + (mic == .right ? micKey : [])
