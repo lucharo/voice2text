@@ -1,0 +1,176 @@
+--- a/ios/App/HomeScreen.swift
++++ b/ios/App/HomeScreen.swift
+@@ -14,7 +14,7 @@
+   /// Opens onboarding again from the keyboard row, for a step left undone.
+   let setUp: () -> Void
+   private enum Page { case tryIt, notes, history, dictionary, settings }
+-  @State private var selectedTab = Page.tryIt
++  @State private var selectedTab: Page = AppComparison.shared.screen == "settings" ? .settings : .tryIt
+   /// A new one brings Notes back to its list, from a note left open.
+   @State private var notesVisit = 0
+
+@@ -25,7 +25,7 @@
+       Tab("Notes", systemImage: "note.text", value: Page.notes) { NavigationStack { NotesView() }.id(notesVisit) }
+       Tab("History", systemImage: "clock", value: Page.history) { NavigationStack { HistoryView() } }
+       Tab("Dictionary", systemImage: "character.book.closed", value: Page.dictionary) { NavigationStack { DictionaryView() } }
+-      Tab("Settings", systemImage: "gearshape", value: Page.settings) { NavigationStack { SettingsPage(keyboardSeen: keyboardSeen, build: build) } }
++      Tab("Settings", systemImage: "gearshape", value: Page.settings) { NavigationStack { SettingsPage(keyboardSeen: AppComparison.shared.screen == "settings" ? .now : keyboardSeen, build: build) } }
+     }
+     .onChange(of: notes.showNotes, initial: true) { _, show in
+       guard show else { return }
+@@ -45,6 +45,7 @@
+     .onAppear { if ProcessInfo.processInfo.environment["V2T_TAB"] == "dictionary" { selectedTab = .dictionary } }
+     #endif
+     .modifier(NoteSetupLinkModifier())
++    .modifier(ComparisonBar())
+   }
+ }
+
+@@ -59,9 +60,25 @@
+     ScrollView {
+       VStack(spacing: 16) {
+         if dictation.betterModel != nil { card { UpgradeNotice() } }
+-        if keyboardSeen == nil { card { KeyboardStatusRow(setUp: setUp) } }
+-        if dictation.recommendation.tier != .notSupported, dictation.microphoneDenied { card { MicrophoneOffRow() } }
+-        card { SpeechStatusRow() }
++        if AppComparison.shared.screen == "try", AppComparison.shared.trimmed {
++          card {
++            VStack(alignment: .leading, spacing: 12) {
++              Text("Finish setting up dictation").font(.headline)
++              Label("Add the keyboard and allow Full Access", systemImage: "keyboard")
++              Label("Turn on the microphone", systemImage: "mic.slash")
++              Label("Download speech · \(dictation.recommendation.downloadMB) MB", systemImage: "arrow.down.circle")
++              Button("Set up", action: setUp)
++                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
++                .accessibilityIdentifier("v2t.setUp")
++            }
++            .font(.subheadline)
++            .frame(maxWidth: .infinity, alignment: .leading)
++          }
++        } else {
++          if keyboardSeen == nil { card { KeyboardStatusRow(setUp: setUp) } }
++          if dictation.recommendation.tier != .notSupported, AppComparison.shared.screen == "try" || dictation.microphoneDenied { card { MicrophoneOffRow() } }
++          card { SpeechStatusRow() }
++        }
+         TryField(text: $tryText, lines: 8...20).font(.title3)
+           .padding(16)
+           .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
+@@ -86,6 +103,7 @@
+ /// rows, each opening one page with no page under it (18 Dec: "at maximum one level deep"). Finish setting up shows
+ /// only while iOS still needs a step; Developer only in a test build.
+ struct SettingsPage: View {
++  @Environment(\.dynamicTypeSize) private var typeSize
+   let keyboardSeen: Date?
+   let build: DebuggingVisibility.Build
+   /// Read again each time the tab's first page shows, as the Keyboard page writes it.
+@@ -113,7 +131,7 @@
+       Section {
+         row("Advanced", symbol: "gearshape.2", id: "v2t.advanced.open") { AdvancedPage(keyboardSeen: keyboardSeen) }
+         if build.showsDebugging { row("Developer", symbol: "hammer", id: "v2t.developer.open") { DeveloperPage() } }
+-        row("About", symbol: "info.circle", value: HomeView.shortVersion, id: "v2t.about.open") { AboutView() }
++        row("About", symbol: "info.circle", value: AppComparison.shared.trimmed ? nil : HomeView.shortVersion, id: "v2t.about.open") { AboutView() }
+       } footer: {
+         Text(HomeView.versionLine(build: build)).accessibilityIdentifier("v2t.version")
+       }
+@@ -129,7 +147,12 @@
+   private func row(_ title: String, symbol: String, value: String? = nil, id: String,
+                    @ViewBuilder page: @escaping () -> some View) -> some View {
+     NavigationLink(destination: page) {
+-      if let value {
++      if AppComparison.shared.trimmed && typeSize.isAccessibilitySize {
++        VStack(alignment: .leading, spacing: 4) {
++          Text(title)
++          if let value { Text(value).font(.subheadline).foregroundStyle(.secondary) }
++        }
++      } else if let value {
+         LabeledContent { Text(value) } label: { Label(title, systemImage: symbol) }
+       } else {
+         Label(title, systemImage: symbol)
+--- a/ios/App/Onboarding.swift
++++ b/ios/App/Onboarding.swift
+@@ -18,7 +18,7 @@
+   @State private var keyboardSeen = Settings.shared.keyboardFullAccessSeen
+   @State private var tryText = ""
+
+-  @State private var keyboardAdded = KeyboardSetup.isAdded() == true
++  @State private var keyboardAdded = AppComparison.shared.screen == "setup" || KeyboardSetup.isAdded() == true
+   @State private var microphone = AVAudioApplication.shared.recordPermission
+
+   enum Step { case welcome, keyboard, microphone, speech }
+@@ -62,11 +62,12 @@
+     }
+     .safeAreaInset(edge: .bottom) { mainButton.padding(.horizontal, 24).padding(.vertical, 12) }
+     .background(Color(.systemBackground))
++    .modifier(ComparisonBar())
+     .animation(.default, value: step)
+     .onChange(of: scenePhase) {
+       guard scenePhase == .active else { return }
+       keyboardSeen = KeyboardSetup.fullAccessSeen()
+-      keyboardAdded = KeyboardSetup.isAdded() == true
++      keyboardAdded = AppComparison.shared.screen == "setup" || KeyboardSetup.isAdded() == true
+       microphone = AVAudioApplication.shared.recordPermission
+     }
+     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
+@@ -94,17 +95,21 @@
+   }
+
+   @ViewBuilder private var keyboard: some View {
+-    title("Add the keyboard")
+-    VStack(alignment: .leading, spacing: 16) {
+-      StepLine(number: 1, text: "Open Settings, then Keyboards.")
+-      StepLine(number: 2, text: "Turn on v2t, then Allow Full Access.")
+-      StepLine(number: 3, text: "Come back and switch to v2t below with the globe key.")
++    let remaining = AppComparison.shared.trimmed && keyboardAdded && keyboardSeen == nil
++    if remaining {
++      title("Finish adding the keyboard")
++      Text("In Settings, open Keyboards and turn on Allow Full Access for v2t. Then come back and use the globe key to switch to v2t below.")
++    } else {
++      title("Add the keyboard")
++      VStack(alignment: .leading, spacing: 16) {
++        StepLine(number: 1, text: "Open Settings, then Keyboards.")
++        StepLine(number: 2, text: "Turn on v2t, then Allow Full Access.")
++        StepLine(number: 3, text: "Come back and switch to v2t below with the globe key.")
++      }
+     }
+     Text("Full Access lets the keyboard ask v2t to dictate. The keyboard never sends what you type anywhere; words you keep in the dictionary sync through your iCloud.")
+       .font(.subheadline).foregroundStyle(.secondary)
+-    Text("To hide Apple's own mic button below the keyboard, turn off Enable Dictation in Settings › General › Keyboard.")
+-      .font(.footnote).foregroundStyle(.secondary)
+-      .accessibilityIdentifier("v2t.onboarding.dictationTip")
++    if !remaining { dictationTip }
+     TextField("Switch to v2t here", text: $tryText, axis: .vertical)
+       .lineLimit(2...4).padding(12)
+       .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 12))
+@@ -112,12 +117,21 @@
+     if keyboardSeen != nil {
+       Label("The v2t keyboard is on", systemImage: "checkmark.circle.fill").font(.headline)
+         .accessibilityIdentifier("v2t.onboarding.keyboardOn")
++    } else if remaining {
++      DisclosureGroup("Hide Apple’s microphone button") { dictationTip }
++        .font(.subheadline)
+     } else if keyboardAdded {
+       Label("v2t is added. Allow Full Access, then switch to it here.", systemImage: "circle.lefthalf.filled").font(.headline)
+         .accessibilityIdentifier("v2t.onboarding.keyboardAdded")
+     }
+   }
+
++  private var dictationTip: some View {
++    Text("To hide Apple's own mic button below the keyboard, turn off Enable Dictation in Settings › General › Keyboard.")
++      .font(.footnote).foregroundStyle(.secondary)
++      .accessibilityIdentifier("v2t.onboarding.dictationTip")
++  }
++
+   @ViewBuilder private func microphoneStep(_ device: String) -> some View {
+     title("Turn on the microphone")
+     Text("v2t keeps only what you say between starting a dictation and tapping ✓. Audio never leaves this \(device).")
+--- a/ios/App/V2TApp.swift
++++ b/ios/App/V2TApp.swift
+@@ -202,7 +202,7 @@
+   /// Onboarding over the home screen, once after install (#283).
+   @State private var showAbout = !Settings.shared.aboutShown
+   /// Where onboarding opens: the welcome after install, the keyboard step from the home screen's Set up.
+-  @State private var onboardingStart = OnboardingView.Step.welcome
++  @State private var onboardingStart: OnboardingView.Step = AppComparison.shared.screen == "setup" ? .keyboard : .welcome
+   /// Which build this is: Debugging is for TestFlight, debug and Simulator builds. Known in part at launch (the
+   /// receipt's name), in full once StoreKit has answered.
+   @State private var build = DebuggingVisibility.buildAtLaunch
