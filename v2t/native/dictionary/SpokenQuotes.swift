@@ -9,13 +9,16 @@ enum SpokenQuotes {
 
   // MARK: "quote X unquote"
 
+  /// "a quote for the roof", which opens no quotation and may be in one.
+  private static let noun = #"(?<=\b(?:an?|the|this|my|your|his|her|our|their)[ \t])quote(?=[ \t]+(?:for|from|of|on|about|by|in|at|to|is|was|and|or|that)\b)"#
   private static let between = try! NSRegularExpression(pattern:
-    #"(?<![\w'’-])(quote)[.,:]?[ \t]+((?:(?!\b(?:un)?quote\b).)+?),?[ \t]+unquote(?![\w'’-])(\.?)"#, options: .caseInsensitive)
+    #"(?<![\w'’-])(?!\#(noun))(quote)[.,:]?[ \t]+((?:\#(noun)|(?!\b(?:un)?quote\b).)+?),?[ \t]+unquote(?![\w'’-])(\.?)"#,
+    options: .caseInsensitive)
   /// Before "quote", these make it the sentence's own verb: "and I quote we ship it unquote" keeps it.
   private static let quoters = set("i we to me")
   /// What talk about the words says before "unquote", where no quotation ends: "say quote and then unquote", "it closes
   /// when I say unquote".
-  private static let talk = #"\b(?:and|or|then|the|an?|instead of|(?:when|if|once|until|then|and) \w+ sa(?:y|ys|id)|(?:and|then|by|to) say(?:ing)?)$"#
+  private static let talk = #"\b(?:(?:and|or|then)(?: the| an?)?|instead of|(?:when|if|once|until|then|and) \w+ sa(?:y|ys|id)|(?:and|then|by|to) say(?:ing)?)$"#
 
   private static func quoteBetween(_ text: String) -> String {
     let ns = text as NSString

@@ -62,7 +62,7 @@ enum DictionaryText {
   /// accent is two). A heard side written as spelled-out letters also matches them joined
   /// (`SpelledAcronyms.heardPattern`), since the dictation's own spelled-out acronyms are joined before this runs, as in
   /// Python (`apply_replacements`).
-  static func apply(_ replacements: [(heard: String, written: String)], to input: String) -> (text: String, fired: [String]) {
+  private static func apply(_ replacements: [(heard: String, written: String)], to input: String) -> (text: String, fired: [String]) {
     var seen = Set<[UnicodeScalar]>()
     let ordered = replacements.filter { seen.insert(folded($0.heard)).inserted }.sorted { a, b in
       let (x, y) = (a.heard.unicodeScalars, b.heard.unicodeScalars)
