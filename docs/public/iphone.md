@@ -82,21 +82,23 @@ notes**), **My details** (your name, emails, phone numbers and address, for form
 
 ## Dictate
 
-Hold the space bar until it turns red and says **Let go to dictate**, let go, and talk. To move the cursor instead,
-slide while you hold, and nothing records. On the iPad, tap the red mic key.
+On iPhone, hold the space bar or the red mic key. Let go for **Background** to keep talking across apps.
+If you see **Keyboard**, slide up until the tick moves, then let go to record without opening v2t.
+Slide sideways on space to move the cursor instead. On iPad, tap the red mic key.
 
 To tap a red mic key on the iPhone too, open **Settings** › **Keyboard** › **Dictate with**: **Hold space**,
 **Mic key**, or **Space or mic key**. The **Mic key** row then puts it to the left or the right of space.
 
-With the [microphone session](#the-microphone-session) off, dictating opens the v2t app, which is
+With the [microphone session](#the-microphone-session) off, **Background** opens the v2t app, which is
 already listening: go back to your app (tap ◀ at the top left, or swipe right along the bottom
 edge) and keep talking. iOS gives v2t no way to send you back. From then on the session stays on,
 and the keyboard records without leaving your app. It needs Full Access for this.
 
-If you use the Nemotron or Cohere speech model, **Settings › Advanced › Dictate in the keyboard** lets you
-start and finish a dictation in the same field with **Keep the mic ready** off. If the keyboard
-can't use the microphone, it opens v2t as above. If you lock the screen or leave the app during
-an in-keyboard recording, the recording stops and is kept in History, and so is one you cancel while it records.
+**Keyboard** needs Full Access, a downloaded model that fits (Nemotron or Cohere) and enough free memory.
+If the microphone won't start, try **Background**. Locking the screen or leaving the app stops a **Keyboard**
+recording and keeps what you said in History. To make **Keyboard** the default on iPhone, turn on
+**Settings › Advanced › Dictate in the keyboard**. Then let go or tap the mic for **Keyboard**, and slide up
+for **Background**. VoiceOver offers both choices in the key's Actions rotor.
 
 A dictation recorded by v2t carries on when the screen locks, when you pull down Control Centre or Notification
 Centre, and when you switch apps, until you tap **Done** or **Cancel** on the v2t keyboard. v2t
@@ -141,7 +143,7 @@ nothing of the dictation.
 
 ### Recent dictations
 
-Tap the clock near the left of the suggestion bar, or hold the mic key if you show one, to see your recent dictations in place of
+Tap the clock near the left of the suggestion bar to see your recent dictations in place of
 the keys, newest first; scroll for older ones. Tap one to type it again, or hold it to copy it. ✕ at the top right
 goes back to where you were, and the keyboard key at the bottom left goes back to the letters. After a dictation,
 the clock in the strip opens the same list. The keyboard shows the newest 20 and needs Full Access to see them.
