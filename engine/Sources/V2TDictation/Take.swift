@@ -10,6 +10,7 @@ final class Take: @unchecked Sendable {  // `lock` is held around all that chang
     var isKept = false, isWritten: Bool?
     /// The model has loaded and finished waking from idle for this dictation.
     var speechReadyAt: Double?
+    var waitingForCleanup = false
   }
 
   let id: Int, app: FrontApp?, input: any AudioInput

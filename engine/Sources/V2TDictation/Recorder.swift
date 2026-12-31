@@ -131,7 +131,7 @@ public final class Recorder: @unchecked Sendable {  // what changes is touched o
   private var loadingState: String? {
     guard state == .transcribing, let take, let inUse else { return nil }
     if take.facts.speechReadyAt == nil { return "loading-stt" }
-    if isLoading.cleaner, inUse.cleaner == equipment.cleaner, inUse.cleans(take.app) { return "loading-cleanup" }
+    if take.facts.waitingForCleanup, isLoading.cleaner, inUse.cleaner == equipment.cleaner { return "loading-cleanup" }
     return nil
   }
 

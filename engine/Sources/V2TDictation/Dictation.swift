@@ -159,6 +159,9 @@ struct Dictation {
 
   private func clean(_ raw: String, _ early: EarlyCleanup, _ row: inout History.Record) async throws -> String {
     let model: any CleanupModel
+    // The cleanup model can be loading throughout the speech decode. Only now are we waiting for it.
+    take.note { $0.waitingForCleanup = true }
+    recorder.say(.transcribing, of: take)
     // never pasted as it was heard: the user counts on it being cleaned (#212)
     do { model = try await equipment.cleaner!.value } catch {
       throw Problem(description: "The cleanup model did not load: \(error)")
