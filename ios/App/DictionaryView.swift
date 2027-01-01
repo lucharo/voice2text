@@ -13,6 +13,7 @@ struct DictionaryView: View {
   @State private var search = ""
   @State private var error: String?
   @State private var moving: PersonalDictionary.Item?
+  @State private var edits = DictionaryEdits()
 
   var body: some View {
     let e = DictionaryEntries(dictionary.items, search: search, sort: sort)
@@ -24,7 +25,7 @@ struct DictionaryView: View {
       Section {
         if isOpen("terms") {
           ForEach(e.terms) { item in
-            InlineEntryRow(item: item, error: $error)
+            InlineEntryRow(item: item, edits: $edits)
               .swipeActions(edge: .leading) { Button("Replace…") { moving = item }.tint(.indigo) }
           }
           .onDelete { remove($0, from: e.terms) }
@@ -35,7 +36,7 @@ struct DictionaryView: View {
       Section {
         if isOpen("replacements") {
           ForEach(e.replacements) { item in
-            InlineEntryRow(item: item, error: $error)
+            InlineEntryRow(item: item, edits: $edits)
               .swipeActions(edge: .leading) { Button("Spell…") { moving = item }.tint(.indigo) }
           }
           .onDelete { remove($0, from: e.replacements) }
@@ -50,7 +51,7 @@ struct DictionaryView: View {
     .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
     .navigationTitle("Dictionary")
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar { ToolbarItem(placement: .topBarTrailing) { DictionaryMenu(sort: $sort) } }
+    .toolbar { ToolbarItem(placement: .topBarTrailing) { DictionaryMenu(sort: $sort, edits: $edits) } }
     .sheet(item: $moving) { item in
       let isTerm = if case .term = item.kind { true } else { false }
       DictionaryEntryEditor(item: item, asReplacement: isTerm)
@@ -61,6 +62,9 @@ struct DictionaryView: View {
     .alert("Couldn't add that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
       Button("OK", role: .cancel) {}
     } message: { Text(error ?? "") }
+    .alert("Couldn't save that", isPresented: Binding(get: { edits.error != nil }, set: { if !$0 { edits.error = nil } })) {
+      Button("OK", role: .cancel) {}
+    } message: { Text(edits.error ?? "") }
   }
 
   /// A section shows its rows unless folded; a search shows every match.
@@ -317,10 +321,18 @@ struct DictionaryEntryEditor: View {
   }
 }
 
+/// The tab outlives the file editor after Back and the rows after folding a section.
+struct DictionaryEdits {
+  var file: (draft: String, snapshot: String)?
+  var rows: [String: PersonalDictionary.Item.Kind] = [:]
+  var error: String?
+}
+
 /// The "…" menu: the order, the iCloud switch and Edit as text.
 struct DictionaryMenu: View {
   @EnvironmentObject var iCloud: ICloudSync
   @Binding var sort: DictionarySort
+  @Binding var edits: DictionaryEdits
   var body: some View {
     Menu {
       Picker(selection: $sort) {
@@ -330,7 +342,7 @@ struct DictionaryMenu: View {
       .accessibilityIdentifier("v2t.dict.sort")
       Toggle(isOn: Binding(get: { iCloud.enabled }, set: { iCloud.enabled = $0 })) { Label("Sync with iCloud", systemImage: "icloud") }
         .accessibilityIdentifier("v2t.dict.iCloud")
-      NavigationLink { DictionaryTextView() } label: { Label("Edit as text", systemImage: "doc.plaintext") }
+      NavigationLink { DictionaryTextView(edits: $edits) } label: { Label("Edit as text", systemImage: "doc.plaintext") }
     } label: { Image(systemName: "ellipsis.circle") }
     .accessibilityIdentifier("v2t.dict.menu")
   }
@@ -343,7 +355,7 @@ struct InlineEntryRow: View {
   @EnvironmentObject var dictionary: PersonalDictionary
   @EnvironmentObject var iCloud: ICloudSync
   let item: PersonalDictionary.Item
-  @Binding var error: String?
+  @Binding var edits: DictionaryEdits
   @State private var heard = ""
   @State private var written = ""
   @FocusState private var focused: Bool
@@ -364,7 +376,7 @@ struct InlineEntryRow: View {
     .onAppear(perform: load)
     .onChange(of: item.line) { load() }
     .onChange(of: focused) { _, now in if !now { commit() } }
-    .onDisappear(perform: commit)  // folding the section removes the row before its field loses focus
+    .onDisappear { commit() }  // folding the section removes the row before its field loses focus
   }
 
   func field(_ text: Binding<String>) -> some View {
@@ -372,22 +384,31 @@ struct InlineEntryRow: View {
       .font(.system(size: 16))
       .textInputAutocapitalization(.never).autocorrectionDisabled()
       .focused($focused)
-      .onSubmit(commit)
+      .onSubmit { commit(retry: true) }
   }
 
   func load() {
-    switch item.kind {
+    switch edits.rows[item.line] ?? item.kind {
     case .term(let t): heard = ""; written = t
     case .replacement(let h, let w): heard = h; written = w
     }
   }
 
-  func commit() {
+  func commit(retry: Bool = false) {
     let kind: PersonalDictionary.Item.Kind = if case .replacement = item.kind { .replacement(heard: heard, written: written) } else { .term(written) }
-    guard kind != item.kind else { return }
-    do { try dictionary.edit(item.line, to: kind); iCloud.sync() } catch {
-      self.error = error.localizedDescription
-      load()
+    guard kind != item.kind else {
+      if edits.rows[item.line] != nil { edits.rows[item.line] = nil }
+      return
+    }
+    // Losing focus or folding the section after a failed Return must not raise the alert again.
+    guard retry || edits.rows[item.line] != kind else { return }
+    do {
+      try dictionary.edit(item.line, to: kind)
+      edits.rows[item.line] = nil
+      iCloud.sync()
+    } catch {
+      edits.rows[item.line] = kind
+      edits.error = (error as? PersonalDictionary.EntryError)?.errorDescription ?? "Your edit is still in the field. Press Return to try again."
     }
   }
 }
@@ -396,6 +417,7 @@ struct InlineEntryRow: View {
 struct DictionaryTextView: View {
   @EnvironmentObject var dictionary: PersonalDictionary
   @EnvironmentObject var iCloud: ICloudSync
+  @Binding var edits: DictionaryEdits
   @State private var draft = ""
   @State private var snapshot = ""
   var body: some View {
@@ -403,8 +425,22 @@ struct DictionaryTextView: View {
       .font(.body.monospaced())
       .padding(.horizontal, 8)
       .navigationTitle("Dictionary file")
-      .onAppear { dictionary.reload(); draft = dictionary.text; snapshot = draft }
-      .onDisappear { try? dictionary.saveEdit(draft, from: snapshot); iCloud.sync() }
+      .onAppear {
+        dictionary.reload()
+        draft = edits.file?.draft ?? dictionary.text
+        snapshot = edits.file?.snapshot ?? dictionary.text
+      }
+      .onDisappear {
+        guard draft != snapshot else { edits.file = nil; return }
+        do {
+          try dictionary.saveEdit(draft, from: snapshot)
+          edits.file = nil
+          iCloud.sync()
+        } catch {
+          edits.file = (draft, snapshot)
+          edits.error = "Open Edit as text to try again. Your changes are still there."
+        }
+      }
   }
 }
 

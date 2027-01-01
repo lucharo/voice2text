@@ -54,6 +54,11 @@ import XCTest
     app.alerts.buttons["OK"].tap()
     let edited = dictionaryEntry(app, "Maples")
     XCTAssertTrue(edited.waitForExistence(timeout: 5))
+    let section = app.buttons["v2t.dict.section.terms"]
+    section.tap()
+    XCTAssertTrue(edited.waitForNonExistence(timeout: 5))
+    section.tap()
+    XCTAssertTrue(edited.waitForExistence(timeout: 5))
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
     edited.tap()
     edited.typeText("\n")

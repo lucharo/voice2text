@@ -135,16 +135,18 @@ enum CleanupComparison {
 struct TimingsToolbar: ToolbarContent {
   @EnvironmentObject var history: History
   var body: some ToolbarContent {
+    let finished = history.finished
     ToolbarItem(placement: .primaryAction) {
-      ShareLink(item: HistoryExport(items: history.finished), preview: SharePreview("v2t history")) {
+      ShareLink(item: HistoryExport(items: finished), preview: SharePreview("v2t history")) {
         Label("Export", systemImage: "square.and.arrow.up")
       }
-      .disabled(history.items.isEmpty)
+      .disabled(finished.isEmpty)
       .accessibilityIdentifier("v2t.history.export")
     }
     ToolbarItem(placement: .primaryAction) {
       Menu {
-        Button("Copy timings (CSV)", systemImage: "doc.on.doc") { UIPasteboard.general.string = TimingsCSV.make(history.finished) }
+        Button("Copy timings (CSV)", systemImage: "doc.on.doc") { UIPasteboard.general.string = TimingsCSV.make(finished) }
+          .disabled(!finished.contains { $0.timings != nil })
         NavigationLink { CompareCleanupView() } label: { Label("Compare cleanup", systemImage: "gauge.with.dots.needle.33percent") }
       } label: { Image(systemName: "stopwatch") }
         .accessibilityIdentifier("v2t.history.timings")

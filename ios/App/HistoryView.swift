@@ -5,6 +5,8 @@ import UIKit
 /// tools.
 struct HistoryView: View {
   @EnvironmentObject var history: History
+  @State private var deletionError = false
+
   var body: some View {
     List {
       ForEach(history.items) { d in
@@ -15,7 +17,11 @@ struct HistoryView: View {
             HistoryCard(item: d)
           }
         }
-        .swipeActions { Button("Delete", role: .destructive) { try? history.delete(d.id) } }
+        .swipeActions {
+          Button("Delete", role: .destructive) {
+            do { try history.delete(d.id) } catch { deletionError = true }
+          }
+        }
       }
     }
     .overlay { if history.items.isEmpty { Text("No dictations yet").foregroundStyle(.secondary) } }
@@ -23,6 +29,7 @@ struct HistoryView: View {
     // the count the home screen's History row used to show, now that History is a tab (#283)
     .navigationSubtitle(history.items.isEmpty ? "" : history.items.count == 1 ? "1 dictation" : "\(history.items.count) dictations")
     .toolbar { TimingsToolbar() }
+    .alert("Couldn't delete the dictation", isPresented: $deletionError) { Button("OK", role: .cancel) {} }
   }
 }
 

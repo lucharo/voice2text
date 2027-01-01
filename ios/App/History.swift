@@ -113,9 +113,10 @@ import UIKit
 
   func delete(_ id: Dictation.ID) throws {
     try loadBeforeSaving()
+    let before = items
     let gone = items.filter { $0.id == id }
     items.removeAll { $0.id == id }
-    try save()
+    do { try save() } catch { items = before; throw error }
     for d in gone { if let a = d.audio { UnfinishedAudio.remove(a, in: audio) } }
   }
 
