@@ -21,7 +21,7 @@ struct EmojiTests {
     #expect(emoji.action == .emoji)
   }
 
-  /// The mic key can sit on the other side of space, or go and leave space its width; the iPad's stays where it is.
+  /// Without a mic key, space and Return share its width; the iPad's row stays as it was.
   @Test func theMicKeyMovesToTheLeftOfSpaceOrGoes() {
     func space(_ l: KeyboardLayout) -> CGRect { l.keys.first { $0.id == "space" }!.frame }
     let right = KeyboardLayout(width: 402, nextKeyboardKey: false)
@@ -29,10 +29,26 @@ struct EmojiTests {
     let off = KeyboardLayout(width: 402, nextKeyboardKey: false, micKey: .off)
     #expect(bottomRow(left) == ["page", "emoji", "mic", "space", "return"])
     #expect(bottomRow(off) == ["page", "emoji", "space", "return"])
-    let mic = right.keys.first { $0.id == "mic" }!.frame
     #expect(abs(space(left).width - space(right).width) < 0.01)
-    #expect(space(off).minX == space(right).minX && abs(space(off).maxX - mic.maxX) < 0.01)
+    #expect(space(off).minX == space(right).minX && space(off).width > space(right).width)
     #expect(bottomRow(KeyboardLayout(width: 834, form: .pad, micKey: .off)) == bottomRow(KeyboardLayout(width: 834, form: .pad)))
+  }
+
+  @Test func returnMatchesAppleWhenHoldingSpaceIsTheOnlyWayToDictate() {
+    for language in KeyboardLanguage.allCases {
+      for page in [KeyboardPage.letters, .numbers, .symbols] {
+        let row = KeyboardLayout(width: 402, page: page, language: language, nextKeyboardKey: false, micKey: .off)
+        #expect(row.keys.first { $0.action == .returnKey }?.frame.width == 93)
+      }
+    }
+    for field in [KeyboardField.email, .web, .webSearch, .twitter, .standard] {
+      let withMic = KeyboardLayout(width: 402, micKey: .right, field: field)
+      let noMic = KeyboardLayout(width: 402, micKey: .off, field: field)
+      #expect(withMic.keys.first { $0.action == .returnKey }?.frame.width != 93)
+      if field != .standard {
+        #expect(noMic.keys.first { $0.action == .returnKey }?.frame.width == withMic.keys.first { $0.action == .returnKey }?.frame.width)
+      }
+    }
   }
 
   @Test func whenIOSAsksForAGlobeItComesBeforeTheEmojiKey() {

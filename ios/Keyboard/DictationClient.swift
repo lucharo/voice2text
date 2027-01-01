@@ -1,8 +1,7 @@
 import UIKit
 
-/// The keyboard's side of dictation. With a warm session in the app, the mic key records in place through the app.
-/// Without one, the keyboard records and transcribes by itself (`local`, #243) when it can; otherwise it opens the
-/// v2t app once (the only route iOS leaves a keyboard), which starts the session and sends the user back.
+/// The keyboard's side of dictation. Background uses the app's session, opening v2t once if it is cold.
+/// Keyboard records and transcribes here (`local`, #243), even when the app has a warm session.
 @MainActor final class DictationClient {
   private weak var controller: UIInputViewController?
   private let defaults = Settings.shared.defaults
@@ -99,7 +98,10 @@ import UIKit
     }
   }
 
-  func toggle() {
+  /// iPad's automatic route may fall back to opening the app. An explicit Keyboard choice never does.
+  private var keepInKeyboard = false
+
+  func toggle(in place: DictationPlace? = nil) {
     if let local, local.isActive {
       if local.state == .listening {
         stampDocument()  // the field the user is in when they stop is where the text goes
@@ -108,34 +110,45 @@ import UIKit
       onState?(state)
       return
     }
-    // no speech model yet (or deleted): open v2t, which offers the download, rather than record for nothing
-    if defaults.bool(forKey: DictationChannel.modelMissingKey), state == .idle || state == .needsApp {
-      newRequest()
-      openApp()
-      onState?(state)
-      return
-    }
-    switch state {
-    case .idle:
-      newRequest()
-      DictationChannel.askToStart(in: defaults)
+    let current = state
+    switch current {
+    case .idle, .needsApp:
+      let route = DictationPlace.route(place, warm: current == .idle,
+                                       missing: defaults.bool(forKey: DictationChannel.modelMissingKey),
+                                       canRecord: local?.canRecord == true)
+      switch route {
+      case .cannotRecordHere:
+        onNotice?("Can’t record here. Try Background.")
+        return
+      case .warmSession:
+        newRequest()
+        DictationChannel.askToStart(in: defaults)
+      case .openApp:
+        newRequest()
+        openApp()
+      case .keyboard:
+        newRequest()
+        keepInKeyboard = place == .keyboard
+        local?.start()
+        return  // local reports its own state
+      }
     case .listening:
       stampDocument()  // the field the user is in when they stop is where the text goes
       DictationChannel.post(DictationChannel.stop)
-    case .needsApp:
-      newRequest()
-      if let local, local.canRecord { local.start() } else { openApp() }
     case .transcribing, .cleaningUp, .unavailable:
       break
     }
     onState?(state)
   }
 
-  /// The keyboard's own microphone could not record (no permission, Lockdown Mode, WebKit refused): as before #243,
-  /// the app takes the dictation.
+  /// WebKit refused the microphone, e.g. in Lockdown Mode. Only the automatic route can switch apps.
   func localCouldNotRecord() {
     guard let local, local.state == .listening else { return }
     local.cancel()
+    if keepInKeyboard {
+      onNotice?("Can’t use the microphone here. Try Background.")
+      return
+    }
     newRequest()
     openApp()
     onState?(state)

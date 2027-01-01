@@ -1,7 +1,7 @@
 import XCTest
 
 /// The keyboard's recent dictations (#278): seeded History (V2T_HISTORY, copied for the keyboard with
-/// V2T_SEED_RECENT), opened from the bar's clock or a held mic key; a tap types one again and a long press copies it.
+/// V2T_SEED_RECENT), opened from the bar's clock; a tap types one again and a long press copies it.
 @MainActor final class KeyboardHistoryUITests: XCTestCase {
   let app = XCUIApplication.v2t()
 
@@ -89,16 +89,17 @@ import XCTest
     XCTAssertTrue(key("letters-q").waitForExistence(timeout: 3) && key("letters-q").isHittable)
   }
 
-  /// Holding the mic key opens the list too. A long press copies a dictation instead of typing it; ✕ and the
+  /// A long press copies a dictation instead of typing it; ✕ and the
   /// keyboard key each leave the list without typing.
   func testHoldCopiesAndBothWaysOutTypeNothing() {
     launch()
-    key("mic").press(forDuration: 0.8)
+    any("v2t.history.open").tap()
     let second = any("v2t.history.1")
     XCTAssertTrue(second.waitForExistence(timeout: 3), app.debugDescription)
     second.press(forDuration: 0.8)
-    let notice = app.staticTexts["v2t.notice"]
-    XCTAssertTrue(notice.waitForExistence(timeout: 2) && notice.label == "Copied", app.debugDescription)
+    // Match both in one snapshot: the notice can fade between checking existence and reading its label.
+    let copied = app.staticTexts.matching(NSPredicate(format: "identifier == 'v2t.notice' AND label == 'Copied'")).firstMatch
+    XCTAssertTrue(copied.exists || copied.waitForExistence(timeout: 2), app.debugDescription)
     XCTAssertEqual(text, "", "a long press typed the dictation")
     for exit in ["v2t.history.close", "v2t.history.keys"] {
       let clock = any("v2t.history.open")
