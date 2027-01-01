@@ -16,7 +16,9 @@ struct DictionaryView: View {
   @State private var edits = DictionaryEdits()
 
   var body: some View {
-    let e = DictionaryEntries(dictionary.items, search: search, sort: sort)
+    let items = dictionary.items
+    let e = DictionaryEntries(items, search: search, sort: sort)
+    let missing = edits.missingRows(in: items)
     List {
       Section {
         ICloudBanner()
@@ -65,6 +67,15 @@ struct DictionaryView: View {
     .alert("Couldn't save that", isPresented: Binding(get: { edits.error != nil }, set: { if !$0 { edits.error = nil } })) {
       Button("OK", role: .cancel) {}
     } message: { Text(edits.error ?? "") }
+    .alert("Couldn't save that", isPresented: .constant(!missing.isEmpty && edits.error == nil), presenting: missing) { drafts in
+      Button("Copy") {
+        UIPasteboard.general.string = drafts.values.sorted().joined(separator: "\n")
+        for line in drafts.keys { edits.rows[line] = nil }
+      }
+      Button("Discard", role: .destructive) { for line in drafts.keys { edits.rows[line] = nil } }
+    } message: { drafts in
+      Text("The original entry changed or was deleted. Your unsaved text:\n\n\(drafts.values.sorted().joined(separator: "\n"))")
+    }
   }
 
   /// A section shows its rows unless folded; a search shows every match.
@@ -288,7 +299,10 @@ struct DictionaryEntryEditor: View {
 
   func save() {
     do {
-      try dictionary.edit(item.line, to: isReplacement ? .replacement(heard: heard, written: written) : .term(written))
+      guard try dictionary.edit(item.line, to: isReplacement ? .replacement(heard: heard, written: written) : .term(written)) else {
+        self.error = "The original entry changed or was deleted."
+        return
+      }
       iCloud.sync()
       dismiss()
     } catch { self.error = error.localizedDescription }
@@ -326,6 +340,23 @@ struct DictionaryEdits {
   var file: (draft: String, snapshot: String)?
   var rows: [String: PersonalDictionary.Item.Kind] = [:]
   var error: String?
+
+  /// A sync can take away a failed edit's row before Return retries it. Offer the text without
+  /// overwriting the other writer's change or bringing back a deleted entry.
+  func missingRows(in items: [PersonalDictionary.Item]) -> [String: String] {
+    guard !rows.isEmpty else { return [:] }
+    var missing = rows
+    for item in items {
+      missing[item.line] = nil
+      if missing.isEmpty { return [:] }
+    }
+    return missing.mapValues { kind in
+      switch kind {
+      case .term(let word): word
+      case .replacement(let heard, let written): "\(heard) => \(written)"
+      }
+    }
+  }
 }
 
 /// The "…" menu: the order, the iCloud switch and Edit as text.
@@ -356,6 +387,7 @@ struct InlineEntryRow: View {
   @EnvironmentObject var iCloud: ICloudSync
   let item: PersonalDictionary.Item
   @Binding var edits: DictionaryEdits
+  @State private var saved: PersonalDictionary.Item.Kind?
   @State private var heard = ""
   @State private var written = ""
   @FocusState private var focused: Bool
@@ -396,6 +428,7 @@ struct InlineEntryRow: View {
 
   func commit(retry: Bool = false) {
     let kind: PersonalDictionary.Item.Kind = if case .replacement = item.kind { .replacement(heard: heard, written: written) } else { .term(written) }
+    guard kind != saved else { return }  // a successful Return can also trigger onDisappear
     guard kind != item.kind else {
       if edits.rows[item.line] != nil { edits.rows[item.line] = nil }
       return
@@ -403,7 +436,11 @@ struct InlineEntryRow: View {
     // Losing focus or folding the section after a failed Return must not raise the alert again.
     guard retry || edits.rows[item.line] != kind else { return }
     do {
-      try dictionary.edit(item.line, to: kind)
+      guard try dictionary.edit(item.line, to: kind) else {
+        edits.rows[item.line] = kind
+        return
+      }
+      saved = kind
       edits.rows[item.line] = nil
       iCloud.sync()
     } catch {
