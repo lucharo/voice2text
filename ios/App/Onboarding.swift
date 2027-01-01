@@ -146,7 +146,7 @@ struct OnboardingView: View {
     }
     HStack(spacing: 12) {
       Image(systemName: "globe").font(.title2).accessibilityHidden(true)
-      TextField("Switch to v2t here", text: $tryText, axis: .vertical)
+      TextField("Switch to v2t here", text: $tryText, prompt: typeSize.isAccessibilitySize ? Text("Try") : nil, axis: .vertical)
         .lineLimit(1...4).accessibilityHint("Hold the globe key and choose v2t.").accessibilityIdentifier("v2t.onboarding.try")
     }.padding(16).background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 16))
     if keyboardSeen == nil {
